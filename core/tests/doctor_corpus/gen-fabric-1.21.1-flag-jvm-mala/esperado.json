@@ -1,0 +1,11 @@
+{
+  "kind": "bad_jvm_flag",
+  "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-XX:+UseShenandoahGCX"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-flag-jvm-mala",
+  "reservado": false,
+  "cerro_solo": true
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "verify_error",
+  "culpable": "alltheleaks",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "alltheleaks"
+  },
+  "url": "https://github.com/mezz/JustEnoughItems/issues/4601",
+  "nota": "mezz (autor de JEI): el VerifyError en SmithingCategoryExtension lo causa el mod AllTheLeaks (issue 114 de AllTheLeaks); el autor confirmo que actualizar AllTheLeaks hizo que cargara el juego.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

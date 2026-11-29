@@ -1,0 +1,19 @@
+{
+  "kind": "incompatible_mod_set_fabric",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "nota": "Caso real de un usuario de Shard: Sodium 0.9.4-beta.2 declara `breaks iris <=1.12.0` y hay Iris 1.11.7. Fabric propone cambiar Sodium por otra 0.9.x (o actualizar Iris).",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-26.3-sodium-iris-caso-real",
+  "reservado": true,
+  "cerro_solo": true,
+  "tambien": [
+    "dependency_version_mismatch"
+  ],
+  "tambien_culpable": [
+    "iris"
+  ]
+}

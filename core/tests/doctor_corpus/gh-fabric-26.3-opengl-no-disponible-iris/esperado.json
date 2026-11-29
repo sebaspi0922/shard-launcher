@@ -1,0 +1,13 @@
+{
+  "kind": "vanilla_opengl_not_supported",
+  "culpable": null,
+  "arreglo": {
+    "type": "update_driver"
+  },
+  "url": "https://github.com/IrisShaders/Iris/issues/3339",
+  "nota": "IMS212 (miembro de Iris): el error 'No context is current...' significa que Minecraft no puede ejecutar OpenGL en ese sistema (Nouveau/NVK) y, como Iris necesita OpenGL, se cae; hay que arreglar la causa de fondo; otro usuario confirmo que actualizar los drivers NVIDIA lo soluciono.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

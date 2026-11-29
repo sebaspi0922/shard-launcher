@@ -1,0 +1,21 @@
+{
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "BetterF3-7.0.2-Fabric-1.20.1.jar",
+      "id": "betterf3",
+      "enabled": true
+    },
+    {
+      "file": "fabric-api-0.92.12+1.20.1.jar",
+      "id": "fabric-api",
+      "enabled": true
+    }
+  ]
+}

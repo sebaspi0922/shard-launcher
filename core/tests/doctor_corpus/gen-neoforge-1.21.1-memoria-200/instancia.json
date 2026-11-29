@@ -1,0 +1,19 @@
+{
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [
+    "-Xms128M",
+    "-Xmx200M"
+  ],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "ferritecore-7.0.3-neoforge.jar",
+      "id": "ferritecore",
+      "enabled": true
+    }
+  ]
+}

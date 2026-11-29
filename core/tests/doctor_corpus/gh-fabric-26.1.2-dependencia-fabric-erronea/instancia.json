@@ -1,0 +1,1 @@
+{"mc": "26.1.2", "loader": "fabric", "loader_version": "0.19.3", "required_java": 25, "mods": [{"file": "e4all-1.5.2.jar", "id": "e4all", "enabled": true}, {"file": "fabric-api-0.152.1+26.1.2.jar", "id": "fabric-api", "enabled": true}], "total_memory_mb": null, "jvm_args": [], "memory_mb": 4096}

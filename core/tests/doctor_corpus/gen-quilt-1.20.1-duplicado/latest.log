@@ -1,0 +1,32 @@
+[10:05:57] [main/INFO]: Loading Minecraft 1.20.1 with Quilt Loader 0.24.0
+[10:05:57] [main/INFO]: Loading mappings: jar:file:/home/user/.cache/shard-bench/data/libraries/org/quiltmc/hashed/1.20.1/hashed-1.20.1.jar!/mappings/mappings.tiny
+[10:05:57] [main/INFO]: Skipping mappings: Missing namespace 'intermediary'
+[10:05:57] [main/INFO]: Loading mappings: jar:file:/home/user/.cache/shard-bench/data/libraries/net/fabricmc/intermediary/1.20.1/intermediary-1.20.1.jar!/mappings/mappings.tiny
+[10:05:57] [main/INFO]: Preparing JARs on first launch, this may take a few seconds...
+Port = 33517
+[10:05:58] [main/ERROR]: Crashed! The full crash report has been saved to /home/user/.cache/shard-bench/data/instances/bench-112eb5c87d/game/crash-reports/crash-2026-11-29_10.05.58.1806-quilt_loader.txt
+---- Quilt Loader: Failed to load ----
+Date/Time: 2026/11/29 10:05:58.1828
+Quilt Loader Version: 0.24.0
+
+-- Error 1 --
+
+Duplicate mandatory mod ids [lithium]
+- <mods>/lithium-fabric-mc1.20.1-0.11.2.jar
+- <mods>/lithium-fabric-mc1.20.1-0.11.4.jar
+
+
+-- Plugin State --
+
+Cycle number = 1
+Cycle Step = SOLVE
+
+Loaded Plugins (2):
+ - 'quilt_loader' (Builtin)
+ - 'quilted_fabric_loader' (Builtin)
+
+
+
+
+---- end of report ----
+[10:05:58] [main/ERROR]: For more details see the full crash report file: /home/user/.cache/shard-bench/data/instances/bench-112eb5c87d/game/crash-reports/crash-2026-11-29_10.05.58.1806-quilt_loader.txt

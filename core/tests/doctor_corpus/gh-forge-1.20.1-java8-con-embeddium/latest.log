@@ -1,0 +1,56 @@
+Minecraft folder is:
+C:/Users/user/AppData/Roaming/PrismLauncher/instances/1v1/minecraft
+
+
+Java path is:
+C:/Program Files (x86)/Common Files/Oracle/Java/java8path/javaw.exe
+
+
+Java is version 1.8.0_411, using 64 (amd64) architecture, from Oracle Corporation.
+
+
+Main Class:
+  io.github.zekerzhayard.forgewrapper.installer.Main
+
+Native path:
+  C:/Users/user/AppData/Roaming/PrismLauncher/instances/1v1/natives
+
+Traits:
+traits XR:Initial
+traits FirstThreadOnMacOS
+traits feature:is_quick_play_multiplayer
+
+Libraries:
+Native libraries:
+
+Mods:
+  [✔] AdvancementPlaques-1.20.1-forge-1.5.1
+  [✔] alexscaves-1.1.4
+  [✔] alexsdelight-1.5
+  [✔] alexsmobs-1.22.8
+  [✔] appleskin-forge-mc1.20.1-2.5.1
+  [✔] citadel-2.5.4-1.20.1
+  [✔] cloudstorage-1.4.0-1.20
+  [✔] DistantHorizons-2.1.2-a-1.20.1-forge-fabric
+  [✔] embeddium-0.3.24+mc1.20.1
+  [✔] FarmersDelight-1.20.1-1.2.4
+  [✔] Iceberg-1.20.1-forge-1.1.21
+  [✔] Jade-1.20.1-forge-11.9.2
+  [✔] jei-1.20.1-forge-15.3.0.8
+  [✔] miners_delight-1.20.1-1.2.3
+  [✔] nethersdelight-1.20.1-4.0
+  [✔] oculus-mc1.20.1-1.7.0
+
+Params:
+  --username Player --version 1.20.1 --gameDir C:/Users/user/AppData/Roaming/PrismLauncher/instances/1v1/minecraft --assetsDir C:/Users/user/AppData/Roaming/PrismLauncher/assets --assetIndex 5 --uuid  <id>  <token>  --versionType release --launchTarget forgeclient --fml.forgeVersion 47.3.0 --fml.mcVersion 1.20.1 --fml.forgeGroup net.minecraftforge --fml.mcpVersion 20230612.114412
+
+Window size: 854 x 480
+
+Launcher: standard
+
+This instance is not compatible with Java version 8.
+Please switch to one of the following Java versions for this instance:
+Java version 17
+Go to instance Java settings to change your Java version or disable the Java compatibility check if you know what you're doing.
+Clipboard copy at: 09 Jul 2024 20:23:47 -0400
+Clipboard copy at: 09 Jul 2024 20:23:49 -0400

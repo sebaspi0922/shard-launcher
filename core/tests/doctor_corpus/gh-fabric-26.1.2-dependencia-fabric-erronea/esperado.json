@@ -1,0 +1,14 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "e4all",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "e4all"
+  },
+  "url": "https://github.com/Synquox/e4all/issues/6",
+  "nota": "El autor (Synquox) reconocio que e4all 1.5.2 declaraba una dependencia del id 'fabric' que no existe aunque Fabric API este instalado, y lo arreglo en una version nueva; un usuario confirmo que volver a la 1.4.2 tambien lo evita.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

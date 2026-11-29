@@ -1,0 +1,13 @@
+{
+  "kind": "sano",
+  "tambien": [
+    "duplicate_mods"
+  ],
+  "culpable": null,
+  "arreglo": null,
+  "nota": "Fabric/Quilt cargan la versión más nueva de un mod duplicado y el juego arranca: control sin crash.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-26.3-lithium-duplicado",
+  "reservado": false,
+  "cerro_solo": false
+}

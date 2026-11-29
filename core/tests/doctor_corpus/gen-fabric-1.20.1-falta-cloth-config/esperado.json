@@ -1,0 +1,10 @@
+{
+  "kind": "sano",
+  "culpable": null,
+  "arreglo": null,
+  "nota": "BetterF3 trae cloth-config dentro del jar, así que no falta nada y el juego llega al menú: control sin crash.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.20.1-falta-cloth-config",
+  "reservado": false,
+  "cerro_solo": true
+}

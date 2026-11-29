@@ -1,0 +1,14 @@
+{
+  "kind": "mixin_crash_known",
+  "culpable": "sodiumleafculling",
+  "arreglo": {
+    "type": "disable_mod",
+    "file_name": "sodiumleafculling-1.0.1.jar"
+  },
+  "url": "https://github.com/CaffeineMC/sodium/issues/3806",
+  "nota": "douira (colaborador de Sodium) respondio que sodiumleafculling es incompatible con esta version de Sodium y que hay que quitarlo (falla su mixin BlockRendererMixin).",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

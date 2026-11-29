@@ -1,0 +1,170 @@
+---- Minecraft Crash Report ----
+// Embeddium instance tainted by mods: [fusion, entity_texture_features, extragore, valkyrienskies, supplementaries, littletiles]
+// Please do not reach out for Embeddium support without removing these mods first.
+// -------
+// My bad.
+
+Time: 2026-11-18 17:04:01
+Description: Rendering screen
+
+java.lang.NoClassDefFoundError: mezz/jei/common/config/file/serializers/BooleanSerializer
+	at carbonconfiglib.plugins.jei.configs.JEILeaf.createTypes(JEILeaf.java:162) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.plugins.jei.configs.JEILeaf.<clinit>(JEILeaf.java:45) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.plugins.jei.configs.JEINode.getChildren(JEINode.java:41) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.api.node.IConfigFolderNode.isUnsaved(IConfigFolderNode.java:49) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.api.node.IConfigFolderNode.isUnsaved(IConfigFolderNode.java:50) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.nodes.FolderElement.needsSaving(FolderElement.java:149) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.screens.ConfigScreen.renderBackground(ConfigScreen.java:202) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.base.screen.BaseCarbonScreen.m_88315_(BaseCarbonScreen.java:86) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at net.minecraft.client.gui.screens.Screen.mixinextras$bridge$m_88315_$145(Screen.java) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.gui.screens.Screen.wrapOperation$eod000$wrap_render_in_renderWithTooltip_FancyMenu(Screen.java:7260) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.gui.screens.Screen.m_280264_(Screen.java:109) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraftforge.client.ForgeHooksClient.drawScreenInternal(ForgeHooksClient.java:428) ~[forge-1.20.1-47.4.29-universal.jar%23862!/:?] {re:mixin,re:classloading,pl:mixin:A}
+	at net.minecraftforge.client.ForgeHooksClient.drawScreen(ForgeHooksClient.java:421) ~[forge-1.20.1-47.4.29-universal.jar%23862!/:?] {re:mixin,re:classloading,pl:mixin:A}
+	at net.minecraft.client.renderer.GameRenderer.mixinextras$bridge$drawScreen$244(GameRenderer.java) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:APP:mixins.essential.json:client.renderer.MixinEntityRenderer_Zoom,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority_Pre,pl:mixin:APP:mixins.essential.json:events.Mixin_RenderTickEvent,pl:mixin:APP:mixins.essential.json:feature.sps.Mixin_FixServerStatusWhenUpdatingIcon,pl:mixin:APP:immediatelyfast-common.mixins.json:core.compat.MixinGameRenderer,pl:mixin:APP:valkyrienskies-common.mixins.json:client.renderer.MixinGameRenderer,pl:mixin:APP:enhancedvisuals.mixins.json:GameRendererMixin,pl:mixin:APP:entity_model_features.mixins.json:MixinGameRenderer,pl:mixin:APP:entity_model_features.mixins.json:accessor.Mixin_GuiEntityTester,pl:mixin:APP:entity_texture_features.mixins.json:MixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.IMixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.MixinGameRenderer,pl:mixin:APP:fancymenu.forge.mixins.json:client.MixinForgeGameRenderer,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererAccessor,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererMixin,pl:mixin:APP:ponder-common.mixins.json:client.accessor.GameRendererAccessor,pl:mixin:APP:supermartijn642corelib.mixins.json:GameRendererMixin,pl:mixin:APP:mixins.cofhcore.json:GameRendererMixin,pl:mixin:APP:zeta_forge.mixins.json:client.GameRenderMixin,pl:mixin:APP:cold_sweat.mixin.json:MixinAfterLevelRender,pl:mixin:APP:simplebedrockmodel.mixins.json:client.GameRendererMixin,pl:mixin:APP:tacz.mixins.json:client.GameRendererMixin,pl:mixin:APP:journeymap.mixins.json:client.GameRendererInvoker,pl:mixin:APP:supplementaries-common.mixins.json:GameRendererMixin,pl:mixin:APP:create.mixins.json:client.GameRendererMixin,pl:mixin:APP:embeddium.mixins.json:features.gui.hooks.console.GameRendererMixin,pl:mixin:APP:securitycraft.mixins.json:camera.GameRendererMixin,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority,pl:mixin:A}
+	at net.minecraft.client.renderer.GameRenderer.wrapOperation$epa000$wrapRenderScreenFancyMenu(GameRenderer.java:7597) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:APP:mixins.essential.json:client.renderer.MixinEntityRenderer_Zoom,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority_Pre,pl:mixin:APP:mixins.essential.json:events.Mixin_RenderTickEvent,pl:mixin:APP:mixins.essential.json:feature.sps.Mixin_FixServerStatusWhenUpdatingIcon,pl:mixin:APP:immediatelyfast-common.mixins.json:core.compat.MixinGameRenderer,pl:mixin:APP:valkyrienskies-common.mixins.json:client.renderer.MixinGameRenderer,pl:mixin:APP:enhancedvisuals.mixins.json:GameRendererMixin,pl:mixin:APP:entity_model_features.mixins.json:MixinGameRenderer,pl:mixin:APP:entity_model_features.mixins.json:accessor.Mixin_GuiEntityTester,pl:mixin:APP:entity_texture_features.mixins.json:MixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.IMixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.MixinGameRenderer,pl:mixin:APP:fancymenu.forge.mixins.json:client.MixinForgeGameRenderer,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererAccessor,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererMixin,pl:mixin:APP:ponder-common.mixins.json:client.accessor.GameRendererAccessor,pl:mixin:APP:supermartijn642corelib.mixins.json:GameRendererMixin,pl:mixin:APP:mixins.cofhcore.json:GameRendererMixin,pl:mixin:APP:zeta_forge.mixins.json:client.GameRenderMixin,pl:mixin:APP:cold_sweat.mixin.json:MixinAfterLevelRender,pl:mixin:APP:simplebedrockmodel.mixins.json:client.GameRendererMixin,pl:mixin:APP:tacz.mixins.json:client.GameRendererMixin,pl:mixin:APP:journeymap.mixins.json:client.GameRendererInvoker,pl:mixin:APP:supplementaries-common.mixins.json:GameRendererMixin,pl:mixin:APP:create.mixins.json:client.GameRendererMixin,pl:mixin:APP:embeddium.mixins.json:features.gui.hooks.console.GameRendererMixin,pl:mixin:APP:securitycraft.mixins.json:camera.GameRendererMixin,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority,pl:mixin:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109093_(GameRenderer.java:965) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:APP:mixins.essential.json:client.renderer.MixinEntityRenderer_Zoom,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority_Pre,pl:mixin:APP:mixins.essential.json:events.Mixin_RenderTickEvent,pl:mixin:APP:mixins.essential.json:feature.sps.Mixin_FixServerStatusWhenUpdatingIcon,pl:mixin:APP:immediatelyfast-common.mixins.json:core.compat.MixinGameRenderer,pl:mixin:APP:valkyrienskies-common.mixins.json:client.renderer.MixinGameRenderer,pl:mixin:APP:enhancedvisuals.mixins.json:GameRendererMixin,pl:mixin:APP:entity_model_features.mixins.json:MixinGameRenderer,pl:mixin:APP:entity_model_features.mixins.json:accessor.Mixin_GuiEntityTester,pl:mixin:APP:entity_texture_features.mixins.json:MixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.IMixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.MixinGameRenderer,pl:mixin:APP:fancymenu.forge.mixins.json:client.MixinForgeGameRenderer,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererAccessor,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererMixin,pl:mixin:APP:ponder-common.mixins.json:client.accessor.GameRendererAccessor,pl:mixin:APP:supermartijn642corelib.mixins.json:GameRendererMixin,pl:mixin:APP:mixins.cofhcore.json:GameRendererMixin,pl:mixin:APP:zeta_forge.mixins.json:client.GameRenderMixin,pl:mixin:APP:cold_sweat.mixin.json:MixinAfterLevelRender,pl:mixin:APP:simplebedrockmodel.mixins.json:client.GameRendererMixin,pl:mixin:APP:tacz.mixins.json:client.GameRendererMixin,pl:mixin:APP:journeymap.mixins.json:client.GameRendererInvoker,pl:mixin:APP:supplementaries-common.mixins.json:GameRendererMixin,pl:mixin:APP:create.mixins.json:client.GameRendererMixin,pl:mixin:APP:embeddium.mixins.json:features.gui.hooks.console.GameRendererMixin,pl:mixin:APP:securitycraft.mixins.json:camera.GameRendererMixin,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority,pl:mixin:A}
+	at net.minecraft.client.Minecraft.m_91383_(Minecraft.java:1146) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:718) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[forge-47.4.29.jar:?] {re:mixin,re:classloading,pl:mixin:APP:notenoughcrashes.forge.mixins.json:client.MixinMain,pl:mixin:A}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {re:mixin}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+Caused by: java.lang.ClassNotFoundException: mezz.jei.common.config.file.serializers.BooleanSerializer
+	at jdk.internal.loader.BuiltinClassLoader.loadClass(Unknown Source) ~[?:?] {}
+	at java.lang.ClassLoader.loadClass(Unknown Source) ~[?:?] {}
+	at cpw.mods.cl.ModuleClassLoader.loadClass(ModuleClassLoader.java:137) ~[securejarhandler-2.1.10.jar:?] {}
+	at java.lang.ClassLoader.loadClass(Unknown Source) ~[?:?] {}
+	at cpw.mods.cl.ModuleClassLoader.loadClass(ModuleClassLoader.java:137) ~[securejarhandler-2.1.10.jar:?] {}
+	at java.lang.ClassLoader.loadClass(Unknown Source) ~[?:?] {}
+	... 34 more
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Suspected Mods: 
+	Carbon Config Library (carbonconfig), Version: 1.20-2.0.2.1
+		at TRANSFORMER/carbonconfig@1.20-2.0.2.1/carbonconfiglib.plugins.jei.configs.JEILeaf.createTypes(JEILeaf.java:162)
+
+	FancyMenu (fancymenu), Version: 3.10.0
+		Mixin class: de.keksuccino.fancymenu.mixin.mixins.common.client.MixinScreen
+		Target: net.minecraft.client.gui.screens.Screen
+		at TRANSFORMER/minecraft@1.20.1/net.minecraft.client.gui.screens.Screen.wrapOperation$eod000$wrap_render_in_renderWithTooltip_FancyMenu(Screen.java:7260)
+Stacktrace:
+	at carbonconfiglib.plugins.jei.configs.JEILeaf.createTypes(JEILeaf.java:162) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.plugins.jei.configs.JEILeaf.<clinit>(JEILeaf.java:45) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.plugins.jei.configs.JEINode.getChildren(JEINode.java:41) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.api.node.IConfigFolderNode.isUnsaved(IConfigFolderNode.java:49) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.api.node.IConfigFolderNode.isUnsaved(IConfigFolderNode.java:50) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.nodes.FolderElement.needsSaving(FolderElement.java:149) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.screens.ConfigScreen.renderBackground(ConfigScreen.java:202) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at carbonconfiglib.gui.base.screen.BaseCarbonScreen.m_88315_(BaseCarbonScreen.java:86) ~[CarbonConfig-1.20-2.0.2.1.jar%23569!/:1.20-2.0.2.1] {re:classloading}
+	at net.minecraft.client.gui.screens.Screen.mixinextras$bridge$m_88315_$145(Screen.java) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.gui.screens.Screen.wrapOperation$eod000$wrap_render_in_renderWithTooltip_FancyMenu(Screen.java:7260) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.gui.screens.Screen.m_280264_(Screen.java:109) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraftforge.client.ForgeHooksClient.drawScreenInternal(ForgeHooksClient.java:428) ~[forge-1.20.1-47.4.29-universal.jar%23862!/:?] {re:mixin,re:classloading,pl:mixin:A}
+	at net.minecraftforge.client.ForgeHooksClient.drawScreen(ForgeHooksClient.java:421) ~[forge-1.20.1-47.4.29-universal.jar%23862!/:?] {re:mixin,re:classloading,pl:mixin:A}
+	at net.minecraft.client.renderer.GameRenderer.mixinextras$bridge$drawScreen$244(GameRenderer.java) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:APP:mixins.essential.json:client.renderer.MixinEntityRenderer_Zoom,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority_Pre,pl:mixin:APP:mixins.essential.json:events.Mixin_RenderTickEvent,pl:mixin:APP:mixins.essential.json:feature.sps.Mixin_FixServerStatusWhenUpdatingIcon,pl:mixin:APP:immediatelyfast-common.mixins.json:core.compat.MixinGameRenderer,pl:mixin:APP:valkyrienskies-common.mixins.json:client.renderer.MixinGameRenderer,pl:mixin:APP:enhancedvisuals.mixins.json:GameRendererMixin,pl:mixin:APP:entity_model_features.mixins.json:MixinGameRenderer,pl:mixin:APP:entity_model_features.mixins.json:accessor.Mixin_GuiEntityTester,pl:mixin:APP:entity_texture_features.mixins.json:MixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.IMixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.MixinGameRenderer,pl:mixin:APP:fancymenu.forge.mixins.json:client.MixinForgeGameRenderer,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererAccessor,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererMixin,pl:mixin:APP:ponder-common.mixins.json:client.accessor.GameRendererAccessor,pl:mixin:APP:supermartijn642corelib.mixins.json:GameRendererMixin,pl:mixin:APP:mixins.cofhcore.json:GameRendererMixin,pl:mixin:APP:zeta_forge.mixins.json:client.GameRenderMixin,pl:mixin:APP:cold_sweat.mixin.json:MixinAfterLevelRender,pl:mixin:APP:simplebedrockmodel.mixins.json:client.GameRendererMixin,pl:mixin:APP:tacz.mixins.json:client.GameRendererMixin,pl:mixin:APP:journeymap.mixins.json:client.GameRendererInvoker,pl:mixin:APP:supplementaries-common.mixins.json:GameRendererMixin,pl:mixin:APP:create.mixins.json:client.GameRendererMixin,pl:mixin:APP:embeddium.mixins.json:features.gui.hooks.console.GameRendererMixin,pl:mixin:APP:securitycraft.mixins.json:camera.GameRendererMixin,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority,pl:mixin:A}
+	at net.minecraft.client.renderer.GameRenderer.wrapOperation$epa000$wrapRenderScreenFancyMenu(GameRenderer.java:7597) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:APP:mixins.essential.json:client.renderer.MixinEntityRenderer_Zoom,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority_Pre,pl:mixin:APP:mixins.essential.json:events.Mixin_RenderTickEvent,pl:mixin:APP:mixins.essential.json:feature.sps.Mixin_FixServerStatusWhenUpdatingIcon,pl:mixin:APP:immediatelyfast-common.mixins.json:core.compat.MixinGameRenderer,pl:mixin:APP:valkyrienskies-common.mixins.json:client.renderer.MixinGameRenderer,pl:mixin:APP:enhancedvisuals.mixins.json:GameRendererMixin,pl:mixin:APP:entity_model_features.mixins.json:MixinGameRenderer,pl:mixin:APP:entity_model_features.mixins.json:accessor.Mixin_GuiEntityTester,pl:mixin:APP:entity_texture_features.mixins.json:MixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.IMixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.MixinGameRenderer,pl:mixin:APP:fancymenu.forge.mixins.json:client.MixinForgeGameRenderer,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererAccessor,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererMixin,pl:mixin:APP:ponder-common.mixins.json:client.accessor.GameRendererAccessor,pl:mixin:APP:supermartijn642corelib.mixins.json:GameRendererMixin,pl:mixin:APP:mixins.cofhcore.json:GameRendererMixin,pl:mixin:APP:zeta_forge.mixins.json:client.GameRenderMixin,pl:mixin:APP:cold_sweat.mixin.json:MixinAfterLevelRender,pl:mixin:APP:simplebedrockmodel.mixins.json:client.GameRendererMixin,pl:mixin:APP:tacz.mixins.json:client.GameRendererMixin,pl:mixin:APP:journeymap.mixins.json:client.GameRendererInvoker,pl:mixin:APP:supplementaries-common.mixins.json:GameRendererMixin,pl:mixin:APP:create.mixins.json:client.GameRendererMixin,pl:mixin:APP:embeddium.mixins.json:features.gui.hooks.console.GameRendererMixin,pl:mixin:APP:securitycraft.mixins.json:camera.GameRendererMixin,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority,pl:mixin:A}
+-- Screen render details --
+Details:
+	Screen name: carbonconfiglib.gui.screens.ConfigScreen
+	Mouse location: Scaled: (392, 224). Absolute: (1176.000000, 673.000000)
+	Screen size: Scaled: (640, 353). Absolute: (1920, 1057). Scale factor of 3.000000
+Stacktrace:
+	at net.minecraft.client.renderer.GameRenderer.m_109093_(GameRenderer.java:965) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:APP:mixins.essential.json:client.renderer.MixinEntityRenderer_Zoom,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority_Pre,pl:mixin:APP:mixins.essential.json:events.Mixin_RenderTickEvent,pl:mixin:APP:mixins.essential.json:feature.sps.Mixin_FixServerStatusWhenUpdatingIcon,pl:mixin:APP:immediatelyfast-common.mixins.json:core.compat.MixinGameRenderer,pl:mixin:APP:valkyrienskies-common.mixins.json:client.renderer.MixinGameRenderer,pl:mixin:APP:enhancedvisuals.mixins.json:GameRendererMixin,pl:mixin:APP:entity_model_features.mixins.json:MixinGameRenderer,pl:mixin:APP:entity_model_features.mixins.json:accessor.Mixin_GuiEntityTester,pl:mixin:APP:entity_texture_features.mixins.json:MixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.IMixinGameRenderer,pl:mixin:APP:fancymenu.mixins.json:client.MixinGameRenderer,pl:mixin:APP:fancymenu.forge.mixins.json:client.MixinForgeGameRenderer,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererAccessor,pl:mixin:APP:littletiles.mixins.json:client.render.GameRendererMixin,pl:mixin:APP:ponder-common.mixins.json:client.accessor.GameRendererAccessor,pl:mixin:APP:supermartijn642corelib.mixins.json:GameRendererMixin,pl:mixin:APP:mixins.cofhcore.json:GameRendererMixin,pl:mixin:APP:zeta_forge.mixins.json:client.GameRenderMixin,pl:mixin:APP:cold_sweat.mixin.json:MixinAfterLevelRender,pl:mixin:APP:simplebedrockmodel.mixins.json:client.GameRendererMixin,pl:mixin:APP:tacz.mixins.json:client.GameRendererMixin,pl:mixin:APP:journeymap.mixins.json:client.GameRendererInvoker,pl:mixin:APP:supplementaries-common.mixins.json:GameRendererMixin,pl:mixin:APP:create.mixins.json:client.GameRendererMixin,pl:mixin:APP:embeddium.mixins.json:features.gui.hooks.console.GameRendererMixin,pl:mixin:APP:securitycraft.mixins.json:camera.GameRendererMixin,pl:mixin:APP:mixins.essential.json:events.Mixin_GuiDrawScreenEvent_Priority,pl:mixin:A}
+	at net.minecraft.client.Minecraft.m_91383_(Minecraft.java:1146) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:718) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[forge-47.4.29.jar:?] {re:mixin,re:classloading,pl:mixin:APP:notenoughcrashes.forge.mixins.json:client.MixinMain,pl:mixin:A}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {re:mixin}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+
+
+-- Affected level --
+Details:
+	All players: 1 total; [LocalPlayer['Emanuele_246gi'/191, l='ClientLevel', x=647.80, y=-60.00, z=-116.83]]
+	Chunk stats: 529, 332
+	Level dimension: minecraft:overworld
+	Level spawn location: World: (0,-60,0), Section: (at 0,4,0 in 0,-4,0; chunk contains blocks 0,-64,0 to 15,511,15), Region: (0,0; contains chunks 0,0 to 31,31, blocks 0,-64,0 to 511,511,511)
+	Level time: 4463923 game time, 6000 day time
+	Server brand: forge
+	Server type: Integrated singleplayer server
+Stacktrace:
+	at net.minecraft.client.multiplayer.ClientLevel.m_6026_(ClientLevel.java:455) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:APP:embeddium.mixins.json:features.render.world.ClientLevelMixin,pl:mixin:APP:astikorcartsredux.mixins.json:client.ClientLevelMixin,pl:mixin:APP:mixins.recruits.json:client.ClientLevelMixin,pl:mixin:APP:mixins.essential.json:client.ClientWorldAccessor,pl:mixin:APP:mixins.essential.json:feature.particles.Mixin_AddParticleSystemToClientWorld,pl:mixin:APP:lithium.mixins.json:chunk.entity_class_groups.ClientWorldMixin,pl:mixin:APP:notenoughanimations.mixins.json:ClientLevelMixin,pl:mixin:APP:valkyrienskies-common.mixins.json:accessors.client.multiplayer.ClientLevelAccessor,pl:mixin:APP:valkyrienskies-common.mixins.json:client.world.MixinClientLevel,pl:mixin:APP:valkyrienskies-common.mixins.json:feature.block_tint.MixinClientLevel,pl:mixin:APP:valkyrienskies-common.mixins.json:feature.shipyard_entities.MixinClientLevel,pl:mixin:APP:booklinggear.mixins.json:preview.PreviewLevelMixin,pl:mixin:APP:doggytalents.mixins.json:ClientLevelMixinAccessor,pl:mixin:APP:adpother.mixins.json:minecraft.ClientLevelMixin,pl:mixin:APP:extragore.mixins.json:surface.ClientLevelSurfaceMixin,pl:mixin:APP:littletiles.mixins.json:client.level.ClientLevelMixin,pl:mixin:APP:entityculling.mixins.json:ClientWorldMixin,pl:mixin:APP:cold_sweat.mixin.json:MixinBlockUpdate$Client,pl:mixin:APP:naturalist.mixins.json:ClientLevelMixin,pl:mixin:APP:citadel.mixins.json:client.ClientLevelMixin,pl:mixin:APP:architectury.mixins.json:MixinClientLevel,pl:mixin:APP:createbigcannons-common.mixins.json:client.ClientLevelAccessor,pl:mixin:APP:journeymap.mixins.json:client.ClientLevelMixin,pl:mixin:APP:mixins.dynamicfx.sound.json:MixinClientWorld,pl:mixin:APP:mixins.dynamicfx.ambient.json:MixinClientLevelChunks,pl:mixin:APP:mtr.mixins.json:ClientWorldRenderingMixin,pl:mixin:APP:via_romana.mixins.json:client.ClientLevelMixin,pl:mixin:APP:supplementaries-common.mixins.json:ClientLevelMixin,pl:mixin:APP:sound_physics_remastered.mixins.json:ClientLevelMixin,pl:mixin:APP:embeddium.mixins.json:core.world.biome.ClientWorldMixin,pl:mixin:APP:embeddium.mixins.json:core.world.map.ClientWorldMixin,pl:mixin:APP:embeddium.mixins.json:features.render.world.sky.ClientWorldMixin,pl:mixin:A}
+	at net.minecraft.client.Minecraft.m_91354_(Minecraft.java:2319) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:735) ~[client-1.20.1-20230612.114412-srg.jar%23857!/:?] {re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:mixin,pl:accesstransformer:B,re:computing_frames,pl:accesstransformer:B,re:classloading,pl:accesstransformer:B,pl:mixin:A}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[forge-47.4.29.jar:?] {re:mixin,re:classloading,pl:mixin:APP:notenoughcrashes.forge.mixins.json:client.MixinMain,pl:mixin:A}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {re:mixin}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.29.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+
+
+-- Last reload --
+Details:
+	Reload number: 1
+	Reload reason: initial
+	Finished: Yes
+	Packs: tacz_resources, jaopca:inmemory, builtin/towntalk, vanilla, mod_resources, file/Stay_True_1.20.zip, file/Default-Dark-Mode-1.20-2023.7.0.zip, file/RealisticBellSound.zip, file/Better_Cats_V0.09.zip, file/Better_Dogs_V0.41.zip, file/Better_Farm_Animals_v0.08.zip, file/ImmersiveWeather_R12.zip, Moonlight Mods Dynamic Assets, inspirations:config_resources, quest_enhance, Essential Assets, essential
+
+-- System Details --
+Details:
+	Minecraft Version: 1.20.1
+	Minecraft Version ID: 1.20.1
+	Operating System: Windows 10 (amd64) version 10.0
+	Java Version: 17.0.8, Eclipse Adoptium
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode, sharing), Eclipse Adoptium
+	Memory: 1402606824 bytes (1337 MiB) / 10502537216 bytes (10016 MiB) up to 10502537216 bytes (10016 MiB)
+	CPUs: 8
+	Processor Vendor: GenuineIntel
+	Processor Name: Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
+	Identifier: Intel64 Family 6 Model 94 Stepping 3
+	Microarchitecture: Skylake (Client)
+	Frequency (GHz): 4.01
+	Number of physical packages: 1
+	Number of physical CPUs: 4
+	Number of logical CPUs: 8
+	Graphics card #0 name: NVIDIA GeForce GTX 1070
+	Graphics card #0 vendor: NVIDIA (0x10de)
+	Graphics card #0 VRAM (MB): 4095.00
+	Graphics card #0 deviceId: 0x1b81
+	Graphics card #0 versionInfo: DriverVersion=32.0.15.8278

@@ -1,0 +1,14 @@
+{
+  "kind": "mixin_crash_known",
+  "culpable": "vulkanmod",
+  "arreglo": {
+    "type": "disable_mod",
+    "file_name": "vulkanmod-0.4.2.jar"
+  },
+  "url": "https://github.com/QuiltMC/quilt-loader/issues/465",
+  "nota": "AlexIIL (colaborador de Quilt Loader) dijo que VulkanMod es incompatible con Sodium (la mixin de Sodium sobre RenderSystem falla); hay que elegir uno.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

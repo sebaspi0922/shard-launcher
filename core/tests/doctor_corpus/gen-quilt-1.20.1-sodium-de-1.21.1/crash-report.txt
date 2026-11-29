@@ -1,0 +1,233 @@
+---- Quilt Loader: Failed to load ----
+Date/Time: 2026/11/29 10:06:38.7811
+Quilt Loader Version: 0.24.0
+
+-- Error 1 --
+
+6 mods requires version [0.15.11, ∞) of fabricloader, which is missing!
+
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-resource-loader-v0-1.3.1+5b5275af19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-api-base-0.4.42+6573ed8c19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-renderer-api-v1-3.4.1+b4d813fc19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-block-view-api-v2-1.0.11+ebb2264e19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-rendering-fluids-v1-3.1.6+1daea21519.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-rendering-data-attachment-v1-0.3.49+73761d2e19.jar
+
+
+-- Error 2 --
+
+Sodium requires version [0.16.0, ∞) of fabricloader, which is missing!
+
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar
+
+
+-- Error 3 --
+
+Sodium requires version { [1.21, 1.21] U [1.21.1, 1.21.1] } of minecraft, which is missing!
+
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar
+
+
+-- Plugin State --
+
+Cycle number = 1
+Cycle Step = SOLVE
+
+Loaded Plugins (2):
+ - 'quilt_loader' (Builtin)
+ - 'quilted_fabric_loader' (Builtin)
+
+
+
+
+-- Mod Table --
+
+| Mod                                   | ID                                  | Version                | Plugin                | Flags | File Hash (SHA-1)                        | File(s)                                                                                           | Sub-File                                                                 |
+|---------------------------------------|-------------------------------------|------------------------|-----------------------|-------|------------------------------------------|---------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
+| Fabric API Base                       | fabric-api-base                     | 0.4.42+6573ed8c19      | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   | /META-INF/jars/fabric-api-base-0.4.42+6573ed8c19.jar                     |
+| Fabric BlockView API (v2)             | fabric-block-view-api-v2            | 1.0.11+ebb2264e19      | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   | /META-INF/jars/fabric-block-view-api-v2-1.0.11+ebb2264e19.jar            |
+| Fabric Renderer API (v1)              | fabric-renderer-api-v1              | 3.4.1+b4d813fc19       | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   | /META-INF/jars/fabric-renderer-api-v1-3.4.1+b4d813fc19.jar               |
+| Fabric Rendering Data Attachment (v1) | fabric-rendering-data-attachment-v1 | 0.3.49+73761d2e19      | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   | /META-INF/jars/fabric-rendering-data-attachment-v1-0.3.49+73761d2e19.jar |
+| Fabric Rendering Fluids (v1)          | fabric-rendering-fluids-v1          | 3.1.6+1daea21519       | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   | /META-INF/jars/fabric-rendering-fluids-v1-3.1.6+1daea21519.jar           |
+| Fabric Resource Loader (v0)           | fabric-resource-loader-v0           | 1.3.1+5b5275af19       | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   | /META-INF/jars/fabric-resource-loader-v0-1.3.1+5b5275af19.jar            |
+| Minecraft                             | minecraft                           | 1.20.1                 | quilt_loader          | ..    | 3ba4a30557a9b057760af4011f909ba619fc5125 | <game>/.cache/quilt_loader/remappedJars/minecraft-1.20.1-0.24.0/client-intermediary.jar           | /                                                                        |
+|                                       |                                     |                        |                       |       | 2ff9d747a77570a07a60d32ac77eb6162ad2a2d9 | <user>/.cache/shard-bench/data/libraries/com/mojang/datafixerupper/6.0.8/datafixerupper-6.0.8.jar | /                                                                        |
+|                                       |                                     |                        |                       |       | 5244ce82c3337bba4a196a3ce858bfaecc74404a | <user>/.cache/shard-bench/data/libraries/com/mojang/authlib/4.0.43/authlib-4.0.43.jar             | /                                                                        |
+|                                       |                                     |                        |                       |       |                                          | <user>/.cache/shard-bench/data/libraries/com/mojang/brigadier/1.1.8/brigadier-1.1.8.jar           | /                                                                        |
+| MixinExtras                           | mixinextras                         | 0.3.5                  | quilted_fabric_loader | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  | /META-INF/jars/mixinextras-fabric-0.3.5.jar                              |
+| MixinExtras                           | mixinextras                         | 0.3.5                  | quilted_fabric_loader | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  | /META-INF/jars/mixinextras-fabric-0.3.5.jar                              |
+| OpenJDK 64-Bit Server VM              | java                                | 17                     | quilt_loader          | ..    |                                          | <user>/.cache/shard-bench/data/java/17                                                            |                                                                          |
+| Quilt Loader                          | quilt_loader                        | 0.24.0                 | quilt_loader          | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  |                                                                          |
+| Quilt Loader                          | quilt_loader                        | 0.24.0                 | quilt_loader          | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  |                                                                          |
+| Sodium                                | sodium                              | 0.8.14-beta.3+mc1.21.1 | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   |                                                                          |
+| Sodium                                | sodium                              | 0.8.14-beta.3+mc1.21.1 | quilted_fabric_loader | ..    | 1291977c6adf83781e8580c6bb7315e0322d7064 | <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar                                                   |                                                                          |
+|---------------------------------------|-------------------------------------|------------------------|-----------------------|-------|------------------------------------------|---------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
+
+
+-- Mod Details --
+
+Joined path [4]:
+ - '<game>/.cache/quilt_loader/remappedJars/minecraft-1.20.1-0.24.0/client-intermediary.jar'
+ - '<user>/.cache/shard-bench/data/libraries/com/mojang/datafixerupper/6.0.8/datafixerupper-6.0.8.jar'
+ - '<user>/.cache/shard-bench/data/libraries/com/mojang/authlib/4.0.43/authlib-4.0.43.jar'
+ - '<user>/.cache/shard-bench/data/libraries/com/mojang/brigadier/1.1.8/brigadier-1.1.8.jar'
+mod:
+###############################
+#  Loaded by  'quilt_loader'  #
+#  Name     = 'Minecraft'     #
+#  ID       = 'minecraft'     #
+#  Version  = '1.20.1'        #
+#  LoadType = IF_REQUIRED     #
+#  Depends on 'java' [17, ∞)  #
+###############################
+
+<mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar:
+###############################################################################
+#  Loaded by  'quilted_fabric_loader'                                         #
+#  Name     = 'Sodium'                                                        #
+#  ID       = 'sodium'                                                        #
+#  Version  = '0.8.14-beta.3+mc1.21.1'                                        #
+#  LoadType = IF_POSSIBLE                                                     #
+#  Provides   'indium' 0.8.14-beta.3+mc1.21.1                                 #
+#  Depends on 'minecraft' { [1.21, 1.21] U [1.21.1, 1.21.1] }                 #
+#  Depends on 'fabricloader' [0.16.0, ∞)                                      #
+#  Depends on 'fabric-block-view-api-v2' (-∞, ∞)                              #
+#  Depends on 'fabric-renderer-api-v1' (-∞, ∞)                                #
+#  Depends on 'fabric-rendering-data-attachment-v1' (-∞, ∞)                   #
+#  Depends on 'fabric-rendering-fluids-v1' [2.0.0, ∞)                         #
+#  Depends on 'fabric-resource-loader-v0' (-∞, ∞)                             #
+#  Breaks  on 'embeddium' (-∞, ∞)                                             #
+#  Breaks  on 'optifabric' (-∞, ∞)                                            #
+#  Breaks  on 'canvas' (-∞, ∞)                                                #
+#  Breaks  on 'vulkanmod' (-∞, ∞)                                             #
+#  Breaks  on 'sodium-blendingregistry' (-∞, ∞)                               #
+#  Breaks  on 'ocrenderfix_sodium' (-∞, ∞)                                    #
+#  Breaks  on 'betterfpsdist' (-∞, 1.21-4.5]                                  #
+#  Breaks  on 'bobby' (-∞, 5.2.4)                                             #
+#  Breaks  on 'chunksfadein' (-∞, 3.0.22-1.21)                                #
+#  Breaks  on 'cull-less-leaves' (-∞, 1.3.0]                                  #
+#  Breaks  on 'cullleaves' (-∞, 3.4.0-fabric]                                 #
+#  Breaks  on 'custom_hud' (-∞, 3.4.2)                                        #
+#  Breaks  on 'farsight' (-∞, 1.21-4.3]                                       #
+#  Breaks  on 'iceberg' (-∞, 1.3.3)                                           #
+#  Breaks  on 'iris' (-∞, 1.8.13)                                             #
+#  Breaks  on 'movingelevators' (-∞, 1.4.7]                                   #
+#  Breaks  on 'notenoughcrashes' (-∞, 4.4.8)                                  #
+#  Breaks  on 'noxesium' (-∞, 2.3.3)                                          #
+#  Breaks  on 'reeses-sodium-options' (-∞, 1.8.0)                             #
+#  Breaks  on 'sodium-extra' (-∞, 0.8.7)                                      #
+#  Breaks  on 'sspb' (-∞, 4.1.0)                                              #
+#  Breaks  on 'moreculling' (-∞, 1.0.8)                                       #
+#  Breaks  on 'simply-no-shading' (-∞, 7.6.2)                                 #
+#  Breaks  on 'betterend' (-∞, 21.0.11]                                       #
+#  Breaks  on 'sodiumoptionsapi' (-∞, ∞)                                      #
+#  Breaks  on 'sodiumoptionsmodcompat' (-∞, ∞)                                #
+#  Breaks  on 'sodiumextras' (-∞, ∞)                                          #
+#  Breaks  on 'sodiumdynamiclights' (-∞, ∞)                                   #
+#  Breaks  on 'sodiumleafculling' (-∞, ∞)                                     #
+#                                                                             #
+#  Contained Jars (6):                                                        #
+#                                                                             #
+#  /META-INF/jars/fabric-api-base-0.4.42+6573ed8c19.jar:                      #
+#  +------------------------------------------+                               #
+#  |  Loaded by  'quilted_fabric_loader'      |                               #
+#  |  Name     = 'Fabric API Base'            |                               #
+#  |  ID       = 'fabric-api-base'            |                               #
+#  |  Version  = '0.4.42+6573ed8c19'          |                               #
+#  |  LoadType = IF_POSSIBLE                  |                               #
+#  |  Depends on 'fabricloader' [0.15.11, ∞)  |                               #
+#  +------------------------------------------+                               #
+#                                                                             #
+#  /META-INF/jars/fabric-block-view-api-v2-1.0.11+ebb2264e19.jar:             #
+#  +------------------------------------------+                               #
+#  |  Loaded by  'quilted_fabric_loader'      |                               #
+#  |  Name     = 'Fabric BlockView API (v2)'  |                               #
+#  |  ID       = 'fabric-block-view-api-v2'   |                               #
+#  |  Version  = '1.0.11+ebb2264e19'          |                               #
+#  |  LoadType = IF_POSSIBLE                  |                               #
+#  |  Depends on 'fabricloader' [0.15.11, ∞)  |                               #
+#  +------------------------------------------+                               #
+#                                                                             #
+#  /META-INF/jars/fabric-renderer-api-v1-3.4.1+b4d813fc19.jar:                #
+#  +--------------------------------------------------+                       #
+#  |  Loaded by  'quilted_fabric_loader'              |                       #
+#  |  Name     = 'Fabric Renderer API (v1)'           |                       #
+#  |  ID       = 'fabric-renderer-api-v1'             |                       #
+#  |  Version  = '3.4.1+b4d813fc19'                   |                       #
+#  |  LoadType = IF_POSSIBLE                          |                       #
+#  |  Depends on 'fabricloader' [0.15.11, ∞)          |                       #
+#  |  Depends on 'minecraft' [1.15-alpha.19.39.a, ∞)  |                       #
+#  |  Depends on 'fabric-api-base' (-∞, ∞)            |                       #
+#  +--------------------------------------------------+                       #
+#                                                                             #
+#  /META-INF/jars/fabric-rendering-data-attachment-v1-0.3.49+73761d2e19.jar:  #
+#  +------------------------------------------------------+                   #
+#  |  Loaded by  'quilted_fabric_loader'                  |                   #
+#  |  Name     = 'Fabric Rendering Data Attachment (v1)'  |                   #
+#  |  ID       = 'fabric-rendering-data-attachment-v1'    |                   #
+#  |  Version  = '0.3.49+73761d2e19'                      |                   #
+#  |  LoadType = IF_POSSIBLE                              |                   #
+#  |  Depends on 'fabricloader' [0.15.11, ∞)              |                   #
+#  |  Depends on 'fabric-block-view-api-v2' (-∞, ∞)       |                   #
+#  +------------------------------------------------------+                   #
+#                                                                             #
+#  /META-INF/jars/fabric-rendering-fluids-v1-3.1.6+1daea21519.jar:            #
+#  +---------------------------------------------+                            #
+#  |  Loaded by  'quilted_fabric_loader'         |                            #
+#  |  Name     = 'Fabric Rendering Fluids (v1)'  |                            #
+#  |  ID       = 'fabric-rendering-fluids-v1'    |                            #
+#  |  Version  = '3.1.6+1daea21519'              |                            #
+#  |  LoadType = IF_POSSIBLE                     |                            #
+#  |  Depends on 'fabricloader' [0.15.11, ∞)     |                            #
+#  |  Depends on 'fabric-api-base' (-∞, ∞)       |                            #
+#  +---------------------------------------------+                            #
+#                                                                             #
+#  /META-INF/jars/fabric-resource-loader-v0-1.3.1+5b5275af19.jar:             #
+#  +--------------------------------------------+                             #
+#  |  Loaded by  'quilted_fabric_loader'        |                             #
+#  |  Name     = 'Fabric Resource Loader (v0)'  |                             #
+#  |  ID       = 'fabric-resource-loader-v0'    |                             #
+#  |  Version  = '1.3.1+5b5275af19'             |                             #
+#  |  LoadType = IF_POSSIBLE                    |                             #
+#  |  Depends on 'fabricloader' [0.15.11, ∞)    |                             #
+#  +--------------------------------------------+                             #
+#                                                                             #
+###############################################################################
+
+<user>/.cache/shard-bench/data/java/17:
+###########################################
+#  Loaded by  'quilt_loader'              #
+#  Name     = 'OpenJDK 64-Bit Server VM'  #
+#  ID       = 'java'                      #
+#  Version  = '17'                        #
+#  LoadType = IF_REQUIRED                 #
+###########################################
+
+<user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar:
+###############################################################
+#  Loaded by  'quilt_loader'                                  #
+#  Name     = 'Quilt Loader'                                  #
+#  ID       = 'quilt_loader'                                  #
+#  Version  = '0.24.0'                                        #
+#  LoadType = IF_REQUIRED                                     #
+#  Provides   'fabricloader' 0.15.7                           #
+#  Depends on 'mixinextras' (-∞, ∞)                           #
+#                                                             #
+#  Contained Jars (1):                                        #
+#                                                             #
+#  /META-INF/jars/mixinextras-fabric-0.3.5.jar:               #
+#  +-------------------------------------------------------+  #
+#  |  Loaded by  'quilted_fabric_loader'                   |  #
+#  |  Name     = 'MixinExtras'                             |  #
+#  |  ID       = 'mixinextras'                             |  #
+#  |  Version  = '0.3.5'                                   |  #
+#  |  LoadType = IF_POSSIBLE                               |  #
+#  |  Provides   'com_github_llamalad7_mixinextras' 0.3.5  |  #
+#  |  Depends on 'fabricloader' [0.14.25, ∞)               |  #
+#  +-------------------------------------------------------+  #
+#                                                             #
+###############################################################
+
+
+
+---- end of report ----

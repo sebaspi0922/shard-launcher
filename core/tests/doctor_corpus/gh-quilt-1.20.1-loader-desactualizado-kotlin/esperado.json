@@ -1,0 +1,14 @@
+{
+  "kind": "loader_outdated",
+  "kind_nuevo": true,
+  "culpable": null,
+  "arreglo": {
+    "type": "reinstall_loader"
+  },
+  "url": "https://github.com/QuiltMC/quilted-fabric-api/issues/183",
+  "nota": "OroArmor (miembro de Quilt): 'actualiza tu instalacion de Quilt Loader'; con Quilt Loader 0.29.0 el remapeo de mods Kotlin (Inventory Profiles Next) falla con StringIndexOutOfBoundsException en TinyRemapper.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": true
+}

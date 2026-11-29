@@ -1,0 +1,17 @@
+[09:58:38] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.20.1
+[09:58:38] [main/INFO]: Fabric is preparing JARs on first launch, this may take a few seconds...
+[09:58:38] [main/WARN]: Mod resolution failed
+[09:58:38] [main/INFO]: Immediate reason: [HARD_DEP_INCOMPATIBLE_PRESELECTED fabric-api 0.116.18+1.21.1 {depends java @ [>=21]}, ROOT_FORCELOAD_SINGLE fabric-api 0.116.18+1.21.1]
+[09:58:38] [main/INFO]: Reason: [HARD_DEP fabric-api 0.116.18+1.21.1 {depends java @ [>=21]}]
+[09:58:38] [main/INFO]: Fix: add [], remove [], replace [[java 17] -> add:java 21 ([[21,∞)])]
+[09:58:38] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Replace 'OpenJDK 64-Bit Server VM' (java) 17 with version 21 or later.
+More details:
+	 - Mod 'Fabric API' (fabric-api) 0.116.18+1.21.1 requires version 21 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 17!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66) [fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23) [fabric-loader-0.20.1.jar:?]

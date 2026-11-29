@@ -1,0 +1,12 @@
+{
+  "kind": "client_mod_on_server",
+  "kind_nuevo": true,
+  "culpable": null,
+  "arreglo": null,
+  "url": "https://github.com/Creators-of-Create/Create/issues/10769",
+  "nota": "VoidLeech (colaborador de Create) respondio 'quita todos los mods solo de cliente del servidor': Create falla al cargar en el servidor dedicado con ClassMetadataNotFoundException: net.minecraft.client.Minecraft.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

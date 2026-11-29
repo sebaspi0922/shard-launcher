@@ -1,0 +1,12 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "fabric-api",
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "fabric-api"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-26.3-falta-fabric-api",
+  "reservado": false,
+  "cerro_solo": true
+}

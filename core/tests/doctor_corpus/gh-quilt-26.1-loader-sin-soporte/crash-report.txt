@@ -1,0 +1,24 @@
+---- Crashed! ----
+Date/Time: 2026/05/20 20:03:53.7278 [-0700]
+Quilt Loader Version: 0.29.2
+
+-- Crash --
+
+java.lang.IllegalStateException: Requested target namespace intermediary not loaded. To continue without mappings, set the target namespace to 'official' with -Dloader.experimental.minecraft.targetNamespace=official
+	at org.quiltmc.loader.impl.game.MappingConfigurationImpl.initialize(MappingConfigurationImpl.java:232)
+	at org.quiltmc.loader.impl.game.MappingConfigurationImpl.matches(MappingConfigurationImpl.java:91)
+	at org.quiltmc.loader.impl.game.GameProviderHelper.deobfuscate(GameProviderHelper.java:176)
+	at org.quiltmc.loader.impl.game.minecraft.MinecraftGameProvider.initialize(MinecraftGameProvider.java:394)
+	at org.quiltmc.loader.impl.launch.knot.Knot.init(Knot.java:144)
+	at org.quiltmc.loader.impl.launch.knot.Knot.launch(Knot.java:79)
+	at org.quiltmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:28)
+
+
+-- Mods --
+
+| Index | Mod          | ID           | Version | Type      | File Hash (SHA-1) | File(s) |
+|------:|--------------|--------------|---------|-----------|-------------------|---------|
+|       | Quilt Loader | quilt_loader | 0.29.2  | !missing! |                   |         |
+|------:|--------------|--------------|---------|-----------|-------------------|---------|
+Mod Table Version: 2
+Plugin Types: {}

@@ -1,0 +1,14 @@
+{
+  "kind": "java_version_mismatch",
+  "culpable": "immediatelyfast",
+  "arreglo": {
+    "type": "install_java",
+    "major": 21
+  },
+  "url": "https://github.com/RaphiMC/ImmediatelyFast/issues/470",
+  "nota": "RaphiMC (autor de ImmediatelyFast): el fallo al iniciar la compatibilidad con Iris con Java 25 viene de una libreria del mod; mientras tanto hay que usar Java 21 (recomendada para 1.21.x). Luego lo arreglo en un snapshot.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

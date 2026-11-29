@@ -1,0 +1,13 @@
+{
+  "kind": "sano",
+  "tambien": [
+    "low_memory_for_mods"
+  ],
+  "culpable": null,
+  "arreglo": null,
+  "nota": "Con -Xmx300M el juego llega al menú: control sin crash (un aviso de poca memoria también vale).",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-memoria-300",
+  "reservado": false,
+  "cerro_solo": false
+}

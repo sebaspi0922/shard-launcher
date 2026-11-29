@@ -1,0 +1,13 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "mezz_config",
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "mezz_config"
+  },
+  "nota": "Iba a ser un caso de memoria; JEI reciente pide mezz_config y NeoForge para antes. Queda como dependencia faltante.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-neoforge-1.21.1-memoria-256",
+  "reservado": false,
+  "cerro_solo": false
+}

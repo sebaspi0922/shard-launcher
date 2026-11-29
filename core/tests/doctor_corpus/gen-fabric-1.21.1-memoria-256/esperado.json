@@ -1,0 +1,15 @@
+{
+  "kind": "bad_jvm_flag",
+  "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-Xmx256M"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-memoria-256",
+  "reservado": false,
+  "cerro_solo": true,
+  "tambien": [
+    "bad_jvm_flag_unknown"
+  ],
+  "nota": "-Xmx256M en los argumentos queda por debajo del -Xms512M que pone Shard: la JVM no arranca («Initial heap size set to a larger value than the maximum heap size»)."
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "loader_unsupported_mc_version",
+  "kind_nuevo": true,
+  "culpable": null,
+  "arreglo": {
+    "type": "reinstall_loader"
+  },
+  "url": "https://github.com/QuiltMC/quilt-loader/issues/497",
+  "nota": "MrCat12-Studios (contribuidor de Quilt Loader): Quilt 0.29.2 no sabe arrancar 26.1 (sin mapeos intermediary); se arregla con la ultima beta del loader o con -Dloader.experimental.minecraft.targetNamespace=official; el autor confirmo que funciono.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

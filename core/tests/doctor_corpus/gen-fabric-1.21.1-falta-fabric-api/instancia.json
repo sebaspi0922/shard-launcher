@@ -1,0 +1,16 @@
+{
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "continuity-3.0.0+1.21.jar",
+      "id": "continuity",
+      "enabled": true
+    }
+  ]
+}

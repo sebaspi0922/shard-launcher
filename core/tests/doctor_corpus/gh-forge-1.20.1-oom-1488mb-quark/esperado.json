@@ -1,0 +1,13 @@
+{
+  "kind": "out_of_memory",
+  "culpable": null,
+  "arreglo": {
+    "type": "set_memory"
+  },
+  "url": "https://github.com/VazkiiMods/Quark/issues/5344",
+  "nota": "quat1024 (colaboradora de Quark): 'java.lang.OutOfMemoryError: Java heap space, te estas quedando sin memoria; Quark anade mucho contenido' (el juego corria con -Xmx1488M, via PojavLauncher).",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

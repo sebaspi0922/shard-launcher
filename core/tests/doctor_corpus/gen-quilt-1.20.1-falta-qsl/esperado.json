@@ -1,0 +1,16 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "fabric-api",
+  "tambien_culpable": [
+    "qsl",
+    "quilted_fabric_api"
+  ],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "qsl"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-quilt-1.20.1-falta-qsl",
+  "reservado": false,
+  "cerro_solo": true
+}

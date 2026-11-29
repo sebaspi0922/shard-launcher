@@ -1,0 +1,12 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "balm",
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "balm"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-neoforge-1.21.1-falta-balm",
+  "reservado": false,
+  "cerro_solo": false
+}

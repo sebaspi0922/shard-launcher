@@ -179,9 +179,159 @@ fn argumento_jvm_fuera_de_la_lista_vacia_o_no() {
         Some(FixAction::ClearJvmArgs)
     );
 
-    let d = analyze(&log(text));
-    let n = get(&d, "bad_jvm_flag_no_custom_args");
-    assert_eq!(n.fix, None);
+    // Sin argumentos propios, la opción la puso el launcher o el loader: la Java
+    // es más antigua de lo que pide el juego (Java 8 con Fabric 0.20 o Forge 1.20).
+    let mut input = log(text);
+    input.required_java = Some(17);
+    let d = analyze(&input);
+    let j = get(&d, "java_version_mismatch");
+    assert_eq!(j.fix, Some(FixAction::InstallJava { major: 17 }));
+}
+
+#[test]
+fn xmx_menor_que_xms() {
+    let mut input = log(
+        "Error occurred during initialization of VM\nInitial heap size set to a larger value than the maximum heap size\n",
+    );
+    input.jvm_args = vec!["-Xmx256M".into()];
+    let d = analyze(&input);
+    assert_eq!(
+        get(&d, "bad_jvm_flag").fix,
+        Some(FixAction::RemoveJvmArg {
+            arg: "-Xmx256M".into()
+        })
+    );
+}
+
+#[test]
+fn fabric_pide_otra_java() {
+    let d = analyze(&log(
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Fabric API' (fabric-api) 0.167.0+26.3 requires version 25 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 21!\n",
+    ));
+    assert_eq!(d[0].kind, "java_version_mismatch");
+    assert_eq!(d[0].fix, Some(FixAction::InstallJava { major: 25 }));
+    assert!(!kinds(&d).contains(&"dependency_version_mismatch"));
+}
+
+#[test]
+fn mod_para_otra_version_de_minecraft() {
+    let mut input = log(
+        "\t - Mod 'Sodium' (sodium) 0.5.13+mc1.20.1 requires version 1.20.1 of 'Minecraft' (minecraft), but only the wrong version is present: 1.21.1!\n",
+    );
+    input.mods = vec![m("sodium-fabric-0.5.13+mc1.20.1.jar")];
+    let d = get(&analyze(&input), "dependency_version_mismatch").clone();
+    assert_eq!(
+        d.culprit.as_deref(),
+        Some("sodium-fabric-0.5.13+mc1.20.1.jar")
+    );
+    assert_eq!(
+        d.fix,
+        Some(FixAction::DisableMod {
+            file_name: "sodium-fabric-0.5.13+mc1.20.1.jar".into()
+        })
+    );
+}
+
+#[test]
+fn quilt_mod_para_otra_version_del_loader() {
+    let mut input = log(
+        "6 mods requires version [0.15.11, ∞) of fabricloader, which is missing!\nSodium requires version [0.16.0, ∞) of fabricloader, which is missing!\n",
+    );
+    input.mods = vec![m("sodium-fabric-0.8.14-beta.3+mc1.21.1.jar")];
+    let d = analyze(&input);
+    assert_eq!(d[0].kind, "dependency_version_mismatch");
+    assert_eq!(
+        d[0].culprit.as_deref(),
+        Some("sodium-fabric-0.8.14-beta.3+mc1.21.1.jar")
+    );
+}
+
+#[test]
+fn forge_1_20_falta_dependencia() {
+    let d = analyze(&crash(
+        "---- Minecraft Crash Report ----\n\tFailure message: Mod waystones requires balm 7.3.28 or above\n\t\tCurrently, balm is not installed\n",
+    ));
+    let m = get(&d, "missing_dependency");
+    assert_eq!(m.culprit.as_deref(), Some("balm"));
+    assert!(!kinds(&d).contains(&"forge_mod_resolution_failed"));
+}
+
+#[test]
+fn forge_1_20_mod_para_otra_version() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\n\tFailure message: Mod jei requires mezz_config 0.6.10 or above\n\t\tCurrently, mezz_config is not installed\n\tFailure message: Mod jei requires minecraft between 1.19 and 1.19.2 (inclusive)\n\t\tCurrently, minecraft is 1.20.1\n",
+    );
+    input.mods = vec![m("jei-1.19.2-forge-11.81.0.1103.jar")];
+    let all = analyze(&input);
+    let d = get(&all, "forge_dependency_version_mismatch").clone();
+    assert_eq!(
+        d.culprit.as_deref(),
+        Some("jei-1.19.2-forge-11.81.0.1103.jar")
+    );
+    assert!(!kinds(&all).contains(&"missing_dependency"));
+}
+
+#[test]
+fn fabric_breaks_entre_mods() {
+    let d = analyze(&log(
+        "[main/ERROR]: Incompatible mods found!\n\t - Mod 'Sodium' (sodium) 0.9.4-beta.2+mc26.3 is incompatible with version 1.12.0 or earlier of mod 'Iris' (iris), yet a conflicting version is present: 1.11.7+mc26.3!\n",
+    ));
+    let w = get(&d, "dependency_version_mismatch");
+    assert_eq!(w.culprit.as_deref(), Some("sodium"));
+    assert_eq!(param(w, "required_by"), "iris");
+}
+
+#[test]
+fn quilt_mods_duplicados() {
+    let mut input = log(
+        "-- Error 1 --\n\nDuplicate mandatory mod ids [lithium]\n- <mods>/lithium-fabric-mc1.20.1-0.11.2.jar\n- <mods>/lithium-fabric-mc1.20.1-0.11.4.jar\n",
+    );
+    input.mods = vec![
+        m("lithium-fabric-mc1.20.1-0.11.2.jar"),
+        m("lithium-fabric-mc1.20.1-0.11.4.jar"),
+    ];
+    let d = get(&analyze(&input), "duplicate_mods").clone();
+    assert_eq!(d.culprit.as_deref(), Some("lithium"));
+    assert!(d.fix.is_some());
+}
+
+#[test]
+fn loader_salta_jar_de_otro_loader_sin_crash() {
+    let mut input = log(
+        "[main/WARN] [loading.moddiscovery.ModDiscoverer/SCAN]: Skipping jar. File mods/lithium-fabric-0.15.4+mc1.21.1.jar is a Fabric mod and cannot be loaded\n",
+    );
+    input.loader = LoaderKind::NeoForge;
+    input.mods = vec![m("lithium-fabric-0.15.4+mc1.21.1.jar")];
+    let d = get(&analyze(&input), "wrong_loader_mod").clone();
+    assert_eq!(d.severity, Severity::Warning);
+    assert_eq!(
+        d.culprit.as_deref(),
+        Some("lithium-fabric-0.15.4+mc1.21.1.jar")
+    );
+
+    let mut input = log(
+        "[main/WARN]: Found 1 non-fabric mod:\n\t- ferritecore-7.0.3-neoforge.jar\n[main/INFO]: x\n",
+    );
+    input.loader = LoaderKind::Fabric;
+    input.mods = vec![m("ferritecore-7.0.3-neoforge.jar")];
+    assert!(kinds(&analyze(&input)).contains(&"wrong_loader_mod"));
+}
+
+#[test]
+fn opengl_no_soportado_en_26() {
+    let d = analyze(&log(
+        "[Render thread/ERROR]: Failed to create backend OpenGL\ncom.mojang.renderpearl.api.device.BackendCreationException: OpenGL is not supported: Could not retrieve OpenGL functions\n",
+    ));
+    assert_eq!(d[0].kind, "vanilla_opengl_not_supported");
+}
+
+#[test]
+fn optifine_en_la_traza() {
+    let mut input = crash(
+        "---- Minecraft Crash Report ----\njava.lang.UnsupportedOperationException\n\tat net.optifine.util.ResUtils.collectFiles(ResUtils.java:58)\n",
+    );
+    input.mods = vec![m("OptiFine_1.20.1_HD_U_I6.jar")];
+    assert_eq!(analyze(&input)[0].kind, "optifine_incompatibility");
 }
 
 #[test]

@@ -1,0 +1,12 @@
+{
+  "kind": "mixin_crash_known",
+  "culpable": "lithium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "nota": "Lithium de 1.20.1 sin `depends`, forzado en 1.21.1.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-mixin-lithium-forzado",
+  "reservado": true,
+  "cerro_solo": true
+}

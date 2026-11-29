@@ -417,6 +417,29 @@ re!(UNRECOGNIZED_VM, r"unrecognized vm option '([^'\n]+)'");
 re!(UNRECOGNIZED_OPT, r"unrecognized option:?\s*([^\s]+)");
 
 fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
+    let args = &ctx.input.jvm_args;
+    // -Xmx en los argumentos por debajo del -Xms que pone el launcher.
+    if ctx.has("initial heap size set to a larger value than the maximum heap size") {
+        let xmx = args
+            .iter()
+            .rev()
+            .find(|a| a.to_lowercase().starts_with("-xmx"));
+        let mut d = Diagnosis::new(
+            "bad_jvm_flag",
+            Category::JvmArgs,
+            Severity::Critical,
+            ctx.conf(85, &["initial heap size"]),
+            "Memoria máxima menor que la inicial",
+            "El -Xmx de los argumentos de la instancia es menor que la memoria inicial. Quítalo y fija la memoria en los ajustes de la instancia.",
+        );
+        if let Some(arg) = xmx {
+            d = d
+                .culprit(arg.clone())
+                .fix(FixAction::RemoveJvmArg { arg: arg.clone() });
+        }
+        out.push(d);
+        return;
+    }
     let token = UNRECOGNIZED_VM
         .captures(&ctx.all)
         .or_else(|| UNRECOGNIZED_OPT.captures(&ctx.all))
@@ -437,7 +460,6 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if token.is_none() && !generic_hit {
         return;
     }
-    let args = &ctx.input.jvm_args;
     let base = if token.is_some() { 85 } else { 45 };
     let needles = [
         "unrecognized",
@@ -450,6 +472,26 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             .then(|| args.iter().find(|a| a.to_lowercase().contains(&t)))
             .flatten()
     });
+    // Una opción que el usuario no puso la añadió el launcher o el loader: si
+    // la JVM no la conoce, la Java es más antigua de lo que pide el juego.
+    if let (Some(t), None, true) = (&token, culprit, args.is_empty()) {
+        let mut d = Diagnosis::new(
+            "java_version_mismatch",
+            Category::Java,
+            Severity::Critical,
+            ctx.conf(70, &needles),
+            "Versión de Java incompatible",
+            format!("La Java en uso no reconoce la opción {t}, que no está en los argumentos de la instancia: la añade el launcher o el loader, así que la Java es más antigua de lo que pide el juego (o viene de JAVA_TOOL_OPTIONS)."),
+        )
+        .param("flag", t);
+        if let Some(r) = ctx.input.required_java {
+            d = d
+                .param("required", r)
+                .fix(FixAction::InstallJava { major: r });
+        }
+        out.push(d);
+        return;
+    }
     let d = match (culprit, args.is_empty()) {
         (Some(arg), _) => Diagnosis::new(
             "bad_jvm_flag",
@@ -565,7 +607,16 @@ re!(
     FORGE_DEP,
     r"mod id: '([^']+)', requested by: '([^']+)', expected range: '([^']+)', actual version: '([^']+)'"
 );
+re!(
+    FORGE_FAILURE,
+    r"failure message: mod ([a-z0-9_\-]+) requires ([a-z0-9_\-]+) ([^\n]+)\n\s*currently, [a-z0-9_\-]+ is ([^\n]+)"
+);
 re!(REQUIRES_LINE, r"(?m)^.*\brequires\b.*$");
+re!(
+    BREAKS_LINE,
+    r"(?m)^.*\bis incompatible with\b.*\byet a conflicting version is present\b.*$"
+);
+re!(FIRST_NUMBER, r"(\d+)");
 re!(PAREN_ID, r"\(([a-z0-9_\-]+)\)");
 re!(WORD_ID, r"^(?:mod\s+)?'?([a-z0-9_\-]+)");
 
@@ -605,9 +656,17 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
         let Some(dependency) = dependency else {
             continue;
         };
+        // Fabric pone el id entre paréntesis; Quilt solo el nombre («Sodium requires…»).
+        let required_by = PAREN_ID
+            .captures(before)
+            .map(|c| c[1].to_owned())
+            .or_else(|| {
+                let name = before.rsplit([':', '-', ']']).next()?.trim();
+                (!name.is_empty()).then(|| name.to_owned())
+            });
         let issue = DepIssue {
             dependency,
-            required_by: PAREN_ID.captures(before).map(|c| c[1].to_owned()),
+            required_by,
             expected: Some(after[..of_pos].trim().to_owned()).filter(|s| !s.is_empty()),
             actual: None,
         };
@@ -617,8 +676,36 @@ fn fabric_dep_issues(text: &str) -> (Vec<DepIssue>, Vec<DepIssue>) {
             wrong.push(issue)
         }
     }
+    // «Mod A is incompatible with version X of mod B, yet a conflicting version is
+    // present»: A declara `breaks` contra B. Fabric propone cambiar A.
+    for m in BREAKS_LINE.find_iter(text) {
+        let ids: Vec<String> = PAREN_ID
+            .captures_iter(m.as_str())
+            .map(|c| c[1].to_owned())
+            .collect();
+        if let [declarer, .., target] = ids.as_slice() {
+            wrong.push(DepIssue {
+                dependency: declarer.clone(),
+                required_by: Some(target.clone()),
+                expected: None,
+                actual: None,
+            });
+        }
+    }
     (missing, wrong)
 }
+
+/// Dependencias que no son mods: si fallan, el mod que las pide es para otra
+/// versión del juego o del loader.
+const PLATFORM_IDS: [&str; 7] = [
+    "minecraft",
+    "fabricloader",
+    "fabric-loader",
+    "quilt_loader",
+    "forge",
+    "neoforge",
+    "javafml",
+];
 
 fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let forge_key = [
@@ -642,12 +729,92 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             wrong.push(issue)
         }
     }
+    // Forge 1.20.x: «Failure message: Mod X requires Y 1.0 or above / Currently, Y is …».
+    for c in FORGE_FAILURE.captures_iter(&ctx.all) {
+        forge = true;
+        let issue = DepIssue {
+            dependency: c[2].to_owned(),
+            required_by: Some(c[1].to_owned()),
+            expected: Some(c[3].trim().to_owned()),
+            actual: Some(c[4].trim().to_owned()),
+        };
+        if c[4].contains("not installed") {
+            missing.push(issue)
+        } else {
+            wrong.push(issue)
+        }
+    }
     let (fm, fw) = fabric_dep_issues(&ctx.all);
     missing.extend(fm);
     wrong.extend(fw);
+
+    // Java pedida por un mod: es un problema de Java, no de mods.
+    let is_java = |i: &DepIssue| i.dependency == "java";
+    let java_found = missing.iter().chain(&wrong).any(is_java);
+    if let Some(j) = missing.iter().chain(&wrong).find(|i| is_java(i))
+        && !has_kind(out, &["java_version_mismatch"])
+    {
+        let required = j
+            .expected
+            .as_deref()
+            .and_then(|e| FIRST_NUMBER.captures(e))
+            .and_then(|c| c[1].parse::<u32>().ok())
+            .or(ctx.input.required_java);
+        let mut d = Diagnosis::new(
+            "java_version_mismatch",
+            Category::Java,
+            Severity::Critical,
+            ctx.conf(90, &["(java)"]),
+            "Versión de Java incompatible",
+            match required {
+                Some(r) => format!("Un mod o el juego necesita Java {r} o superior."),
+                None => "Un mod o el juego necesita otra versión de Java.".to_owned(),
+            },
+        );
+        if let Some(by) = &j.required_by {
+            d = d.param("required_by", by);
+        }
+        if let Some(r) = required {
+            d = d
+                .param("required", r)
+                .fix(FixAction::InstallJava { major: r });
+        }
+        out.push(d);
+    }
+    missing.retain(|i| !is_java(i));
+    wrong.retain(|i| !is_java(i));
+    // Juego o loader en otra versión: el culpable es el mod que lo pide.
+    let (platform, rest): (Vec<DepIssue>, Vec<DepIssue>) = missing
+        .into_iter()
+        .partition(|i| PLATFORM_IDS.contains(&i.dependency.as_str()));
+    missing = rest;
+    wrong.extend(platform);
+    // Si un mod es para otra versión del juego, lo que le falte da igual.
+    let other_version: Vec<String> = wrong
+        .iter()
+        .filter(|i| PLATFORM_IDS.contains(&i.dependency.as_str()))
+        .filter_map(|i| i.required_by.clone())
+        .collect();
+    missing.retain(|i| {
+        i.required_by
+            .as_ref()
+            .is_none_or(|by| !other_version.contains(by))
+    });
+    // Primero los de plataforma cuyo mod se encuentra en la carpeta.
+    let resolvable = |i: &DepIssue| {
+        i.required_by
+            .as_deref()
+            .is_some_and(|by| !mods_for_id(ctx.mods(), by).is_empty())
+    };
+    wrong.sort_by_key(|i| {
+        (
+            !PLATFORM_IDS.contains(&i.dependency.as_str()),
+            !resolvable(i),
+        )
+    });
     let generic = ctx.has_any(&forge_key) || ctx.has("requires version ") || ctx.has("requires {");
 
-    if !missing.is_empty() || (generic && wrong.is_empty()) {
+    if !missing.is_empty() || (generic && wrong.is_empty() && !java_found) {
         let ids = unique(missing.iter().map(|i| i.dependency.as_str()));
         let by = unique(missing.iter().filter_map(|i| i.required_by.as_deref()));
         let mut d = Diagnosis::new(
@@ -688,19 +855,41 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         } else {
             "dependency_version_mismatch"
         };
+        let platform = PLATFORM_IDS.contains(&first.dependency.as_str());
+        let requester = first
+            .required_by
+            .as_deref()
+            .and_then(|by| mods_for_id(ctx.mods(), by).first().copied());
         let mut d = Diagnosis::new(
             kind,
             Category::MissingDependency,
             Severity::Critical,
             ctx.conf(85, &["requires", "dependencies"]),
             "Versión incorrecta de una dependencia",
-            format!(
-                "El mod «{}» no está en la versión que otros mods necesitan. Actualízalo o instala la versión adecuada.",
-                first.dependency
-            ),
+            match (platform, &first.required_by) {
+                (true, Some(by)) => format!(
+                    "El mod «{by}» es para otra versión de «{}». Instala la versión del mod que corresponde a esta instancia o desactívalo.",
+                    first.dependency
+                ),
+                _ => format!(
+                    "El mod «{}» no está en la versión que otros mods necesitan. Actualízalo o instala la versión adecuada.",
+                    first.dependency
+                ),
+            },
         )
-        .culprit(first.dependency.clone())
         .param("dependency", &first.dependency);
+        d = match (platform, &first.required_by) {
+            (true, Some(by)) => {
+                let d = d.culprit(requester.map_or(by.clone(), |m| m.file_name.clone()));
+                match requester {
+                    Some(m) => d.fix(FixAction::DisableMod {
+                        file_name: m.file_name.clone(),
+                    }),
+                    None => d,
+                }
+            }
+            _ => d.culprit(first.dependency.clone()),
+        };
         if let Some(by) = &first.required_by {
             d = d.param("required_by", by);
         }
@@ -725,10 +914,15 @@ fn unique<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
 }
 
 re!(JAR_NAME, r"[^\s,\[\]()/\\'\x22]+\.jar");
-re!(DUP_ID, r"mod id:? '?([a-z0-9_\-]+)'?");
+re!(DUP_ID, r"mod ids?:? (?:\[|')?([a-z0-9_\-]+)");
 
 fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
-    let key = ["found a duplicate mod", "duplicate mod id", "duplicate mod"];
+    let key = [
+        "found a duplicate mod",
+        "duplicate mod id",
+        "duplicate mandatory mod ids",
+        "duplicate mod",
+    ];
     let Some(pos) = key.iter().find_map(|k| ctx.all.find(k)) else {
         return;
     };
@@ -797,12 +991,12 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     if specific {
         return;
     }
-    if ctx.has("incompatible mod set") {
+    if ctx.has_any(&["incompatible mod set", "incompatible mods found"]) {
         out.push(Diagnosis::new(
             "incompatible_mod_set_fabric",
             Category::ModConflict,
             Severity::Critical,
-            ctx.conf(55, &["incompatible mod set"]),
+            ctx.conf(55, &["incompatible mod set", "incompatible mods found"]),
             "Conjunto de mods incompatible",
             "Fabric rechazó la combinación de mods. Lee el mensaje del loader: indica qué mod falta o sobra.",
         ));
@@ -1104,6 +1298,7 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             "the driver does not appear to support opengl",
             "glx: failed to find a suitable glxfbconfig",
             "glfw error 65543",
+            "opengl is not supported",
         ],
     );
     add(
@@ -1161,7 +1356,9 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
 
 fn optifine_incompatibility(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
     let key = ["nosuchmethoderror", "classcastexception"];
-    if !(ctx.has_any(&key) && ctx.has("optifine")) {
+    // Un marco de OptiFine en la traza del error también lo señala.
+    let in_trace = ctx.crashed && ctx.has("at net.optifine.");
+    if !((ctx.has_any(&key) && ctx.has("optifine")) || in_trace) {
         return;
     }
     let file = ctx.mods().iter().find(|m| {
@@ -1198,12 +1395,73 @@ const LOADER_EVIDENCE: [&str; 10] = [
     "modloadingexception",
 ];
 
+re!(
+    SKIPPED_JAR,
+    r"skipping jar\. file (?:mods/)?([^\s]+\.jar) is (?:a fabric mod|for minecraft forge or an older version of neoforge|not a valid mod file)"
+);
+re!(
+    NON_FABRIC_LIST,
+    r"found \d+ non-fabric mods?:\n((?:\s*- [^\n]+\.jar\n?)+)"
+);
+
+/// El loader avisa en el log de que se salta un jar de otro loader (el juego
+/// arranca sin ese mod).
+fn skipped_jars<'a>(ctx: &Ctx<'a>) -> Vec<&'a ModFile> {
+    let mut names: Vec<String> = SKIPPED_JAR
+        .captures_iter(&ctx.all)
+        .map(|c| c[1].to_owned())
+        .collect();
+    for c in NON_FABRIC_LIST.captures_iter(&ctx.all) {
+        names.extend(
+            c[1].lines()
+                .filter_map(|l| l.trim().strip_prefix("- "))
+                .map(str::to_owned),
+        );
+    }
+    let mut files: Vec<&ModFile> = Vec::new();
+    for n in names {
+        if let Some(m) = ctx
+            .input
+            .mods
+            .iter()
+            .find(|m| m.enabled && m.file_name.to_lowercase() == n)
+            && !files.contains(&m)
+        {
+            files.push(m);
+        }
+    }
+    files
+}
+
 fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
+    let loader = ctx.input.loader;
+    let skipped = skipped_jars(ctx);
+    if !skipped.is_empty() {
+        for m in skipped.into_iter().take(5) {
+            out.push(
+                Diagnosis::new(
+                    "wrong_loader_mod",
+                    Category::Loader,
+                    Severity::Warning,
+                    80,
+                    "Mod de otro loader",
+                    format!(
+                        "El loader no cargó {}: es para otro loader o para otra versión. Descarga la versión para {} o desactívalo.",
+                        m.file_name,
+                        loader.as_str()
+                    ),
+                )
+                .culprit(m.file_name.clone())
+                .param("instance_loader", loader.as_str())
+                .fix(FixAction::DisableMod { file_name: m.file_name.clone() }),
+            );
+        }
+        return;
+    }
     // Conservador: solo con un cierre anómalo y rastros del loader en el texto.
     if !ctx.crashed || !ctx.has_any(&LOADER_EVIDENCE) {
         return;
     }
-    let loader = ctx.input.loader;
     let has_connector = ctx
         .mods()
         .iter()

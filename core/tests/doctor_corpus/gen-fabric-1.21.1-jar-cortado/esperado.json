@@ -1,0 +1,11 @@
+{
+  "kind": "corrupted_archive",
+  "culpable": "lithium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-jar-cortado",
+  "reservado": true,
+  "cerro_solo": true
+}

@@ -1,0 +1,60 @@
+[13:47:07] [main/INFO]: Loading Minecraft 1.21.10 with Fabric Loader 0.18.2
+[13:47:07] [ForkJoinPool-1-worker-6/WARN]: Mod dev_isxander_libsdl4j uses the version 3.2.18.release-3.2.18-79 which isn't compatible with Loader's extended semantic version format (Could not parse version number component 'release'!), SemVer is recommended for reliably evaluating dependencies and prioritizing newer version
+[13:47:07] [ForkJoinPool-1-worker-23/WARN]: Mod com_github_oryxel1_cubeconverter uses the version 5b4fce77c4 which isn't compatible with Loader's extended semantic version format (Could not parse version number component '5b4fce77c4'!), SemVer is recommended for reliably evaluating dependencies and prioritizing newer version
+[13:47:07] [ForkJoinPool-1-worker-7/WARN]: Mod org_eclipse_jgit_org_eclipse_jgit uses the version 7.4.0.202509020913-r which isn't compatible with Loader's extended semantic version format (Could not parse version number component '202509020913'!), SemVer is recommended for reliably evaluating dependencies and prioritizing newer version
+[13:47:07] [main/INFO]: Dependencies overridden for minecraft, fabricloader
+[13:47:07] [main/WARN]: Warnings were found!
+ - 'Minecraft' (minecraft) 1.21.10 recommends any version after 10.1.0-alpha.3 of Fabulously Optimized, which is missing!
+	 - You should install any version after 10.1.0-alpha.3 of Fabulously Optimized for the optimal experience.
+[13:47:07] [main/INFO]: Loading 187 mods:
+	- animatica 0.6.1+1.21.5
+	   |-- com_electronwill_night-config_core 3.8.3
+	   \-- com_electronwill_night-config_toml 3.8.3
+	- immediatelyfast 1.13.3+1.21.10
+	- iris 1.9.6+mc1.21.9
+	   |-- io_github_douira_glsl-transformer 3.0.0-pre3
+	   |-- org_anarres_jcpp 1.4.14
+	   \-- org_antlr_antlr4-runtime 4.13.1
+	- java 25
+	- krypton 0.2.10
+	   \-- com_velocitypowered_velocity-native 3.4.0-SNAPSHOT
+	- lambdynlights 4.8.7+1.21.10
+	   \-- lambdynlights_runtime 4.8.7+1.21.10
+[13:47:17] [Render thread/INFO]: Modifying process environment to apply workarounds for the NVIDIA graphics driver...
+[13:47:17] [ForkJoinPool.commonPool-worker-2/INFO]: [Skyblocker NEU Repo] NEU Repository updated with merge status: Already-up-to-date
+[13:47:18] [Render thread/INFO]: Initializing ImmediatelyFast 1.13.3+1.21.10 on NVIDIA GeForce RTX 4080/PCIe/SSE2 (NVIDIA Corporation) with OpenGL 3.3.0 NVIDIA 595.02
+[13:47:18] [Render thread/INFO]: Found Iris/Oculus 1.9.6+mc1.21.9. Enabling compatibility.
+[13:47:18] [Render thread/ERROR]: Failed to initialize Iris compatibility. Try updating Iris and ImmediatelyFast before reporting this on GitHub
+java.lang.IllegalArgumentException: Invalid class name: java/util/function/BooleanSupplier
+	at java.base/jdk.internal.constant.ConstantUtils.invalidClassName(ConstantUtils.java:398) ~[?:?]
+	at java.base/jdk.internal.constant.ConstantUtils.validateClassOrPackageName(ConstantUtils.java:209) ~[?:?]
+	at java.base/jdk.internal.constant.ConstantUtils.validateBinaryClassName(ConstantUtils.java:230) ~[?:?]
+	at java.base/java.lang.constant.ClassDesc.of(ClassDesc.java:78) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[?:?]
+	at java.base/java.util.Spliterators$ArraySpliterator.forEachRemaining(Spliterators.java:1024) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:635) ~[?:?]
+	at java.base/java.util.stream.AbstractPipeline.evaluateToArrayNode(AbstractPipeline.java:291) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.toArray(ReferencePipeline.java:652) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.toArray(ReferencePipeline.java:658) ~[?:?]
+	at java.base/java.util.stream.ReferencePipeline.toList(ReferencePipeline.java:663) ~[?:?]
+	at knot/net.lenni0451.reflect.bytecode.impl.classfile.ClassFileBuilder.lambda$class_$0(ClassFileBuilder.java:31) ~[net_lenni0451_reflect-1.6.0-663f054435588725.jar:?]
+	at java.base/jdk.internal.classfile.impl.ClassFileImpl.build(ClassFileImpl.java:144) ~[?:?]
+	at java.base/java.lang.classfile.ClassFile.build(ClassFile.java:558) ~[?:?]
+	at knot/net.lenni0451.reflect.bytecode.impl.classfile.ClassFileBuilder.class_(ClassFileBuilder.java:23) ~[net_lenni0451_reflect-1.6.0-663f054435588725.jar:?]
+	at knot/net.lenni0451.reflect.accessor.FieldAccessor.makeGetter(FieldAccessor.java:127) ~[net_lenni0451_reflect-1.6.0-663f054435588725.jar:?]
+	at knot/net.raphimc.immediatelyfast.util.IrisCompat.init(IrisCompat.java:40) [ImmediatelyFast-Fabric-1.13.3+1.21.10.jar:?]
+	at knot/net.raphimc.immediatelyfast.ImmediatelyFast.lambda$onRenderSystemInit$1(ImmediatelyFast.java:100) [ImmediatelyFast-Fabric-1.13.3+1.21.10.jar:?]
+	at java.base/java.util.Optional.ifPresent(Optional.java:178) [?:?]
+	at knot/net.raphimc.immediatelyfast.ImmediatelyFast.onRenderSystemInit(ImmediatelyFast.java:98) [ImmediatelyFast-Fabric-1.13.3+1.21.10.jar:?]
+	at knot/com.mojang.blaze3d.systems.RenderSystem.handler$cgg001$immediatelyfast$initImmediatelyFast(RenderSystem.java:1033) [client-intermediary.jar:?]
+	at knot/com.mojang.blaze3d.systems.RenderSystem.initRenderer(RenderSystem.java:234) [client-intermediary.jar:?]
+	at knot/net.minecraft.class_310.<init>(class_310.java:541) [client-intermediary.jar:?]
+	at knot/net.minecraft.client.main.Main.main(Main.java:234) [client-intermediary.jar:?]
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:514) [fabric-loader-0.18.2.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72) [fabric-loader-0.18.2.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23) [fabric-loader-0.18.2.jar:?]
+	at org.prismlauncher.launcher.impl.StandardLauncher.launch(StandardLauncher.java:105) [NewLaunch.jar:?]
+	at org.prismlauncher.EntryPoint.listen(EntryPoint.java:129) [NewLaunch.jar:?]
+	at org.prismlauncher.EntryPoint.main(EntryPoint.java:70) [NewLaunch.jar:?]

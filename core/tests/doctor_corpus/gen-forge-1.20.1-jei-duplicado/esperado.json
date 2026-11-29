@@ -1,0 +1,11 @@
+{
+  "kind": "duplicate_mods",
+  "culpable": "jei",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-forge-1.20.1-jei-duplicado",
+  "reservado": true,
+  "cerro_solo": true
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "java_version_mismatch",
+  "culpable": null,
+  "arreglo": {
+    "type": "install_java",
+    "major": 17
+  },
+  "url": "https://github.com/embeddedt/embeddium/issues/343",
+  "nota": "embeddedt (autor de Embeddium): estas lanzando Minecraft 1.20.1 con Java 8 (1.8.0_411), que no funciona; necesita al menos Java 17. Prism tambien avisa de que la instancia no es compatible con Java 8.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": true
+}

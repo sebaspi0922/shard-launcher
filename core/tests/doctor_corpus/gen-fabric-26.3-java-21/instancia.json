@@ -1,0 +1,16 @@
+{
+  "mc": "26.3",
+  "loader": "fabric",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [],
+  "required_java": 25,
+  "mods": [
+    {
+      "file": "fabric-api-0.167.0+26.3.jar",
+      "id": "fabric-api",
+      "enabled": true
+    }
+  ]
+}

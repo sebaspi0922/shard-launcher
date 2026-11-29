@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Genera casos reales del corpus del doctor: arma instancias rotas a propósito
+con el CLI de Shard, las lanza (en Xvfb si hay `DISPLAY`) y guarda el log, el
+crash report y la lista de mods, anonimizados, en `core/tests/doctor_corpus/`.
+
+Uso:
+    SHARD=target/debug/shard DATA=~/.cache/shard-bench/data \
+    DISPLAY=:77 python3 -I tools/doctor-corpus/generar.py [caso ...]
+
+Sin argumentos genera todos los casos de `casos.json` que aún no existan.
+Necesita red (Modrinth, Mojang, loaders). `esperado.json` sale del caso; el
+script no mira lo que diga el doctor.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import anonimizar  # noqa: E402
+
+REPO = HERE.parent.parent
+CORPUS = REPO / "core" / "tests" / "doctor_corpus"
+SHARD = os.environ.get("SHARD", str(REPO / "target" / "debug" / "shard"))
+DATA = Path(os.path.expanduser(os.environ.get("DATA", "~/.cache/shard-bench/data")))
+UA = "shard-doctor-bench/0.1 (github.com/sebaspi0922/shard-launcher)"
+TIMEOUT = int(os.environ.get("TIMEOUT", "150"))
+
+
+def shard(*args, timeout=None, check=True):
+    env = dict(os.environ, SHARD_DATA_DIR=str(DATA), LC_ALL="C.UTF-8", LANG="C.UTF-8")
+    return subprocess.run(
+        [SHARD, *args], env=env, capture_output=True, text=True, timeout=timeout, check=check
+    )
+
+
+def api(path):
+    req = urllib.request.Request("https://api.modrinth.com/v2" + path, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def resolve(mod, mc, loader):
+    """`mod`: {"p": slug, "v": número exacto?, "mc": versión?, "loader": loader?}."""
+    p = mod["p"]
+    q = {
+        "game_versions": json.dumps([mod.get("mc", mc)]),
+        "loaders": json.dumps([mod.get("loader", loader)]),
+    }
+    if "v" in mod:
+        q = {}
+    versions = api(f"/project/{p}/version?" + urllib.parse.urlencode(q))
+    if "v" in mod:
+        versions = [v for v in versions if v["version_number"] == mod["v"]]
+    if not versions:
+        raise ValueError(f"sin versión de {p} para {mod} ({mc} {loader})")
+    v = versions[0]
+    f = next((f for f in v["files"] if f["primary"]), v["files"][0])
+    return f["url"], f["filename"]
+
+
+def download(url, dest):
+    cache = DATA.parent / "jars" / Path(urllib.parse.urlparse(url).path).name
+    if not cache.exists():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            cache.write_bytes(r.read())
+    shutil.copy(cache, dest)
+
+
+def mod_id(jar):
+    """Id del mod según sus metadatos (Fabric, Quilt, Forge, NeoForge)."""
+    try:
+        with zipfile.ZipFile(jar) as z:
+            names = set(z.namelist())
+            if "fabric.mod.json" in names:
+                return json.loads(z.read("fabric.mod.json").decode("utf-8", "replace"), strict=False)["id"]
+            if "quilt.mod.json" in names:
+                return json.loads(z.read("quilt.mod.json"))["quilt_loader"]["id"]
+            for toml in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
+                if toml in names:
+                    m = re.search(r'modId\s*=\s*"([^"]+)"', z.read(toml).decode("utf-8", "replace"))
+                    if m:
+                        return m.group(1)
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+        return None
+    return None
+
+
+def strip_fabric_deps(jar):
+    """Quita `depends` de fabric.mod.json: simula un mod «forzado» a otra versión."""
+    tmp = jar.with_suffix(".tmp")
+    with zipfile.ZipFile(jar) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename == "fabric.mod.json":
+                meta = json.loads(data.decode("utf-8"), strict=False)
+                meta.pop("depends", None)
+                meta.pop("breaks", None)
+                data = json.dumps(meta).encode()
+            dst.writestr(item, data)
+    tmp.replace(jar)
+
+
+def instance_dir(name):
+    return DATA / "instances" / name
+
+
+def kill_game(name):
+    marker = str(instance_dir(name))
+    out = subprocess.run(["pgrep", "-af", "java"], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        pid, _, cmd = line.partition(" ")
+        if marker in cmd:
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def newest(dir_, pred):
+    if not dir_.is_dir():
+        return None
+    files = [p for p in dir_.iterdir() if p.is_file() and pred(p.name)]
+    return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+
+def trim_log(text, head=12, tail=220):
+    lines = text.splitlines()
+    if len(lines) <= head + tail:
+        return text
+    return "\n".join(lines[:head] + ["[... recortado ...]"] + lines[-tail:]) + "\n"
+
+
+def build(case):
+    name = "bench-" + hashlib.sha1(case["name"].encode()).hexdigest()[:10]
+    mc, loader = case["mc"], case["loader"]
+    shutil.rmtree(instance_dir(name), ignore_errors=True)
+    args = ["--json", "instance", "create", name, "--mc", mc, "--loader", loader]
+    if case.get("loader_version"):
+        args += ["--loader-version", case["loader_version"]]
+    assert json.loads(shard(*args, timeout=900).stdout)["id"] == name
+    game = instance_dir(name) / "game"
+    mods = game / "mods"
+    mods.mkdir(parents=True, exist_ok=True)
+    for m in case.get("mods", []):
+        url, fname = resolve(m, mc, loader)
+        dest = mods / (m.get("as") or fname)
+        download(url, dest)
+        if m.get("strip_deps"):
+            strip_fabric_deps(dest)
+        if m.get("truncate"):
+            data = dest.read_bytes()
+            dest.write_bytes(data[: len(data) // 3])
+    for f in case.get("files", []):
+        path = game / f["path"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if "hex" in f:
+            path.write_bytes(bytes.fromhex(f["hex"]))
+        else:
+            path.write_text(f["text"])
+    for key, value in case.get("set", {}).items():
+        if key == "java-path" and not value.startswith("/"):
+            # «java-path: 17» → la Java 17 gestionada por Shard.
+            shard("java", "install", value, timeout=900, check=False)
+            found = shard("java", "find", value, "--json", check=False).stdout
+            value = json.loads(found)["path"] if found.strip().startswith("{") else value
+        shard("instance", "set", name, key, "--", value)
+    # Instala todo antes de cronometrar.
+    shard("launch", name, "--print", timeout=1800, check=False)
+    return name
+
+
+def run(case):
+    name = build(case)
+    env = dict(os.environ, SHARD_DATA_DIR=str(DATA), LC_ALL="C.UTF-8", LANG="C.UTF-8")
+    started = time.time()
+    proc = subprocess.Popen([SHARD, "launch", name], env=env, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    # Si llega al menú principal (atlas de la GUI creado) no hubo crash al
+    # arrancar: se espera un poco más por si cae justo después y se corta.
+    log = instance_dir(name) / "logs" / "latest.log"
+    deadline = started + case.get("timeout", TIMEOUT)
+    # Si el log deja de crecer sin llegar al menú, el loader está mostrando
+    # su ventana de error (Fabric, Forge): también es un crash.
+    crashed, ready_at = False, None
+    last_size, last_change = -1, time.time()
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            crashed = True
+            break
+        text = log.read_text(errors="replace") if log.exists() else ""
+        if len(text) != last_size:
+            last_size, last_change = len(text), time.time()
+        if ready_at is None and "gui.png-atlas" in text:
+            ready_at = time.time()
+        if ready_at and time.time() - ready_at > 15:
+            break
+        if ready_at is None and text and time.time() - last_change > 30:
+            crashed = True
+            break
+        time.sleep(1)
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait()
+    out = ""
+    kill_game(name)
+    elapsed = time.time() - started
+    return name, crashed, elapsed, out
+
+
+def collect(case, name, crashed, out):
+    inst = instance_dir(name)
+    game = inst / "game"
+    dest = CORPUS / case["name"]
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    log = None
+    for cand in (inst / "logs" / "latest.log", game / "logs" / "latest.log"):
+        if cand.exists():
+            log = cand.read_text(errors="replace")
+            break
+    if log:
+        (dest / "latest.log").write_text(anonimizar.texto(trim_log(log)))
+    crash = newest(game / "crash-reports", lambda n: n.endswith(".txt"))
+    if crash:
+        (dest / "crash-report.txt").write_text(anonimizar.texto(crash.read_text(errors="replace")))
+    hs = newest(game, lambda n: n.startswith("hs_err_pid") and n.endswith(".log"))
+    if hs:
+        (dest / "hs_err.log").write_text(anonimizar.texto(trim_log(hs.read_text(errors="replace"), 60, 40)))
+
+    meta = json.loads((inst / "instance.json").read_text())
+    mods = []
+    for p in sorted((game / "mods").iterdir()) if (game / "mods").is_dir() else []:
+        if p.name.endswith(".jar") or p.name.endswith(".jar.disabled"):
+            mods.append({"file": p.name, "id": mod_id(p), "enabled": p.name.endswith(".jar")})
+    java = meta.get("java", {}) or {}
+    instancia = {
+        "mc": case["mc"],
+        "loader": case["loader"],
+        "loader_version": (meta.get("game") or {}).get("loader_version"),
+        "memory_mb": java.get("memory_mb") or 4096,
+        "total_memory_mb": 16384,
+        "jvm_args": java.get("jvm_args") or [],
+        "required_java": case.get("required_java"),
+        "mods": mods,
+    }
+    (dest / "instancia.json").write_text(json.dumps(instancia, indent=2, ensure_ascii=False) + "\n")
+    esperado = dict(case["esperado"])
+    esperado["fuente"] = "generado"
+    esperado["origen"] = f"tools/doctor-corpus/casos.json#{case['name']}"
+    esperado["reservado"] = False  # lo decide reservar.py
+    esperado["cerro_solo"] = crashed
+    (dest / "esperado.json").write_text(json.dumps(esperado, indent=2, ensure_ascii=False) + "\n")
+
+
+def main():
+    cases = json.loads((HERE / "casos.json").read_text())
+    wanted = set(sys.argv[1:])
+    for case in cases:
+        if wanted and case["name"] not in wanted:
+            continue
+        if not wanted and (CORPUS / case["name"]).exists():
+            continue
+        try:
+            name, crashed, elapsed, out = run(case)
+        except Exception as e:  # noqa: BLE001 — se informa y se sigue con el resto
+            print(f"{case['name']}: ERROR {e}", flush=True)
+            continue
+        collect(case, name, crashed, out)
+        print(f"{case['name']}: {'cerró' if crashed else 'siguió abierto'} en {elapsed:.0f}s", flush=True)
+        shutil.rmtree(instance_dir(name), ignore_errors=True)
+    print("Ahora: python3 -I tools/doctor-corpus/reservar.py")
+
+
+if __name__ == "__main__":
+    main()

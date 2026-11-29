@@ -1,0 +1,11 @@
+{
+  "kind": "wrong_loader_mod",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-forge-1.20.1-mod-de-fabric",
+  "reservado": false,
+  "cerro_solo": true
+}

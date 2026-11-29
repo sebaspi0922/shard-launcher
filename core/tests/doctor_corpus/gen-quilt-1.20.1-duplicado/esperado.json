@@ -1,0 +1,13 @@
+{
+  "kind": "duplicate_mods",
+  "tambien": [],
+  "culpable": "lithium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "nota": "Quilt, a diferencia de Fabric, se niega a arrancar con dos copias de un mod («Duplicate mandatory mod ids»).",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-quilt-1.20.1-duplicado",
+  "reservado": false,
+  "cerro_solo": true
+}

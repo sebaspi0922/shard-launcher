@@ -1,0 +1,2 @@
+# El corpus del doctor se compara byte a byte en los 3 sistemas.
+core/tests/doctor_corpus/** text eol=lf

@@ -1,0 +1,18 @@
+[10:02:12] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.20.1
+[10:02:12] [main/INFO]: Mappings not present!
+[10:02:12] [main/WARN]: Mod resolution failed
+[10:02:12] [main/INFO]: Immediate reason: [HARD_DEP iris 1.11.7+mc26.3 {depends sodium @ [0.9.x]}, NEG_HARD_DEP sodium 0.9.4-beta.2+mc26.3 {breaks iris @ [<=1.12.0]}, ROOT_FORCELOAD_SINGLE iris 1.11.7+mc26.3]
+[10:02:12] [main/INFO]: Reason: [NEG_HARD_DEP sodium 0.9.4-beta.2+mc26.3 {breaks iris @ [<=1.12.0]}]
+[10:02:12] [main/INFO]: Fix: add [], remove [], replace [[sodium 0.9.4-beta.2+mc26.3] -> add:sodium 0.9- ([[0.9-,0.10-)])]
+[10:02:12] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Replace mod 'Sodium' (sodium) 0.9.4-beta.2+mc26.3 with any 0.9.x version that is compatible with:
+		 - iris 1.11.7+mc26.3
+More details:
+	 - Mod 'Sodium' (sodium) 0.9.4-beta.2+mc26.3 is incompatible with version 1.12.0 or earlier of mod 'Iris' (iris), yet a conflicting version is present: 1.11.7+mc26.3!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207)
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)

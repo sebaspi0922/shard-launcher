@@ -1,0 +1,200 @@
+---- Minecraft Crash Report ----
+
+// *plays dead*
+Please make sure this issue is not caused by Sable before reporting it to other mod authors.
+If you cannot reproduce it without Sable, file a report on the issue tracker
+https://github.com/ryanhcode/sable/issues
+
+// Shall we play a game?
+
+Time: 2026-10-29 20:24:09
+Description: Unexpected error
+
+java.lang.VerifyError: Bad type on operand stack
+Exception Details:
+  Location:
+    mezz/jei/library/plugins/vanilla/anvil/SmithingCategoryExtension.setOutput(Lnet/minecraft/world/item/crafting/SmithingRecipe;Lmezz/jei/api/gui/builder/IIngredientAcceptor;)V @37: invokespecial
+  Reason:
+    Type 'net/minecraft/world/item/crafting/Ingredient' (current frame, stack[0]) is not assignable to 'mezz/jei/library/plugins/vanilla/anvil/SmithingCategoryExtension'
+  Current Frame:
+    bci: @37
+    flags: { }
+    locals: { 'net/minecraft/world/item/crafting/Ingredient', 'net/minecraft/world/item/crafting/SmithingRecipe', 'mezz/jei/api/gui/builder/IIngredientAcceptor', 'net/minecraft/world/item/crafting/Ingredient' }
+    stack: { 'net/minecraft/world/item/crafting/Ingredient', '[Lnet/minecraft/world/item/ItemStack;' }
+  Bytecode:
+    0000000: 2ab4 0011 2bb9 001a 0200 2a59 b400 112b
+    0000010: b900 2402 004b b400 112b b900 2802 004e
+    0000020: b600 2f2a 5fb7 0033 b800 3959 3a04 b900
+    0000030: 3f01 0099 000b b200 45b8 0049 3a04 2ab6
+    0000040: 002f 2a5f b700 33b8 0039 594b b900 3f01
+    0000050: 0099 000a b200 45b8 0049 4b2d b200 454e
+    0000060: b600 2f2a 5fb7 0033 593a 05be 9e00 0819
+    0000070: 0503 324e 1904 b900 4d01 003a 0419 04b9
+    0000080: 0052 0100 9900 482a 1904 b900 5601 00c0
+    0000090: 0041 3a05 b900 4d01 003a 0619 06b9 0052
+    00000a0: 0100 99ff db2c 1906 b900 5601 00c0 0041
+    00000b0: 3a07 bb00 5859 2b5f 1905 1907 2db7 005b
+    00000c0: b800 61b9 0065 0200 57a7 ffd2 b1       
+  Stackmap Table:
+    full_frame(@62,{Object[#43],Object[#103],Object[#28],Object[#43],Object[#59]},{})
+    full_frame(@91,{Object[#59],Object[#103],Object[#28],Object[#43],Object[#59]},{})
+    full_frame(@116,{Object[#59],Object[#103],Object[#28],Object[#65],Object[#59],Object[#105]},{})
+    full_frame(@125,{Object[#59],Object[#103],Object[#28],Object[#65],Object[#79],Object[#5]},{})
+    full_frame(@155,{Object[#59],Object[#103],Object[#28],Object[#65],Object[#79],Object[#65],Object[#79]},{})
+    full_frame(@204,{Object[#59],Object[#103],Object[#28],Object[#65],Object[#79],Object[#5]},{})
+
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.plugins.vanilla.VanillaPlugin.registerVanillaCategoryExtensions(VanillaPlugin.java:262) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginLoader.lambda$createRecipeCategories$14(PluginLoader.java:175) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginCaller.callOnPlugins(PluginCaller.java:26) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginLoader.createRecipeCategories(PluginLoader.java:175) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginLoader.createRecipeManager(PluginLoader.java:217) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.startup.JeiStarter.start(JeiStarter.java:154) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.neoforge.startup.StartEventObserver.transitionState(StartEventObserver.java:200) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.neoforge.startup.StartEventObserver.lambda$register$1(StartEventObserver.java:79) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at MC-BOOTSTRAP/net.neoforged.bus/net.neoforged.bus.ConsumerEventHandler$WithPredicate.invoke(ConsumerEventHandler.java:48) ~[bus-8.0.5.jar%23110!/:?] {}
+	at MC-BOOTSTRAP/net.neoforged.bus/net.neoforged.bus.EventBus.post(EventBus.java:360) ~[bus-8.0.5.jar%23110!/:?] {}
+	at MC-BOOTSTRAP/net.neoforged.bus/net.neoforged.bus.EventBus.post(EventBus.java:328) ~[bus-8.0.5.jar%23110!/:?] {}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.gui.screens.Screen.init(Screen.java:316) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:computing_frames,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:fabric-screen-api-v1.mixins.json:ScreenMixin from mod fabric_screen_api_v1,pl:mixin:APP:tenshilib.mixins.json:ScreenAccessor from mod tenshilib,pl:mixin:APP:cumulus_menus.mixins.json:client.accessor.ScreenAccessor from mod cumulus_menus,pl:mixin:APP:keybindbundles.mixins.json:access.ScreenAccess from mod keybindbundles,pl:mixin:APP:tipsmod.mixins.json:MixinScreen from mod tipsmod,pl:mixin:APP:konkrete.mixins.json:client.IMixinScreen from mod konkrete,pl:mixin:APP:modulargolems.mixins.json:ScreenMixin from mod modulargolems,pl:mixin:APP:fabric-screen-api-v1.mixins.json:ScreenAccessor from mod fabric_screen_api_v1,pl:mixin:APP:polytone-common.mixins.json:ScreenMixin from mod polytone,pl:mixin:APP:aether.mixins.json:client.accessor.ScreenAccessor from mod aether,pl:mixin:APP:relics.mixins.json:ScreenMixin from mod relics,pl:mixin:APP:gaboulibs.mixins.json:ScreenMixin from mod gaboulibs,pl:mixin:APP:moogs_structures-common.mixins.json:client.ScreenInvoker from mod moogs_structures,pl:mixin:APP:octolib-common.mixins.json:ScreenMixin from mod octolib,pl:mixin:APP:trender.mixins.json:client.ScreenAccessor from mod trender,pl:mixin:APP:adorablehamsterpets.mixins.json:accessor.ScreenWidgetAdder from mod adorablehamsterpets,pl:mixin:APP:kiwi.mixins.json:client.ScreenMixin from mod kiwi,pl:mixin:APP:fieldguide.mixins.json:client.ScreenMixin from mod fieldguide,pl:mixin:APP:inventory_particles.mixins.json:ScreenMixin from mod inventory_particles,pl:mixin:APP:balm.neoforge.mixins.json:ScreenAccessor from mod balm,pl:mixin:APP:mixins.cobblemon-neoforge.json:client.ScreenMixin from mod cobblemon,pl:mixin:APP:kubejs.mixins.json:ScreenMixin from mod kubejs,pl:mixin:APP:heywiki-common.mixins.json:ScreenMixin from mod heywiki,pl:mixin:APP:cobblemonsmartphone.mixins.json:ScreenRenderMixin from mod cobblemon_smartphone,pl:mixin:APP:physicsmod.mixins.json:cloth.MixinScreen from mod physicsmod,pl:mixin:APP:physicsmod.mixins.json:guiphysics.MixinScreen from mod physicsmod,pl:mixin:APP:nuggets.mixins.json:ScreenAccessor from mod nuggets,pl:mixin:APP:patchouli_xplat.mixins.json:client.AccessorScreen from mod patchouli,pl:mixin:APP:refurbished_furniture.common.mixins.json:client.ScreenAccessor from mod refurbished_furniture,pl:mixin:APP:owo.mixins.json:ScreenAccessor from mod owo,pl:mixin:APP:owo.mixins.json:ui.ScreenMixin from mod owo,pl:mixin:APP:villagerretaliation.mixins.json:client.ScreenInvoker from mod villagerretaliation,pl:mixin:APP:journeymap.mixins.json:client.ScreenAccessor from mod journeymap,pl:mixin:APP:mixins.evenmoreinstruments.required.json:ScreenAccessor from mod evenmoreinstruments,pl:mixin:APP:mixins.extendedae.json:MixinScreen from mod extendedae,pl:mixin:APP:iceberg.mixins.json:ScreenMixin from mod iceberg,pl:mixin:APP:equipmentcompare.mixins.json:ScreenMixin from mod equipmentcompare,pl:mixin:APP:ponder-common.mixins.json:client.accessor.ScreenAccessor from mod ponder,pl:mixin:APP:ae2.mixins.json:WrappedGenericStackTooltipModIdMixin from mod ae2,pl:mixin:APP:owo.mixins.json:ui.layers.ScreenMixin from mod owo,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.Minecraft.setScreen(Minecraft.java:1057) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.Minecraft.handleKeybinds(Minecraft.java:1974) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.Minecraft.tick(Minecraft.java:1837) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.Minecraft.runTick(Minecraft.java:1161) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.Minecraft.run(Minecraft.java:807) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.main.Main.main(Main.java:230) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:runtimedistcleaner:A,re:classloading,pl:mixin:APP:euphoria_patcher.mixins.json:EuphoriaPatcherMixin from mod euphoria_patcher,pl:mixin:APP:cryonicconfig.mixins.json:client.MainMixin from mod cryonicconfig,pl:mixin:APP:veil.debug.mixins.json:client.DebugMainMixin from mod veil,pl:mixin:APP:physicsmod.mixins.json:MixinMain from mod physicsmod,pl:mixin:APP:DistantHorizons.neoforge.mixins.json:client.MixinMain from mod distanthorizons,pl:mixin:A,pl:runtimedistcleaner:A}
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(Unknown Source) ~[?:?] {}
+	at java.base/java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {}
+	at MC-BOOTSTRAP/fml_loader@4.0.45/net.neoforged.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:136) ~[loader-4.0.45.jar%23107!/:4.0] {}
+	at MC-BOOTSTRAP/fml_loader@4.0.45/net.neoforged.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:124) ~[loader-4.0.45.jar%23107!/:4.0] {}
+	at MC-BOOTSTRAP/fml_loader@4.0.45/net.neoforged.fml.loading.targets.CommonClientLaunchHandler.runService(CommonClientLaunchHandler.java:32) ~[loader-4.0.45.jar%23107!/:4.0] {}
+	at MC-BOOTSTRAP/fml_loader@4.0.45/net.neoforged.fml.loading.targets.CommonLaunchHandler.lambda$launchService$4(CommonLaunchHandler.java:118) ~[loader-4.0.45.jar%23107!/:4.0] {}
+	at MC-BOOTSTRAP/cpw.mods.modlauncher@11.0.5/cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) [modlauncher-11.0.5.jar%23112!/:?] {}
+	at MC-BOOTSTRAP/cpw.mods.modlauncher@11.0.5/cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) [modlauncher-11.0.5.jar%23112!/:?] {}
+	at MC-BOOTSTRAP/cpw.mods.modlauncher@11.0.5/cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) [modlauncher-11.0.5.jar%23112!/:?] {}
+	at MC-BOOTSTRAP/cpw.mods.modlauncher@11.0.5/cpw.mods.modlauncher.Launcher.run(Launcher.java:103) [modlauncher-11.0.5.jar%23112!/:?] {}
+	at MC-BOOTSTRAP/cpw.mods.modlauncher@11.0.5/cpw.mods.modlauncher.Launcher.main(Launcher.java:74) [modlauncher-11.0.5.jar%23112!/:?] {}
+	at MC-BOOTSTRAP/cpw.mods.modlauncher@11.0.5/cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) [modlauncher-11.0.5.jar%23112!/:?] {}
+	at MC-BOOTSTRAP/cpw.mods.modlauncher@11.0.5/cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) [modlauncher-11.0.5.jar%23112!/:?] {}
+	at cpw.mods.bootstraplauncher@2.0.2/cpw.mods.bootstraplauncher.BootstrapLauncher.run(BootstrapLauncher.java:210) [bootstraplauncher-2.0.2.jar:?] {}
+	at cpw.mods.bootstraplauncher@2.0.2/cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:69) [bootstraplauncher-2.0.2.jar:?] {}
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.plugins.vanilla.VanillaPlugin.registerVanillaCategoryExtensions(VanillaPlugin.java:262) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginLoader.lambda$createRecipeCategories$14(PluginLoader.java:175) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginCaller.callOnPlugins(PluginCaller.java:26) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginLoader.createRecipeCategories(PluginLoader.java:175) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.load.PluginLoader.createRecipeManager(PluginLoader.java:217) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.library.startup.JeiStarter.start(JeiStarter.java:154) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.neoforge.startup.StartEventObserver.transitionState(StartEventObserver.java:200) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at TRANSFORMER/jei@**.**.**.**/mezz.jei.neoforge.startup.StartEventObserver.lambda$register$1(StartEventObserver.java:79) ~[jei-1.21.1-neoforge-19.70.0.464.jar%231701!/:?] {re:classloading}
+	at MC-BOOTSTRAP/net.neoforged.bus/net.neoforged.bus.ConsumerEventHandler$WithPredicate.invoke(ConsumerEventHandler.java:48) ~[bus-8.0.5.jar%23110!/:?] {}
+	at MC-BOOTSTRAP/net.neoforged.bus/net.neoforged.bus.EventBus.post(EventBus.java:360) ~[bus-8.0.5.jar%23110!/:?] {}
+	at MC-BOOTSTRAP/net.neoforged.bus/net.neoforged.bus.EventBus.post(EventBus.java:328) ~[bus-8.0.5.jar%23110!/:?] {}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.gui.screens.Screen.init(Screen.java:316) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:computing_frames,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:fabric-screen-api-v1.mixins.json:ScreenMixin from mod fabric_screen_api_v1,pl:mixin:APP:tenshilib.mixins.json:ScreenAccessor from mod tenshilib,pl:mixin:APP:cumulus_menus.mixins.json:client.accessor.ScreenAccessor from mod cumulus_menus,pl:mixin:APP:keybindbundles.mixins.json:access.ScreenAccess from mod keybindbundles,pl:mixin:APP:tipsmod.mixins.json:MixinScreen from mod tipsmod,pl:mixin:APP:konkrete.mixins.json:client.IMixinScreen from mod konkrete,pl:mixin:APP:modulargolems.mixins.json:ScreenMixin from mod modulargolems,pl:mixin:APP:fabric-screen-api-v1.mixins.json:ScreenAccessor from mod fabric_screen_api_v1,pl:mixin:APP:polytone-common.mixins.json:ScreenMixin from mod polytone,pl:mixin:APP:aether.mixins.json:client.accessor.ScreenAccessor from mod aether,pl:mixin:APP:relics.mixins.json:ScreenMixin from mod relics,pl:mixin:APP:gaboulibs.mixins.json:ScreenMixin from mod gaboulibs,pl:mixin:APP:moogs_structures-common.mixins.json:client.ScreenInvoker from mod moogs_structures,pl:mixin:APP:octolib-common.mixins.json:ScreenMixin from mod octolib,pl:mixin:APP:trender.mixins.json:client.ScreenAccessor from mod trender,pl:mixin:APP:adorablehamsterpets.mixins.json:accessor.ScreenWidgetAdder from mod adorablehamsterpets,pl:mixin:APP:kiwi.mixins.json:client.ScreenMixin from mod kiwi,pl:mixin:APP:fieldguide.mixins.json:client.ScreenMixin from mod fieldguide,pl:mixin:APP:inventory_particles.mixins.json:ScreenMixin from mod inventory_particles,pl:mixin:APP:balm.neoforge.mixins.json:ScreenAccessor from mod balm,pl:mixin:APP:mixins.cobblemon-neoforge.json:client.ScreenMixin from mod cobblemon,pl:mixin:APP:kubejs.mixins.json:ScreenMixin from mod kubejs,pl:mixin:APP:heywiki-common.mixins.json:ScreenMixin from mod heywiki,pl:mixin:APP:cobblemonsmartphone.mixins.json:ScreenRenderMixin from mod cobblemon_smartphone,pl:mixin:APP:physicsmod.mixins.json:cloth.MixinScreen from mod physicsmod,pl:mixin:APP:physicsmod.mixins.json:guiphysics.MixinScreen from mod physicsmod,pl:mixin:APP:nuggets.mixins.json:ScreenAccessor from mod nuggets,pl:mixin:APP:patchouli_xplat.mixins.json:client.AccessorScreen from mod patchouli,pl:mixin:APP:refurbished_furniture.common.mixins.json:client.ScreenAccessor from mod refurbished_furniture,pl:mixin:APP:owo.mixins.json:ScreenAccessor from mod owo,pl:mixin:APP:owo.mixins.json:ui.ScreenMixin from mod owo,pl:mixin:APP:villagerretaliation.mixins.json:client.ScreenInvoker from mod villagerretaliation,pl:mixin:APP:journeymap.mixins.json:client.ScreenAccessor from mod journeymap,pl:mixin:APP:mixins.evenmoreinstruments.required.json:ScreenAccessor from mod evenmoreinstruments,pl:mixin:APP:mixins.extendedae.json:MixinScreen from mod extendedae,pl:mixin:APP:iceberg.mixins.json:ScreenMixin from mod iceberg,pl:mixin:APP:equipmentcompare.mixins.json:ScreenMixin from mod equipmentcompare,pl:mixin:APP:ponder-common.mixins.json:client.accessor.ScreenAccessor from mod ponder,pl:mixin:APP:ae2.mixins.json:WrappedGenericStackTooltipModIdMixin from mod ae2,pl:mixin:APP:owo.mixins.json:ui.layers.ScreenMixin from mod owo,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.Minecraft.setScreen(Minecraft.java:1057) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:runtimedistcleaner:A}
+	at TRANSFORMER/minecraft@1.21.1/net.minecraft.client.Minecraft.handleKeybinds(Minecraft.java:1974) ~[client-1.21.1-20240808.144430-srg.jar%231175!/:?] {re:mixin,pl:accesstransformer:B,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:runtimedistcleaner:A}
+[MixinTraceReforged] Mixins in Stack Trace:
+	net.minecraft.client.gui.screens.Screen:
+		com.evandev.fieldguide.mixin.client.ScreenMixin (fieldguide.mixins.json)
+		it.hurts.sskirillss.relics.mixin.ScreenMixin (relics.mixins.json)
+		it.hurts.octostudios.octolib.mixin.ScreenMixin (octolib-common.mixins.json)
+		com.glodblock.github.extendedae.mixins.MixinScreen (mixins.extendedae.json)
+		com.hollingsworth.nuggets.mixin.ScreenAccessor (nuggets.mixins.json)
+		com.finndog.moogs_structures.mixins.client.ScreenInvoker (moogs_structures-common.mixins.json)
+		com.mrcrayfish.furniture.refurbished.mixin.client.ScreenAccessor (refurbished_furniture.common.mixins.json)
+		dev.xkmc.modulargolems.mixin.ScreenMixin (modulargolems.mixins.json)
+		net.mehvahdjukaar.polytone.mixins.ScreenMixin (polytone-common.mixins.json)
+		net.fabricmc.fabric.mixin.screen.ScreenAccessor (fabric-screen-api-v1.mixins.json)
+		net.dawson.adorablehamsterpets.mixin.accessor.ScreenWidgetAdder (adorablehamsterpets.mixins.json)
+		vazkii.patchouli.mixin.client.AccessorScreen (patchouli_xplat.mixins.json)
+		io.wispforest.owo.mixin.ScreenAccessor (owo.mixins.json)
+		com.anthonyhilyard.equipmentcompare.mixin.ScreenMixin (equipmentcompare.mixins.json)
+		wiki.minecraft.heywiki.mixin.ScreenMixin (heywiki-common.mixins.json)
+		net.createmod.ponder.mixin.client.accessor.ScreenAccessor (ponder-common.mixins.json)
+		io.wispforest.owo.mixin.ui.ScreenMixin (owo.mixins.json)
+		com.cstav.evenmoreinstruments.mixins.required.ScreenAccessor (mixins.evenmoreinstruments.required.json)
+		com.anthonyhilyard.iceberg.mixin.ScreenMixin (iceberg.mixins.json)
+		dev.tr7zw.trender.gui.impl.mixin.client.ScreenAccessor (trender.mixins.json)
+		dev.latvian.mods.kubejs.core.mixin.ScreenMixin (kubejs.mixins.json)
+		com.aetherteam.cumulus.mixin.mixins.client.accessor.ScreenAccessor (cumulus_menus.mixins.json)
+		net.diebuddies.mixins.guiphysics.MixinScreen (physicsmod.mixins.json)
+		journeymap.common.mixin.client.ScreenAccessor (journeymap.mixins.json)
+		net.darkhax.tipsmod.common.mixin.MixinScreen (tipsmod.mixins.json)
+		net.diebuddies.mixins.cloth.MixinScreen (physicsmod.mixins.json)
+		de.keksuccino.konkrete.mixin.mixins.client.IMixinScreen (konkrete.mixins.json)
+		net.Gabou.gaboulibs.mixin.ScreenMixin (gaboulibs.mixins.json)
+		com.aetherteam.aether.mixin.mixins.client.accessor.ScreenAccessor (aether.mixins.json)
+		io.github.flemmli97.tenshilib.mixin.ScreenAccessor (tenshilib.mixins.json)
+		io.wispforest.owo.mixin.ui.layers.ScreenMixin (owo.mixins.json)
+		com.matyrobbrt.keybindbundles.mixin.access.ScreenAccess (keybindbundles.mixins.json)
+		snownee.kiwi.mixin.client.ScreenMixin (kiwi.mixins.json)
+		com.jvn.villagerretaliation.mixin.client.ScreenInvoker (villagerretaliation.mixins.json)
+		net.fabricmc.fabric.mixin.screen.ScreenMixin (fabric-screen-api-v1.mixins.json)
+		com.nbp.cobblemon_smartphone.mixin.ScreenRenderMixin (cobblemonsmartphone.mixins.json)
+		com.cobblemon.mod.neoforge.mixin.client.ScreenMixin (mixins.cobblemon-neoforge.json)
+		net.blay09.mods.balm.mixin.ScreenAccessor (balm.neoforge.mixins.json)
+		appeng.mixins.WrappedGenericStackTooltipModIdMixin (ae2.mixins.json)
+		net.lopymine.ip.mixin.ScreenMixin (inventory_particles.mixins.json)
+	net.minecraft.client.Minecraft:
+		org.embeddedt.modernfix.common.mixin.perf.suspend_integrated_server_during_load.MinecraftMixin (modernfix-modernfix.mixins.json)
+		com.talhanation.smallships.mixin.container.MinecraftMixin (smallships-fabric-neoforge.mixins.json)
+		io.wispforest.owo.mixin.MinecraftClientMixin (owo.mixins.json)
+		net.caffeinemc.mods.lithium.neoforge.mixin.startup.MinecraftMixin (lithium-neoforge.mixins.json)
+		foundry.veil.forge.mixin.client.MinecraftMixin (veil.neoforge.mixins.json)
+		team.creative.littletiles.mixin.client.MinecraftMixin (littletiles.mixins.json)
+		dev.ryanhcode.sable.mixin.punching.MinecraftMixin (sable.mixins.json)
+		net.alexmega.mixin.MixinMinecraft (adventuredungeons.mixins.json)
+		org.embeddedt.modernfix.common.mixin.feature.measure_time.MinecraftMixin (modernfix-modernfix.mixins.json)
+		com.mars.morediscs.mixin.MixinMinecraft (morediscs.mixins.json)
+		io.redspace.ironsspellbooks.mixin.MinecraftMixin (irons_spellbooks.mixins.json)
+		net.caffeinemc.mods.sodium.mixin.core.MinecraftMixin (sodium-common.mixins.json)
+		dev.latvian.mods.kubejs.core.mixin.MinecraftClientMixin (kubejs.mixins.json)
+		net.mehvahdjukaar.polytone.mixins.MinecraftMixin (polytone-common.mixins.json)
+		net.devk75.highly_customizable_damage_numbers.mixin.ClientTickMixin (highly_customizable_damage_numbers.mixins.json)
+		dev.tr7zw.transition.mixin.EntityRenderStateMixin (transition.mixins.json)
+		net.mehvahdjukaar.vista.mixins.MinecraftMixin (vista-common.mixins.json)
+		dev.lucaargolo.charta.mixin.MinecraftMixin (charta.mixins.json)
+		net.lopymine.ip.mixin.family.MinecraftMixin (inventory_particles.mixins.json)
+		net.geforcemods.securitycraft.mixin.camera.MinecraftMixin (securitycraft.mixins.json)
+		dev.architectury.mixin.forge.MixinMinecraft (architectury.mixins.json)
+		com.xm666.parcoolskill.mixin.parcoolskill.skill.CleaveMixin$MinecraftMixin (parcoolskill.mixins.json)
+		net.bettercombat.mixin.client.MinecraftClientAccessor (bettercombat.mixins.json)
+		io.wispforest.accessories.mixin.client.MinecraftMixin (accessories-common.mixins.json)
+		dev.obscuria.fragmentum.mixin.client.MixinMinecraft (fragmentum.mixins.json)
+		net.irisshaders.iris.mixin.MixinMinecraft_PipelineManagement (mixins.iris.json)
+		com.teamabnormals.blueprint.core.mixin.client.MinecraftMixin (blueprint.mixins.json)
+		mod.icanttellyou.picturemode.forgelike.mixin.impl.MinecraftMixin (picturemode-forgelike.mixins.json)
+		dev.tr7zw.notenoughanimations.mixins.LivingRenderStateMixin (notenoughanimations.mixins.json)
+		de.ellpeck.actuallyadditions.mixin.client.MinecraftMixin (actuallyadditions.mixins.json)
+		io.github.mortuusars.exposure.mixin.client.MinecraftMixin (exposure-common.mixins.json)
+		foundry.veil.mixin.pipeline.client.PipelineMinecraftMixin (veil.pipeline.mixins.json)
+		net.cmr.jurassicrevived.mixin.MixinMinecraft (jurassicrevived.mixins.json)
+		net.fabricmc.fabric.mixin.screen.MinecraftClientMixin (fabric-screen-api-v1.mixins.json)
+		com.vicmatskiv.pointblank.mixin.MinecraftAccessorMixin (pointblank.mixins.json)
+		dev.eriksonn.aeronautics.mixin.custom_situational_music.MinecraftMixin (aeronautics.mixins.json)
+		net.fabricmc.fabric.mixin.networking.client.accessor.MinecraftClientAccessor (fabric-networking-api-v1.client.mixins.json)
+		net.blay09.mods.balm.mixin.MinecraftMixin (balm.neoforge.mixins.json)
+		foundry.veil.mixin.debug.client.DebugMinecraftMixin (veil.debug.mixins.json)
+		io.wispforest.owo.mixin.ui.MinecraftClientMixin (owo.mixins.json)
+		io.github.jason13official.monolib.mixin.NeoForgeMinecraftMixin (monolib.neoforge.mixins.json)
+		org.betterx.betterend.mixin.client.MinecraftClientMixin (betterend.mixins.client.json)
+		com.finderfeed.fdlib.mixin.MinecraftMixin (fdlib.mixins.json)
+		dev.ryanhcode.sable.mixin.plot.MinecraftMixin (sable.mixins.json)
+		me.pajic.accessorify.mixin.MinecraftMixin (accessorify.mixins.json)
+		dev.uncandango.alltheleaks.mixin.core.main.MinecraftMixin (alltheleaks.mixins.json)
+		net.devk75.highly_customizable_damage_numbers.mixin.ResourceReloadMixin (highly_customizable_damage_numbers.mixins.json)
+		org.embeddedt.modernfix.common.mixin.feature.remove_telemetry.MinecraftMixin_Telemetry (modernfix-modernfix.mixins.json)
+		com.aetherteam.aether.mixin.mixins.client.accessor.MinecraftAccessor (aether.mixins.json)
+		com.xm666.combateventfix.mixin.bettercombat.AttackMixin$MinecraftMixin (combateventfix.mixins.json)
+		com.skd.teleport_animation.mixin.MinecraftMixin (teleport_animation.mixins.json)
+		net.fabricmc.fabric.mixin.event.interaction.client.MinecraftClientMixin (fabric-events-interaction-v0.client.mixins.json)
+		me.cg360.mod.bridging.mixin.MinecraftClientMixin (bridgingmod.mixins.json)
+		com.teamresourceful.resourcefulconfig.mixins.client.MinecraftMixin (resourcefulconfig.mixins.json)
+		net.mehvahdjukaar.supplementaries.mixins.MinecraftMixin (supplementaries-common.mixins.json)
+		net.irisshaders.iris.mixin.MixinMinecraft_Keybinds (mixins.iris.json)
+		dev.tr7zw.transition.mixin.EntityRendererMixin (transition.mixins.json)

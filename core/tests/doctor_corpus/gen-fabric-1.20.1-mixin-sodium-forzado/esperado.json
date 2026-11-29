@@ -1,0 +1,11 @@
+{
+  "kind": "mixin_crash_known",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.20.1-mixin-sodium-forzado",
+  "reservado": true,
+  "cerro_solo": true
+}

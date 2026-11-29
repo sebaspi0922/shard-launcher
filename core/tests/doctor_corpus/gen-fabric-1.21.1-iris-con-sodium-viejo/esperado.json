@@ -1,0 +1,12 @@
+{
+  "kind": "dependency_version_mismatch",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-iris-con-sodium-viejo",
+  "reservado": false,
+  "cerro_solo": true
+}

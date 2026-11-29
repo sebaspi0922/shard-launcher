@@ -1,0 +1,106 @@
+---- Quilt Loader: Failed to load ----
+Date/Time: 2026/11/29 10:05:22.0526
+Quilt Loader Version: 0.24.0
+
+-- Error 1 --
+
+Continuity requires version [0.89.0, ∞) of fabric-api, which is missing!
+
+- <mods>/continuity-3.0.0+1.20.1.jar
+
+
+-- Plugin State --
+
+Cycle number = 1
+Cycle Step = SOLVE
+
+Loaded Plugins (2):
+ - 'quilt_loader' (Builtin)
+ - 'quilted_fabric_loader' (Builtin)
+
+
+
+
+-- Mod Table --
+
+| Mod                      | ID           | Version      | Plugin                | Flags | File Hash (SHA-1)                        | File(s)                                                                                           | Sub-File                                    |
+|--------------------------|--------------|--------------|-----------------------|-------|------------------------------------------|---------------------------------------------------------------------------------------------------|---------------------------------------------|
+| Continuity               | continuity   | 3.0.0+1.20.1 | quilted_fabric_loader | ..    | b9b3908c93efed3da5ad7caaf733b9d5b678c85f | <mods>/continuity-3.0.0+1.20.1.jar                                                                |                                             |
+| Minecraft                | minecraft    | 1.20.1       | quilt_loader          | ..    | 3ba4a30557a9b057760af4011f909ba619fc5125 | <game>/.cache/quilt_loader/remappedJars/minecraft-1.20.1-0.24.0/client-intermediary.jar           | /                                           |
+|                          |              |              |                       |       | 2ff9d747a77570a07a60d32ac77eb6162ad2a2d9 | <user>/.cache/shard-bench/data/libraries/com/mojang/datafixerupper/6.0.8/datafixerupper-6.0.8.jar | /                                           |
+|                          |              |              |                       |       | 5244ce82c3337bba4a196a3ce858bfaecc74404a | <user>/.cache/shard-bench/data/libraries/com/mojang/authlib/4.0.43/authlib-4.0.43.jar             | /                                           |
+|                          |              |              |                       |       |                                          | <user>/.cache/shard-bench/data/libraries/com/mojang/brigadier/1.1.8/brigadier-1.1.8.jar           | /                                           |
+| MixinExtras              | mixinextras  | 0.3.5        | quilted_fabric_loader | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  | /META-INF/jars/mixinextras-fabric-0.3.5.jar |
+| MixinExtras              | mixinextras  | 0.3.5        | quilted_fabric_loader | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  | /META-INF/jars/mixinextras-fabric-0.3.5.jar |
+| OpenJDK 64-Bit Server VM | java         | 17           | quilt_loader          | ..    |                                          | <user>/.cache/shard-bench/data/java/17                                                            |                                             |
+| Quilt Loader             | quilt_loader | 0.24.0       | quilt_loader          | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  |                                             |
+| Quilt Loader             | quilt_loader | 0.24.0       | quilt_loader          | ..    | 4871568efbf6714774904c97b438d2b2bb7f4eba | <user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar  |                                             |
+|--------------------------|--------------|--------------|-----------------------|-------|------------------------------------------|---------------------------------------------------------------------------------------------------|---------------------------------------------|
+
+
+-- Mod Details --
+
+Joined path [4]:
+ - '<game>/.cache/quilt_loader/remappedJars/minecraft-1.20.1-0.24.0/client-intermediary.jar'
+ - '<user>/.cache/shard-bench/data/libraries/com/mojang/datafixerupper/6.0.8/datafixerupper-6.0.8.jar'
+ - '<user>/.cache/shard-bench/data/libraries/com/mojang/authlib/4.0.43/authlib-4.0.43.jar'
+ - '<user>/.cache/shard-bench/data/libraries/com/mojang/brigadier/1.1.8/brigadier-1.1.8.jar'
+mod:
+###############################
+#  Loaded by  'quilt_loader'  #
+#  Name     = 'Minecraft'     #
+#  ID       = 'minecraft'     #
+#  Version  = '1.20.1'        #
+#  LoadType = IF_REQUIRED     #
+#  Depends on 'java' [17, ∞)  #
+###############################
+
+<mods>/continuity-3.0.0+1.20.1.jar:
+#############################################
+#  Loaded by  'quilted_fabric_loader'       #
+#  Name     = 'Continuity'                  #
+#  ID       = 'continuity'                  #
+#  Version  = '3.0.0+1.20.1'                #
+#  LoadType = IF_POSSIBLE                   #
+#  Depends on 'minecraft' [1.20.1, 1.20.1]  #
+#  Depends on 'fabricloader' [0.15.0, ∞)    #
+#  Depends on 'fabric-api' [0.89.0, ∞)      #
+#############################################
+
+<user>/.cache/shard-bench/data/java/17:
+###########################################
+#  Loaded by  'quilt_loader'              #
+#  Name     = 'OpenJDK 64-Bit Server VM'  #
+#  ID       = 'java'                      #
+#  Version  = '17'                        #
+#  LoadType = IF_REQUIRED                 #
+###########################################
+
+<user>/.cache/shard-bench/data/libraries/org/quiltmc/quilt-loader/0.24.0/quilt-loader-0.24.0.jar:
+###############################################################
+#  Loaded by  'quilt_loader'                                  #
+#  Name     = 'Quilt Loader'                                  #
+#  ID       = 'quilt_loader'                                  #
+#  Version  = '0.24.0'                                        #
+#  LoadType = IF_REQUIRED                                     #
+#  Provides   'fabricloader' 0.15.7                           #
+#  Depends on 'mixinextras' (-∞, ∞)                           #
+#                                                             #
+#  Contained Jars (1):                                        #
+#                                                             #
+#  /META-INF/jars/mixinextras-fabric-0.3.5.jar:               #
+#  +-------------------------------------------------------+  #
+#  |  Loaded by  'quilted_fabric_loader'                   |  #
+#  |  Name     = 'MixinExtras'                             |  #
+#  |  ID       = 'mixinextras'                             |  #
+#  |  Version  = '0.3.5'                                   |  #
+#  |  LoadType = IF_POSSIBLE                               |  #
+#  |  Provides   'com_github_llamalad7_mixinextras' 0.3.5  |  #
+#  |  Depends on 'fabricloader' [0.14.25, ∞)               |  #
+#  +-------------------------------------------------------+  #
+#                                                             #
+###############################################################
+
+
+
+---- end of report ----

@@ -1,0 +1,15 @@
+{
+  "kind": "incompatible_mods",
+  "kind_nuevo": true,
+  "culpable": "starlight",
+  "arreglo": {
+    "type": "disable_mod",
+    "file_name": "starlight-1.1.2+forge.1cda73c.jar"
+  },
+  "url": "https://github.com/Creators-of-Create/Create/issues/10577",
+  "nota": "VoidLeech (colaborador de Create): Starlight esta desactualizado respecto a la compatibilidad con Create y sin mantenimiento, ademas no hace falta en versiones modernas; hay que quitarlo (IllegalStateException en BlockStarLightEngine.initNibble al renderizar una contraption).",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

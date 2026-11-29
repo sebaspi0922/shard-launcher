@@ -1,0 +1,11 @@
+{
+  "kind": "corrupted_archive",
+  "culpable": "ferritecore",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-neoforge-1.21.1-jar-cortado",
+  "reservado": false,
+  "cerro_solo": true
+}

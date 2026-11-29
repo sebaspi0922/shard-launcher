@@ -1,0 +1,16 @@
+{
+  "kind": "forge_dependency_version_mismatch",
+  "culpable": "sodium",
+  "tambien_culpable": [
+    "nvidium"
+  ],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "sodium"
+  },
+  "url": "https://github.com/Tamaized/Voidscape/issues/101",
+  "nota": "Tamaized (autor de Voidscape) desvelo en el debug.log que el verdadero fallo era 'Nvidium 0.2.6-beta requires version 0.5.7 or 0.5.8 of sodium, which is missing'; Voidscape solo mostraba el error en cascada.",
+  "tambien": [],
+  "fuente": "github",
+  "reservado": true
+}

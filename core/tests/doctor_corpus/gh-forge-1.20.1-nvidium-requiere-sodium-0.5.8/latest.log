@@ -1,0 +1,26 @@
+[11Aug2026 20:51:28.158] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, Player, --version, 1.20.1, --gameDir, C:/Users/user/AppData/Roaming/PrismLauncher/instances/instance/minecraft, --assetsDir, C:/Users/user/AppData/Roaming/PrismLauncher/assets, --assetIndex, 5, --uuid, <id>, --accessToken, <token>, --userType, offline, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.10, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412, --width, 854, --height, 480]
+[11Aug2026 20:51:28.165] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher 10.0.9+10.0.9+main.dcd20f30 starting: java version 17.0.15 by Microsoft; OS Windows 10 arch amd64 version 10.0
+[11Aug2026 20:51:28.201] [main/DEBUG] [cpw.mods.modlauncher.LaunchServiceHandler/MODLAUNCHER]: Found launch services [fmlclientdev,forgeclient,minecraft,forgegametestserverdev,fmlserveruserdev,fmlclient,fmldatauserdev,forgeserverdev,forgeserveruserdev,forgeclientdev,forgeclientuserdev,forgeserver,forgedatadev,fmlserver,fmlclientuserdev,fmlserverdev,forgedatauserdev,testharness,forgegametestserveruserdev]
+[11Aug2026 20:51:28.218] [main/DEBUG] [cpw.mods.modlauncher.NameMappingServiceHandler/MODLAUNCHER]: Found naming services : [srgtomcp]
+[11Aug2026 20:51:28.236] [main/DEBUG] [cpw.mods.modlauncher.LaunchPluginHandler/MODLAUNCHER]: Found launch plugins: [mixin,eventbus,slf4jfixer,object_holder_definalize,runtime_enum_extender,capability_token_subclass,accesstransformer,runtimedistcleaner]
+[11Aug2026 20:51:28.253] [main/DEBUG] [cpw.mods.modlauncher.TransformationServicesHandler/MODLAUNCHER]: Discovering transformation services
+[11Aug2026 20:51:28.259] [main/DEBUG] [net.minecraftforge.fml.loading.FMLPaths/CORE]: Path GAMEDIR is C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft
+[11Aug2026 20:51:28.260] [main/DEBUG] [net.minecraftforge.fml.loading.FMLPaths/CORE]: Path MODSDIR is C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods
+[11Aug2026 20:51:28.260] [main/DEBUG] [net.minecraftforge.fml.loading.FMLPaths/CORE]: Path CONFIGDIR is C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\config
+[11Aug2026 20:51:28.260] [main/DEBUG] [net.minecraftforge.fml.loading.FMLPaths/CORE]: Path FMLCONFIG is C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\config\fml.toml
+[11Aug2026 20:51:38.778] [main/DEBUG] [cpw.mods.modlauncher.TransformationServicesHandler/MODLAUNCHER]: Found additional transformation services from discovery services: [C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods\Connector-1.0.0-beta.46+1.20.1.jar][C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods\Connector-1.0.0-beta.46+1.20.1.jar][C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods\Connector-1.0.0-beta.46+1.20.1.jar][C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods\CrashAssistant-forge-1.19-1.20.1-1.11.11.jar][C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods\CrashAssistant-forge-1.19-1.20.1-1.11.11.jar][C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods\fallen_lib-1.4.6.jar][C:\Users\user\AppData\Roaming\PrismLauncher\instances\instance\minecraft\mods\fallen_lib-1.4.6.jar]
+[11Aug2026 20:51:38.899] [main/INFO] [net.minecraftforge.fml.loading.ImmediateWindowHandler/]: Loading ImmediateWindowProvider fmlearlywindow
+[11Aug2026 20:53:24.950] [Render thread/DEBUG] [net.minecraftforge.coremod.transformer.CoreModBaseTransformer/COREMOD]: Transforming net/minecraft/client/KeyMapping
+[11Aug2026 20:53:24.950] [Render thread/DEBUG] [net.minecraftforge.coremod.CoreMod.connectormod/COREMODLOG]: Added field for KeyMapping#MAP (f_90810_) at index 11
+[11Aug2026 20:53:24.968] [Render thread/DEBUG] [net.minecraftforge.coremod.transformer.CoreModBaseTransformer/COREMOD]: Transforming m_90857_ with desc ()Z
+[11Aug2026 20:53:25.079] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Backend library: LWJGL version 3.3.1 build 7
+[11Aug2026 20:53:25.160] [Render thread/DEBUG] [net.minecraftforge.coremod.transformer.CoreModBaseTransformer/COREMOD]: Transforming m_91526_ with desc (JDD)V
+[11Aug2026 20:53:25.160] [Render thread/DEBUG] [net.minecraftforge.coremod.CoreMod.amecsapi/COREMODLOG]: Injected mouse scroll hook
+[11Aug2026 20:53:25.343] [Render thread/DEBUG] [net.minecraftforge.common.ForgeI18n/CORE]: Loading I18N data entries: 6434
+[11Aug2026 20:53:25.371] [Render thread/DEBUG] [net.minecraftforge.fml.ModWorkManager/LOADING]: Using 24 threads for parallel mod-loading
+[11Aug2026 20:53:25.379] [Render thread/FATAL] [net.minecraftforge.fml.ModLoader/CORE]: Error during pre-loading phase
+net.minecraftforge.fml.ModLoadingException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+   - Install �6sodium�r, version 0.5.7 or version 0.5.8.
+More details:
+   - �Emod Nvidium (nvidium)�r 0.2.6-beta requires version 0.5.7 or version 0.5.8 of �6sodium�r, which is missing!

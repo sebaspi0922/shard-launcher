@@ -1,0 +1,19 @@
+{
+  "mc": "1.20.1",
+  "loader": "forge",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [
+    "-Xms128M",
+    "-Xmx256M"
+  ],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "jei-1.20.1-forge-15.75.0.244.jar",
+      "id": "jei",
+      "enabled": true
+    }
+  ]
+}
