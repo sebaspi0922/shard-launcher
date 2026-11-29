@@ -875,15 +875,10 @@
    }
   ],
   "esperado": {
-   "kind": "missing_dependency",
-   "culpable": "cloth-config",
-   "tambien_culpable": [
-    "cloth-config2"
-   ],
-   "arreglo": {
-    "type": "install_dependency",
-    "mod": "cloth-config"
-   }
+   "kind": "sano",
+   "culpable": null,
+   "arreglo": null,
+   "nota": "BetterF3 trae cloth-config dentro del jar, así que no falta nada y el juego llega al menú: control sin crash."
   }
  },
  {
