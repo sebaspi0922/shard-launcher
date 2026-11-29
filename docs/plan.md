@@ -126,9 +126,9 @@ Se diseña en detalle al llegar; antes se registra la decisión en `docs/decisio
 **Estado (2026-10-12):** actualizador hecho (D8), salvo publicarlo.
 - Núcleo: `update` (manifiesto, versiones, firma minisign con comentario confiable, sustitución atómica del AppImage) y `shard update [--install]`.
 - App: aviso flotante, sección en Ajustes › Acerca de y ajuste «Buscar actualizaciones automáticamente».
-- `tools/release.sh build|upload`: empaqueta, firma, escribe `latest.json` y sube a R2.
+- `release.yml` + `tools/shard-release`: empaquetan los tres sistemas, firman, escriben `latest.json` y lo publican en la release de GitHub.
 - Probado en real con un servidor local: la CLI instala el AppImage publicado (idéntico byte a byte) y rechaza una firma de otra versión; el AppImage r27 encuentra solo una r28 y muestra el aviso.
-- Falta: comprar el dominio, crear el bucket `shard-dl` con `dl.shardlauncher.com` y publicar la primera release. El botón «Actualizar» de la app solo se ha probado con tests (la instalación en sí, también desde la CLI).
+- v0.1.1: actualización del AppImage probada de punta a punta contra un manifiesto firmado con la clave de releases.
 
 ## Tareas del usuario (en paralelo)
 

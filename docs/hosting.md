@@ -17,12 +17,12 @@ Libres:
 
 Cloudflare Registrar vende a coste y no admite `.gg` (en Porkbun, 51,80 al año).
 
-## Arquitectura propuesta (todo en Cloudflare)
+## Arquitectura propuesta (Cloudflare, salvo las descargas)
 
 | Servicio | Producto | Coste |
 |---|---|---|
 | Web | Worker con assets estáticos (repo `shard-web`) | 0 |
-| Descargas y `latest.json` del actualizador (`dl.`) | R2 con dominio propio; egreso gratis, 10 GB | 0 |
+| Descargas y `latest.json` del actualizador | GitHub Releases, fuera de Cloudflare (D8) | 0 |
 | API (`api.`): amigos, presencia, instancias compartidas, informes de cierre | Worker + D1 + R2 + un Durable Object por sala | 0 (plan gratuito) o 5 USD/mes |
 | LAN por internet | Prototipo: túnel TCP sobre WebSocket en un Durable Object. Alternativa: relay estilo e4mc en un VPS (~6 EUR/mes) | 0 a 6 EUR/mes |
 
@@ -31,13 +31,13 @@ Cloudflare Registrar vende a coste y no admite `.gg` (en Porkbun, 51,80 al año)
   - Spectrum: TCP arbitrario solo en Enterprise.
   - TURN de Cloudflare: no hace TCP.
   - Tunnel + `cloudflared`: obliga a instalarlo en cada extremo.
-- **Actualizaciones (D8):** `latest.json` en R2 con versión, URL, SHA-256 y firma minisign por paquete. El launcher verifica la firma con la clave pública incorporada. Árbol del bucket: `latest.json`, `linux/<versión>/…` y los nombres fijos de la web en `linux/`.
+- **Actualizaciones (D8):** `latest.json` es un asset de cada release de GitHub, con versión, URL, SHA-256 y firma minisign por paquete. El launcher lo lee de `releases/latest/download/latest.json` y verifica la firma con la clave pública incorporada. Lo publica `release.yml` al empujar un tag `v*`; no hay bucket ni subida a mano.
 
 ## Pasos
 
 1. Elegir el dominio y comprarlo en Cloudflare (necesita la cuenta y el pago del usuario).
 2. Publicar la web (repo `shard-web`, Astro) con `wrangler`.
-3. Bucket R2 `shard-dl` en `dl.`; publicar con `tools/release.sh build` y `tools/release.sh upload <versión>`. Clave minisign: hecha.
+3. Descargas y actualizaciones en GitHub Releases (D8): hecho. La clave minisign está en el secreto `MINISIGN_KEY`.
 4. Actualizador en la app con verificación de firma: hecho (D8).
 5. API con identidad por `hasJoined`; luego amigos y presencia.
 6. Prototipo de LAN sobre Durable Objects; medir con 3–4 jugadores.

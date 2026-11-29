@@ -284,7 +284,7 @@ fn ajustes(a: &App) {
     assert!(st.get_update_checking());
     assert_eq!(st.get_update_description(), "Buscando…");
     a.ctl.update_checked(None, true);
-    assert_eq!(st.get_update_description(), "Tienes la última versión (0.1.0).");
+    assert_eq!(st.get_update_description(), format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION")));
 
     // Un guardado fallido avisa.
     a.settings.saved(99, Err(Failure { kind: "io".into(), message: "x".into(), detail: "x".into() }));

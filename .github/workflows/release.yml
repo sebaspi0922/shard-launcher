@@ -4,7 +4,7 @@ on:
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
-    paths: [.github/workflows/release.yml, 'tools/release/**']
+    paths: [.github/workflows/release.yml, 'tools/release/**', 'tools/shard-release/**', core/src/update.rs, ui/src/backend.rs]
 permissions:
   contents: read
 jobs:
@@ -47,6 +47,11 @@ jobs:
       - name: Arrancar el AppImage
         if: runner.os == 'Linux'
         run: bash tools/release/smoke-appimage.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
+      - name: Manifiesto, firmas y actualizador (shard-release y lcore::update)
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --locked -p shard-release
+          cargo test --locked -p lcore --lib update::
       - name: Instalador NSIS y ZIP
         if: runner.os == 'Windows'
         shell: pwsh
@@ -63,13 +68,20 @@ jobs:
       - name: App universal y DMG
         if: runner.os == 'macOS'
         run: bash tools/release/macos.sh
+      - name: Aviso de versión nueva con enlace
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then bin=target/release/shard-ui.exe
+          else bin=target/aarch64-apple-darwin/release/shard-ui; fi
+          bash tools/release/smoke-update-notice.sh "$bin"
       - uses: actions/upload-artifact@v4
         with:
           name: shard-${{ matrix.platform }}
           path: dist/Shard-*
           if-no-files-found: error
   publish:
-    name: Publicar prerelease
+    name: Publicar release
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: package
     runs-on: ubuntu-24.04
@@ -82,12 +94,26 @@ jobs:
           pattern: shard-*
           path: dist
           merge-multiple: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Firmar y escribir latest.json
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          repo="https://github.com/$GITHUB_REPOSITORY/releases"
+          cargo run --locked --release -p shard-release -- manifest dist "$version" \
+            "$repo/download/$GITHUB_REF_NAME" "$(date -u +%FT%TZ)" \
+            --notes "$(head -n 1 tools/release/notes.md | tr -d '*')" \
+            --notes-url "$repo/tag/$GITHUB_REF_NAME"
+          cat dist/latest.json
       - name: Publicar en GitHub
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
           sha256sum Shard-* > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+          # Release normal: /releases/latest (de donde la app lee latest.json)
+          # no ve las prereleases. Las notas dicen que es beta.
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
             --title "Shard $GITHUB_REF_NAME" --notes-file ../tools/release/notes.md \
-            Shard-* SHA256SUMS.txt
+            Shard-* SHA256SUMS.txt latest.json

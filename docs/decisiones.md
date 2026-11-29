@@ -84,12 +84,13 @@ Consecuencias:
 - La CLI y la app usan la misma fachada, así que todo se puede probar y depurar sin UI.
 - Si algún día se cambia la UI (plan B de D1: Electron), el núcleo no cambia.
 
-## D8 – Actualizaciones firmadas desde R2 (2026-10-12)
+## D8 – Actualizaciones firmadas desde GitHub Releases (2026-10-12, revisada 2026-11-28)
 
-**Elegido: un `latest.json` en `dl.shardlauncher.com` (R2) con, por paquete, la URL, el tamaño, el SHA-256 y la firma minisign del archivo. La app consulta al arrancar y cada 6 horas (desactivable). Solo el AppImage se sustituye solo; con Flatpak y pacman avisa y enlaza la descarga.**
+**Elegido: cada release de GitHub trae un `latest.json` con, por paquete, la URL de descarga de la release, el tamaño, el SHA-256 y la firma minisign del archivo. La app lo lee de `https://github.com/sebaspi0922/shard-launcher/releases/latest/download/latest.json` al arrancar y cada 6 horas (desactivable). Solo el AppImage se sustituye solo; en Windows, macOS y con el `.tar.gz` avisa y enlaza `https://shardlauncher.com/#descargas`.**
 
-- El comentario confiable de cada firma es `shard <versión> <plataforma>-<paquete>`. La app lo compara con el manifiesto, así que reutilizar una firma vieja para hacer pasar otra versión u otro paquete no funciona.
-- Clave pública incorporada en el núcleo (`tools/release/minisign.pub`). La privada está en `~/.config/shard-release/minisign.key`, fuera del repo y sin contraseña para poder firmar desde `tools/release.sh`. Si se pierde, las instalaciones existentes ya no aceptan actualizaciones y hay que reinstalar a mano.
-- Versión = `pubspec` + número de commits (`0.1.0.r27`), metida en la compilación con `--dart-define=SHARD_VERSION`. Las compilaciones sin empaquetar no buscan solas.
-- `latest.json` vive en R2 junto a los archivos, no en el Worker de la web: una release es una sola subida y no obliga a redesplegar la web.
-- Descartado: `AppImageUpdate`/zsync (depende de una herramienta externa y no cubre Flatpak ni pacman) y un repositorio Flatpak propio (más infraestructura que un aviso, para uso personal).
+- `/releases/latest` es la última release que no es prerelease. Por eso, desde la v0.1.1, las releases se publican como normales y las notas dicen que es beta. Se descartó leer la API `/repos/…/releases` y filtrar por canal: obliga a parsear la respuesta de la API, tiene un límite de 60 consultas por hora e IP y no hay más canal que la beta. GitHub redirige el asset a su CDN y el cliente HTTP sigue la redirección (test `consulta_el_manifiesto`).
+- El comentario confiable de cada firma es `shard <versión> <paquete>` (`linux-x86_64-appimage`, `windows-x86_64-nsis`…). La app lo compara con el manifiesto, así que reutilizar una firma vieja para hacer pasar otra versión u otro paquete no funciona.
+- `release.yml` construye los paquetes de los tres sistemas. En el trabajo de publicar, `tools/shard-release` firma cada paquete, comprueba la firma con `tools/release/minisign.pub` y escribe `latest.json`. Después sube los paquetes, los `.minisig`, `SHA256SUMS.txt` y `latest.json` a la release. Su test lee el manifiesto con `lcore::update::Manifest` y verifica las firmas con el código de la app.
+- Clave pública incorporada en el núcleo (`PUBLIC_KEY`, igual que `tools/release/minisign.pub`). La privada, sin contraseña, solo está en el secreto de Actions `MINISIGN_KEY` y en una copia fuera del repo. El par se cambió el 2026-11-28: la privada anterior no estaba disponible y nadie había instalado la v0.1.0. Si se pierde la actual, las instalaciones existentes ya no aceptarán actualizaciones y habrá que reinstalar a mano.
+- Versión = `version` de `[workspace.package]` en `Cargo.toml`, que entra en la compilación con la variable `SHARD_VERSION`. Las compilaciones propias (sin esa variable) no buscan solas.
+- Descartado: R2 en `dl.shardlauncher.com` (otra cuenta y otra subida por release para lo mismo que ya da GitHub), `AppImageUpdate`/zsync (depende de una herramienta externa) y un repositorio Flatpak propio.
