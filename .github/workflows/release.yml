@@ -1,0 +1,93 @@
+name: Paquetes de Shard
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/release.yml, 'tools/release/**']
+permissions:
+  contents: read
+jobs:
+  package:
+    name: Paquetes (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux, os: ubuntu-22.04 }
+          - { platform: windows, os: windows-2022 }
+          - { platform: macos, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.platform }}
+      - name: Leer versión
+        shell: bash
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          fi
+          echo "SHARD_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Dependencias de Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libdbus-1-dev squashfs-tools xvfb xauth libgl1 libegl1 libxkbcommon-x11-0
+      - name: Compilar Shard
+        if: runner.os != 'macOS'
+        run: cargo build --locked --release -p shard-ui
+      - name: AppImage y tar.gz
+        if: runner.os == 'Linux'
+        run: bash tools/release/linux.sh
+      - name: Arrancar el AppImage
+        if: runner.os == 'Linux'
+        run: bash tools/release/smoke-appimage.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
+      - name: Instalador NSIS y ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
+          $name = "Shard-$env:SHARD_VERSION-windows-x86_64"
+          New-Item -ItemType Directory -Path dist, "$name" | Out-Null
+          Copy-Item target/release/shard-ui.exe, LICENSE "$name"
+          Compress-Archive -Path "$name" -DestinationPath "dist/$name.zip"
+          & $nsis "/DVERSION=$env:SHARD_VERSION" "/DROOT=$PWD" tools/release/windows.nsi
+      - name: App universal y DMG
+        if: runner.os == 'macOS'
+        run: bash tools/release/macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.platform }}
+          path: dist/Shard-*
+          if-no-files-found: error
+  publish:
+    name: Publicar prerelease
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: dist
+          merge-multiple: true
+      - name: Publicar en GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum Shard-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+            --title "Shard $GITHUB_REF_NAME" --notes-file ../tools/release/notes.md \
+            Shard-* SHA256SUMS.txt
