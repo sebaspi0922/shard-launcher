@@ -47,9 +47,11 @@ jobs:
       - name: Arrancar el AppImage
         if: runner.os == 'Linux'
         run: bash tools/release/smoke-appimage.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
-      - name: Manifiesto y firmas (shard-release contra el parser de la app)
+      - name: Manifiesto, firmas y actualizador (shard-release y lcore::update)
         if: runner.os == 'Linux'
-        run: cargo test --locked -p shard-release
+        run: |
+          cargo test --locked -p shard-release
+          cargo test --locked -p lcore --lib update::
       - name: Instalador NSIS y ZIP
         if: runner.os == 'Windows'
         shell: pwsh

@@ -365,7 +365,7 @@ mod tests {
         fixture_str("test.pub").trim().to_owned()
     }
 
-    const PAYLOAD_SHA256: &str = "9f4a004dc45ce42d7e5d4a5e7915eb77a050881cf66cf6ea588a75c59c553286";
+    const PAYLOAD_SHA256: &str = "eff5b8865347b3811efb86683e68491956fe8cb758df5ea3cb119611c64e953e";
 
     async fn core(dir: &Path) -> Core {
         Core::open(Options {

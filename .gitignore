@@ -20,3 +20,4 @@ build/
 .claude/
 AGENTS.md
 CLAUDE.md
+!core/tests/fixtures/update/payload.AppImage
