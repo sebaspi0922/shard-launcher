@@ -1,0 +1,3 @@
+Unrecognized VM option 'MaxGCPauseMilis=50'
+Did you mean 'MaxGCPauseMillis=<value>'? Error: Could not create the Java Virtual Machine.
+Error: A fatal exception has occurred. Program will exit.

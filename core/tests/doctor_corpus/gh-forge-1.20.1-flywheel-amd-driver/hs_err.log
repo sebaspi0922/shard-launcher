@@ -1,0 +1,60 @@
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x00007ffff1dd4147, pid=7456, tid=16376
+#
+# JRE version: OpenJDK Runtime Environment Microsoft-11369865 (17.0.15+6) (build 17.0.15+6-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Microsoft-11369865 (17.0.15+6-LTS, mixed mode, tiered, compressed oops, compressed class ptrs, g1 gc, windows-amd64)
+# Problematic frame:
+# C  [atio6axx.dll+0x864147]
+#
+# No core dump will be written. Minidumps are not enabled by default on client versions of Windows
+#
+# If you would like to submit a bug report, please visit:
+#   https://aka.ms/minecraftjavacrashes
+# The crash happened outside the Java Virtual Machine in native code.
+# See problematic frame for where to report the bug.
+#
+
+---------------  S U M M A R Y ------------
+
+Command Line: -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xss1M -Djava.library.path=C:\Users\user\AppData\Roaming\.minecraft\bin\16dbc15408b34e5030c451a77d0f209ed9f60e49 -Djna.tmpdir=C:\Users\user\AppData\Roaming\.minecraft\bin\16dbc15408b34e5030c451a77d0f209ed9f60e49 -Dorg.lwjgl.system.SharedLibraryExtractPath=C:\Users\user\AppData\Roaming\.minecraft\bin\16dbc15408b34e5030c451a77d0f209ed9f60e49 -Dio.netty.native.workdir=C:\Users\user\AppData\Roaming\.minecraft\bin\16dbc15408b34e5030c451a77d0f209ed9f60e49 -Dminecraft.launcher.brand=minecraft-launcher -Dminecraft.launcher.version=3.40.23 -Djava.net.preferIPv6Addresses=system -DignoreList=bootstraplauncher,securejarhandler,asm-commons,asm-util,asm-analysis,asm-tree,asm,JarJarFileSystems,client-extra,fmlcore,javafmllanguage,lowcodelanguage,mclanguage,forge-,1.20.1-forge-47.4.10.jar -DmergeModules=jna-5.10.0.jar,jna-platform-5.10.0.jar -DlibraryDirectory=C:\Users\user\AppData\Roaming\.minecraft\libraries --module-path=C:\Users\user\AppData\Roaming\.minecraft\libraries/cpw/mods/bootstraplauncher/1.1.2/bootstraplauncher-1.1.2.jar;C:\Users\user\AppData\Roaming\.minecraft\libraries/cpw/mods/securejarhandler/2.1.10/securejarhandler-2.1.10.jar;C:\Users\user\AppData\Roaming\.minecraft\libraries/org/ow2/asm/asm-commons/9.8/asm-commons-9.8.jar;C:\Users\user\AppData\Roaming\.minecraft\libraries/org/ow2/asm/asm-util/9.8/asm-util-9.8.jar;C:\Users\user\AppData\Roaming\.minecraft\libraries/org/ow2/asm/asm-analysis/9.8/asm-analysis-9.8.jar;C:\Users\user\AppData\Roaming\.minecraft\libraries/org/ow2/asm/asm-tree/9.8/asm-tree-9.8.jar;C:\Users\user\AppData\Roaming\.minecraft\libraries/org/ow2/asm/asm/9.8/asm-9.8.jar;C:\Users\user\AppData\Roaming\.minecraft\libraries/net/minecraftforge/JarJarFileSystems/0.3.19/JarJarFileSystems-0.3.19.jar --add-modules=ALL-MODULE-PATH --add-opens=java.base/java.util.jar=cpw.mods.securejarhandler --add-opens=java.base/java.lang.invoke=cpw.mods.securejarhandler --add-exports=java.base/sun.security.util=cpw.mods.securejarhandler --add-exports=jdk.naming.dns/com.sun.jndi.dns=java.naming -Xmx2G -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M cpw.mods.bootstraplauncher.BootstrapLauncher --username Player --version 1.20.1-forge-47.4.10 --gameDir C:\Users\user\AppData\Roaming\.minecraft --assetsDir C:\Users\user\AppData\Roaming\.minecraft\assets --assetIndex 5 --uuid <id> --accessToken <token> --clientId <id> --xuid <id> --userType msa --versionType release --quickPlayPath C:\Users\user\AppData\Roaming\.minecraft\quickPlay\java\1789750322458.json --launchTarget forgeclient --fml.forgeVersion 47.4.10 --fml.mcVersion 1.20.1 --fml.forgeGroup net.minecraftforge --fml.mcpVersion 20230612.114412
+
+Host: host Ryzen 5 7520U with Radeon Graphics         , 8 cores, 13G,  Windows 11 , 64 bit Build 26100 (10.0.26100.9444)
+Time: Fri Sep 18 11:55:04 2026 UTC elapsed time: 182.265804 seconds (0d 0h 3m 2s)
+
+---------------  T H R E A D  ---------------
+
+Current thread (0x0000017f7e165ca0):  JavaThread "Render thread" [_thread_in_native, id=16376, stack(0x0000004b1c300000,0x0000004b1c400000)]
+
+Stack: [0x0000004b1c300000,0x0000004b1c400000],  sp=0x0000004b1c3fd6d0,  free space=1013k
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+C  [atio6axx.dll+0x864147]
+
+Java frames: (J=compiled Java code, j=interpreted, Vv=VM code)
+j  org.lwjgl.opengl.GL44C.nglBindBuffersRange(IIIJJJ)V+0 org.lwjgl.opengl@3.3.1+7
+j  org.lwjgl.opengl.GL44.nglBindBuffersRange(IIIJJJ)V+8 org.lwjgl.opengl@3.3.1+7
+j  dev.engine_room.flywheel.backend.engine.indirect.IndirectBuffers.multiBind(II)V+46 flywheel@1.0.5
+j  dev.engine_room.flywheel.backend.engine.indirect.IndirectBuffers.bindForCull()V+3 flywheel@1.0.5
+j  dev.engine_room.flywheel.backend.engine.indirect.IndirectCullingGroup.dispatchCull()V+14 flywheel@1.0.5
+j  dev.engine_room.flywheel.backend.engine.indirect.IndirectDrawManager.render(Ldev/engine_room/flywheel/backend/engine/LightStorage;Ldev/engine_room/flywheel/backend/engine/embed/EnvironmentStorage;)V+215 flywheel@1.0.5
+j  dev.engine_room.flywheel.backend.engine.EngineImpl.render(Ldev/engine_room/flywheel/api/backend/RenderContext;)V+27 flywheel@1.0.5
+j  dev.engine_room.flywheel.impl.visualization.VisualizationManagerImpl.render(Ldev/engine_room/flywheel/api/backend/RenderContext;)V+32 flywheel@1.0.5
+J 43783 c1 net.minecraft.client.renderer.LevelRenderer.m_109599_(Lcom/mojang/blaze3d/vertex/PoseStack;FJZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;)V minecraft@1.20.1 (3302 bytes) @ 0x0000017f069b575c [0x0000017f069ab740+0x000000000000a01c]
+j  net.minecraft.client.renderer.GameRenderer.m_109089_(FJLcom/mojang/blaze3d/vertex/PoseStack;)V+661 minecraft@1.20.1
+J 22420 c1 net.minecraft.client.renderer.GameRenderer.m_109093_(FJZ)V minecraft@1.20.1 (1017 bytes) @ 0x0000017f051939bc [0x0000017f05192e60+0x0000000000000b5c]
+J 21067 c1 net.minecraft.client.Minecraft.m_91383_(Z)V minecraft@1.20.1 (1232 bytes) @ 0x0000017f04fdd6ac [0x0000017f04fda360+0x000000000000334c]
+j  net.minecraft.client.Minecraft.m_91374_()V+138 minecraft@1.20.1
+j  net.minecraft.client.main.Main.main([Ljava/lang/String;)V+1564 minecraft@1.20.1
+v  ~StubRoutines::call_stub
+J 3266  jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object; java.base@17.0.15 (0 bytes) @ 0x0000017f0b3eeb1f [0x0000017f0b3eeaa0+0x000000000000007f]
+j  jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;+133 java.base@17.0.15
+J 7254 c1 jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object; java.base@17.0.15 (10 bytes) @ 0x0000017f03952c3c [0x0000017f03952b40+0x00000000000000fc]
+J 7253 c1 java.lang.reflect.Method.invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object; java.base@17.0.15 (65 bytes) @ 0x0000017f03d86f14 [0x0000017f03d86c00+0x0000000000000314]
+j  net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/ModuleLayer;)V+39 fmlloader@1.20.1-47.4.10
+j  net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService([Ljava/lang/String;Ljava/lang/ModuleLayer;)V+5 fmlloader@1.20.1-47.4.10
+j  net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0([Ljava/lang/String;Ljava/lang/ModuleLayer;)V+3 fmlloader@1.20.1-47.4.10
+j  net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler$$Lambda$1152+0x00000001005f1898.run()V+12 fmlloader@1.20.1-47.4.10
+j  cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch([Ljava/lang/String;Ljava/lang/ModuleLayer;)V+11 cpw.mods.modlauncher@10.0.9
+j  cpw.mods.modlauncher.LaunchServiceHandler.launch(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/ModuleLayer;Lcpw/mods/modlauncher/TransformingClassLoader;Lcpw/mods/modlauncher/LaunchPluginHandler;)V+58 cpw.mods.modlauncher@10.0.9
+j  cpw.mods.modlauncher.LaunchServiceHandler.launch(Lcpw/mods/modlauncher/ArgumentHandler;Ljava/lang/ModuleLayer;Lcpw/mods/modlauncher/TransformingClassLoader;Lcpw/mods/modlauncher/LaunchPluginHandler;)V+21 cpw.mods.modlauncher@10.0.9

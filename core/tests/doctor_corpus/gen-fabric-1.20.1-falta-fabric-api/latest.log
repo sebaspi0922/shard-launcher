@@ -1,0 +1,17 @@
+[10:03:26] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.20.1
+[10:03:26] [main/INFO]: Fabric is preparing JARs on first launch, this may take a few seconds...
+[10:03:26] [main/WARN]: Mod resolution failed
+[10:03:26] [main/INFO]: Immediate reason: [HARD_DEP_NO_CANDIDATE continuity 3.0.0+1.20.1 {depends fabric-api @ [>=0.89.0]}, ROOT_FORCELOAD_SINGLE continuity 3.0.0+1.20.1]
+[10:03:26] [main/INFO]: Reason: [HARD_DEP continuity 3.0.0+1.20.1 {depends fabric-api @ [>=0.89.0]}]
+[10:03:26] [main/INFO]: Fix: add [add:fabric-api 0.89.0 ([[0.89.0,∞)])], remove [], replace []
+[10:03:26] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Install fabric-api, version 0.89.0 or later.
+More details:
+	 - Mod 'Continuity' (continuity) 3.0.0+1.20.1 requires version 0.89.0 or later of fabric-api, which is missing!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66) ~[fabric-loader-0.20.1.jar:?]
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23) ~[fabric-loader-0.20.1.jar:?]

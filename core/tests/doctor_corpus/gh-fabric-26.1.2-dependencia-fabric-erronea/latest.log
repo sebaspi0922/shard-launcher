@@ -1,0 +1,19 @@
+[22:48:17] [main/INFO]: Loading Minecraft 26.1.2 with Fabric Loader 0.19.3
+[22:48:18] [main/WARN]: Mod resolution failed
+[22:48:18] [main/INFO]: Immediate reason: [HARD_DEP_NO_CANDIDATE e4all 1.5.2 {depends fabric @ [*]}, ROOT_FORCELOAD_SINGLE e4all 1.5.2]
+[22:48:18] [main/INFO]: Reason: [HARD_DEP e4all 1.5.2 {depends fabric @ [*]}]
+[22:48:18] [main/INFO]: Fix: add [add:fabric 1 ([(-∞,∞)])], remove [], replace []
+[22:48:18] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Install fabric, any version.
+More details:
+	 - Mod 'e4all' (e4all) 1.5.2 requires any version of fabric, which is missing!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:202)
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+	at org.prismlauncher.launcher.impl.StandardLauncher.launch(StandardLauncher.java:115)
+	at org.prismlauncher.EntryPoint.listen(EntryPoint.java:129)
+	at org.prismlauncher.EntryPoint.main(EntryPoint.java:70)

@@ -1,0 +1,17 @@
+[32m[10:18:48.053] [main/INFO] [Launcher/MODLAUNCHER]: ModLauncher running: args [--username, Player, --version, neoforge-21.1.268, --gameDir, /home/user/.cache/shard-bench/data/instances/bench-a068242a21/game, --assetsDir, /home/user/.cache/shard-bench/data/assets, --assetIndex, 17, --uuid, <id>, --accessToken, <token>, --clientId, , --xuid, , --userType, legacy, --versionType, release, --fml.neoForgeVersion, 21.1.268, --fml.fmlVersion, 4.0.45, --fml.mcVersion, 1.21.1, --fml.neoFormVersion, 20240808.144430, --launchTarget, forgeclient] 
+[m[32m[10:18:48.055] [main/INFO] [Launcher/MODLAUNCHER]: JVM identified as Eclipse Adoptium OpenJDK 64-Bit Server VM 21.0.13.1+2-LTS 
+[m[32m[10:18:48.056] [main/INFO] [Launcher/MODLAUNCHER]: ModLauncher 11.0.5+main.901c6ea8 starting: java version 21.0.13.1 by Eclipse Adoptium; OS Linux arch amd64 version 6.12.117+deb13-amd64 
+[m[32m[10:18:48.128] [main/INFO] [loading.ImmediateWindowHandler/]: Loading ImmediateWindowProvider fmlearlywindow 
+[m[32m[10:18:48.252] [main/INFO] [EARLYDISPLAY/]: Trying GL version 4.6 
+[m[32m[10:18:48.285] [main/INFO] [EARLYDISPLAY/]: Trying GL version 4.5 
+[m[32m[10:18:48.301] [main/INFO] [EARLYDISPLAY/]: Requested GL version 4.5 got version 4.5 
+[m[1;31m[10:18:48.339] [main/ERROR] [EARLYDISPLAY/]: ERROR DISPLAY
+Failed to initialize the mod loading system and display.
+
+
+Failure details:
+An unexpected IO error occurred trying to setup the game directory
+zip END header not found
+
+If you click yes, we will try and open https://links.neoforged.net/early-display-errors in your default browser 
+[m[32m[10:18:48.452] [pool-2-thread-1/INFO] [EARLYDISPLAY/]: GL info: llvmpipe (LLVM 19.1.7, 256 bits) GL version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1, Mesa 

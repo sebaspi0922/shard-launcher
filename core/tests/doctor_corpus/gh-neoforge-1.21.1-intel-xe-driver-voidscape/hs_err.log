@@ -1,0 +1,70 @@
+#
+# A fatal error has been detected by the Java Runtime Environment:
+#
+#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x00007ff9f42487a4, pid=5244, tid=30340
+#
+# JRE version: OpenJDK Runtime Environment Microsoft-11369940 (21.0.7+6) (build 21.0.7+6-LTS)
+# Java VM: OpenJDK 64-Bit Server VM Microsoft-11369940 (21.0.7+6-LTS, mixed mode, tiered, compressed oops, compressed class ptrs, g1 gc, windows-amd64)
+# Problematic frame:
+# C  [igxelpicd64.dll+0xc287a4]
+#
+# No core dump will be written. Minidumps are not enabled by default on client versions of Windows
+#
+# If you would like to submit a bug report, please visit:
+#   https://aka.ms/minecraftjavacrashes
+# The crash happened outside the Java Virtual Machine in native code.
+# See problematic frame for where to report the bug.
+#
+
+---------------  S U M M A R Y ------------
+
+Command Line: -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xss1M -Djava.library.path=\curseforge\minecraft\Install\bin\552529f6f35a4a03dd1cfb4ffa49be17db031eb1 -Djna.tmpdir=\curseforge\minecraft\Install\bin\552529f6f35a4a03dd1cfb4ffa49be17db031eb1 -Dorg.lwjgl.system.SharedLibraryExtractPath=\curseforge\minecraft\Install\bin\552529f6f35a4a03dd1cfb4ffa49be17db031eb1 -Dio.netty.native.workdir=\curseforge\minecraft\Install\bin\552529f6f35a4a03dd1cfb4ffa49be17db031eb1 -Dminecraft.launcher.brand=minecraft-launcher -Dminecraft.launcher.version=3.33.30 -Djava.net.preferIPv6Addresses=system -DignoreList=client-extra,neoforge-21.1.233.jar -DlibraryDirectory=\curseforge\minecraft\Install\libraries --module-path=\curseforge\minecraft\Install\libraries/cpw/mods/bootstraplauncher/2.0.2/bootstraplauncher-2.0.2.jar;\curseforge\minecraft\Install\libraries/cpw/mods/securejarhandler/3.0.8/securejarhandler-3.0.8.jar;\curseforge\minecraft\Install\libraries/org/ow2/asm/asm-commons/9.8/asm-commons-9.8.jar;\curseforge\minecraft\Install\libraries/org/ow2/asm/asm-util/9.8/asm-util-9.8.jar;\curseforge\minecraft\Install\libraries/org/ow2/asm/asm-analysis/9.8/asm-analysis-9.8.jar;\curseforge\minecraft\Install\libraries/org/ow2/asm/asm-tree/9.8/asm-tree-9.8.jar;\curseforge\minecraft\Install\libraries/org/ow2/asm/asm/9.8/asm-9.8.jar;\curseforge\minecraft\Install\libraries/net/neoforged/JarJarFileSystems/0.4.1/JarJarFileSystems-0.4.1.jar --add-modules=ALL-MODULE-PATH --add-opens=java.base/java.util.jar=cpw.mods.securejarhandler --add-opens=java.base/java.lang.invoke=cpw.mods.securejarhandler --add-exports=java.base/sun.security.util=cpw.mods.securejarhandler --add-exports=jdk.naming.dns/com.sun.jndi.dns=java.naming -Xmx10560m -Xms256m -Dminecraft.applet.TargetDirectory=\curseforge\minecraft\Instances\voidscape -Dfml.ignorePatchDiscrepancies=true -Dfml.ignoreInvalidMinecraftCertificates=true -Duser.language=en -Duser.country=US -DCFInstanceId=00000000-0000-0000-0000-000000000000 -DlibraryDirectory=\curseforge\minecraft\Install\libraries -Dlog4j.configurationFile=\curseforge\minecraft\Install\assets\log_configs\client-1.12.xml cpw.mods.bootstraplauncher.BootstrapLauncher --version neoforge-21.1.233 --gameDir \curseforge\minecraft\Instances\voidscape --assetsDir \curseforge\minecraft\Install\assets --assetIndex 17 --userType msa --versionType release --width 1024 --height 768 --quickPlayPath \curseforge\minecraft\Install\quickPlay\java\1780622451749.json --fml.neoForgeVersion 21.1.233 --fml.fmlVersion 4.0.42 --fml.mcVersion 1.21.1 --fml.neoFormVersion 20240808.144430 --launchTarget forgeclient
+
+Host: host Gen Intel(R) Core(TM) i7-1355U, 12 cores, 15G,  Windows 11 , 64 bit Build 26100 (10.0.26100.8328)
+Time: Thu Jun  4 20:21:08 2026 Central Daylight Time elapsed time: 16.718223 seconds (0d 0h 0m 16s)
+
+---------------  T H R E A D  ---------------
+
+Current thread (0x0000015e1fcb9220):  JavaThread "Render thread"        [_thread_in_native, id=30340, stack(0x0000005665b00000,0x0000005665c00000) (1024K)]
+
+Stack: [0x0000005665b00000,0x0000005665c00000],  sp=0x0000005665bf22f0,  free space=968k
+Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
+C  [igxelpicd64.dll+0xc287a4]
+
+Java frames: (J=compiled Java code, j=interpreted, Vv=VM code)
+j  org.lwjgl.opengl.GL20C.glLinkProgram(I)V+0 org.lwjgl.opengl@3.3.3+5
+j  org.lwjgl.opengl.GL20.glLinkProgram(I)V+1 org.lwjgl.opengl@3.3.3+5
+j  com.mojang.blaze3d.platform.GlStateManager.glLinkProgram(I)V+4 minecraft@1.21.1
+j  com.mojang.blaze3d.shaders.ProgramManager.linkShader(Lcom/mojang/blaze3d/shaders/Shader;)V+15 minecraft@1.21.1
+j  net.minecraft.client.renderer.ShaderInstance.<init>(Lnet/minecraft/server/packs/resources/ResourceProvider;Lnet/minecraft/resources/ResourceLocation;Lcom/mojang/blaze3d/vertex/VertexFormat;)V+390 minecraft@1.21.1
+j  tamaized.voidscape.client.shader.BindableShaderInstance.<init>(Lnet/minecraft/server/packs/resources/ResourceProvider;Lnet/minecraft/resources/ResourceLocation;Lcom/mojang/blaze3d/vertex/VertexFormat;)V+4 voidscape@1.21.1-1.9.588
+j  tamaized.voidscape.client.shader.AuroraShaderInstance.<init>(Lnet/minecraft/server/packs/resources/ResourceProvider;Lnet/minecraft/resources/ResourceLocation;Lcom/mojang/blaze3d/vertex/VertexFormat;)V+4 voidscape@1.21.1-1.9.588
+j  tamaized.voidscape.client.shader.Shaders.lambda$init$10(Lnet/neoforged/neoforge/client/event/RegisterShadersEvent;)V+298 voidscape@1.21.1-1.9.588
+j  tamaized.voidscape.client.shader.Shaders$$Lambda+0x0000000800ebb9c0.accept(Ljava/lang/Object;)V+8 voidscape@1.21.1-1.9.588
+J 11568 c2 net.neoforged.bus.ConsumerEventHandler.invoke(Lnet/neoforged/bus/api/Event;)V net.neoforged.bus (11 bytes) @ 0x0000015e2dcae074 [0x0000015e2dcae020+0x0000000000000054]
+J 11552 c1 net.neoforged.bus.EventBus.post(Lnet/neoforged/bus/api/Event;[Lnet/neoforged/bus/api/EventListener;)Lnet/neoforged/bus/api/Event; net.neoforged.bus (46 bytes) @ 0x0000015e2623f084 [0x0000015e2623efe0+0x00000000000000a4]
+J 11553 c1 net.neoforged.bus.EventBus.post(Lnet/neoforged/bus/api/EventPriority;Lnet/neoforged/bus/api/Event;)Lnet/neoforged/bus/api/Event; net.neoforged.bus (50 bytes) @ 0x0000015e26208c94 [0x0000015e26208b80+0x0000000000000114]
+J 14595 c1 net.neoforged.fml.ModContainer.acceptEvent(Lnet/neoforged/bus/api/EventPriority;Lnet/neoforged/bus/api/Event;)V fml_loader@4.0.42 (122 bytes) @ 0x0000015e25ef396c [0x0000015e25ef36a0+0x00000000000002cc]
+J 11959 c1 net.neoforged.fml.ModLoader$$Lambda+0x0000000800e9e3f0.accept(Ljava/lang/Object;)V fml_loader@4.0.42 (16 bytes) @ 0x0000015e265c2b04 [0x0000015e265c2940+0x00000000000001c4]
+J 12706 c1 java.lang.Iterable.forEach(Ljava/util/function/Consumer;)V java.base@21.0.7 (39 bytes) @ 0x0000015e2645dd94 [0x0000015e2645daa0+0x00000000000002f4]
+J 11566 c1 net.neoforged.fml.ModList.forEachModInOrder(Ljava/util/function/Consumer;)V fml_loader@4.0.42 (11 bytes) @ 0x0000015e26215534 [0x0000015e262154c0+0x0000000000000074]
+j  net.neoforged.fml.ModLoader.postEvent(Lnet/neoforged/bus/api/Event;)V+55 fml_loader@4.0.42
+j  net.minecraft.client.renderer.GameRenderer.reloadShaders(Lnet/minecraft/server/packs/resources/ResourceProvider;)V+1676 minecraft@1.21.1
+j  net.minecraft.client.renderer.GameRenderer$1.apply(Lnet/minecraft/client/renderer/GameRenderer$ResourceCache;Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/util/profiling/ProfilerFiller;)V+5 minecraft@1.21.1
+j  net.minecraft.client.renderer.GameRenderer$1.apply(Ljava/lang/Object;Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/util/profiling/ProfilerFiller;)V+7 minecraft@1.21.1
+j  net.minecraft.server.packs.resources.SimplePreparableReloadListener.lambda$reload$1(Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/util/profiling/ProfilerFiller;Ljava/lang/Object;)V+4 minecraft@1.21.1
+j  net.minecraft.server.packs.resources.SimplePreparableReloadListener$$Lambda+0x000000080104e8f8.accept(Ljava/lang/Object;)V+13 minecraft@1.21.1
+j  java.util.concurrent.CompletableFuture$UniAccept.tryFire(I)Ljava/util/concurrent/CompletableFuture;+105 java.base@21.0.7
+j  java.util.concurrent.CompletableFuture$Completion.run()V+2 java.base@21.0.7
+j  net.minecraft.server.packs.resources.SimpleReloadInstance.lambda$new$3(Ljava/lang/Runnable;)V+1 minecraft@1.21.1
+j  net.minecraft.server.packs.resources.SimpleReloadInstance$$Lambda+0x000000080104cd28.run()V+8 minecraft@1.21.1
+j  net.minecraft.util.thread.BlockableEventLoop.doRunTask(Ljava/lang/Runnable;)V+1 minecraft@1.21.1
+j  net.minecraft.util.thread.ReentrantBlockableEventLoop.doRunTask(Ljava/lang/Runnable;)V+12 minecraft@1.21.1
+j  net.minecraft.util.thread.BlockableEventLoop.pollTask()Z+49 minecraft@1.21.1
+j  net.minecraft.util.thread.BlockableEventLoop.runAllTasks()V+1 minecraft@1.21.1
+j  net.minecraft.client.Minecraft.runTick(Z)V+120 minecraft@1.21.1
+j  net.minecraft.client.Minecraft.run()V+92 minecraft@1.21.1
+j  net.minecraft.client.main.Main.main([Ljava/lang/String;)V+1607 minecraft@1.21.1
+j  java.lang.invoke.LambdaForm$DMH+0x000000080010c400.invokeStatic(Ljava/lang/Object;Ljava/lang/Object;)V+10 java.base@21.0.7
+j  java.lang.invoke.LambdaForm$MH+0x0000000800461800.invoke(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;+33 java.base@21.0.7
+j  java.lang.invoke.Invokers$Holder.invokeExact_MT(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;+20 java.base@21.0.7

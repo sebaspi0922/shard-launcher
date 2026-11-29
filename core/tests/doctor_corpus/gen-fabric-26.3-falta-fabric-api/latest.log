@@ -1,0 +1,17 @@
+[10:02:13] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.20.1
+[10:02:13] [main/INFO]: Mappings not present!
+[10:02:13] [main/WARN]: Mod resolution failed
+[10:02:13] [main/INFO]: Immediate reason: [HARD_DEP_NO_CANDIDATE continuity 3.0.1+26.3 {depends fabric-api @ [*]}, ROOT_FORCELOAD_SINGLE continuity 3.0.1+26.3]
+[10:02:13] [main/INFO]: Reason: [HARD_DEP continuity 3.0.1+26.3 {depends fabric-api @ [*]}]
+[10:02:13] [main/INFO]: Fix: add [add:fabric-api 1 ([(-∞,∞)])], remove [], replace []
+[10:02:13] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Install fabric-api, any version.
+More details:
+	 - Mod 'Continuity' (continuity) 3.0.1+26.3 requires any version of fabric-api, which is missing!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:207)
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)

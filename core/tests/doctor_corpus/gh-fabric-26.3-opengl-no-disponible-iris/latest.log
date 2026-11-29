@@ -1,0 +1,74 @@
+Latest.log from logs/ in instance folder:
+[17:10:47] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.19.5
+[17:10:47] [main/INFO]: Loading 53 mods:
+	- fabric-api 0.160.6+26.3
+	   |-- fabric-api-base 2.0.6+fcdff87f5d
+	   |-- fabric-api-lookup-api-v1 2.0.24+3434d6d95d
+	   |-- fabric-biome-api-v1 20.0.9+74ed1ea55d
+	   |-- fabric-block-api-v1 3.1.0+0ae6f9115d
+	   |-- fabric-block-getter-api-v2 2.0.9+3434d6d95d
+	   |-- fabric-command-api-v2 3.1.2+fcdff87f5d
+	   |-- fabric-content-registries-v0 15.0.4+74ed1ea55d
+	   |-- fabric-convention-tags-v2 4.10.2+5a4e5fc65d
+	   |-- fabric-crash-report-info-v1 1.0.7+fcdff87f5d
+	   |-- fabric-creative-tab-api-v1 5.0.21+fcdff87f5d
+[17:10:48] [main/INFO]: Searching for graphics cards...
+[17:10:49] [main/INFO]: Found graphics adapter: LinuxPciAdapterInfo[vendor=NVIDIA, name=TU117M [GeForce GTX 1650 Mobile / Max-Q], pciVendorId=0x10de, pciDeviceId=0x1f9d]
+[17:10:49] [main/INFO]: Found graphics adapter: LinuxPciAdapterInfo[vendor=INTEL, name=TigerLake-H GT1 [UHD Graphics], pciVendorId=0x8086, pciDeviceId=0x9a68]
+[17:10:49] [main/WARN]: Sodium has applied one or more workarounds to prevent crashes or other issues on your system: [NVIDIA_THREADED_OPTIMIZATIONS_BROKEN, NO_ERROR_CONTEXT_UNSUPPORTED]
+[17:10:49] [main/WARN]: This is not necessarily an issue, but it may result in certain features or optimizations being disabled. You can sometimes fix these issues by upgrading your graphics driver.
+[17:10:49] [main/INFO]: Initializing MixinExtras via com.llamalad7.mixinextras.service.MixinExtrasServiceImpl(version=0.5.5).
+[17:10:50] [Datafixer Bootstrap #0/INFO]: 307 Datafixer optimizations took 287 milliseconds
+[17:10:53] [Render thread/INFO]: Environment: Environment[discoveryUrl=https://discovery.minecraftservices.com/minecraft/client, name=PROD]
+[17:10:53] [Render thread/INFO]: Setting user: Player
+[17:10:54] [Render thread/INFO]: [Indigo] Different rendering plugin detected; not applying Indigo.
+[17:10:54] [Render thread/INFO]: Backend library: LWJGL version 3.4.3-snapshot
+[17:10:54] [Render thread/WARN]: Detected unexpected shutdown during last game startup: resetting fullscreen mode
+[17:10:54] [Render thread/INFO]: SDL [SYSTEM]: App name: Minecraft
+[17:10:54] [Render thread/INFO]: SDL [SYSTEM]: App version: 26.3
+[17:10:54] [Render thread/INFO]: SDL [SYSTEM]: App ID: com.mojang.minecraft
+[17:10:54] [Render thread/INFO]: SDL [SYSTEM]: SDL revision: SDL-3.4.14--128-NOTFOUND
+[17:10:54] [Render thread/INFO]: SDL [VIDEO]: This compositor lacks support for the fifo-v1 protocol; falling back to XWayland for GPU performance reasons (set SDL_VIDEO_DRIVER=wayland to override)
+[17:10:54] [Render thread/INFO]: SDL [VIDEO]: Detected XWayland
+[17:10:54] [Render thread/ERROR]: Failed to create backend OpenGL
+com.mojang.renderpearl.api.device.BackendCreationException: OpenGL is not supported: Could not retrieve OpenGL functions
+	at knot//com.mojang.renderpearl.backend.opengl.GlBackend.loadLibrary(GlBackend.java:36)
+	at knot//net.minecraft.client.Minecraft.<init>(Minecraft.java:530)
+	at knot//net.minecraft.client.main.Main.main(Main.java:278)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+	at org.prismlauncher.launcher.impl.StandardLauncher.launch(StandardLauncher.java:115)
+	at org.prismlauncher.EntryPoint.listen(EntryPoint.java:129)
+	at org.prismlauncher.EntryPoint.main(EntryPoint.java:70)
+[17:10:54] [ForkJoinPool.commonPool-worker-1/WARN]: [Iris Update Check] This version doesn't have an update index, skipping.
+[17:10:54] [Render thread/INFO]: Enabling optional FeatureSet [Wireframe]
+[17:10:54] [Render thread/INFO]: Enabling optional FeatureSet [EXT MultiDraw]
+[17:10:54] [Render thread/INFO]: Enabling optional FeatureSet [Calibrated Timestamps]
+[17:10:54] [Render thread/INFO]: Enabling optional FeatureSet [AMD Buffer Marker]
+[17:10:54] [Render thread/INFO]: Optional FeatureSet [NV Diagnostic Checkpoint] not supported
+
+The error reported by the launcher right after the end of these logs:
+FATAL ERROR in native method: [LWJGL] Thread[#3,Render thread,5,main]: No context is current or a function that is not available in the current context was called. The JVM will abort execution.
+	at org.lwjgl.opengl.GL11C.nglGetIntegerv(Native Method)
+	at org.lwjgl.opengl.GL11C.glGetInteger(GL11C.java:521)
+	at com.mojang.renderpearl.backend.opengl.GlStateManager._getInteger(GlStateManager.java:566)
+	at net.irisshaders.iris.gl.sampler.SamplerLimits.<init>(SamplerLimits.java:15)
+	at net.irisshaders.iris.gl.sampler.SamplerLimits.get(SamplerLimits.java:22)
+	at net.irisshaders.iris.gl.IrisRenderSystem.<clinit>(IrisRenderSystem.java:45)
+	at net.irisshaders.iris.Iris.setDebug(Iris.java:432)
+	at net.irisshaders.iris.Iris.duringRenderSystemInit(Iris.java:155)
+	at com.mojang.blaze3d.systems.RenderSystem.handler$bgo000$iris$onRendererInit(RenderSystem.java:1027)
+	at com.mojang.blaze3d.systems.RenderSystem.initRenderer(RenderSystem.java:248)
+	at net.minecraft.client.Minecraft.<init>(Minecraft.java:557)
+	at net.minecraft.client.main.Main.main(Main.java:278)
+	at java.lang.invoke.LambdaForm$DMH/0x000000008c086400.invokeStaticInit(java.base@25.0.1/LambdaForm$DMH)
+	at java.lang.invoke.LambdaForm$MH/0x000000008c086c00.invokeExact_MT(java.base@25.0.1/LambdaForm$MH)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+	at java.lang.invoke.LambdaForm$DMH/0x000000008c086400.invokeStaticInit(java.base@25.0.1/LambdaForm$DMH)
+	at java.lang.invoke.LambdaForm$MH/0x000000008c086c00.invokeExact_MT(java.base@25.0.1/LambdaForm$MH)
+	at org.prismlauncher.launcher.impl.StandardLauncher.launch(StandardLauncher.java:115)
+	at org.prismlauncher.EntryPoint.listen(EntryPoint.java:129)
+	at org.prismlauncher.EntryPoint.main(EntryPoint.java:70)

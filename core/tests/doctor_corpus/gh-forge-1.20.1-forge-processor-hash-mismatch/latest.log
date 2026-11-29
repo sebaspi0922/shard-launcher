@@ -1,0 +1,8 @@
+
+Processor failed, invalid outputs:
+    /home/user/.local/share/PrismLauncher/libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-slim.jar
+      Expected: de86b035d2da0f78940796bb95c39a932ed84834
+      Actual:   65de7c2f734b5288bfaff943eb9849b979332c47
+    /home/user/.local/share/PrismLauncher/libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-extra.jar
+      Expected: 8c5a95cbce940cfdb304376ae9fea47968d02587
+      Actual:   093305ab07def4677e31e58648b25eeeb5815875

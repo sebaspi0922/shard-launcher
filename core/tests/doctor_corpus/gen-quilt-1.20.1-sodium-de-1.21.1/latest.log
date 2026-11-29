@@ -1,0 +1,51 @@
+[10:06:38] [main/INFO]: Loading Minecraft 1.20.1 with Quilt Loader 0.24.0
+[10:06:38] [main/INFO]: Loading mappings: jar:file:/home/user/.cache/shard-bench/data/libraries/org/quiltmc/hashed/1.20.1/hashed-1.20.1.jar!/mappings/mappings.tiny
+[10:06:38] [main/INFO]: Skipping mappings: Missing namespace 'intermediary'
+[10:06:38] [main/INFO]: Loading mappings: jar:file:/home/user/.cache/shard-bench/data/libraries/net/fabricmc/intermediary/1.20.1/intermediary-1.20.1.jar!/mappings/mappings.tiny
+[10:06:38] [main/INFO]: Preparing JARs on first launch, this may take a few seconds...
+Port = 44995
+[10:06:38] [main/ERROR]: Crashed! The full crash report has been saved to /home/user/.cache/shard-bench/data/instances/bench-c60206e407/game/crash-reports/crash-2026-11-29_10.06.38.7796-quilt_loader.txt
+---- Quilt Loader: Failed to load ----
+Date/Time: 2026/11/29 10:06:38.7828
+Quilt Loader Version: 0.24.0
+
+-- Error 1 --
+
+6 mods requires version [0.15.11, ∞) of fabricloader, which is missing!
+
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-resource-loader-v0-1.3.1+5b5275af19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-api-base-0.4.42+6573ed8c19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-renderer-api-v1-3.4.1+b4d813fc19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-block-view-api-v2-1.0.11+ebb2264e19.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-rendering-fluids-v1-3.1.6+1daea21519.jar
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar!/META-INF/jars/fabric-rendering-data-attachment-v1-0.3.49+73761d2e19.jar
+
+
+-- Error 2 --
+
+Sodium requires version [0.16.0, ∞) of fabricloader, which is missing!
+
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar
+
+
+-- Error 3 --
+
+Sodium requires version { [1.21, 1.21] U [1.21.1, 1.21.1] } of minecraft, which is missing!
+
+- <mods>/sodium-fabric-0.8.14-beta.3+mc1.21.1.jar
+
+
+-- Plugin State --
+
+Cycle number = 1
+Cycle Step = SOLVE
+
+Loaded Plugins (2):
+ - 'quilt_loader' (Builtin)
+ - 'quilted_fabric_loader' (Builtin)
+
+
+
+
+---- end of report ----
+[10:06:38] [main/ERROR]: For more details see the full crash report file: /home/user/.cache/shard-bench/data/instances/bench-c60206e407/game/crash-reports/crash-2026-11-29_10.06.38.7796-quilt_loader.txt

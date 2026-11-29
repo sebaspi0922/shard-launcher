@@ -21,3 +21,6 @@ build/
 AGENTS.md
 CLAUDE.md
 !core/tests/fixtures/update/payload.AppImage
+
+# Los logs del corpus del doctor son datos de prueba.
+!core/tests/doctor_corpus/**/*.log
