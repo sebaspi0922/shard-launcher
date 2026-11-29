@@ -183,10 +183,12 @@ impl Backend {
         });
     }
 
-    /// Consultas automáticas de versión nueva, solo en una app empaquetada y
-    /// con el ajuste activo (`UpdateController._autoCheck`).
+    /// Consultas automáticas de versión nueva, solo en una app empaquetada
+    /// (con versión de paquete) y con el ajuste activo
+    /// (`UpdateController._autoCheck`). Windows, macOS y el tar.gz no se
+    /// sustituyen solos, pero avisan y enlazan la descarga.
     pub fn schedule_update_checks(&self) {
-        if PACKAGE_VERSION.is_empty() || matches!(Package::detect(), Package::Unpackaged) {
+        if PACKAGE_VERSION.is_empty() {
             return;
         }
         let me = self.clone();
@@ -206,6 +208,9 @@ impl Backend {
         let current = if PACKAGE_VERSION.is_empty() { env!("CARGO_PKG_VERSION") } else { PACKAGE_VERSION };
         match self.core.check_update(current, &Package::detect()).await {
             Ok(info) => {
+                if let Some(i) = &info {
+                    tracing::info!(version = %i.version, url = i.download_url(), "versión nueva disponible");
+                }
                 // La versión a instalar se guarda solo si la UI acepta el
                 // resultado (no lo acepta durante una instalación).
                 let pending = self.pending_update.clone();
@@ -339,11 +344,17 @@ impl Actions for CoreActions {
             let info = b.pending_update.lock().expect("candado de actualización").clone();
             let Some(info) = info else { return };
             match b.core.install_update(&info).await {
-                Ok(path) => post(move |c| c.update_installed(Ok(path))),
-                Err(e) => post(move |c| {
-                    let err = errors::describe(&c.lang(), &e);
-                    c.update_installed(Err(err));
-                }),
+                Ok(path) => {
+                    tracing::info!(path = %path.display(), version = %info.version, "versión nueva instalada");
+                    post(move |c| c.update_installed(Ok(path)))
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "no se pudo instalar la versión nueva");
+                    post(move |c| {
+                        let err = errors::describe(&c.lang(), &e);
+                        c.update_installed(Err(err));
+                    })
+                }
             }
         });
     }

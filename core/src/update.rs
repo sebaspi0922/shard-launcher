@@ -1,11 +1,11 @@
 //! Actualizaciones de la app (decisión D8 en `docs/decisiones.md`).
 //!
-//! `latest.json` en `dl.shardlauncher.com` describe la última versión y, por
-//! paquete, un archivo con su SHA-256 y su firma minisign. El comentario
+//! `latest.json`, un asset de la última release de GitHub, describe la última
+//! versión y, por paquete, un archivo con su SHA-256 y su firma minisign. El comentario
 //! confiable de la firma es `shard <versión> <paquete>`, así que una firma
 //! vieja no sirve para otra versión ni para otro paquete. Solo el AppImage se
-//! sustituye solo; con Flatpak, pacman o una compilación propia se avisa y se
-//! enlaza la descarga.
+//! sustituye solo; con los demás paquetes (Windows, macOS, tar.gz…) se avisa
+//! y se enlaza la descarga. Lo genera `tools/shard-release`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,10 @@ use crate::install::next_task_id;
 use crate::launcher::Core;
 use crate::{Error, Result};
 
-pub const MANIFEST_URL: &str = "https://dl.shardlauncher.com/latest.json";
+/// `/releases/latest` es la última release que no es prerelease; GitHub
+/// redirige el asset a su CDN.
+pub const MANIFEST_URL: &str =
+    "https://github.com/sebaspi0922/shard-launcher/releases/latest/download/latest.json";
 /// Sustituye `MANIFEST_URL` (pruebas con un servidor local).
 pub const MANIFEST_URL_ENV: &str = "SHARD_UPDATE_URL";
 /// Página de descargas, para paquetes sin archivo propio en el manifiesto.
@@ -26,7 +29,7 @@ pub const DOWNLOAD_PAGE: &str = "https://shardlauncher.com/#descargas";
 pub const MANIFEST_SCHEMA: u32 = 1;
 /// Clave pública de las releases (`tools/release/minisign.pub`). La privada
 /// no está en el repo.
-const PUBLIC_KEY: &str = "RWTmkvLgmOjHgKb3OEtqeeURolP31OsOIIUv0FKvt8DZzSyX4yxdHlQV";
+const PUBLIC_KEY: &str = "RWTLW8OLAxXyOGc7p26uK1VvUU1tMhX5hXlp0giPdPQmmNk7ovoIEhIp";
 
 /// `latest.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,6 +275,18 @@ impl Core {
     }
 }
 
+/// Comprueba que `path` es el archivo que firma `signature` para la versión
+/// `version` del paquete `key` (lo que hace `install_update` tras descargar).
+pub fn verify_artifact(
+    path: &Path,
+    signature: &str,
+    version: &str,
+    key: &str,
+    public_key: &str,
+) -> Result<()> {
+    verify_file(path, public_key, &parse_signature(signature, version, key)?)
+}
+
 /// Comentario confiable que debe llevar la firma.
 pub fn expected_comment(version: &str, key: &str) -> String {
     format!("shard {version} {key}")
@@ -414,8 +429,17 @@ mod tests {
                 "url": format!("{}/a", server.uri()), "size": 1, "sha256": "00", "signature": "x"
             }}
         });
+        // Como GitHub: el enlace de la release redirige al archivo.
         Mock::given(method("GET"))
             .and(url_path("/latest.json"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("{}/cdn/latest.json", server.uri())),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(url_path("/cdn/latest.json"))
             .respond_with(ResponseTemplate::new(200).set_body_json(&manifest))
             .mount(&server)
             .await;
