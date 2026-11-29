@@ -11,7 +11,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     cargo build --locked --release -p shard-ui --target "$target"
 done
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/shard-ui -output "$app/Contents/MacOS/shard-ui"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/shard-ui"
+lipo "$app/Contents/MacOS/shard-ui" -verify_arch arm64 x86_64
 install -m644 LICENSE "$app/Contents/Resources/LICENSE"
 
 mkdir "$work/Shard.iconset"
