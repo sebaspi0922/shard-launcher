@@ -1,26 +1,26 @@
 {
+  "todos": {
+    "casos": 70,
+    "causa_top1": 78.6,
+    "culpable": 58.1,
+    "arreglo": 43.3,
+    "falsos_positivos": 1.4,
+    "desconocido": 15.7
+  },
   "ajuste": {
-    "arreglo": 13.0,
     "casos": 56,
-    "causa_top1": 60.7,
-    "culpable": 25.7,
-    "desconocido": 23.2,
-    "falsos_positivos": 3.6
+    "causa_top1": 83.9,
+    "culpable": 60.0,
+    "arreglo": 43.5,
+    "falsos_positivos": 0.0,
+    "desconocido": 12.5
   },
   "reservados": {
-    "arreglo": 28.6,
     "casos": 14,
-    "causa_top1": 35.7,
-    "culpable": 37.5,
-    "desconocido": 35.7,
-    "falsos_positivos": 7.1
-  },
-  "todos": {
-    "arreglo": 16.7,
-    "casos": 70,
-    "causa_top1": 55.7,
-    "culpable": 27.9,
-    "desconocido": 25.7,
-    "falsos_positivos": 4.3
+    "causa_top1": 57.1,
+    "culpable": 50.0,
+    "arreglo": 42.9,
+    "falsos_positivos": 7.1,
+    "desconocido": 28.6
   }
 }
