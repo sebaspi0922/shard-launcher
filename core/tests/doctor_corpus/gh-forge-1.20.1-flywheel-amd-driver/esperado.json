@@ -1,0 +1,11 @@
+{
+  "kind": "native_driver_crash",
+  "culpable": null,
+  "arreglo": null,
+  "url": "https://github.com/Creators-of-Create/Create/issues/10760",
+  "nota": "VoidLeech (colaborador de Create) indico cambiar el backend de Flywheel a instancing (/flywheel backend instancing) porque el backend indirecto revienta en atio6axx.dll (driver AMD); el autor confirmo que lo soluciono.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

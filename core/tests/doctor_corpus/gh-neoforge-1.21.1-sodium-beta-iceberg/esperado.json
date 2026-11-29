@@ -1,0 +1,17 @@
+{
+  "kind": "incompatible_mods",
+  "kind_nuevo": true,
+  "culpable": "sodium",
+  "tambien_culpable": [
+    "iceberg"
+  ],
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "url": "https://github.com/CaffeineMC/sodium/issues/4017",
+  "nota": "douira (colaborador de Sodium): la incompatibilidad con Iceberg 1.3.2 es intencionada, Iceberg debe actualizarse; mientras tanto usar una version estable de Sodium.",
+  "tambien": [],
+  "fuente": "github",
+  "reservado": false
+}

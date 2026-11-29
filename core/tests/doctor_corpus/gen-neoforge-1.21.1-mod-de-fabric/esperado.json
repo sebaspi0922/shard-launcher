@@ -1,0 +1,11 @@
+{
+  "kind": "wrong_loader_mod",
+  "culpable": "lithium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-neoforge-1.21.1-mod-de-fabric",
+  "reservado": false,
+  "cerro_solo": false
+}

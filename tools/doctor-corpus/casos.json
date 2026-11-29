@@ -1,0 +1,958 @@
+[
+ {
+  "name": "gen-fabric-1.21.1-falta-fabric-api",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "continuity"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "fabric-api",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "fabric-api"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-mod-de-neoforge",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   },
+   {
+    "p": "ferrite-core",
+    "loader": "neoforge"
+   }
+  ],
+  "esperado": {
+   "kind": "wrong_loader_mod",
+   "culpable": "ferritecore",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-sodium-de-1.20.1",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "sodium",
+    "mc": "1.20.1"
+   }
+  ],
+  "esperado": {
+   "kind": "dependency_version_mismatch",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "disable_mod"
+   },
+   "nota": "Sodium para 1.20.1 en 1.21.1: el mod es para otra versión de MC."
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-java-17",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "required_java": 21,
+  "mods": [
+   {
+    "p": "fabric-api"
+   }
+  ],
+  "set": {
+   "java-path": "17"
+  },
+  "esperado": {
+   "kind": "java_version_mismatch",
+   "arreglo": {
+    "type": "install_java",
+    "major": 21
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-memoria-256",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   },
+   {
+    "p": "sodium"
+   },
+   {
+    "p": "lithium"
+   }
+  ],
+  "set": {
+   "jvm-args": "-Xmx256M"
+  },
+  "esperado": {
+   "kind": "bad_jvm_flag",
+   "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-Xmx256M"
+   },
+   "tambien": [
+    "bad_jvm_flag_unknown"
+   ],
+   "nota": "-Xmx256M en los argumentos queda por debajo del -Xms512M que pone Shard: la JVM no arranca («Initial heap size set to a larger value than the maximum heap size»)."
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-sodium-duplicado",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "sodium"
+   },
+   {
+    "p": "sodium",
+    "v": "mc1.21.1-0.6.13-fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "sano",
+   "tambien": [
+    "duplicate_mods"
+   ],
+   "culpable": null,
+   "arreglo": null,
+   "nota": "Fabric/Quilt cargan la versión más nueva de un mod duplicado y el juego arranca: control sin crash."
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-jar-cortado",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   },
+   {
+    "p": "lithium",
+    "truncate": true
+   }
+  ],
+  "esperado": {
+   "kind": "corrupted_archive",
+   "culpable": "lithium",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-mixin-lithium-forzado",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "lithium",
+    "mc": "1.20.1",
+    "strip_deps": true
+   }
+  ],
+  "esperado": {
+   "kind": "mixin_crash_known",
+   "culpable": "lithium",
+   "arreglo": {
+    "type": "disable_mod"
+   },
+   "nota": "Lithium de 1.20.1 sin `depends`, forzado en 1.21.1."
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-flag-jvm-mala",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   }
+  ],
+  "set": {
+   "jvm-args": "-XX:+UseShenandoahGCX"
+  },
+  "esperado": {
+   "kind": "bad_jvm_flag",
+   "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-XX:+UseShenandoahGCX"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-iris-con-sodium-viejo",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "iris"
+   },
+   {
+    "p": "sodium",
+    "v": "mc1.21.1-0.6.0-beta.4-fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "dependency_version_mismatch",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-options-binario",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   }
+  ],
+  "files": [
+   {
+    "path": "options.txt",
+    "hex": "00ff1f8b0800deadbeef00ff00ff0a7665727369"
+   }
+  ],
+  "esperado": {
+   "kind": "sano",
+   "culpable": null,
+   "arreglo": null,
+   "nota": "options.txt con bytes basura: Minecraft lo ignora sin avisar y arranca. Control sin crash."
+  }
+ },
+ {
+  "name": "gen-fabric-26.3-sodium-iris-caso-real",
+  "mc": "26.3",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   },
+   {
+    "p": "sodium",
+    "v": "mc26.3-0.9.4-beta.2-fabric"
+   },
+   {
+    "p": "iris",
+    "v": "1.11.7+26.3-fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "incompatible_mod_set_fabric",
+   "tambien": [
+    "dependency_version_mismatch"
+   ],
+   "culpable": "sodium",
+   "tambien_culpable": [
+    "iris"
+   ],
+   "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+   },
+   "nota": "Caso real de un usuario de Shard: Sodium 0.9.4-beta.2 declara `breaks iris <=1.12.0` y hay Iris 1.11.7. Fabric propone cambiar Sodium por otra 0.9.x (o actualizar Iris)."
+  }
+ },
+ {
+  "name": "gen-fabric-26.3-falta-fabric-api",
+  "mc": "26.3",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "continuity"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "fabric-api",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "fabric-api"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-26.3-java-21",
+  "mc": "26.3",
+  "loader": "fabric",
+  "required_java": 25,
+  "mods": [
+   {
+    "p": "fabric-api"
+   }
+  ],
+  "set": {
+   "java-path": "21"
+  },
+  "esperado": {
+   "kind": "java_version_mismatch",
+   "arreglo": {
+    "type": "install_java",
+    "major": 25
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-26.3-lithium-duplicado",
+  "mc": "26.3",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "lithium"
+   },
+   {
+    "p": "lithium",
+    "v": "mc26.3-0.26.2-fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "sano",
+   "tambien": [
+    "duplicate_mods"
+   ],
+   "culpable": null,
+   "arreglo": null,
+   "nota": "Fabric/Quilt cargan la versión más nueva de un mod duplicado y el juego arranca: control sin crash."
+  }
+ },
+ {
+  "name": "gen-fabric-26.3-sodium-de-1.21.1",
+  "mc": "26.3",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "sodium",
+    "mc": "1.21.1"
+   }
+  ],
+  "esperado": {
+   "kind": "dependency_version_mismatch",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.20.1-falta-fabric-api",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "continuity"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "fabric-api",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "fabric-api"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.20.1-java-8",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "required_java": 17,
+  "mods": [
+   {
+    "p": "fabric-api"
+   }
+  ],
+  "set": {
+   "java-path": "8"
+  },
+  "esperado": {
+   "kind": "java_version_mismatch",
+   "arreglo": {
+    "type": "install_java",
+    "major": 17
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.20.1-sodium-de-1.21.1",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "sodium",
+    "mc": "1.21.1"
+   }
+  ],
+  "esperado": {
+   "kind": "dependency_version_mismatch",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.20.1-memoria-200",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   },
+   {
+    "p": "sodium"
+   }
+  ],
+  "set": {
+   "jvm-args": "-Xms128M -Xmx200M"
+  },
+  "esperado": {
+   "kind": "out_of_memory",
+   "arreglo": {
+    "type": "set_memory"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.20.1-mixin-sodium-forzado",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "sodium",
+    "mc": "1.21.1",
+    "strip_deps": true
+   }
+  ],
+  "esperado": {
+   "kind": "mixin_crash_known",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-quilt-1.20.1-falta-qsl",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+   {
+    "p": "continuity",
+    "loader": "fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "fabric-api",
+   "tambien_culpable": [
+    "qsl",
+    "quilted_fabric_api"
+   ],
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "qsl"
+   }
+  }
+ },
+ {
+  "name": "gen-quilt-1.20.1-duplicado",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+   {
+    "p": "lithium",
+    "loader": "fabric"
+   },
+   {
+    "p": "lithium",
+    "v": "mc1.20.1-0.11.2",
+    "loader": "fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "duplicate_mods",
+   "tambien": [],
+   "culpable": "lithium",
+   "arreglo": {
+    "type": "disable_mod"
+   },
+   "nota": "Quilt, a diferencia de Fabric, se niega a arrancar con dos copias de un mod («Duplicate mandatory mod ids»)."
+  }
+ },
+ {
+  "name": "gen-quilt-1.20.1-java-8",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "required_java": 17,
+  "set": {
+   "java-path": "8"
+  },
+  "esperado": {
+   "kind": "java_version_mismatch",
+   "arreglo": {
+    "type": "install_java",
+    "major": 17
+   }
+  }
+ },
+ {
+  "name": "gen-quilt-1.20.1-sodium-de-1.21.1",
+  "mc": "1.20.1",
+  "loader": "quilt",
+  "mods": [
+   {
+    "p": "sodium",
+    "mc": "1.21.1",
+    "loader": "fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "dependency_version_mismatch",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-falta-balm",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+   {
+    "p": "waystones"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "balm",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "balm"
+   }
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-mod-de-fabric",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+   {
+    "p": "sodium",
+    "loader": "fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "wrong_loader_mod",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-jei-de-1.19.2",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+   {
+    "p": "jei",
+    "mc": "1.19.2"
+   }
+  ],
+  "esperado": {
+   "kind": "forge_dependency_version_mismatch",
+   "tambien": [
+    "dependency_version_mismatch"
+   ],
+   "culpable": "jei",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-java-8",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "required_java": 17,
+  "set": {
+   "java-path": "8"
+  },
+  "esperado": {
+   "kind": "java_version_mismatch",
+   "arreglo": {
+    "type": "install_java",
+    "major": 17
+   }
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-jei-duplicado",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+   {
+    "p": "jei"
+   },
+   {
+    "p": "jei",
+    "v": "15.20.0.106"
+   }
+  ],
+  "esperado": {
+   "kind": "duplicate_mods",
+   "culpable": "jei",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-jar-cortado",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+   {
+    "p": "appleskin"
+   },
+   {
+    "p": "jei",
+    "truncate": true
+   }
+  ],
+  "esperado": {
+   "kind": "corrupted_archive",
+   "culpable": "jei",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-memoria-256",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+   {
+    "p": "jei"
+   }
+  ],
+  "set": {
+   "jvm-args": "-Xms128M -Xmx256M"
+  },
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "mezz_config",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "mezz_config"
+   },
+   "nota": "Iba a ser un caso de memoria; JEI reciente pide mezz_config y Forge para antes. Queda como dependencia faltante."
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-falta-balm",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+   {
+    "p": "waystones"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "balm",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "balm"
+   }
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-mod-de-fabric",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+   {
+    "p": "lithium",
+    "loader": "fabric"
+   }
+  ],
+  "esperado": {
+   "kind": "wrong_loader_mod",
+   "culpable": "lithium",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-ferrite-duplicado",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+   {
+    "p": "ferrite-core"
+   },
+   {
+    "p": "ferrite-core",
+    "v": "7.0.1-neoforge"
+   }
+  ],
+  "esperado": {
+   "kind": "sano",
+   "tambien": [
+    "duplicate_mods"
+   ],
+   "culpable": null,
+   "arreglo": null,
+   "nota": "NeoForge carga la versión más nueva de un mod duplicado y arranca: control sin crash."
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-jar-cortado",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+   {
+    "p": "ferrite-core",
+    "truncate": true
+   }
+  ],
+  "esperado": {
+   "kind": "corrupted_archive",
+   "culpable": "ferritecore",
+   "arreglo": {
+    "type": "disable_mod"
+   }
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-java-17",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "required_java": 21,
+  "set": {
+   "java-path": "17"
+  },
+  "esperado": {
+   "kind": "java_version_mismatch",
+   "arreglo": {
+    "type": "install_java",
+    "major": 21
+   }
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-flag-jvm-mala",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "set": {
+   "jvm-args": "-Xmx2G -XX:MaxGCPauseMilis=50"
+  },
+  "esperado": {
+   "kind": "bad_jvm_flag",
+   "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-XX:MaxGCPauseMilis=50"
+   }
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-waystones-de-1.20.4",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+   {
+    "p": "waystones",
+    "mc": "1.20.4"
+   },
+   {
+    "p": "balm",
+    "mc": "1.20.4"
+   }
+  ],
+  "esperado": {
+   "kind": "wrong_loader_mod",
+   "tambien": [
+    "forge_dependency_version_mismatch"
+   ],
+   "culpable": "waystones",
+   "tambien_culpable": [
+    "balm"
+   ],
+   "arreglo": {
+    "type": "disable_mod"
+   },
+   "nota": "NeoForge 1.21.1 salta sin error los jars de NeoForge 1.20.4 («is for Minecraft Forge or an older version of NeoForge»): el juego arranca sin esos mods."
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-memoria-256",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+   {
+    "p": "jei"
+   }
+  ],
+  "set": {
+   "jvm-args": "-Xms128M -Xmx256M"
+  },
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "mezz_config",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "mezz_config"
+   },
+   "nota": "Iba a ser un caso de memoria; JEI reciente pide mezz_config y NeoForge para antes. Queda como dependencia faltante."
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-iris-sin-sodium",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "iris"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "sodium"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-26.3-iris-sin-sodium",
+  "mc": "26.3",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "iris"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "sodium",
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "sodium"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.20.1-falta-cloth-config",
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   },
+   {
+    "p": "betterf3"
+   }
+  ],
+  "esperado": {
+   "kind": "missing_dependency",
+   "culpable": "cloth-config",
+   "tambien_culpable": [
+    "cloth-config2"
+   ],
+   "arreglo": {
+    "type": "install_dependency",
+    "mod": "cloth-config"
+   }
+  }
+ },
+ {
+  "name": "gen-fabric-1.21.1-memoria-300",
+  "mc": "1.21.1",
+  "loader": "fabric",
+  "mods": [
+   {
+    "p": "fabric-api"
+   },
+   {
+    "p": "sodium"
+   },
+   {
+    "p": "lithium"
+   }
+  ],
+  "set": {
+   "jvm-args": "-Xms128M -Xmx300M"
+  },
+  "esperado": {
+   "kind": "sano",
+   "tambien": [
+    "low_memory_for_mods"
+   ],
+   "culpable": null,
+   "arreglo": null,
+   "nota": "Con -Xmx300M el juego llega al menú: control sin crash (un aviso de poca memoria también vale)."
+  }
+ },
+ {
+  "name": "gen-forge-1.20.1-memoria-200",
+  "mc": "1.20.1",
+  "loader": "forge",
+  "mods": [
+   {
+    "p": "appleskin"
+   }
+  ],
+  "set": {
+   "jvm-args": "-Xms128M -Xmx200M"
+  },
+  "esperado": {
+   "kind": "out_of_memory",
+   "arreglo": {
+    "type": "set_memory"
+   }
+  }
+ },
+ {
+  "name": "gen-neoforge-1.21.1-memoria-200",
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "mods": [
+   {
+    "p": "ferrite-core"
+   }
+  ],
+  "set": {
+   "jvm-args": "-Xms128M -Xmx200M"
+  },
+  "esperado": {
+   "kind": "sano",
+   "tambien": [
+    "low_memory_for_mods"
+   ],
+   "culpable": null,
+   "arreglo": null,
+   "nota": "Con -Xmx200M y un solo mod NeoForge llega al menú: control sin crash."
+  }
+ }
+]

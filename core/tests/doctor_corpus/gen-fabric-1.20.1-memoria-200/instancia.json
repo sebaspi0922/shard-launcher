@@ -1,0 +1,24 @@
+{
+  "mc": "1.20.1",
+  "loader": "fabric",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [
+    "-Xms128M",
+    "-Xmx200M"
+  ],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "fabric-api-0.92.12+1.20.1.jar",
+      "id": "fabric-api",
+      "enabled": true
+    },
+    {
+      "file": "sodium-fabric-0.5.13+mc1.20.1.jar",
+      "id": "sodium",
+      "enabled": true
+    }
+  ]
+}

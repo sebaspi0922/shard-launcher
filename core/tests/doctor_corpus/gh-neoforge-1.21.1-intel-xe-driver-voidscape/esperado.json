@@ -1,0 +1,13 @@
+{
+  "kind": "native_driver_crash",
+  "culpable": null,
+  "arreglo": {
+    "type": "update_driver"
+  },
+  "url": "https://github.com/Tamaized/Voidscape/issues/99",
+  "nota": "Tamaized (autor de Voidscape): el hs_err apunta a igxelpicd64.dll (driver de GPU Intel); hay que actualizar el driver Intel o, si no basta, instalar una version antigua concreta del driver.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

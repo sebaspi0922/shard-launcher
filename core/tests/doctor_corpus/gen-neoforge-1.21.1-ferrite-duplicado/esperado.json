@@ -1,0 +1,13 @@
+{
+  "kind": "sano",
+  "tambien": [
+    "duplicate_mods"
+  ],
+  "culpable": null,
+  "arreglo": null,
+  "nota": "NeoForge carga la versión más nueva de un mod duplicado y arranca: control sin crash.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-neoforge-1.21.1-ferrite-duplicado",
+  "reservado": false,
+  "cerro_solo": false
+}

@@ -1,0 +1,47 @@
+# Banco de pruebas del doctor (core/tests/doctor_bench.rs): falla si el % de
+# acierto baja respecto a core/tests/doctor_corpus/linea-base.json.
+name: Doctor bench
+
+on:
+  push:
+    branches: [main]
+    paths: [core/**, Cargo.toml, Cargo.lock, .github/workflows/doctor-bench.yml]
+  pull_request:
+    paths: [core/**, Cargo.toml, Cargo.lock, .github/workflows/doctor-bench.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: doctor-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bench:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias del sistema
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: doctor-bench
+      - name: Banco del doctor
+        run: cargo test -p lcore --test doctor_bench --locked -- --nocapture
+      - name: Informe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doctor-bench-${{ matrix.os }}
+          path: target/tmp/doctor-bench
+          if-no-files-found: ignore

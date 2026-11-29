@@ -1,0 +1,14 @@
+{
+  "kind": "java_version_mismatch",
+  "culpable": "toil_and_trouble",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "toil_and_trouble"
+  },
+  "url": "https://github.com/cassiancc/Toil-and-Trouble/issues/8",
+  "nota": "El autor del mod (cassiancc) confirmo que la v1.5.0 estaba compilada para una Java mas nueva (class file 69.0 frente a Java 21) y que lo arreglo en la v1.5.1.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

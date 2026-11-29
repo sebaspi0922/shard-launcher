@@ -1,0 +1,12 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "sodium"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-26.3-iris-sin-sodium",
+  "reservado": false,
+  "cerro_solo": true
+}

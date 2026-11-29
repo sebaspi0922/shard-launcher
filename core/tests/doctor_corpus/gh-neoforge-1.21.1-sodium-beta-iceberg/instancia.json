@@ -1,0 +1,1 @@
+{"mc": "1.21.1", "loader": "neoforge", "loader_version": "21.1.268", "required_java": 21, "memory_mb": 4096, "mods": [{"file": "sodium-neoforge-0.8.14-beta.3+mc1.21.1.jar", "id": "sodium", "enabled": true}, {"file": "Iceberg-1.21.1-neoforge-1.3.2.jar", "id": "iceberg", "enabled": true}], "total_memory_mb": null, "jvm_args": []}

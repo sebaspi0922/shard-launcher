@@ -1,0 +1,16 @@
+{
+  "mc": "1.20.1",
+  "loader": "forge",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "sodium-fabric-0.5.13+mc1.20.1.jar",
+      "id": "sodium",
+      "enabled": true
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "mod_code_crash",
+  "kind_nuevo": true,
+  "culpable": "carbonconfig",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "carbonconfig"
+  },
+  "url": "https://github.com/mezz/JustEnoughItems/issues/4630",
+  "nota": "mezz (autor de JEI): es un duplicado del issue 70 de Carbon Config y esta arreglado en las ultimas versiones de Carbon Config (NoClassDefFoundError de mezz.jei.common.config al abrir la pantalla de configuracion).",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": true
+}

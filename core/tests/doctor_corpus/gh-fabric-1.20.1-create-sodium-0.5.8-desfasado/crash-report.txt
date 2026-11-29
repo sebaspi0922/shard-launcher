@@ -1,0 +1,317 @@
+---- Minecraft Crash Report ----
+// You're mean.
+
+Time: 2026-09-08 17:18:00
+Description: Unexpected error
+
+java.lang.NoClassDefFoundError: net/caffeinemc/mods/sodium/api/texture/SpriteUtil
+	at knot//com.simibubi.create.compat.sodium.SodiumCompat.lambda$init$0(SodiumCompat.java:43)
+	at net.minecraft.client.render.WorldRenderer.handler$cof000$fabric-rendering-v1$beforeRender(WorldRenderer.java:8977)
+	at knot//net.minecraft.class_761.method_22710(class_761.java)
+	at net.minecraft.client.render.GameRenderer.renderWorld(GameRenderer.java:1110)
+	at net.minecraft.client.render.GameRenderer.render(GameRenderer.java:880)
+	at net.minecraft.client.MinecraftClient.render(MinecraftClient.java:1219)
+	at net.minecraft.client.MinecraftClient.run(MinecraftClient.java:802)
+	at net.minecraft.client.main.Main.main(Main.java:250)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+Caused by: java.lang.ClassNotFoundException: net.caffeinemc.mods.sodium.api.texture.SpriteUtil
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:525)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassDelegate.loadClass(KnotClassDelegate.java:239)
+	at net.fabricmc.loader.impl.launch.knot.KnotClassLoader.loadClass(KnotClassLoader.java:119)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:525)
+	... 11 more
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Stacktrace:
+	at knot//com.simibubi.create.compat.sodium.SodiumCompat.lambda$init$0(SodiumCompat.java:43)
+	at net.minecraft.client.render.WorldRenderer.handler$cof000$fabric-rendering-v1$beforeRender(WorldRenderer.java:8977)
+	at knot//net.minecraft.class_761.method_22710(class_761.java)
+	at net.minecraft.client.render.GameRenderer.renderWorld(GameRenderer.java:1110)
+
+-- Affected level --
+Details:
+	All players: 1 total; [class_746['balbesik'/2562, l='ClientLevel', x=8.50, y=65.00, z=8.50]]
+	Chunk stats: 1024, 0
+	Level dimension: minecraft:overworld
+	Level spawn location: World: (8,64,8), Section: (at 8,0,8 in 0,4,0; chunk contains blocks 0,-64,0 to 15,319,15), Region: (0,0; contains chunks 0,0 to 31,31, blocks 0,-64,0 to 511,319,511)
+	Level time: 0 game time, 0 day time
+	Server brand: ~~NULL~~
+	Server type: Non-integrated multiplayer server
+Stacktrace:
+	at net.minecraft.client.world.ClientWorld.addDetailsToCrashReport(ClientWorld.java:458)
+	at net.minecraft.client.MinecraftClient.addDetailsToCrashReport(MinecraftClient.java:2406)
+	at net.minecraft.client.MinecraftClient.run(MinecraftClient.java:826)
+	at net.minecraft.client.main.Main.main(Main.java:250)
+	at net.fabricmc.loader.impl.game.minecraft.MinecraftGameProvider.launch(MinecraftGameProvider.java:517)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:72)
+	at net.fabricmc.loader.impl.launch.knot.KnotClient.main(KnotClient.java:23)
+
+-- Last reload --
+Details:
+	Reload number: 1
+	Reload reason: initial
+	Finished: Yes
+	Packs: vanilla, create:dynamic_data, fabric
+
+-- System Details --
+Details:
+	Minecraft Version: 1.20.1
+	Minecraft Version ID: 1.20.1
+	Operating System: Windows 10 (amd64) version 10.0
+	Java Version: 17.0.15, Microsoft
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode), Microsoft
+	Memory: 2579104088 bytes (2459 MiB) / 5058330624 bytes (4824 MiB) up to 10737418240 bytes (10240 MiB)
+	CPUs: 12
+	Processor Vendor: AuthenticAMD
+	Processor Name: AMD Ryzen 5 3600 6-Core Processor              
+	Identifier: AuthenticAMD Family 23 Model 113 Stepping 0
+	Microarchitecture: Zen 2
+	Frequency (GHz): 3.85
+	Number of physical packages: 1
+	Number of physical CPUs: 6
+	Number of logical CPUs: 12
+	Graphics card #0 name: NVIDIA GeForce GTX 1050 Ti
+	Graphics card #0 vendor: NVIDIA (0x10de)
+	Graphics card #0 VRAM (MB): 4095.00
+	Graphics card #0 deviceId: 0x1c82
+	Graphics card #0 versionInfo: DriverVersion=32.0.15.7700
+	Memory slot #0 capacity (MB): 8192.00
+	Memory slot #0 clockSpeed (GHz): 2.67
+	Memory slot #0 type: DDR4
+	Memory slot #1 capacity (MB): 8192.00
+	Memory slot #1 clockSpeed (GHz): 2.67
+	Memory slot #1 type: DDR4
+	Virtual memory max (MB): 30054.45
+	Virtual memory used (MB): 22411.05
+	Swap memory total (MB): 13719.51
+	Swap memory used (MB): 1371.22
+	JVM Flags: 22 total; -Xms4135M -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:MaxGCPauseMillis=50 -XX:+AlwaysPreTouch -XX:+ParallelRefProcEnabled -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:+UseStringDeduplication -XX:MaxTenuringThreshold=1 -XX:SurvivorRatio=32 -Xmx10240M -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xss2M
+	Fabric Mods: 
+		accessories: Accessories 1.0.0-beta.47+1.20.1
+			io_wispforest_endec: endec 0.1.8
+			io_wispforest_endec_gson: gson 0.1.5
+			io_wispforest_endec_netty: netty 0.1.4
+		aether: The Aether 1.5.2-beta.6
+			cumulus_menus: Cumulus 1.20.1-1.0.2-fabric
+			mm_shedaniel: Manningham Mills (shedaniel's fork) 2.4.1
+			nitrogen_internals: Nitrogen 1.20.1-1.0.15-fabric
+			porting_lib_asm: Porting Lib ASM 2.3.9-beta.51+1.20.1
+			porting_lib_blocks: Porting Lib Blocks 2.3.9-beta.51+1.20.1
+			porting_lib_items: Porting Lib Items 2.3.9-beta.51+1.20.1
+			porting_lib_level_events: Porting Lib Level Events 2.3.9-beta.51+1.20.1
+			porting_lib_tags: Porting Lib Tags 3.0
+		alcocraftplus: AlcoCraft+ 2.1.1
+		architectury: Architectury 9.2.14
+		bclib: BCLib 3.0.14
+			wunderlib: WunderLib 1.1.5
+		betterend: Better End 4.0.11
+		betterf3: BetterF3 7.0.2
+		betternether: Better Nether 9.0.10
+		biomeswevegone: Oh The Biomes We've Gone 1.8.0
+		cardinal-components: Cardinal Components API 5.2.3
+			cardinal-components-base: Cardinal Components API (base) 5.2.3
+			cardinal-components-block: Cardinal Components API (blocks) 5.2.3
+			cardinal-components-chunk: Cardinal Components API (chunks) 5.2.3
+			cardinal-components-entity: Cardinal Components API (entities) 5.2.3
+			cardinal-components-item: Cardinal Components API (items) 5.2.3
+			cardinal-components-level: Cardinal Components API (world saves) 5.2.3
+			cardinal-components-scoreboard: Cardinal Components API (scoreboard) 5.2.3
+			cardinal-components-world: Cardinal Components API (worlds) 5.2.3
+		carryon: Carry On **.**.**.**
+		chunky: Chunky 1.3.146
+		cloth-config: Cloth Config v11 11.1.136
+			cloth-basic-math: cloth-basic-math 0.6.1
+		corgilib: CorgiLib **.**.**.**
+			com_electronwill_night-config_core: core 3.8.3
+			com_electronwill_night-config_toml: toml 3.8.3
+		create: Create **.**.**.**+build.1744-mc1.20.1
+			com_google_code_findbugs_jsr305: jsr305 3.0.2
+			flywheel: Flywheel 1.0.5+1.20.1.build.264
+			milk: Milk Lib 1.2.60
+				dripstone_fluid_lib: Dripstone Fluid Lib 3.0.2
+			ponder: Ponder 1.0.91
+				javax_annotation_javax_annotation-api: javax.annotation-api 1.3.2
+			porting_lib_brewing: Porting Lib Brewing 2.3.13+1.20.1
+			porting_lib_client_events: Porting Lib Client Events 2.3.13+1.20.1
+			porting_lib_model_generators: Porting Lib Model Generators 2.3.13+1.20.1
+				porting_lib_data: Porting Lib Data 2.3.13+1.20.1
+				porting_lib_model_materials: Porting Lib Model Materials 2.3.13+1.20.1
+			porting_lib_models: Porting Lib Models 2.3.13+1.20.1
+			porting_lib_obj_loader: Porting Lib Obj Loader 2.3.13+1.20.1
+				porting_lib_model_loader: Porting Lib Model Loader 2.3.13+1.20.1
+			reach-entity-attributes: Reach Entity Attributes 2.4.0
+			registrate-fabric: Registrate for Fabric 1.3.79-MC1.20.1
+		create_dragons_plus: Create: Dragons Plus 1.11.8
+		create_enchantment_industry: Create: Enchantment Industry 2.5.2-g
+			conditional-mixin: conditional mixin 0.6.4
+		create_jetpack: Create Jetpack 4.4.2-fabric
+			flightlib: Flight Lib 2.2.3
+		create_ultimate_factory: Create: Ultimate Factory 2.1.0
+		createaddition: Create Crafts & Additions 1.3.4
+			team_reborn_energy: Energy 2.3.0
+		createbigcannons: Create Big Cannons 5.11.4
+		createorigins: Create: Origins 1.5.0+1.20.1
+		culinaryconstruct: Culinary Construct 5.2.1+1.20.1
+			spectrelib: SpectreLib 0.13.14+1.20.1
+		diggusmaximus: Diggus Maximus 1.5.9-1.20
+			kyrptconfig: Kyrpt Config 1.5.6-1.20
+		doggytalents: Doggy Talents Next 1.18.32
+		easy_mob_spawn_control: Easy Mob Spawn Control 1.5.8
+		ends_delight: End's Delight refabricated-1.20.1-2.5
+		fabric-api: Fabric API 0.92.12+1.20.1
+			fabric-api-base: Fabric API Base 0.4.32+1802ada577
+			fabric-api-lookup-api-v1: Fabric API Lookup API (v1) 1.6.37+1802ada577
+			fabric-biome-api-v1: Fabric Biome API (v1) 13.0.15+93aa238b77
+			fabric-block-api-v1: Fabric Block API (v1) 1.0.12+1802ada577
+			fabric-block-view-api-v2: Fabric BlockView API (v2) 1.0.3+924f046a77
+			fabric-blockrenderlayer-v1: Fabric BlockRenderLayer Registration (v1) 1.1.42+1802ada577
+			fabric-client-tags-api-v1: Fabric Client Tags 1.2.0+238242b777
+			fabric-command-api-v1: Fabric Command API (v1) 1.2.35+f71b366f77
+			fabric-command-api-v2: Fabric Command API (v2) 2.2.14+1802ada577
+			fabric-commands-v0: Fabric Commands (v0) 0.2.52+df3654b377
+			fabric-containers-v0: Fabric Containers (v0) 0.1.68+df3654b377
+			fabric-content-registries-v0: Fabric Content Registries (v0) 4.0.13+1802ada577
+			fabric-convention-tags-v1: Fabric Convention Tags 1.5.6+1802ada577
+			fabric-crash-report-info-v1: Fabric Crash Report Info (v1) 0.2.20+1802ada577
+			fabric-data-attachment-api-v1: Fabric Data Attachment API (v1) 1.0.2+de0fd6d177
+			fabric-data-generation-api-v1: Fabric Data Generation API (v1) 12.4.0+238242b777
+			fabric-dimensions-v1: Fabric Dimensions API (v1) 2.1.55+1802ada577
+			fabric-entity-events-v1: Fabric Entity Events (v1) 1.6.1+1c78457f77
+			fabric-events-interaction-v0: Fabric Events Interaction (v0) 0.6.6+13a40c6677
+			fabric-events-lifecycle-v0: Fabric Events Lifecycle (v0) 0.2.64+df3654b377
+			fabric-game-rule-api-v1: Fabric Game Rule API (v1) 1.0.41+1802ada577
+			fabric-item-api-v1: Fabric Item API (v1) 2.1.29+1802ada577
+			fabric-item-group-api-v1: Fabric Item Group API (v1) 4.0.14+1802ada577
+			fabric-key-binding-api-v1: Fabric Key Binding API (v1) 1.0.38+1802ada577
+			fabric-keybindings-v0: Fabric Key Bindings (v0) 0.2.36+df3654b377
+			fabric-lifecycle-events-v1: Fabric Lifecycle Events (v1) 2.2.23+1802ada577
+			fabric-loot-api-v2: Fabric Loot API (v2) 1.2.3+1802ada577
+			fabric-loot-tables-v1: Fabric Loot Tables (v1) 1.1.47+9e7660c677
+			fabric-message-api-v1: Fabric Message API (v1) 5.1.10+1802ada577
+			fabric-mining-level-api-v1: Fabric Mining Level API (v1) 2.1.52+1802ada577
+			fabric-model-loading-api-v1: Fabric Model Loading API (v1) 1.0.4+1802ada577
+			fabric-models-v0: Fabric Models (v0) 0.4.3+9386d8a777
+			fabric-networking-api-v1: Fabric Networking API (v1) 1.3.15+0caff8d077
+			fabric-networking-v0: Fabric Networking (v0) 0.3.55+df3654b377
+			fabric-object-builder-api-v1: Fabric Object Builder API (v1) 11.1.5+e35120df77
+			fabric-particles-v1: Fabric Particles (v1) 1.1.3+1802ada577
+			fabric-recipe-api-v1: Fabric Recipe API (v1) 1.0.25+1802ada577
+			fabric-registry-sync-v0: Fabric Registry Sync (v0) 2.4.1+4c0a70e677
+			fabric-renderer-api-v1: Fabric Renderer API (v1) 3.2.2+1802ada577
+			fabric-renderer-indigo: Fabric Renderer - Indigo 1.5.3+85287f9f77
+			fabric-renderer-registries-v1: Fabric Renderer Registries (v1) 3.2.48+df3654b377
+			fabric-rendering-data-attachment-v1: Fabric Rendering Data Attachment (v1) 0.3.39+92a0d36777
+			fabric-rendering-fluids-v1: Fabric Rendering Fluids (v1) 3.0.29+1802ada577
+			fabric-rendering-v0: Fabric Rendering (v0) 1.1.51+df3654b377
+			fabric-rendering-v1: Fabric Rendering (v1) 3.0.10+54550fb677
+			fabric-resource-conditions-api-v1: Fabric Resource Conditions API (v1) 2.3.9+1802ada577
+			fabric-resource-loader-v0: Fabric Resource Loader (v0) 0.11.12+fb82e9d777
+			fabric-screen-api-v1: Fabric Screen API (v1) 2.0.9+1802ada577
+			fabric-screen-handler-api-v1: Fabric Screen Handler API (v1) 1.3.34+1802ada577
+			fabric-sound-api-v1: Fabric Sound API (v1) 1.0.14+1802ada577
+			fabric-tag-api-v1: Fabric Tag API (v1) 1.3.0+238242b777
+			fabric-transfer-api-v1: Fabric Transfer API (v1) 3.3.6+8dd72ea377
+			fabric-transitive-access-wideners-v1: Fabric Transitive Access Wideners (v1) 4.3.2+1802ada577
+		fabric-language-kotlin: Fabric Language Kotlin 1.14.1+kotlin.2.4.20
+			org_jetbrains_kotlin_kotlin-reflect: kotlin-reflect 2.4.20
+			org_jetbrains_kotlin_kotlin-stdlib: kotlin-stdlib 2.4.20
+			org_jetbrains_kotlin_kotlin-stdlib-jdk7: kotlin-stdlib-jdk7 2.4.20
+			org_jetbrains_kotlin_kotlin-stdlib-jdk8: kotlin-stdlib-jdk8 2.4.20
+			org_jetbrains_kotlinx_atomicfu-jvm: atomicfu-jvm 0.33.0
+			org_jetbrains_kotlinx_kotlinx-coroutines-core-jvm: kotlinx-coroutines-core-jvm 1.11.0
+			org_jetbrains_kotlinx_kotlinx-coroutines-jdk8: kotlinx-coroutines-jdk8 1.11.0
+			org_jetbrains_kotlinx_kotlinx-datetime-jvm: kotlinx-datetime-jvm 0.8.0
+			org_jetbrains_kotlinx_kotlinx-io-bytestring-jvm: kotlinx-io-bytestring-jvm 0.9.1
+			org_jetbrains_kotlinx_kotlinx-io-core-jvm: kotlinx-io-core-jvm 0.9.1
+			org_jetbrains_kotlinx_kotlinx-serialization-cbor-jvm: kotlinx-serialization-cbor-jvm 1.11.0
+			org_jetbrains_kotlinx_kotlinx-serialization-core-jvm: kotlinx-serialization-core-jvm 1.11.0
+			org_jetbrains_kotlinx_kotlinx-serialization-json-jvm: kotlinx-serialization-json-jvm 1.11.0
+		fabricloader: Fabric Loader 0.19.5
+			mixinextras: MixinExtras 0.5.5
+		fallingtree: FallingTree 4.3.4
+		farmersdelight: Farmer's Delight 1.20.1-2.5.7+refabricated
+			mm: Manningham Mills 2.3
+			porting_lib_base: Porting Lib Base 2.3.15+1.20.1
+				porting_lib_accessors: Porting Lib Accessors 2.3.15+1.20.1
+				porting_lib_attributes: Porting Lib Attributes 2.3.15+1.20.1
+				porting_lib_common: Porting Lib Common 2.3.15+1.20.1
+				porting_lib_entity: Porting Lib Entity 2.3.15+1.20.1
+				porting_lib_extensions: Porting Lib Extensions 2.3.15+1.20.1
+				porting_lib_fluids: Porting Lib Fluids 2.3.15+1.20.1
+				porting_lib_gui_utils: Porting Lib Gui Utils 2.3.15+1.20.1
+				porting_lib_mixin_extensions: Porting Lib Mixin Extensions 2.3.15+1.20.1
+				porting_lib_tool_actions: Porting Lib Tool Actions 2.3.15+1.20.1
+				porting_lib_transfer: Porting Lib Transfer 2.3.15+1.20.1
+			porting_lib_config: Porting Lib Config 2.3.15+1.20.1
+				porting_lib_core: Porting Lib Core 2.3.15+1.20.1
+			porting_lib_lazy_registration: Porting Lib Lazy Register 2.3.15+1.20.1
+			porting_lib_loot: Porting Lib Loot 2.3.15+1.20.1
+			porting_lib_networking: Porting Lib Networking 2.3.15+1.20.1
+			porting_lib_recipe_book_categories: Porting Lib Recipe Book Categories 2.3.15+1.20.1
+		forgeconfigapiport: Forge Config API Port 8.0.3
+		geckolib: GeckoLib 4 4.8.4
+			com_eliotlash_mclib_mclib: mclib 20
+		indium: Indium 1.0.30+mc1.20.4
+		iris: Iris 1.7.0+mc1.20.1
+			io_github_douira_glsl-transformer: glsl-transformer 2.0.0-pre13
+			org_anarres_jcpp: jcpp 1.4.14
+			org_antlr_antlr4-runtime: antlr4-runtime 4.11.1
+		java: OpenJDK 64-Bit Server VM 17
+		jei: Just Enough Items **.**.**.**
+		journeymap: Journeymap 1.20.1-6.0.4
+			ar_com_hjg_pngj: pngj 2.1.0
+			commonnetworking: Common Network 1.0.6-1.20.1
+			journeymap-api-fabric: JourneyMap API 1.20.1-2.0.0
+		krypton: Krypton 0.2.3
+			com_velocitypowered_velocity-native: velocity-native 3.2.0-SNAPSHOT
+		minecraft: Minecraft 1.20.1
+		modmenu: Mod Menu 7.2.2
+		mr_clear_drops: Clear Drops 3.0
+		ohthetreesyoullgrow: Oh The Trees You'll Grow 1.7.0
+		openpartiesandclaims: Open Parties and Claims 0.30.3
+		origins: Origins 1.10.2+mc.1.20.x
+			apoli: Apoli 2.9.2+mc.1.20.x
+				additionalentityattributes: Additional Entity Attributes 1.7.4+1.20.0
+				calio: Calio 1.11.2+mc.1.20.x
+				playerabilitylib: Pal 1.8.0
+			mixinsquared: MixinSquared 0.3.7-beta.1
+		patchouli: Patchouli 1.20.1-85-FABRIC
+			fiber: fiber 0.23.0-2
+		railways: Create: Steam 'n' Rails 1.7.3+fabric-mc1.20.1
+		ritchiesprojectilelib: Ritchie's Projectile Library 2.1.1
+			porting_lib_utility: Porting Lib Utility 2.1.1127+1.20
+				porting_lib_gametest: Porting Lib GameTest 2.1.1127+1.20
+		sodium: Sodium 0.5.8+mc1.20.1
+		sodium-extra: Sodium Extra 0.5.4+mc1.20.1-build.115
+			caffeineconfig: CaffeineConfig 1.3.0+1.17
+			crowdin-translate: CrowdinTranslate 1.4+1.19.3
+		spark: spark 1.10.53
+			fabric-permissions-api-v0: fabric-permissions-api 0.1-SNAPSHOT
+		storagedelight: Storage Delight 26.7.1-1.20-fabric
+		terrablender: TerraBlender **.**.**.**
+		toms_storage: Tom's Simple Storage Mod 1.7.1
+		travelersbackpack: Traveler's Backpack 9.1.55
+	Loaded Shaderpack: Mellow-Shader-v3.2.zip
+		Profile: FABULOUS (+0 options changed by user)
+	Flywheel Backend: flywheel:off
+	Launched Version: Fabric 1.20.1
+	Backend library: LWJGL version 3.3.1 SNAPSHOT
+	Backend API: NVIDIA GeForce GTX 1050 Ti/PCIe/SSE2 GL version 3.2.0 NVIDIA 577.00, NVIDIA Corporation
+	Window size: 1920x1080
+	GL Caps: Using framebuffer using OpenGL 3.2
+	GL debug messages: 
+	Using VBOs: Yes
+	Is Modded: Definitely; Client brand changed to 'fabric'
+	Type: Client (map_client.txt)
+	Graphics mode: fancy
+	Resource Packs: vanilla, create:dynamic_data, fabric
+	Current Language: ru_ru
+	CPU: 12x AMD Ryzen 5 3600 6-Core Processor

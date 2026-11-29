@@ -1,0 +1,14 @@
+{
+  "kind": "mixin_crash_known",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "url": "https://github.com/CaffeineMC/sodium/issues/4004",
+  "nota": "douira (colaborador de Sodium): hay que actualizar Sodium, lo arreglaron en una beta reciente (Sodium 0.9.2 falla al aplicar sus mixins con NeoForge 26.3.0.113).",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": true
+}

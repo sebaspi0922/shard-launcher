@@ -1,0 +1,11 @@
+{
+  "kind": "java_version_mismatch",
+  "arreglo": {
+    "type": "install_java",
+    "major": 21
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-java-17",
+  "reservado": false,
+  "cerro_solo": true
+}

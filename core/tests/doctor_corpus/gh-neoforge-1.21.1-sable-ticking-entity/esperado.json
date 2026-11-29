@@ -1,0 +1,14 @@
+{
+  "kind": "world_tick_crash_known",
+  "culpable": "sable",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sable"
+  },
+  "url": "https://github.com/Creators-of-Create/Create/issues/10469",
+  "nota": "VoidLeech (colaborador de Create): 'Caused by Sable' — el NPE al tickear la entidad de contraption lo provoca la integracion de Sable (MassTracker.getCenterOfMass es null); hay que reportarlo a Sable.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "dependency_version_mismatch",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "update_mod",
+    "mod": "sodium"
+  },
+  "url": "https://github.com/Creators-of-Create/Create/issues/10738",
+  "nota": "Un colaborador de Create respondio que Create Fabric esta compilado contra Sodium 0.5.13 y que hay que usar esa version (el crash es NoClassDefFoundError de SpriteUtil con Sodium 0.5.8).",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

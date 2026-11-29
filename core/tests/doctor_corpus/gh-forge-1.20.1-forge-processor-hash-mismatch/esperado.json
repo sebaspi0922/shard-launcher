@@ -1,0 +1,11 @@
+{
+  "kind": "loader_install_broken",
+  "culpable": null,
+  "arreglo": null,
+  "url": "https://github.com/PrismLauncher/PrismLauncher/issues/5658",
+  "nota": "Octol1ttle (miembro de Prism Launcher) indico que el fallo 'Processor failed, invalid outputs' (hash MD5 de client-slim/extra.jar) del instalador de Forge 1.20.1 se esquiva con -Dforgewrapper.skipHashCheck=true.",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

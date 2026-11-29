@@ -1,0 +1,12 @@
+{
+  "kind": "dependency_version_mismatch",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "nota": "Sodium para 1.20.1 en 1.21.1: el mod es para otra versión de MC.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.21.1-sodium-de-1.20.1",
+  "reservado": false,
+  "cerro_solo": true
+}

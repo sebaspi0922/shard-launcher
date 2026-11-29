@@ -1,0 +1,14 @@
+{
+  "kind": "optifine_incompatibility",
+  "culpable": "optifine",
+  "arreglo": {
+    "type": "disable_mod",
+    "file_name": "OptiFine_1.20.1_HD_U_I6.jar"
+  },
+  "url": "https://github.com/VazkiiMods/Botania/issues/4972",
+  "nota": "ChiefArug (colaborador de Botania): el crash report menciona OptiFine, que es incompatible con muchos mods y casi seguro es la causa del crash (UnsupportedOperationException en net.optifine.util.ResUtils).",
+  "tambien": [],
+  "tambien_culpable": [],
+  "fuente": "github",
+  "reservado": false
+}

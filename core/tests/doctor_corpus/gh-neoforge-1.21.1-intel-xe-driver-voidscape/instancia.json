@@ -1,0 +1,1 @@
+{"mc": "1.21.1", "loader": "neoforge", "loader_version": "21.1.233", "required_java": 21, "mods": [{"file": "Voidscape-1.21.1-1.9.588.jar", "id": "voidscape", "enabled": true}], "total_memory_mb": null, "jvm_args": [], "memory_mb": 4096}

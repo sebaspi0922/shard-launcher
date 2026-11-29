@@ -1,0 +1,21 @@
+{
+  "mc": "1.20.1",
+  "loader": "forge",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "appleskin-forge-mc1.20.1-2.5.1.jar",
+      "id": "appleskin",
+      "enabled": true
+    },
+    {
+      "file": "jei-1.20.1-forge-15.75.0.244.jar",
+      "id": null,
+      "enabled": true
+    }
+  ]
+}

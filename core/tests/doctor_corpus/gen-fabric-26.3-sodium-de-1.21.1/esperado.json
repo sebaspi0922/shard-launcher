@@ -1,0 +1,11 @@
+{
+  "kind": "dependency_version_mismatch",
+  "culpable": "sodium",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-26.3-sodium-de-1.21.1",
+  "reservado": false,
+  "cerro_solo": true
+}

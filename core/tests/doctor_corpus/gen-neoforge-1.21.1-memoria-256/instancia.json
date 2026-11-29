@@ -1,0 +1,19 @@
+{
+  "mc": "1.21.1",
+  "loader": "neoforge",
+  "loader_version": null,
+  "memory_mb": 4096,
+  "total_memory_mb": 16384,
+  "jvm_args": [
+    "-Xms128M",
+    "-Xmx256M"
+  ],
+  "required_java": null,
+  "mods": [
+    {
+      "file": "jei-1.21.1-neoforge-19.76.1.484.jar",
+      "id": "jei",
+      "enabled": true
+    }
+  ]
+}

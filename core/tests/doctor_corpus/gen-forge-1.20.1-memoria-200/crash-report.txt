@@ -1,0 +1,146 @@
+---- Minecraft Crash Report ----
+// Shall we play a game?
+
+Time: 2026-11-29 10:21:24
+Description: Rendering overlay
+
+java.lang.OutOfMemoryError: Java heap space
+	at net.minecraft.client.renderer.block.model.FaceBakery.m_111573_(FaceBakery.java:105) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.renderer.block.model.FaceBakery.m_111600_(FaceBakery.java:46) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.renderer.block.model.BlockModel.m_111437_(BlockModel.java:220) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraftforge.client.model.ElementsModel.addQuads(ElementsModel.java:58) ~[forge-1.20.1-47.4.28-universal.jar%23153!/:?] {re:classloading}
+	at net.minecraftforge.client.model.geometry.SimpleUnbakedGeometry.bake(SimpleUnbakedGeometry.java:38) ~[forge-1.20.1-47.4.28-universal.jar%23153!/:?] {re:classloading}
+	at net.minecraftforge.client.model.geometry.UnbakedGeometryHelper.bake(UnbakedGeometryHelper.java:118) ~[forge-1.20.1-47.4.28-universal.jar%23153!/:?] {re:classloading}
+	at net.minecraft.client.renderer.block.model.BlockModel.m_111449_(BlockModel.java:194) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.renderer.block.model.BlockModel.m_7611_(BlockModel.java:190) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.resources.model.ModelBakery$ModelBakerImpl.bake(ModelBakery.java:486) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.renderer.block.model.MultiVariant.m_7611_(MultiVariant.java:71) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.resources.model.ModelBakery$ModelBakerImpl.bake(ModelBakery.java:486) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.resources.model.ModelBakery$ModelBakerImpl.m_245240_(ModelBakery.java:468) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.resources.model.ModelBakery.m_244744_(ModelBakery.java:174) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.resources.model.ModelBakery$$Lambda$6174/0x00007f8d60358400.accept(Unknown Source) ~[?:?] {}
+	at java.util.HashMap$KeySet.forEach(Unknown Source) ~[?:?] {}
+	at net.minecraft.client.resources.model.ModelBakery.m_245909_(ModelBakery.java:170) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.resources.model.ModelManager.m_245476_(ModelManager.java:158) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.resources.model.ModelManager.m_246937_(ModelManager.java:89) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.resources.model.ModelManager$$Lambda$5701/0x00007f8d60d37740.apply(Unknown Source) ~[?:?] {}
+	at java.util.concurrent.CompletableFuture$UniApply.tryFire(Unknown Source) ~[?:?] {}
+	at java.util.concurrent.CompletableFuture$Completion.exec(Unknown Source) ~[?:?] {}
+	at java.util.concurrent.ForkJoinTask.doExec(Unknown Source) ~[?:?] {}
+	at java.util.concurrent.ForkJoinPool$WorkQueue.topLevelExec(Unknown Source) ~[?:?] {}
+	at java.util.concurrent.ForkJoinPool.scan(Unknown Source) ~[?:?] {}
+	at java.util.concurrent.ForkJoinPool.runWorker(Unknown Source) ~[?:?] {}
+	at java.util.concurrent.ForkJoinWorkerThread.run(Unknown Source) ~[?:?] {}
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Suspected Mods: NONE
+Stacktrace:
+	at net.minecraft.client.renderer.block.model.FaceBakery.m_111573_(FaceBakery.java:105) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.renderer.block.model.FaceBakery.m_111600_(FaceBakery.java:46) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading}
+	at net.minecraft.client.renderer.block.model.BlockModel.m_111437_(BlockModel.java:220) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraftforge.client.model.ElementsModel.addQuads(ElementsModel.java:58) ~[forge-1.20.1-47.4.28-universal.jar%23153!/:?] {re:classloading}
+	at net.minecraftforge.client.model.geometry.SimpleUnbakedGeometry.bake(SimpleUnbakedGeometry.java:38) ~[forge-1.20.1-47.4.28-universal.jar%23153!/:?] {re:classloading}
+	at net.minecraftforge.client.model.geometry.UnbakedGeometryHelper.bake(UnbakedGeometryHelper.java:118) ~[forge-1.20.1-47.4.28-universal.jar%23153!/:?] {re:classloading}
+	at net.minecraft.client.renderer.block.model.BlockModel.m_111449_(BlockModel.java:194) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+-- Overlay render details --
+Details:
+	Overlay name: net.minecraftforge.client.loading.ForgeLoadingOverlay
+Stacktrace:
+	at net.minecraft.client.renderer.GameRenderer.m_109093_(GameRenderer.java:957) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.Minecraft.m_91383_(Minecraft.java:1146) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:718) ~[client-1.20.1-20230612.114412-srg.jar%23148!/:?] {re:classloading,pl:accesstransformer:B}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[1.20.1-forge-47.4.28.jar:?] {re:classloading}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.28.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.28.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.28.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+
+
+-- Last reload --
+Details:
+	Reload number: 1
+	Reload reason: initial
+	Finished: No
+	Packs: vanilla, mod_resources
+
+-- System Details --
+Details:
+	Minecraft Version: 1.20.1
+	Minecraft Version ID: 1.20.1
+	Operating System: Linux (amd64) version 6.12.117+deb13-amd64
+	Java Version: 17.0.21.1, Eclipse Adoptium
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode, sharing), Eclipse Adoptium
+	Memory: 1998808 bytes (1 MiB) / 209715200 bytes (200 MiB) up to 209715200 bytes (200 MiB)
+	CPUs: 12
+	Processor Vendor: GenuineIntel
+	Processor Name: 12th Gen Intel(R) Core(TM) i5-12450H
+	Identifier: Intel64 Family 6 Model 154 Stepping 3
+	Microarchitecture: Alder Lake
+	Frequency (GHz): -0.00
+	Number of physical packages: 1
+	Number of physical CPUs: 8
+	Number of logical CPUs: 12
+	Graphics card #0 name: Alder Lake-P GT1 [UHD Graphics]
+	Graphics card #0 vendor: Intel Corporation (0x8086)
+	Graphics card #0 VRAM (MB): 256.00
+	Graphics card #0 deviceId: 0x46a3
+	Graphics card #0 versionInfo: unknown
+	Virtual memory max (MB): 24038.35
+	Virtual memory used (MB): 20858.72
+	Swap memory total (MB): 16154.00
+	Swap memory used (MB): 11649.17
+	JVM Flags: 4 total; -Xmx4096M -Xms512M -Xms128M -Xmx200M
+	Launched Version: 1.20.1-forge-47.4.28
+	Backend library: LWJGL version 3.3.1 build 7
+	Backend API: llvmpipe (LLVM 19.1.7, 256 bits) GL version 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1, Mesa
+	Window size: 854x480
+	GL Caps: Using framebuffer using OpenGL 3.2
+	GL debug messages: 
+	Using VBOs: Yes
+	Is Modded: Definitely; Client brand changed to 'forge'
+	Type: Client (map_client.txt)
+	Graphics mode: fancy
+	Resource Packs: 
+	Current Language: en_us
+	CPU: 12x 12th Gen Intel(R) Core(TM) i5-12450H
+	ModLauncher: 10.0.9+10.0.9+main.dcd20f30
+	ModLauncher launch target: forgeclient
+	ModLauncher naming: srg
+	ModLauncher services: 
+		mixin-0.8.5.jar mixin PLUGINSERVICE 
+		eventbus-6.2.33.jar eventbus PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.28.jar slf4jfixer PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.28.jar object_holder_definalize PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.28.jar runtime_enum_extender PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.28.jar capability_token_subclass PLUGINSERVICE 
+		accesstransformers-8.0.4.jar accesstransformer PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.28.jar runtimedistcleaner PLUGINSERVICE 
+		modlauncher-10.0.9.jar mixin TRANSFORMATIONSERVICE 
+		modlauncher-10.0.9.jar fml TRANSFORMATIONSERVICE 
+	FML Language Providers: 
+		minecraft@1.0
+		lowcodefml@null
+		javafml@null
+	Mod List: 
+		client-1.20.1-20230612.114412-srg.jar             |Minecraft                     |minecraft                     |1.20.1              |ENQUEUE_IM|Manifest: a1:d4:5e:04:4f:d3:d6:e0:7b:37:97:cf:77:b0:de:ad:4a:47:ce:8c:96:49:5f:0a:cf:8c:ae:b2:6d:4b:8a:3f
+		forge-1.20.1-47.4.28-universal.jar                |Forge                         |forge                         |47.4.28             |ENQUEUE_IM|Manifest: NOSIGNATURE
+		appleskin-forge-mc1.20.1-2.5.1.jar                |AppleSkin                     |appleskin                     |2.5.1+mc1.20.1      |ENQUEUE_IM|Manifest: NOSIGNATURE
+	Crash Report UUID: 00000000-0000-0000-0000-000000000000
+	FML: 47.4
+	Forge: net.minecraftforge:47.4.28

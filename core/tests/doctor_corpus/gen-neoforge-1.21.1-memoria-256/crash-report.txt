@@ -1,0 +1,71 @@
+---- Minecraft Crash Report ----
+// Don't be sad, have a hug! <3
+
+Time: 2026-11-29 10:19:59
+Description: Mod loading failures have occurred; consult the issue messages for more details
+
+net.neoforged.neoforge.logging.CrashReportExtender$ModLoadingCrashException: Mod loading has failed
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Mod loading issue for: jei --
+Details:
+	Mod file: /home/user/.cache/shard-bench/data/instances/bench-5d59a81b5a/game/mods/jei-1.21.1-neoforge-19.76.1.484.jar
+	Failure message: Mod jei requires mezz_config 0.6.10 or above, and below 1.0.0
+		Currently, mezz_config is not installed
+		
+	Mod version: 19.76.1.484
+	Mod issues URL: https://github.com/mezz/JustEnoughItems/issues?q=is%3Aissue
+	Exception message: <No associated exception found>
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.1
+	Minecraft Version ID: 1.21.1
+	Operating System: Linux (amd64) version 6.12.117+deb13-amd64
+	Java Version: 21.0.13.1, Eclipse Adoptium
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode, sharing), Eclipse Adoptium
+	Memory: 6351432 bytes (6 MiB) / 268435456 bytes (256 MiB) up to 268435456 bytes (256 MiB)
+	CPUs: 12
+	Processor Vendor: GenuineIntel
+	Processor Name: 12th Gen Intel(R) Core(TM) i5-12450H
+	Identifier: Intel64 Family 6 Model 154 Stepping 3
+	Microarchitecture: Alder Lake
+	Frequency (GHz): -0.00
+	Number of physical packages: 1
+	Number of physical CPUs: 8
+	Number of logical CPUs: 12
+	Graphics card #0 name: Alder Lake-P GT1 [UHD Graphics]
+	Graphics card #0 vendor: Intel Corporation (0x8086)
+	Graphics card #0 VRAM (MiB): 256.00
+	Graphics card #0 deviceId: 0x46a3
+	Graphics card #0 versionInfo: unknown
+	Virtual memory max (MiB): 24038.35
+	Virtual memory used (MiB): 21017.59
+	Swap memory total (MiB): 16154.00
+	Swap memory used (MiB): 11649.17
+	Space in storage for jna.tmpdir (MiB): available: 613447.00, total: 920934.19
+	Space in storage for org.lwjgl.system.SharedLibraryExtractPath (MiB): available: 613447.00, total: 920934.19
+	Space in storage for io.netty.native.workdir (MiB): available: 613447.00, total: 920934.19
+	Space in storage for java.io.tmpdir (MiB): available: 1139.55, total: 7884.35
+	Space in storage for workdir (MiB): available: 613447.00, total: 920934.19
+	JVM Flags: 4 total; -Xmx4096M -Xms512M -Xms128M -Xmx256M
+	ModLauncher: 11.0.5+main.901c6ea8
+	ModLauncher launch target: forgeclient
+	ModLauncher services: 
+		sponge-mixin-0.16.4+mixin.0.8.7.jar mixin PLUGINSERVICE 
+		loader-4.0.45.jar slf4jfixer PLUGINSERVICE 
+		loader-4.0.45.jar runtime_enum_extender PLUGINSERVICE 
+		at-modlauncher-10.0.1.jar accesstransformer PLUGINSERVICE 
+		loader-4.0.45.jar runtimedistcleaner PLUGINSERVICE 
+		modlauncher-11.0.5.jar mixin TRANSFORMATIONSERVICE 
+		modlauncher-11.0.5.jar fml TRANSFORMATIONSERVICE 
+	FML Language Providers: 
+		javafml@4.0
+		lowcodefml@4.0
+		minecraft@4.0
+	Mod List: 
+		client-1.21.1-20240808.144430-srg.jar             |Minecraft                     |minecraft                     |1.21.1              |Manifest: a1:d4:5e:04:4f:d3:d6:e0:7b:37:97:cf:77:b0:de:ad:4a:47:ce:8c:96:49:5f:0a:cf:8c:ae:b2:6d:4b:8a:3f
+		neoforge-21.1.268-universal.jar                   |NeoForge                      |neoforge                      |21.1.268            |Manifest: NOSIGNATURE

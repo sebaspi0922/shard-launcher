@@ -1,0 +1,13 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "mezz_config",
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "mezz_config"
+  },
+  "nota": "Iba a ser un caso de memoria; JEI reciente pide mezz_config y Forge para antes. Queda como dependencia faltante.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-forge-1.20.1-memoria-256",
+  "reservado": false,
+  "cerro_solo": true
+}

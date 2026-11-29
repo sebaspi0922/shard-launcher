@@ -1,0 +1,15 @@
+{
+  "kind": "missing_dependency",
+  "culpable": "cloth-config",
+  "tambien_culpable": [
+    "cloth-config2"
+  ],
+  "arreglo": {
+    "type": "install_dependency",
+    "mod": "cloth-config"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-fabric-1.20.1-falta-cloth-config",
+  "reservado": false,
+  "cerro_solo": true
+}

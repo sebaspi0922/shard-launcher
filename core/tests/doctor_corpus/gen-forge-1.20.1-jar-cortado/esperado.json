@@ -1,0 +1,11 @@
+{
+  "kind": "corrupted_archive",
+  "culpable": "jei",
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-forge-1.20.1-jar-cortado",
+  "reservado": false,
+  "cerro_solo": true
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "out_of_memory",
+  "arreglo": {
+    "type": "set_memory"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-forge-1.20.1-memoria-200",
+  "reservado": true,
+  "cerro_solo": true
+}

@@ -1,0 +1,18 @@
+{
+  "kind": "wrong_loader_mod",
+  "tambien": [
+    "forge_dependency_version_mismatch"
+  ],
+  "culpable": "waystones",
+  "tambien_culpable": [
+    "balm"
+  ],
+  "arreglo": {
+    "type": "disable_mod"
+  },
+  "nota": "NeoForge 1.21.1 salta sin error los jars de NeoForge 1.20.4 («is for Minecraft Forge or an older version of NeoForge»): el juego arranca sin esos mods.",
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-neoforge-1.21.1-waystones-de-1.20.4",
+  "reservado": false,
+  "cerro_solo": false
+}

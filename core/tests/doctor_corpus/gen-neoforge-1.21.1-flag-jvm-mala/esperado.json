@@ -1,0 +1,11 @@
+{
+  "kind": "bad_jvm_flag",
+  "arreglo": {
+    "type": "remove_jvm_arg",
+    "arg": "-XX:MaxGCPauseMilis=50"
+  },
+  "fuente": "generado",
+  "origen": "tools/doctor-corpus/casos.json#gen-neoforge-1.21.1-flag-jvm-mala",
+  "reservado": true,
+  "cerro_solo": true
+}

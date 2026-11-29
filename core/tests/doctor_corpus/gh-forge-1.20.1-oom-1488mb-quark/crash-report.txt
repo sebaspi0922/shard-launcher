@@ -1,0 +1,150 @@
+---- Minecraft Crash Report ----
+// You should try our sister game, Minceraft!
+
+Time: 2025-11-30 13:08:31
+Description: Exception in server tick loop
+
+java.lang.OutOfMemoryError: Java heap space
+	at java.util.Arrays.copyOf(Arrays.java:3481) ~[?:?] {re:mixin}
+	at java.util.ArrayList.grow(ArrayList.java:237) ~[?:?] {re:mixin}
+	at java.util.ArrayList.grow(ArrayList.java:244) ~[?:?] {re:mixin}
+	at java.util.ArrayList.add(ArrayList.java:454) ~[?:?] {re:mixin}
+	at java.util.ArrayList.add(ArrayList.java:467) ~[?:?] {re:mixin}
+	at net.minecraft.server.level.ChunkMap.m_280541_(ChunkMap.java:343) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140360_(ChunkMap.java:769) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:686) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:673) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_280541_(ChunkMap.java:342) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140360_(ChunkMap.java:769) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:686) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:673) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:673) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_280541_(ChunkMap.java:342) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140360_(ChunkMap.java:769) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:686) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:673) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_280541_(ChunkMap.java:342) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140360_(ChunkMap.java:769) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:686) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:673) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+	at net.minecraft.server.level.ChunkHolder.m_140049_(ChunkHolder.java:273) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading}
+	at net.minecraft.server.level.ChunkMap.m_140292_(ChunkMap.java:673) ~[client-1.20.1-20230612.114412-srg.jar%23180!/:?] {re:classloading,pl:accesstransformer:B,xf:OptiFine:default}
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- System Details --
+Details:
+	Minecraft Version: 1.20.1
+	Minecraft Version ID: 1.20.1
+	Operating System: Linux (aarch64) version Android-11
+	Java Version: 17.0.17-internal, N/A
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode), Oracle Corporation
+	Memory: 308024 bytes (0 MiB) / 1560281088 bytes (1488 MiB) up to 1560281088 bytes (1488 MiB)
+	CPUs: 8
+	Processor Vendor: 0x51
+	Processor Name: AArch64 Processor rev 2 (aarch64)
+	Identifier: 0x51 Family 8 Model 0x800 Stepping r10p4
+	Microarchitecture: unknown
+	Frequency (GHz): -0.00
+	Number of physical packages: 2
+	Number of physical CPUs: 8
+	Number of logical CPUs: 8
+	Graphics card #0 name: unknown
+	Graphics card #0 vendor: unknown
+	Graphics card #0 VRAM (MB): 0.00
+	Graphics card #0 deviceId: unknown
+	Graphics card #0 versionInfo: unknown
+	Virtual memory max (MB): 4068.57
+	Virtual memory used (MB): 4267.70
+	Swap memory total (MB): 2252.00
+	Swap memory used (MB): 965.73
+	JVM Flags: 3 total; -Xmx1488M -Xms1488M -XX:ActiveProcessorCount=8
+	Server Running: true
+	Player Count: 0 / 8; []
+	Data Packs: vanilla, mod:geckolib, mod:playeranimator (incompatible), mod:jei, mod:trender, mod:notenoughanimations, mod:curios (incompatible), mod:yyzsbackpack, mod:clumps (incompatible), mod:xaeroworldmap (incompatible), mod:citadel (incompatible), mod:sit, mod:entityculling, mod:mixinextras (incompatible), mod:transition, mod:cloth_config (incompatible), mod:bettercombat (incompatible), mod:forge, mod:appleskin (incompatible), mod:ironchest, mod:lionfishapi (incompatible), mod:cataclysm (incompatible), mod:holdmyitems, mod:kuma_api, mod:spectrelib (incompatible), mod:waystones, mod:balm, mod:veinmining (incompatible), mod:customskinloader (incompatible), mod:zeta (incompatible), mod:quark (incompatible), mod:elytraslot (incompatible), mod:mixinsquared (incompatible), mod:jade (incompatible), mod:caelus (incompatible), mod:wan_ancient_beasts (incompatible), mod:corpse
+	Enabled Feature Flags: minecraft:vanilla
+	World Generation: Stable
+	Type: Integrated Server (map_client.txt)
+	Is Modded: Definitely; Client brand changed to 'forge'; Server brand changed to 'forge'
+	Launched Version: 1.20.1
+	OptiFine Version: OptiFine_1.20.1_HD_U_I6
+	OptiFine Build: 20231221-120401
+	Render Distance Chunks: 2
+	Mipmaps: 0
+	Anisotropic Filtering: 1
+	Antialiasing: 0
+	Multitexture: false
+	Shaders: null
+	OpenGlVersion: 2.1 gl4es wrapper 1.1.5
+	OpenGlRenderer: Adreno (TM) 610
+	OpenGlVendor: PojavLauncherTeam & ptitSeb
+	CpuCount: 8
+	ModLauncher: 10.0.9+10.0.9+main.dcd20f30
+	ModLauncher launch target: forgeclient
+	ModLauncher naming: srg
+	ModLauncher services: 
+		mixin-0.8.5.jar mixin PLUGINSERVICE 
+		eventbus-6.0.5.jar eventbus PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.5.jar slf4jfixer PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.5.jar object_holder_definalize PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.5.jar runtime_enum_extender PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.5.jar capability_token_subclass PLUGINSERVICE 
+		accesstransformers-8.0.4.jar accesstransformer PLUGINSERVICE 
+		fmlloader-1.20.1-47.4.5.jar runtimedistcleaner PLUGINSERVICE 
+		modlauncher-10.0.9.jar mixin TRANSFORMATIONSERVICE 
+		modlauncher-10.0.9.jar OptiFine TRANSFORMATIONSERVICE 
+		modlauncher-10.0.9.jar fml TRANSFORMATIONSERVICE 
+	FML Language Providers: 
+		minecraft@1.0
+		lowcodefml@null
+		javafml@null
+	Mod List: 
+		client-1.20.1-20230612.114412-srg.jar             |Minecraft                     |minecraft                     |1.20.1              |DONE      |Manifest: a1:d4:5e:04:4f:d3:d6:e0:7b:37:97:cf:77:b0:de:ad:4a:47:ce:8c:96:49:5f:0a:cf:8c:ae:b2:6d:4b:8a:3f
+		elytraslot-forge-6.4.41.20.1.jar                  |Elytra Slot                   |elytraslot                    |6.4.4+1.20.1        |DONE      |Manifest: NOSIGNATURE
+		kuma-api-forge-20.1.12+1.20.1.jar                 |KumaAPI                       |kuma_api                      |20.1.12             |DONE      |Manifest: NOSIGNATURE
+		mixinsquared-forge-0.1.2-beta.6.jar               |MixinSquared                  |mixinsquared                  |0.1.2-beta.6        |DONE      |Manifest: NOSIGNATURE
+		Jade-1.20.1-Forge-11.13.2.jar                     |Jade                          |jade                          |11.13.2+forge       |DONE      |Manifest: NOSIGNATURE
+		geckolib-forge-1.20.1-4.8.2.jar                   |GeckoLib 4                    |geckolib                      |4.8.2               |DONE      |Manifest: NOSIGNATURE
+		player-animation-lib-forge-1.0.2-rc11.20.jar      |Player Animator               |playeranimator                |1.0.2-rc1+1.20      |DONE      |Manifest: NOSIGNATURE
+		CustomSkinLoader_ForgeV2-14.26.jar                |CustomSkinLoader              |customskinloader              |14.26               |DONE      |Manifest: 4a:31:8b:cf:34:eb:d0:13:f3:19:39:d5:d2:b9:12:78:b5:f2:8d:91:3e:6f:8f:ed:97:48:00:69:e1:30:3a:54
+		jei-1.20.1-forge-15.20.0.116.jar                  |Just Enough Items             |jei                           |15.20.0.116         |DONE      |Manifest: NOSIGNATURE
+		spectrelib-forge-0.13.15+1.20.1.jar               |SpectreLib                    |spectrelib                    |0.13.15+1.20.1      |DONE      |Manifest: NOSIGNATURE
+		lionfishapi-2.4-Fix.jar                           |LionfishAPI                   |lionfishapi                   |2.4-Fix             |DONE      |Manifest: NOSIGNATURE
+		TRender-1.0.6-1.20.1-forge-SNAPSHOT.jar           |TRender                       |trender                       |1.0.6               |DONE      |Manifest: NOSIGNATURE
+		caelus-forge-3.2.01.20.1.jar                      |Caelus API                    |caelus                        |3.2.0+1.20.1        |DONE      |Manifest: NOSIGNATURE
+		notenoughanimations-forge-1.10.2-mc1.20.1.jar     |NotEnoughAnimations           |notenoughanimations           |1.10.2              |DONE      |Manifest: NOSIGNATURE
+		L_Enders_Cataclysm-3.16.jar                       |cataclysm                     |cataclysm                     |3.16                |DONE      |Manifest: NOSIGNATURE
+		curios-forge-5.14.11.20.1.jar                     |Curios API                    |curios                        |5.14.1+1.20.1       |DONE      |Manifest: NOSIGNATURE
+		waystones-forge-1.20.1-14.1.17.jar                |Waystones                     |waystones                     |14.1.17             |DONE      |Manifest: NOSIGNATURE
+		YyzsBackpack-forge-20.1.6.jar                     |yyzsbackpack                  |yyzsbackpack                  |20.1.6              |DONE      |Manifest: NOSIGNATURE
+		Clumps-forge-1.20.1-12.0.0.4.jar                  |Clumps                        |clumps                        |12.0.0.4            |DONE      |Manifest: NOSIGNATURE
+		XaerosWorldMap_1.39.12_Forge_1.20.jar             |Xaero's World Map             |xaeroworldmap                 |1.39.12             |DONE      |Manifest: NOSIGNATURE
+		citadel-2.6.2-1.20.1.jar                          |Citadel                       |citadel                       |2.6.2               |DONE      |Manifest: NOSIGNATURE
+		sit-1.20.1-1.3.5.jar                              |Sit                           |sit                           |1.3.5               |DONE      |Manifest: NOSIGNATURE
+		holdmyitems-1.20.1-4v6.jar                        |HoldMyItems - Reforged        |holdmyitems                   |1.0                 |DONE      |Manifest: NOSIGNATURE
+		entityculling-forge-1.8.2-mc1.20.1.jar            |EntityCulling                 |entityculling                 |1.8.2               |DONE      |Manifest: NOSIGNATURE
+		mixinextras-forge-0.3.2.jar                       |MixinExtras                   |mixinextras                   |0.3.2               |DONE      |Manifest: NOSIGNATURE
+		balm-forge-1.20.1-7.3.36-all.jar                  |Balm                          |balm                          |7.3.36              |DONE      |Manifest: NOSIGNATURE
+		TRansition-1.0.4-1.20.1-forge-SNAPSHOT.jar        |TRansition                    |transition                    |1.0.4               |DONE      |Manifest: NOSIGNATURE
+		cloth-config-11.1.136-forge.jar                   |Cloth Config v10 API          |cloth_config                  |11.1.136            |DONE      |Manifest: NOSIGNATURE
+		bettercombat-forge-1.8.6+1.20.1.jar               |Better Combat                 |bettercombat                  |1.8.6+1.20.1        |DONE      |Manifest: NOSIGNATURE
+		forge-1.20.1-47.4.5-universal.jar                 |Forge                         |forge                         |47.4.5              |DONE      |Manifest: 84:ce:76:e8:45:35:e4:0e:63:86:df:47:59:80:0f:67:6c:c1:5f:6e:5f:4d:b3:54:47:1a:9f:7f:ed:5e:f2:90
+		Zeta-1.0-30.jar                                   |Zeta                          |zeta                          |1.0-30              |DONE      |Manifest: NOSIGNATURE
+		Quark-4.0-462.jar                                 |Quark                         |quark                         |4.0-462             |DONE      |Manifest: NOSIGNATURE
+		appleskin-forge-mc1.20.1-2.5.1.jar                |AppleSkin                     |appleskin                     |2.5.1+mc1.20.1      |DONE      |Manifest: NOSIGNATURE
+		wab-1.20.1-1.3.2.jar                              |Wan Ancient Beasts            |wan_ancient_beasts            |1.3.2               |DONE      |Manifest: NOSIGNATURE
+		veinmining-forge-1.5.01.20.1.jar                  |Vein Mining                   |veinmining                    |1.5.0+1.20.1        |DONE      |Manifest: NOSIGNATURE
+		ironchest-1.20.1-14.4.4.jar                       |Iron Chests                   |ironchest                     |1.20.1-14.4.4       |DONE      |Manifest: NOSIGNATURE
+		corpse-forge-1.20.1-1.0.23.jar                    |Corpse                        |corpse                        |1.20.1-1.0.23       |DONE      |Manifest: NOSIGNATURE
+	Crash Report UUID: 00000000-0000-0000-0000-000000000000
+	FML: 47.4

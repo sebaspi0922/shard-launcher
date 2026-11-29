@@ -1,0 +1,260 @@
+---- Minecraft Crash Report ----
+
+// Hi. I'm Connector, and I'm a crashaholic
+=========================
+SINYTRA CONNECTOR IS PRESENT!
+Please verify issues are not caused by Connector before reporting them to mod authors.
+If you're unsure, file a report on Connector's issue tracker found at https://github.com/Sinytra/Connector/issues.
+=========================
+
+// Embeddium instance tainted by mods: [supplementaries, changed]
+// Please do not reach out for Embeddium support without removing these mods first.
+// -------
+// Hey, that tickles! Hehehe!
+
+Time: 2026-07-03 15:26:36
+Description: Rendering entity in world
+
+java.lang.IllegalStateException: null
+	at ca.spottedleaf.starlight.common.light.BlockStarLightEngine.initNibble(BlockStarLightEngine.java:78) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:classloading}
+	at ca.spottedleaf.starlight.common.light.StarLightEngine.handleEmptySectionChanges(StarLightEngine.java:785) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:mixin,re:classloading}
+	at ca.spottedleaf.starlight.common.light.StarLightEngine.blocksChangedInChunk(StarLightEngine.java:422) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:mixin,re:classloading}
+	at ca.spottedleaf.starlight.common.light.StarLightInterface.propagateChanges(StarLightInterface.java:552) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:mixin,re:classloading}
+	at net.minecraft.world.level.lighting.LevelLightEngine.m_9323_(LevelLightEngine.java:599) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:starlight.mixins.json:common.lightengine.LevelLightEngineMixin from mod starlight,pl:mixin:A,pl:connector_pre_launch:A}
+	at com.simibubi.create.foundation.virtualWorld.VirtualRenderWorld.runLightEngine(VirtualRenderWorld.java:162) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.render.ClientContraption.setupRenderLevelAndRenderedBlockEntities(ClientContraption.java:124) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.render.ClientContraption.<init>(ClientContraption.java:67) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.Contraption.createClientContraption(Contraption.java:1547) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:mixin,re:classloading,pl:mixin:APP:another_furniture.mixins.json:create.ContraptionMixin from mod another_furniture,pl:mixin:APP:createaddition.mixins.json:ContraptionMixin from mod createaddition,pl:mixin:APP:openpartiesandclaims.create.mixins.json:MixinContraption from mod openpartiesandclaims,pl:mixin:A}
+	at com.simibubi.create.content.contraptions.Contraption.getOrCreateClientContraptionLazy(Contraption.java:1529) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:mixin,re:classloading,pl:mixin:APP:another_furniture.mixins.json:create.ContraptionMixin from mod another_furniture,pl:mixin:APP:createaddition.mixins.json:ContraptionMixin from mod createaddition,pl:mixin:APP:openpartiesandclaims.create.mixins.json:MixinContraption from mod openpartiesandclaims,pl:mixin:A}
+	at com.simibubi.create.content.contraptions.render.ContraptionEntityRenderer.render(ContraptionEntityRenderer.java:117) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.render.ContraptionEntityRenderer.m_7392_(ContraptionEntityRenderer.java:41) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at net.minecraft.client.renderer.entity.EntityRenderDispatcher.m_114384_(EntityRenderDispatcher.java:140) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:forge-badoptimizations.mixins.json:renderer.entity.MixinEntityRendererDispatcher from mod (unknown),pl:mixin:APP:playerAnimator-common.mixins.json:firstPerson.EntityRenderDispatcherMixin from mod playeranimator,pl:mixin:APP:changed.mixins.json:render.EntityRenderDispatcherMixin from mod changed,pl:mixin:APP:chloride.mixin.json:EntityDistanceCullingMixin$EntityDispatcherMixin from mod chloride,pl:mixin:APP:embeddium.mixins.json:features.render.entity.shadows.EntityRenderDispatcherMixin from mod embeddium,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109517_(LevelRenderer.java:1440) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109599_(LevelRenderer.java:1223) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109089_(GameRenderer.java:1126) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109093_(GameRenderer.java:909) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91383_(Minecraft.java:1146) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:718) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at fudge.notenoughcrashes.mixinhandlers.InGameCatcher.handleClientCrash(InGameCatcher.java:37) ~[notenoughcrashes-4.4.9+1.20.1-forge.jar%23351!/:?] {re:mixin,re:classloading}
+	at net.minecraft.client.Minecraft.modify$cfk000$notenoughcrashes$atTheEndOfFirstCatchBeforePrintingCrashReport(Minecraft.java:12512) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:738) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[forge-47.4.10.jar:?] {re:mixin,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:mixin:APP:notenoughcrashes.forge.mixins.json:client.MixinMain from mod notenoughcrashes,pl:mixin:APP:smoothboot.mixins.json:client.MainMixin from mod smoothboot,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Render thread
+Suspected Mods: 
+	Not Enough Crashes (notenoughcrashes), Version: 4.4.9+1.20.1
+		Issue tracker URL: https://github.com/natanfudge/Not-Enough-Crashes/issues
+		at TRANSFORMER/notenoughcrashes@4.4.9+1.20.1/fudge.notenoughcrashes.mixinhandlers.InGameCatcher.handleClientCrash(InGameCatcher.java:37)
+
+	Starlight (starlight), Version: 1.1.2+forge.1cda73c
+		at TRANSFORMER/starlight@1.1.2+forge.1cda73c/ca.spottedleaf.starlight.common.light.BlockStarLightEngine.initNibble(BlockStarLightEngine.java:78)
+
+	Create (create), Version: 6.0.8
+		Issue tracker URL: https://github.com/Creators-of-Create/Create/issues
+		at TRANSFORMER/create@6.0.8/com.simibubi.create.foundation.virtualWorld.VirtualRenderWorld.runLightEngine(VirtualRenderWorld.java:162)
+Stacktrace:
+	at ca.spottedleaf.starlight.common.light.BlockStarLightEngine.initNibble(BlockStarLightEngine.java:78) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:classloading}
+	at ca.spottedleaf.starlight.common.light.StarLightEngine.handleEmptySectionChanges(StarLightEngine.java:785) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:mixin,re:classloading}
+	at ca.spottedleaf.starlight.common.light.StarLightEngine.blocksChangedInChunk(StarLightEngine.java:422) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:mixin,re:classloading}
+	at ca.spottedleaf.starlight.common.light.StarLightInterface.propagateChanges(StarLightInterface.java:552) ~[starlight-1.1.2+forge.1cda73c.jar%23382!/:1.1.2+forge.1cda73c] {re:mixin,re:classloading}
+	at net.minecraft.world.level.lighting.LevelLightEngine.m_9323_(LevelLightEngine.java:599) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:starlight.mixins.json:common.lightengine.LevelLightEngineMixin from mod starlight,pl:mixin:A,pl:connector_pre_launch:A}
+	at com.simibubi.create.foundation.virtualWorld.VirtualRenderWorld.runLightEngine(VirtualRenderWorld.java:162) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.render.ClientContraption.setupRenderLevelAndRenderedBlockEntities(ClientContraption.java:124) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.render.ClientContraption.<init>(ClientContraption.java:67) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.Contraption.createClientContraption(Contraption.java:1547) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:mixin,re:classloading,pl:mixin:APP:another_furniture.mixins.json:create.ContraptionMixin from mod another_furniture,pl:mixin:APP:createaddition.mixins.json:ContraptionMixin from mod createaddition,pl:mixin:APP:openpartiesandclaims.create.mixins.json:MixinContraption from mod openpartiesandclaims,pl:mixin:A}
+	at com.simibubi.create.content.contraptions.Contraption.getOrCreateClientContraptionLazy(Contraption.java:1529) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:mixin,re:classloading,pl:mixin:APP:another_furniture.mixins.json:create.ContraptionMixin from mod another_furniture,pl:mixin:APP:createaddition.mixins.json:ContraptionMixin from mod createaddition,pl:mixin:APP:openpartiesandclaims.create.mixins.json:MixinContraption from mod openpartiesandclaims,pl:mixin:A}
+	at com.simibubi.create.content.contraptions.render.ContraptionEntityRenderer.render(ContraptionEntityRenderer.java:117) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at com.simibubi.create.content.contraptions.render.ContraptionEntityRenderer.m_7392_(ContraptionEntityRenderer.java:41) ~[create-1.20.1-6.0.8.jar%23312!/:6.0.8] {re:classloading}
+	at net.minecraft.client.renderer.entity.EntityRenderDispatcher.m_114384_(EntityRenderDispatcher.java:140) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:forge-badoptimizations.mixins.json:renderer.entity.MixinEntityRendererDispatcher from mod (unknown),pl:mixin:APP:playerAnimator-common.mixins.json:firstPerson.EntityRenderDispatcherMixin from mod playeranimator,pl:mixin:APP:changed.mixins.json:render.EntityRenderDispatcherMixin from mod changed,pl:mixin:APP:chloride.mixin.json:EntityDistanceCullingMixin$EntityDispatcherMixin from mod chloride,pl:mixin:APP:embeddium.mixins.json:features.render.entity.shadows.EntityRenderDispatcherMixin from mod embeddium,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109517_(LevelRenderer.java:1440) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109599_(LevelRenderer.java:1223) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109089_(GameRenderer.java:1126) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+-- Entity being rendered --
+Details:
+	Entity Type: create:stationary_contraption (com.simibubi.create.content.contraptions.ControlledContraptionEntity)
+	Entity ID: 878301
+	Entity Name: Stationary Contraption
+	Entity's Exact location: -1026.00, 64.00, -987.00
+	Entity's Block location: World: (-1026,64,-987), Section: (at 14,0,5 in -65,4,-62; chunk contains blocks -1040,-64,-992 to -1025,319,-977), Region: (-3,-2; contains chunks -96,-64 to -65,-33, blocks -1536,-64,-1024 to -1025,319,-513)
+	Entity's Momentum: 0.00, 0.00, 0.00
+	Entity's Passengers: []
+	Entity's Vehicle: null
+	Entity NBT: {Air:300s,Angle:145.68686f,Axis:"Y",BalmData:{},CanUpdate:1b,Contraption:{Actors:[{Data:{},FirstMovement:0b,Motion:[-0.029542547464416202d,0.0d,0.09866531491286423d],Pos:{X:1,Y:1,Z:0},Position:[-1026.5641177535058d,65.5d,-986.7648648709059d],RelativeMotion:[-0.03780753428698104d,0.0d,-0.09580290584526205d],Stall:0b},{Data:{},FirstMovement:0b,Motion:[-0.09103272557263153d,0.0d,0.16966004967696335d],Pos:{X:2,Y:1,Z:0},Position:[-1027.3499211311341d,65.5d,-987.3833412617445d],RelativeMotion:[-0.033396911964023404d,0.0d,-0.1896210316451114d],Stall:0b},{Data:{},FirstMovement:0b,Motion:[-0.15252290368084687d,0.0d,0.24065478444106247d],Pos:{X:3,Y:1,Z:0},Position:[-1028.1357245087625d,65.5d,-988.0018176525831d],RelativeMotion:[-0.02898628964106577d,0.0d,-0.2834391574449608d],Stall:0b},{Data:{},FirstMovement:0b,Motion:[-0.2140130817890622d,0.0d,0.3116495192051616d],Pos:{X:4,Y:1,Z:0},Position:[-1028.9215278863908d,65.5d,-988.6202940434217d],RelativeMotion:[-0.024575667318108146d,0.0d,-0.3772572832448102d],Stall:0b},{Data:{},FirstMovement:0b,Motion:[-0.4307122781633552d,0.0d,0.35382902195431143d],Pos:{X:4,Y:2,Z:1},Position:[-1029.4784733870222d,66.5d,-990.90389027878d],RelativeMotion:[0.11962026649449337d,0.0d,-0.5444254158429782d],Stall:0b}],Anchor:{X:-1026,Y:64,Z:-987},Blocks:{BlockList:[{Data:{ForgeCaps:{},Speed:0.0f},Pos:0L,State:0},{Pos:4097L,State:1},{Data:{ForgeCaps:{}},Pos:274877906945L,State:2},{Pos:274877911041L,State:1},{Data:{ForgeCaps:{}},Pos:549755813889L,State:2},{Pos:549755817985L,State:1},{Data:{ForgeCaps:{}},Pos:824633720833L,State:2},{Data:{},Pos:824633724930L,State:3},{Pos:824633724929L,State:1},{Data:{ForgeCaps:{}},Pos:1099511627777L,State:2},{Data:{Distance:0.0f,ForgeCaps:{},Owner:[I;2102322609,574377648,-1311897000,-1377065936],Powered:0b,Timer:0},Pos:1099511631874L,State:4},{Pos:1099511631873L,State:1},{Pos:1L,State:1}],Palette:[{Name:"create:shaft",Properties:{axis:"y",waterlogged:"true"}},{Name:"minecraft:spruce_planks"},{Name:"create:mechanical_harvester",Properties:{facing:"north",waterlogged:"false"}},{Name:"minecraft:chest",Properties:{facing:"north",type:"single",waterlogged:"false"}},{Name:"create:portable_storage_interface",Properties:{facing:"east"}}]},BottomlessSupply:0b,BoundsFront:[-6.0f,0.0f,-6.0f,7.0f,3.0f,7.0f],CapturedMultiblocks:[],DisabledActors:[],Facing:1,Interactors:[],Passengers:[],Sails:0,Seats:[],Stalled:0b,SubContraptions:[],Superglue:[],Type:"create:bearing"},ControllerRelative:{X:0,Y:-1,Z:0},FallDistance:0.0f,Fire:0s,ForgeData:{},Initialized:1b,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],OnGround:0b,PortalCooldown:0,Pos:[-1026.0d,64.0d,-987.0d],Rotation:[0.0f,0.0f],Stalled:0b,UUID:[I;-676172096,1797275761,-1894337309,-1842992521]}
+Stacktrace:
+	at net.minecraft.client.renderer.entity.EntityRenderDispatcher.m_114384_(EntityRenderDispatcher.java:140) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:forge-badoptimizations.mixins.json:renderer.entity.MixinEntityRendererDispatcher from mod (unknown),pl:mixin:APP:playerAnimator-common.mixins.json:firstPerson.EntityRenderDispatcherMixin from mod playeranimator,pl:mixin:APP:changed.mixins.json:render.EntityRenderDispatcherMixin from mod changed,pl:mixin:APP:chloride.mixin.json:EntityDistanceCullingMixin$EntityDispatcherMixin from mod chloride,pl:mixin:APP:embeddium.mixins.json:features.render.entity.shadows.EntityRenderDispatcherMixin from mod embeddium,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109517_(LevelRenderer.java:1440) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109599_(LevelRenderer.java:1223) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109089_(GameRenderer.java:1126) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109093_(GameRenderer.java:909) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91383_(Minecraft.java:1146) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:718) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at fudge.notenoughcrashes.mixinhandlers.InGameCatcher.handleClientCrash(InGameCatcher.java:37) ~[notenoughcrashes-4.4.9+1.20.1-forge.jar%23351!/:?] {re:mixin,re:classloading}
+	at net.minecraft.client.Minecraft.modify$cfk000$notenoughcrashes$atTheEndOfFirstCatchBeforePrintingCrashReport(Minecraft.java:12512) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:738) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[forge-47.4.10.jar:?] {re:mixin,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:mixin:APP:notenoughcrashes.forge.mixins.json:client.MixinMain from mod notenoughcrashes,pl:mixin:APP:smoothboot.mixins.json:client.MainMixin from mod smoothboot,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+
+
+-- Renderer details --
+Details:
+	Assigned renderer: com.simibubi.create.content.contraptions.render.ContraptionEntityRenderer@218a7c1e
+	Location: -96.37,-5.79,-47.46 - World: (-97,-6,-48), Section: (at 15,10,0 in -7,-1,-3; chunk contains blocks -112,-64,-48 to -97,319,-33), Region: (-1,-1; contains chunks -32,-32 to -1,-1, blocks -512,-64,-512 to -1,319,-1)
+	Rotation: 0.0
+	Delta: 0.08003926
+Stacktrace:
+	at net.minecraft.client.renderer.entity.EntityRenderDispatcher.m_114384_(EntityRenderDispatcher.java:140) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:APP:forge-badoptimizations.mixins.json:renderer.entity.MixinEntityRendererDispatcher from mod (unknown),pl:mixin:APP:playerAnimator-common.mixins.json:firstPerson.EntityRenderDispatcherMixin from mod playeranimator,pl:mixin:APP:changed.mixins.json:render.EntityRenderDispatcherMixin from mod changed,pl:mixin:APP:chloride.mixin.json:EntityDistanceCullingMixin$EntityDispatcherMixin from mod chloride,pl:mixin:APP:embeddium.mixins.json:features.render.entity.shadows.EntityRenderDispatcherMixin from mod embeddium,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109517_(LevelRenderer.java:1440) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.LevelRenderer.m_109599_(LevelRenderer.java:1223) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109089_(GameRenderer.java:1126) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.renderer.GameRenderer.m_109093_(GameRenderer.java:909) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91383_(Minecraft.java:1146) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:718) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at fudge.notenoughcrashes.mixinhandlers.InGameCatcher.handleClientCrash(InGameCatcher.java:37) ~[notenoughcrashes-4.4.9+1.20.1-forge.jar%23351!/:?] {re:mixin,re:classloading}
+	at net.minecraft.client.Minecraft.modify$cfk000$notenoughcrashes$atTheEndOfFirstCatchBeforePrintingCrashReport(Minecraft.java:12512) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:738) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[forge-47.4.10.jar:?] {re:mixin,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:mixin:APP:notenoughcrashes.forge.mixins.json:client.MixinMain from mod notenoughcrashes,pl:mixin:APP:smoothboot.mixins.json:client.MainMixin from mod smoothboot,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+
+
+-- Affected level --
+Details:
+	All players: 1 total; [LocalPlayer['SexyUwU'/878174, l='ClientLevel', x=-929.63, y=68.00, z=-939.54]]
+	Chunk stats: 529, 313
+	Level dimension: minecraft:overworld
+	Level spawn location: World: (-25,65,-393), Section: (at 7,1,7 in -2,4,-25; chunk contains blocks -32,-64,-400 to -17,319,-385), Region: (-1,-1; contains chunks -32,-32 to -1,-1, blocks -512,-64,-512 to -1,319,-1)
+	Level time: 6003458 game time, 6792767 day time
+	Server brand: forge
+	Server type: Non-integrated multiplayer server
+Stacktrace:
+	at net.minecraft.client.multiplayer.ClientLevel.m_6026_(ClientLevel.java:455) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:mixin:APP:embeddium.mixins.json:features.render.world.ClientLevelMixin from mod embeddium,pl:mixin:APP:openpartiesandclaims.mixins.json:MixinClientLevel from mod openpartiesandclaims,pl:mixin:APP:lithium.mixins.json:chunk.entity_class_groups.ClientWorldMixin from mod radium,pl:mixin:APP:starlight.mixins.json:client.world.ClientLevelMixin from mod starlight,pl:mixin:APP:changed.mixins.json:client.ClientLevelMixin from mod changed,pl:mixin:APP:xaerohud.mixins.json:MixinClientWorld from mod xaerominimap,pl:mixin:APP:entityculling.mixins.json:ClientWorldMixin from mod entityculling,pl:mixin:APP:xaeroworldmap.mixins.json:MixinClientWorld from mod xaeroworldmap,pl:mixin:APP:architectury.mixins.json:MixinClientLevel from mod architectury,pl:mixin:APP:fabric-lifecycle-events-v1.client.mixins.json:ClientWorldMixin from mod fabric_lifecycle_events_v1,pl:mixin:APP:cosycritters.mixins.json:level.ClientLevelMixin from mod cosycritters,pl:mixin:APP:xaerolib.mixins.json:MixinClientLevel from mod xaerolib,pl:mixin:APP:supplementaries-common.mixins.json:ClientLevelMixin from mod supplementaries,pl:mixin:APP:parcool.mixins.json:client.ClientWorldMixin from mod parcool,pl:mixin:APP:sound_physics_remastered.mixins.json:ClientLevelMixin from mod (unknown),pl:mixin:APP:embeddium.mixins.json:core.world.biome.ClientWorldMixin from mod embeddium,pl:mixin:APP:embeddium.mixins.json:core.world.map.ClientWorldMixin from mod embeddium,pl:mixin:APP:embeddium.mixins.json:features.render.world.sky.ClientWorldMixin from mod embeddium,pl:mixin:APP:forge-badoptimizations.mixins.json:tick.MixinClientWorld from mod (unknown),pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91354_(Minecraft.java:2319) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:735) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at fudge.notenoughcrashes.mixinhandlers.InGameCatcher.handleClientCrash(InGameCatcher.java:37) ~[notenoughcrashes-4.4.9+1.20.1-forge.jar%23351!/:?] {re:mixin,re:classloading}
+	at net.minecraft.client.Minecraft.modify$cfk000$notenoughcrashes$atTheEndOfFirstCatchBeforePrintingCrashReport(Minecraft.java:12512) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.Minecraft.m_91374_(Minecraft.java:738) ~[client-1.20.1-20230612.114412-srg.jar%23395!/:?] {re:mixin,pl:accesstransformer:B,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:accesstransformer:B,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at net.minecraft.client.main.Main.main(Main.java:218) ~[forge-47.4.10.jar:?] {re:mixin,pl:connector_pre_launch:A,pl:runtimedistcleaner:A,re:classloading,pl:mixin:APP:notenoughcrashes.forge.mixins.json:client.MixinMain from mod notenoughcrashes,pl:mixin:APP:smoothboot.mixins.json:client.MainMixin from mod smoothboot,pl:mixin:A,pl:connector_pre_launch:A,pl:runtimedistcleaner:A}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[?:?] {}
+	at jdk.internal.reflect.NativeMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(Unknown Source) ~[?:?] {}
+	at java.lang.reflect.Method.invoke(Unknown Source) ~[?:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.runTarget(CommonLaunchHandler.java:111) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonLaunchHandler.clientService(CommonLaunchHandler.java:99) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at net.minecraftforge.fml.loading.targets.CommonClientLaunchHandler.lambda$makeService$0(CommonClientLaunchHandler.java:25) ~[fmlloader-1.20.1-47.4.10.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandlerDecorator.launch(LaunchServiceHandlerDecorator.java:30) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:53) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.LaunchServiceHandler.launch(LaunchServiceHandler.java:71) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.run(Launcher.java:108) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.Launcher.main(Launcher.java:78) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:26) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.modlauncher.BootstrapLaunchConsumer.accept(BootstrapLaunchConsumer.java:23) ~[modlauncher-10.0.9.jar:?] {}
+	at cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:141) ~[bootstraplauncher-1.1.2.jar:?] {}
+
+
+-- Last reload --
+Details:
+	Reload number: 1
+	Reload reason: initial
+	Finished: Yes
+	Packs: vanilla, mod_resources, fabric, file/Soft-Weather-1.0-Universal.zip, Moonlight Mods Dynamic Assets
+
+-- System Details --
+Details:
+	Minecraft Version: 1.20.1
+	Minecraft Version ID: 1.20.1
+	Operating System: Windows 11 (amd64) version 10.0
+	Java Version: 17.0.8, Eclipse Adoptium
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode, sharing), Eclipse Adoptium
+	Memory: 3507864728 bytes (3345 MiB) / 5427429376 bytes (5176 MiB) up to 10485760000 bytes (10000 MiB)
+	CPUs: 24
+	Processor Vendor: AuthenticAMD
+	Processor Name: AMD Ryzen 9 5900X 12-Core Processor            
+	Identifier: AuthenticAMD Family 25 Model 33 Stepping 2
+	Microarchitecture: Zen 3
+	Frequency (GHz): 4.20
+	Number of physical packages: 1
+	Number of physical CPUs: 12
+	Number of logical CPUs: 24
+	Graphics card #0 name: NVIDIA GeForce RTX 3060
+	Graphics card #0 vendor: NVIDIA (0x10de)
+	Graphics card #0 VRAM (MB): 4095.00
+	Graphics card #0 deviceId: 0x2544
+	Graphics card #0 versionInfo: DriverVersion=32.0.16.1062
+	Memory slot #0 capacity (MB): 16384.00
+	Memory slot #0 clockSpeed (GHz): 2.13
+	Memory slot #0 type: DDR4
+	Memory slot #1 capacity (MB): 8192.00
+	Memory slot #1 clockSpeed (GHz): 2.13
+	Memory slot #1 type: DDR4
+	Memory slot #2 capacity (MB): 8192.00
+	Memory slot #2 clockSpeed (GHz): 2.13
+	Memory slot #2 type: DDR4
+	Memory slot #3 capacity (MB): 16384.00
+	Memory slot #3 clockSpeed (GHz): 2.13
+	Memory slot #3 type: DDR4
+	Virtual memory max (MB): 89028.88
+	Virtual memory used (MB): 74192.92
+	Swap memory total (MB): 39991.88
+	Swap memory used (MB): 6948.70
+	JVM Flags: 4 total; -XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump -Xss1M -Xmx10000m -Xms256m
+	Launched Version: forge-47.4.10
+	Backend library: LWJGL version 3.3.1 build 7
+	Backend API: NVIDIA GeForce RTX 3060/PCIe/SSE2 GL version 4.6.0 NVIDIA 610.62, NVIDIA Corporation
+	Window size: 1920x1080
+	GL Caps: Using framebuffer using OpenGL 3.2
+	GL debug messages: id=1280, source=API, type=ERROR, severity=HIGH, message='GL_INVALID_ENUM error generated. Polygon modes for <face> are disabled in the current profile.' x 2
+	Using VBOs: Yes
+	Is Modded: Definitely; Client brand changed to 'forge'
+	Type: Client (map_client.txt)
+	Graphics mode: fancy
+	Resource Packs: vanilla, mod_resources, fabric, file/Soft-Weather-1.0-Universal.zip (incompatible), Moonlight Mods Dynamic Assets
+	Current Language: en_us
+	CPU: 24x AMD Ryzen 9 5900X 12-Core Processor 
+	Client Crashes Since Restart: 2
