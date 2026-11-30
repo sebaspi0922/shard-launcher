@@ -10,6 +10,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::accounts::{Account, Accounts};
+use crate::cache::Capped;
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::skin::SkinTexture;
@@ -239,6 +240,9 @@ pub fn post(f: impl FnOnce(&Skins) + Send + 'static) {
 /// Clave de la última imagen pintada por vista.
 type RenderKey = (i32, u32, u32, i64, i64, i32);
 
+/// Tope de las vistas previas de capas (una por capa y escala).
+const CAPE_PREVIEW_BYTES: usize = 16 << 20;
+
 pub struct Skins {
     ui: slint::Weak<MainWindow>,
     shell: Rc<Controller>,
@@ -248,7 +252,7 @@ pub struct Skins {
     renders: RefCell<HashMap<i32, (RenderKey, Image)>>,
     stages: RefCell<HashMap<(u32, u32), Image>>,
     capes: Rc<VecModel<CapeItem>>,
-    cape_previews: RefCell<HashMap<(String, u32), Image>>,
+    cape_previews: RefCell<Capped<(String, u32)>>,
 }
 
 fn image(p: &Pixels) -> Image {
@@ -297,7 +301,7 @@ impl Skins {
             renders: RefCell::default(),
             stages: RefCell::default(),
             capes: Rc::new(VecModel::default()),
-            cape_previews: RefCell::default(),
+            cape_previews: RefCell::new(Capped::new(CAPE_PREVIEW_BYTES)),
         });
         SKINS.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<SkinsState>();
@@ -639,8 +643,8 @@ impl Skins {
     fn cape_preview(&self, url: &str, tex: &SkinTexture) -> Image {
         let scale = self.scale();
         let key = (url.to_owned(), (scale * 100.0) as u32);
-        if let Some(img) = self.cape_previews.borrow().get(&key) {
-            return img.clone();
+        if let Some(img) = self.cape_previews.borrow_mut().get(&key) {
+            return img;
         }
         let img = image(&skin_mesh::cape_preview(tex, 57.5, 92.0, scale));
         self.cape_previews.borrow_mut().insert(key, img.clone());

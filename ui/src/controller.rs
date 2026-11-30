@@ -13,6 +13,7 @@ use lcore::events::Event;
 use slint::{ComponentHandle, Image, Model as _, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::appearance::Appearance;
+use crate::cache::Capped;
 use crate::home::{self, Server, Status};
 use crate::instances::{self, Load, Phase, Record};
 use crate::launch::{self, Failure};
@@ -66,6 +67,11 @@ type Opener = Box<dyn Fn(&str, Option<InstanceTab>)>;
 /// Quien abre un diálogo (fase 3: crear instancia, papelera).
 type Hook = Box<dyn Fn()>;
 
+/// Tope de los paisajes guardados: cada tamaño de ventana deja uno nuevo.
+const ART_BYTES: usize = 64 << 20;
+/// Tope de los favicons de servidores (64×64 = 16 KiB cada uno).
+const FAVICON_BYTES: usize = 8 << 20;
+
 pub struct Controller {
     ui: slint::Weak<MainWindow>,
     lang: RefCell<String>,
@@ -73,7 +79,7 @@ pub struct Controller {
     /// Hora actual en segundos Unix (fija en las escenas de paridad).
     now: Box<dyn Fn() -> i64>,
     /// Paisajes ya pintados por (semilla, bloque, ancho, alto físicos).
-    art: RefCell<HashMap<(String, u32, u32, u32), Image>>,
+    art: RefCell<Capped<(String, u32, u32, u32)>>,
     items: Rc<VecModel<InstanceItem>>,
     home_recent: Rc<VecModel<InstanceItem>>,
     home_picker: Rc<VecModel<InstanceItem>>,
@@ -90,7 +96,8 @@ pub struct Controller {
     /// Servidores guardados (`None` = aún sin leer) y su estado por dirección.
     servers: RefCell<Option<Vec<Server>>>,
     statuses: RefCell<HashMap<String, Status>>,
-    favicons: RefCell<HashMap<String, Image>>,
+    /// Favicons decodificados, por hash del base64.
+    favicons: RefCell<Capped<u64>>,
     hero_size: Cell<(f32, f32)>,
     /// Temporizadores de «Iniciando» por instancia.
     starting: RefCell<HashMap<String, slint::Timer>>,
@@ -157,7 +164,7 @@ impl Controller {
             lang: RefCell::new(lang.to_owned()),
             model: RefCell::new(instances::Model { grid: true, ..Default::default() }),
             now,
-            art: RefCell::default(),
+            art: RefCell::new(Capped::new(ART_BYTES)),
             items: Rc::new(VecModel::default()),
             home_recent: Rc::new(VecModel::default()),
             home_picker: Rc::new(VecModel::default()),
@@ -172,7 +179,7 @@ impl Controller {
             selected: RefCell::default(),
             servers: RefCell::default(),
             statuses: RefCell::default(),
-            favicons: RefCell::default(),
+            favicons: RefCell::new(Capped::new(FAVICON_BYTES)),
             hero_size: Cell::new((0.0, 0.0)),
             starting: RefCell::default(),
             update: RefCell::default(),
@@ -622,8 +629,8 @@ impl Controller {
         let scale = self.ui.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0) as f64;
         let (w, h) = ((width as f64).max(1.0), (height as f64).max(1.0));
         let key = (seed.to_owned(), (block * 10.0) as u32, (w * scale).round() as u32, (h * scale).round() as u32);
-        if let Some(img) = self.art.borrow().get(&key) {
-            return img.clone();
+        if let Some(img) = self.art.borrow_mut().get(&key) {
+            return img;
         }
         let cv = art::landscape(seed, block, w, h, scale);
         let mut px = cv.to_bgra();
@@ -716,15 +723,19 @@ impl Controller {
 
     /// Favicon PNG en base64 del ping (`faviconProvider`).
     pub fn favicon(&self, b64: &str) -> Option<Image> {
-        if let Some(img) = self.favicons.borrow().get(b64) {
-            return Some(img.clone());
+        let key = {
+            use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+            BuildHasherDefault::<DefaultHasher>::default().hash_one(b64)
+        };
+        if let Some(img) = self.favicons.borrow_mut().get(&key) {
+            return Some(img);
         }
         use base64::Engine as _;
         let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
         let bytes = base64::engine::general_purpose::STANDARD.decode(clean).ok()?;
         let rgba = image::load_from_memory(&bytes).ok()?.to_rgba8();
         let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()));
-        self.favicons.borrow_mut().insert(b64.to_owned(), img.clone());
+        self.favicons.borrow_mut().insert(key, img.clone());
         Some(img)
     }
 
