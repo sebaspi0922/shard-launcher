@@ -4,13 +4,14 @@
 //! red se sigue sabiendo lo que ya se identificó una vez.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use crate::content::curseforge::fingerprint;
+use crate::content::curseforge::fingerprint_reader;
 use crate::content::{Content, ContentKind, ContentVersion, InstalledContent, Source, disk_path};
 use crate::fsutil::{read_json, write_json};
 use crate::{Error, Result};
@@ -115,9 +116,25 @@ fn now_secs() -> u64 {
 async fn hash_file(path: &Path, want_fingerprint: bool) -> Result<(String, Option<u32>)> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let data = std::fs::read(&path).map_err(|e| Error::io(&path, e))?;
-        let sha1 = hex::encode(Sha1::digest(&data));
-        Ok((sha1, want_fingerprint.then(|| fingerprint(&data))))
+        let io = |e| Error::io(&path, e);
+        let mut f = std::fs::File::open(&path).map_err(io)?;
+        let mut sha1 = Sha1::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match f.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => sha1.update(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(io(e)),
+            }
+        }
+        let fp = if want_fingerprint {
+            f.rewind().map_err(io)?;
+            Some(fingerprint_reader(&mut f).map_err(io)?)
+        } else {
+            None
+        };
+        Ok((hex::encode(sha1.finalize()), fp))
     })
     .await
     .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?

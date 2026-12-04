@@ -289,34 +289,87 @@ struct RawFingerprintFile {
 /// Huella de CurseForge de un archivo: MurmurHash2 (semilla 1) de su contenido
 /// sin los bytes de espacio en blanco (tab, salto de línea, retorno y espacio).
 pub fn fingerprint(data: &[u8]) -> u32 {
-    let clean: Vec<u8> = data
-        .iter()
-        .copied()
-        .filter(|b| !matches!(b, 9 | 10 | 13 | 32))
-        .collect();
-    murmur2(&clean, 1)
+    let mut r = std::io::Cursor::new(data);
+    fingerprint_reader(&mut r).expect("leer de memoria no falla")
 }
 
-fn murmur2(data: &[u8], seed: u32) -> u32 {
-    const M: u32 = 0x5bd1_e995;
-    let mut h = seed ^ data.len() as u32;
-    let (chunks, rest) = data.as_chunks::<4>();
-    for c in chunks {
-        let mut k = u32::from_le_bytes(*c);
-        k = k.wrapping_mul(M);
-        k ^= k >> 24;
-        k = k.wrapping_mul(M);
-        h = h.wrapping_mul(M) ^ k;
-    }
-    if !rest.is_empty() {
-        for (i, b) in rest.iter().enumerate() {
-            h ^= (*b as u32) << (8 * i);
+/// [`fingerprint`] leyendo en trozos: dos pasadas (el largo sin espacios va
+/// al principio del hash) y nunca el archivo entero en memoria.
+pub fn fingerprint_reader<R: std::io::Read + std::io::Seek>(r: &mut R) -> std::io::Result<u32> {
+    let start = r.stream_position()?;
+    let mut len = 0u32;
+    for_each_chunk(r, |c| {
+        len = len.wrapping_add(c.iter().filter(|b| !is_space(**b)).count() as u32)
+    })?;
+    r.seek(std::io::SeekFrom::Start(start))?;
+    let mut m = Murmur2::new(1, len);
+    for_each_chunk(r, |c| {
+        for b in c.iter().copied().filter(|b| !is_space(*b)) {
+            m.push(b);
         }
-        h = h.wrapping_mul(M);
+    })?;
+    Ok(m.finish())
+}
+
+fn is_space(b: u8) -> bool {
+    matches!(b, 9 | 10 | 13 | 32)
+}
+
+fn for_each_chunk<R: std::io::Read>(r: &mut R, mut f: impl FnMut(&[u8])) -> std::io::Result<()> {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => f(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
     }
-    h ^= h >> 13;
-    h = h.wrapping_mul(M);
-    h ^ (h >> 15)
+}
+
+const M: u32 = 0x5bd1_e995;
+
+/// MurmurHash2 byte a byte.
+struct Murmur2 {
+    h: u32,
+    tail: [u8; 4],
+    n: usize,
+}
+
+impl Murmur2 {
+    fn new(seed: u32, len: u32) -> Self {
+        Self {
+            h: seed ^ len,
+            tail: [0; 4],
+            n: 0,
+        }
+    }
+
+    fn push(&mut self, b: u8) {
+        self.tail[self.n] = b;
+        self.n += 1;
+        if self.n == 4 {
+            let mut k = u32::from_le_bytes(self.tail);
+            k = k.wrapping_mul(M);
+            k ^= k >> 24;
+            k = k.wrapping_mul(M);
+            self.h = self.h.wrapping_mul(M) ^ k;
+            self.n = 0;
+        }
+    }
+
+    fn finish(self) -> u32 {
+        let mut h = self.h;
+        if self.n > 0 {
+            for (i, b) in self.tail[..self.n].iter().enumerate() {
+                h ^= (*b as u32) << (8 * i);
+            }
+            h = h.wrapping_mul(M);
+        }
+        h ^= h >> 13;
+        h = h.wrapping_mul(M);
+        h ^ (h >> 15)
+    }
 }
 
 #[derive(Deserialize)]
