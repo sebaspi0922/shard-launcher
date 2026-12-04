@@ -2230,9 +2230,16 @@ async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Res
             instance.name
         );
     }
-    let report = core
-        .bisect_mods(&instance.id, std::time::Duration::from_secs(timeout))
-        .await?;
+    let report = tokio::select! {
+        r = core.bisect_mods(&instance.id, std::time::Duration::from_secs(timeout)) => r?,
+        _ = tokio::signal::ctrl_c() => {
+            // Sin esto quedaban la mitad de los mods desactivados y el juego abierto.
+            core.abort_bisect(&instance.id).await?;
+            return Err(Error::InvalidInput(
+                "bisección cancelada; mods y ajustes restaurados".into(),
+            ));
+        }
+    };
     out.value(&report, || {
         for (i, s) in report.steps.iter().enumerate() {
             println!(

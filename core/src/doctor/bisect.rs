@@ -413,10 +413,30 @@ impl Core {
         .await
     }
 
+    /// Corta una bisección en curso: cierra el juego de la prueba y deja la
+    /// instancia como estaba.
+    pub async fn abort_bisect(&self, instance_id: &str) -> Result<bool> {
+        for game in self.running_games().await {
+            if game.instance_id == instance_id {
+                terminate(game.pid);
+            }
+        }
+        // El juego suelta sus archivos al salir.
+        for _ in 0..40 {
+            if !self.is_instance_running(instance_id).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        self.restore_pending_bisect(instance_id).await
+    }
+
     /// Lanza, espera al menú y cierra el juego. `true` si llegó al menú.
     async fn probe_launch(&self, instance_id: &str, timeout: Duration) -> Result<bool> {
         let mut events = self.subscribe();
-        let info = self.launch(instance_id, LaunchOptions::default()).await?;
+        let info = self
+            .launch_now(instance_id, LaunchOptions::default())
+            .await?;
         let deadline = tokio::time::Instant::now() + timeout;
         let mut menu_at: Option<tokio::time::Instant> = None;
         let started = loop {

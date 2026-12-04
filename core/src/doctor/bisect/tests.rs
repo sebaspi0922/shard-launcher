@@ -232,3 +232,19 @@ async fn restaura_una_biseccion_que_quedo_a_medias() {
     );
     assert!(!core.restore_pending_bisect(&id).await.unwrap());
 }
+
+#[tokio::test]
+async fn jugar_no_arranca_con_la_biseccion_a_medias() {
+    let (_tmp, core, id, game) = setup().await;
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    // La bisección murió (Ctrl+C) con la mitad de los mods desactivados.
+    std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+    // Aquí el arranque falla después (sin cuenta ni red); lo que importa es
+    // que nunca se llega a jugar un mundo sin la mitad de sus mods.
+    let _ = core.launch(&id, LaunchOptions::default()).await;
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+}
