@@ -211,3 +211,49 @@ fn initialize_tools_list_y_llamadas() {
     let status = c.child.wait().unwrap();
     assert!(status.success(), "{status}");
 }
+
+/// Si el cliente cierra con una herramienta en curso, el servidor la termina
+/// antes de salir. rmcp solo espera 5 s, así que hace falta una operación más
+/// larga: el backup de 60 MB aleatorios tarda ~9 s en debug. En una máquina
+/// más rápida no reproduce el fallo; por lento queda fuera de la tanda normal.
+#[test]
+#[ignore = "lento (~10 s): cargo test -p lcore --test mcp -- --ignored"]
+fn cierre_del_cliente_no_corta_una_operacion_larga() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    c.call(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "prueba", "version": "0"},
+        }),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let (err, _) = c.tool(
+        2,
+        "create_instance",
+        json!({"name": "Humo", "mc": "1.21.1", "loader": "fabric"}),
+    );
+    assert!(!err);
+    let mods = dir.path().join("instances/humo/game/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("a.jar"), b"jar").unwrap();
+    let big: Vec<u8> = std::iter::repeat_with(|| fastrand::u8(..))
+        .take(60_000_000)
+        .collect();
+    std::fs::write(mods.join("grande.jar"), big).unwrap();
+
+    c.send(json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "set_content_enabled",
+                   "arguments": {"instance": "humo", "file": "a.jar", "enabled": false}},
+    }));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    drop(c.stdin);
+    let status = c.child.wait().unwrap();
+    assert!(status.success(), "{status}");
+    assert!(mods.join("a.jar.disabled").is_file(), "se cortó a medias");
+    assert!(dir.path().join("backups/humo/backups.json").is_file());
+}
