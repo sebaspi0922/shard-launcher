@@ -140,8 +140,9 @@ const GENERIC_SEGMENTS: [&str; 24] = [
     "api", "impl", "mixin", "mixins", "core", "main", "util", "utils", "github", "server", "lib",
 ];
 
-/// Paquetes de la plataforma: un marco de estos no es de un mod.
-const PLATFORM_PREFIXES: [&str; 18] = [
+/// Paquetes de la plataforma y de las bibliotecas que trae (Kotlin, ASM,
+/// MixinExtras, SLF4J, JOML): un marco de estos no es de un mod.
+const PLATFORM_PREFIXES: [&str; 23] = [
     "java.",
     "javax.",
     "jdk.",
@@ -160,6 +161,11 @@ const PLATFORM_PREFIXES: [&str; 18] = [
     "it.unimi.",
     "io.netty.",
     "org.apache.",
+    "kotlin.",
+    "org.objectweb.",
+    "com.llamalad7.",
+    "org.slf4j.",
+    "org.joml.",
 ];
 
 fn stem_tokens(file: &str) -> Vec<String> {
