@@ -129,6 +129,7 @@ Se diseña en detalle al llegar; antes se registra la decisión en `docs/decisio
 - `release.yml` + `tools/shard-release`: empaquetan los tres sistemas, firman, escriben `latest.json` y lo publican en la release de GitHub.
 - Probado en real con un servidor local: la CLI instala el AppImage publicado (idéntico byte a byte) y rechaza una firma de otra versión; el AppImage r27 encuentra solo una r28 y muestra el aviso.
 - v0.1.1: actualización del AppImage probada de punta a punta contra un manifiesto firmado con la clave de releases.
+- 2026-12-04: en Windows (instalador y ZIP), macOS (DMG) y con el `.tar.gz`, el aviso enlaza el archivo de su paquete. `release.yml` arranca el ZIP, el instalador y el DMG en CI y se puede probar sin publicar (`docs/releases.md`).
 
 ## Tareas del usuario (en paralelo)
 

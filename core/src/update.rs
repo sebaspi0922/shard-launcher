@@ -5,7 +5,7 @@
 //! confiable de la firma es `shard <versión> <paquete>`, así que una firma
 //! vieja no sirve para otra versión ni para otro paquete. Solo el AppImage se
 //! sustituye solo; con los demás paquetes (Windows, macOS, tar.gz…) se avisa
-//! y se enlaza la descarga. Lo genera `tools/shard-release`.
+//! y se enlaza la descarga de su mismo paquete. Lo genera `tools/shard-release`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ pub struct Manifest {
     pub notes: Option<String>,
     #[serde(default)]
     pub notes_url: Option<String>,
-    /// Clave: `linux-x86_64-appimage`, `linux-x86_64-flatpak`, `linux-x86_64-arch`…
+    /// Clave: `linux-x86_64-appimage`, `windows-x86_64-nsis`, `macos-universal-dmg`…
     #[serde(default)]
     pub files: BTreeMap<String, Artifact>,
 }
@@ -68,6 +68,12 @@ pub enum Package {
     Flatpak,
     /// Paquete de pacman (`/usr/lib/shard`).
     Arch,
+    /// Instalador NSIS de Windows (deja `Uninstall.exe` junto al ejecutable).
+    WindowsInstaller,
+    /// ZIP o `.tar.gz` descomprimido (carpeta `Shard-<versión>-<sistema>-<arq>`).
+    Archive,
+    /// `Shard.app` del DMG de macOS.
+    MacApp,
     /// Compilación propia o sin empaquetar.
     Unpackaged,
 }
@@ -81,26 +87,58 @@ impl Package {
         if std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists() {
             return Package::Flatpak;
         }
-        let exe = std::env::current_exe().and_then(std::fs::canonicalize);
-        if exe.is_ok_and(|p| p.starts_with("/usr/lib/shard")) {
+        let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) else {
+            return Package::Unpackaged;
+        };
+        if exe.starts_with("/usr/lib/shard") {
             return Package::Arch;
         }
-        Package::Unpackaged
+        let uninstaller = exe.with_file_name("Uninstall.exe").is_file();
+        Package::from_exe(&exe, uninstaller).unwrap_or(Package::Unpackaged)
+    }
+
+    /// Paquete según dónde está el ejecutable; `uninstaller` dice si hay un
+    /// `Uninstall.exe` al lado.
+    fn from_exe(exe: &Path, uninstaller: bool) -> Option<Self> {
+        let dir = exe.parent()?;
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+        if name(dir).as_deref() == Some("MacOS")
+            && dir
+                .parent()
+                .and_then(Path::parent)
+                .and_then(Path::extension)
+                .is_some_and(|e| e == "app")
+        {
+            return Some(Package::MacApp);
+        }
+        if uninstaller {
+            return Some(Package::WindowsInstaller);
+        }
+        name(dir)
+            .is_some_and(|n| n.starts_with("Shard-"))
+            .then_some(Package::Archive)
     }
 
     /// Clave del archivo de este paquete en el manifiesto.
     pub fn artifact_key(&self) -> Option<String> {
+        self.artifact_key_for(std::env::consts::OS, std::env::consts::ARCH)
+    }
+
+    /// Clave en el sistema `os` y la arquitectura `arch` (los nombres de
+    /// `std::env::consts`). Deben coincidir con `KINDS` de `tools/shard-release`.
+    pub fn artifact_key_for(&self, os: &str, arch: &str) -> Option<String> {
         let kind = match self {
             Package::AppImage { .. } => "appimage",
             Package::Flatpak => "flatpak",
             Package::Arch => "arch",
+            Package::WindowsInstaller => "nsis",
+            Package::Archive if os == "windows" => "zip",
+            Package::Archive => "tar",
+            // El DMG es universal: sirve en las dos arquitecturas.
+            Package::MacApp => return Some("macos-universal-dmg".into()),
             Package::Unpackaged => return None,
         };
-        Some(format!(
-            "{}-{}-{kind}",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ))
+        Some(format!("{os}-{arch}-{kind}"))
     }
 }
 
@@ -404,6 +442,31 @@ mod tests {
         for bad in ["", "0.1", "0.1.0.23", "0.1.0.r", "0.1.0.r1.x", "a.b.c"] {
             assert!(Version::parse(bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn detecta_el_paquete_por_la_ruta() {
+        let from = |exe: &str, uninstaller| Package::from_exe(Path::new(exe), uninstaller);
+        assert_eq!(
+            from("/Applications/Shard.app/Contents/MacOS/shard-ui", false),
+            Some(Package::MacApp)
+        );
+        assert_eq!(
+            from("/Users/a/AppData/Local/Programs/Shard/shard-ui.exe", true),
+            Some(Package::WindowsInstaller)
+        );
+        assert_eq!(
+            from(
+                "/Users/a/Downloads/Shard-0.1.1-windows-x86_64/shard-ui.exe",
+                false
+            ),
+            Some(Package::Archive)
+        );
+        assert_eq!(
+            from("/home/a/Shard-0.1.1-linux-x86_64/shard-ui", false),
+            Some(Package::Archive)
+        );
+        assert_eq!(from("/home/a/shard/target/release/shard-ui", false), None);
     }
 
     #[test]

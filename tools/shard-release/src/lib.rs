@@ -15,8 +15,8 @@ use sha2::{Digest, Sha256};
 pub type Result<T> = std::result::Result<T, String>;
 
 /// Clave del paquete en el manifiesto según la terminación del archivo
-/// (`Shard-<versión><terminación>`). La del AppImage es la que pide
-/// `lcore::update::Package::artifact_key` en Linux x86_64.
+/// (`Shard-<versión><terminación>`). Son las que pide
+/// `lcore::update::Package::artifact_key` en cada sistema.
 const KINDS: &[(&str, &str)] = &[
     ("-linux-x86_64.AppImage", "linux-x86_64-appimage"),
     ("-linux-x86_64.tar.gz", "linux-x86_64-tar"),

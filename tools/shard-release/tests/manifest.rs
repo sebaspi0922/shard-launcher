@@ -72,6 +72,46 @@ fn la_app_lee_el_manifiesto_y_acepta_las_firmas() {
             appimage_key
         );
     }
+    // Cada instalación de Windows y macOS encuentra su paquete en el manifiesto.
+    for (package, os, arch, file) in [
+        (
+            Package::WindowsInstaller,
+            "windows",
+            "x86_64",
+            "Shard-0.1.1-windows-x86_64-setup.exe",
+        ),
+        (
+            Package::Archive,
+            "windows",
+            "x86_64",
+            "Shard-0.1.1-windows-x86_64.zip",
+        ),
+        (
+            Package::Archive,
+            "linux",
+            "x86_64",
+            "Shard-0.1.1-linux-x86_64.tar.gz",
+        ),
+        (
+            Package::MacApp,
+            "macos",
+            "aarch64",
+            "Shard-0.1.1-macos-universal.dmg",
+        ),
+        (
+            Package::MacApp,
+            "macos",
+            "x86_64",
+            "Shard-0.1.1-macos-universal.dmg",
+        ),
+    ] {
+        let key = package.artifact_key_for(os, arch).unwrap();
+        assert_eq!(
+            m.files[&key].url,
+            format!("{BASE}/{file}"),
+            "{package:?} {os} {arch}"
+        );
+    }
     let a = &m.files[appimage_key];
     assert_eq!(a.url, format!("{BASE}/Shard-0.1.1-linux-x86_64.AppImage"));
 

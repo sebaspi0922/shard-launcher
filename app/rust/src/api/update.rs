@@ -30,6 +30,9 @@ pub fn update_package() -> String {
         Package::AppImage { .. } => "appimage",
         Package::Flatpak => "flatpak",
         Package::Arch => "arch",
+        Package::WindowsInstaller => "windows_installer",
+        Package::Archive => "archive",
+        Package::MacApp => "mac_app",
         Package::Unpackaged => "unpackaged",
     }
     .into()
