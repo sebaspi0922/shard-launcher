@@ -111,12 +111,11 @@ pub struct RestoreReport {
 // ---------------------------------------------------------------------------
 
 impl Core {
-    /// Falla si hay una partida de esa instancia en marcha.
+    /// Falla con `GameAlreadyRunning` (código de salida 7) si hay una partida
+    /// de esa instancia en marcha.
     pub(crate) async fn ensure_instance_stopped(&self, instance_id: &str) -> Result<()> {
         if self.is_instance_running(instance_id).await {
-            Err(Error::InvalidInput(format!(
-                "la instancia {instance_id} tiene el juego en marcha: ciérralo antes de continuar"
-            )))
+            Err(Error::GameAlreadyRunning)
         } else {
             Ok(())
         }
@@ -1508,16 +1507,19 @@ mod tests {
             .await
             .unwrap();
         fake_game(&core, "7", &id);
+        // `game_already_running` es el código de salida 7 de la CLI.
         let e = core
             .create_backup(&id, BackupRequest::default())
             .await
             .unwrap_err();
-        assert!(e.to_string().contains("en marcha"), "{e}");
-        assert!(
-            core.restore_backup(&id, &backup.id, RestoreMode::Full)
-                .await
-                .is_err()
-        );
+        assert_eq!(e.kind(), "game_already_running", "{e}");
+        let e = core
+            .restore_backup(&id, &backup.id, RestoreMode::Full)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), "game_already_running", "{e}");
+        let e = core.delete_instance(&id).await.unwrap_err();
+        assert_eq!(e.kind(), "game_already_running", "{e}");
         // Otra instancia no se ve afectada.
         let other = core
             .create_instance(NewInstance {
