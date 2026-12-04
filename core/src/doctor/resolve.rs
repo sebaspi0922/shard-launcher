@@ -104,7 +104,8 @@ fn ordered(mut versions: Vec<ContentVersion>) -> Vec<ContentVersion> {
     versions
 }
 
-/// Los problemas graves, como claves comparables.
+/// Los problemas graves, como claves comparables: tipo, mod afectado y la
+/// otra parte (dependencia o mod con el que choca).
 fn critical_keys(jars: &[JarMeta], t: &Target) -> BTreeSet<String> {
     check(jars, t, &[])
         .into_iter()
@@ -113,7 +114,11 @@ fn critical_keys(jars: &[JarMeta], t: &Target) -> BTreeSet<String> {
             format!(
                 "{}|{}|{}",
                 d.kind,
-                d.params.get("required_by").map_or("", String::as_str),
+                d.params
+                    .get("required_by")
+                    .or(d.params.get("mod_id"))
+                    .or(d.culprit.as_ref())
+                    .map_or("", String::as_str),
                 d.params
                     .get("dependency")
                     .or(d.params.get("other"))
@@ -489,5 +494,36 @@ fn target(inst: &Instance) -> Target<'_> {
         mc: &inst.game.mc,
         loader: inst.game.loader,
         loader_version: inst.game.loader_version.as_deref(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::doctor::metadata::{read_archive, tests::fabric_jar};
+    use crate::instance::LoaderKind;
+
+    fn for_mc(file: &str, id: &str, mc: &str) -> JarMeta {
+        let meta = json!({"id": id, "version": "1.0", "depends": {"minecraft": mc}});
+        read_archive(Cursor::new(fabric_jar(meta)), file, true)
+    }
+
+    /// B ya está roto para esta versión de Minecraft: una candidata de A igual
+    /// de rota sí añade un problema nuevo.
+    #[test]
+    fn el_mismo_problema_en_otro_mod_cuenta_como_nuevo() {
+        let t = Target {
+            mc: "26.3",
+            loader: LoaderKind::Fabric,
+            loader_version: Some("0.20.1"),
+        };
+        let b = for_mc("b.jar", "b", "26.1");
+        let baseline = critical_keys(std::slice::from_ref(&b), &t);
+        let with_a = critical_keys(&[b, for_mc("a.jar", "a", "26.1")], &t);
+        assert!(!with_a.is_subset(&baseline));
     }
 }
