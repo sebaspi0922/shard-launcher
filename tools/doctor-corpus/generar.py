@@ -10,6 +10,10 @@ Uso:
 Sin argumentos genera todos los casos de `casos.json` que aún no existan.
 Necesita red (Modrinth, Mojang, loaders). `esperado.json` sale del caso; el
 script no mira lo que diga el doctor.
+
+Cada mod se guarda en `<caso>/mods/` como jar esqueleto (solo lo que lee el
+doctor). `--esqueletos [caso ...]` los rehace para los casos que ya existen,
+sin lanzar el juego, con los jars de la caché de descargas.
 """
 
 import hashlib
@@ -112,6 +116,97 @@ def strip_fabric_deps(jar):
                 data = json.dumps(meta).encode()
             dst.writestr(item, data)
     tmp.replace(jar)
+
+
+# Lo que lee `core/src/doctor/metadata.rs` de cada formato.
+FABRIC_KEYS = ("schemaVersion", "id", "version", "name", "provides", "depends", "breaks",
+               "conflicts", "jars")
+QUILT_KEYS = ("group", "id", "version", "provides", "depends", "breaks", "jars")
+MAX_NESTING = 3
+
+
+def _slim_json(data, keep):
+    try:
+        meta = json.loads(data.decode("utf-8", "replace"), strict=False)
+    except ValueError:
+        return data
+    if keep is QUILT_KEYS:
+        q = meta.get("quilt_loader", {})
+        slim = {k: q[k] for k in keep if k in q}
+        if "name" in q.get("metadata", {}):
+            slim["metadata"] = {"name": q["metadata"]["name"]}
+        return json.dumps({"quilt_loader": slim}).encode()
+    return json.dumps({k: meta[k] for k in keep if k in meta}).encode()
+
+
+def _put(dst, name, data):
+    """Entrada con fecha fija: el mismo jar da siempre el mismo esqueleto."""
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    dst.writestr(info, data)
+
+
+def skeleton(data, depth=0):
+    """Jar mínimo con lo que lee el doctor: metadatos, jars anidados (también en
+    esqueleto) y una clase vacía por paquete. Un zip roto queda roto."""
+    import io
+    try:
+        src = zipfile.ZipFile(io.BytesIO(data))
+        names = src.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return data[:64]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        nested = []
+        for name in names:
+            raw = src.read(name) if not name.endswith("/") else b""
+            if name == "fabric.mod.json":
+                _put(dst, name, _slim_json(raw, FABRIC_KEYS))
+                try:
+                    meta = json.loads(raw.decode("utf-8", "replace"), strict=False)
+                    nested += [j["file"] for j in meta.get("jars", []) if "file" in j]
+                except ValueError:
+                    pass
+            elif name == "quilt.mod.json":
+                _put(dst, name, _slim_json(raw, QUILT_KEYS))
+                try:
+                    meta = json.loads(raw.decode("utf-8", "replace"), strict=False)
+                    nested += [j for j in meta.get("quilt_loader", {}).get("jars", [])
+                               if isinstance(j, str)]
+                except ValueError:
+                    pass
+            elif name in ("META-INF/mods.toml", "META-INF/neoforge.mods.toml"):
+                _put(dst, name, raw)
+            elif name == "META-INF/jarjar/metadata.json":
+                _put(dst, name, raw)
+                try:
+                    nested += [j["path"] for j in json.loads(raw).get("jars", []) if "path" in j]
+                except ValueError:
+                    pass
+            elif name == "META-INF/MANIFEST.MF":
+                keep = [l for l in raw.decode("utf-8", "replace").splitlines()
+                        if l.startswith("Implementation-Version:")]
+                _put(dst, name, "\n".join(keep) + "\n")
+        packages = sorted({"/".join(n.split("/")[:3]) for n in names
+                           if n.endswith(".class") and not n.startswith("META-INF/")
+                           and n.count("/") >= 3})
+        for p in packages:
+            _put(dst, p + "/_.class", b"")
+        if depth < MAX_NESTING:
+            for n in sorted(set(nested)):
+                if n in names:
+                    _put(dst, n, skeleton(src.read(n), depth + 1))
+    return out.getvalue()
+
+
+def save_skeletons(mods_dir, dest):
+    """Copia los jars de `mods_dir` como esqueletos en `dest/mods/`."""
+    out = dest / "mods"
+    shutil.rmtree(out, ignore_errors=True)
+    for p in sorted(mods_dir.iterdir()) if mods_dir.is_dir() else []:
+        if p.name.endswith(".jar") or p.name.endswith(".jar.disabled"):
+            out.mkdir(parents=True, exist_ok=True)
+            (out / p.name).write_bytes(skeleton(p.read_bytes()))
 
 
 def instance_dir(name):
@@ -258,6 +353,7 @@ def collect(case, name, crashed, out):
         "mods": mods,
     }
     (dest / "instancia.json").write_text(json.dumps(instancia, indent=2, ensure_ascii=False) + "\n")
+    save_skeletons(game / "mods", dest)
     esperado = dict(case["esperado"])
     esperado["fuente"] = "generado"
     esperado["origen"] = f"tools/doctor-corpus/casos.json#{case['name']}"
@@ -266,8 +362,50 @@ def collect(case, name, crashed, out):
     (dest / "esperado.json").write_text(json.dumps(esperado, indent=2, ensure_ascii=False) + "\n")
 
 
+def rebuild_skeletons(cases, wanted):
+    """Rehace `mods/` de los casos existentes con la caché de descargas."""
+    import tempfile
+    jars = DATA.parent / "jars"
+    cache = {urllib.parse.unquote(p.name): p for p in jars.iterdir()} if jars.is_dir() else {}
+    for case in cases:
+        dest = CORPUS / case["name"]
+        if (wanted and case["name"] not in wanted) or not dest.is_dir():
+            continue
+        inst = json.loads((dest / "instancia.json").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            mods = Path(tmp)
+            missing = []
+            for m in inst["mods"]:
+                src = cache.get(m["file"].removesuffix(".disabled"))
+                if src is None:
+                    missing.append(m["file"])
+                    continue
+                shutil.copy(src, mods / m["file"])
+            # Lo que el caso le hizo al jar al generarlo (como en `build`).
+            norm = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())  # noqa: E731
+            for m in case.get("mods", []):
+                if not (m.get("strip_deps") or m.get("truncate")):
+                    continue
+                for p in mods.iterdir():
+                    if norm(m["p"]) not in norm(p.name):
+                        continue
+                    if m.get("strip_deps"):
+                        strip_fabric_deps(p)
+                    if m.get("truncate"):
+                        data = p.read_bytes()
+                        p.write_bytes(data[: len(data) // 3])
+            if missing:
+                print(f"{case['name']}: sin jar en la caché: {missing}", flush=True)
+                continue
+            save_skeletons(mods, dest)
+        print(f"{case['name']}: esqueletos listos", flush=True)
+
+
 def main():
     cases = json.loads((HERE / "casos.json").read_text())
+    if sys.argv[1:2] == ["--esqueletos"]:
+        rebuild_skeletons(cases, set(sys.argv[2:]))
+        return
     wanted = set(sys.argv[1:])
     for case in cases:
         if wanted and case["name"] not in wanted:
