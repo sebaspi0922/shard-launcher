@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
@@ -21,6 +22,8 @@ use crate::{Error, Result};
 
 /// Candidatas que se prueban por mod.
 const MAX_CANDIDATES: usize = 12;
+/// Las candidatas descargadas se borran pasado este tiempo.
+const CANDIDATE_TTL: Duration = Duration::from_secs(24 * 3600);
 
 /// Un cambio que aplicar.
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +164,25 @@ impl Content {
             .join("doctor-candidates")
     }
 
+    /// Borra las candidatas descargadas hace más de [`CANDIDATE_TTL`].
+    async fn prune_candidates(&self) {
+        let Ok(mut dir) = tokio::fs::read_dir(self.candidates_dir()).await else {
+            return;
+        };
+        while let Ok(Some(e)) = dir.next_entry().await {
+            let old = e
+                .metadata()
+                .await
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .is_some_and(|age| age > CANDIDATE_TTL);
+            if old && let Err(err) = tokio::fs::remove_file(e.path()).await {
+                tracing::debug!(error = %err, path = %e.path().display(), "no se pudo borrar la candidata");
+            }
+        }
+    }
+
     /// Descarga (o toma de la caché) el archivo de una versión y lee sus metadatos.
     async fn candidate_meta(&self, v: &ContentVersion) -> Result<Option<JarMeta>> {
         let Some(f) = v.primary_file() else {
@@ -204,6 +226,7 @@ impl Content {
         fix: &FixAction,
     ) -> Result<Vec<PlannedChange>> {
         let inst = self.core.find_instance(instance).await?;
+        self.prune_candidates().await;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let jars = read_mods_dir(&game_dir.join("mods")).await?;
         let ctx = Ctx {

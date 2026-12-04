@@ -3,7 +3,7 @@
 //! clave, la huella de CurseForge. Todo queda en una caché local, así que sin
 //! red se sigue sabiendo lo que ya se identificó una vez.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -273,7 +273,8 @@ impl Content {
             });
         }
 
-        // Solo se guardan los hashes de archivos que siguen existiendo.
+        // Solo se guardan los hashes de archivos que siguen existiendo (también
+        // los de otras instancias) y lo que se sabe de esos hashes.
         let alive: Vec<String> = result
             .files
             .iter()
@@ -284,9 +285,15 @@ impl Content {
             })
             .collect();
         let prefix = game_dir.to_string_lossy().into_owned();
-        cache
-            .hashes
-            .retain(|k, _| !k.starts_with(&prefix) || alive.contains(k));
+        cache.hashes.retain(|k, _| {
+            if k.starts_with(&prefix) {
+                alive.contains(k)
+            } else {
+                Path::new(k).exists()
+            }
+        });
+        let used: HashSet<&str> = cache.hashes.values().map(|h| h.sha1.as_str()).collect();
+        cache.known.retain(|sha1, _| used.contains(sha1.as_str()));
         cache.schema = CACHE_SCHEMA;
         write_json(&cache_path, &cache).await?;
         Ok(result)
