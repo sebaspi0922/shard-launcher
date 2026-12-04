@@ -7,6 +7,7 @@ mod fixes;
 pub mod identify;
 pub mod metadata;
 mod resolve;
+mod rules;
 mod signatures;
 pub mod version;
 
@@ -21,6 +22,7 @@ pub use fixes::FixAction;
 pub use identify::{Identification, IdentifiedFile, Origin};
 pub use metadata::{JarMeta, ModMeta};
 pub use resolve::PlannedChange;
+pub use rules::Evidence;
 
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
@@ -83,6 +85,9 @@ pub struct Diagnosis {
     pub culprit: Option<String>,
     pub params: BTreeMap<String, String>,
     pub fix: Option<FixAction>,
+    /// La línea del crash report o del log que lo prueba.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Evidence>,
 }
 
 impl Diagnosis {
@@ -105,6 +110,7 @@ impl Diagnosis {
             culprit: None,
             params: BTreeMap::new(),
             fix: None,
+            evidence: None,
         }
     }
 
@@ -151,6 +157,11 @@ pub struct DoctorInput {
     pub loader_version: Option<String>,
     /// Archivos que Modrinth o CurseForge conocen (según la caché).
     pub identified: Vec<String>,
+    /// Archivos de `resourcepacks/` y `shaderpacks/`.
+    pub resource_packs: Vec<String>,
+    pub shader_packs: Vec<String>,
+    /// Shader elegido (`config/iris.properties` u `optionsshaders.txt`).
+    pub shader_pack: Option<String>,
 }
 
 impl Default for DoctorInput {
@@ -169,6 +180,9 @@ impl Default for DoctorInput {
             mc: None,
             loader_version: None,
             identified: Vec::new(),
+            resource_packs: Vec::new(),
+            shader_packs: Vec::new(),
+            shader_pack: None,
         }
     }
 }
@@ -186,9 +200,21 @@ pub struct DoctorReport {
 pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
     let ctx = signatures::Ctx::new(input);
     let mut found = signatures::run_text(&ctx);
+    rules::mod_compiled_for_newer_java(input, &mut found);
+    rules::opengl_hint(input, &mut found);
+    if ctx.crashed && !found.iter().any(|d| d.severity == Severity::Critical) {
+        // Sin causa clara: ¿el error señala a un mod concreto?
+        if let Some(d) =
+            rules::missing_class_of_installed_mod(input).or_else(|| rules::mod_code_crash(input))
+        {
+            found.push(d);
+        }
+    }
     if found.is_empty() && ctx.crashed {
         found.push(signatures::unknown_crash(input));
     }
+    rules::resource_packs(input, &mut found);
+    rules::shaders(input, &mut found);
     found.extend(signatures::run_static(input));
     if let (Some(jars), Some(mc)) = (&input.jars, &input.mc) {
         let target = metadata::Target {
@@ -214,6 +240,9 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
             .then_with(|| b.confidence.cmp(&a.confidence))
             .then_with(|| a.kind.cmp(&b.kind))
     });
+    for d in &mut found {
+        rules::attach_evidence(d, input);
+    }
     // Ids únicos: `kind`, `kind-2`, `kind-3`…
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for d in &mut found {
@@ -356,6 +385,45 @@ pub(crate) async fn list_mods(dir: &Path) -> Result<Vec<ModFile>> {
     Ok(mods)
 }
 
+/// Nombres de lo que hay en una carpeta (vacío si no existe).
+async fn list_names(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(mut entries) = tokio::fs::read_dir(dir).await {
+        while let Ok(Some(e)) = entries.next_entry().await {
+            out.push(e.file_name().to_string_lossy().into_owned());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `shaderPack=` de Iris o de OptiFine, sin los escapes de Java.
+pub(crate) async fn selected_shader(game_dir: &Path) -> Option<String> {
+    for file in ["config/iris.properties", "optionsshaders.txt"] {
+        let Ok(text) = tokio::fs::read_to_string(game_dir.join(file)).await else {
+            continue;
+        };
+        if let Some(v) = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("shaderPack="))
+        {
+            let mut out = String::new();
+            let mut chars = v.trim().chars();
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    if let Some(n) = chars.next() {
+                        out.push(n);
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
 fn total_memory_mb() -> Option<u64> {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
@@ -421,7 +489,14 @@ impl Core {
                 Vec::new()
             }
         };
+        let (shader_packs, resource_packs) = (
+            list_names(&game_dir.join("shaderpacks")).await,
+            list_names(&game_dir.join("resourcepacks")).await,
+        );
         let input = DoctorInput {
+            shader_pack: selected_shader(&game_dir).await,
+            shader_packs,
+            resource_packs,
             jars: Some(jars),
             mc: Some(instance.game.mc.clone()),
             loader_version: instance.game.loader_version.clone(),

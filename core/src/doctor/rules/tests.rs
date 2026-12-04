@@ -1,0 +1,238 @@
+use super::*;
+use crate::doctor::{DoctorInput, analyze};
+use crate::instance::LoaderKind;
+
+fn mods(names: &[&str]) -> Vec<ModFile> {
+    names
+        .iter()
+        .map(|n| ModFile {
+            file_name: (*n).to_owned(),
+            enabled: true,
+        })
+        .collect()
+}
+
+fn fabric_log(log: &str, files: &[&str]) -> DoctorInput {
+    DoctorInput {
+        log_tail: Some(log.to_owned()),
+        mods: mods(files),
+        loader: LoaderKind::Fabric,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn evidencia_con_la_linea_del_log() {
+    // Caso real de Sebas (Sodium 0.9.4-beta.2 con Iris 1.11.7 en 26.3).
+    let log = "[12:00:00] [main/INFO]: Loading Minecraft 26.3 with Fabric Loader 0.20.1\n\
+[12:00:01] [main/ERROR]: Incompatible mods found!\n\
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n\
+\t - Mod 'Sodium' (sodium) 0.9.4-beta.2+mc26.3 is incompatible with version 1.12.0 or earlier of mod 'Iris' (iris), yet a conflicting version is present: 1.11.7+mc26.3!\n";
+    let ds = analyze(&fabric_log(
+        log,
+        &[
+            "sodium-fabric-0.9.4-beta.2+mc26.3.jar",
+            "iris-fabric-1.11.7+mc26.3.jar",
+        ],
+    ));
+    let d = &ds[0];
+    assert_eq!(d.culprit.as_deref(), Some("sodium"));
+    let e = d.evidence.as_ref().expect("con evidencia");
+    assert_eq!((e.source.as_str(), e.line), ("latest.log", 4));
+    assert!(e.text.contains("is incompatible with version 1.12.0"));
+    assert!(matches!(d.fix, Some(FixAction::UpdateMod { .. })));
+}
+
+#[test]
+fn resource_packs_renombrados_por_la_actualizacion() {
+    // Caso real: el actualizador cambió el nombre del zip y el juego lo quitó.
+    let log = "[Render thread/INFO]: Removed resource pack file/Default-Dark-Mode-26.2-2026.6.0.zip from options because it doesn't seem to exist anymore\n\
+[Render thread/INFO]: Removed resource pack file/Mod Menu Helper.zip from options because it is no longer compatible\n";
+    let mut input = fabric_log(log, &[]);
+    input.resource_packs = vec![
+        "Default-Dark-Mode-26.3-2026.7.0.zip".into(),
+        "Mod Menu Helper.zip".into(),
+    ];
+    let ds = analyze(&input);
+    let missing = ds
+        .iter()
+        .find(|d| d.kind == "resource_pack_missing")
+        .unwrap();
+    assert_eq!(
+        missing.fix,
+        Some(FixAction::SelectResourcePack {
+            file: "Default-Dark-Mode-26.3-2026.7.0.zip".into()
+        })
+    );
+    assert_eq!(missing.evidence.as_ref().unwrap().line, 1);
+    let old = ds
+        .iter()
+        .find(|d| d.kind == "resource_pack_incompatible")
+        .unwrap();
+    assert_eq!(old.culprit.as_deref(), Some("Mod Menu Helper.zip"));
+    assert!(old.fix.is_none());
+}
+
+#[test]
+fn shader_renombrado_y_shader_de_una_version_mas_nueva() {
+    let mut input = fabric_log(
+        "[Render thread/ERROR]: Failed to resolve uniform inIceCaves, reason: Unknown variable: BIOME_ICE_CAVES\n",
+        &[],
+    );
+    input.shader_pack = Some("ComplementaryUnbound_r5.7.1.zip".into());
+    input.shader_packs = vec!["ComplementaryUnbound_r5.10.zip".into()];
+    let ds = analyze(&input);
+    let kinds: Vec<&str> = ds.iter().map(|d| d.kind.as_str()).collect();
+    assert!(kinds.contains(&"shader_pack_missing"), "{kinds:?}");
+    let missing = ds.iter().find(|d| d.kind == "shader_pack_missing").unwrap();
+    assert_eq!(
+        missing.fix,
+        Some(FixAction::SetShaderPack {
+            file: "ComplementaryUnbound_r5.10.zip".into()
+        })
+    );
+    let biome = ds
+        .iter()
+        .find(|d| d.kind == "shader_newer_than_game")
+        .unwrap();
+    assert_eq!(biome.params["variable"], "BIOME_ICE_CAVES");
+    assert!(biome.evidence.is_some());
+}
+
+#[test]
+fn clave_de_pack_sin_version() {
+    assert_eq!(pack_key("FreshAnimations_v1.10.5.zip"), "freshanimations");
+    assert_eq!(
+        pack_key("file/Default-Dark-Mode-26.2-2026.6.0.zip"),
+        "defaultdarkmode"
+    );
+    // Si hay dos candidatos no se adivina.
+    let files = vec!["Fresh_v2.zip".to_owned(), "Fresh_v3.zip".to_owned()];
+    assert_eq!(renamed_to("Fresh_v1.zip", &files), None);
+}
+
+#[test]
+fn dueno_de_una_clase() {
+    let input = DoctorInput {
+        mods: mods(&[
+            "create-fabric-0.5.1.jar",
+            "sodium-0.5.8+mc1.20.1.jar",
+            "sodium-extra-0.5.4+mc1.20.1.jar",
+            "toil_and_trouble-1.5.0.jar",
+        ]),
+        ..Default::default()
+    };
+    let owner = |c: &str| class_owner(&input, c).map(|m| m.file_name.clone());
+    // `sodium` y `sodium-extra` encajan; gana el nombre exacto.
+    assert_eq!(
+        owner("net/caffeinemc/mods/sodium/api/texture/SpriteUtil").as_deref(),
+        Some("sodium-0.5.8+mc1.20.1.jar")
+    );
+    assert_eq!(
+        owner("com.simibubi.create.Create").as_deref(),
+        Some("create-fabric-0.5.1.jar")
+    );
+    assert_eq!(
+        owner("com/example/toilandtrouble/Main").as_deref(),
+        Some("toil_and_trouble-1.5.0.jar")
+    );
+    assert!(owner("net.minecraft.client.Minecraft").is_none());
+    assert!(owner("org.example.otro.Clase").is_none());
+}
+
+#[test]
+fn dueno_de_una_clase_por_los_paquetes_del_jar() {
+    use crate::doctor::metadata::read_archive;
+    use crate::doctor::metadata::tests::jar;
+    // El paquete (`cc.cassian.cauldrons`) no se parece al archivo: solo lo sabe el jar.
+    let bytes = jar(&[
+        (
+            "fabric.mod.json",
+            br#"{"id": "toil_and_trouble", "version": "1.5.0"}"#,
+        ),
+        (
+            "cc/cassian/cauldrons/fabric/CauldronModFabric.class",
+            b"\xca\xfe",
+        ),
+    ]);
+    let input = DoctorInput {
+        mods: mods(&["toil_and_trouble-1.5.0.jar", "emi-1.1.22.jar"]),
+        jars: Some(vec![read_archive(
+            std::io::Cursor::new(bytes),
+            "toil_and_trouble-1.5.0.jar",
+            true,
+        )]),
+        ..Default::default()
+    };
+    assert_eq!(
+        class_owner(&input, "cc/cassian/cauldrons/fabric/CauldronModFabric")
+            .map(|m| m.file_name.as_str()),
+        Some("toil_and_trouble-1.5.0.jar")
+    );
+}
+
+#[test]
+fn mod_compilado_para_una_java_mas_nueva() {
+    let crash = "java.lang.UnsupportedClassVersionError: com/example/toilandtrouble/Main has been compiled by a more recent version of the Java Runtime (class file version 69.0), this version of the Java Runtime only recognizes class file versions up to 65.0\n";
+    let input = DoctorInput {
+        crash_text: Some(crash.into()),
+        mods: mods(&["toil_and_trouble-1.5.0.jar", "sodium-0.6.jar"]),
+        loader: LoaderKind::Fabric,
+        required_java: Some(21),
+        ..Default::default()
+    };
+    let d = &analyze(&input)[0];
+    assert_eq!(d.kind, "java_version_mismatch");
+    assert_eq!(d.culprit.as_deref(), Some("toil_and_trouble-1.5.0.jar"));
+    assert!(matches!(d.fix, Some(FixAction::UpdateMod { .. })));
+    // Si es Minecraft el que pide esa Java, sigue siendo instalar Java.
+    let input = DoctorInput {
+        required_java: Some(25),
+        ..input
+    };
+    assert!(matches!(
+        analyze(&input)[0].fix,
+        Some(FixAction::InstallJava { .. })
+    ));
+}
+
+#[test]
+fn falta_una_clase_de_un_mod_instalado() {
+    let crash = "---- Minecraft Crash Report ----\nDescription: Initializing game\n\njava.lang.NoClassDefFoundError: me/jellysquid/mods/sodium/client/render/texture/SpriteUtil\n\tat com.simibubi.create.foundation.Foo.bar(Foo.java:10)\n";
+    let input = DoctorInput {
+        crash_text: Some(crash.into()),
+        mods: mods(&["create-fabric-0.5.1.jar", "sodium-fabric-0.5.8.jar"]),
+        loader: LoaderKind::Fabric,
+        ..Default::default()
+    };
+    let d = &analyze(&input)[0];
+    assert_eq!(d.kind, "dependency_version_mismatch");
+    assert_eq!(d.culprit.as_deref(), Some("sodium"));
+    assert_eq!(d.params["mod_file"], "sodium-fabric-0.5.8.jar");
+}
+
+#[test]
+fn error_dentro_de_un_mod_por_suspected_mods() {
+    let crash = "---- Minecraft Crash Report ----\nDescription: Rendering screen\n\njava.lang.NullPointerException: boom\n\tat com.example.thing.Widget.render(Widget.java:3)\n\nA detailed walkthrough of the error\n-- Head --\nSuspected Mods: Carbon Config (carbonconfig)\n";
+    let input = DoctorInput {
+        crash_text: Some(crash.into()),
+        mods: mods(&["carbonconfig-1.2.jar", "jei-15.2.jar"]),
+        loader: LoaderKind::Forge,
+        ..Default::default()
+    };
+    let d = &analyze(&input)[0];
+    assert_eq!(d.kind, "mod_code_crash");
+    assert_eq!(d.params["mod_file"], "carbonconfig-1.2.jar");
+    assert_eq!(d.evidence.as_ref().unwrap().source, "crash_report");
+}
+
+#[test]
+fn opengl_sin_soporte_sugiere_probar_vanilla() {
+    let log = "[Render thread/ERROR]: BackendCreationException: OpenGL is not supported: Could not retrieve OpenGL functions\n---- Minecraft Crash Report ----\n";
+    let d = analyze(&fabric_log(log, &["iris-1.11.7.jar"]))
+        .into_iter()
+        .find(|d| d.kind == "vanilla_opengl_not_supported")
+        .unwrap();
+    assert!(d.explanation.contains("sin mods"));
+    assert!(d.explanation.contains("Vulkan"));
+}

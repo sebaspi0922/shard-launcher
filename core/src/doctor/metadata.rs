@@ -84,6 +84,9 @@ pub struct ModMeta {
 pub enum JarMeta {
     Mods {
         mods: Vec<ModMeta>,
+        /// Paquetes de las clases del jar (hasta 3 niveles: `net.caffeinemc.mods`).
+        #[serde(default)]
+        packages: Vec<String>,
     },
     /// Un zip roto (descarga cortada).
     Corrupt {
@@ -114,7 +117,10 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
                 m.file = file.to_owned();
                 m.enabled = enabled;
             }
-            JarMeta::Mods { mods }
+            JarMeta::Mods {
+                mods,
+                packages: class_packages(&zip),
+            }
         }
         Err(e) => JarMeta::Corrupt {
             file: file.into(),
@@ -122,6 +128,22 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             error: e.to_string(),
         },
     }
+}
+
+/// Paquetes (3 niveles) de las clases del jar, sin los de los jars anidados.
+fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
+    let mut out: Vec<String> = zip
+        .file_names()
+        .filter_map(|n| n.ok())
+        .filter(|n| n.ends_with(".class") && !n.starts_with("META-INF/"))
+        .filter_map(|n| {
+            let parts: Vec<&str> = n.split('/').collect();
+            (parts.len() > 3).then(|| parts[..3].join("."))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
@@ -539,7 +561,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
     let all: Vec<&ModMeta> = jars
         .iter()
         .filter_map(|j| match j {
-            JarMeta::Mods { mods } => Some(mods),
+            JarMeta::Mods { mods, .. } => Some(mods),
             JarMeta::Corrupt { .. } => None,
         })
         .flatten()

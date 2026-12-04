@@ -1515,3 +1515,57 @@ async fn instalar_java_y_reinstalar_loader() {
         "instance_not_found"
     );
 }
+
+#[tokio::test]
+async fn activa_el_pack_renombrado_y_elige_el_shader_nuevo() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Packs".into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    write(&game.join("resourcepacks/Fresh_v1.11.2.zip"), "zip");
+    write(&game.join("shaderpacks/Comp_r5.10.zip"), "zip");
+    write(
+        &game.join("options.txt"),
+        "version:3955\nresourcePacks:[\"vanilla\",\"fabric\"]\nlang:es_es\n",
+    );
+    write(
+        &game.join("config/iris.properties"),
+        "enableShaders=true\nshaderPack=Comp_r5.7.1.zip\n",
+    );
+    write(
+        &game.join("logs/latest.log"),
+        "[Render thread/INFO]: Removed resource pack file/Fresh_v1.10.5.zip from options because it doesn't seem to exist anymore\n",
+    );
+    let report = core.diagnose(&inst.id).await.unwrap();
+    let pack = report
+        .diagnoses
+        .iter()
+        .find(|d| d.kind == "resource_pack_missing")
+        .unwrap();
+    let shader = report
+        .diagnoses
+        .iter()
+        .find(|d| d.kind == "shader_pack_missing")
+        .unwrap();
+    core.apply_fix(&inst.id, pack.fix.as_ref().unwrap())
+        .await
+        .unwrap();
+    core.apply_fix(&inst.id, shader.fix.as_ref().unwrap())
+        .await
+        .unwrap();
+    let options = std::fs::read_to_string(game.join("options.txt")).unwrap();
+    assert!(
+        options.contains(r#"resourcePacks:["vanilla","fabric","file/Fresh_v1.11.2.zip"]"#),
+        "{options}"
+    );
+    assert!(options.contains("lang:es_es"));
+    let iris = std::fs::read_to_string(game.join("config/iris.properties")).unwrap();
+    assert!(iris.contains("shaderPack=Comp_r5.10.zip"), "{iris}");
+    assert!(iris.contains("enableShaders=true"));
+}

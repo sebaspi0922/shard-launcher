@@ -43,6 +43,14 @@ pub enum FixAction {
     ReinstallLoader,
     /// Borra `saves/*/session.lock`.
     ClearWorldLocks,
+    /// Añade un resource pack de `resourcepacks/` a los activos de `options.txt`.
+    SelectResourcePack {
+        file: String,
+    },
+    /// Elige otro shader (Iris u OptiFine).
+    SetShaderPack {
+        file: String,
+    },
     /// Instala de Modrinth el mod que falta (por su id de mod).
     InstallDependency {
         mod_id: String,
@@ -74,6 +82,8 @@ impl FixAction {
             FixAction::InstallDependency { mod_id } => {
                 format!("Instalar {mod_id} desde Modrinth")
             }
+            FixAction::SelectResourcePack { file } => format!("Activar el resource pack {file}"),
+            FixAction::SetShaderPack { file } => format!("Elegir el shader {file}"),
             FixAction::UpdateMod { mod_id, file_name } => format!(
                 "Cambiar {} por una versión compatible de Modrinth",
                 file_name.as_deref().unwrap_or(mod_id)
@@ -229,6 +239,92 @@ impl Core {
                     java.major,
                     java.path.display()
                 ))
+            }
+            FixAction::SelectResourcePack { file } => {
+                let name = single_segment(file)?;
+                if !tokio::fs::try_exists(game_dir.join("resourcepacks").join(name))
+                    .await
+                    .unwrap_or(false)
+                {
+                    return Err(Error::InvalidInput(format!(
+                        "no existe resourcepacks/{name}"
+                    )));
+                }
+                let path = game_dir.join("options.txt");
+                let text = tokio::fs::read_to_string(&path)
+                    .await
+                    .map_err(|e| Error::io(&path, e))?;
+                let entry = format!("file/{name}");
+                let mut found = false;
+                let mut lines: Vec<String> = Vec::new();
+                for line in text.lines() {
+                    if let Some(list) = line.strip_prefix("resourcePacks:") {
+                        found = true;
+                        let mut packs: Vec<String> = serde_json::from_str(list).unwrap_or_default();
+                        if !packs.contains(&entry) {
+                            packs.push(entry.clone());
+                        }
+                        lines.push(format!(
+                            "resourcePacks:{}",
+                            serde_json::to_string(&packs).unwrap_or_default()
+                        ));
+                    } else {
+                        lines.push(line.to_owned());
+                    }
+                }
+                if !found {
+                    lines.push(format!(
+                        "resourcePacks:{}",
+                        serde_json::to_string(&["vanilla", entry.as_str()]).unwrap_or_default()
+                    ));
+                }
+                tokio::fs::write(&path, lines.join("\n") + "\n")
+                    .await
+                    .map_err(|e| Error::io(&path, e))?;
+                Ok(format!("Resource pack {name} activado en options.txt."))
+            }
+            FixAction::SetShaderPack { file } => {
+                let name = single_segment(file)?;
+                if !tokio::fs::try_exists(game_dir.join("shaderpacks").join(name))
+                    .await
+                    .unwrap_or(false)
+                {
+                    return Err(Error::InvalidInput(format!("no existe shaderpacks/{name}")));
+                }
+                let mut changed = Vec::new();
+                for rel in ["config/iris.properties", "optionsshaders.txt"] {
+                    let path = game_dir.join(rel);
+                    let Ok(text) = tokio::fs::read_to_string(&path).await else {
+                        continue;
+                    };
+                    if !text.lines().any(|l| l.trim().starts_with("shaderPack=")) {
+                        continue;
+                    }
+                    let escaped = name
+                        .replace('\\', "\\\\")
+                        .replace(':', "\\:")
+                        .replace('=', "\\=");
+                    let new: Vec<String> = text
+                        .lines()
+                        .map(|l| {
+                            if l.trim().starts_with("shaderPack=") {
+                                format!("shaderPack={escaped}")
+                            } else {
+                                l.to_owned()
+                            }
+                        })
+                        .collect();
+                    tokio::fs::write(&path, new.join("\n") + "\n")
+                        .await
+                        .map_err(|e| Error::io(&path, e))?;
+                    changed.push(rel);
+                }
+                if changed.is_empty() {
+                    return Err(Error::InvalidInput(
+                        "no hay configuración de shaders (config/iris.properties ni optionsshaders.txt)".into(),
+                    ));
+                }
+                Ok(format!("Shader {name} elegido en {}.", changed.join(" y ")))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
                 let backup = self

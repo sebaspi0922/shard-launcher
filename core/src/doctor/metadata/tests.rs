@@ -29,7 +29,7 @@ fn fabric(file: &str, meta: serde_json::Value) -> JarMeta {
 
 fn mods(j: &JarMeta) -> &[ModMeta] {
     match j {
-        JarMeta::Mods { mods } => mods,
+        JarMeta::Mods { mods, .. } => mods,
         JarMeta::Corrupt { .. } => panic!("jar roto"),
     }
 }

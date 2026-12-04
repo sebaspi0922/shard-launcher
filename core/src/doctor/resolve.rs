@@ -122,14 +122,14 @@ fn critical_keys(jars: &[JarMeta], t: &Target) -> BTreeSet<String> {
 
 fn jar_mods(j: &JarMeta) -> &[ModMeta] {
     match j {
-        JarMeta::Mods { mods } => mods,
+        JarMeta::Mods { mods, .. } => mods,
         JarMeta::Corrupt { .. } => &[],
     }
 }
 
 fn jar_file(j: &JarMeta) -> &str {
     match j {
-        JarMeta::Mods { mods } => mods.first().map_or("", |m| m.file.as_str()),
+        JarMeta::Mods { mods, .. } => mods.first().map_or("", |m| m.file.as_str()),
         JarMeta::Corrupt { file, .. } => file,
     }
 }

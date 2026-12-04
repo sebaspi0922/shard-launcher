@@ -296,7 +296,7 @@ fn evaluate(caso: &Caso) -> Resultado {
 }
 
 /// Variantes de `FixAction` (el resto de tipos en `esperado.json` son propuestas).
-const KNOWN_FIXES: [&str; 10] = [
+const KNOWN_FIXES: [&str; 12] = [
     "disable_mod",
     "set_memory",
     "install_java",
@@ -307,6 +307,8 @@ const KNOWN_FIXES: [&str; 10] = [
     "clear_world_locks",
     "install_dependency",
     "update_mod",
+    "select_resource_pack",
+    "set_shader_pack",
 ];
 
 // --- métricas ------------------------------------------------------------------
