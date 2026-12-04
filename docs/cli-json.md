@@ -228,8 +228,12 @@ pack a `resourcePacks` de `options.txt`; `{"type": "set_shader_pack", "file":
 Busca el mod que impide arrancar: lanza el juego con todos los mods, sin
 ninguno y después con mitades, y espera en cada prueba a que el log diga que
 llegó al menú (`Sound engine started`) o a que se cierre, con `S` segundos como
-máximo (240 por defecto). Los mods que otro necesita (`depends`) se activan
-siempre con él. Si cada mitad arranca por separado, busca la pareja que choca.
+máximo (240 por defecto). La pantalla de error de carga de Forge/NeoForge cuenta
+como fallo. Si una prueba no llega al menú a tiempo, la bisección se corta con
+error (`invalid_input`) en vez de culpar a un mod: sube `--timeout`. Tampoco
+empieza si un mod activo tiene además su copia `.disabled`. Los mods que otro
+necesita (`depends`) se activan siempre con él. Si cada mitad arranca por
+separado, busca la pareja que choca.
 
 Antes guarda una instantánea en `instances/<id>/.doctor-bisect/` (qué mods
 estaban activos, `options*.txt` y `config/`) y la restaura al terminar, también
