@@ -4,6 +4,7 @@
 //! los datos y `Core::apply_fix` (en `fixes`) aplica los arreglos.
 
 mod fixes;
+pub mod identify;
 mod signatures;
 
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 pub use fixes::FixAction;
+pub use identify::{Identification, IdentifiedFile, Origin};
 
 use crate::instance::LoaderKind;
 use crate::launcher::Core;

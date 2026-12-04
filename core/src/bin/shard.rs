@@ -122,6 +122,10 @@ enum Command {
         /// Aplica el arreglo del diagnóstico con ese id.
         #[arg(long, value_name = "ID")]
         fix: Option<String>,
+        /// Identifica por hash mods, resource packs y shaders (Modrinth y, con
+        /// clave, CurseForge). Sin red usa la caché.
+        #[arg(long, conflicts_with = "fix")]
+        identify: bool,
     },
     /// Servidor MCP por stdio para agentes (herramientas sobre el núcleo y la
     /// skill como recurso).
@@ -1026,7 +1030,16 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 }
             });
         }
-        Command::Doctor { instance, fix } => doctor(&core, out, &instance, fix.as_deref()).await?,
+        Command::Doctor {
+            instance,
+            fix: _,
+            identify: true,
+        } => doctor_identify(&core, out, &instance).await?,
+        Command::Doctor {
+            instance,
+            fix,
+            identify: false,
+        } => doctor(&core, out, &instance, fix.as_deref()).await?,
         Command::Servers(cmd) => servers(&core, out, cmd, offline).await?,
         Command::Import(ImportCmd::DotMinecraft {
             path,
@@ -1886,6 +1899,43 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
         &serde_json::json!({ "applied": fix_id, "fix": action, "message": message }),
         || println!("{message}"),
     );
+    Ok(())
+}
+
+async fn doctor_identify(core: &Core, out: &Out, query: &str) -> Result<()> {
+    let instance = core.find_instance(query).await?;
+    let ident = core.content().identify_files(&instance.id, true).await?;
+    out.value(&ident, || {
+        if ident.offline {
+            println!("Sin conexión: solo se muestra lo que ya estaba en la caché.");
+        }
+        for w in &ident.warnings {
+            println!("Aviso: {w}");
+        }
+        for f in &ident.files {
+            let state = if f.enabled { "" } else { " (desactivado)" };
+            match &f.origin {
+                Some(o) => println!(
+                    "{:<12} {}{state}\n             {} {} · {} · {}",
+                    f.kind.as_str(),
+                    f.file,
+                    o.source.as_str(),
+                    o.project_name.as_deref().unwrap_or(&o.project_id),
+                    o.version_number,
+                    if o.mc_versions.is_empty() {
+                        "MC ?".to_owned()
+                    } else {
+                        format!("MC {}", o.mc_versions.join(", "))
+                    }
+                ),
+                None => println!(
+                    "{:<12} {}{state}\n             sin identificar",
+                    f.kind.as_str(),
+                    f.file
+                ),
+            }
+        }
+    });
     Ok(())
 }
 
