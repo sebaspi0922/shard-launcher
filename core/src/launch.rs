@@ -435,6 +435,20 @@ impl Core {
     /// Lanza la instancia. Devuelve al arrancar el proceso; el fin de la
     /// partida llega como `Event::GameExited`.
     pub async fn launch(&self, instance_id: &str, opts: LaunchOptions) -> Result<GameInfo> {
+        // Una bisección interrumpida deja mods desactivados: jugar así un mundo
+        // le quita sus bloques. Primero se deshace.
+        if self.restore_pending_bisect(instance_id).await? {
+            tracing::warn!(instance = instance_id, "bisección a medias restaurada");
+        }
+        self.launch_now(instance_id, opts).await
+    }
+
+    /// `launch` sin tocar la instantánea de la bisección (la usa la propia bisección).
+    pub(crate) async fn launch_now(
+        &self,
+        instance_id: &str,
+        opts: LaunchOptions,
+    ) -> Result<GameInfo> {
         let allow_multiple = self.settings().await.allow_multiple_games;
         if !allow_multiple && !self.inner.games.lock().await.is_empty() {
             return Err(Error::GameAlreadyRunning);
