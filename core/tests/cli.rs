@@ -1,0 +1,153 @@
+//! La CLI vista desde fuera, como la usa un agente: `--json`, códigos de
+//! salida y avisos. Todo con `--offline` y un directorio de datos temporal.
+
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+struct Run {
+    code: i32,
+    json: Value,
+    stderr: String,
+}
+
+fn shard(data: &Path, args: &[&str]) -> Run {
+    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["--offline", "--json"])
+        .args(args)
+        .env_remove("SHARD_DATA_DIR")
+        .env("RUST_LOG", "off")
+        .output()
+        .expect("arranca shard");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Run {
+        code: out.status.code().expect("código de salida"),
+        json: serde_json::from_str(&stdout).unwrap_or(Value::Null),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+/// Deja en la caché HTTP un manifiesto de versiones con solo 1.21.1.
+fn seed_manifest(data: &Path) {
+    let url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+    let body = json!({
+        "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+        "versions": [{"id": "1.21.1", "type": "release", "url": "https://example.invalid/1.21.1.json"}],
+    });
+    let entry = json!({
+        "url": url, "etag": null, "last_modified": null,
+        "fetched_at": 0, "body": body.to_string(),
+    });
+    let hash = hex::encode(Sha256::digest(url.as_bytes()));
+    let dir = data.join("cache").join("http");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
+}
+
+#[test]
+fn nombres_repetidos_dan_ambigua_y_codigos_por_clase() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+
+    // Sin manifiesto (offline y sin caché): se crea, con el aviso dentro del JSON.
+    let a = shard(data, &["instance", "create", "Mismo", "--mc", "1.21.1"]);
+    assert_eq!(a.code, 0, "{}", a.stderr);
+    assert_eq!(a.json["id"], "mismo");
+    let warnings = a.json["warnings"].as_array().expect("warnings");
+    assert!(
+        warnings[0].as_str().unwrap().contains("1.21.1"),
+        "{warnings:?}"
+    );
+
+    let b = shard(data, &["instance", "create", "mismo", "--mc", "1.21.1"]);
+    assert_eq!(b.code, 0, "{}", b.stderr);
+    assert_eq!(b.json["id"], "mismo-2");
+
+    let amb = shard(data, &["instance", "show", "Mismo"]);
+    assert_eq!(amb.code, 4);
+    assert_eq!(amb.json["error"], "ambiguous_instance");
+    assert_eq!(amb.json["exit_code"], 4);
+    assert_eq!(amb.json["candidates"].as_array().unwrap().len(), 2);
+    // El id exacto sigue funcionando.
+    assert_eq!(shard(data, &["instance", "show", "mismo-2"]).code, 0);
+
+    let missing = shard(data, &["instance", "show", "nada"]);
+    assert_eq!(missing.code, 3);
+    assert_eq!(missing.json["error"], "instance_not_found");
+
+    let bad = shard(
+        data,
+        &[
+            "instance", "create", "X", "--mc", "1.21.1", "--loader", "foo",
+        ],
+    );
+    assert_eq!(bad.code, 2);
+    assert_eq!(bad.json["error"], "invalid_input");
+
+    // Uso incorrecto de los argumentos: clap también sale con 2.
+    let usage = shard(data, &["content", "updates", "mismo-2", "--dry-run"]);
+    assert_eq!(usage.code, 2);
+
+    // Sin red ni caché de Modrinth: clase «red».
+    let net = shard(
+        data,
+        &["content", "install", "mismo-2", "sodium", "--dry-run"],
+    );
+    assert_eq!(net.code, 5, "{} {}", net.json, net.stderr);
+    assert_eq!(net.json["error"], "offline");
+}
+
+#[test]
+fn instance_create_valida_la_version_de_minecraft() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+
+    let bad = shard(data, &["instance", "create", "Rara", "--mc", "9.9.9"]);
+    assert_eq!(bad.code, 3);
+    assert_eq!(bad.json["error"], "version_not_found");
+    assert_eq!(shard(data, &["instance", "list"]).json, json!([]));
+
+    let ok = shard(data, &["instance", "create", "Buena", "--mc", "1.21.1"]);
+    assert_eq!(ok.code, 0, "{}", ok.stderr);
+    assert!(ok.json.get("warnings").is_none(), "{}", ok.json);
+}
+
+#[test]
+fn logs_muestra_el_final_y_avisa_si_no_hay() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert_eq!(
+        shard(data, &["instance", "create", "Logs", "--mc", "1.21.1"]).code,
+        0
+    );
+
+    let empty = shard(data, &["logs", "logs"]);
+    assert_eq!(empty.code, 0);
+    assert_eq!(empty.json["path"], Value::Null);
+    assert_eq!(empty.json["warnings"].as_array().unwrap().len(), 1);
+
+    let logs = data.join("instances/logs/game/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("latest.log"), "a\nb\nc\n").unwrap();
+    let tail = shard(data, &["logs", "logs", "--tail", "2"]);
+    assert_eq!(tail.code, 0);
+    assert_eq!(tail.json["source"], "latest");
+    assert_eq!(tail.json["lines"], json!(["b", "c"]));
+    assert_eq!(tail.json["truncated"], true);
+
+    let crash_dir = data.join("instances/logs/game/crash-reports");
+    std::fs::create_dir_all(&crash_dir).unwrap();
+    std::fs::write(
+        crash_dir.join("crash-1.txt"),
+        "---- Minecraft Crash Report ----\n",
+    )
+    .unwrap();
+    let crash = shard(data, &["logs", "logs", "--crash"]);
+    assert_eq!(crash.json["source"], "crash");
+    assert_eq!(crash.json["lines"][0], "---- Minecraft Crash Report ----");
+}

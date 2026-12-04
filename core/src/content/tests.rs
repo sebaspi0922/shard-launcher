@@ -392,13 +392,83 @@ async fn instala_cadena_de_dependencias_y_salta_las_ya_instaladas() {
     }
     assert!(progress);
 
-    // Volver a pedir el mismo proyecto no es silencioso.
-    let err = env
+    // Volver a pedir el mismo proyecto no cambia nada: se omite y lo dice.
+    let again = env
         .content
         .install(&inst.id, Source::Modrinth, "A", None, None)
         .await
+        .unwrap();
+    assert!(again.installed.is_empty());
+    assert_eq!(again.skipped.len(), 1);
+    assert_eq!(again.skipped[0].project_id, "A");
+    assert!(again.skipped[0].reason.contains("ya instalado"));
+    assert_eq!(index_of(&env, &inst).await.files.len(), 3);
+}
+
+#[tokio::test]
+async fn instala_varios_y_dry_run_no_toca_nada() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    mount_simple(&env.server, "A", "mod", "a.jar", b"a").await;
+    mount_simple(&env.server, "B", "mod", "b.jar", b"b").await;
+
+    let plan = env
+        .content
+        .install_many(
+            &inst.id,
+            Source::Modrinth,
+            &["A", "B", "A"],
+            None,
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(plan.dry_run);
+    let files: Vec<_> = plan.installed.iter().map(|i| i.file.as_str()).collect();
+    assert_eq!(files, ["a.jar", "b.jar"]);
+    assert_eq!(plan.skipped.len(), 1, "A repetido");
+    assert!(!game.join("mods/a.jar").exists());
+    assert!(!game.join("mods/b.jar").exists());
+    assert!(index_of(&env, &inst).await.files.is_empty());
+
+    let done = env
+        .content
+        .install_many(&inst.id, Source::Modrinth, &["A", "B"], None, None, false)
+        .await
+        .unwrap();
+    assert!(!done.dry_run);
+    assert_eq!(done.installed.len(), 2);
+    assert!(game.join("mods/a.jar").is_file());
+    assert!(game.join("mods/b.jar").is_file());
+
+    // Repetir es idempotente, también en dry-run.
+    for dry_run in [true, false] {
+        let again = env
+            .content
+            .install_many(&inst.id, Source::Modrinth, &["A", "B"], None, None, dry_run)
+            .await
+            .unwrap();
+        assert!(again.installed.is_empty());
+        assert_eq!(again.skipped.len(), 2);
+    }
+    assert_eq!(index_of(&env, &inst).await.files.len(), 2);
+
+    // `--version` con varios proyectos no tiene sentido.
+    let err = env
+        .content
+        .install_many(
+            &inst.id,
+            Source::Modrinth,
+            &["A", "B"],
+            Some("v-A"),
+            None,
+            true,
+        )
+        .await
         .unwrap_err();
-    assert!(err.to_string().contains("ya está instalado"), "{err}");
+    assert!(matches!(err, crate::Error::InvalidInput(_)), "{err}");
 }
 
 #[tokio::test]
@@ -779,6 +849,65 @@ async fn busca_y_aplica_actualizaciones() {
     assert_eq!(e.version_id.as_deref(), Some("v2"));
     assert_eq!(e.sha1.as_deref(), Some(sha1_hex(b"nuevo").as_str()));
     assert_eq!(e.project_name.as_deref(), Some("Proyecto A"));
+}
+
+#[tokio::test]
+async fn aplicar_actualizaciones_hace_backup_antes_y_dry_run_no_toca_nada() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let game = game_dir(&env, &inst);
+    let mut new = Ver::new("v2", "A", "a-2.jar", b"nuevo");
+    new.number = "2.0.0";
+    let old_hash = sha1_hex(b"viejo");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ old_hash.clone(): new.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.jar", b"nuevo").await;
+
+    let plan = env.content.apply_updates(&inst.id, true).await.unwrap();
+    assert!(plan.dry_run);
+    assert_eq!(plan.updates.len(), 1);
+    assert!(plan.applied.is_empty() && plan.backup.is_none());
+    assert!(game.join("mods/a-1.jar").is_file());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    let done = env.content.apply_updates(&inst.id, false).await.unwrap();
+    assert_eq!(done.applied.len(), 1);
+    let backup = done.backup.expect("backup previo");
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].id, backup.id);
+    assert!(game.join("mods/a-2.jar").is_file());
+    assert!(!game.join("mods/a-1.jar").exists());
+
+    // El backup tiene el archivo viejo: se puede volver atrás.
+    let zip = std::fs::File::open(
+        env.dir
+            .path()
+            .join("backups")
+            .join(&inst.id)
+            .join(format!("{}.zip", backup.id)),
+    )
+    .unwrap();
+    let zip = zip::ZipArchive::new(zip).unwrap();
+    let names: Vec<String> = zip
+        .file_names()
+        .filter_map(|n| n.ok().map(|n| n.into_owned()))
+        .collect();
+    assert!(
+        names.iter().any(|n| n.ends_with("mods/a-1.jar")),
+        "{names:?}"
+    );
 }
 
 #[tokio::test]
@@ -1223,6 +1352,42 @@ async fn install_modpack_detecta_el_formato() {
         .unwrap_err();
     assert!(err.to_string().contains("no es un modpack"), "{err}");
     assert_eq!(env.core.list_instances().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn vista_previa_de_modpack_no_crea_nada() {
+    let env = env().await;
+    let base = format!("{}/files", env.server.uri());
+    Mock::given(method("GET"))
+        .and(path("/files/ok.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("x"))
+        .expect(0)
+        .mount(&env.server)
+        .await;
+    let index = mr_index(vec![
+        mr_file("mods/ok.jar", &format!("{base}/ok.jar"), b"x", None),
+        mr_file(
+            "mods/ajeno.jar",
+            "https://evil.example.com/a.jar",
+            b"y",
+            None,
+        ),
+    ]);
+    let path = env.dir.path().join("pack.mrpack");
+    std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+
+    let p = env
+        .content
+        .preview_modpack(path.to_str().unwrap(), None)
+        .await
+        .unwrap();
+    assert!(p.dry_run);
+    assert_eq!(p.format, PackFormat::Modrinth);
+    assert_eq!(p.name, "Mi pack");
+    assert_eq!(p.game.mc, "1.21.1");
+    assert_eq!(p.files, ["mods/ok.jar"]);
+    assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+    assert!(env.core.list_instances().await.unwrap().is_empty());
 }
 
 #[tokio::test]

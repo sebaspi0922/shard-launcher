@@ -60,6 +60,13 @@ pub enum Error {
     #[error("no existe la instancia {0}")]
     InstanceNotFound(String),
 
+    #[error("«{query}» es ambiguo: puede ser {}; usa el id", candidates.join(", "))]
+    AmbiguousInstance {
+        query: String,
+        /// Ids de las instancias que encajan.
+        candidates: Vec<String>,
+    },
+
     #[error("no existe la cuenta {0}")]
     AccountNotFound(String),
 
@@ -92,6 +99,7 @@ impl Error {
             Error::JavaRequired { .. } => "java_required",
             Error::GameAlreadyRunning => "game_already_running",
             Error::InstanceNotFound(_) => "instance_not_found",
+            Error::AmbiguousInstance { .. } => "ambiguous_instance",
             Error::AccountNotFound(_) => "account_not_found",
             Error::CurseForgeKeyMissing => "curseforge_key_missing",
             Error::UpdateRejected(_) => "update_rejected",

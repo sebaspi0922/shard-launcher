@@ -224,7 +224,7 @@ pub fn crash_excerpt(input: &DoctorInput) -> Option<String> {
 }
 
 /// El archivo con la fecha de modificación más reciente que cumpla `accept`.
-async fn newest_file(
+pub(crate) async fn newest_file(
     dir: &Path,
     since: Option<SystemTime>,
     accept: impl Fn(&str) -> bool,
@@ -271,7 +271,7 @@ async fn read_head(path: &Path, max: u64) -> Result<String> {
 }
 
 /// Lee los últimos `max` bytes del archivo, sin la primera línea si quedó cortada.
-async fn read_tail(path: &Path, max: u64) -> Result<String> {
+pub(crate) async fn read_tail(path: &Path, max: u64) -> Result<String> {
     let mut file = tokio::fs::File::open(path)
         .await
         .map_err(|e| Error::io(path, e))?;

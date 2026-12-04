@@ -1,0 +1,153 @@
+# CLI en modo `--json`
+
+Contrato de la salida de `shard … --json` para scripts y agentes. Lo que no
+aparece aquí (la forma de cada resultado) es la serialización de los tipos del
+núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
+
+## Salida
+
+- **stdout** lleva un único documento JSON: el resultado o el error.
+- **stderr** lleva el progreso de descargas (solo sin `--json`) y el log de
+  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo.
+- El resultado es un objeto o una lista, según la orden.
+
+## Errores
+
+```json
+{"error": "ambiguous_instance", "exit_code": 4,
+ "message": "«mi pack» es ambiguo: puede ser mi-pack-2, mi-pack; usa el id",
+ "candidates": ["mi-pack-2", "mi-pack"]}
+```
+
+- `error` es estable (`lcore::Error::kind`); decide con él, no con `message`.
+- `candidates` solo aparece en `ambiguous_instance`.
+- `warnings` aparece si hubo avisos antes del error.
+- Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
+  (código 2).
+
+## Códigos de salida
+
+| Código | Clase | `error` |
+|---|---|---|
+| 0 | bien | — |
+| 1 | fallo interno o de disco | `io`, `json`, `update_rejected` |
+| 2 | uso o entrada no válida | `invalid_input`, `invalid_path`, errores de `clap` |
+| 3 | no existe | `instance_not_found`, `account_not_found`, `version_not_found` |
+| 4 | ambigua | `ambiguous_instance` |
+| 5 | red o descarga | `network`, `http_status`, `offline`, `hash_mismatch` |
+| 6 | cuenta o credenciales | errores de `auth`, `curseforge_key_missing`, `secrets` |
+| 7 | requisito o estado | `java_required`, `game_already_running` |
+
+Una instancia se busca por id exacto, por nombre (sin distinguir mayúsculas) o
+por prefijo de id. Si el nombre o el prefijo encajan con varias, es
+`ambiguous_instance` (4): repite con uno de los `candidates`.
+
+## Avisos
+
+Lo que no impide terminar (una versión que no se pudo comprobar, un archivo sin
+hash, un log que no existe) va en `warnings`, una lista de textos:
+
+- Si el resultado es un objeto, los avisos se añaden a su campo `warnings`
+  (junto a los que ya traiga, como en `content install` o `modpack install`).
+  Si no hay avisos de la CLI, el campo queda como lo da el núcleo.
+- Si el resultado es una lista (`instance list`, `content list`…), la lista no
+  cambia de forma y los avisos salen en stderr como una línea
+  `{"warnings": [...]}`.
+
+## `--dry-run`
+
+Las órdenes que cambian contenido aceptan `--dry-run`: hacen la misma
+resolución y validación, y devuelven lo que harían con `"dry_run": true`, sin
+descargar ni escribir nada (salvo cachés de la API y, en `modpack install` con
+URL, el propio pack).
+
+### `content install <inst> <proyecto>... [--dry-run]`
+
+Varios proyectos en una orden: todo o nada. Lo que ya está instalado se omite
+(`skipped`), así que repetir la orden no cambia nada. `--version` solo vale con
+un proyecto.
+
+```json
+{
+  "instance_id": "mi-pack",
+  "dry_run": true,
+  "installed": [
+    {"kind": "mod", "project_id": "AANobbMI", "project_name": "Sodium",
+     "version_id": "SMxNOGZ6", "version_number": "mc1.21.1-0.8.13-fabric",
+     "file": "sodium-fabric-0.8.13+mc1.21.1.jar",
+     "dependency": false, "already_present": false}
+  ],
+  "skipped": [
+    {"project_id": "P7dR8mSH", "project_name": "Fabric API",
+     "reason": "ya instalado; para cambiar de versión usa las actualizaciones"}
+  ],
+  "warnings": []
+}
+```
+
+### `content updates <inst> --apply [--dry-run]`
+
+Sin `--apply` devuelve la lista de actualizaciones (`[UpdateAvailable]`). Con
+`--apply` hace primero un backup de la instancia (etiqueta «antes de actualizar
+contenido») y después aplica todas; si no hay nada que actualizar no hay
+backup. Si el backup no se puede hacer (p. ej. con el juego abierto) no cambia
+nada. Con `--dry-run` solo lista.
+
+```json
+{
+  "instance_id": "mi-pack",
+  "dry_run": false,
+  "backup": {"id": "backup-1796386251", "created_at": 1796386252,
+             "size_bytes": 3821726, "pinned": false,
+             "label": "antes de actualizar contenido", "automatic": false},
+  "updates": [{"kind": "mod", "file": "sodium-fabric-0.8.13+mc1.21.1.jar", "...": "..."}],
+  "applied": [
+    {"kind": "mod", "file": "sodium-fabric-0.8.14-beta.3+mc1.21.1.jar",
+     "from_version": "mc1.21.1-0.8.13-fabric",
+     "to_version": "mc1.21.1-0.8.14-beta.3-fabric"}
+  ]
+}
+```
+
+Para volver atrás: `shard backup restore <inst> <backup.id>`.
+
+### `modpack install <archivo|url> [--name N] [--dry-run]`
+
+Con `--dry-run` lee y valida el pack (y, en CurseForge, resuelve sus archivos)
+sin crear la instancia:
+
+```json
+{
+  "dry_run": true,
+  "format": "modrinth",
+  "name": "Fabulously Optimized",
+  "game": {"mc": "1.21.1", "loader": "fabric", "loader_version": "0.19.3"},
+  "files_total": 50,
+  "files": ["mods/BetterGrassify-1.8.6+fabric.1.21.1.jar", "..."],
+  "warnings": []
+}
+```
+
+## Otras órdenes pensadas para agentes
+
+### `logs <inst> [--tail N] [--crash]`
+
+El final de `latest.log` (200 líneas por defecto; `--tail 0` = todo, hasta
+4 MiB) o, con `--crash`, el crash report más reciente. Sin archivo no es un
+error: `path` es `null` y hay un aviso.
+
+```json
+{
+  "instance_id": "mi-pack",
+  "source": "latest",
+  "path": "/home/…/instances/mi-pack/game/logs/latest.log",
+  "lines": ["[12:00:01] [main/INFO]: …"],
+  "truncated": true
+}
+```
+
+### `instance create <nombre> --mc <v>`
+
+Comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
+`version_not_found` (3). Sin red ni caché crea la instancia igualmente con un
+aviso.

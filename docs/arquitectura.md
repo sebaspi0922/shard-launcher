@@ -128,8 +128,11 @@ shard [--data-dir DIR] [--offline] [--json]
   java     list | install <major>
   instance list | create <nombre> --mc <v> [--loader L --loader-version V] | show | edit | delete | restore | purge
   launch   <instancia> [--server host:port] [--account id]
-  content  search <q> [--type mod|resourcepack|shader|datapack] [--instance id] | install | list | toggle | remove
-  modpack  install <archivo|url>
+  content  search <q> [--type mod|resourcepack|shader|datapack] [--instance id]
+           | install <inst> <proyecto>... [--dry-run] | list | enable | disable | remove
+           | updates <inst> [--apply [--dry-run]]
+  modpack  install <archivo|url> [--dry-run]
+  logs     <instancia> [--tail N] [--crash]
   backup   create | list | restore | delete | pin
   world    list | show | rename
   doctor   <instancia> [--fix <id>]
@@ -137,7 +140,9 @@ shard [--data-dir DIR] [--offline] [--json]
   servers  list | add | ping <host>
 ```
 
-`--json` imprime resultados en JSON para pruebas y scripts.
+`--json` imprime resultados en JSON para pruebas, scripts y agentes. El
+contrato (forma de los errores, avisos, `--dry-run` y códigos de salida) está en
+[`cli-json.md`](cli-json.md).
 
 ### 3.8 Pruebas
 
