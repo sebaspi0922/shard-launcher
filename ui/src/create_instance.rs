@@ -24,6 +24,10 @@ use crate::{CreateInstanceState, MainWindow, PickerData, SelectOption, VersionRo
 /// (`kCreatableLoaders`).
 pub const LOADERS: [&str; 5] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 
+/// Horizon (cliente en Rust): solo al crear, y la versión del «loader» es la
+/// build. Trae su propia versión de Minecraft, así que la lista no se usa.
+pub const HORIZON: &str = "horizon";
+
 /// Una versión de Minecraft (`VersionView`): id y tipo (`release`, `snapshot`…).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
@@ -66,7 +70,11 @@ pub fn filter<'a>(list: &'a [Version], query: &str) -> Vec<&'a Version> {
 
 /// Nombre propuesto: «Minecraft 1.21.5» o «Fabric 1.21.5».
 pub fn suggested_name(lang: &str, loader: &str, mc: &str) -> String {
-    if loader == "vanilla" { format!("Minecraft {mc}") } else { format!("{} {mc}", loader_label(lang, loader)) }
+    match loader {
+        "vanilla" => format!("Minecraft {mc}"),
+        HORIZON => "Horizon".into(),
+        _ => format!("{} {mc}", loader_label(lang, loader)),
+    }
 }
 
 /// «1.21.4 · Fabric» (`versionLine`).
@@ -125,11 +133,22 @@ impl Picker {
     /// Versiones del loader elegido para la versión elegida (`None` = aún no
     /// pedidas, o no hacen falta: vanilla o sin versión).
     pub fn loader_versions(&self) -> Option<&Load<Vec<String>>> {
-        let mc = self.mc.as_ref()?;
+        let mc = self.loader_mc()?;
         if self.loader == "vanilla" {
             return None;
         }
-        self.loader_versions.get(&(self.loader.clone(), mc.clone()))
+        self.loader_versions.get(&(self.loader.clone(), mc))
+    }
+
+    /// Versión de Minecraft con la que se piden las del loader. Horizon no
+    /// depende de ella (`""`).
+    fn loader_mc(&self) -> Option<String> {
+        if self.loader == HORIZON { Some(String::new()) } else { self.mc.clone() }
+    }
+
+    /// Hay lo necesario para crear (Horizon no usa la lista de versiones).
+    pub fn ready(&self) -> bool {
+        self.loader == HORIZON || self.mc.is_some()
     }
 
     pub fn select_mc(&mut self, id: &str) {
@@ -158,7 +177,7 @@ impl Picker {
             self.versions.insert(self.snapshots, Load::Loading);
             out.push(Request::Versions { snapshots: self.snapshots });
         }
-        if let Some(mc) = self.mc.clone()
+        if let Some(mc) = self.loader_mc()
             && self.loader != "vanilla"
             && let Entry::Vacant(e) = self.loader_versions.entry((self.loader.clone(), mc.clone()))
         {
@@ -200,9 +219,9 @@ impl Picker {
         };
         // 0 = sin campo, 1 = cargando, 2 = lista, 3 = vacía, 4 = error.
         data.lv_state = match self.loader_versions() {
-            None if self.mc.is_none() || self.loader == "vanilla" => 0,
+            None if self.loader_mc().is_none() || self.loader == "vanilla" => 0,
             None | Some(Load::Loading) => 1,
-            Some(Load::Ready(l)) if l.is_empty() => {
+            Some(Load::Ready(l)) if l.is_empty() && self.loader != HORIZON => {
                 let mc = self.mc.as_deref().unwrap_or_default();
                 let text = i18n::text(lang, "createNoLoaderVersions")
                     .replace("{loader}", &loader_label(lang, &self.loader))
@@ -244,6 +263,11 @@ pub trait CreateActions {
     /// Crea, recarga la lista de instancias y → [`CreateInstance::created`]
     /// con el mismo `attempt`.
     fn create(&self, new: &NewInstance, attempt: u64);
+    /// Se ofrece Horizon. Flutter no lo tiene: las escenas de paridad lo
+    /// dejan fuera.
+    fn horizon(&self) -> bool {
+        false
+    }
 }
 
 thread_local! {
@@ -417,7 +441,8 @@ impl CreateInstance {
         let name_error = if s.touched && s.name.trim().is_empty() { i18n::text(&lang, "createNameRequired").into() } else { SharedString::new() };
         st.set_name_error(name_error);
         st.set_busy(s.busy);
-        st.set_can_create(!s.busy && s.picker.mc.is_some());
+        st.set_can_create(!s.busy && s.picker.ready());
+        st.set_horizon(self.actions.horizon());
         st.set_error(s.error.as_ref().map(|f| f.message.as_str()).unwrap_or_default().into());
         st.set_error_detail(s.error.as_ref().map(|f| f.detail.as_str()).unwrap_or_default().into());
     }
@@ -428,13 +453,13 @@ impl CreateInstance {
             let mut guard = self.session.borrow_mut();
             let Some(s) = guard.as_mut() else { return };
             s.touched = true;
-            match &s.picker.mc {
+            match s.picker.mc.clone().or_else(|| s.picker.ready().then(String::new)) {
                 Some(mc) if !s.name.trim().is_empty() && !s.busy => {
                     s.busy = true;
                     s.error = None;
                     Some(NewInstance {
                         name: s.name.trim().to_owned(),
-                        mc: mc.clone(),
+                        mc,
                         loader: s.picker.loader.clone(),
                         loader_version: s.picker.chosen_loader_version(),
                     })
@@ -499,8 +524,12 @@ pub(crate) async fn core_versions(core: &lcore::Core, snapshots: bool) -> lcore:
     Ok(from_manifest(core.version_manifest().await?.versions, snapshots))
 }
 
-/// Versiones de un loader del núcleo (`list_loader_versions` del bridge).
+/// Versiones de un loader del núcleo (`list_loader_versions` del bridge). En
+/// Horizon, las builds instaladas («La más reciente» baja la última).
 pub(crate) async fn core_loader_versions(core: &lcore::Core, loader: &str, mc: &str) -> lcore::Result<Vec<String>> {
+    if loader == HORIZON {
+        return Ok(core.horizon_builds().await?.into_iter().map(|b| b.tag).collect());
+    }
     let kind = parse_loader(loader)?;
     Ok(core.loader_versions(kind, mc).await?.into_iter().map(|v| v.version).collect())
 }
@@ -554,10 +583,19 @@ impl CreateActions for CoreCreate {
             post(move |c| c.created(attempt, r.map_err(|e| Failure::new(&c.lang(), &e))));
         });
     }
+
+    fn horizon(&self) -> bool {
+        true
+    }
 }
 
 /// `create_instance` del bridge.
 pub async fn create_in_core(core: &lcore::Core, new: NewInstance) -> lcore::Result<lcore::instance::Instance> {
+    if new.loader == HORIZON {
+        let build = new.loader_version.as_deref().unwrap_or("latest");
+        let (instance, _) = core.create_horizon_instance(&new.name, build, false).await?;
+        return instance.ok_or_else(|| lcore::Error::InvalidInput("no se creó la instancia".into()));
+    }
     let game = lcore::instance::GameVersion { mc: new.mc, loader: parse_loader(&new.loader)?, loader_version: new.loader_version };
     core.create_instance(lcore::instance::NewInstance { name: new.name, game }).await
 }
@@ -619,6 +657,23 @@ mod tests {
         let all = || vec![e("25w14a", "snapshot"), e("1.21.5", "release"), e("b1.7.3", "old_beta"), e("a1.0", "old_alpha")];
         assert_eq!(from_manifest(all(), false), [Version::new("1.21.5", "release")]);
         assert_eq!(from_manifest(all(), true), [Version::new("25w14a", "snapshot"), Version::new("1.21.5", "release")]);
+    }
+
+    #[test]
+    fn horizon_lista_sus_builds_aunque_no_haya_ninguna() {
+        let mut p = Picker::new(Some("1.21.5".into()), HORIZON, None);
+        assert_eq!(p.requests(), [Request::Versions { snapshots: false }, Request::LoaderVersions { loader: HORIZON.into(), mc: "".into() }]);
+        p.mc = None;
+        assert!(p.ready(), "Horizon no necesita la lista de versiones");
+        p.set_loader_versions(HORIZON, "", Ok(vec![]));
+        let v = p.view("es");
+        assert_eq!((v.lv_state, v.lv_label.as_str()), (2, "La más reciente"), "sin builds se baja la última");
+        assert_eq!(v.lv_options.row_count(), 1);
+        p.set_loader_versions(HORIZON, "", Ok(vec!["nightly-2026-11-13-9f42064".into()]));
+        p.loader_version = Some("nightly-2026-11-13-9f42064".into());
+        assert_eq!(p.view("es").lv_options.row_count(), 2);
+        assert_eq!(p.chosen_loader_version().as_deref(), Some("nightly-2026-11-13-9f42064"));
+        assert_eq!(suggested_name("es", HORIZON, "1.21.5"), "Horizon");
     }
 
     #[test]

@@ -51,6 +51,8 @@ export global InstContentState {
     in property <int> unknown-count;
     in property <bool> updating-all;
     in property <bool> identifying;
+    // Instancia Horizon: «Añadir archivo» y un solo shader activo.
+    in property <bool> horizon;
     // Confirmación de «Quitar» (key "" = cerrada).
     in-out property <string> remove-key;
     in-out property <string> remove-name;
@@ -58,6 +60,7 @@ export global InstContentState {
     callback query(string);
     callback refresh;
     callback add;
+    callback add-file;
     callback update-all;
     callback identify;
     callback set-enabled(string, bool);
@@ -381,6 +384,14 @@ export component ContentTab inherits Rectangle {
                 visible-id: "content-refresh";
                 clicked => { InstContentState.refresh(); }
             }
+            if InstContentState.horizon: HorizontalLayout {
+                Rectangle { width: 8px; }
+                TextButton {
+                    text: @tr("contentAddFile");
+                    accessible-id: "content-add-file";
+                    clicked => { InstContentState.add-file(); }
+                }
+            }
             Rectangle { width: 8px; }
             FilledButton {
                 text: @tr("contentAdd");
@@ -417,6 +428,15 @@ export component ContentTab inherits Rectangle {
                     accessible-id: "banner";
                     act => { InstContentState.identify(); }
                 }
+            }
+        }
+        if InstContentState.horizon && InstContentState.filter == 3: VerticalLayout {
+            padding-top: 12px;
+            Txt {
+                text: @tr("contentHorizonShaderHint");
+                style: Type.body-small;
+                color: Palette.text-secondary;
+                accessible-id: "content-horizon-hint";
             }
         }
         Rectangle { height: 12px; }

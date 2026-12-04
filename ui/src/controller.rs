@@ -347,6 +347,11 @@ impl Controller {
     }
 
     /// La instancia `id` tal como la pinta la UI (`None` = no está).
+    /// Loader de una instancia de la lista (`horizon`, `fabric`…).
+    pub fn loader_of(&self, id: &str) -> Option<String> {
+        self.model.borrow().by_id(id).map(|r| r.loader.clone())
+    }
+
     pub fn instance_item(&self, id: &str) -> Option<InstanceItem> {
         let m = self.model.borrow();
         m.by_id(id).map(|r| self.item(&m, r))
