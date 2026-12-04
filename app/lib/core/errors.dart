@@ -23,6 +23,7 @@ String errorText(AppLocalizations l, Object error) {
     'offline' => l.errOffline,
     'java_required' => l.errJavaRequired,
     'game_already_running' => l.errGameAlreadyRunning,
+    'instance_running' => l.closeGameFirst,
     'instance_not_found' => l.errInstanceNotFound,
     'account_not_found' => l.errAccountNotFound,
     'version_not_found' => l.errVersionNotFound,

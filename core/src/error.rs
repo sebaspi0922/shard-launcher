@@ -57,6 +57,10 @@ pub enum Error {
     #[error("ya hay una partida en marcha (activa «permitir varias partidas» para lanzar otra)")]
     GameAlreadyRunning,
 
+    /// Copias, mundos o borrar: hace falta el juego cerrado.
+    #[error("la instancia {0} tiene el juego en marcha: ciérralo antes de continuar")]
+    InstanceRunning(String),
+
     #[error("no existe la instancia {0}")]
     InstanceNotFound(String),
 
@@ -107,6 +111,7 @@ impl Error {
             Error::VersionNotFound(_) => "version_not_found",
             Error::JavaRequired { .. } => "java_required",
             Error::GameAlreadyRunning => "game_already_running",
+            Error::InstanceRunning(_) => "instance_running",
             Error::InstanceNotFound(_) => "instance_not_found",
             Error::AmbiguousInstance { .. } => "ambiguous_instance",
             Error::AccountNotFound(_) => "account_not_found",

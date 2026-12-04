@@ -36,7 +36,7 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 | 4 | ambigua | `ambiguous_instance` |
 | 5 | red o descarga | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
 | 6 | cuenta o credenciales | errores de `auth` (también `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requisito o estado | `java_required`, `game_already_running`, `horizon_incompatible` |
+| 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible` |
 
 Una instancia se busca por id exacto, por nombre (sin distinguir mayúsculas) o
 por prefijo de id. Si el nombre o el prefijo encajan con varias, es
