@@ -68,21 +68,34 @@ jobs:
       - name: App universal y DMG
         if: runner.os == 'macOS'
         run: bash tools/release/macos.sh
-      - name: Aviso de versión nueva con enlace
+      - name: Instalar con el instalador NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -Wait -PassThru "dist\Shard-$env:SHARD_VERSION-windows-x86_64-setup.exe" -ArgumentList '/S'
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - name: Aviso de versión nueva con enlace a su paquete
         if: runner.os != 'Linux'
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == Windows ]]; then bin=target/release/shard-ui.exe
-          else bin=target/aarch64-apple-darwin/release/shard-ui; fi
-          bash tools/release/smoke-update-notice.sh "$bin"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bash tools/release/smoke-update-notice.sh "Shard-$SHARD_VERSION-windows-x86_64/shard-ui.exe" windows-x86_64-zip
+            bash tools/release/smoke-update-notice.sh "$(cygpath -u "$LOCALAPPDATA")/Programs/Shard/shard-ui.exe" windows-x86_64-nsis
+          else
+            hdiutil attach -nobrowse -readonly -mountpoint /tmp/shard-dmg "dist/Shard-$SHARD_VERSION-macos-universal.dmg"
+            bash tools/release/smoke-update-notice.sh /tmp/shard-dmg/Shard.app/Contents/MacOS/shard-ui macos-universal-dmg
+            hdiutil detach /tmp/shard-dmg
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: shard-${{ matrix.platform }}
           path: dist/Shard-*
           if-no-files-found: error
+  # Con workflow_dispatch firma y escribe latest.json igual, pero lo sube como
+  # artefacto del workflow en vez de crear la release (prueba sin publicar).
   publish:
     name: Publicar release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name != 'pull_request'
     needs: package
     runs-on: ubuntu-24.04
     permissions:
@@ -99,19 +112,36 @@ jobs:
         env:
           MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
         run: |
-          version=${GITHUB_REF_NAME#v}
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+          tag=v$version
           repo="https://github.com/$GITHUB_REPOSITORY/releases"
           cargo run --locked --release -p shard-release -- manifest dist "$version" \
-            "$repo/download/$GITHUB_REF_NAME" "$(date -u +%FT%TZ)" \
+            "$repo/download/$tag" "$(date -u +%FT%TZ)" \
             --notes "$(head -n 1 tools/release/notes.md | tr -d '*')" \
-            --notes-url "$repo/tag/$GITHUB_REF_NAME"
+            --notes-url "$repo/tag/$tag"
           cat dist/latest.json
+          # Un paquete por plataforma; la app busca estas claves.
+          for key in linux-x86_64-appimage linux-x86_64-tar windows-x86_64-nsis windows-x86_64-zip macos-universal-dmg; do
+            jq -e --arg k "$key" '.files[$k].signature | startswith("untrusted comment")' dist/latest.json > /dev/null
+          done
+          cd dist
+          sha256sum Shard-* > SHA256SUMS.txt
+      - name: Firmas y manifiesto (prueba)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-release-prueba
+          path: |
+            dist/*.minisig
+            dist/latest.json
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
       - name: Publicar en GitHub
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          sha256sum Shard-* > SHA256SUMS.txt
           # Release normal: /releases/latest (de donde la app lee latest.json)
           # no ve las prereleases. Las notas dicen que es beta.
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest \

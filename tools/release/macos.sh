@@ -40,5 +40,8 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ln -s /Applications "$work/dmg/Applications"
-hdiutil create -volname Shard -srcfolder "$work/dmg" -format UDZO "dist/Shard-$version-macos-universal.dmg"
+# Tamaño explícito: calculado por hdiutil a veces se queda corto en los runners
+# («No space left on device»).
+size_mb=$(( $(du -sm "$work/dmg" | cut -f1) + 20 ))
+hdiutil create -volname Shard -srcfolder "$work/dmg" -size "${size_mb}m" -format UDZO "dist/Shard-$version-macos-universal.dmg"
 hdiutil verify "dist/Shard-$version-macos-universal.dmg"
