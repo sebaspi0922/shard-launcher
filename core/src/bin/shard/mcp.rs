@@ -68,12 +68,43 @@ fn ok<T: Serialize>(value: &T) -> ToolResult {
     Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
+/// Un error del núcleo, con el backup hecho antes si la operación falló
+/// después de hacerlo.
+struct Failed {
+    error: Error,
+    backup: Option<BackupEntry>,
+}
+
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Failed {
+            error,
+            backup: None,
+        }
+    }
+}
+
+impl Failed {
+    /// La operación falló a medias: `backup` permite volver atrás.
+    fn after(backup: &BackupEntry) -> impl FnOnce(Error) -> Failed + '_ {
+        move |error| Failed {
+            error,
+            backup: Some(backup.clone()),
+        }
+    }
+}
+
 /// Un error del núcleo es un resultado de herramienta con `isError` (el
-/// modelo lo lee y puede corregirse), con el mismo JSON que la CLI.
-fn fail(e: Error) -> ToolResult {
+/// modelo lo lee y puede corregirse), con el mismo JSON que la CLI, más
+/// `backup` si se llegó a hacer uno.
+fn fail(f: Failed) -> ToolResult {
+    let e = f.error;
     let mut body = serde_json::json!({ "error": e.kind(), "message": e.to_string() });
     if let Error::AmbiguousInstance { candidates, .. } = &e {
         body["candidates"] = serde_json::json!(candidates);
+    }
+    if let Some(backup) = f.backup {
+        body["backup"] = serde_json::json!(backup);
     }
     Ok(CallToolResult::error(vec![ContentBlock::text(
         body.to_string(),
@@ -81,9 +112,14 @@ fn fail(e: Error) -> ToolResult {
 }
 
 fn done<T: Serialize>(r: lcore::Result<T>) -> ToolResult {
+    done_after(r.map_err(Failed::from))
+}
+
+/// Como `done`, para las herramientas que hacen un backup antes de cambiar algo.
+fn done_after<T: Serialize>(r: Result<T, Failed>) -> ToolResult {
     match r {
         Ok(v) => ok(&v),
-        Err(e) => fail(e),
+        Err(f) => fail(f),
     }
 }
 
@@ -391,14 +427,15 @@ impl Shard {
             let backup = self.backup(&id, "antes de instalar contenido").await?;
             let result = content
                 .install_many(&id, Source::Modrinth, &projects, None, None, false)
-                .await?;
+                .await
+                .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
                 backup: Some(backup),
                 result,
             })
         }
         .await;
-        done(r)
+        done_after(r)
     }
 
     #[tool(
@@ -411,12 +448,29 @@ impl Shard {
         )
     )]
     async fn update_content(&self, Parameters(a): Parameters<DryRunArgs>) -> ToolResult {
-        done(
-            self.core
-                .content()
-                .apply_updates(&a.instance, a.dry_run)
-                .await,
-        )
+        // Como `Content::apply_updates`, pero con el backup aquí para poder
+        // devolverlo si una actualización falla a medias.
+        let r = async {
+            let content = self.core.content();
+            let mut report = content.apply_updates(&a.instance, true).await?;
+            report.dry_run = a.dry_run;
+            if a.dry_run || report.updates.is_empty() {
+                return Ok(report);
+            }
+            let id = report.instance_id.clone();
+            let backup = self.backup(&id, "antes de actualizar contenido").await?;
+            for u in &report.updates {
+                let updated = content
+                    .apply_update(&id, u)
+                    .await
+                    .map_err(Failed::after(&backup))?;
+                report.applied.push(updated);
+            }
+            report.backup = Some(backup);
+            Ok(report)
+        }
+        .await;
+        done_after(r)
     }
 
     #[tool(
@@ -464,14 +518,15 @@ impl Shard {
             let result = self
                 .core
                 .set_content_enabled(&id, &a.file, a.enabled)
-                .await?;
+                .await
+                .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
                 backup: Some(backup),
                 result,
             })
         }
         .await;
-        done(r)
+        done_after(r)
     }
 
     #[tool(
@@ -505,14 +560,18 @@ impl Shard {
             let backup = self
                 .backup(&id, &format!("antes de arreglar {}", a.diagnosis_id))
                 .await?;
-            let message = self.core.apply_fix(&id, &fix).await?;
+            let message = self
+                .core
+                .apply_fix(&id, &fix)
+                .await
+                .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
                 backup: Some(backup),
                 result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
             })
         }
         .await;
-        done(r)
+        done_after(r)
     }
 
     #[tool(
@@ -534,22 +593,25 @@ impl Shard {
             };
             let known = self.core.list_backups(&id).await?;
             if !known.iter().any(|b| b.id == a.backup_id) {
-                return Err(Error::InvalidInput(format!(
-                    "no existe el backup {}",
-                    a.backup_id
-                )));
+                return Err(
+                    Error::InvalidInput(format!("no existe el backup {}", a.backup_id)).into(),
+                );
             }
             let backup = self
                 .backup(&id, &format!("antes de restaurar {}", a.backup_id))
                 .await?;
-            let result = self.core.restore_backup(&id, &a.backup_id, mode).await?;
+            let result = self
+                .core
+                .restore_backup(&id, &a.backup_id, mode)
+                .await
+                .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
                 backup: Some(backup),
                 result,
             })
         }
         .await;
-        done(r)
+        done_after(r)
     }
 }
 

@@ -257,3 +257,61 @@ fn cierre_del_cliente_no_corta_una_operacion_larga() {
     assert!(mods.join("a.jar.disabled").is_file(), "se cortó a medias");
     assert!(dir.path().join("backups/humo/backups.json").is_file());
 }
+
+/// Si la operación falla después del backup, el error lleva el backup para
+/// poder volver atrás.
+#[test]
+fn error_tras_el_backup_devuelve_su_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    c.call(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "prueba", "version": "0"},
+        }),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let (err, _) = c.tool(
+        2,
+        "create_instance",
+        json!({"name": "Humo", "mc": "1.21.1", "loader": "fabric"}),
+    );
+    assert!(!err);
+    let mods = dir.path().join("instances/humo/game/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("a.jar"), b"jar").unwrap();
+    let (err, off) = c.tool(
+        3,
+        "set_content_enabled",
+        json!({"instance": "humo", "file": "a.jar", "enabled": false}),
+    );
+    assert!(!err, "{off}");
+    let first = off["backup"]["id"].as_str().unwrap().to_owned();
+    // El zip se estropea: la restauración falla después de hacer el backup previo.
+    std::fs::write(
+        dir.path().join(format!("backups/humo/{first}.zip")),
+        b"no es un zip",
+    )
+    .unwrap();
+
+    let (err, body) = c.tool(
+        4,
+        "restore_backup",
+        json!({"instance": "humo", "backup_id": first}),
+    );
+    assert!(err, "{body}");
+    let backup = body["backup"]["id"].as_str().expect("backup en el error");
+    assert_ne!(backup, first);
+    let (_, details) = c.tool(5, "instance_details", json!({"instance": "humo"}));
+    assert!(
+        details["backups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["id"] == backup),
+        "{details}"
+    );
+}
