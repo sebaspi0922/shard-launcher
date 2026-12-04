@@ -225,8 +225,11 @@ impl Core {
 
     /// Busca por id exacto, nombre (sin distinguir mayúsculas) o prefijo único de id.
     pub async fn find_instance(&self, query: &str) -> Result<Instance> {
+        // En discos que no distinguen mayúsculas (Windows, macOS) `Mismo` abre
+        // la carpeta de `mismo`: solo cuenta como id si coincide tal cual.
         if single_segment(query).is_ok()
             && let Ok(i) = self.get_instance(query).await
+            && i.id == query
         {
             return Ok(i);
         }
