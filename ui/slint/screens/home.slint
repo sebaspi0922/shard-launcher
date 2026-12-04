@@ -106,7 +106,7 @@ component RecentCard inherits Rectangle {
         background: ta.has-hover ? Palette.text.with-alpha(0.04) : transparent;
         animate background { duration: Theme.fast; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.open(); } }
     // Material con borde: el hijo no se mete dentro del borde.
     HorizontalLayout {
         padding: 12px;
@@ -118,7 +118,7 @@ component RecentCard inherits Rectangle {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Txt { text: root.item.name; style: Type.title-small; }
+            name := Txt { text: root.item.name; style: Type.title-small; }
             Rectangle { height: 2px; }
             Txt { text: Fmt.version-line(root.item.mc, root.item.loader); style: Type.body-small; color: Palette.text-secondary; }
             Txt { text: Fmt.relative(root.item.last-ago); style: Type.body-small; color: Palette.text-muted; }
@@ -414,6 +414,9 @@ component PickerMenu inherits Rectangle {
 component HeroCard inherits Rectangle {
     property <InstanceItem> item: HomeState.hero;
     property <bool> failed: item.launch.phase == LaunchPhase.error && HomeState.hero-failure.present;
+    // Alto mínimo para que la cabecera y el bloque de abajo no se pisen
+    // (relleno 32 + 32, cabecera 40, 16 de aire y el borde).
+    out property <length> needed: 32px + 40px + 16px + bottom.preferred-height + 32px + 2px;
     border-radius: Theme.radius-panel + 4px;
     // Para la sombra (queda tapado por el paisaje).
     background: Palette.background-deep;
@@ -548,11 +551,18 @@ component HeroCard inherits Rectangle {
 
 export component HomePage inherits Rectangle {
     in property <AccountChip> account;
+    // Columna de la tarjeta grande: lo que queda junto a la lateral de 296.
+    property <length> main-w: root.width - 64px - 24px - 296px;
+    // Recientes que caben sin recortar el nombre: tres, o dos si es estrecha.
+    property <int> recent-cols: main-w >= 780px ? 3 : 2;
+    property <length> hero-needed;
+    // Cabecera (86) + tarjeta + recientes (24 + 48 + 12 + 78) + 32 de pie.
+    property <length> main-needed: 86px + hero-needed + (HomeState.recent.length > 0 ? 162px : 0) + 32px;
     Flickable {
         width: parent.width;
         height: parent.height;
         content-width: self.width;
-        content-height: max(self.height, 540px, sidebar.preferred-height + 108px);
+        content-height: max(self.height, 540px, sidebar.preferred-height + 108px, root.main-needed);
         VerticalLayout {
             width: parent.content-width;
             height: parent.content-height;
@@ -600,7 +610,11 @@ export component HomePage inherits Rectangle {
                         }
                     }
                     if HomeState.state == LoadState.ready && HomeState.has-hero: VerticalLayout {
-                        HeroCard { vertical-stretch: 1; }
+                        HeroCard {
+                            vertical-stretch: 1;
+                            init => { root.hero-needed = self.needed; }
+                            changed needed => { root.hero-needed = self.needed; }
+                        }
                         if HomeState.recent.length > 0: VerticalLayout {
                             Rectangle { height: 24px; }
                             HorizontalLayout {
@@ -613,18 +627,20 @@ export component HomePage inherits Rectangle {
                                 }
                             }
                             Rectangle { height: 12px; }
-                            recent-row := HorizontalLayout {
-                                spacing: 16px;
-                                for r in HomeState.recent: RecentCard {
-                                    // Siempre un tercio (Expanded), mida lo que mida el texto.
-                                    width: (recent-row.width - 32px) / 3;
+                            // Fila a mano (no un layout): las que no caben no ocupan sitio.
+                            recent-row := Rectangle {
+                                property <length> card-w: (self.width - (root.recent-cols - 1) * 16px) / root.recent-cols;
+                                height: 78px;
+                                for r[i] in HomeState.recent: RecentCard {
+                                    // Siempre la misma fracción (Expanded), mida lo que mida el texto.
+                                    x: i * (recent-row.card-w + 16px);
+                                    width: recent-row.card-w;
+                                    visible: i < root.recent-cols;
                                     item: r;
                                     accessible-id: "recent";
                                     open => { HomeState.open(r.id); }
                                     play => { HomeState.play(r.id); }
                                 }
-                                // Huecos de las que faltan.
-                                for i in max(0, 3 - HomeState.recent.length): Rectangle { width: (recent-row.width - 32px) / 3; }
                             }
                         }
                     }

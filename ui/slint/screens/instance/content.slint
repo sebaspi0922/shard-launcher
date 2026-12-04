@@ -360,9 +360,14 @@ export component ContentTab inherits Rectangle {
                     clicked => { InstContentState.select-filter(i); }
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
+            // Hueco mínimo de 8 entre las píldoras y el filtro.
+            Rectangle { horizontal-stretch: 1; min-width: 8px; }
             TextField {
-                width: 230px;
+                // 230; cede (hasta 120) si la fila no cabe en la ventana.
+                horizontal-stretch: 0;
+                min-width: 120px;
+                preferred-width: 230px;
+                max-width: 230px;
                 placeholder: @tr("contentFilterHint");
                 prefix-icon: Icons.search;
                 accessible-id: "content-search";

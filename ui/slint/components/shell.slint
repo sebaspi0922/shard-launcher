@@ -131,7 +131,6 @@ component RailItem inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     callback clicked;
-    width: 76px;
     height: 54px;
     accessible-role: tab;
     accessible-label: label;
@@ -172,13 +171,14 @@ export component NavRail inherits Rectangle {
     callback navigate(Route);
     callback account-clicked;
     callback toggle-max;
+    // Ancho del raíl: lo decide la ventana (más estrecho en ventanas pequeñas).
     width: 76px;
     background: Palette.background-deep.with-alpha(0.55);
     accessible-role: tab-list;
     Rectangle { x: parent.width - 1px; width: 1px; background: Palette.border; }
     VerticalLayout {
         alignment: start;
-        width: 76px;
+        width: root.width;
         Rectangle {
             height: 72px;
             WindowMoveArea {
@@ -204,7 +204,7 @@ export component NavRail inherits Rectangle {
     }
     VerticalLayout {
         alignment: end;
-        width: 76px;
+        width: root.width;
         padding-bottom: 16px;
         RailItem { glyph: Icons.settings; label: @tr("navSettings"); selected: route == Route.settings; clicked => { navigate(Route.settings); } }
         Rectangle { height: 8px; }

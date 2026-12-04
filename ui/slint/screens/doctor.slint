@@ -238,7 +238,9 @@ export component DoctorLayer inherits Rectangle {
             body: @tr("doctorHealthyBody");
         }
         if DoctorState.state == LoadState.ready && DoctorState.diagnoses.length > 0: Flickable {
-            height: min(520px, list.preferred-height);
+            // Tope de 520, o lo que deje la ventana (208 = cabecera, acciones
+            // y márgenes del diálogo) para que los botones no queden fuera.
+            height: min(520px, list.preferred-height, max(120px, root.height - 208px));
             list := VerticalLayout {
                 HorizontalLayout {
                     spacing: 8px;

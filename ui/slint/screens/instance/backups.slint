@@ -519,7 +519,8 @@ export component BackupsTab inherits Rectangle {
         }
         Rectangle { width: 20px; }
         VerticalLayout {
-            width: 330px;
+            // 330; en ventanas estrechas cede sitio a la lista (mínimo 280).
+            width: min(330px, max(280px, root.width * 0.34));
             alignment: start;
             if BackupsState.settings-ready: AutoSettings { }
         }
