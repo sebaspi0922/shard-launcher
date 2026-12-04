@@ -2,7 +2,7 @@
   "todos": {
     "casos": 70,
     "causa_top1": 81.4,
-    "culpable": 65.1,
+    "culpable": 67.4,
     "arreglo": 66.7,
     "falsos_positivos": 2.9,
     "desconocido": 8.6
@@ -10,7 +10,7 @@
   "ajuste": {
     "casos": 56,
     "causa_top1": 85.7,
-    "culpable": 62.9,
+    "culpable": 65.7,
     "arreglo": 69.6,
     "falsos_positivos": 1.8,
     "desconocido": 5.4
