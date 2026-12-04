@@ -528,6 +528,9 @@ mod tests {
         unsafe { std::env::remove_var(MANIFEST_URL_ENV) };
     }
 
+    // La firma nombra el paquete con el sistema donde corre (`linux-…-appimage`):
+    // el AppImage solo existe en Linux.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn instala_el_appimage_firmado() {
         let server = MockServer::start().await;

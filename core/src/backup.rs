@@ -1175,7 +1175,7 @@ mod tests {
         fn go(base: &Path, dir: &Path, out: &mut BTreeMap<String, Option<String>>) {
             for e in fs::read_dir(dir).unwrap() {
                 let p = e.unwrap().path();
-                let rel = p.strip_prefix(base).unwrap().display().to_string();
+                let rel = path_to_slash(p.strip_prefix(base).unwrap());
                 if p.is_dir() {
                     out.insert(rel, None);
                     go(base, &p, out);

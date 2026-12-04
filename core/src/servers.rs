@@ -1275,7 +1275,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         drop(listener);
-        let status = ping_server_with(&address, &fast()).await.unwrap();
+        // Windows reintenta unos 2 s antes de dar el puerto por cerrado.
+        let patient = PingOptions {
+            connect_timeout: Duration::from_secs(10),
+            ..fast()
+        };
+        let status = ping_server_with(&address, &patient).await.unwrap();
         assert!(!status.online);
         assert!(status.error.unwrap().contains("no se pudo conectar"));
 
