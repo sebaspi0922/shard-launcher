@@ -319,3 +319,82 @@ async fn progreso_y_error_de_horizon_prepare() {
     assert_eq!(err.kind(), "horizon_prepare_failed");
     assert!(err.to_string().contains("falta el jar"));
 }
+
+#[tokio::test]
+async fn shaders_de_horizon_uno_activo_y_archivos_locales() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let src = tempfile::tempdir().unwrap();
+    let local = src.path().join("nightly-x");
+    fake_build(&local);
+    let build = core
+        .import_horizon_build(&local, None, false)
+        .await
+        .unwrap();
+    let (inst, _) = core
+        .create_horizon_instance("H", &build.tag, false)
+        .await
+        .unwrap();
+    let inst = inst.unwrap();
+
+    // Añadir desde archivos: el tipo sale de la extensión.
+    for name in ["lumina.hshader", "warm.hshader", "packs.zip"] {
+        std::fs::write(src.path().join(name), name).unwrap();
+        core.content()
+            .add_file(&inst.id, &src.path().join(name), None)
+            .await
+            .unwrap();
+    }
+    std::fs::write(src.path().join("mod.jar"), "x").unwrap();
+    let err = core
+        .content()
+        .add_file(&inst.id, &src.path().join("mod.jar"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    let err = core
+        .content()
+        .add_file(&inst.id, &src.path().join("packs.zip"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "ya existe");
+
+    let enabled = |list: &[crate::content::InstalledContent]| {
+        list.iter()
+            .filter(|c| c.enabled)
+            .map(|c| format!("{}/{}", c.kind.as_str(), c.file))
+            .collect::<Vec<_>>()
+    };
+    let list = core.content().list(&inst.id).await.unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(
+        enabled(&list),
+        ["resourcepack/packs.zip"],
+        "sin shader elegido"
+    );
+
+    core.content()
+        .set_enabled(&inst.id, "shader/warm.hshader", true)
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    let text = std::fs::read_to_string(game.join("horizon-graphics.txt")).unwrap();
+    assert_eq!(text, "pickedShaderPack:warm.hshader\n");
+    core.content()
+        .set_enabled(&inst.id, "shader/lumina.hshader", true)
+        .await
+        .unwrap();
+    let list = core.content().list(&inst.id).await.unwrap();
+    assert_eq!(
+        enabled(&list),
+        ["resourcepack/packs.zip", "shader/lumina.hshader"]
+    );
+
+    core.content()
+        .set_enabled(&inst.id, "shader/lumina.hshader", false)
+        .await
+        .unwrap();
+    assert_eq!(core.horizon_shader(&inst).await.unwrap(), None);
+    // Los archivos siguen ahí: solo cambia cuál se carga.
+    assert!(game.join("shaderpacks/lumina.hshader").is_file());
+}

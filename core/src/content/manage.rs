@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, load_index, update_index};
+use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
@@ -89,9 +90,11 @@ fn classify(kind: ContentKind, name: &str, is_dir: bool) -> Option<(String, bool
         .map(str::to_ascii_lowercase);
     let ok = match kind {
         ContentKind::Mod => !is_dir && matches!(ext.as_deref(), Some("jar" | "zip" | "litemod")),
-        ContentKind::ResourcePack | ContentKind::Shader | ContentKind::Datapack => {
+        ContentKind::ResourcePack | ContentKind::Datapack => {
             is_dir || ext.as_deref() == Some("zip")
         }
+        // `.hshader`: shader packs de Horizon.
+        ContentKind::Shader => is_dir || matches!(ext.as_deref(), Some("zip" | "hshader")),
         ContentKind::Modpack => false,
     };
     ok.then(|| (base.to_owned(), enabled))
@@ -230,6 +233,13 @@ impl Content {
         out.sort_by(|a, b| {
             (a.kind.as_str(), a.file.to_lowercase()).cmp(&(b.kind.as_str(), b.file.to_lowercase()))
         });
+        // Horizon carga un solo shader: «activo» es el elegido en horizon-graphics.txt.
+        if inst.game.loader == LoaderKind::Horizon {
+            let picked = self.core.horizon_shader(&inst).await?;
+            for c in out.iter_mut().filter(|c| c.kind == ContentKind::Shader) {
+                c.enabled = c.enabled && picked.as_deref() == Some(c.file.as_str());
+            }
+        }
         Ok(out)
     }
 
@@ -237,6 +247,54 @@ impl Content {
     pub async fn find(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let list = self.list(instance).await?;
         resolve_one(&list, file).cloned()
+    }
+
+    /// Copia un archivo local (`.zip`, `.hshader`) a la carpeta de su tipo.
+    /// Sin `kind`, `.hshader` es shader y `.zip` paquete de recursos.
+    pub async fn add_file(
+        &self,
+        instance: &str,
+        source: &Path,
+        kind: Option<ContentKind>,
+    ) -> Result<InstalledContent> {
+        let inst = self.core.find_instance(instance).await?;
+        let name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::InvalidPath(format!("nombre no válido: {}", source.display())))?;
+        let name = single_segment(name)?.to_owned();
+        let kind = match kind {
+            Some(k) => k,
+            None if name.to_ascii_lowercase().ends_with(".hshader") => ContentKind::Shader,
+            None => ContentKind::ResourcePack,
+        };
+        if !matches!(
+            kind,
+            ContentKind::ResourcePack | ContentKind::Shader | ContentKind::Mod
+        ) || classify(kind, &name, false).is_none_or(|(_, enabled)| !enabled)
+        {
+            return Err(Error::InvalidInput(format!(
+                "{name} no es un archivo de {}",
+                kind.as_str()
+            )));
+        }
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let dest = content_path(&game_dir, kind, &name)?;
+        for p in [&dest, &disabled_path(&dest)] {
+            if tokio::fs::try_exists(p).await.unwrap_or(false) {
+                return Err(Error::InvalidInput(format!("ya existe {name}")));
+            }
+        }
+        if let Some(dir) = dest.parent() {
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|e| Error::io(dir, e))?;
+        }
+        tokio::fs::copy(source, &dest)
+            .await
+            .map_err(|e| Error::io(source, e))?;
+        let list = self.list(&inst.id).await?;
+        Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
 
     /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`).
@@ -252,6 +310,11 @@ impl Content {
         let mut item = resolve_one(&list, file)?.clone();
         if item.enabled == enabled {
             return Ok(item);
+        }
+        if inst.game.loader == LoaderKind::Horizon && item.kind == ContentKind::Shader {
+            return self
+                .set_horizon_shader_enabled(&inst, &game_dir, item, enabled)
+                .await;
         }
         let active = content_path(&game_dir, item.kind, &item.file)?;
         let disabled = disabled_path(&active);
@@ -282,6 +345,33 @@ impl Content {
             Ok(())
         })
         .await?;
+        Ok(item)
+    }
+
+    /// Horizon: activar un shader es elegirlo (y sacarlo de `.disabled` si
+    /// hace falta); desactivarlo deja la instancia sin shader.
+    async fn set_horizon_shader_enabled(
+        &self,
+        inst: &crate::instance::Instance,
+        game_dir: &Path,
+        mut item: InstalledContent,
+        enabled: bool,
+    ) -> Result<InstalledContent> {
+        if enabled {
+            let active = content_path(game_dir, item.kind, &item.file)?;
+            let disabled = disabled_path(&active);
+            if !tokio::fs::try_exists(&active).await.unwrap_or(false)
+                && tokio::fs::try_exists(&disabled).await.unwrap_or(false)
+            {
+                tokio::fs::rename(&disabled, &active)
+                    .await
+                    .map_err(|e| Error::io(&disabled, e))?;
+            }
+            self.core.set_horizon_shader(inst, Some(&item.file)).await?;
+        } else {
+            self.core.set_horizon_shader(inst, None).await?;
+        }
+        item.enabled = enabled;
         Ok(item)
     }
 

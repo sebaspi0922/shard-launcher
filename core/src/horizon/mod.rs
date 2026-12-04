@@ -10,6 +10,7 @@
 //! La sesión llega a `horizon-client` por stdin, nunca por argumentos.
 
 pub mod api;
+pub mod graphics;
 pub mod release;
 
 use std::path::{Path, PathBuf};
