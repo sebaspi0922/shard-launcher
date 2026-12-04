@@ -248,3 +248,81 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
         ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
     );
 }
+
+// --- sonda -----------------------------------------------------------------------------
+
+fn log(tx: &tokio::sync::broadcast::Sender<Event>, game_id: u64, line: &str) {
+    tx.send(Event::GameLog {
+        game_id,
+        stream: crate::events::LogStream::Stdout,
+        line: line.into(),
+    })
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn la_sonda_no_confunde_tardar_con_fallar() {
+    // Un pack grande que no llega al menú antes del límite no «falla»: se
+    // corta con un error y la bisección no culpa a ningún mod.
+    let (tx, mut rx) = tokio::sync::broadcast::channel(16);
+    log(&tx, 7, "[main/INFO]: Loading 412 mods");
+    let r = watch_probe(&mut rx, 7, Duration::from_secs(240)).await;
+    assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn la_sonda_ve_la_pantalla_de_error_de_forge() {
+    // Forge y NeoForge muestran su pantalla de error después del motor de sonido.
+    let (tx, mut rx) = tokio::sync::broadcast::channel(16);
+    log(&tx, 7, "[Render thread/INFO]: Sound engine started");
+    log(
+        &tx,
+        7,
+        "[Render thread/FATAL] [net.minecraftforge.fml.ModLoader/LOADING]: Failed to complete lifecycle event LOAD_REGISTRIES, 1 errors found",
+    );
+    assert!(
+        !watch_probe(&mut rx, 7, Duration::from_secs(240))
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn la_sonda_da_por_bueno_el_menu() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel(16);
+    log(&tx, 8, "[main/INFO]: Sound engine started"); // otro juego
+    log(&tx, 7, "[Render thread/INFO]: Sound engine started");
+    assert!(
+        watch_probe(&mut rx, 7, Duration::from_secs(240))
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn no_empieza_si_un_mod_tiene_tambien_su_copia_desactivada() {
+    // Con `a.jar` y un `a.jar.disabled` viejo, `a.jar` no se podría desactivar.
+    let (_tmp, core, id, game) = setup().await;
+    std::fs::write(game.join("mods/a.jar.disabled"), b"viejo").unwrap();
+    let mut calls = 0;
+    let err = core
+        .bisect_with(&id, async |_: &BTreeSet<String>| {
+            calls += 1;
+            Ok(true)
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+    assert_eq!(calls, 0);
+    assert_eq!(
+        listing(&game.join("mods")),
+        [
+            "a.jar",
+            "a.jar.disabled",
+            "apagado.jar.disabled",
+            "b.jar",
+            "malo.jar"
+        ]
+    );
+    assert!(!core.bisect_dir(&id).unwrap().exists());
+}

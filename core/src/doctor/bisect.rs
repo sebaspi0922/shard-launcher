@@ -26,6 +26,9 @@ const SNAPSHOT_DIR: &str = ".doctor-bisect";
 const SNAPSHOT_FILES: [&str; 3] = ["options.txt", "optionsof.txt", "optionsshaders.txt"];
 /// Líneas del log que solo salen cuando el juego ya está en el menú (minúsculas).
 const MENU_MARKERS: [&str; 2] = ["sound engine started", "openal initialized"];
+/// Líneas de un error de carga de mods de Forge o NeoForge (minúsculas): su
+/// pantalla de error sale después del motor de sonido.
+const LOAD_ERROR_MARKERS: [&str; 2] = ["loadingerrorscreen", "failed to complete lifecycle event"];
 /// Tras llegar al menú se espera esto por si se cierra enseguida.
 const GRACE: Duration = Duration::from_secs(8);
 
@@ -372,6 +375,21 @@ impl Core {
                 "la instancia no tiene mods activos que probar".into(),
             ));
         }
+        // Si ya existe `x.jar.disabled`, `x.jar` no se podría desactivar.
+        let clashes: Vec<&String> = enabled
+            .iter()
+            .filter(|f| mods_dir.join(format!("{f}.disabled")).exists())
+            .collect();
+        if !clashes.is_empty() {
+            return Err(Error::InvalidInput(format!(
+                "estos mods tienen también una copia .disabled y no se podrían desactivar; borra una de las dos: {}",
+                clashes
+                    .iter()
+                    .map(|f| f.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
         let deps = dependency_map(&read_mods_dir(&mods_dir).await?);
         self.take_bisect_snapshot(&inst.id, &enabled).await?;
 
@@ -437,30 +455,7 @@ impl Core {
         let info = self
             .launch_now(instance_id, LaunchOptions::default())
             .await?;
-        let deadline = tokio::time::Instant::now() + timeout;
-        let mut menu_at: Option<tokio::time::Instant> = None;
-        let started = loop {
-            let until = match menu_at {
-                Some(t) => (t + GRACE).min(deadline),
-                None => deadline,
-            };
-            match tokio::time::timeout_at(until, events.recv()).await {
-                // Se acabó el tiempo: arrancó si ya pasó por el menú.
-                Err(_) => break menu_at.is_some(),
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
-                Ok(Err(_)) => break false,
-                Ok(Ok(Event::GameLog { game_id, line, .. })) if game_id == info.game_id => {
-                    let l = line.to_lowercase();
-                    if menu_at.is_none() && MENU_MARKERS.iter().any(|m| l.contains(m)) {
-                        menu_at = Some(tokio::time::Instant::now());
-                    }
-                }
-                Ok(Ok(Event::GameExited { game_id, .. })) if game_id == info.game_id => {
-                    return Ok(false);
-                }
-                Ok(Ok(_)) => {}
-            }
-        };
+        let started = watch_probe(&mut events, info.game_id, timeout).await;
         terminate(info.pid);
         // Espera a que salga del todo antes de tocar los archivos.
         let wait = tokio::time::Instant::now() + Duration::from_secs(20);
@@ -471,8 +466,53 @@ impl Core {
                 _ => break,
             }
         }
-        Ok(started)
+        started
     }
+}
+
+/// Espera a que el juego `game_id` llegue al menú (`true`) o se cierre antes
+/// (`false`), con `timeout` como máximo.
+async fn watch_probe(
+    events: &mut tokio::sync::broadcast::Receiver<Event>,
+    game_id: u64,
+    timeout: Duration,
+) -> Result<bool> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut menu_at: Option<tokio::time::Instant> = None;
+    let started = loop {
+        let until = match menu_at {
+            Some(t) => (t + GRACE).min(deadline),
+            None => deadline,
+        };
+        match tokio::time::timeout_at(until, events.recv()).await {
+            Err(_) if menu_at.is_some() => break true,
+            // Tardar no es fallar: un pack lento no debe culpar a ningún mod.
+            Err(_) => {
+                return Err(Error::InvalidInput(format!(
+                    "el juego no llegó al menú en {} s; prueba con un --timeout mayor",
+                    timeout.as_secs()
+                )));
+            }
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+            Ok(Err(_)) => break false,
+            Ok(Ok(Event::GameLog {
+                game_id: id, line, ..
+            })) if id == game_id => {
+                let l = line.to_lowercase();
+                if LOAD_ERROR_MARKERS.iter().any(|m| l.contains(m)) {
+                    break false;
+                }
+                if menu_at.is_none() && MENU_MARKERS.iter().any(|m| l.contains(m)) {
+                    menu_at = Some(tokio::time::Instant::now());
+                }
+            }
+            Ok(Ok(Event::GameExited { game_id: id, .. })) if id == game_id => {
+                return Ok(false);
+            }
+            Ok(Ok(_)) => {}
+        }
+    };
+    Ok(started)
 }
 
 /// Cierra el juego (y su grupo de procesos).
