@@ -495,6 +495,55 @@ mod tests {
         assert_eq!(from("/home/a/shard/target/release/shard-ui", false), None);
     }
 
+    /// Rutas de verdad de Windows, con `\` (solo separa carpetas en Windows).
+    #[cfg(windows)]
+    #[test]
+    fn detecta_el_paquete_por_la_ruta_de_windows() {
+        let from = |exe: &str, uninstaller| Package::from_exe(Path::new(exe), uninstaller);
+        assert_eq!(
+            from(
+                r"C:\Users\a\AppData\Local\Programs\Shard\shard-ui.exe",
+                true
+            ),
+            Some(Package::WindowsInstaller)
+        );
+        assert_eq!(
+            from(
+                r"C:\Users\a\Downloads\Shard-0.1.1-windows-x86_64\shard-ui.exe",
+                false
+            ),
+            Some(Package::Archive)
+        );
+        assert_eq!(
+            from(r"C:\src\shard\target\release\shard-ui.exe", false),
+            None
+        );
+    }
+
+    #[test]
+    fn claves_del_manifiesto_por_plataforma() {
+        // Las cinco que el workflow de releases exige en latest.json.
+        let key = |p: Package, os, arch| p.artifact_key_for(os, arch).unwrap();
+        let appimage = Package::AppImage { path: "/x".into() };
+        assert_eq!(key(appimage, "linux", "x86_64"), "linux-x86_64-appimage");
+        assert_eq!(key(Package::Archive, "linux", "x86_64"), "linux-x86_64-tar");
+        assert_eq!(
+            key(Package::WindowsInstaller, "windows", "x86_64"),
+            "windows-x86_64-nsis"
+        );
+        assert_eq!(
+            key(Package::Archive, "windows", "x86_64"),
+            "windows-x86_64-zip"
+        );
+        for arch in ["x86_64", "aarch64"] {
+            assert_eq!(key(Package::MacApp, "macos", arch), "macos-universal-dmg");
+        }
+        assert_eq!(
+            Package::Unpackaged.artifact_key_for("linux", "x86_64"),
+            None
+        );
+    }
+
     #[test]
     fn clave_de_release_valida() {
         assert!(minisign_verify::PublicKey::from_base64(PUBLIC_KEY).is_ok());
@@ -512,11 +561,18 @@ mod tests {
         let key = Package::AppImage { path: "/x".into() }
             .artifact_key()
             .unwrap();
+        let file = |url: String| serde_json::json!({"url": url, "size": 1, "sha256": "00", "signature": "x"});
+        // Los paquetes de Windows y macOS, con la clave del sistema donde corre
+        // la prueba (CI la corre en los tres).
+        let others = [Package::WindowsInstaller, Package::Archive, Package::MacApp];
+        let mut files = serde_json::Map::new();
+        files.insert(key.clone(), file(format!("{}/a", server.uri())));
+        for p in &others {
+            let k = p.artifact_key().unwrap();
+            files.insert(k.clone(), file(format!("https://dl.example/{k}")));
+        }
         let manifest = serde_json::json!({
-            "schema": 1, "version": "0.2.0", "notes": "Novedades",
-            "files": { key.clone(): {
-                "url": format!("{}/a", server.uri()), "size": 1, "sha256": "00", "signature": "x"
-            }}
+            "schema": 1, "version": "0.2.0", "notes": "Novedades", "files": files
         });
         // Como GitHub: el enlace de la release redirige al archivo.
         Mock::given(method("GET"))
@@ -551,6 +607,26 @@ mod tests {
             .unwrap();
         assert!(!dev.can_install());
         assert_eq!(dev.download_url(), DOWNLOAD_PAGE);
+
+        // Cada paquete enlaza el suyo y no se instala desde la app.
+        for p in &others {
+            let info = core.check_update("0.1.0", p).await.unwrap().unwrap();
+            let k = p.artifact_key().unwrap();
+            assert_eq!(
+                info.download_url(),
+                format!("https://dl.example/{k}"),
+                "{p:?}"
+            );
+            assert!(!info.can_install(), "{p:?}");
+        }
+        // Si al manifiesto le falta la clave, la página de descargas.
+        let missing = core
+            .check_update("0.1.0", &Package::Flatpak)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(missing.artifact.is_none());
+        assert_eq!(missing.download_url(), DOWNLOAD_PAGE);
         unsafe { std::env::remove_var(MANIFEST_URL_ENV) };
     }
 
