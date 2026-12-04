@@ -233,6 +233,12 @@ impl Content {
         Ok(out)
     }
 
+    /// El archivo de contenido con ese nombre (o `tipo/nombre`).
+    pub async fn find(&self, instance: &str, file: &str) -> Result<InstalledContent> {
+        let list = self.list(instance).await?;
+        resolve_one(&list, file).cloned()
+    }
+
     /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`).
     pub async fn set_enabled(
         &self,

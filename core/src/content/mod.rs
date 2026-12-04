@@ -406,6 +406,10 @@ impl Core {
         self.content().icons(instance).await
     }
 
+    pub async fn find_content(&self, instance: &str, file: &str) -> Result<InstalledContent> {
+        self.content().find(instance, file).await
+    }
+
     pub async fn set_content_enabled(
         &self,
         instance: &str,
