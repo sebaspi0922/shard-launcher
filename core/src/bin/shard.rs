@@ -120,6 +120,9 @@ enum Command {
         #[arg(long, value_name = "ID")]
         fix: Option<String>,
     },
+    /// Skill `shard` para agentes (Claude Code, Codex…).
+    #[command(subcommand)]
+    Skill(SkillCmd),
     /// Busca una versión nueva de la app en el manifiesto de releases.
     Update {
         /// Versión con la que comparar (por defecto, la del núcleo).
@@ -130,6 +133,22 @@ enum Command {
         install: bool,
     },
 }
+
+#[derive(Subcommand)]
+enum SkillCmd {
+    /// Copia la skill a `<destino>/shard/SKILL.md` (la sobrescribe si cambió).
+    Install {
+        /// `claude` (~/.claude/skills), `codex` (~/.codex/skills) o la carpeta
+        /// de skills que se quiera.
+        #[arg(default_value = "claude")]
+        dest: String,
+    },
+    /// Imprime la skill.
+    Show,
+}
+
+/// La skill que se instala (skills/shard/SKILL.md del repo).
+const SKILL_MD: &str = include_str!("../../../skills/shard/SKILL.md");
 
 #[derive(Subcommand)]
 enum ContentCmd {
@@ -778,6 +797,10 @@ fn init_tracing(verbose: u8) {
 }
 
 async fn run(cli: Cli, out: &Out) -> Result<()> {
+    // No necesita el directorio de datos.
+    if let Command::Skill(cmd) = &cli.command {
+        return skill(out, cmd);
+    }
     let offline = cli.offline;
     let core = Core::open(Options {
         data_dir: cli.data_dir,
@@ -825,6 +848,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 println!("Clave de CurseForge borrada.")
             });
         }
+        Command::Skill(_) => unreachable!("se atiende antes de abrir el núcleo"),
         Command::Account(cmd) => account(&core, out, cmd).await?,
         Command::Skin(cmd) => {
             let profile = match cmd {
@@ -1609,6 +1633,68 @@ fn spawn_progress(core: &Core, quiet: bool) -> tokio::task::JoinHandle<()> {
             }
         }
     })
+}
+
+fn skill(out: &Out, cmd: &SkillCmd) -> Result<()> {
+    match cmd {
+        SkillCmd::Show => {
+            out.value(&serde_json::json!({ "skill": SKILL_MD }), || {
+                print!("{SKILL_MD}")
+            });
+        }
+        SkillCmd::Install { dest } => {
+            let dir = skill_dir(dest, |k| std::env::var_os(k), home_dir())?;
+            let file = dir.join("shard").join("SKILL.md");
+            let changed = std::fs::read_to_string(&file).ok().as_deref() != Some(SKILL_MD);
+            if changed {
+                let parent = file.parent().expect("tiene carpeta");
+                std::fs::create_dir_all(parent).map_err(|e| Error::Io {
+                    path: parent.to_path_buf(),
+                    source: e,
+                })?;
+                std::fs::write(&file, SKILL_MD).map_err(|e| Error::Io {
+                    path: file.clone(),
+                    source: e,
+                })?;
+            }
+            out.value(
+                &serde_json::json!({ "path": file, "changed": changed }),
+                || {
+                    if changed {
+                        println!("Skill instalada en {}.", file.display());
+                    } else {
+                        println!("La skill ya estaba al día en {}.", file.display());
+                    }
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+fn home_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
+}
+
+/// Carpeta de skills del destino: `claude` respeta `CLAUDE_CONFIG_DIR` y
+/// `codex` respeta `CODEX_HOME`; cualquier otra cosa es una ruta.
+fn skill_dir(
+    dest: &str,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Result<PathBuf> {
+    let (var, default) = match dest {
+        "claude" => ("CLAUDE_CONFIG_DIR", ".claude"),
+        "codex" => ("CODEX_HOME", ".codex"),
+        path => return Ok(PathBuf::from(path)),
+    };
+    let base = match env(var).filter(|v| !v.is_empty()) {
+        Some(v) => PathBuf::from(v),
+        None => home
+            .ok_or_else(|| Error::InvalidInput("no se encuentra la carpeta personal".into()))?
+            .join(default),
+    };
+    Ok(base.join("skills"))
 }
 
 /// Rechaza versiones de Minecraft que no están en el manifiesto de Mojang. Si
@@ -2828,6 +2914,32 @@ mod tests {
         // Sin avisos no se añade la clave.
         let (v, _) = with_warnings(serde_json::json!({"a": 1}), Vec::new());
         assert!(v.get("warnings").is_none());
+    }
+
+    #[test]
+    fn destinos_de_la_skill() {
+        let home = Some(PathBuf::from("/h"));
+        let none = |_: &str| None;
+        assert_eq!(
+            skill_dir("claude", none, home.clone()).unwrap(),
+            PathBuf::from("/h/.claude/skills")
+        );
+        assert_eq!(
+            skill_dir("codex", none, home.clone()).unwrap(),
+            PathBuf::from("/h/.codex/skills")
+        );
+        let codex_home = |k: &str| (k == "CODEX_HOME").then(|| "/c".into());
+        assert_eq!(
+            skill_dir("codex", codex_home, home.clone()).unwrap(),
+            PathBuf::from("/c/skills")
+        );
+        assert_eq!(
+            skill_dir("/tmp/x", none, None).unwrap(),
+            PathBuf::from("/tmp/x")
+        );
+        assert!(skill_dir("claude", none, None).is_err());
+        // La skill incluida tiene el formato de Agent Skills.
+        assert!(SKILL_MD.starts_with("---\nname: shard\ndescription: "));
     }
 
     #[test]
