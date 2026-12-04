@@ -339,6 +339,35 @@ re!(SUSPECTED, r"(?im)^\s*suspected mods?:\s*(.+)$");
 re!(PAREN, r"\(([a-z0-9_\-]+)\)");
 re!(FRAME, r"(?m)^\s*at ([\w$.]+)\.[\w$<>]+\(");
 
+/// El archivo activo del mod con ese id: por los metadatos del jar o, sin
+/// ellos, el único cuyo nombre empieza por el id (con dos no se adivina:
+/// `sodium` también es prefijo de `sodium-extra`).
+fn suspected_file<'m>(input: &'m DoctorInput, id: &str) -> Option<&'m ModFile> {
+    let enabled = || input.mods.iter().filter(|m| m.enabled);
+    let by_meta = input.jars.iter().flatten().find_map(|j| match j {
+        JarMeta::Mods { mods, .. } => {
+            let own = mods.first()?;
+            (own.id.to_lowercase() == id).then_some(own.file.as_str())
+        }
+        JarMeta::Corrupt { .. } => None,
+    });
+    if let Some(file) = by_meta {
+        return enabled().find(|m| m.file_name == file);
+    }
+    let n = id.replace(['_', '-'], "");
+    let mut matches = enabled().filter(|m| {
+        let s: String = m
+            .file_name
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        s.starts_with(&n)
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
 /// El crash ocurrió en el código de un mod: el que nombra el crash report
 /// («Suspected Mods») o el dueño del primer marco que no es de la plataforma.
 pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
@@ -357,16 +386,7 @@ pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
             })
             .collect();
         if let [id] = ids.as_slice() {
-            let n = id.replace(['_', '-'], "");
-            culprit = input.mods.iter().filter(|m| m.enabled).find(|m| {
-                let s: String = m
-                    .file_name
-                    .to_lowercase()
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric())
-                    .collect();
-                s.starts_with(&n)
-            });
+            culprit = suspected_file(input, id);
         }
     }
     if culprit.is_none() {

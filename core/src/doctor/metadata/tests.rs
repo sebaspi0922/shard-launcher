@@ -431,3 +431,29 @@ fn un_mod_de_otra_version_no_arrastra_mas_diagnosticos() {
     assert_eq!(kinds(&ds), ["dependency_version_mismatch"]);
     assert_eq!(ds[0].culprit.as_deref(), Some("iris-viejo.jar"));
 }
+
+#[test]
+fn neoforge_1_20_1_es_forge_para_los_mods_de_forge() {
+    // NeoForge 47.x (1.20.1) carga los mods de Forge y se presenta como `forge`.
+    let jei = jar(&[(
+        "META-INF/mods.toml",
+        br#"
+modLoader="javafml"
+loaderVersion="[47,)"
+[[mods]]
+modId="jei"
+version="15.2.0.27"
+[[dependencies.jei]]
+modId="forge"
+mandatory=true
+versionRange="[47.1.3,)"
+"#,
+    )]);
+    let target = Target {
+        mc: "1.20.1",
+        loader: LoaderKind::NeoForge,
+        loader_version: Some("47.1.106"),
+    };
+    let ds = check(&[read("jei.jar", jei)], &target, &[]);
+    assert_eq!(kinds(&ds), [] as [&str; 0]);
+}
