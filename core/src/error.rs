@@ -80,6 +80,15 @@ pub enum Error {
 
     #[error("{0}")]
     InvalidInput(String),
+
+    #[error("la firma de {what} no es válida: no se instaló")]
+    SignatureInvalid { what: String },
+
+    #[error("build de Horizon no compatible: {0}")]
+    HorizonIncompatible(String),
+
+    #[error("horizon-prepare falló: {0}")]
+    HorizonPrepareFailed(String),
 }
 
 impl Error {
@@ -104,6 +113,9 @@ impl Error {
             Error::CurseForgeKeyMissing => "curseforge_key_missing",
             Error::UpdateRejected(_) => "update_rejected",
             Error::InvalidInput(_) => "invalid_input",
+            Error::SignatureInvalid { .. } => "signature_invalid",
+            Error::HorizonIncompatible(_) => "horizon_incompatible",
+            Error::HorizonPrepareFailed(_) => "horizon_prepare_failed",
         }
     }
 

@@ -29,6 +29,8 @@ md-5 = "0.11.0"
 minecraft-auth = "0.1.1"
 minisign-verify = "0.3.0"
 regex = "1.13.1"
+# Firma Ed25519 de las releases de Horizon (ya llega con hickory).
+ring = "0.17.14"
 # Servidor MCP de `shard mcp` (sin chrono: RUSTSEC-2026-0543).
 rmcp = { version = "3.12.1", default-features = false, features = ["base64", "macros", "server", "transport-io"], optional = true }
 reqwest = { version = "0.13.5", features = ["json", "form", "stream", "gzip", "multipart"] }

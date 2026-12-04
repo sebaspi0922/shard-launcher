@@ -71,6 +71,7 @@ impl Core {
                 .loader_version
                 .clone()
                 .ok_or_else(|| Error::InvalidInput("versión custom sin id".into())),
+            // Horizon no usa la cadena de versiones de Java (`Core::prepare_launch`).
             other => Err(unsupported(other)),
         }
     }

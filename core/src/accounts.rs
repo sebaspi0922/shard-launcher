@@ -436,7 +436,7 @@ impl Core {
         self.upsert_msa_account(&profile).await
     }
 
-    async fn resolve(&self, id: Option<&str>) -> Result<Account> {
+    pub(crate) async fn resolve(&self, id: Option<&str>) -> Result<Account> {
         match id {
             Some(id) => self.find_account(id).await,
             None => self

@@ -92,7 +92,7 @@ re!(
 re!(TIME_ONLY, r"\d{2}:\d{2}:\d{2}");
 re!(
     CRASH_PATH,
-    r"(?i)crash report (?:has been )?saved to:\s*(?:#@!@#\s*)?(?P<path>.+?)\s*$"
+    r"(?i)crash report (?:has been )?saved to:?\s+(?:#@!@#\s*)?(?P<path>.+?)\s*$"
 );
 
 /// Quita secuencias de escape ANSI (colores, cursor).
@@ -456,6 +456,13 @@ mod tests {
         assert_eq!(
             crash_report_path(
                 "[12:34:56] [Render thread/ERROR]: Crash report saved to: /home/u/instances/a/game/crash-reports/crash-2026-10-11_12.34.56-client.txt  "
+            ),
+            esperado
+        );
+        // Horizon (Launch API): sin dos puntos.
+        assert_eq!(
+            crash_report_path(
+                "Horizon: crash report saved to /home/u/instances/a/game/crash-reports/crash-2026-10-11_12.34.56-client.txt"
             ),
             esperado
         );

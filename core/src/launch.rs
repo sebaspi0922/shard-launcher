@@ -42,14 +42,17 @@ pub struct LaunchOptions {
     pub detached: bool,
 }
 
-/// Comando listo para ejecutar. Lleva el token en `args`: no se serializa y
-/// `Debug` lo oculta; para mostrarlo usar `masked_args`.
+/// Comando listo para ejecutar. Lleva el token en `args` (Java) o en `stdin`
+/// (Horizon): no se serializa y `Debug` lo oculta; para mostrarlo usar `masked_args`.
 #[derive(Clone)]
 pub struct LaunchCommand {
-    pub java: PathBuf,
+    /// `java` o, en Horizon, `horizon-client`.
+    pub program: PathBuf,
     pub args: Vec<String>,
     pub cwd: PathBuf,
     secret: String,
+    /// Se escribe en la entrada del proceso y se cierra (sesión de Horizon).
+    stdin: Option<String>,
 }
 
 impl LaunchCommand {
@@ -57,13 +60,19 @@ impl LaunchCommand {
     pub fn masked_args(&self) -> Vec<String> {
         self.args.iter().map(|a| mask(a, &self.secret)).collect()
     }
+
+    /// La sesión va por la entrada estándar y no en `args`.
+    pub fn session_on_stdin(&self) -> bool {
+        self.stdin.is_some()
+    }
 }
 
 impl std::fmt::Debug for LaunchCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LaunchCommand")
-            .field("java", &self.java)
+            .field("program", &self.program)
             .field("args", &self.masked_args())
+            .field("stdin", &self.stdin.as_ref().map(|_| "***"))
             .field("cwd", &self.cwd)
             .finish()
     }
@@ -303,6 +312,9 @@ impl Core {
         opts: &LaunchOptions,
     ) -> Result<(Instance, LaunchCommand)> {
         let instance = self.get_instance(instance_id).await?;
+        if instance.game.loader == crate::instance::LoaderKind::Horizon {
+            return self.prepare_horizon_launch(instance, opts).await;
+        }
         let settings = self.settings().await;
         let (session, yggdrasil_base) = self.session_with_base(opts.account.as_deref()).await?;
         let version_id = self.prepare_loader(&instance.game).await?;
@@ -356,16 +368,57 @@ impl Core {
         Ok((
             instance,
             LaunchCommand {
-                java,
+                program: java,
                 args,
                 cwd: game_dir,
                 secret: session.access_token.expose().to_owned(),
+                stdin: None,
+            },
+        ))
+    }
+
+    /// Horizon: `horizon-client` con la sesión por stdin (Launch API).
+    async fn prepare_horizon_launch(
+        &self,
+        instance: Instance,
+        opts: &LaunchOptions,
+    ) -> Result<(Instance, LaunchCommand)> {
+        use crate::horizon::api;
+        let session = self.session(opts.account.as_deref()).await?;
+        // Antes de preparar: sin cuenta Microsoft no se sigue.
+        let session_json = api::session_json(&session)?;
+        let build = self
+            .horizon_ready_build(&instance, opts.account.as_deref())
+            .await?;
+        let game_dir = self.instance_game_dir(&instance.id)?;
+        tokio::fs::create_dir_all(&game_dir)
+            .await
+            .map_err(|e| Error::io(&game_dir, e))?;
+        let prepared = self.horizon_prepared_dir(&build.tag)?;
+        let server = opts.server.as_deref().map(parse_server).transpose()?;
+        let args = api::client_args(&api::ClientArgs {
+            info: &build.info,
+            prepared: &prepared,
+            game_dir: &game_dir,
+            width: instance.window.width,
+            height: instance.window.height,
+            fullscreen: instance.window.fullscreen,
+            server,
+        });
+        Ok((
+            instance,
+            LaunchCommand {
+                program: build.dir.join(crate::horizon::exe("horizon-client")),
+                args,
+                cwd: game_dir,
+                secret: session.access_token.expose().to_owned(),
+                stdin: Some(session_json),
             },
         ))
     }
 
     /// Java para una versión mayor: la encuentra o, con red, la instala.
-    async fn java_for(&self, major: u32) -> Result<PathBuf> {
+    pub(crate) async fn java_for(&self, major: u32) -> Result<PathBuf> {
         if let Some(found) = self.find_java(major).await? {
             return Ok(found.path);
         }
@@ -390,16 +443,20 @@ impl Core {
             tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
         }
         let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
-        tracing::info!(java = %cmd.java.display(), args = ?cmd.masked_args(), "lanzando");
+        tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");
         let mut log_file = open_new_log(&logs_dir).await?;
 
-        let mut command = Command::new(&cmd.java);
+        let mut command = Command::new(&cmd.program);
         command
             .args(&cmd.args)
             .current_dir(&cmd.cwd)
-            .stdin(Stdio::null());
+            .stdin(if cmd.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
         if opts.detached {
             // El relé reabre `latest.log` en modo añadir.
             drop(log_file.take());
@@ -418,9 +475,16 @@ impl Core {
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
         detach(&mut command);
-        let mut child = command.spawn().map_err(|e| Error::io(&cmd.java, e))?;
+        let mut child = command.spawn().map_err(|e| Error::io(&cmd.program, e))?;
         // Suelta las copias del extremo de escritura: el relé termina con el juego.
         drop(command);
+        if let (Some(text), Some(mut stdin)) = (&cmd.stdin, child.stdin.take()) {
+            // Escribir y cerrar: el juego lee la sesión hasta el fin de la entrada.
+            if let Err(e) = stdin.write_all(text.as_bytes()).await {
+                tracing::warn!(error = %e, "no se pudo pasar la sesión al juego");
+            }
+            drop(stdin);
+        }
 
         let game_id = next_task_id();
         let info = GameInfo {

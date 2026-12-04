@@ -150,6 +150,9 @@ enum Command {
     /// Skill `shard` para agentes (Claude Code, Codex…).
     #[command(subcommand)]
     Skill(SkillCmd),
+    /// Horizon, el cliente de Minecraft en Rust: builds e instancias (docs/horizon.md).
+    #[command(subcommand)]
+    Horizon(HorizonCmd),
     /// Busca una versión nueva de la app en el manifiesto de releases.
     Update {
         /// Versión con la que comparar (por defecto, la del núcleo).
@@ -571,6 +574,51 @@ enum VersionCmd {
 }
 
 #[derive(Subcommand)]
+enum HorizonCmd {
+    /// Builds instaladas.
+    Builds,
+    /// Descarga una build (`latest` o un tag) y comprueba su firma.
+    Install {
+        #[arg(default_value = "latest")]
+        build: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Importa una build local (carpeta, .tar.gz o .zip). Sin firma comprobada.
+    Import {
+        path: PathBuf,
+        /// Etiqueta de la build (por defecto, el nombre de la carpeta).
+        #[arg(long)]
+        tag: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Crea una instancia Horizon; descarga la build si no está.
+    Create {
+        name: String,
+        /// `latest` o el tag de una build.
+        #[arg(long, default_value = "latest")]
+        build: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Prepara los recursos de la build de una instancia (cuenta Microsoft).
+    Prepare {
+        instance: String,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Pasa la instancia a la build más reciente; la anterior se conserva.
+    Update {
+        instance: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum LoaderCmd {
     /// Versiones de un loader para una versión de Minecraft.
     Versions { loader: String, mc: String },
@@ -800,12 +848,14 @@ fn exit_code(e: &Error) -> u8 {
         Error::InvalidInput(_) | Error::InvalidPath(_) => 2,
         Error::InstanceNotFound(_) | Error::AccountNotFound(_) | Error::VersionNotFound(_) => 3,
         Error::AmbiguousInstance { .. } => 4,
+        Error::HorizonPrepareFailed(_) => 1,
         Error::Network(_)
         | Error::HttpStatus { .. }
         | Error::Offline { .. }
-        | Error::HashMismatch { .. } => 5,
+        | Error::HashMismatch { .. }
+        | Error::SignatureInvalid { .. } => 5,
         Error::Auth(_) | Error::CurseForgeKeyMissing | Error::Secrets(_) => 6,
-        Error::GameAlreadyRunning | Error::JavaRequired { .. } => 7,
+        Error::GameAlreadyRunning | Error::JavaRequired { .. } | Error::HorizonIncompatible(_) => 7,
     }
 }
 
@@ -918,6 +968,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         }
         Command::Instance(cmd) => instance(&core, out, cmd).await?,
         Command::Launch(args) => launch(&core, out, args).await?,
+        Command::Horizon(cmd) => horizon(&core, out, cmd).await?,
         Command::Update { current, install } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
@@ -1615,6 +1666,167 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
     Ok(())
 }
 
+async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
+    match cmd {
+        HorizonCmd::Builds => {
+            let builds = core.horizon_builds().await?;
+            out.value(&builds, || {
+                if builds.is_empty() {
+                    println!("No hay builds de Horizon. Instala una con `shard horizon install`.");
+                }
+                for b in &builds {
+                    println!(
+                        "{}  Minecraft {}  Launch API {}  ({})",
+                        b.tag,
+                        b.info.minecraft,
+                        b.info.launch_api,
+                        match b.source {
+                            lcore::horizon::BuildSource::Release => "release firmada",
+                            lcore::horizon::BuildSource::Import => "importada, sin firma",
+                        }
+                    );
+                }
+            });
+        }
+        HorizonCmd::Install { build, dry_run } => {
+            let progress = spawn_progress(core, out.json);
+            let result = core.install_horizon_build(&build, dry_run).await;
+            progress.abort();
+            let r = result?;
+            out.value(&r, || {
+                eprintln!();
+                if r.already_installed {
+                    println!("Horizon {} ya estaba instalada.", r.tag);
+                } else if r.dry_run {
+                    println!(
+                        "Se descargaría Horizon {} ({} bytes, sha256 {}).",
+                        r.tag,
+                        r.size.unwrap_or(0),
+                        r.sha256.as_deref().unwrap_or("?")
+                    );
+                } else {
+                    println!("Horizon {} instalada (firma comprobada).", r.tag);
+                }
+            });
+        }
+        HorizonCmd::Import { path, tag, dry_run } => {
+            let b = core.import_horizon_build(&path, tag, dry_run).await?;
+            out.warn(format!(
+                "la build {} es local: Shard no pudo comprobar la firma de Horizon",
+                b.tag
+            ));
+            out.value(
+                &serde_json::json!({ "dry_run": dry_run, "build": b }),
+                || {
+                    if dry_run {
+                        println!("Se importaría {} como Horizon {}.", path.display(), b.tag);
+                    } else {
+                        println!(
+                            "Horizon {} importada (Minecraft {}).",
+                            b.tag, b.info.minecraft
+                        );
+                    }
+                },
+            );
+        }
+        HorizonCmd::Create {
+            name,
+            build,
+            dry_run,
+        } => {
+            let progress = spawn_progress(core, out.json);
+            let result = core.create_horizon_instance(&name, &build, dry_run).await;
+            progress.abort();
+            let (instance, install) = result?;
+            out.value(
+                &serde_json::json!({ "dry_run": dry_run, "instance": instance, "build": install }),
+                || {
+                    eprintln!();
+                    match &instance {
+                        Some(i) => {
+                            println!("Instancia {} creada con Horizon {}.", i.id, install.tag)
+                        }
+                        None => println!("Se crearía «{name}» con Horizon {}.", install.tag),
+                    }
+                },
+            );
+        }
+        HorizonCmd::Prepare {
+            instance,
+            account,
+            dry_run,
+        } => {
+            let i = core.find_instance(&instance).await?;
+            let tag = horizon_tag(&i)?;
+            let progress = spawn_progress(core, out.json);
+            let result = core
+                .prepare_horizon(&tag, account.as_deref(), dry_run)
+                .await;
+            progress.abort();
+            let r = result?;
+            out.value(&r, || {
+                eprintln!();
+                for m in &r.messages {
+                    println!("  {m}");
+                }
+                if r.up_to_date {
+                    println!("Los recursos de Horizon {} ya están al día.", r.tag);
+                } else if r.dry_run {
+                    println!(
+                        "Se prepararían los recursos de Horizon {} en {}.",
+                        r.tag,
+                        r.output.display()
+                    );
+                } else {
+                    println!(
+                        "Recursos de Horizon {} preparados en {}.",
+                        r.tag,
+                        r.output.display()
+                    );
+                }
+            });
+        }
+        HorizonCmd::Update { instance, dry_run } => {
+            let i = core.find_instance(&instance).await?;
+            let progress = spawn_progress(core, out.json);
+            let result = core.update_horizon_instance(&i.id, dry_run).await;
+            progress.abort();
+            let r = result?;
+            out.value(&r, || {
+                eprintln!();
+                match (r.updated, r.dry_run) {
+                    (false, _) => {
+                        println!("{} ya usa la build más reciente ({}).", r.instance_id, r.to)
+                    }
+                    (true, true) => println!(
+                        "{} pasaría de {} a {}.",
+                        r.instance_id,
+                        r.from.as_deref().unwrap_or("?"),
+                        r.to
+                    ),
+                    (true, false) => println!(
+                        "{} usa ahora {} (la build {} sigue en disco).",
+                        r.instance_id,
+                        r.to,
+                        r.from.as_deref().unwrap_or("?")
+                    ),
+                }
+            });
+        }
+    }
+    Ok(())
+}
+
+fn horizon_tag(i: &Instance) -> Result<String> {
+    match (i.game.loader, &i.game.loader_version) {
+        (LoaderKind::Horizon, Some(tag)) => Ok(tag.clone()),
+        _ => Err(Error::InvalidInput(format!(
+            "{} no es una instancia Horizon",
+            i.id
+        ))),
+    }
+}
+
 async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     let instance = core.find_instance(&args.instance).await?;
     let opts = LaunchOptions {
@@ -1629,10 +1841,19 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         progress.abort();
         let (_, cmd) = result?;
         out.value(
-            &serde_json::json!({ "java": cmd.java, "args": cmd.masked_args(), "cwd": cmd.cwd }),
+            &serde_json::json!({
+                "java": cmd.program,
+                "program": cmd.program,
+                "args": cmd.masked_args(),
+                "cwd": cmd.cwd,
+                "session_stdin": cmd.session_on_stdin(),
+            }),
             || {
                 eprintln!();
-                println!("{} {}", cmd.java.display(), cmd.masked_args().join(" "));
+                println!("{} {}", cmd.program.display(), cmd.masked_args().join(" "));
+                if cmd.session_on_stdin() {
+                    println!("(la sesión va por la entrada estándar)");
+                }
             },
         );
         return Ok(());
