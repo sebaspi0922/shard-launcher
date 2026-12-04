@@ -151,3 +151,20 @@ fn logs_muestra_el_final_y_avisa_si_no_hay() {
     assert_eq!(crash.json["source"], "crash");
     assert_eq!(crash.json["lines"][0], "---- Minecraft Crash Report ----");
 }
+
+#[test]
+fn skill_install_copia_la_skill_y_es_idempotente() {
+    let dir = tempfile::tempdir().unwrap();
+    let skills = dir.path().join("skills");
+    let dest = skills.to_str().unwrap();
+
+    let first = shard(dir.path(), &["skill", "install", dest]);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert_eq!(first.json["changed"], true);
+    let text = std::fs::read_to_string(skills.join("shard/SKILL.md")).unwrap();
+    assert!(text.starts_with("---\nname: shard\n"));
+    assert!(text.contains("--dry-run"));
+
+    let again = shard(dir.path(), &["skill", "install", dest]);
+    assert_eq!(again.json["changed"], false);
+}
