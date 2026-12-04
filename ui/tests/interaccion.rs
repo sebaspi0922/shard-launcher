@@ -514,6 +514,53 @@ fn estilos_y_escala_de_ui() {
     assert!((a.ui.window().scale_factor() - 1.0).abs() < 1e-4);
 }
 
+/// Borde derecho de un elemento, en píxeles lógicos.
+fn right(e: &ElementHandle) -> f32 {
+    e.absolute_position().x + e.size().width
+}
+
+fn se_adapta_al_ancho_de_la_ventana() {
+    let a = home_app("es");
+    // Tamaño de diseño: raíl de 76 y las tres recientes junto a la lateral.
+    resize_physical(&a.ui, 1280.0, 800.0);
+    assert_eq!(by_id(&a.ui, "rail")[0].size().width, 76.0);
+    let side = by_id(&a.ui, "session")[0].absolute_position().x;
+    let recent = by_id(&a.ui, "recent");
+    assert_eq!(recent.len(), 3);
+    assert!(right(&recent[2]) <= side, "la tercera reciente pisa la lateral");
+
+    // Ventana mínima (960 × 600 lógicos): el raíl cede sitio y solo caben dos
+    // recientes, anchas para que se lea el nombre; la tercera no se pinta.
+    resize_physical(&a.ui, 768.0, 480.0);
+    assert_eq!(by_id(&a.ui, "rail")[0].size().width, 60.0);
+    let side = by_id(&a.ui, "session")[0].absolute_position().x;
+    let recent = by_id(&a.ui, "recent");
+    assert!(recent[0].size().width >= 200.0, "reciente de {} px", recent[0].size().width);
+    assert_eq!(recent.len(), 2);
+    assert!(right(&recent[1]) <= side, "la segunda reciente pisa la lateral");
+
+    // Ultrawide (2293 × 960 lógicos): la sección no pasa de 1600 y va centrada.
+    resize_physical(&a.ui, 3440.0, 1440.0);
+    // La barra de título llega al borde derecho de la ventana.
+    let width = right(&by_id(&a.ui, "titlebar")[0]);
+    let hero = &by_id(&a.ui, "hero")[0];
+    let side = &by_id(&a.ui, "session")[0];
+    let (left, end) = (hero.absolute_position().x, right(side));
+    assert!(end - left <= 1600.0, "la sección mide {}", end - left);
+    assert!(((left - 76.0) - (width - end)).abs() < 1.0, "no está centrada: {left} … {end} de {width}");
+
+    // Lista de instancias: dos columnas en ultrawide, una en el tamaño de diseño.
+    click(&by_label(&a.ui, "Instancias"));
+    a.ui.global::<InstancesState>().set_grid(false);
+    settle();
+    let rows = by_id(&a.ui, "row");
+    assert_eq!(rows[0].absolute_position().y, rows[1].absolute_position().y);
+    assert!(rows[1].absolute_position().x >= right(&rows[0]));
+    resize_physical(&a.ui, 1280.0, 800.0);
+    let rows = by_id(&a.ui, "row");
+    assert!(rows[1].absolute_position().y > rows[0].absolute_position().y);
+}
+
 /// Cambio de tamaño como lo manda winit: tamaño físico convertido con la
 /// escala actual de la ventana (el backend de pruebas usaría escala 1).
 fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
@@ -552,4 +599,5 @@ fn interacciones() {
     sin_cuenta_ni_instancias();
     tooltip_del_rail_tras_la_espera();
     estilos_y_escala_de_ui();
+    se_adapta_al_ancho_de_la_ventana();
 }

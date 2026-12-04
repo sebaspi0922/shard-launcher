@@ -154,14 +154,19 @@ export component SettingsTab inherits Rectangle {
     if InstSettingsState.ready: VerticalLayout {
         fl := Flickable {
             vertical-stretch: 1;
-            content-height: cols.preferred-height;
-            cols := HorizontalLayout {
-                alignment: stretch;
-                height: self.preferred-height;
-                spacing: 16px;
-                VerticalLayout {
+            content-height: cols.height;
+            // Dos columnas; en una ventana estrecha, una debajo de la otra
+            // (a medias las descripciones no caben).
+            cols := Rectangle {
+                property <bool> single: root.width < 1100px;
+                property <length> col-w: single ? root.width : (root.width - 16px) / 2;
+                height: single ? left.height + 16px + right.height : max(left.height, right.height);
+                left := VerticalLayout {
                     alignment: start;
-                    width: (root.width - 16px) / 2;
+                    x: 0;
+                    y: 0;
+                    width: cols.col-w;
+                    height: self.preferred-height;
                     spacing: 16px;
                     Panel {
                         accessible-role: groupbox;
@@ -210,8 +215,12 @@ export component SettingsTab inherits Rectangle {
                         }
                     }
                 }
-                VerticalLayout {
+                right := VerticalLayout {
                     alignment: start;
+                    x: cols.single ? 0 : cols.col-w + 16px;
+                    y: cols.single ? left.height + 16px : 0;
+                    width: cols.col-w;
+                    height: self.preferred-height;
                     spacing: 16px;
                     Panel {
                         accessible-role: groupbox;

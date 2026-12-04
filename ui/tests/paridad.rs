@@ -9,6 +9,12 @@
 //! Sin `PARIDAD_OUT` escribe en `target/paridad/slint`. La comparación
 //! (SSIM, cajas, informe) la hace `tools/paridad.sh`.
 //!
+//! Para revisar el layout en otras pantallas (no es paridad: no hay
+//! referencia de Flutter), `PARIDAD_VIEWPORT=ANCHOxALTO[@ESCALA]` pinta las
+//! escenas en una ventana de ese tamaño físico con esa escala del sistema:
+//!
+//!   PARIDAD_VIEWPORT=3440x1440@1.5 PARIDAD_OUT=dir cargo test -p shard-ui --test paridad
+//!
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
@@ -661,12 +667,32 @@ fn write_png(path: &Path, buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
     enc.write_header().unwrap().write_image_data(buf.as_bytes()).unwrap();
 }
 
+/// `PARIDAD_VIEWPORT`: tamaño físico y escala del sistema de la ventana.
+fn viewport() -> Option<(u32, u32, f32)> {
+    let v = std::env::var("PARIDAD_VIEWPORT").ok()?;
+    let (size, scale) = v.split_once('@').unwrap_or((&v, "1"));
+    let (w, h) = size.split_once('x').expect("PARIDAD_VIEWPORT=ANCHOxALTO[@ESCALA]");
+    Some((w.parse().expect("ancho"), h.parse().expect("alto"), scale.parse().expect("escala")))
+}
+
 fn render(scene: &Scene, refs: &Path, out: &Path) {
     let ui = MainWindow::new().unwrap();
-    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    match viewport() {
+        Some((w, h, scale)) => {
+            ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+            ui.window().set_size(slint::PhysicalSize::new(w, h));
+        }
+        None => ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0)),
+    }
     ui.set_animate_background(false);
     ui.set_background_still_at((ref_clock(refs, scene.name, "atmosphere_s").unwrap_or(0.0) * 1000.0).round() as i64);
     let ctl = Controller::new(&ui, scene.lang, Box::new(|| fixtures::NOW), Box::new(NoActions));
+    // Sin bucle de eventos el `changed width` de la ventana no siempre
+    // llega: la escala de UI se pide a mano, como haría ese aviso.
+    if viewport().is_some() {
+        let size = ui.window().size().to_logical(ui.window().scale_factor());
+        ctl.appearance.resized(size.width, size.height);
+    }
     ctl.appearance.set_sphere_time(Some(ref_clock(refs, scene.name, "sphere_s").unwrap_or(0.0)));
     let rec = fixtures::Recorder::default();
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));

@@ -8,6 +8,7 @@ import { Txt, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedIconButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
+import { TipArea } from "../components/common.slint";
 
 // Una instancia lista para pintar (Rust la prepara en `state::instances`).
 export struct InstanceItem {
@@ -90,7 +91,7 @@ component InstanceCard inherits Rectangle {
     accessible-id: "card";
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.open(); } }
     // Container con borde: Flutter mete el hijo 1 px dentro (BoxDecoration.padding).
     inner := Rectangle {
         x: 1px;
@@ -123,7 +124,7 @@ component InstanceCard inherits Rectangle {
             size: 48px;
             accessible-id: "card-icon";
         }
-        Txt {
+        name := Txt {
             x: 16px;
             y: 104px + 48px - 16px;
             width: parent.width - 32px;
@@ -191,7 +192,7 @@ component InstanceRow inherits Rectangle {
     accessible-id: "row";
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.open(); } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -206,7 +207,7 @@ component InstanceRow inherits Rectangle {
             min-width: 0;
             horizontal-stretch: 3;
             alignment: center;
-            Txt { text: root.item.name; style: Type.title-small; }
+            name := Txt { text: root.item.name; style: Type.title-small; }
             Rectangle { height: 2px; }
             Txt {
                 text: Fmt.version-line(root.item.mc, root.item.loader);
@@ -260,6 +261,9 @@ export component InstancesPage inherits Rectangle {
     // SliverGridDelegateWithMaxCrossAxisExtent(300, 232, 16, 16).
     property <int> cols: max(1, ceil(avail / (300px + 16px)));
     property <length> card-w: (avail - (cols - 1) * 16px) / cols;
+    // Lista: una columna; dos cuando una fila sola quedaría estirada.
+    property <int> row-cols: avail >= 1440px ? 2 : 1;
+    property <length> row-w: (avail - (row-cols - 1) * 16px) / row-cols;
 
     title := Txt {
         x: root.pad;
@@ -377,10 +381,11 @@ export component InstancesPage inherits Rectangle {
         if root.state == LoadState.ready && root.items.length > 0 && !InstancesState.grid: Flickable {
             x: root.pad;
             width: root.avail;
-            content-height: root.items.length * (64px + 8px) - 8px + 32px;
+            content-height: ceil(root.items.length / root.row-cols) * (64px + 8px) - 8px + 32px;
             for it[i] in root.items: InstanceRow {
-                y: i * (64px + 8px);
-                width: root.avail;
+                x: mod(i, root.row-cols) * (root.row-w + 16px);
+                y: floor(i / root.row-cols) * (64px + 8px);
+                width: root.row-w;
                 item: it;
                 open => { InstancesState.open(it.id); }
                 play => { InstancesState.play(it.id); }

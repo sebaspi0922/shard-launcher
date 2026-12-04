@@ -193,23 +193,30 @@ component WorldCard inherits Rectangle {
 }
 
 // SettingRow: título (y descripción) a la izquierda, control a la derecha,
-// 12 arriba y abajo.
-component SettingRow inherits HorizontalLayout {
+// 12 arriba y abajo. `stacked` = el control baja debajo del título (panel
+// estrecho: los segmentos no caben al lado y se saldrían).
+component SettingRow inherits Rectangle {
     in property <string> title;
     in property <string> description;
-    padding-top: 12px;
-    padding-bottom: 12px;
-    spacing: 24px;
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 1;
+    in property <bool> stacked;
+    property <length> inner: max(text.preferred-height, control.preferred-height);
+    height: 24px + (stacked ? text.preferred-height + 8px + control.preferred-height : inner);
+    text := VerticalLayout {
+        x: 0;
+        y: root.stacked ? 12px : 12px + (root.inner - self.height) / 2;
+        width: root.stacked ? root.width : root.width - control.width - 24px;
+        height: self.preferred-height;
         Txt { text: root.title; style: Type.title-small; }
-        if root.description != "": VerticalLayout {
-            Rectangle { height: 2px; }
-            Txt { text: root.description; style: Type.body-small; color: Palette.text-secondary; }
-        }
+        if root.description != "": Rectangle { height: 2px; }
+        if root.description != "": Txt { text: root.description; style: Type.body-small; color: Palette.text-secondary; }
     }
-    @children
+    control := HorizontalLayout {
+        x: root.stacked ? 0 : root.width - self.width;
+        y: root.stacked ? 12px + text.height + 8px : 12px + (root.inner - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        @children
+    }
 }
 
 component Divider inherits Rectangle {
@@ -382,6 +389,8 @@ component Datapacks inherits VerticalLayout {
 component WorldDetail inherits Rectangle {
     in property <WorldItem> world;
     property <bool> editable: !WorldsState.running && world.error == "";
+    // Panel estrecho: los segmentos de modo y dificultad van bajo su título.
+    property <bool> narrow: self.width < 640px;
     border-radius: Theme.radius-card;
     background: Palette.card(Palette.surface1);
     border-width: 1px;
@@ -465,10 +474,12 @@ component WorldDetail inherits Rectangle {
             Txt { text: @tr("worldGame"); style: Type.title-medium; accessible-id: "txt-world-game"; }
             Rectangle { height: 4px; }
             SettingRow {
+                stacked: root.narrow;
                 title: @tr("worldMode");
                 mode := SegmentedButton {
                     options: [@tr("modeSurvival"), @tr("modeCreative"), @tr("modeAdventure"), @tr("modeSpectator")];
-                    icons: [Icons.swords, Icons.brush, Icons.explore, Icons.visibility];
+                    // Sin iconos en el panel estrecho: con ellos no caben los cuatro.
+                    icons: root.narrow ? [] : [Icons.swords, Icons.brush, Icons.explore, Icons.visibility];
                     selected: root.world.mode;
                     enabled: root.editable;
                     label: @tr("worldMode");
@@ -478,6 +489,7 @@ component WorldDetail inherits Rectangle {
             }
             Divider { }
             SettingRow {
+                stacked: root.narrow;
                 title: @tr("worldDifficulty");
                 difficulty := SegmentedButton {
                     options: [@tr("diffPeaceful"), @tr("diffEasy"), @tr("diffNormal"), @tr("diffHard")];
@@ -563,14 +575,16 @@ export component WorldsTab inherits Rectangle {
         body: @tr("worldsEmptyBody");
         accessible-id: "empty";
     }
+    // Lista de 380; en ventanas estrechas cede sitio al panel (mínimo 280).
+    property <length> list-w: min(380px, max(280px, root.width * 0.34));
     if root.items.length > 0: HorizontalLayout {
         spacing: 20px;
         Flickable {
-            width: 380px;
+            width: root.list-w;
             content-height: root.items.length * (78px + 8px) - 8px;
             for w[i] in root.items: WorldCard {
                 y: i * (78px + 8px);
-                width: 380px;
+                width: root.list-w;
                 world: w;
                 selected: i == WorldsState.selected;
                 clicked => { WorldsState.select(w.folder); }

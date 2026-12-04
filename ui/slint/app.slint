@@ -139,6 +139,11 @@ export component MainWindow inherits Window {
     callback resize-start(ResizeEdge);
     in property <bool> resizable: true;
 
+    // Ventana estrecha: el raíl (que ya es solo de iconos) cede 16 px.
+    property <length> rail-width: root.width < 1100px ? 60px : 76px;
+    // Ancho máximo de una sección: en ultrawide no se estira, se centra.
+    property <length> page-max: 1600px;
+
     changed width => { root.resized(self.width, self.height); }
     changed height => { root.resized(self.width, self.height); }
 
@@ -172,6 +177,7 @@ export component MainWindow inherits Window {
     NavRail {
         visible: !root.first-run;
         x: 0;
+        width: root.rail-width;
         height: parent.height;
         route: root.route;
         account: root.account;
@@ -200,8 +206,8 @@ export component MainWindow inherits Window {
     }
     Rectangle {
         visible: !root.first-run;
-        x: 76px;
-        width: parent.width - 76px;
+        x: root.rail-width;
+        width: parent.width - root.rail-width;
         TitleBar {
             y: 0;
             maximized: root.is-maximized;
@@ -216,7 +222,9 @@ export component MainWindow inherits Window {
             activity-clicked => { root.activity-clicked(root.activity.instance-id); }
         }
         Rectangle {
+            x: (parent.width - self.width) / 2;
             y: 44px;
+            width: min(parent.width, root.page-max);
             height: parent.height - 44px;
             // Cambio de sección: la nueva entra con un fundido de 260 ms.
             if root.route == Route.home: PageFade { HomePage { account: root.account; } }

@@ -20,6 +20,8 @@ export component Txt {
     // "Inter Tnum" = cifras tabulares (FontFeature.tabularFigures()).
     in property <string> family: "Inter";
     in property <TextHorizontalAlignment> horizontal-alignment: left;
+    // El texto no cabe y termina en «…» (para ofrecerlo entero en un globo).
+    out property <bool> elided: t.preferred-width > self.width + 0.5px;
     property <length> block: style.size * style.line-height;
     height: round(block / 1px) * 1px;
     preferred-width: t.preferred-width;
@@ -96,7 +98,9 @@ export component Wrapped {
         y: (root.spaced ? (root.style.size * root.style.line-height - root.style.size * root.natural) * (InterMetrics.ascent-share - 0.5)
             : (root.style.size * root.style.line-height - root.style.size * root.natural) * InterMetrics.ascent-share) + root.style.nudge;
         width: parent.width;
-        height: root.shown * root.line;
+        // 2 px de holgura: el alto que mide Slint redondea hacia arriba cada
+        // línea y, sin ella, la última no cabe y se recorta con «…».
+        height: root.shown * root.line + 2px;
         line-height-factor: root.factor;
         text: root.text;
         font-family: root.font-family;
