@@ -1,0 +1,572 @@
+//! `shard mcp`: servidor MCP por stdio. Ofrece unas pocas herramientas
+//! gruesas sobre el núcleo (no un espejo de cada subcomando) y la skill
+//! `shard` como recurso. Las herramientas que cambian una instancia existente
+//! hacen un backup antes y se marcan con `destructiveHint`.
+
+use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
+use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
+use lcore::instance::{GameVersion, LoaderKind, NewInstance};
+use lcore::logs::LogSource;
+use lcore::{Core, Error};
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    CallToolResult, ContentBlock, ListResourcesResult, PaginatedRequestParams,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{
+    ErrorData, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::SKILL_MD;
+
+/// URI de la skill como recurso.
+pub const SKILL_URI: &str = "shard://skill/SKILL.md";
+
+type ToolResult = Result<CallToolResult, ErrorData>;
+
+/// Sirve por stdin/stdout hasta que el cliente cierra.
+pub async fn serve(core: Core) -> lcore::Result<()> {
+    let to_err = |e: String| Error::Io {
+        path: "<stdio>".into(),
+        source: std::io::Error::other(e),
+    };
+    let service = Shard::new(core)
+        .serve(rmcp::transport::stdio())
+        .await
+        .map_err(|e| to_err(e.to_string()))?;
+    service.waiting().await.map_err(|e| to_err(e.to_string()))?;
+    Ok(())
+}
+
+#[derive(Clone)]
+pub struct Shard {
+    core: Core,
+    tool_router: ToolRouter<Shard>,
+}
+
+/// Resultado correcto: el JSON del valor, como en `shard --json`.
+fn ok<T: Serialize>(value: &T) -> ToolResult {
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+    Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+}
+
+/// Un error del núcleo es un resultado de herramienta con `isError` (el
+/// modelo lo lee y puede corregirse), con el mismo JSON que la CLI.
+fn fail(e: Error) -> ToolResult {
+    let mut body = serde_json::json!({ "error": e.kind(), "message": e.to_string() });
+    if let Error::AmbiguousInstance { candidates, .. } = &e {
+        body["candidates"] = serde_json::json!(candidates);
+    }
+    Ok(CallToolResult::error(vec![ContentBlock::text(
+        body.to_string(),
+    )]))
+}
+
+fn done<T: Serialize>(r: lcore::Result<T>) -> ToolResult {
+    match r {
+        Ok(v) => ok(&v),
+        Err(e) => fail(e),
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct InstanceArg {
+    /// Id de la instancia (o nombre / prefijo de id si es único).
+    pub instance: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DiagnoseArgs {
+    /// Id de la instancia.
+    pub instance: String,
+    /// Líneas del final de `latest.log` que se incluyen (por defecto 150).
+    #[serde(default)]
+    pub log_lines: Option<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct SearchArgs {
+    /// Texto a buscar.
+    pub query: String,
+    /// mod (por defecto), resourcepack, shader, datapack o modpack.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Toma la versión de Minecraft y el loader de esta instancia.
+    #[serde(default)]
+    pub instance: Option<String>,
+    /// Versión de Minecraft (manda sobre la de la instancia).
+    #[serde(default)]
+    pub mc: Option<String>,
+    /// fabric, quilt, forge o neoforge (manda sobre el de la instancia).
+    #[serde(default)]
+    pub loader: Option<String>,
+    /// Resultados (por defecto 10, máximo 50).
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CreateArgs {
+    pub name: String,
+    /// Versión de Minecraft, p. ej. "1.21.1".
+    pub mc: String,
+    /// vanilla (por defecto), fabric, quilt, forge o neoforge.
+    #[serde(default)]
+    pub loader: Option<String>,
+    /// Versión del loader (por defecto, la estable más nueva).
+    #[serde(default)]
+    pub loader_version: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct InstallArgs {
+    pub instance: String,
+    /// Slugs o ids de Modrinth. Lo ya instalado se omite.
+    pub projects: Vec<String>,
+    /// Solo devuelve el plan, sin backup ni cambios.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DryRunArgs {
+    pub instance: String,
+    /// Solo devuelve el plan, sin backup ni cambios.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ModpackArgs {
+    /// Ruta o URL de un .mrpack o de un zip de CurseForge.
+    pub source: String,
+    /// Nombre de la instancia (por defecto, el del pack).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Solo lee el pack y devuelve qué instalaría.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ToggleArgs {
+    pub instance: String,
+    /// Archivo tal como sale en `instance_details` (`content[].file`).
+    pub file: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct FixArgs {
+    pub instance: String,
+    /// `id` de un diagnóstico de `diagnose` que tenga `fix`.
+    pub diagnosis_id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RestoreArgs {
+    pub instance: String,
+    pub backup_id: String,
+    /// Solo restaura los mundos (saves/).
+    #[serde(default)]
+    pub worlds_only: bool,
+}
+
+/// Un cambio hecho después de un backup.
+#[derive(Serialize)]
+struct WithBackup<T> {
+    backup: Option<BackupEntry>,
+    #[serde(flatten)]
+    result: T,
+}
+
+impl Shard {
+    pub fn new(core: Core) -> Self {
+        Self {
+            core,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    async fn id(&self, query: &str) -> lcore::Result<String> {
+        Ok(self.core.find_instance(query).await?.id)
+    }
+
+    async fn backup(&self, id: &str, label: &str) -> lcore::Result<BackupEntry> {
+        self.core
+            .create_backup(
+                id,
+                BackupRequest {
+                    label: Some(label.to_owned()),
+                    pinned: false,
+                    automatic: false,
+                },
+            )
+            .await
+    }
+}
+
+#[tool_router]
+impl Shard {
+    #[tool(
+        description = "Lista las instancias de Minecraft (id, nombre, versión, loader, tiempo jugado).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_instances(&self) -> ToolResult {
+        done(self.core.list_instances().await)
+    }
+
+    #[tool(
+        description = "Detalle de una instancia: ajustes, contenido instalado (mods, packs…) y backups.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn instance_details(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
+        let r = async {
+            let instance = self.core.find_instance(&a.instance).await?;
+            let content = self.core.list_content(&instance.id).await?;
+            let backups = self.core.list_backups(&instance.id).await?;
+            Ok(serde_json::json!({
+                "instance": instance,
+                "content": content,
+                "backups": backups,
+            }))
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Por qué crashea una instancia: diagnóstico del doctor (causas, culpable, \
+                       arreglo automático si lo hay), el crash report más reciente y el final de \
+                       latest.log. Se basa en la última partida.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn diagnose(&self, Parameters(a): Parameters<DiagnoseArgs>) -> ToolResult {
+        let r = async {
+            let id = self.id(&a.instance).await?;
+            let report = self.core.diagnose(&id).await?;
+            let crash = self.core.read_log(&id, LogSource::Crash, 200).await?;
+            let log = self
+                .core
+                .read_log(&id, LogSource::Latest, a.log_lines.unwrap_or(150))
+                .await?;
+            Ok(serde_json::json!({
+                "instance_id": id,
+                "doctor": report,
+                "crash_report": crash,
+                "latest_log": log,
+            }))
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Busca mods, resource packs, shaders, datapacks o modpacks en Modrinth, \
+                       filtrando por versión de Minecraft y loader (o por los de una instancia).",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn search_content(&self, Parameters(a): Parameters<SearchArgs>) -> ToolResult {
+        let r = async {
+            let kind = match a.kind.as_deref().unwrap_or("mod") {
+                "mod" => ContentKind::Mod,
+                "resourcepack" => ContentKind::ResourcePack,
+                "shader" => ContentKind::Shader,
+                "datapack" => ContentKind::Datapack,
+                "modpack" => ContentKind::Modpack,
+                other => return Err(Error::InvalidInput(format!("tipo desconocido: {other}"))),
+            };
+            let mut mc = a.mc;
+            let mut loader = a.loader.as_deref().map(parse_loader).transpose()?;
+            if let Some(q) = &a.instance {
+                let inst = self.core.find_instance(q).await?;
+                mc = mc.or(Some(inst.game.mc));
+                loader = loader.or(Some(inst.game.loader));
+            }
+            self.core
+                .search_content(&ContentQuery {
+                    source: Source::Modrinth,
+                    kind,
+                    text: a.query,
+                    mc,
+                    loader: loader.filter(|_| kind.uses_loader()),
+                    offset: 0,
+                    limit: a.limit.unwrap_or(10).clamp(1, 50),
+                    sort: SortOrder::Relevance,
+                })
+                .await
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Actualizaciones disponibles del contenido de una instancia (Modrinth). \
+                       Fíjate en latest.release: beta o alpha puede romper.",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn check_updates(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
+        done(self.core.check_content_updates(&a.instance).await)
+    }
+
+    #[tool(
+        description = "Crea una instancia vacía. Valida la versión de Minecraft. No toca \
+                       instancias existentes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
+        let r = async {
+            let loader = parse_loader(a.loader.as_deref().unwrap_or("vanilla"))?;
+            let warning = crate::mc_version_warning(&self.core, &a.mc).await?;
+            let instance = self
+                .core
+                .create_instance(NewInstance {
+                    name: a.name,
+                    game: GameVersion {
+                        mc: a.mc,
+                        loader,
+                        loader_version: a.loader_version,
+                    },
+                })
+                .await?;
+            let mut v = serde_json::to_value(&instance).map_err(|e| Error::Json {
+                context: "instancia".into(),
+                source: e,
+            })?;
+            v["warnings"] = serde_json::json!(warning.into_iter().collect::<Vec<_>>());
+            Ok(v)
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Instala mods u otro contenido de Modrinth (con sus dependencias) en una \
+                       instancia. Todo o nada; lo ya instalado se omite. Hace un backup antes. \
+                       Usa dry_run primero para ver el plan.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn install_content(&self, Parameters(a): Parameters<InstallArgs>) -> ToolResult {
+        let r = async {
+            let id = self.id(&a.instance).await?;
+            let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
+            let content = self.core.content();
+            let plan = content
+                .install_many(&id, Source::Modrinth, &projects, None, None, true)
+                .await?;
+            if a.dry_run || plan.installed.iter().all(|i| i.already_present) {
+                return Ok(WithBackup {
+                    backup: None,
+                    result: plan,
+                });
+            }
+            let backup = self.backup(&id, "antes de instalar contenido").await?;
+            let result = content
+                .install_many(&id, Source::Modrinth, &projects, None, None, false)
+                .await?;
+            Ok(WithBackup {
+                backup: Some(backup),
+                result,
+            })
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Aplica todas las actualizaciones de contenido de una instancia, con un \
+                       backup antes. Usa dry_run primero y avisa si hay betas.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn update_content(&self, Parameters(a): Parameters<DryRunArgs>) -> ToolResult {
+        done(
+            self.core
+                .content()
+                .apply_updates(&a.instance, a.dry_run)
+                .await,
+        )
+    }
+
+    #[tool(
+        description = "Instala un modpack (.mrpack o zip de CurseForge, ruta o URL) en una \
+                       instancia NUEVA. Con dry_run solo lee el pack. No toca instancias existentes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn install_modpack(&self, Parameters(a): Parameters<ModpackArgs>) -> ToolResult {
+        if a.dry_run {
+            done(self.core.content().preview_modpack(&a.source, a.name).await)
+        } else {
+            done(self.core.install_modpack(&a.source, a.name).await)
+        }
+    }
+
+    #[tool(
+        description = "Activa o desactiva un archivo de contenido (un mod que estorba se \
+                       desactiva, no se borra). Hace un backup antes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
+        let r = async {
+            let id = self.id(&a.instance).await?;
+            let what = if a.enabled { "activar" } else { "desactivar" };
+            let backup = self
+                .backup(&id, &format!("antes de {what} {}", a.file))
+                .await?;
+            let result = self
+                .core
+                .set_content_enabled(&id, &a.file, a.enabled)
+                .await?;
+            Ok(WithBackup {
+                backup: Some(backup),
+                result,
+            })
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Aplica el arreglo automático de un diagnóstico de `diagnose` (campo fix). \
+                       Hace un backup antes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn apply_fix(&self, Parameters(a): Parameters<FixArgs>) -> ToolResult {
+        let r = async {
+            let id = self.id(&a.instance).await?;
+            let report = self.core.diagnose(&id).await?;
+            let fix = report
+                .diagnoses
+                .iter()
+                .find(|d| d.id == a.diagnosis_id)
+                .ok_or_else(|| {
+                    Error::InvalidInput(format!("no hay ningún diagnóstico con id {:?}", a.diagnosis_id))
+                })?
+                .fix
+                .clone()
+                .ok_or_else(|| {
+                    Error::InvalidInput(format!(
+                        "el diagnóstico {:?} no tiene arreglo automático",
+                        a.diagnosis_id
+                    ))
+                })?;
+            let backup = self
+                .backup(&id, &format!("antes de arreglar {}", a.diagnosis_id))
+                .await?;
+            let message = self.core.apply_fix(&id, &fix).await?;
+            Ok(WithBackup {
+                backup: Some(backup),
+                result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
+            })
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Vuelve una instancia al estado de un backup (con el juego cerrado). Antes \
+                       guarda el estado actual en otro backup.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn restore_backup(&self, Parameters(a): Parameters<RestoreArgs>) -> ToolResult {
+        let r = async {
+            let id = self.id(&a.instance).await?;
+            let mode = if a.worlds_only {
+                RestoreMode::WorldsOnly
+            } else {
+                RestoreMode::Full
+            };
+            let backup = self
+                .backup(&id, &format!("antes de restaurar {}", a.backup_id))
+                .await?;
+            let result = self.core.restore_backup(&id, &a.backup_id, mode).await?;
+            Ok(WithBackup {
+                backup: Some(backup),
+                result,
+            })
+        }
+        .await;
+        done(r)
+    }
+}
+
+fn parse_loader(s: &str) -> lcore::Result<LoaderKind> {
+    LoaderKind::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for Shard {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .build(),
+        )
+        .with_instructions(
+            "Shard: launcher de Minecraft. Lee el recurso shard://skill/SKILL.md antes de \
+             cambiar nada. Usa los ids de instancia de list_instances. Antes de cambiar, \
+             dry_run; las herramientas que cambian una instancia hacen backup solas.",
+        )
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let skill = Resource::new(SKILL_URI, "skill shard").with_mime_type("text/markdown");
+        Ok(ListResourcesResult::with_all_items(vec![skill]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        if request.uri != SKILL_URI {
+            return Err(ErrorData::resource_not_found(
+                format!("no existe el recurso {}", request.uri),
+                None,
+            ));
+        }
+        Ok(ReadResourceResult::new(vec![
+            ResourceContents::text(SKILL_MD, SKILL_URI).with_mime_type("text/markdown"),
+        ])
+        .into())
+    }
+}

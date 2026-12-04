@@ -151,3 +151,33 @@ error: `path` es `null` y hay un aviso.
 Comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
 `version_not_found` (3). Sin red ni caché crea la instancia igualmente con un
 aviso.
+
+## `shard mcp`
+
+Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas
+gruesas sobre el núcleo (no un espejo de los subcomandos) y la skill como
+recurso `shard://skill/SKILL.md`. Usa `--data-dir` y `--offline` igual que el
+resto del CLI. Configuración típica de un cliente:
+
+```json
+{"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
+```
+
+| Herramienta | Qué hace | Anotaciones |
+|---|---|---|
+| `list_instances` | instancias | solo lectura |
+| `instance_details` | ajustes, contenido y backups de una instancia | solo lectura |
+| `diagnose` | doctor + último crash report + final de `latest.log` | solo lectura |
+| `search_content` | busca en Modrinth por versión y loader (o los de una instancia) | solo lectura, red |
+| `check_updates` | actualizaciones disponibles | solo lectura, red |
+| `create_instance` | crea una instancia vacía (valida la versión) | escribe, no destructiva |
+| `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
+| `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
+| `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
+| `set_content_enabled` | activa o desactiva un archivo | backup antes, destructiva |
+| `apply_fix` | aplica el arreglo de un diagnóstico | backup antes, destructiva |
+| `restore_backup` | vuelve a un backup | guarda el estado actual antes, destructiva |
+
+Cada resultado es el mismo JSON que da la CLI con `--json`. Las herramientas
+que hacen backup devuelven también su `backup`. Un error del núcleo llega como
+resultado con `isError: true` y el cuerpo `{"error", "message"}` de arriba.

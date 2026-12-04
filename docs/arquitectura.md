@@ -133,6 +133,8 @@ shard [--data-dir DIR] [--offline] [--json]
            | updates <inst> [--apply [--dry-run]]
   modpack  install <archivo|url> [--dry-run]
   logs     <instancia> [--tail N] [--crash]
+  skill    install [claude|codex|<ruta>] | show
+  mcp      (servidor MCP por stdio)
   backup   create | list | restore | delete | pin
   world    list | show | rename
   doctor   <instancia> [--fix <id>]

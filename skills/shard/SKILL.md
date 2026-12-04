@@ -12,6 +12,9 @@ archivos de la instancia salvo que el usuario lo pida.
 
 ## Cómo llamarlo
 
+(Si tienes el servidor MCP `shard mcp` conectado, sus herramientas hacen lo
+mismo con backup incluido; las reglas de abajo valen igual.)
+
 - Siempre con `--json` y lee stdout como un único documento JSON.
 - Si el usuario te da un directorio de datos, pásalo en cada orden:
   `shard --data-dir <dir> --json …`.

@@ -20,6 +20,14 @@ shard skill install codex    # en ~/.codex/skills
 shard skill install <ruta>   # en cualquier carpeta de skills
 ```
 
+Para clientes MCP, `shard mcp` es un servidor por stdio con herramientas sobre
+el núcleo (diagnóstico, contenido, actualizaciones, backups) y la skill como
+recurso:
+
+```json
+{"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
+```
+
 ## Compilar
 
 ```sh
