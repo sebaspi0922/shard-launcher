@@ -1791,6 +1791,70 @@ async fn doctor_identifica_por_sha1_en_lote_y_luego_sin_red() {
     assert!(second.by_file("nuevo.jar").unwrap().origin.is_none());
 }
 
+/// Lo de una instancia borrada sale de `cache/doctor-identity.json`.
+#[tokio::test]
+async fn doctor_la_cache_olvida_las_instancias_borradas() {
+    let env = env().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&env.server)
+        .await;
+    let a = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let b = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    for (inst, data) in [(&a, &b"de-a"[..]), (&b, &b"de-b"[..])] {
+        let mods = game_dir(&env, inst).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("m.jar"), data).unwrap();
+        env.content.identify_files(&inst.id, true).await.unwrap();
+    }
+    let b_dir = game_dir(&env, &b).to_string_lossy().into_owned();
+    env.core.delete_instance(&b.id).await.unwrap();
+    env.content.identify_files(&a.id, true).await.unwrap();
+
+    let cache: Value = serde_json::from_slice(
+        &std::fs::read(env.dir.path().join("cache/doctor-identity.json")).unwrap(),
+    )
+    .unwrap();
+    let hashes = cache["hashes"].as_object().unwrap();
+    assert_eq!(hashes.len(), 1, "{hashes:?}");
+    assert!(!hashes.keys().any(|k| k.starts_with(&b_dir)));
+    let known = cache["known"].as_object().unwrap();
+    assert!(known.contains_key(&sha1_hex(b"de-a")));
+    assert!(!known.contains_key(&sha1_hex(b"de-b")), "{known:?}");
+}
+
+/// Las candidatas que el doctor bajó hace más de un día se borran.
+#[tokio::test]
+async fn doctor_borra_las_candidatas_viejas() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    std::fs::create_dir_all(game_dir(&env, &inst).join("mods")).unwrap();
+    let dir = env.dir.path().join("cache/doctor-candidates");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vieja.jar"), b"v").unwrap();
+    std::fs::write(dir.join("nueva.jar"), b"n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("vieja.jar"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 3600))
+        .unwrap();
+
+    env.content
+        .resolve_content_fix(
+            &inst.id,
+            &crate::doctor::FixAction::DisableMod {
+                file_name: "x.jar".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(!dir.join("vieja.jar").exists());
+    assert!(dir.join("nueva.jar").exists());
+}
+
 #[tokio::test]
 async fn doctor_identifica_sin_red_lo_que_registro_shard() {
     let env = env().await;
