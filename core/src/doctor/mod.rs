@@ -3,6 +3,7 @@
 //! una función pura sobre texto (se prueba sin disco); `Core::diagnose` reúne
 //! los datos y `Core::apply_fix` (en `fixes`) aplica los arreglos.
 
+pub mod bisect;
 mod fixes;
 pub mod identify;
 pub mod metadata;
@@ -18,6 +19,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
+pub use bisect::{BisectOutcome, BisectReport, BisectStep};
 pub use fixes::FixAction;
 pub use identify::{Identification, IdentifiedFile, Origin};
 pub use metadata::{JarMeta, ModMeta};
@@ -435,6 +437,10 @@ impl Core {
     /// Reúne crash reports, logs, mods y ajustes de la instancia y los analiza.
     pub async fn diagnose(&self, instance_id: &str) -> Result<DoctorReport> {
         let instance = self.get_instance(instance_id).await?;
+        // Una bisección interrumpida deja mods desactivados: primero se deshace.
+        if let Err(e) = self.restore_pending_bisect(instance_id).await {
+            tracing::warn!(error = %e, "no se pudo restaurar la bisección pendiente");
+        }
         let instance_dir = self.instance_dir(instance_id)?;
         let game_dir = self.instance_game_dir(instance_id)?;
         let settings = self.settings().await;

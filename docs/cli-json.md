@@ -223,6 +223,30 @@ pack a `resourcePacks` de `options.txt`; `{"type": "set_shader_pack", "file":
 "…zip"}` cambia `shaderPack=` en `config/iris.properties` u
 `optionsshaders.txt`.
 
+### `doctor <inst> --bisect [--timeout S]`
+
+Busca el mod que impide arrancar: lanza el juego con todos los mods, sin
+ninguno y después con mitades, y espera en cada prueba a que el log diga que
+llegó al menú (`Sound engine started`) o a que se cierre, con `S` segundos como
+máximo (240 por defecto). Los mods que otro necesita (`depends`) se activan
+siempre con él. Si cada mitad arranca por separado, busca la pareja que choca.
+
+Antes guarda una instantánea en `instances/<id>/.doctor-bisect/` (qué mods
+estaban activos, `options*.txt` y `config/`) y la restaura al terminar, también
+si algo falla. Si el proceso muere a medias, `shard doctor` o la siguiente
+bisección la restauran primero. Solo renombra `.jar` ↔ `.jar.disabled`; no
+borra nada ni abre mundos.
+
+```json
+{"outcome": {"result": "culprits", "files": ["malo.jar"]},
+ "steps": [{"enabled": 3, "disabled": [], "started": false},
+           {"enabled": 0, "disabled": ["a.jar", "b.jar", "malo.jar"], "started": true}],
+ "diagnosis": {"kind": "bisect_culprit", "fix": {"type": "disable_mod", "file_name": "malo.jar"}, "...": "..."}}
+```
+
+`result` puede ser `culprits`, `not_reproduced` (con todos los mods arranca),
+`fails_without_mods` (no es cosa de mods) o `inconclusive` (con `suspects`).
+
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas
