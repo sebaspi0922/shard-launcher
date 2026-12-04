@@ -188,8 +188,16 @@ impl UpdateInfo {
     pub fn download_url(&self) -> &str {
         self.artifact
             .as_ref()
-            .map_or(DOWNLOAD_PAGE, |a| a.url.as_str())
+            .map(|a| a.url.as_str())
+            .filter(|u| u.starts_with("https://"))
+            .unwrap_or(DOWNLOAD_PAGE)
     }
+}
+
+/// Los enlaces del manifiesto se abren en el navegador del sistema y el
+/// manifiesto no va firmado: solo valen los `https://`.
+fn https_only(url: Option<String>) -> Option<String> {
+    url.filter(|u| u.starts_with("https://"))
 }
 
 pub fn manifest_url() -> String {
@@ -229,7 +237,7 @@ impl Core {
             current: current.to_owned(),
             pub_date: manifest.pub_date,
             notes: manifest.notes,
-            notes_url: manifest.notes_url,
+            notes_url: https_only(manifest.notes_url),
             package: package.clone(),
             artifact,
         }))
@@ -401,6 +409,24 @@ mod tests {
 
     fn test_key() -> String {
         fixture_str("test.pub").trim().to_owned()
+    }
+
+    #[test]
+    fn solo_se_abren_enlaces_https() {
+        // El manifiesto no va firmado: su URL acaba en el navegador del sistema.
+        let mut info = appimage_info("/x/Shard.AppImage".into(), "x".into(), "payload.minisig");
+        for bad in [
+            "file:///C:/Windows/System32/calc.exe",
+            "ms-msdt:/id",
+            "http://a.b/c",
+        ] {
+            info.artifact.as_mut().unwrap().url = bad.into();
+            assert_eq!(info.download_url(), DOWNLOAD_PAGE, "{bad}");
+            assert_eq!(https_only(Some(bad.into())), None, "{bad}");
+        }
+        info.artifact.as_mut().unwrap().url = "https://dl.shardlauncher.com/a.zip".into();
+        assert_eq!(info.download_url(), "https://dl.shardlauncher.com/a.zip");
+        assert!(https_only(Some("https://shardlauncher.com/novedades".into())).is_some());
     }
 
     const PAYLOAD_SHA256: &str = "eff5b8865347b3811efb86683e68491956fe8cb758df5ea3cb119611c64e953e";
