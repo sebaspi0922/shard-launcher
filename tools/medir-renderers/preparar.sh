@@ -51,7 +51,7 @@ patch(m, '    slint::run_event_loop_until_quit().expect("bucle de eventos");',
 patch(out/'source/ui/Cargo.toml', '    "renderer-femtovg",\n', '    "renderer-femtovg",\n    "renderer-skia",\n')
 PY
 cd "$src/source"
-export CARGO_TARGET_DIR="$root/target"
+export CARGO_TARGET_DIR="$out/target"
 nice -n 19 ionice -c3 cargo --config "patch.crates-io.i-slint-backend-winit.path='$src/winit'" build -p shard-ui --release
-cp "$root/target/release/shard-ui" "$out/shard-ui-bench"
+cp "$out/target/release/shard-ui" "$out/shard-ui-bench"
 echo "listo: $out/shard-ui-bench"
