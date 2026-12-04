@@ -126,6 +126,13 @@ enum Command {
         /// clave, CurseForge). Sin red usa la caché.
         #[arg(long, conflicts_with = "fix")]
         identify: bool,
+        /// Busca el mod culpable lanzando el juego con la mitad de los mods
+        /// hasta aislarlo. Restaura mods y ajustes al terminar.
+        #[arg(long, conflicts_with_all = ["fix", "identify"])]
+        bisect: bool,
+        /// Segundos máximos por prueba de la bisección.
+        #[arg(long, default_value_t = 240, requires = "bisect")]
+        timeout: u64,
     },
     /// Servidor MCP por stdio para agentes (herramientas sobre el núcleo y la
     /// skill como recurso).
@@ -1032,14 +1039,18 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         }
         Command::Doctor {
             instance,
-            fix: _,
-            identify: true,
-        } => doctor_identify(&core, out, &instance).await?,
+            bisect: true,
+            timeout,
+            ..
+        } => doctor_bisect(&core, out, &instance, timeout).await?,
         Command::Doctor {
             instance,
-            fix,
-            identify: false,
-        } => doctor(&core, out, &instance, fix.as_deref()).await?,
+            identify: true,
+            ..
+        } => doctor_identify(&core, out, &instance).await?,
+        Command::Doctor { instance, fix, .. } => {
+            doctor(&core, out, &instance, fix.as_deref()).await?
+        }
         Command::Servers(cmd) => servers(&core, out, cmd, offline).await?,
         Command::Import(ImportCmd::DotMinecraft {
             path,
@@ -1899,6 +1910,50 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
         &serde_json::json!({ "applied": fix_id, "fix": action, "message": message }),
         || println!("{message}"),
     );
+    Ok(())
+}
+
+async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Result<()> {
+    use lcore::doctor::BisectOutcome;
+    let instance = core.find_instance(query).await?;
+    if !out.json {
+        eprintln!(
+            "Bisección de «{}»: se lanzará el juego varias veces (hasta {timeout} s cada una). Mods y ajustes se restauran al terminar.",
+            instance.name
+        );
+    }
+    let report = core
+        .bisect_mods(&instance.id, std::time::Duration::from_secs(timeout))
+        .await?;
+    out.value(&report, || {
+        for (i, s) in report.steps.iter().enumerate() {
+            println!(
+                "Prueba {}: {} mods activos -> {}",
+                i + 1,
+                s.enabled,
+                if s.started {
+                    "llegó al menú"
+                } else {
+                    "falló"
+                }
+            );
+        }
+        match &report.outcome {
+            BisectOutcome::Culprits { files } => println!("Culpable: {}", files.join(" + ")),
+            BisectOutcome::NotReproduced => {
+                println!("Con todos los mods el juego llega al menú: no se reproduce el fallo.")
+            }
+            BisectOutcome::FailsWithoutMods => {
+                println!("Falla también sin mods: no es cosa de mods (Java, driver o entorno).")
+            }
+            BisectOutcome::Inconclusive { suspects } => {
+                println!("No se pudo acotar más: {}", suspects.join(", "))
+            }
+        }
+        if let Some(f) = report.diagnosis.as_ref().and_then(|d| d.fix.as_ref()) {
+            println!("Arreglo propuesto: {}", f.describe());
+        }
+    });
     Ok(())
 }
 

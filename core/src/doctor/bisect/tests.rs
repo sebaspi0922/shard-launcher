@@ -1,0 +1,234 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::Options;
+use crate::instance::{GameVersion, LoaderKind, NewInstance};
+use crate::secrets::MemoryStore;
+
+fn names(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("mod{i:02}.jar")).collect()
+}
+
+/// Sonda falsa: falla si están activos todos los mods de alguno de `bad`.
+fn fake(bad: Vec<Vec<&'static str>>) -> impl AsyncFnMut(&BTreeSet<String>) -> Result<bool> {
+    async move |set: &BTreeSet<String>| {
+        Ok(!bad
+            .iter()
+            .any(|group| group.iter().all(|m| set.contains(*m))))
+    }
+}
+
+#[tokio::test]
+async fn aisla_un_culpable_en_pocas_pruebas() {
+    let mods = names(40);
+    let (out, steps) = bisect(&mods, &BTreeMap::new(), fake(vec![vec!["mod27.jar"]]))
+        .await
+        .unwrap();
+    assert_eq!(
+        out,
+        BisectOutcome::Culprits {
+            files: vec!["mod27.jar".into()]
+        }
+    );
+    // 2 de control + como mucho 2 por mitad (log2(40) ≈ 6).
+    assert!(steps.len() <= 2 + 2 * 6, "{} pruebas", steps.len());
+    assert!(!steps[0].started && steps[1].started);
+}
+
+#[tokio::test]
+async fn encuentra_la_pareja_que_choca() {
+    // Caso de 5b: cada uno arranca solo, juntos no (como Sodium e Iris viejos).
+    let mods = names(16);
+    let (out, _) = bisect(
+        &mods,
+        &BTreeMap::new(),
+        fake(vec![vec!["mod03.jar", "mod12.jar"]]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        out,
+        BisectOutcome::Culprits {
+            files: vec!["mod03.jar".into(), "mod12.jar".into()]
+        }
+    );
+}
+
+#[tokio::test]
+async fn respeta_las_dependencias() {
+    // `addon` necesita `lib`: nunca se prueba `addon` sin `lib`, así que el
+    // culpable es `addon` y no la librería.
+    let mods: Vec<String> = ["addon.jar", "lib.jar", "otro.jar", "mas.jar"]
+        .map(String::from)
+        .to_vec();
+    let deps = BTreeMap::from([("addon.jar".to_owned(), vec!["lib.jar".to_owned()])]);
+    let mut seen_addon_without_lib = false;
+    let (out, _) = bisect(&mods, &deps, async |set: &BTreeSet<String>| {
+        if set.contains("addon.jar") && !set.contains("lib.jar") {
+            seen_addon_without_lib = true;
+        }
+        Ok(!set.contains("addon.jar"))
+    })
+    .await
+    .unwrap();
+    assert!(!seen_addon_without_lib);
+    assert_eq!(
+        out,
+        BisectOutcome::Culprits {
+            files: vec!["addon.jar".into()]
+        }
+    );
+}
+
+#[tokio::test]
+async fn no_es_cosa_de_mods_o_no_se_reproduce() {
+    let mods = names(4);
+    let (out, steps) = bisect(&mods, &BTreeMap::new(), async |_: &BTreeSet<String>| {
+        Ok(false)
+    })
+    .await
+    .unwrap();
+    assert_eq!(out, BisectOutcome::FailsWithoutMods);
+    assert_eq!(steps.len(), 2);
+    let (out, _) = bisect(&mods, &BTreeMap::new(), async |_: &BTreeSet<String>| {
+        Ok(true)
+    })
+    .await
+    .unwrap();
+    assert_eq!(out, BisectOutcome::NotReproduced);
+}
+
+// --- sobre disco ------------------------------------------------------------------------
+
+async fn setup() -> (tempfile::TempDir, Core, String, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(Options {
+        data_dir: Some(dir.path().to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Bisect".into(),
+            game: GameVersion {
+                mc: "1.21.1".into(),
+                loader: LoaderKind::Fabric,
+                loader_version: None,
+            },
+        })
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::create_dir_all(game.join("config")).unwrap();
+    for f in ["a.jar", "b.jar", "malo.jar", "apagado.jar.disabled"] {
+        std::fs::write(game.join("mods").join(f), b"jar").unwrap();
+    }
+    std::fs::write(game.join("options.txt"), "keys:modded\n").unwrap();
+    std::fs::write(game.join("config/a.json"), "{\"x\":1}").unwrap();
+    (dir, core, inst.id, game)
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+#[tokio::test]
+async fn sobre_disco_aisla_y_deja_todo_como_estaba() {
+    let (_tmp, core, id, game) = setup().await;
+    let mods = game.join("mods");
+    let report = core
+        .bisect_with(&id, async |set: &BTreeSet<String>| {
+            // Lo que ve el juego en disco coincide con lo pedido.
+            assert_eq!(
+                game.join("mods/malo.jar").exists(),
+                set.contains("malo.jar")
+            );
+            assert!(!game.join("mods/apagado.jar").exists());
+            // El juego reescribe ajustes al arrancar.
+            std::fs::write(game.join("options.txt"), "keys:perdidas\n").unwrap();
+            std::fs::write(game.join("config/a.json"), "{}").unwrap();
+            std::fs::write(game.join("config/nuevo.json"), "{}").unwrap();
+            Ok(!game.join("mods/malo.jar").exists())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        report.outcome,
+        BisectOutcome::Culprits {
+            files: vec!["malo.jar".into()]
+        }
+    );
+    let d = report.diagnosis.unwrap();
+    assert_eq!(d.kind, "bisect_culprit");
+    assert_eq!(
+        d.fix,
+        Some(FixAction::DisableMod {
+            file_name: "malo.jar".into()
+        })
+    );
+    assert_eq!(
+        listing(&mods),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "keys:modded\n"
+    );
+    assert_eq!(listing(&game.join("config")), ["a.json"]);
+    assert_eq!(
+        std::fs::read_to_string(game.join("config/a.json")).unwrap(),
+        "{\"x\":1}"
+    );
+    assert!(!core.bisect_dir(&id).unwrap().exists());
+}
+
+#[tokio::test]
+async fn si_la_prueba_falla_tambien_restaura() {
+    let (_tmp, core, id, game) = setup().await;
+    let mut calls = 0;
+    let err = core
+        .bisect_with(&id, async |_: &BTreeSet<String>| {
+            calls += 1;
+            if calls == 3 {
+                return Err(Error::InvalidInput("java no arrancó".into()));
+            }
+            Ok(calls == 2)
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidInput(_)));
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+    assert!(!core.bisect_dir(&id).unwrap().exists());
+}
+
+#[tokio::test]
+async fn restaura_una_biseccion_que_quedo_a_medias() {
+    let (_tmp, core, id, game) = setup().await;
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    // Simula que el proceso murió con la mitad desactivada.
+    std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+    std::fs::write(game.join("options.txt"), "roto\n").unwrap();
+    assert!(core.restore_pending_bisect(&id).await.unwrap());
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "keys:modded\n"
+    );
+    assert!(!core.restore_pending_bisect(&id).await.unwrap());
+}
