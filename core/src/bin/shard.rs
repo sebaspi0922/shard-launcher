@@ -1,6 +1,6 @@
 //! CLI del núcleo (docs/arquitectura.md §3.7).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -166,7 +166,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum SkillCmd {
-    /// Copia la skill a `<destino>/shard/SKILL.md` (la sobrescribe si cambió).
+    /// Copia la skill a `<destino>/shard/SKILL.md` (si cambió, la anterior queda en `SKILL.md.bak`).
     Install {
         /// `claude` (~/.claude/skills), `codex` (~/.codex/skills) o la carpeta
         /// de skills que se quiera.
@@ -1931,20 +1931,30 @@ fn skill(out: &Out, cmd: &SkillCmd) -> Result<()> {
             let dir = skill_dir(dest, |k| std::env::var_os(k), home_dir())?;
             let file = dir.join("shard").join("SKILL.md");
             let changed = std::fs::read_to_string(&file).ok().as_deref() != Some(SKILL_MD);
+            let io = |path: &Path| {
+                let path = path.to_path_buf();
+                move |e| Error::Io { path, source: e }
+            };
+            let mut backup = None;
             if changed {
                 let parent = file.parent().expect("tiene carpeta");
-                std::fs::create_dir_all(parent).map_err(|e| Error::Io {
-                    path: parent.to_path_buf(),
-                    source: e,
-                })?;
-                std::fs::write(&file, SKILL_MD).map_err(|e| Error::Io {
-                    path: file.clone(),
-                    source: e,
-                })?;
+                std::fs::create_dir_all(parent).map_err(io(parent))?;
+                // La que había (editada a mano o un enlace) se aparta entera: el
+                // rename mueve el enlace, no escribe a través de él.
+                if std::fs::symlink_metadata(&file).is_ok() {
+                    let bak = file.with_extension("md.bak");
+                    let _ = std::fs::remove_file(&bak);
+                    std::fs::rename(&file, &bak).map_err(io(&file))?;
+                    backup = Some(bak);
+                }
+                std::fs::write(&file, SKILL_MD).map_err(io(&file))?;
             }
             out.value(
-                &serde_json::json!({ "path": file, "changed": changed }),
+                &serde_json::json!({ "path": file, "changed": changed, "backup": backup }),
                 || {
+                    if let Some(b) = &backup {
+                        println!("La skill anterior quedó en {}.", b.display());
+                    }
                     if changed {
                         println!("Skill instalada en {}.", file.display());
                     } else {
