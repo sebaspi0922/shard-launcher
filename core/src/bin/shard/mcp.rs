@@ -418,10 +418,20 @@ impl Shard {
             let plan = content
                 .install_many(&id, Source::Modrinth, &projects, None, None, true)
                 .await?;
-            if a.dry_run || plan.installed.iter().all(|i| i.already_present) {
+            if a.dry_run {
                 return Ok(WithBackup {
                     backup: None,
                     result: plan,
+                });
+            }
+            // Todo está ya en disco: solo se registra en content.json, sin backup.
+            if plan.installed.iter().all(|i| i.already_present) {
+                let result = content
+                    .install_many(&id, Source::Modrinth, &projects, None, None, false)
+                    .await?;
+                return Ok(WithBackup {
+                    backup: None,
+                    result,
                 });
             }
             let backup = self.backup(&id, "antes de instalar contenido").await?;
