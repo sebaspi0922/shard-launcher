@@ -293,8 +293,13 @@ impl Shard {
     #[tool(
         description = "Por qué crashea una instancia: diagnóstico del doctor (causas, culpable, \
                        arreglo automático si lo hay), el crash report más reciente y el final de \
-                       latest.log. Se basa en la última partida.",
-        annotations(read_only_hint = true, open_world_hint = false)
+                       latest.log. Se basa en la última partida. Si una bisección quedó a \
+                       medias, primero restaura sus mods y ajustes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn diagnose(&self, Parameters(a): Parameters<DiagnoseArgs>) -> ToolResult {
         let r = async {
