@@ -10,6 +10,7 @@ pub mod download;
 pub mod error;
 pub mod events;
 pub mod fsutil;
+pub mod horizon;
 pub mod import;
 pub mod install;
 pub mod instance;

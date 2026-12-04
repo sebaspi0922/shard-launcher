@@ -55,6 +55,8 @@ pub enum LogStream {
 pub enum ProgressUnit {
     Files,
     Bytes,
+    /// Fracción de 0 a 1000 (herramientas que solo dan porcentaje).
+    Permille,
 }
 
 #[derive(Debug, Clone)]

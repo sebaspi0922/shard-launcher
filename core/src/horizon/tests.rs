@@ -1,0 +1,321 @@
+//! Descarga, importación y preparación con una build falsa: dos scripts que
+//! contestan la Launch API con las respuestas reales guardadas en
+//! `tests/fixtures/horizon/`. Sin red: las releases las sirve wiremock.
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+
+use std::path::Path;
+use std::sync::Arc;
+
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::release::tests::{sign, test_key};
+use super::*;
+use crate::Options;
+use crate::secrets::MemoryStore;
+
+const ARCHIVE: &str = "horizon-linux-x86_64.tar.gz";
+
+/// `horizon-prepare` falso: `--check` pasa si existe `<output>/ok`; `--prepare`
+/// escribe progreso JSON, guarda sus argumentos y crea `ok`.
+fn prepare_script(fixture: &str) -> String {
+    format!(
+        r#"#!/bin/sh
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
+case "$1" in
+  --launch-api) cat <<'EOF'
+{fixture}
+EOF
+  ;;
+  --check) [ -f "$out/ok" ] ;;
+  --prepare)
+    if [ -n "$HZ_FAIL" ]; then echo '{{"error": "falta el jar"}}'; exit 1; fi
+    mkdir -p "$out"; echo "$@" > "$out/args"
+    echo '{{"message": "asset index desconocido: se usa igual"}}'
+    echo '{{"fraction": 0.5}}'; echo '{{"fraction": 1}}'
+    touch "$out/ok" ;;
+  *) exit 2 ;;
+esac
+"#
+    )
+}
+
+fn client_script(fixture: &str) -> String {
+    format!("#!/bin/sh\n[ \"$1\" = --launch-api ] || exit 2\ncat <<'EOF'\n{fixture}\nEOF\n")
+}
+
+fn write_exe(path: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Carpeta de build falsa como la de `horizon-launcher/versions/<tag>`.
+fn fake_build(dir: &Path) {
+    std::fs::create_dir_all(dir.join(".local/horizon-client")).unwrap();
+    std::fs::write(dir.join(".local/horizon-client/pesado"), "x").unwrap();
+    write_exe(
+        &dir.join("horizon-client"),
+        &client_script(api::tests_fixtures::CLIENT),
+    );
+    write_exe(
+        &dir.join("horizon-prepare"),
+        &prepare_script(api::tests_fixtures::PREPARE),
+    );
+    std::fs::write(dir.join("research-lock.json"), "{}").unwrap();
+}
+
+/// `tar.gz` con la carpeta raíz `horizon-linux-x86_64/`, como los oficiales.
+fn fake_archive() -> Vec<u8> {
+    let src = tempfile::tempdir().unwrap();
+    fake_build(src.path());
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::fast(),
+    ));
+    tar.append_dir_all("horizon-linux-x86_64", src.path())
+        .unwrap();
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+async fn core(dir: &Path, offline: bool) -> Core {
+    Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline,
+        retry: Some(crate::net::RetryPolicy {
+            max_attempts: 1,
+            ..Default::default()
+        }),
+        ..Options::default()
+    })
+    .await
+    .unwrap()
+}
+
+/// Servidor con una release `nightly-2026-12-04-abc` firmada con la clave de prueba.
+async fn release_server(archive: &[u8], signed_sums: Option<&str>) -> MockServer {
+    use sha2::Digest;
+    let server = MockServer::start().await;
+    let tag = "nightly-2026-12-04-abc";
+    let hex = hex::encode(sha2::Sha256::digest(archive));
+    let sums = signed_sums.map_or_else(|| format!("{hex}  {ARCHIVE}\n"), str::to_owned);
+    let (pair, _) = test_key();
+    let sig = sign(&pair, "nightly", sums.as_bytes());
+    let base = server.uri();
+    let asset = |name: &str| serde_json::json!({"name": name, "browser_download_url": format!("{base}/dl/{name}"), "size": 0});
+    let releases = serde_json::json!([
+        {"tag_name": "pr-evidence", "published_at": "2026-12-05T00:00:00Z", "assets": [asset("x.png")]},
+        {"tag_name": tag, "published_at": "2026-12-04T00:00:00Z",
+         "assets": [asset(ARCHIVE), asset(release::SUMS), asset(release::SUMS_SIG)]},
+    ]);
+    Mock::given(method("GET"))
+        .and(path("/releases"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(releases))
+        .mount(&server)
+        .await;
+    for (name, body) in [
+        (ARCHIVE, archive.to_vec()),
+        (release::SUMS, sums.into_bytes()),
+        (release::SUMS_SIG, format!("{sig}\n").into_bytes()),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/dl/{name}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+async fn point_to(core: &Core, server: &MockServer) {
+    let url = format!("{}/releases", server.uri());
+    core.update_settings(|s| s.horizon_releases_url = Some(url))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn descarga_la_ultima_build_firmada_y_la_registra() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let server = release_server(&fake_archive(), None).await;
+    point_to(&core, &server).await;
+    let (_, public) = test_key();
+
+    let plan = core
+        .install_horizon_build_with("latest", true, &[&public])
+        .await
+        .unwrap();
+    assert_eq!(plan.tag, "nightly-2026-12-04-abc");
+    assert!(plan.build.is_none());
+    assert!(
+        core.horizon_builds().await.unwrap().is_empty(),
+        "dry-run no escribe"
+    );
+
+    let done = core
+        .install_horizon_build_with("latest", false, &[&public])
+        .await
+        .unwrap();
+    let build = done.build.unwrap();
+    assert_eq!(build.source, BuildSource::Release);
+    assert_eq!(build.info.minecraft, "26.3");
+    assert!(build.dir.join("horizon-client").is_file());
+    assert_eq!(core.horizon_builds().await.unwrap().len(), 1);
+    // No quedan temporales ni el archivo descargado.
+    assert!(
+        std::fs::read_dir(dir.path().join("horizon/downloads"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+
+    // La segunda vez no baja nada.
+    let again = core
+        .install_horizon_build_with("nightly-2026-12-04-abc", false, &[&public])
+        .await
+        .unwrap();
+    assert!(again.already_installed);
+}
+
+#[tokio::test]
+async fn sin_la_firma_de_horizon_no_se_instala() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let server = release_server(&fake_archive(), None).await;
+    point_to(&core, &server).await;
+    // Firmada con la clave de prueba, comprobada con la real de Horizon.
+    let err = core
+        .install_horizon_build("latest", false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "signature_invalid");
+    assert!(core.horizon_builds().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn archivo_cambiado_tras_firmar_da_hash_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), false).await;
+    let good = fake_archive();
+    let mut bad = good.clone();
+    bad.extend_from_slice(b"basura");
+    // La lista firmada es la del archivo bueno; el servidor da otro.
+    use sha2::Digest;
+    let sums = format!("{}  {ARCHIVE}\n", hex::encode(sha2::Sha256::digest(&good)));
+    let server = release_server(&bad, Some(&sums)).await;
+    point_to(&core, &server).await;
+    let (_, public) = test_key();
+    let err = core
+        .install_horizon_build_with("latest", false, &[&public])
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "hash_mismatch");
+    assert!(core.horizon_builds().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn importa_una_carpeta_crea_la_instancia_y_prepara_solo_con_microsoft() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let src = tempfile::tempdir().unwrap();
+    let local = src.path().join("nightly-2026-11-13-9f42064");
+    fake_build(&local);
+
+    let build = core
+        .import_horizon_build(&local, None, false)
+        .await
+        .unwrap();
+    assert_eq!(build.tag, "nightly-2026-11-13-9f42064");
+    assert_eq!(build.source, BuildSource::Import);
+    assert!(
+        !build.dir.join(".local").exists(),
+        "no copia el borrador de prepare"
+    );
+
+    let (instance, _) = core
+        .create_horizon_instance("Rust MS", &build.tag, false)
+        .await
+        .unwrap();
+    let instance = instance.unwrap();
+    assert_eq!(instance.game.loader, LoaderKind::Horizon);
+    assert_eq!(instance.game.mc, "26.3");
+    assert_eq!(
+        instance.game.loader_version.as_deref(),
+        Some(build.tag.as_str())
+    );
+
+    // Sin cuenta Microsoft no se prepara ni se lanza.
+    core.add_offline_account("Alex").await.unwrap();
+    let err = core
+        .prepare_horizon(&build.tag, None, false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "microsoft_required");
+    let err = core
+        .prepare_launch(&instance.id, &crate::launch::LaunchOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "microsoft_required");
+
+    // Con los recursos al día (`--check` pasa) no hace falta cuenta.
+    let out = core.horizon_prepared_dir(&build.tag).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("ok"), "").unwrap();
+    let report = core.prepare_horizon(&build.tag, None, false).await.unwrap();
+    assert!(report.up_to_date);
+}
+
+#[tokio::test]
+async fn instancia_horizon_sin_build_instalada_se_rechaza() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let err = core
+        .create_instance(NewInstance {
+            name: "x".into(),
+            game: GameVersion {
+                mc: "26.3".into(),
+                loader: LoaderKind::Horizon,
+                loader_version: Some("nightly-no-existe".into()),
+            },
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "version_not_found");
+}
+
+#[tokio::test]
+async fn progreso_y_error_de_horizon_prepare() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let build = dir.path().join("b");
+    std::fs::create_dir_all(&build).unwrap();
+    fake_build(&build);
+    let out = dir.path().join("out");
+    let mut events = core.subscribe();
+
+    let mut cmd = Command::new(build.join("horizon-prepare"));
+    cmd.arg("--prepare").arg("--output").arg(&out);
+    let messages = core.run_prepare(cmd, &build, true).await.unwrap();
+    assert_eq!(messages, vec!["asset index desconocido: se usa igual"]);
+    let mut fractions = Vec::new();
+    while let Ok(Event::Progress {
+        done, total, unit, ..
+    }) = events.try_recv()
+    {
+        assert_eq!((total, unit), (1000, ProgressUnit::Permille));
+        fractions.push(done);
+    }
+    assert_eq!(fractions, vec![500, 1000]);
+
+    let mut cmd = Command::new(build.join("horizon-prepare"));
+    cmd.arg("--prepare")
+        .arg("--output")
+        .arg(&out)
+        .env("HZ_FAIL", "1");
+    let err = core.run_prepare(cmd, &build, true).await.unwrap_err();
+    assert_eq!(err.kind(), "horizon_prepare_failed");
+    assert!(err.to_string().contains("falta el jar"));
+}

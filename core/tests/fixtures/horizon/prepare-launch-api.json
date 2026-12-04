@@ -1,0 +1,75 @@
+{
+  "launch_api": "0.1.1",
+  "horizon": "0.1.0",
+  "minecraft": "26.3",
+  "java_major": 25,
+  "schema": 7,
+  "output_version": 5,
+  "options": [
+    {
+      "name": "--prepare",
+      "value": null
+    },
+    {
+      "name": "--server-jar",
+      "value": "PATH"
+    },
+    {
+      "name": "--minecraft-dir",
+      "value": "PATH"
+    },
+    {
+      "name": "--prism-dir",
+      "value": "PATH"
+    },
+    {
+      "name": "--version-json",
+      "value": "PATH"
+    },
+    {
+      "name": "--client-jar",
+      "value": "PATH"
+    },
+    {
+      "name": "--libraries-dir",
+      "value": "PATH"
+    },
+    {
+      "name": "--assets-dir",
+      "value": "PATH"
+    },
+    {
+      "name": "--java-home",
+      "value": "PATH"
+    },
+    {
+      "name": "--root",
+      "value": "PATH"
+    },
+    {
+      "name": "--output",
+      "value": "PATH"
+    },
+    {
+      "name": "--check",
+      "value": null
+    },
+    {
+      "name": "--complete",
+      "value": null
+    },
+    {
+      "name": "--progress",
+      "value": "json"
+    },
+    {
+      "name": "--launch-api",
+      "value": null
+    }
+  ],
+  "exit_codes": [
+    0,
+    1,
+    2
+  ]
+}

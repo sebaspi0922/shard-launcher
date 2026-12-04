@@ -47,6 +47,8 @@ pub struct Settings {
     pub discord_rpc: bool,
     /// La app busca versiones nuevas al arrancar y cada pocas horas.
     pub check_updates: bool,
+    /// Lista de releases de Horizon (API de GitHub); `None` = la oficial.
+    pub horizon_releases_url: Option<String>,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             max_concurrent_downloads: 12,
             discord_rpc: true,
             check_updates: true,
+            horizon_releases_url: None,
         }
     }
 }

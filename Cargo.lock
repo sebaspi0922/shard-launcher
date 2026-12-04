@@ -3682,6 +3682,7 @@ dependencies = [
  "minisign-verify",
  "regex",
  "reqwest",
+ "ring",
  "rmcp",
  "serde",
  "serde_json",

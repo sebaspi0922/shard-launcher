@@ -26,6 +26,8 @@ pub enum LoaderKind {
     NeoForge,
     LabyMod,
     Custom,
+    /// Cliente Horizon (Rust); `loader_version` es el tag de la build.
+    Horizon,
 }
 
 impl LoaderKind {
@@ -38,6 +40,7 @@ impl LoaderKind {
             LoaderKind::NeoForge => "neoforge",
             LoaderKind::LabyMod => "labymod",
             LoaderKind::Custom => "custom",
+            LoaderKind::Horizon => "horizon",
         }
     }
 
@@ -50,6 +53,7 @@ impl LoaderKind {
             "neoforge" => LoaderKind::NeoForge,
             "labymod" => LoaderKind::LabyMod,
             "custom" => LoaderKind::Custom,
+            "horizon" => LoaderKind::Horizon,
             _ => return None,
         })
     }
@@ -302,6 +306,15 @@ impl Core {
         let name = new.name.trim();
         if name.is_empty() {
             return Err(Error::InvalidInput("el nombre no puede estar vacío".into()));
+        }
+        if new.game.loader == LoaderKind::Horizon {
+            // Una instancia Horizon apunta siempre a una build instalada.
+            let tag = new.game.loader_version.as_deref().ok_or_else(|| {
+                Error::InvalidInput(
+                    "una instancia Horizon necesita la build: usa `shard horizon create`".into(),
+                )
+            })?;
+            self.horizon_build(tag).await?;
         }
         let id = self.reserve_instance_id(name).await?;
         let instance = Instance {

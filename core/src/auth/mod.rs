@@ -103,6 +103,11 @@ pub enum AuthError {
     #[error("operación no disponible para cuentas offline")]
     OfflineAccount,
 
+    #[error(
+        "Horizon solo se prepara y se lanza con una cuenta de Microsoft que tenga Minecraft: Java Edition"
+    )]
+    MicrosoftRequired,
+
     #[error("respuesta inesperada de {service}: {detail}")]
     Unexpected {
         service: &'static str,
@@ -126,6 +131,7 @@ impl AuthError {
             AuthError::RefreshTokenMissing => "auth_refresh_token_missing",
             AuthError::InvalidOfflineName(_) => "auth_invalid_offline_name",
             AuthError::OfflineAccount => "auth_offline_account",
+            AuthError::MicrosoftRequired => "microsoft_required",
             AuthError::Unexpected { .. } => "auth_unexpected",
         }
     }

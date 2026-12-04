@@ -168,3 +168,45 @@ fn skill_install_copia_la_skill_y_es_idempotente() {
     let again = shard(dir.path(), &["skill", "install", dest]);
     assert_eq!(again.json["changed"], false);
 }
+
+#[test]
+fn horizon_sin_builds_ni_red() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+
+    let builds = shard(data, &["horizon", "builds"]);
+    assert_eq!(builds.code, 0, "{}", builds.stderr);
+    assert_eq!(builds.json, json!([]));
+
+    // Sin red no hay lista de releases.
+    let install = shard(data, &["horizon", "install", "--dry-run"]);
+    assert_eq!(install.code, 5);
+    assert_eq!(install.json["error"], "offline");
+
+    // Una instancia Horizon necesita una build instalada.
+    seed_manifest(data);
+    let create = shard(
+        data,
+        &[
+            "instance", "create", "H", "--mc", "1.21.1", "--loader", "horizon",
+        ],
+    );
+    assert_eq!(create.code, 2, "{}", create.stderr);
+    assert_eq!(create.json["error"], "invalid_input");
+    let create = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "H",
+            "--mc",
+            "1.21.1",
+            "--loader",
+            "horizon",
+            "--loader-version",
+            "nightly-x",
+        ],
+    );
+    assert_eq!(create.code, 3, "{}", create.stderr);
+    assert_eq!(create.json["error"], "version_not_found");
+}
