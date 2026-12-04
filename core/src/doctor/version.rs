@@ -126,15 +126,12 @@ fn term_matches(term: &str, v: &Version) -> Option<bool> {
         "<=" => v <= &target,
         ">" => v > &target,
         "<" => v < &target,
-        // ~1.20.1: mismo mayor y menor; ^1.2: mismo mayor (0.x: mismo menor).
+        // ~1.20.1: mismo mayor y menor; ^1.2: mismo mayor (también en 0.x,
+        // como Fabric Loader y no como npm).
         "~" => {
             v >= &target && v.core_at(0) == target.core_at(0) && v.core_at(1) == target.core_at(1)
         }
-        "^" => {
-            v >= &target
-                && v.core_at(0) == target.core_at(0)
-                && (target.core_at(0) != 0 || v.core_at(1) == target.core_at(1))
-        }
+        "^" => v >= &target && v.core_at(0) == target.core_at(0),
         _ => return None,
     })
 }
@@ -215,7 +212,10 @@ mod tests {
         assert_eq!(m("~1.20.1", "1.20.6"), Some(true));
         assert_eq!(m("~1.20.1", "1.21"), Some(false));
         assert_eq!(m("^0.9.0", "0.9.4"), Some(true));
-        assert_eq!(m("^0.9.0", "0.10.0"), Some(false));
+        // En Fabric `^` es «mismo mayor», también en 0.x (no es el de npm).
+        assert_eq!(m("^0.14.0", "0.16.10"), Some(true));
+        assert_eq!(m("^0.14.0", "0.13.9"), Some(false));
+        assert_eq!(m("^0.14.0", "1.0.0"), Some(false));
         assert_eq!(m("1.21.1", "1.21.1"), Some(true));
         assert_eq!(m("1.21.1", "1.21"), Some(false));
         // Lo que no es una versión: no se sabe.

@@ -444,12 +444,20 @@ pub struct Target<'a> {
     pub loader_version: Option<&'a str>,
 }
 
+fn is_before(mc: &str, limit: &str) -> bool {
+    Version::parse(mc)
+        .zip(Version::parse(limit))
+        .is_some_and(|(a, b)| a < b)
+}
+
 /// Ids que pone la plataforma y no un mod.
 fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
     let loader_ids: &[&str] = match t.loader {
         LoaderKind::Fabric => &["fabricloader", "fabric-loader"],
         LoaderKind::Quilt => &["quilt_loader", "fabricloader", "fabric-loader"],
         LoaderKind::Forge => &["forge", "fml"],
+        // NeoForge 47.x (1.20.1) todavía se presenta como `forge`.
+        LoaderKind::NeoForge if is_before(t.mc, "1.20.2") => &["neoforge", "forge", "fml"],
         LoaderKind::NeoForge => &["neoforge", "fml"],
         _ => &[],
     };

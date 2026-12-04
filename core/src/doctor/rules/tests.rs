@@ -236,3 +236,35 @@ fn opengl_sin_soporte_sugiere_probar_vanilla() {
     assert!(d.explanation.contains("sin mods"));
     assert!(d.explanation.contains("Vulkan"));
 }
+
+#[test]
+fn suspected_mods_no_culpa_a_otro_mod_con_el_mismo_prefijo() {
+    use crate::doctor::metadata::read_archive;
+    use crate::doctor::metadata::tests::fabric_jar;
+    let crash = "---- Minecraft Crash Report ----\nDescription: Rendering screen\n\njava.lang.NullPointerException: boom\n\n-- Head --\nSuspected Mods: Sodium (sodium)\n";
+    let files = [
+        "sodium-extra-0.5.4+mc1.20.1.jar",
+        "sodium-fabric-0.5.11+mc1.20.1.jar",
+    ];
+    let jar = |file: &str, id: &str| {
+        let bytes = fabric_jar(serde_json::json!({"id": id, "version": "1.0"}));
+        read_archive(std::io::Cursor::new(bytes), file, true)
+    };
+    let input = DoctorInput {
+        crash_text: Some(crash.into()),
+        mods: mods(&files),
+        jars: Some(vec![jar(files[0], "sodium-extra"), jar(files[1], "sodium")]),
+        loader: LoaderKind::Fabric,
+        ..Default::default()
+    };
+    let d = &analyze(&input)[0];
+    assert_eq!(d.kind, "mod_code_crash");
+    assert_eq!(d.params["mod_file"], files[1]);
+
+    // Sin metadatos y con dos candidatos no se adivina.
+    let input = DoctorInput {
+        jars: None,
+        ..input
+    };
+    assert!(analyze(&input).iter().all(|d| d.kind != "mod_code_crash"));
+}
