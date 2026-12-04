@@ -93,9 +93,11 @@ jobs:
           if-no-files-found: error
   # Con workflow_dispatch firma y escribe latest.json igual, pero lo sube como
   # artefacto del workflow en vez de crear la release (prueba sin publicar).
+  # Este job compila y ejecuta código de la rama con MINISIGN_KEY en el entorno:
+  # solo corre con un tag v* o despachado desde main, nunca desde otra rama.
   publish:
     name: Publicar release
-    if: github.event_name != 'pull_request'
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: package
     runs-on: ubuntu-24.04
     permissions:
