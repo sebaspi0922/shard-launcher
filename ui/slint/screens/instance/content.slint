@@ -384,13 +384,14 @@ export component ContentTab inherits Rectangle {
                 visible-id: "content-refresh";
                 clicked => { InstContentState.refresh(); }
             }
-            if InstContentState.horizon: HorizontalLayout {
-                Rectangle { width: 8px; }
-                TextButton {
-                    text: @tr("contentAddFile");
-                    accessible-id: "content-add-file";
-                    clicked => { InstContentState.add-file(); }
-                }
+            if InstContentState.horizon: Rectangle { width: 8px; }
+            if InstContentState.horizon: TextButton {
+                // Alto del botón de al lado, centrado como él.
+                height: 44px;
+                horizontal-stretch: 0;
+                text: @tr("contentAddFile");
+                accessible-id: "content-add-file";
+                clicked => { InstContentState.add-file(); }
             }
             Rectangle { width: 8px; }
             FilledButton {
