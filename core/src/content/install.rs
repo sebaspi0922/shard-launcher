@@ -12,6 +12,7 @@ use super::types::{
 use super::{
     Content, ContentFile, SOURCE_UNKNOWN, is_compatible, load_index, pick_best, update_index,
 };
+use crate::backup::{BackupEntry, BackupRequest};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::install::next_task_id;
@@ -47,6 +48,8 @@ pub struct SkippedItem {
 #[derive(Debug, Clone, Serialize)]
 pub struct InstallOutcome {
     pub instance_id: String,
+    /// Solo se planificó: no se descargó ni se registró nada.
+    pub dry_run: bool,
     pub installed: Vec<InstalledItem>,
     pub skipped: Vec<SkippedItem>,
     pub warnings: Vec<String>,
@@ -70,6 +73,18 @@ pub struct UpdatedContent {
     pub file: String,
     pub from_version: Option<String>,
     pub to_version: String,
+}
+
+/// Resultado de `Content::apply_updates`.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdatesReport {
+    pub instance_id: String,
+    pub dry_run: bool,
+    /// Backup hecho antes de cambiar nada (no hay si no había nada que hacer
+    /// o si era un `dry_run`).
+    pub backup: Option<BackupEntry>,
+    pub updates: Vec<UpdateAvailable>,
+    pub applied: Vec<UpdatedContent>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -191,6 +206,30 @@ fn entry_for(
     }
 }
 
+fn outcome(instance_id: String, dry_run: bool, plan: Plan) -> InstallOutcome {
+    let installed = plan
+        .planned
+        .iter()
+        .map(|p| InstalledItem {
+            kind: p.kind,
+            project_id: p.project.id.clone(),
+            project_name: p.project.title.clone(),
+            version_id: p.version.id.clone(),
+            version_number: p.version.version_number.clone(),
+            file: p.entry_file.clone(),
+            dependency: p.dependency,
+            already_present: matches!(p.state, DestState::Identical { .. }),
+        })
+        .collect();
+    InstallOutcome {
+        instance_id,
+        dry_run,
+        installed,
+        skipped: plan.skipped,
+        warnings: plan.warnings,
+    }
+}
+
 impl Content {
     /// Instala un proyecto y sus dependencias obligatorias (hasta 3 niveles).
     ///
@@ -206,17 +245,45 @@ impl Content {
         version: Option<&str>,
         world: Option<&str>,
     ) -> Result<InstallOutcome> {
+        self.install_many(instance, source, &[project], version, world, false)
+            .await
+    }
+
+    /// Como `install`, con varios proyectos a la vez (todo o nada) y la opción
+    /// de solo planificar (`dry_run`). Un proyecto pedido que ya está
+    /// instalado se omite en vez de dar error, así repetir la orden no cambia
+    /// nada. `version` solo vale con un proyecto.
+    pub async fn install_many(
+        &self,
+        instance: &str,
+        source: Source,
+        projects: &[&str],
+        version: Option<&str>,
+        world: Option<&str>,
+        dry_run: bool,
+    ) -> Result<InstallOutcome> {
+        if projects.is_empty() {
+            return Err(Error::InvalidInput("indica al menos un proyecto".into()));
+        }
+        if version.is_some() && projects.len() > 1 {
+            return Err(Error::InvalidInput(
+                "--version solo vale con un proyecto".into(),
+            ));
+        }
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index_path = self.index_path(&inst.id)?;
         let index = load_index(&index_path).await?;
 
         let mut plan = Plan::default();
-        let mut queue = VecDeque::from([Work {
-            project: Some(project.to_owned()),
-            version: version.map(str::to_owned),
-            depth: 0,
-        }]);
+        let mut queue: VecDeque<Work> = projects
+            .iter()
+            .map(|p| Work {
+                project: Some((*p).to_owned()),
+                version: version.map(str::to_owned),
+                depth: 0,
+            })
+            .collect();
         while let Some(work) = queue.pop_front() {
             self.plan_one(
                 &inst, &index, &game_dir, source, world, work, &mut queue, &mut plan,
@@ -253,6 +320,9 @@ impl Content {
                     p.file.filename
                 ));
             }
+        }
+        if dry_run {
+            return Ok(outcome(inst.id, true, plan));
         }
         let fresh: Vec<PathBuf> = tasks.iter().map(|t| t.dest.clone()).collect();
 
@@ -319,26 +389,7 @@ impl Content {
             message: None,
         });
 
-        let installed = plan
-            .planned
-            .iter()
-            .map(|p| InstalledItem {
-                kind: p.kind,
-                project_id: p.project.id.clone(),
-                project_name: p.project.title.clone(),
-                version_id: p.version.id.clone(),
-                version_number: p.version.version_number.clone(),
-                file: p.entry_file.clone(),
-                dependency: p.dependency,
-                already_present: matches!(p.state, DestState::Identical { .. }),
-            })
-            .collect();
-        Ok(InstallOutcome {
-            instance_id: inst.id,
-            installed,
-            skipped: plan.skipped,
-            warnings: plan.warnings,
-        })
+        Ok(outcome(inst.id, false, plan))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -373,16 +424,15 @@ impl Content {
             return Ok(());
         }
         if index.has_project(source.as_str(), &project.id) {
-            if root {
-                return Err(Error::InvalidInput(format!(
-                    "«{}» ya está instalado; para cambiar de versión usa las actualizaciones",
-                    project.title
-                )));
-            }
+            let reason = if root {
+                "ya instalado; para cambiar de versión usa las actualizaciones"
+            } else {
+                "ya instalado"
+            };
             plan.skipped.push(SkippedItem {
                 project_id: project.id,
                 project_name: Some(project.title),
-                reason: "ya instalado".into(),
+                reason: reason.into(),
             });
             return Ok(());
         }
@@ -645,6 +695,52 @@ impl Content {
             Some(u) => Ok(Some(self.apply_update(&inst.id, u).await?)),
             None => Ok(None),
         }
+    }
+
+    /// Aplica todas las actualizaciones de la instancia con un backup antes
+    /// (falla sin tocar nada si el backup no se puede hacer, p. ej. con el
+    /// juego abierto). Con `dry_run` solo dice qué haría. Si una actualización
+    /// falla, para ahí: el backup sigue en la lista de la instancia.
+    pub async fn apply_updates(&self, instance: &str, dry_run: bool) -> Result<UpdatesReport> {
+        let inst = self.core.find_instance(instance).await?;
+        let updates = self.check_updates(&inst.id).await?;
+        let mut report = UpdatesReport {
+            instance_id: inst.id.clone(),
+            dry_run,
+            backup: None,
+            updates,
+            applied: Vec::new(),
+        };
+        if dry_run || report.updates.is_empty() {
+            return Ok(report);
+        }
+        let backup = self
+            .core
+            .create_backup(
+                &inst.id,
+                BackupRequest {
+                    label: Some("antes de actualizar contenido".into()),
+                    pinned: false,
+                    automatic: false,
+                },
+            )
+            .await?;
+        for u in &report.updates {
+            match self.apply_update(&inst.id, u).await {
+                Ok(done) => report.applied.push(done),
+                Err(e) => {
+                    tracing::warn!(
+                        instance = %inst.id,
+                        backup = %backup.id,
+                        applied = report.applied.len(),
+                        "actualización a medias; el backup previo permite volver atrás"
+                    );
+                    return Err(e);
+                }
+            }
+        }
+        report.backup = Some(backup);
+        Ok(report)
     }
 
     /// Descarga la versión nueva y sustituye el archivo y su entrada.

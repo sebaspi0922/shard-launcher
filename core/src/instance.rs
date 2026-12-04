@@ -231,13 +231,18 @@ impl Core {
             .iter()
             .filter(|i| i.name.eq_ignore_ascii_case(query))
             .collect();
-        if let [one] = by_name.as_slice() {
-            return Ok((*one).clone());
-        }
-        let by_prefix: Vec<_> = all.iter().filter(|i| i.id.starts_with(query)).collect();
-        match by_prefix.as_slice() {
+        let matches = if by_name.is_empty() {
+            all.iter().filter(|i| i.id.starts_with(query)).collect()
+        } else {
+            by_name
+        };
+        match matches.as_slice() {
+            [] => Err(Error::InstanceNotFound(query.to_owned())),
             [one] => Ok((*one).clone()),
-            _ => Err(Error::InstanceNotFound(query.to_owned())),
+            many => Err(Error::AmbiguousInstance {
+                query: query.to_owned(),
+                candidates: many.iter().map(|i| i.id.clone()).collect(),
+            }),
         }
     }
 
@@ -533,7 +538,23 @@ mod tests {
             core.find_instance("mi-mundo-2").await.unwrap().id,
             "mi-mundo-2"
         );
-        assert!(core.find_instance("mi mundo").await.is_err()); // ambiguo
+        match core.find_instance("mi mundo").await {
+            Err(Error::AmbiguousInstance { candidates, .. }) => {
+                assert_eq!(candidates.len(), 2);
+                assert!(candidates.contains(&"mi-mundo".to_owned()));
+                assert!(candidates.contains(&"mi-mundo-2".to_owned()));
+            }
+            other => panic!("se esperaba ambigua: {other:?}"),
+        }
+        // Prefijo de id compartido por las dos: también ambiguo.
+        assert!(matches!(
+            core.find_instance("mi-mun").await,
+            Err(Error::AmbiguousInstance { .. })
+        ));
+        assert!(matches!(
+            core.find_instance("nada").await,
+            Err(Error::InstanceNotFound(_))
+        ));
 
         let a = core.record_play_session(&a.id, 120).await.unwrap();
         assert_eq!(a.playtime_seconds, 120);

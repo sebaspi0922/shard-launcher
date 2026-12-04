@@ -20,10 +20,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub use icons::ContentIcon;
 pub use install::{
     IdentifiedContent, IdentifyReport, InstallOutcome, InstalledItem, SkippedItem, UpdateAvailable,
-    UpdatedContent,
+    UpdatedContent, UpdatesReport,
 };
 pub use manage::InstalledContent;
-pub use modpack::ModpackInstall;
+pub use modpack::{ModpackInstall, ModpackPreview, PackFormat};
 pub use types::{
     ContentKind, ContentQuery, ContentVersion, Dependency, DependencyKind, Page, ProjectHit,
     ReleaseType, SortOrder, Source, VersionFile,

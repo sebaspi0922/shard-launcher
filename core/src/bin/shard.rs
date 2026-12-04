@@ -21,6 +21,7 @@ use lcore::import::{
 use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use lcore::java::JavaInstall;
 use lcore::launch::LaunchOptions;
+use lcore::logs::LogSource;
 use lcore::servers::{NewServer, Server, ServerStatus};
 use lcore::settings::{CloseBehavior, Settings};
 use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
@@ -100,6 +101,17 @@ enum Command {
     /// Servidores de acceso rápido.
     #[command(subcommand)]
     Servers(ServersCmd),
+    /// Muestra el final del log de la última partida o el último crash report.
+    Logs {
+        /// Id, nombre o prefijo de id de la instancia.
+        instance: String,
+        /// Líneas del final que se muestran (0 = todo el archivo, hasta 4 MiB).
+        #[arg(long, default_value_t = 200)]
+        tail: usize,
+        /// El crash report más reciente en vez de `latest.log`.
+        #[arg(long)]
+        crash: bool,
+    },
     /// Diagnostica una instancia (crash reports, logs, mods, memoria).
     Doctor {
         /// Id, nombre o prefijo de id de la instancia.
@@ -155,13 +167,18 @@ enum ContentCmd {
         #[arg(long, value_enum, default_value = "modrinth")]
         source: SourceArg,
     },
-    /// Instala un proyecto y sus dependencias obligatorias.
+    /// Instala uno o varios proyectos y sus dependencias obligatorias. Lo que
+    /// ya está instalado se omite, así que repetir la orden no cambia nada.
     Install {
         instance: String,
-        project: String,
-        /// Id de versión concreta (por defecto, la más nueva compatible).
+        #[arg(required = true, num_args = 1..)]
+        projects: Vec<String>,
+        /// Id de versión concreta (por defecto, la más nueva compatible; solo con un proyecto).
         #[arg(long)]
         version: Option<String>,
+        /// Muestra qué se instalaría sin descargar ni escribir nada.
+        #[arg(long)]
+        dry_run: bool,
         /// Mundo destino (obligatorio para datapacks).
         #[arg(long)]
         world: Option<String>,
@@ -176,11 +193,15 @@ enum ContentCmd {
     Disable { instance: String, file: String },
     /// Borra un archivo.
     Remove { instance: String, file: String },
-    /// Busca actualizaciones en Modrinth (con --apply las instala).
+    /// Busca actualizaciones en Modrinth. Con --apply hace antes un backup de
+    /// la instancia y luego las instala.
     Updates {
         instance: String,
         #[arg(long)]
         apply: bool,
+        /// Con --apply: muestra qué se actualizaría sin backup ni cambios.
+        #[arg(long, requires = "apply")]
+        dry_run: bool,
     },
     /// Reconoce por SHA-1 los archivos de origen desconocido.
     Identify { instance: String },
@@ -193,6 +214,9 @@ enum ModpackCmd {
         source: String,
         #[arg(long)]
         name: Option<String>,
+        /// Lee el modpack y muestra qué instalaría, sin crear la instancia.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -695,18 +719,47 @@ async fn main() -> ExitCode {
     }
     let cli = Cli::parse();
     init_tracing(cli.verbose);
-    let json = cli.json;
-    match run(cli).await {
+    let out = Out::new(cli.json);
+    match run(cli, &out).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            if json {
-                let body = serde_json::json!({ "error": e.kind(), "message": e.to_string() });
+            let code = exit_code(&e);
+            if out.json {
+                let mut body = serde_json::json!({
+                    "error": e.kind(),
+                    "message": e.to_string(),
+                    "exit_code": code,
+                });
+                if let Error::AmbiguousInstance { candidates, .. } = &e {
+                    body["candidates"] = serde_json::json!(candidates);
+                }
+                let warnings = out.take_warnings();
+                if !warnings.is_empty() {
+                    body["warnings"] = serde_json::json!(warnings);
+                }
                 println!("{body}");
             } else {
                 eprintln!("error: {e}");
             }
-            ExitCode::FAILURE
+            ExitCode::from(code)
         }
+    }
+}
+
+/// Código de salida por clase de error (docs/cli-json.md). El `match` es
+/// exhaustivo a propósito: un error nuevo obliga a elegir su clase.
+fn exit_code(e: &Error) -> u8 {
+    match e {
+        Error::Io { .. } | Error::Json { .. } | Error::UpdateRejected(_) => 1,
+        Error::InvalidInput(_) | Error::InvalidPath(_) => 2,
+        Error::InstanceNotFound(_) | Error::AccountNotFound(_) | Error::VersionNotFound(_) => 3,
+        Error::AmbiguousInstance { .. } => 4,
+        Error::Network(_)
+        | Error::HttpStatus { .. }
+        | Error::Offline { .. }
+        | Error::HashMismatch { .. } => 5,
+        Error::Auth(_) | Error::CurseForgeKeyMissing | Error::Secrets(_) => 6,
+        Error::GameAlreadyRunning | Error::JavaRequired { .. } => 7,
     }
 }
 
@@ -724,7 +777,7 @@ fn init_tracing(verbose: u8) {
         .init();
 }
 
-async fn run(cli: Cli) -> Result<()> {
+async fn run(cli: Cli, out: &Out) -> Result<()> {
     let offline = cli.offline;
     let core = Core::open(Options {
         data_dir: cli.data_dir,
@@ -732,7 +785,6 @@ async fn run(cli: Cli) -> Result<()> {
         ..Options::default()
     })
     .await?;
-    let out = Out { json: cli.json };
 
     match cli.command {
         Command::Paths => {
@@ -773,7 +825,7 @@ async fn run(cli: Cli) -> Result<()> {
                 println!("Clave de CurseForge borrada.")
             });
         }
-        Command::Account(cmd) => account(&core, &out, cmd).await?,
+        Command::Account(cmd) => account(&core, out, cmd).await?,
         Command::Skin(cmd) => {
             let profile = match cmd {
                 SkinCmd::SetUrl { url, slim, account } => {
@@ -801,7 +853,7 @@ async fn run(cli: Cli) -> Result<()> {
             };
             out.value(&profile, || print_profile(&profile));
         }
-        Command::Version(cmd) => version(&core, &out, cmd).await?,
+        Command::Version(cmd) => version(&core, out, cmd).await?,
         Command::Loader(LoaderCmd::Versions { loader, mc }) => {
             let kind = parse_loader(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
@@ -812,8 +864,8 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             });
         }
-        Command::Instance(cmd) => instance(&core, &out, cmd).await?,
-        Command::Launch(args) => launch(&core, &out, args).await?,
+        Command::Instance(cmd) => instance(&core, out, cmd).await?,
+        Command::Launch(args) => launch(&core, out, args).await?,
         Command::Update { current, install } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
@@ -843,8 +895,35 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             });
         }
-        Command::Content(cmd) => content(&core, &out, cmd).await?,
-        Command::Modpack(ModpackCmd::Install { source, name }) => {
+        Command::Content(cmd) => content(&core, out, cmd).await?,
+        Command::Modpack(ModpackCmd::Install {
+            source,
+            name,
+            dry_run: true,
+        }) => {
+            let p = core.content().preview_modpack(&source, name).await?;
+            out.value(&p, || {
+                println!(
+                    "Se crearía «{}» ({} {} {}) con {} archivos:",
+                    p.name,
+                    p.game.mc,
+                    p.game.loader.as_str(),
+                    p.game.loader_version.as_deref().unwrap_or(""),
+                    p.files_total
+                );
+                for f in &p.files {
+                    println!("  {f}");
+                }
+                for w in &p.warnings {
+                    eprintln!("aviso: {w}");
+                }
+            });
+        }
+        Command::Modpack(ModpackCmd::Install {
+            source,
+            name,
+            dry_run: false,
+        }) => {
             let progress = spawn_progress(&core, out.json);
             let result = core.install_modpack(&source, name).await;
             progress.abort();
@@ -870,10 +949,10 @@ async fn run(cli: Cli) -> Result<()> {
                 );
             });
         }
-        Command::Java(cmd) => java(&core, &out, cmd).await?,
-        Command::Backup(cmd) => backup(&core, &out, cmd).await?,
-        Command::World(cmd) => world(&core, &out, cmd).await?,
-        Command::Datapack(cmd) => datapack(&core, &out, cmd).await?,
+        Command::Java(cmd) => java(&core, out, cmd).await?,
+        Command::Backup(cmd) => backup(&core, out, cmd).await?,
+        Command::World(cmd) => world(&core, out, cmd).await?,
+        Command::Datapack(cmd) => datapack(&core, out, cmd).await?,
         Command::Screenshot(ScreenshotCmd::List { instance }) => {
             let id = core.find_instance(&instance).await?.id;
             let list = core.list_screenshots(&id).await?;
@@ -891,8 +970,33 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             });
         }
-        Command::Doctor { instance, fix } => doctor(&core, &out, &instance, fix.as_deref()).await?,
-        Command::Servers(cmd) => servers(&core, &out, cmd, offline).await?,
+        Command::Logs {
+            instance,
+            tail,
+            crash,
+        } => {
+            let id = core.find_instance(&instance).await?.id;
+            let source = if crash {
+                LogSource::Crash
+            } else {
+                LogSource::Latest
+            };
+            let log = core.read_log(&id, source, tail).await?;
+            if log.path.is_none() {
+                out.warn(if crash {
+                    "la instancia no tiene crash reports".to_owned()
+                } else {
+                    "la instancia no tiene log todavía (¿se ha lanzado alguna vez?)".to_owned()
+                });
+            }
+            out.value(&log, || {
+                for line in &log.lines {
+                    println!("{line}");
+                }
+            });
+        }
+        Command::Doctor { instance, fix } => doctor(&core, out, &instance, fix.as_deref()).await?,
+        Command::Servers(cmd) => servers(&core, out, cmd, offline).await?,
         Command::Import(ImportCmd::DotMinecraft {
             path,
             name,
@@ -1079,19 +1183,23 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
         }
         ContentCmd::Install {
             instance,
-            project,
+            projects,
             version,
+            dry_run,
             world,
             source,
         } => {
-            let progress = spawn_progress(core, out.json);
+            let progress = spawn_progress(core, out.json || dry_run);
+            let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
             let result = core
-                .install_content(
+                .content()
+                .install_many(
                     &instance,
                     source.into(),
-                    &project,
+                    &projects,
                     version.as_deref(),
                     world.as_deref(),
+                    dry_run,
                 )
                 .await;
             progress.abort();
@@ -1121,9 +1229,13 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let item = core.remove_content(&instance, &file).await?;
             out.value(&item, || println!("Borrado: {}", item.file));
         }
-        ContentCmd::Updates { instance, apply } => {
-            let updates = core.check_content_updates(&instance).await?;
+        ContentCmd::Updates {
+            instance,
+            apply,
+            dry_run,
+        } => {
             if !apply {
+                let updates = core.check_content_updates(&instance).await?;
                 out.value(&updates, || {
                     if updates.is_empty() {
                         println!("Todo está al día.");
@@ -1134,15 +1246,31 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 });
                 return Ok(());
             }
-            let mut done = Vec::new();
-            for u in &updates {
-                done.push(core.content().apply_update(&instance, u).await?);
-            }
-            out.value(&done, || {
-                if done.is_empty() {
+            let report = match core.content().apply_updates(&instance, dry_run).await {
+                Ok(r) => r,
+                Err(e) => {
+                    out.warn(format!(
+                        "si se llegó a aplicar alguna, hay un backup «antes de actualizar \
+                         contenido» en `shard backup list {instance}`"
+                    ));
+                    return Err(e);
+                }
+            };
+            let r = &report;
+            out.value(r, || {
+                if r.updates.is_empty() {
                     println!("Todo está al día.");
                 }
-                for d in &done {
+                if r.dry_run && !r.updates.is_empty() {
+                    println!("Se actualizaría (con un backup antes):");
+                    for u in &r.updates {
+                        print_update(u);
+                    }
+                }
+                if let Some(b) = &r.backup {
+                    println!("Backup previo: {}", b.id);
+                }
+                for d in &r.applied {
                     println!(
                         "Actualizado: {} ({} -> {})",
                         d.file,
@@ -1199,6 +1327,11 @@ fn print_version(v: &ContentVersion) {
 
 fn print_outcome(o: &InstallOutcome) {
     eprintln!();
+    let verb = if o.dry_run {
+        "Se instalaría"
+    } else {
+        "Instalado"
+    };
     for i in &o.installed {
         let how = if i.dependency { " (dependencia)" } else { "" };
         let present = if i.already_present {
@@ -1207,7 +1340,7 @@ fn print_outcome(o: &InstallOutcome) {
             ""
         };
         println!(
-            "Instalado: {} {} -> {}{how}{present}",
+            "{verb}: {} {} -> {}{how}{present}",
             i.project_name, i.version_number, i.file
         );
     }
@@ -1294,7 +1427,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
         InstanceCmd::List => {
             // Suma el tiempo de partidas que terminaron con el launcher cerrado.
             if let Err(e) = core.reconcile_sessions().await {
-                tracing::warn!(error = %e, "no se pudieron revisar las partidas");
+                out.warn(format!("no se pudieron revisar las partidas: {e}"));
             }
             let list = core.list_instances().await?;
             out.value(&list, || {
@@ -1319,9 +1452,11 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             loader,
             loader_version,
         } => {
+            let loader = parse_loader(&loader)?;
+            check_mc_version(core, out, &mc).await?;
             let game = GameVersion {
                 mc,
-                loader: parse_loader(&loader)?,
+                loader,
                 loader_version,
             };
             let i = core.create_instance(NewInstance { name, game }).await?;
@@ -1474,6 +1609,21 @@ fn spawn_progress(core: &Core, quiet: bool) -> tokio::task::JoinHandle<()> {
             }
         }
     })
+}
+
+/// Rechaza versiones de Minecraft que no están en el manifiesto de Mojang. Si
+/// el manifiesto no se puede leer (sin red ni caché), sigue con un aviso.
+async fn check_mc_version(core: &Core, out: &Out, mc: &str) -> Result<()> {
+    match core.version_manifest().await {
+        Ok(m) if m.find(mc).is_some() => Ok(()),
+        Ok(_) => Err(Error::VersionNotFound(mc.to_owned())),
+        Err(e) => {
+            out.warn(format!(
+                "no se pudo comprobar que exista Minecraft {mc}: {e}"
+            ));
+            Ok(())
+        }
+    }
 }
 
 fn parse_loader(s: &str) -> Result<LoaderKind> {
@@ -2055,21 +2205,82 @@ fn print_import(report: &ImportReport, dry_run: bool) {
     }
 }
 
+/// Salida de la CLI. Con `--json`, los avisos de la orden viajan dentro del
+/// objeto resultado (`warnings`); ver docs/cli-json.md.
 struct Out {
     json: bool,
+    warnings: std::sync::Mutex<Vec<String>>,
 }
 
 impl Out {
-    fn value<T: Serialize>(&self, value: &T, human: impl FnOnce()) {
-        if self.json {
-            match serde_json::to_string_pretty(value) {
-                Ok(s) => println!("{s}"),
-                Err(e) => eprintln!("error al serializar: {e}"),
-            }
-        } else {
-            human();
+    fn new(json: bool) -> Self {
+        Self {
+            json,
+            warnings: std::sync::Mutex::new(Vec::new()),
         }
     }
+
+    /// Un aviso: a stderr en modo texto, al JSON con `--json`.
+    fn warn(&self, msg: String) {
+        if self.json {
+            self.warnings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(msg);
+        } else {
+            eprintln!("aviso: {msg}");
+        }
+    }
+
+    fn take_warnings(&self) -> Vec<String> {
+        std::mem::take(&mut *self.warnings.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn value<T: Serialize>(&self, value: &T, human: impl FnOnce()) {
+        if !self.json {
+            human();
+            return;
+        }
+        let warnings = self.take_warnings();
+        let text = if warnings.is_empty() {
+            // Sin pasar por `Value`, que ordenaría las claves.
+            serde_json::to_string_pretty(value)
+        } else {
+            serde_json::to_value(value).and_then(|v| {
+                let (v, rest) = with_warnings(v, warnings);
+                if !rest.is_empty() {
+                    eprintln!("{}", serde_json::json!({ "warnings": rest }));
+                }
+                serde_json::to_string_pretty(&v)
+            })
+        };
+        match text {
+            Ok(s) => println!("{s}"),
+            Err(e) => eprintln!("error al serializar: {e}"),
+        }
+    }
+}
+
+/// Mete los avisos en `warnings` si el resultado es un objeto (junto a los
+/// que ya traiga). Devuelve los que no caben: los de resultados que son listas.
+fn with_warnings(
+    mut value: serde_json::Value,
+    warnings: Vec<String>,
+) -> (serde_json::Value, Vec<String>) {
+    if warnings.is_empty() {
+        return (value, warnings);
+    }
+    let Some(obj) = value.as_object_mut() else {
+        return (value, warnings);
+    };
+    let list = obj
+        .entry("warnings")
+        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    match list.as_array_mut() {
+        Some(arr) => arr.extend(warnings.into_iter().map(serde_json::Value::String)),
+        None => return (value, warnings),
+    }
+    (value, Vec::new())
 }
 
 fn kind(a: &Account) -> &'static str {
@@ -2600,6 +2811,24 @@ fn fmt_utc(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avisos_dentro_del_objeto_y_aparte_en_listas() {
+        let w = || vec!["uno".to_owned()];
+        let (v, rest) = with_warnings(serde_json::json!({"a": 1}), w());
+        assert_eq!(v, serde_json::json!({"a": 1, "warnings": ["uno"]}));
+        assert!(rest.is_empty());
+        // Se suman a los que ya traiga el resultado.
+        let (v, _) = with_warnings(serde_json::json!({"warnings": ["cero"]}), w());
+        assert_eq!(v["warnings"], serde_json::json!(["cero", "uno"]));
+        // Una lista no cambia de forma: los avisos quedan aparte.
+        let (v, rest) = with_warnings(serde_json::json!([1, 2]), w());
+        assert_eq!(v, serde_json::json!([1, 2]));
+        assert_eq!(rest, w());
+        // Sin avisos no se añade la clave.
+        let (v, _) = with_warnings(serde_json::json!({"a": 1}), Vec::new());
+        assert!(v.get("warnings").is_none());
+    }
 
     #[test]
     fn fechas_y_tamanos() {

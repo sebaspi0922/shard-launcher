@@ -41,6 +41,57 @@ pub struct ModpackInstall {
     pub warnings: Vec<String>,
 }
 
+/// Vista previa de `install_modpack` (`--dry-run`).
+#[derive(Debug, Clone, Serialize)]
+pub struct ModpackPreview {
+    pub dry_run: bool,
+    pub format: PackFormat,
+    /// Nombre que tendría la instancia (el id se decide al crearla).
+    pub name: String,
+    pub game: GameVersion,
+    pub files_total: usize,
+    /// Rutas dentro de la instancia de los archivos que se descargarían.
+    pub files: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackFormat {
+    Modrinth,
+    CurseForge,
+}
+
+/// Un modpack leído y validado, antes de crear la instancia.
+struct PackPlan<T> {
+    name: String,
+    game: GameVersion,
+    files: Vec<T>,
+    warnings: Vec<String>,
+}
+
+/// Mira qué índice trae el zip.
+async fn detect_format(pack: &Path) -> Result<PackFormat> {
+    let pack = pack.to_path_buf();
+    let (is_mr, is_cf) = blocking(move || {
+        let file = std::fs::File::open(&pack).map_err(|e| Error::io(&pack, e))?;
+        let mut zip = zip::ZipArchive::new(file).map_err(|e| {
+            Error::InvalidInput(format!("{}: no es un zip válido ({e})", pack.display()))
+        })?;
+        let is_mr = zip.by_name("modrinth.index.json").is_ok();
+        let is_cf = zip.by_name("manifest.json").is_ok();
+        Ok((is_mr, is_cf))
+    })
+    .await?;
+    match (is_mr, is_cf) {
+        (true, _) => Ok(PackFormat::Modrinth),
+        (false, true) => Ok(PackFormat::CurseForge),
+        _ => Err(Error::InvalidInput(
+            "el archivo no es un modpack (falta modrinth.index.json o manifest.json)".into(),
+        )),
+    }
+}
+
 #[derive(Deserialize)]
 struct MrIndex {
     #[serde(rename = "formatVersion")]
@@ -352,26 +403,42 @@ impl Content {
         name: Option<String>,
     ) -> Result<ModpackInstall> {
         let pack = self.fetch_pack(source).await?;
-        let (is_mr, is_cf) = {
-            let pack = pack.clone();
-            blocking(move || {
-                let file = std::fs::File::open(&pack).map_err(|e| Error::io(&pack, e))?;
-                let mut zip = zip::ZipArchive::new(file).map_err(|e| {
-                    Error::InvalidInput(format!("{}: no es un zip válido ({e})", pack.display()))
-                })?;
-                let is_mr = zip.by_name("modrinth.index.json").is_ok();
-                let is_cf = zip.by_name("manifest.json").is_ok();
-                Ok((is_mr, is_cf))
-            })
-            .await?
-        };
-        match (is_mr, is_cf) {
-            (true, _) => self.install_mrpack_file(pack, name).await,
-            (false, true) => self.install_curseforge_pack(&pack, name).await,
-            _ => Err(Error::InvalidInput(
-                "el archivo no es un modpack (falta modrinth.index.json o manifest.json)".into(),
-            )),
+        match detect_format(&pack).await? {
+            PackFormat::Modrinth => self.install_mrpack_file(pack, name).await,
+            PackFormat::CurseForge => self.install_curseforge_pack(&pack, name).await,
         }
+    }
+
+    /// Lo que haría `install_modpack` (instancia, versión, archivos y avisos)
+    /// sin crear ni descargar nada salvo el propio pack si es una URL.
+    pub async fn preview_modpack(
+        &self,
+        source: &str,
+        name: Option<String>,
+    ) -> Result<ModpackPreview> {
+        let pack = self.fetch_pack(source).await?;
+        let format = detect_format(&pack).await?;
+        let (name, game, warnings, files): (_, _, _, Vec<String>) = match format {
+            PackFormat::Modrinth => {
+                let p = self.plan_mrpack(&pack, name).await?;
+                let files = p.files.iter().map(|(path, ..)| path.clone()).collect();
+                (p.name, p.game, p.warnings, files)
+            }
+            PackFormat::CurseForge => {
+                let (p, _) = self.plan_curseforge(&pack, name).await?;
+                let files = p.files.iter().map(|(path, ..)| path.clone()).collect();
+                (p.name, p.game, p.warnings, files)
+            }
+        };
+        Ok(ModpackPreview {
+            dry_run: true,
+            format,
+            name,
+            game,
+            files_total: files.len(),
+            files,
+            warnings,
+        })
     }
 
     /// Instala un `.mrpack` (ruta o URL) en una instancia nueva.
@@ -389,72 +456,12 @@ impl Content {
         pack: PathBuf,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
-        let raw = {
-            let pack = pack.clone();
-            blocking(move || read_zip_entry(&pack, "modrinth.index.json")).await?
-        };
-        let index: MrIndex =
-            serde_json::from_slice(&raw).map_err(|e| Error::json("modrinth.index.json", e))?;
-        if index.format_version != 1 {
-            return Err(Error::InvalidInput(format!(
-                "formatVersion {} no soportado (solo 1)",
-                index.format_version
-            )));
-        }
-        if index.game != "minecraft" {
-            return Err(Error::InvalidInput(format!(
-                "el modpack es para «{}», no para Minecraft",
-                index.game
-            )));
-        }
-        let game = mrpack_game(&index.dependencies)?;
-
-        // Todo se valida antes de crear nada.
-        let mut warnings = Vec::new();
-        let mut planned: Vec<(String, MrFile, String)> = Vec::new();
-        let mut seen_paths = HashSet::new();
-        for f in index.files {
-            safe_join(Path::new("/"), &f.path).map_err(|_| {
-                Error::InvalidPath(format!("el modpack trae una ruta insegura: {:?}", f.path))
-            })?;
-            if !seen_paths.insert(f.path.clone()) {
-                return Err(Error::InvalidInput(format!(
-                    "el modpack repite la ruta {:?}",
-                    f.path
-                )));
-            }
-            if f.env
-                .as_ref()
-                .and_then(|e| e.client.as_deref())
-                .is_some_and(|c| c == "unsupported")
-            {
-                continue;
-            }
-            if !f.hashes.contains_key("sha1") {
-                return Err(Error::InvalidInput(format!(
-                    "{}: el modpack no trae SHA-1",
-                    f.path
-                )));
-            }
-            let Some(url) = f
-                .downloads
-                .iter()
-                .find(|u| self.host_allowed(u, MRPACK_HOSTS, &[]))
-                .cloned()
-            else {
-                warnings.push(format!(
-                    "{}: se omite, ninguna URL de descarga es de un servidor permitido",
-                    f.path
-                ));
-                continue;
-            };
-            planned.push((f.path.clone(), f, url));
-        }
-
-        let display_name = name
-            .or(index.name.clone())
-            .or_else(|| pack.file_stem().map(|s| s.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "Modpack".into());
+        let PackPlan {
+            name: display_name,
+            game,
+            files: planned,
+            warnings,
+        } = self.plan_mrpack(&pack, name).await?;
         let instance = self
             .core
             .create_instance(NewInstance {
@@ -525,6 +532,171 @@ impl Content {
         path: &Path,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
+        let pack = path.to_path_buf();
+        let (
+            PackPlan {
+                name: display_name,
+                game,
+                files: planned,
+                warnings,
+            },
+            overrides_dir,
+        ) = self.plan_curseforge(path, name).await?;
+        let instance = self
+            .core
+            .create_instance(NewInstance {
+                name: display_name,
+                game,
+            })
+            .await?;
+        let game_dir = self.core.instance_game_dir(&instance.id)?;
+
+        let result = async {
+            let mut tasks = Vec::new();
+            let mut entries = Vec::new();
+            for (rel, version, project) in &planned {
+                let file = version.primary_file().expect("comprobado antes");
+                tasks.push(DownloadTask {
+                    url: file.url.clone(),
+                    dest: safe_join(&game_dir, rel)?,
+                    sha1: file.sha1.clone(),
+                    size: (file.size > 0).then_some(file.size),
+                });
+                if let Some((kind, name, enabled)) = classify_path(rel) {
+                    entries.push((
+                        rel.clone(),
+                        ContentFile {
+                            kind: kind.as_str().into(),
+                            file: name,
+                            enabled,
+                            source: Source::CurseForge.as_str().into(),
+                            project_id: Some(project.id.clone()),
+                            project_name: Some(project.title.clone()),
+                            version_id: Some(version.id.clone()),
+                            version_number: Some(version.version_number.clone()),
+                            sha1: file.sha1.clone(),
+                            url: Some(file.url.clone()),
+                            category: None,
+                        },
+                    ));
+                }
+            }
+            self.finish_pack(
+                &instance,
+                &pack,
+                tasks,
+                entries,
+                vec![overrides_dir.clone()],
+            )
+            .await
+        }
+        .await;
+
+        match result {
+            Ok((downloaded, overrides)) => Ok(ModpackInstall {
+                instance,
+                files_total: planned.len(),
+                files_downloaded: downloaded,
+                overrides_extracted: overrides,
+                warnings,
+            }),
+            Err(e) => {
+                self.discard_instance(&instance.id).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Lee y valida un `.mrpack` sin crear nada.
+    async fn plan_mrpack(
+        &self,
+        pack: &Path,
+        name: Option<String>,
+    ) -> Result<PackPlan<(String, MrFile, String)>> {
+        let raw = {
+            let pack = pack.to_path_buf();
+            blocking(move || read_zip_entry(&pack, "modrinth.index.json")).await?
+        };
+        let index: MrIndex =
+            serde_json::from_slice(&raw).map_err(|e| Error::json("modrinth.index.json", e))?;
+        if index.format_version != 1 {
+            return Err(Error::InvalidInput(format!(
+                "formatVersion {} no soportado (solo 1)",
+                index.format_version
+            )));
+        }
+        if index.game != "minecraft" {
+            return Err(Error::InvalidInput(format!(
+                "el modpack es para «{}», no para Minecraft",
+                index.game
+            )));
+        }
+        let game = mrpack_game(&index.dependencies)?;
+
+        // Todo se valida antes de crear nada.
+        let mut warnings = Vec::new();
+        let mut planned: Vec<(String, MrFile, String)> = Vec::new();
+        let mut seen_paths = HashSet::new();
+        for f in index.files {
+            safe_join(Path::new("/"), &f.path).map_err(|_| {
+                Error::InvalidPath(format!("el modpack trae una ruta insegura: {:?}", f.path))
+            })?;
+            if !seen_paths.insert(f.path.clone()) {
+                return Err(Error::InvalidInput(format!(
+                    "el modpack repite la ruta {:?}",
+                    f.path
+                )));
+            }
+            if f.env
+                .as_ref()
+                .and_then(|e| e.client.as_deref())
+                .is_some_and(|c| c == "unsupported")
+            {
+                continue;
+            }
+            if !f.hashes.contains_key("sha1") {
+                return Err(Error::InvalidInput(format!(
+                    "{}: el modpack no trae SHA-1",
+                    f.path
+                )));
+            }
+            let Some(url) = f
+                .downloads
+                .iter()
+                .find(|u| self.host_allowed(u, MRPACK_HOSTS, &[]))
+                .cloned()
+            else {
+                warnings.push(format!(
+                    "{}: se omite, ninguna URL de descarga es de un servidor permitido",
+                    f.path
+                ));
+                continue;
+            };
+            planned.push((f.path.clone(), f, url));
+        }
+
+        let display_name = name
+            .or(index.name.clone())
+            .or_else(|| pack.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "Modpack".into());
+        Ok(PackPlan {
+            name: display_name,
+            game,
+            files: planned,
+            warnings,
+        })
+    }
+
+    /// Lee y resuelve un modpack de CurseForge sin crear nada. Devuelve también
+    /// la carpeta de overrides.
+    async fn plan_curseforge(
+        &self,
+        path: &Path,
+        name: Option<String>,
+    ) -> Result<(
+        PackPlan<(String, super::ContentVersion, super::ProjectHit)>,
+        String,
+    )> {
         let pack = path.to_path_buf();
         let raw = {
             let pack = pack.clone();
@@ -652,69 +824,15 @@ impl Content {
             .or(manifest.name.clone())
             .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "Modpack".into());
-        let instance = self
-            .core
-            .create_instance(NewInstance {
+        Ok((
+            PackPlan {
                 name: display_name,
                 game,
-            })
-            .await?;
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
-
-        let result = async {
-            let mut tasks = Vec::new();
-            let mut entries = Vec::new();
-            for (rel, version, project) in &planned {
-                let file = version.primary_file().expect("comprobado antes");
-                tasks.push(DownloadTask {
-                    url: file.url.clone(),
-                    dest: safe_join(&game_dir, rel)?,
-                    sha1: file.sha1.clone(),
-                    size: (file.size > 0).then_some(file.size),
-                });
-                if let Some((kind, name, enabled)) = classify_path(rel) {
-                    entries.push((
-                        rel.clone(),
-                        ContentFile {
-                            kind: kind.as_str().into(),
-                            file: name,
-                            enabled,
-                            source: Source::CurseForge.as_str().into(),
-                            project_id: Some(project.id.clone()),
-                            project_name: Some(project.title.clone()),
-                            version_id: Some(version.id.clone()),
-                            version_number: Some(version.version_number.clone()),
-                            sha1: file.sha1.clone(),
-                            url: Some(file.url.clone()),
-                            category: None,
-                        },
-                    ));
-                }
-            }
-            self.finish_pack(
-                &instance,
-                &pack,
-                tasks,
-                entries,
-                vec![overrides_dir.clone()],
-            )
-            .await
-        }
-        .await;
-
-        match result {
-            Ok((downloaded, overrides)) => Ok(ModpackInstall {
-                instance,
-                files_total: planned.len(),
-                files_downloaded: downloaded,
-                overrides_extracted: overrides,
+                files: planned,
                 warnings,
-            }),
-            Err(e) => {
-                self.discard_instance(&instance.id).await;
-                Err(e)
-            }
-        }
+            },
+            overrides_dir,
+        ))
     }
 
     /// Descarga, extrae los overrides y escribe `content.json`.
