@@ -8,18 +8,22 @@ use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::logs::LogSource;
 use lcore::{Core, Error};
+use std::sync::Arc;
+
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, ContentBlock, ListResourcesResult, PaginatedRequestParams,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-    ResourceContents, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListResourcesResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    Resource, ResourceContents, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::RwLock;
 
 use crate::SKILL_MD;
 
@@ -28,17 +32,24 @@ pub const SKILL_URI: &str = "shard://skill/SKILL.md";
 
 type ToolResult = Result<CallToolResult, ErrorData>;
 
-/// Sirve por stdin/stdout hasta que el cliente cierra.
+/// Sirve por stdin/stdout hasta que el cliente cierra. Si cierra con
+/// herramientas en curso, espera a que terminen antes de volver.
 pub async fn serve(core: Core) -> lcore::Result<()> {
     let to_err = |e: String| Error::Io {
         path: "<stdio>".into(),
         source: std::io::Error::other(e),
     };
-    let service = Shard::new(core)
+    let shard = Shard::new(core);
+    let busy = shard.busy.clone();
+    let service = shard
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|e| to_err(e.to_string()))?;
-    service.waiting().await.map_err(|e| to_err(e.to_string()))?;
+    let r = service.waiting().await;
+    // rmcp solo espera 5 s a las llamadas en vuelo; al salir del proceso se
+    // cortarían a medias (un mod a medio instalar, una instancia a medias).
+    let _ = busy.write().await;
+    r.map_err(|e| to_err(e.to_string()))?;
     Ok(())
 }
 
@@ -46,6 +57,8 @@ pub async fn serve(core: Core) -> lcore::Result<()> {
 pub struct Shard {
     core: Core,
     tool_router: ToolRouter<Shard>,
+    /// Cada llamada a una herramienta lo toma para leer mientras dura.
+    busy: Arc<RwLock<()>>,
 }
 
 /// Resultado correcto: el JSON del valor, como en `shard --json`.
@@ -190,6 +203,7 @@ impl Shard {
         Self {
             core,
             tool_router: Self::tool_router(),
+            busy: Arc::default(),
         }
     }
 
@@ -545,6 +559,16 @@ fn parse_loader(s: &str) -> lcore::Result<LoaderKind> {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Shard {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let _busy = self.busy.read().await;
+        let tcc = ToolCallContext::new(self, request, context);
+        self.tool_router.call(tcc).await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
