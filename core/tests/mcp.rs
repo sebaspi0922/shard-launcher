@@ -315,3 +315,79 @@ fn error_tras_el_backup_devuelve_su_id() {
         "{details}"
     );
 }
+
+/// Deja en la caché HTTP la respuesta de `url` (como si se hubiera bajado).
+fn seed_http(data: &std::path::Path, url: &str, body: &Value) {
+    use sha2::{Digest, Sha256};
+    let entry = json!({
+        "url": url, "etag": null, "last_modified": null,
+        "fetched_at": 4_000_000_000u64, "body": body.to_string(),
+    });
+    let hash = hex::encode(Sha256::digest(url.as_bytes()));
+    let dir = data.join("cache").join("http");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
+}
+
+/// Con el mod ya en disco, idéntico, `install_content` lo registra de verdad
+/// (sin backup): no devuelve el plan de prueba como si se hubiera pedido.
+#[test]
+fn install_de_un_mod_ya_presente_lo_registra() {
+    use sha1::{Digest, Sha1};
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let jar = b"jar de sodium".to_vec();
+    let sha1 = hex::encode(Sha1::digest(&jar));
+    let mut c = Client::start(data);
+    c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let (err, inst) = c.tool(
+        2,
+        "create_instance",
+        json!({"name": "Humo", "mc": "1.21.1", "loader": "fabric"}),
+    );
+    assert!(!err, "{inst}");
+    let mods = data.join("instances/humo/game/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium.jar"), &jar).unwrap();
+    let api = "https://api.modrinth.com/v2";
+    seed_http(
+        data,
+        &format!("{api}/project/sodium"),
+        &json!({"id": "AANobbMI", "slug": "sodium", "project_type": "mod", "title": "Sodium"}),
+    );
+    seed_http(
+        data,
+        &format!(
+            "{api}/project/AANobbMI/version?include_changelog=false\
+             &loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D"
+        ),
+        &json!([{
+            "id": "v1", "project_id": "AANobbMI", "name": "Sodium 0.6",
+            "version_number": "0.6.0", "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+            "files": [{"hashes": {"sha1": sha1}, "url": "https://cdn.modrinth.com/sodium.jar",
+                       "filename": "sodium.jar", "primary": true, "size": jar.len()}],
+            "dependencies": [],
+        }]),
+    );
+
+    let (err, out) = c.tool(
+        3,
+        "install_content",
+        json!({"instance": "humo", "projects": ["sodium"], "dry_run": false}),
+    );
+    assert!(!err, "{out}");
+    assert_eq!(out["dry_run"], false, "{out}");
+    assert_eq!(out["installed"][0]["already_present"], true, "{out}");
+    // Sin cambios en disco no hace falta backup.
+    assert_eq!(out["backup"], Value::Null, "{out}");
+    // Queda registrado: `update_content` ya lo ve.
+    let content = std::fs::read_to_string(data.join("instances/humo/content.json")).unwrap();
+    assert!(content.contains("sodium.jar"), "{content}");
+}
