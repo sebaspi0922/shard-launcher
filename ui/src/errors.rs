@@ -18,6 +18,7 @@ pub fn key(kind: &str) -> &'static str {
         "offline" => "errOffline",
         "java_required" => "errJavaRequired",
         "game_already_running" => "errGameAlreadyRunning",
+        "instance_running" => "closeGameFirst",
         "instance_not_found" => "errInstanceNotFound",
         "account_not_found" => "errAccountNotFound",
         "version_not_found" => "errVersionNotFound",
@@ -63,7 +64,7 @@ mod tests {
         let kinds = [
             "auth_declined", "auth_device_code_expired", "auth_session_expired", "auth_invalid_offline_name", "auth_msa",
             "auth_missing_client_id", "auth_app_not_approved", "auth_not_entitled", "auth_no_profile", "auth_xbox",
-            "network", "offline", "java_required", "game_already_running", "instance_not_found", "account_not_found",
+            "network", "offline", "java_required", "game_already_running", "instance_running", "instance_not_found", "account_not_found",
             "version_not_found", "hash_mismatch", "io", "invalid_input", "curseforge_key_missing", "secrets",
             "update_rejected", "signature_invalid", "horizon_incompatible", "horizon_prepare_failed",
             "microsoft_required", "otro",

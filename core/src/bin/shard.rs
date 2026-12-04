@@ -855,7 +855,10 @@ fn exit_code(e: &Error) -> u8 {
         | Error::HashMismatch { .. }
         | Error::SignatureInvalid { .. } => 5,
         Error::Auth(_) | Error::CurseForgeKeyMissing | Error::Secrets(_) => 6,
-        Error::GameAlreadyRunning | Error::JavaRequired { .. } | Error::HorizonIncompatible(_) => 7,
+        Error::GameAlreadyRunning
+        | Error::InstanceRunning(_)
+        | Error::JavaRequired { .. }
+        | Error::HorizonIncompatible(_) => 7,
     }
 }
 
