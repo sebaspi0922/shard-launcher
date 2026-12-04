@@ -84,7 +84,8 @@ jobs:
           else
             hdiutil attach -nobrowse -readonly -mountpoint /tmp/shard-dmg "dist/Shard-$SHARD_VERSION-macos-universal.dmg"
             bash tools/release/smoke-update-notice.sh /tmp/shard-dmg/Shard.app/Contents/MacOS/shard-ui macos-universal-dmg
-            hdiutil detach /tmp/shard-dmg
+            # La app recién cerrada puede tener el volumen ocupado unos segundos.
+            hdiutil detach /tmp/shard-dmg || { sleep 5; hdiutil detach -force /tmp/shard-dmg; }
           fi
       - uses: actions/upload-artifact@v4
         with:
