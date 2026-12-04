@@ -1,0 +1,470 @@
+//! Convierte `InstallDependency` y `UpdateMod` en cambios concretos: qué
+//! versión de Modrinth instalar o por cuál cambiar un mod. Cada candidata se
+//! descarga a una caché y se leen sus metadatos (la API de Modrinth no expone
+//! `breaks`): solo vale si no añade problemas nuevos con el resto de mods. Si
+//! una candidata choca con mods que fijan su versión (`=x.y`), esos mods se
+//! cambian en bloque.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::metadata::{JarMeta, ModMeta, Target, check, read_jar};
+use super::{FixAction, Severity, list_mods};
+use crate::content::{
+    Content, ContentKind, ContentVersion, ReleaseType, Source, UpdateAvailable, types::loader_names,
+};
+use crate::download::{DownloadTask, download_one};
+use crate::instance::Instance;
+use crate::{Error, Result};
+
+/// Candidatas que se prueban por mod.
+const MAX_CANDIDATES: usize = 12;
+
+/// Un cambio que aplicar.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlannedChange {
+    /// Archivo de `mods/` que se reemplaza; `None` si es una instalación nueva.
+    pub replaces: Option<String>,
+    pub project_id: String,
+    pub version_id: String,
+    pub version_number: String,
+    pub file: String,
+}
+
+impl PlannedChange {
+    fn new(replaces: Option<String>, v: &ContentVersion) -> Self {
+        Self {
+            replaces,
+            project_id: v.project_id.clone(),
+            version_id: v.id.clone(),
+            version_number: v.version_number.clone(),
+            file: v
+                .primary_file()
+                .map(|f| f.filename.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match &self.replaces {
+            Some(old) => format!("{old} → {} ({})", self.file, self.version_number),
+            None => format!("instalar {} ({})", self.file, self.version_number),
+        }
+    }
+}
+
+/// Ids de mod que no coinciden con el slug de Modrinth.
+fn slugs_for(mod_id: &str) -> Vec<String> {
+    let id = mod_id.to_ascii_lowercase();
+    let alias = match id.as_str() {
+        "fabric" => Some("fabric-api"),
+        "quilted_fabric_api" | "qsl" => Some("qsl"),
+        "cloth_config" | "cloth-config2" => Some("cloth-config"),
+        "architectury" => Some("architectury-api"),
+        "owo" => Some("owo-lib"),
+        "yet_another_config_lib_v3" | "yet-another-config-lib" => Some("yacl"),
+        "kotlinforforge" => Some("kotlin-for-forge"),
+        "puzzleslib" => Some("puzzles-lib"),
+        "forgeconfigapiport" => Some("forge-config-api-port"),
+        "resourcefullib" => Some("resourceful-lib"),
+        "geckolib3" => Some("geckolib"),
+        _ if id.starts_with("fabric-")
+            && (id == "fabric-api-base"
+                || id.ends_with("-v0")
+                || id.ends_with("-v1")
+                || id.ends_with("-v2")
+                || id.ends_with("-v3")) =>
+        {
+            Some("fabric-api")
+        }
+        _ if id.starts_with("cardinal-components") => Some("cardinal-components-api"),
+        _ => None,
+    };
+    let mut v: Vec<String> = alias.map(str::to_owned).into_iter().collect();
+    for s in [id.clone(), id.replace('_', "-")] {
+        if !v.contains(&s) {
+            v.push(s);
+        }
+    }
+    v
+}
+
+/// Releases primero (de la más nueva a la más vieja) y después lo demás.
+fn ordered(mut versions: Vec<ContentVersion>) -> Vec<ContentVersion> {
+    versions.sort_by(|a, b| {
+        (a.release != ReleaseType::Release)
+            .cmp(&(b.release != ReleaseType::Release))
+            .then_with(|| b.date_published.cmp(&a.date_published))
+    });
+    versions
+}
+
+/// Los problemas graves, como claves comparables.
+fn critical_keys(jars: &[JarMeta], t: &Target) -> BTreeSet<String> {
+    check(jars, t, &[])
+        .into_iter()
+        .filter(|d| d.severity == Severity::Critical)
+        .map(|d| {
+            format!(
+                "{}|{}|{}",
+                d.kind,
+                d.params.get("required_by").map_or("", String::as_str),
+                d.params
+                    .get("dependency")
+                    .or(d.params.get("other"))
+                    .map_or("", String::as_str)
+            )
+        })
+        .collect()
+}
+
+fn jar_mods(j: &JarMeta) -> &[ModMeta] {
+    match j {
+        JarMeta::Mods { mods } => mods,
+        JarMeta::Corrupt { .. } => &[],
+    }
+}
+
+fn jar_file(j: &JarMeta) -> &str {
+    match j {
+        JarMeta::Mods { mods } => mods.first().map_or("", |m| m.file.as_str()),
+        JarMeta::Corrupt { file, .. } => file,
+    }
+}
+
+/// Lee los metadatos de todos los jars de `mods/`.
+pub(crate) async fn read_mods_dir(dir: &Path) -> Result<Vec<JarMeta>> {
+    let mods = list_mods(dir).await?;
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        mods.iter()
+            .map(|m| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled))
+            .collect()
+    })
+    .await
+    .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))
+}
+
+struct Ctx<'a> {
+    inst: &'a Instance,
+    loaders: Vec<String>,
+}
+
+impl Content {
+    fn candidates_dir(&self) -> PathBuf {
+        self.core
+            .paths()
+            .root()
+            .join("cache")
+            .join("doctor-candidates")
+    }
+
+    /// Descarga (o toma de la caché) el archivo de una versión y lee sus metadatos.
+    async fn candidate_meta(&self, v: &ContentVersion) -> Result<Option<JarMeta>> {
+        let Some(f) = v.primary_file() else {
+            return Ok(None);
+        };
+        let Some(sha1) = f.sha1.clone() else {
+            return Ok(None);
+        };
+        let dest = self.candidates_dir().join(format!("{sha1}.jar"));
+        if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
+            download_one(
+                self.core.http(),
+                &DownloadTask {
+                    url: f.url.clone(),
+                    dest: dest.clone(),
+                    sha1: Some(sha1),
+                    size: (f.size > 0).then_some(f.size),
+                },
+            )
+            .await?;
+        }
+        let name = f.filename.clone();
+        let meta = tokio::task::spawn_blocking(move || read_jar(&dest, &name, true))
+            .await
+            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
+        Ok(Some(meta))
+    }
+
+    async fn versions_of(&self, ctx: &Ctx<'_>, project: &str) -> Result<Vec<ContentVersion>> {
+        let v = self
+            .modrinth
+            .project_versions(project, Some(&ctx.inst.game.mc), &ctx.loaders)
+            .await?;
+        Ok(ordered(v))
+    }
+
+    /// Qué cambios hacen falta para aplicar `fix` (sin tocar nada).
+    pub async fn resolve_content_fix(
+        &self,
+        instance: &str,
+        fix: &FixAction,
+    ) -> Result<Vec<PlannedChange>> {
+        let inst = self.core.find_instance(instance).await?;
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let jars = read_mods_dir(&game_dir.join("mods")).await?;
+        let ctx = Ctx {
+            inst: &inst,
+            loaders: loader_names(inst.game.loader)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        };
+        match fix {
+            FixAction::InstallDependency { mod_id } => {
+                self.resolve_install(&ctx, &jars, mod_id).await
+            }
+            FixAction::UpdateMod { mod_id, file_name } => {
+                self.resolve_update(&ctx, &jars, mod_id, file_name.as_deref())
+                    .await
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    async fn resolve_install(
+        &self,
+        ctx: &Ctx<'_>,
+        jars: &[JarMeta],
+        mod_id: &str,
+    ) -> Result<Vec<PlannedChange>> {
+        let t = target(ctx.inst);
+        // Lo que piden los mods instalados de ese id.
+        let rules: Vec<_> = jars
+            .iter()
+            .flat_map(jar_mods)
+            .filter(|m| m.enabled)
+            .flat_map(|m| m.depends.iter())
+            .filter(|r| r.id == mod_id)
+            .cloned()
+            .collect();
+        for slug in slugs_for(mod_id) {
+            let versions = match self.versions_of(ctx, &slug).await {
+                Ok(v) => v,
+                Err(Error::HttpStatus { status: 404, .. }) => continue,
+                Err(e) => return Err(e),
+            };
+            let baseline = critical_keys(jars, &t);
+            for v in versions.iter().take(MAX_CANDIDATES) {
+                let Some(meta) = self.candidate_meta(v).await? else {
+                    continue;
+                };
+                let provided: Vec<(String, String)> = jar_mods(&meta)
+                    .iter()
+                    .flat_map(|m| {
+                        std::iter::once((m.id.clone(), m.version.clone()))
+                            .chain(m.provides.iter().cloned())
+                    })
+                    .collect();
+                // Sin metadatos legibles no se puede comprobar: se acepta la primera.
+                if !provided.is_empty() {
+                    let Some((_, ver)) = provided.iter().find(|(id, _)| id == mod_id) else {
+                        // Este proyecto no es ese mod.
+                        break;
+                    };
+                    if rules.iter().any(|r| r.matches(ver) == Some(false)) {
+                        continue;
+                    }
+                    let mut all = jars.to_vec();
+                    all.push(meta);
+                    if !critical_keys(&all, &t).is_subset(&baseline) {
+                        continue;
+                    }
+                }
+                return Ok(vec![PlannedChange::new(None, v)]);
+            }
+        }
+        Err(Error::InvalidInput(format!(
+            "no se encontró en Modrinth una versión de «{mod_id}» para Minecraft {} con {}",
+            ctx.inst.game.mc,
+            ctx.inst.game.loader.as_str()
+        )))
+    }
+
+    async fn resolve_update(
+        &self,
+        ctx: &Ctx<'_>,
+        jars: &[JarMeta],
+        mod_id: &str,
+        file_name: Option<&str>,
+    ) -> Result<Vec<PlannedChange>> {
+        let file = match file_name {
+            Some(f) => f.to_owned(),
+            None => jars
+                .iter()
+                .find(|j| {
+                    jar_mods(j).iter().any(|m| {
+                        m.enabled && (m.id == mod_id || m.provides.iter().any(|(p, _)| p == mod_id))
+                    })
+                })
+                .map(|j| jar_file(j).to_owned())
+                .ok_or_else(|| {
+                    Error::InvalidInput(format!("no hay ningún mod «{mod_id}» en la instancia"))
+                })?,
+        };
+        let others: Vec<JarMeta> = jars
+            .iter()
+            .filter(|j| jar_file(j) != file)
+            .cloned()
+            .collect();
+        match self.find_replacement(ctx, &others, &file, 1).await? {
+            Some(changes) => Ok(changes),
+            None => Err(Error::InvalidInput(format!(
+                "ninguna versión de {file} en Modrinth para Minecraft {} encaja con el resto de mods",
+                ctx.inst.game.mc
+            ))),
+        }
+    }
+
+    /// Busca una versión para `file` que no añada problemas a `others`. Si solo
+    /// choca con mods que dependen de él, intenta cambiarlos también
+    /// (`depth` niveles).
+    async fn find_replacement(
+        &self,
+        ctx: &Ctx<'_>,
+        others: &[JarMeta],
+        file: &str,
+        depth: u32,
+    ) -> Result<Option<Vec<PlannedChange>>> {
+        let ident = self.identify_files(&ctx.inst.id, true).await?;
+        let current = ident
+            .by_file(file)
+            .ok_or_else(|| Error::InvalidInput(format!("{file} no está en la carpeta de mods")))?;
+        let origin = match &current.origin {
+            Some(o) if o.source == Source::Modrinth => o.clone(),
+            _ => {
+                return Err(Error::InvalidInput(format!(
+                    "{file} no se encontró en Modrinth: no se puede buscar otra versión"
+                )));
+            }
+        };
+        let t = target(ctx.inst);
+        let baseline = critical_keys(others, &t);
+        let versions = self.versions_of(ctx, &origin.project_id).await?;
+        let current_sha = current.sha1.clone();
+        for v in versions
+            .iter()
+            .filter(|v| {
+                !v.files
+                    .iter()
+                    .any(|f| f.sha1.as_deref() == Some(current_sha.as_str()))
+            })
+            .take(MAX_CANDIDATES)
+        {
+            let Some(meta) = self.candidate_meta(v).await? else {
+                continue;
+            };
+            let mut all = others.to_vec();
+            all.push(meta.clone());
+            let now = critical_keys(&all, &t);
+            let new: Vec<&String> = now.difference(&baseline).collect();
+            let change = PlannedChange::new(Some(file.to_owned()), v);
+            if new.is_empty() {
+                return Ok(Some(vec![change]));
+            }
+            if depth == 0 {
+                continue;
+            }
+            // ¿Solo fallan mods que piden otra versión de este? Se cambian en bloque.
+            let ids: Vec<String> = jar_mods(&meta).iter().map(|m| m.id.clone()).collect();
+            let dependents: Vec<String> = check(&all, &t, &[])
+                .into_iter()
+                .filter(|d| d.severity == Severity::Critical)
+                .filter(|d| {
+                    d.kind == "dependency_version_mismatch"
+                        && d.params
+                            .get("dependency")
+                            .is_some_and(|dep| ids.contains(dep))
+                })
+                .filter_map(|d| d.params.get("required_by").cloned())
+                .collect();
+            if dependents.is_empty() || dependents.len() != new.len() {
+                continue;
+            }
+            let mut extra = Vec::new();
+            let mut ok = true;
+            for dep_id in dependents {
+                let Some(dep_file) = all
+                    .iter()
+                    .find(|j| jar_mods(j).iter().any(|m| m.id == dep_id))
+                    .map(|j| jar_file(j).to_owned())
+                else {
+                    ok = false;
+                    break;
+                };
+                let rest: Vec<JarMeta> = all
+                    .iter()
+                    .filter(|j| jar_file(j) != dep_file)
+                    .cloned()
+                    .collect();
+                match Box::pin(self.find_replacement(ctx, &rest, &dep_file, depth - 1)).await {
+                    Ok(Some(c)) => extra.extend(c),
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                let mut changes = vec![change];
+                changes.extend(extra);
+                return Ok(Some(changes));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Resuelve y aplica `InstallDependency` o `UpdateMod`.
+    pub async fn apply_content_fix(&self, instance: &str, fix: &FixAction) -> Result<String> {
+        let inst = self.core.find_instance(instance).await?;
+        let changes = self.resolve_content_fix(&inst.id, fix).await?;
+        let mut done = Vec::new();
+        for c in &changes {
+            let version = self.modrinth.version(&c.version_id).await?;
+            match &c.replaces {
+                Some(old) => {
+                    let (file, enabled) = match old.strip_suffix(".disabled") {
+                        Some(f) => (f.to_owned(), false),
+                        None => (old.clone(), true),
+                    };
+                    self.apply_update(
+                        &inst.id,
+                        &UpdateAvailable {
+                            kind: ContentKind::Mod,
+                            file,
+                            enabled,
+                            project_id: c.project_id.clone(),
+                            project_name: None,
+                            current_version: None,
+                            latest: version,
+                        },
+                    )
+                    .await?;
+                }
+                None => {
+                    self.install(
+                        &inst.id,
+                        Source::Modrinth,
+                        &c.project_id,
+                        Some(&c.version_id),
+                        None,
+                    )
+                    .await?;
+                }
+            }
+            done.push(c.describe());
+        }
+        Ok(format!("Hecho: {}.", done.join("; ")))
+    }
+}
+
+fn target(inst: &Instance) -> Target<'_> {
+    Target {
+        mc: &inst.game.mc,
+        loader: inst.game.loader,
+        loader_version: inst.game.loader_version.as_deref(),
+    }
+}

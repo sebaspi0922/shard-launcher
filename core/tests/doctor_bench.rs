@@ -126,6 +126,7 @@ fn load(dir: &Path) -> Caso {
         total_memory_mb: inst.total_memory_mb,
         jvm_args: inst.jvm_args,
         required_java: inst.required_java,
+        ..Default::default()
     };
     assert!(
         input.crash_text.is_some() || input.log_tail.is_some() || input.hs_err_text.is_some(),
@@ -295,7 +296,7 @@ fn evaluate(caso: &Caso) -> Resultado {
 }
 
 /// Variantes de `FixAction` (el resto de tipos en `esperado.json` son propuestas).
-const KNOWN_FIXES: [&str; 8] = [
+const KNOWN_FIXES: [&str; 10] = [
     "disable_mod",
     "set_memory",
     "install_java",
@@ -304,6 +305,8 @@ const KNOWN_FIXES: [&str; 8] = [
     "delete_instance_file",
     "reinstall_loader",
     "clear_world_locks",
+    "install_dependency",
+    "update_mod",
 ];
 
 // --- métricas ------------------------------------------------------------------

@@ -5,7 +5,10 @@
 
 mod fixes;
 pub mod identify;
+pub mod metadata;
+mod resolve;
 mod signatures;
+pub mod version;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +19,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 pub use fixes::FixAction;
 pub use identify::{Identification, IdentifiedFile, Origin};
+pub use metadata::{JarMeta, ModMeta};
+pub use resolve::PlannedChange;
 
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
@@ -140,6 +145,12 @@ pub struct DoctorInput {
     /// Argumentos JVM efectivos (los de la instancia o los globales).
     pub jvm_args: Vec<String>,
     pub required_java: Option<u32>,
+    /// Metadatos leídos de los jars (`None` si no se leyeron).
+    pub jars: Option<Vec<JarMeta>>,
+    pub mc: Option<String>,
+    pub loader_version: Option<String>,
+    /// Archivos que Modrinth o CurseForge conocen (según la caché).
+    pub identified: Vec<String>,
 }
 
 impl Default for DoctorInput {
@@ -154,6 +165,10 @@ impl Default for DoctorInput {
             total_memory_mb: None,
             jvm_args: Vec::new(),
             required_java: None,
+            jars: None,
+            mc: None,
+            loader_version: None,
+            identified: Vec::new(),
         }
     }
 }
@@ -175,6 +190,23 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
         found.push(signatures::unknown_crash(input));
     }
     found.extend(signatures::run_static(input));
+    if let (Some(jars), Some(mc)) = (&input.jars, &input.mc) {
+        let target = metadata::Target {
+            mc,
+            loader: input.loader,
+            loader_version: input.loader_version.as_deref(),
+        };
+        // Lo que ya explica el log no se repite.
+        for d in metadata::check(jars, &target, &input.identified) {
+            let repeated = found.iter().any(|f| {
+                f.kind == d.kind
+                    && (f.culprit.is_none() || f.culprit == d.culprit || d.culprit.is_none())
+            });
+            if !repeated {
+                found.push(d);
+            }
+        }
+    }
 
     found.sort_by(|a, b| {
         a.severity
@@ -295,7 +327,7 @@ pub(crate) async fn read_tail(path: &Path, max: u64) -> Result<String> {
     Ok(text.into_owned())
 }
 
-async fn list_mods(dir: &Path) -> Result<Vec<ModFile>> {
+pub(crate) async fn list_mods(dir: &Path) -> Result<Vec<ModFile>> {
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -371,7 +403,29 @@ impl Core {
             }
         }
 
+        let jars = resolve::read_mods_dir(&game_dir.join("mods")).await?;
+        // Sin red: solo lo que ya está en la caché de identificación.
+        let identified = match self.content().identify_files(instance_id, false).await {
+            Ok(ident) => ident
+                .files
+                .into_iter()
+                .filter(|f| {
+                    f.origin
+                        .as_ref()
+                        .is_some_and(|o| o.source == crate::content::Source::Modrinth)
+                })
+                .map(|f| f.file)
+                .collect(),
+            Err(e) => {
+                tracing::debug!(error = %e, "sin identificación para el doctor");
+                Vec::new()
+            }
+        };
         let input = DoctorInput {
+            jars: Some(jars),
+            mc: Some(instance.game.mc.clone()),
+            loader_version: instance.game.loader_version.clone(),
+            identified,
             crash_text,
             hs_err_text,
             log_tail,

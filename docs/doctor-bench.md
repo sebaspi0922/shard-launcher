@@ -51,6 +51,10 @@ Las métricas se calculan sobre el primer diagnóstico que no sea `info`:
 | Todos | 70 | 78,6 % | 58,1 % | 43,3 % | 1,4 % | 15,7 % |
 | Ajuste | 56 | 83,9 % | 60,0 % | 43,5 % | 0,0 % | 12,5 % |
 | Reservados | 14 | 57,1 % | 50,0 % | 42,9 % | 7,1 % | 28,6 % |
+| **5b-2: metadatos y versión correcta de Modrinth** | | | | | | |
+| Todos | 70 | 78,6 % | 58,1 % | 63,3 % | 1,4 % | 15,7 % |
+| Ajuste | 56 | 83,9 % | 60,0 % | 67,4 % | 0,0 % | 12,5 % |
+| Reservados | 14 | 57,1 % | 50,0 % | 50,0 % | 7,1 % | 28,6 % |
 
 Por fuente, después de los arreglos: los casos generados aciertan la causa un 93,5 % y los de GitHub un 50,0 %. Los casos de GitHub son más difíciles: packs de cientos de mods, crashes dentro del código de un mod y drivers.
 
