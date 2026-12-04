@@ -23,7 +23,7 @@ use zip::write::SimpleFileOptions;
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::fsutil::{now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::BackupSettings;
+use crate::instance::{BackupSettings, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -101,7 +101,8 @@ pub struct RestoreReport {
     pub files: u64,
     /// Se aplicó el `content.json` del backup.
     pub content_restored: bool,
-    /// El backup traía `instance.json`, pero se conservan los ajustes actuales.
+    /// El backup traía `instance.json`: se aplican sus ajustes de Java y se
+    /// conserva el resto de ajustes actuales.
     pub instance_settings_kept: bool,
     pub notes: Vec<String>,
 }
@@ -294,7 +295,14 @@ impl Core {
             events: self.inner.events.clone(),
         };
         let task_id = job.task_id;
-        let report = blocking(move || job.run(), &zip).await;
+        let report = match blocking(move || job.run(), &zip).await {
+            Ok((report, Some(java))) => self
+                .update_instance(&instance.id, |i| i.java = java)
+                .await
+                .map(|_| report),
+            Ok((report, None)) => Ok(report),
+            Err(e) => Err(e),
+        };
         self.inner.events.emit(Event::TaskFinished {
             task_id,
             ok: report.is_ok(),
@@ -809,7 +817,8 @@ struct Extracted {
 }
 
 impl RestoreJob {
-    fn run(self) -> Result<RestoreReport> {
+    /// Devuelve también los ajustes de Java del `instance.json` del backup, si los trae.
+    fn run(self) -> Result<(RestoreReport, Option<JavaSettings>)> {
         let open = || -> Result<zip::ZipArchive<fs::File>> {
             let file = fs::File::open(&self.archive).map_err(|e| Error::io(&self.archive, e))?;
             zip::ZipArchive::new(file).map_err(|e| zip_error(&self.archive, e))
@@ -872,7 +881,9 @@ impl RestoreJob {
         remove_any(&staging)?;
         fs::create_dir_all(&staging).map_err(|e| Error::io(&staging, e))?;
 
-        let extracted = (|| -> Result<(Extracted, Option<Vec<u8>>)> {
+        // Lo extraído, más `content.json` e `instance.json` del backup.
+        type Extras = (Extracted, Option<Vec<u8>>, Option<Vec<u8>>);
+        let extracted = (|| -> Result<Extras> {
             let mut zip = open()?;
             let extracted = extract_filtered(
                 &mut zip,
@@ -882,24 +893,29 @@ impl RestoreJob {
                 |rel| !legacy_filter || !legacy_excluded(rel),
                 &mut ticker,
             )?;
-            // `content.json` solo en formato nuevo y restauración completa.
-            let content =
-                if layout == BackupLayout::Current && self.mode == RestoreMode::Full && has_content
-                {
-                    let mut entry = zip
-                        .by_name("content.json")
-                        .map_err(|e| zip_error(&self.archive, e))?;
-                    let mut buf = Vec::new();
-                    entry
-                        .read_to_end(&mut buf)
-                        .map_err(|e| Error::io(&self.archive, e))?;
-                    Some(buf)
-                } else {
-                    None
-                };
-            Ok((extracted, content))
+            // `content.json` e `instance.json` solo en formato nuevo y restauración completa.
+            let full = layout == BackupLayout::Current && self.mode == RestoreMode::Full;
+            let mut read = |name: &str| -> Result<Vec<u8>> {
+                let mut entry = zip.by_name(name).map_err(|e| zip_error(&self.archive, e))?;
+                let mut buf = Vec::new();
+                entry
+                    .read_to_end(&mut buf)
+                    .map_err(|e| Error::io(&self.archive, e))?;
+                Ok(buf)
+            };
+            let content = if full && has_content {
+                Some(read("content.json")?)
+            } else {
+                None
+            };
+            let instance = if full && has_instance_json {
+                Some(read("instance.json")?)
+            } else {
+                None
+            };
+            Ok((extracted, content, instance))
         })();
-        let (extracted, content) = match extracted {
+        let (extracted, content, instance_json) = match extracted {
             Ok(v) => v,
             Err(e) => {
                 let _ = fs::remove_dir_all(&staging);
@@ -945,11 +961,23 @@ impl RestoreJob {
         }
 
         let instance_settings_kept = layout == BackupLayout::Current && has_instance_json;
+        // Los arreglos del doctor cambian `java` (memoria, argumentos JVM): el
+        // backup tiene que poder deshacerlos.
+        let java = match instance_json.map(|b| backup_java(&b)) {
+            Some(Ok(java)) => Some(java),
+            Some(Err(e)) => {
+                notes.push(format!(
+                    "no se pudieron leer los ajustes de Java del backup: {e}; se conservan los actuales"
+                ));
+                None
+            }
+            None => None,
+        };
         match (layout, self.mode) {
             (BackupLayout::Current, RestoreMode::Full) => {
-                if instance_settings_kept {
+                if java.is_some() {
                     notes.push(
-                        "se conservan los ajustes actuales de la instancia (instance.json del backup no se aplica)"
+                        "se restauran los ajustes de Java del backup; el resto de ajustes de la instancia se conserva"
                             .into(),
                     );
                 }
@@ -965,16 +993,29 @@ impl RestoreJob {
                 notes.push("solo se restauró saves/; el resto de la instancia no cambia".into());
             }
         }
-        Ok(RestoreReport {
-            backup_id: self.backup_id,
-            mode: self.mode,
-            layout,
-            files: extracted.files,
-            content_restored,
-            instance_settings_kept,
-            notes,
-        })
+        Ok((
+            RestoreReport {
+                backup_id: self.backup_id,
+                mode: self.mode,
+                layout,
+                files: extracted.files,
+                content_restored,
+                instance_settings_kept,
+                notes,
+            },
+            java,
+        ))
     }
+}
+
+/// El bloque `java` de un `instance.json`.
+fn backup_java(bytes: &[u8]) -> serde_json::Result<JavaSettings> {
+    #[derive(Deserialize)]
+    struct OnlyJava {
+        #[serde(default)]
+        java: JavaSettings,
+    }
+    serde_json::from_slice::<OnlyJava>(bytes).map(|o| o.java)
 }
 
 /// Lo que un zip heredado de Roxy lleva y no es del juego.
@@ -1403,6 +1444,40 @@ mod tests {
             .filter(|n| n.contains(".old-") || n.contains(".new-"))
             .collect();
         assert!(stray.is_empty(), "{stray:?}");
+    }
+
+    #[tokio::test]
+    async fn restaurar_deshace_los_arreglos_de_ajustes_de_java() {
+        use crate::doctor::FixAction;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core).await;
+        core.update_instance(&id, |i| {
+            i.java.memory_mb = Some(3072);
+            i.java.jvm_args = Some(vec!["-XX:+UseG1GC".into()]);
+        })
+        .await
+        .unwrap();
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        core.apply_fix(&id, &FixAction::ClearJvmArgs).await.unwrap();
+        core.apply_fix(&id, &FixAction::SetMemory { mb: 6144 })
+            .await
+            .unwrap();
+        core.update_instance(&id, |i| i.name = "Renombrada".into())
+            .await
+            .unwrap();
+
+        core.restore_backup(&id, &backup.id, RestoreMode::Full)
+            .await
+            .unwrap();
+        let inst = core.get_instance(&id).await.unwrap();
+        assert_eq!(inst.java.jvm_args, Some(vec!["-XX:+UseG1GC".to_owned()]));
+        assert_eq!(inst.java.memory_mb, Some(3072));
+        // El resto de ajustes sigue siendo el actual.
+        assert_eq!(inst.name, "Renombrada");
     }
 
     #[tokio::test]
