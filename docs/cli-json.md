@@ -207,6 +207,22 @@ de otro loader y jars dañados. Dos tipos de arreglo usan la red:
 `--fix` con estos dos tipos hace antes un backup («antes del doctor») y el
 mensaje dice su id para `shard backup restore`.
 
+### Evidencia
+
+Cada diagnóstico puede traer `evidence`: la línea del crash report, del
+`hs_err` o de `latest.log` que lo respalda (`line` cuenta desde 1 dentro de lo
+leído; en `latest.log` es la cola de 400 KiB).
+
+```json
+"evidence": {"source": "latest.log", "line": 4,
+             "text": "- Mod 'Sodium' (sodium) 0.9.4-beta.2+mc26.3 is incompatible with version 1.12.0 or earlier of mod 'Iris' (iris), yet a conflicting version is present: 1.11.7+mc26.3!"}
+```
+
+Arreglos de packs: `{"type": "select_resource_pack", "file": "…zip"}` añade el
+pack a `resourcePacks` de `options.txt`; `{"type": "set_shader_pack", "file":
+"…zip"}` cambia `shaderPack=` en `config/iris.properties` u
+`optionsshaders.txt`.
+
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas

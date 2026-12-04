@@ -55,6 +55,10 @@ Las métricas se calculan sobre el primer diagnóstico que no sea `info`:
 | Todos | 70 | 78,6 % | 58,1 % | 63,3 % | 1,4 % | 15,7 % |
 | Ajuste | 56 | 83,9 % | 60,0 % | 67,4 % | 0,0 % | 12,5 % |
 | Reservados | 14 | 57,1 % | 50,0 % | 50,0 % | 7,1 % | 28,6 % |
+| **5b-3: reglas con evidencia y dueño de la clase** | | | | | | |
+| Todos | 70 | 81,4 % | 62,8 % | 66,7 % | 1,4 % | 10,0 % |
+| Ajuste | 56 | 85,7 % | 62,9 % | 69,6 % | 0,0 % | 7,1 % |
+| Reservados | 14 | 64,3 % | 62,5 % | 57,1 % | 7,1 % | 21,4 % |
 
 Por fuente, después de los arreglos: los casos generados aciertan la causa un 93,5 % y los de GitHub un 50,0 %. Los casos de GitHub son más difíciles: packs de cientos de mods, crashes dentro del código de un mod y drivers.
 
