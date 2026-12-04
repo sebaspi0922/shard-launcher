@@ -457,3 +457,43 @@ versionRange="[47.1.3,)"
     let ds = check(&[read("jei.jar", jei)], &target, &[]);
     assert_eq!(kinds(&ds), [] as [&str; 0]);
 }
+
+/// RFC 0002 de Quilt: un `provides` en objeto trae su propia versión (si no,
+/// la del mod) y el id puede llevar `grupo:`.
+#[test]
+fn quilt_provides_con_version_propia() {
+    let meta = json!({"quilt_loader": {
+        "group": "org.ejemplo", "id": "paquete", "version": "1.0",
+        "provides": [{"id": "org.ejemplo:lib", "version": "2.5"}, "otro", {"id": "sin_version"}]
+    }});
+    let j = read(
+        "paquete.jar",
+        jar(&[("quilt.mod.json", meta.to_string().as_bytes())]),
+    );
+    let p = &mods(&j)[0].provides;
+    assert!(p.contains(&("lib".into(), "2.5".into())), "{p:?}");
+    assert!(p.contains(&("otro".into(), "1.0".into())), "{p:?}");
+    assert!(p.contains(&("sin_version".into(), "1.0".into())), "{p:?}");
+}
+
+/// En `neoforge.mods.toml` una dependencia sin `type` es `required`.
+#[test]
+fn neoforge_dependencia_sin_type_es_obligatoria() {
+    let toml = r#"
+modLoader="javafml"
+loaderVersion="[4,)"
+[[mods]]
+modId="mimod"
+version="1.0"
+[[dependencies.mimod]]
+modId="geckolib"
+versionRange="[4.4,)"
+"#;
+    let j = read(
+        "mimod.jar",
+        jar(&[("META-INF/neoforge.mods.toml", toml.as_bytes())]),
+    );
+    let d = &mods(&j)[0].depends;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].id, "geckolib");
+}

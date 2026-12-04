@@ -334,12 +334,17 @@ fn parse_quilt(text: &str) -> Option<(ModMeta, Vec<String>)> {
     let id = q["id"].as_str()?;
     let mut m = new_meta(MetaFormat::Quilt, id, q["version"].as_str().unwrap_or(""));
     m.name = q["metadata"]["name"].as_str().map(str::to_owned);
+    // Un objeto puede traer su versión; si no, es la del mod (RFC 0002).
     m.provides = q["provides"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|p| p.as_str().or_else(|| p["id"].as_str()))
-        .map(|p| (p.to_owned(), m.version.clone()))
+        .filter_map(|p| {
+            let id = p.as_str().or_else(|| p["id"].as_str())?;
+            let id = id.split_once(':').map_or(id, |(_, i)| i);
+            let version = p["version"].as_str().unwrap_or(&m.version);
+            Some((id.to_owned(), version.to_owned()))
+        })
         .collect();
     for d in q["depends"].as_array().into_iter().flatten() {
         if let Some((r, optional)) = quilt_rule(d)
@@ -422,6 +427,8 @@ fn parse_mods_toml(text: &str, format: MetaFormat, manifest: Option<&str>) -> Ve
                 Some("incompatible") => meta.breaks.push(rule),
                 Some("discouraged") => meta.conflicts.push(rule),
                 Some(_) => {}
+                // En `neoforge.mods.toml` el valor por defecto es `required`.
+                None if format == MetaFormat::NeoForge => meta.depends.push(rule),
                 None => {
                     if d.get("mandatory").and_then(|v| v.as_bool()) == Some(true) {
                         meta.depends.push(rule);
