@@ -231,6 +231,28 @@ impl CurseForge {
         Ok(raw.data.into_version())
     }
 
+    /// `POST /fingerprints/432`: el archivo de cada huella que CurseForge
+    /// conoce exactamente (ver [`fingerprint`]).
+    pub async fn files_by_fingerprints(
+        &self,
+        fingerprints: &[u32],
+    ) -> Result<std::collections::HashMap<u32, ContentVersion>> {
+        let mut out = std::collections::HashMap::new();
+        for chunk in fingerprints.chunks(BULK_CHUNK) {
+            let raw: RawOne<RawFingerprints> = self
+                .post(
+                    &["fingerprints", &GAME_ID.to_string()],
+                    &json!({ "fingerprints": chunk }),
+                )
+                .await?;
+            for m in raw.data.exact_matches {
+                let fp = m.file.file_fingerprint;
+                out.insert(fp, m.file.file.into_version());
+            }
+        }
+        Ok(out)
+    }
+
     /// `POST /mods/files` (archivos por id).
     pub async fn files_bulk(&self, ids: &[u64]) -> Result<Vec<ContentVersion>> {
         let mut out = Vec::new();
@@ -242,6 +264,59 @@ impl CurseForge {
         }
         Ok(out)
     }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RawFingerprints {
+    #[serde(default)]
+    exact_matches: Vec<RawFingerprintMatch>,
+}
+
+#[derive(Deserialize)]
+struct RawFingerprintMatch {
+    file: RawFingerprintFile,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawFingerprintFile {
+    file_fingerprint: u32,
+    #[serde(flatten)]
+    file: RawFile,
+}
+
+/// Huella de CurseForge de un archivo: MurmurHash2 (semilla 1) de su contenido
+/// sin los bytes de espacio en blanco (tab, salto de línea, retorno y espacio).
+pub fn fingerprint(data: &[u8]) -> u32 {
+    let clean: Vec<u8> = data
+        .iter()
+        .copied()
+        .filter(|b| !matches!(b, 9 | 10 | 13 | 32))
+        .collect();
+    murmur2(&clean, 1)
+}
+
+fn murmur2(data: &[u8], seed: u32) -> u32 {
+    const M: u32 = 0x5bd1_e995;
+    let mut h = seed ^ data.len() as u32;
+    let (chunks, rest) = data.as_chunks::<4>();
+    for c in chunks {
+        let mut k = u32::from_le_bytes(*c);
+        k = k.wrapping_mul(M);
+        k ^= k >> 24;
+        k = k.wrapping_mul(M);
+        h = h.wrapping_mul(M) ^ k;
+    }
+    if !rest.is_empty() {
+        for (i, b) in rest.iter().enumerate() {
+            h ^= (*b as u32) << (8 * i);
+        }
+        h = h.wrapping_mul(M);
+    }
+    h ^= h >> 13;
+    h = h.wrapping_mul(M);
+    h ^ (h >> 15)
 }
 
 #[derive(Deserialize)]

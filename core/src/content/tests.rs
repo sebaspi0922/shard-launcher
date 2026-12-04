@@ -1727,3 +1727,166 @@ async fn red_real_instala_fabric_api() {
     let list = core.list_content(&inst.id).await.unwrap();
     assert!(list[0].tracked && list[0].source == "modrinth");
 }
+
+// --- Doctor: identificación por hash -------------------------------------------
+
+#[tokio::test]
+async fn doctor_identifica_por_sha1_en_lote_y_luego_sin_red() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    for d in ["mods", "resourcepacks", "shaderpacks"] {
+        std::fs::create_dir_all(game.join(d)).unwrap();
+    }
+    std::fs::write(game.join("mods/sodium.jar"), b"sodium").unwrap();
+    std::fs::write(game.join("mods/casero.jar.disabled"), b"casero").unwrap();
+    std::fs::write(game.join("resourcepacks/pack.zip"), b"pack").unwrap();
+    std::fs::write(game.join("shaderpacks/sombras.zip"), b"sombras").unwrap();
+
+    let mut sodium = Ver::new("vs", "PS", "sodium.jar", b"sodium");
+    sodium.game = "1.21";
+    let pack = Ver::new("vp", "PP", "pack.zip", b"pack");
+    let shader = Ver::new("vh", "PH", "sombras.zip", b"sombras");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .and(body_partial_json(json!({ "algorithm": "sha1" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            sha1_hex(b"sodium"): sodium.json(&env.server),
+            sha1_hex(b"pack"): pack.json(&env.server),
+            sha1_hex(b"sombras"): shader.json(&env.server),
+        })))
+        // Una sola consulta en lote; la segunda pasada sale de la caché.
+        .expect(1)
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": "PS", "slug": "sodium", "title": "Sodium", "description": "",
+            "project_type": "mod", "downloads": 1, "followers": 1, "categories": []
+        }])))
+        .mount(&env.server)
+        .await;
+
+    let first = env.content.identify_files(&inst.id, true).await.unwrap();
+    assert!(!first.offline);
+    assert_eq!(first.files.len(), 4);
+    let s = first.by_file("sodium.jar").unwrap();
+    let o = s.origin.as_ref().unwrap();
+    assert_eq!((o.project_id.as_str(), o.version_id.as_str()), ("PS", "vs"));
+    assert_eq!(o.project_name.as_deref(), Some("Sodium"));
+    assert_eq!(o.mc_versions, ["1.21"]);
+    assert!(!s.cached);
+    assert!(first.by_file("casero.jar").unwrap().origin.is_none());
+    assert!(first.by_file("pack.zip").unwrap().origin.is_some());
+    assert!(first.by_file("sombras.zip").unwrap().origin.is_some());
+
+    // Sin red: lo ya visto sigue identificado; lo nuevo queda sin identificar.
+    std::fs::write(game.join("mods/nuevo.jar"), b"nuevo").unwrap();
+    let second = env.content.identify_files(&inst.id, false).await.unwrap();
+    assert!(second.offline);
+    let s = second.by_file("sodium.jar").unwrap();
+    assert!(s.cached);
+    assert_eq!(s.origin.as_ref().unwrap().project_id, "PS");
+    assert!(second.by_file("nuevo.jar").unwrap().origin.is_none());
+}
+
+#[tokio::test]
+async fn doctor_identifica_sin_red_lo_que_registro_shard() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::write(game.join("mods/a.jar"), b"a").unwrap();
+    std::fs::write(game.join("mods/b.jar"), b"b-cambiado").unwrap();
+    update_index(&env.content.index_path(&inst.id).unwrap(), |idx| {
+        for (file, data) in [("a.jar", &b"a"[..]), ("b.jar", &b"b"[..])] {
+            idx.upsert(ContentFile {
+                kind: "mod".into(),
+                file: file.into(),
+                enabled: true,
+                source: "modrinth".into(),
+                project_id: Some(format!("P{file}")),
+                project_name: None,
+                version_id: Some("v".into()),
+                version_number: None,
+                sha1: Some(sha1_hex(data)),
+                url: None,
+                category: None,
+            });
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let out = env.content.identify_files(&inst.id, false).await.unwrap();
+    assert_eq!(
+        out.by_file("a.jar")
+            .unwrap()
+            .origin
+            .as_ref()
+            .unwrap()
+            .project_id,
+        "Pa.jar"
+    );
+    // Lo registrado ya no es ese archivo: no se da por bueno.
+    assert!(out.by_file("b.jar").unwrap().origin.is_none());
+}
+
+#[tokio::test]
+async fn doctor_pregunta_a_curseforge_solo_con_clave() {
+    let env = env().await;
+    let inst = instance(&env, "1.20.1", LoaderKind::Forge).await;
+    let game = game_dir(&env, &inst);
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::write(game.join("mods/jei.jar"), b"jei de cf").unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&env.server)
+        .await;
+    let fp = curseforge::fingerprint(b"jei de cf");
+    let mut file = cf_file(77, 238222, "jei.jar", None, b"jei de cf");
+    file["fileFingerprint"] = json!(fp);
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/fingerprints/432"))
+        .and(header("x-api-key", "clave"))
+        .and(body_partial_json(json!({ "fingerprints": [fp] })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {
+            "exactMatches": [{"id": 238222, "file": file, "latestFiles": []}],
+        }})))
+        .expect(1)
+        .mount(&env.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": 238222, "slug": "jei", "name": "Just Enough Items", "summary": "", "classId": 6},
+        ]})))
+        .mount(&env.server)
+        .await;
+
+    // Sin clave no se pregunta a CurseForge (el mock espera una sola llamada).
+    let out = env.content.identify_files(&inst.id, true).await.unwrap();
+    assert!(out.by_file("jei.jar").unwrap().origin.is_none());
+
+    env.core.set_curseforge_key("clave").await.unwrap();
+    // Lo desconocido se vuelve a preguntar solo cuando caduca: se borra la caché.
+    std::fs::remove_file(env.dir.path().join("cache/doctor-identity.json")).unwrap();
+    let out = env.content.identify_files(&inst.id, true).await.unwrap();
+    let o = out.by_file("jei.jar").unwrap().origin.clone().unwrap();
+    assert_eq!(o.source, Source::CurseForge);
+    assert_eq!(o.project_id, "238222");
+    assert_eq!(o.version_id, "77");
+    assert_eq!(o.project_name.as_deref(), Some("Just Enough Items"));
+}
+
+#[test]
+fn huella_de_curseforge_ignora_espacios() {
+    // Valores calculados con una implementación independiente (Python) de
+    // MurmurHash2 con semilla 1.
+    assert_eq!(curseforge::fingerprint(b"hello world"), 2824650221);
+    assert_eq!(curseforge::fingerprint(b"helloworld"), 2824650221);
+    assert_eq!(curseforge::fingerprint(b"Shard\tdoctor\r\n jar"), 523299404);
+    assert_eq!(curseforge::fingerprint(b""), 1540447798);
+}

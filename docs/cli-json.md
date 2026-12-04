@@ -152,6 +152,38 @@ Comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
 `version_not_found` (3). Sin red ni caché crea la instancia igualmente con un
 aviso.
 
+### `doctor <inst> --identify`
+
+Identifica por hash los mods, resource packs y shaders de la instancia: SHA-1
+contra Modrinth (`POST /version_files`, una sola consulta en lote) y, solo si
+hay clave de CurseForge guardada, la huella de CurseForge de lo que Modrinth no
+conoce. Las respuestas se guardan en `cache/doctor-identity.json`: lo
+identificado una vez no se vuelve a preguntar, y lo desconocido se repregunta a
+los 7 días. Sin red (o con `--offline`) responde con la caché y lo que Shard
+anotó al instalar (`content.json`); si quedó algo sin poder consultar,
+`"offline": true`.
+
+```json
+{
+  "files": [
+    {"kind": "mod", "file": "sodium-fabric-0.8.13+mc1.21.1.jar", "enabled": true,
+     "sha1": "1f2e…", "cached": false,
+     "origin": {"source": "modrinth", "project_id": "AANobbMI",
+                "project_name": "Sodium", "version_id": "SMxNOGZ6",
+                "version_number": "mc1.21.1-0.8.13-fabric",
+                "mc_versions": ["1.21.1"], "loaders": ["fabric"]}},
+    {"kind": "mod", "file": "casero.jar", "enabled": false, "sha1": "9a…",
+     "cached": false, "origin": null}
+  ],
+  "offline": false,
+  "warnings": []
+}
+```
+
+`mc_versions` es lo que declara la plataforma y no siempre es fiable (un mod
+puede declarar solo 26.1 y cargar bien en 26.3); el doctor no lo usa por sí
+solo para culpar a un mod.
+
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas

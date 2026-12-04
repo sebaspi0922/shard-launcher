@@ -23,6 +23,7 @@ pub use install::{
     UpdatedContent, UpdatesReport,
 };
 pub use manage::InstalledContent;
+pub(crate) use manage::disk_path;
 pub use modpack::{ModpackInstall, ModpackPreview, PackFormat};
 pub use types::{
     ContentKind, ContentQuery, ContentVersion, Dependency, DependencyKind, Page, ProjectHit,
