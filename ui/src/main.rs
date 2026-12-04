@@ -3,9 +3,10 @@
 //!   shard-ui [--data-dir DIR] [--background]
 //!   shard-ui --seed DIR        escribe las instancias de ejemplo y sale
 //!
-//! Renderer: software por defecto (el que dio 30 MB en el PC de Sebas);
-//! `SLINT_BACKEND=winit-femtovg` usa OpenGL. `SHARD_TIMING=1` imprime
-//! `SHARD_FIRST_FRAME` para `tools/medir.sh`.
+//! Renderer: software por defecto. En la RTX 4070 a 144 Hz hace scroll sin
+//! perder frames y pinta una página nueva en ~8 ms, frente a ~50 ms de
+//! femtovg (docs/renderers.md, D9). `SLINT_BACKEND=winit-femtovg` usa
+//! OpenGL. `SHARD_TIMING=1` imprime `SHARD_FIRST_FRAME` para `tools/medir.sh`.
 
 use std::path::PathBuf;
 use std::time::Instant;

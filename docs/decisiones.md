@@ -94,3 +94,11 @@ Consecuencias:
 - Clave pública incorporada en el núcleo (`PUBLIC_KEY`, igual que `tools/release/minisign.pub`). La privada, sin contraseña, solo está en el secreto de Actions `MINISIGN_KEY` y en una copia fuera del repo. El par se cambió el 2026-11-28: la privada anterior no estaba disponible y nadie había instalado la v0.1.0. Si se pierde la actual, las instalaciones existentes ya no aceptarán actualizaciones y habrá que reinstalar a mano.
 - Versión = `version` de `[workspace.package]` en `Cargo.toml`, que entra en la compilación con la variable `SHARD_VERSION`. Las compilaciones propias (sin esa variable) no buscan solas.
 - Descartado: R2 en `dl.shardlauncher.com` (otra cuenta y otra subida por release para lo mismo que ya da GitHub), `AppImageUpdate`/zsync (depende de una herramienta externa) y un repositorio Flatpak propio.
+
+## D9 – Renderer de Slint por defecto: software (2026-12-04)
+
+**Elegido: el renderer por software sigue siendo el predeterminado. `SLINT_BACKEND` fuerza otro.**
+
+- Medido en la GPU real (RTX 4070, 144 Hz, Wayland) con un criterio fijado antes: los tres renderers hacen scroll sin perder frames; al cambiar de página, software tarda 8,3 ms (p50, clic → fin del render), Skia 8,7 ms y femtovg 50,5 ms. Software usa ~93 MB de RAM frente a 260–300 MB con OpenGL.
+- Descartado: femtovg por defecto (6–8 frames perdidos en cada cambio de página) y Skia (empata con software, pero triplica la RAM y agrega una dependencia nativa al build).
+- Tabla, método y criterio en `docs/renderers.md`; herramientas en `tools/medir-renderers/`.
