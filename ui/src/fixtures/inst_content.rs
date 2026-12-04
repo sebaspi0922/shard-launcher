@@ -134,4 +134,7 @@ impl ContentActions for Recorder {
     fn browse(&self, id: &str, kind: &str) {
         self.push(format!("content-browse {id} {kind}"));
     }
+    fn add_files(&self, id: &str, kind: Option<&str>, _filter_label: &str) {
+        self.push(format!("content-add-files {id} {}", kind.unwrap_or("-")));
+    }
 }

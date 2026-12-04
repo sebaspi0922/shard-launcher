@@ -42,3 +42,21 @@ ajuste `horizon_releases_url` de `settings.json` lo cambia si el origen se
 muda; la firma se sigue comprobando con la clave de Horizon. El 4-dic-2026 ese
 repositorio seguía dando 404 y el fork `rdbtCVS/horizon` no publicaba builds,
 así que solo funcionaba `horizon import`.
+
+## UI (Slint)
+
+- **Nueva instancia**: «Horizon» es la sexta opción de loader. En lugar de la
+  lista de versiones de Minecraft explica qué es Horizon, y el campo «Build»
+  ofrece «La más reciente» (la descarga) o las builds instaladas. Las escenas
+  de paridad con Flutter no la muestran (`CreateActions::horizon`), porque la
+  app de Flutter no tiene Horizon.
+- **Contenido** de una instancia Horizon: los `.hshader` cuentan como shaders;
+  el interruptor de un shader elige el shader activo (`pickedShaderPack` de
+  `horizon-graphics.txt`; Horizon carga uno solo) y una nota lo explica en el
+  filtro «Shaders». «Añadir archivo» copia `.zip` y `.hshader` locales (los
+  shaders de Horizon no están en Modrinth). El tipo sale del filtro o, en
+  «Todo», de la extensión.
+- En el núcleo: `content().add_file`, `horizon_shader` / `set_horizon_shader`.
+  `shard content enable <inst> shader/<archivo>` hace lo mismo en la CLI.
+- Capturas: `cargo test -p shard-ui --test horizon` las deja en
+  `target/horizon-capturas/`.

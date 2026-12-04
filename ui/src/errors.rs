@@ -27,6 +27,10 @@ pub fn key(kind: &str) -> &'static str {
         "curseforge_key_missing" => "errCurseforgeKey",
         "secrets" => "errSecrets",
         "update_rejected" => "errUpdateRejected",
+        "signature_invalid" => "errSignatureInvalid",
+        "horizon_incompatible" => "errHorizonIncompatible",
+        "horizon_prepare_failed" => "errHorizonPrepareFailed",
+        "microsoft_required" => "errMicrosoftRequired",
         _ => "errGeneric",
     }
 }
@@ -61,7 +65,8 @@ mod tests {
             "auth_missing_client_id", "auth_app_not_approved", "auth_not_entitled", "auth_no_profile", "auth_xbox",
             "network", "offline", "java_required", "game_already_running", "instance_not_found", "account_not_found",
             "version_not_found", "hash_mismatch", "io", "invalid_input", "curseforge_key_missing", "secrets",
-            "update_rejected", "otro",
+            "update_rejected", "signature_invalid", "horizon_incompatible", "horizon_prepare_failed",
+            "microsoft_required", "otro",
         ];
         for lang in ["es", "en"] {
             for k in kinds {

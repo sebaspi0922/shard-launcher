@@ -1324,5 +1324,14 @@
   "settingsUpdatesCheck": "Buscar",
   "settingsUpdatesAuto": "Buscar actualizaciones automáticamente",
   "settingsUpdatesAutoDesc": "Al abrir Shard y cada 6 horas. No se instala nada sin tu permiso.",
-  "errUpdateRejected": "La actualización no tiene una firma válida y no se instaló."
+  "errUpdateRejected": "La actualización no tiene una firma válida y no se instaló.",
+  "errSignatureInvalid": "La descarga no tiene una firma válida y no se instaló.",
+  "errHorizonIncompatible": "Esta build de Horizon no es compatible con Shard.",
+  "errHorizonPrepareFailed": "No se pudieron preparar los recursos de Horizon.",
+  "errMicrosoftRequired": "Horizon solo funciona con una cuenta de Microsoft que tenga Minecraft: Java Edition.",
+  "createHorizonInfo": "Horizon es un cliente de Minecraft escrito en Rust. Trae su propia versión del juego (26.3) y solo se juega con una cuenta de Microsoft. Los mods de Java no funcionan; los paquetes de recursos y los shaders .hshader sí.",
+  "createHorizonBuild": "Build",
+  "contentAddFile": "Añadir archivo",
+  "contentAddFileFilter": "Paquetes y shaders",
+  "contentHorizonShaderHint": "Horizon carga un solo shader: el que esté activado."
 }

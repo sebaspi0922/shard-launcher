@@ -240,6 +240,10 @@ pub trait ContentActions {
     /// «Añadir»: la pantalla Contenido para la instancia y el tipo elegidos
     /// (`/content?instance=&kind=`).
     fn browse(&self, id: &str, kind: &str);
+    /// «Añadir archivo» (instancias Horizon): elige `.zip`/`.hshader` y los
+    /// copia; `kind` = el del filtro (`None` = según la extensión) →
+    /// [`InstContent::files_added`].
+    fn add_files(&self, _id: &str, _kind: Option<&str>, _filter_label: &str) {}
 }
 
 thread_local! {
@@ -337,6 +341,11 @@ impl InstContent {
         on!(me, st, on_add, |c| {
             if let Some(id) = c.id() {
                 c.actions.browse(&id, c.filter.get().add_kind());
+            }
+        });
+        on!(me, st, on_add_file, |c| {
+            if let Some(id) = c.id() {
+                c.actions.add_files(&id, c.filter.get().kind(), &i18n::text(&c.lang(), "contentAddFileFilter"));
             }
         });
         on!(me, st, on_update_all, |c| c.update_all());
@@ -472,11 +481,40 @@ impl InstContent {
 
     /// Resultado de [`ContentActions::set_enabled`]: si falla, vuelve atrás.
     pub fn enabled_set(&self, id: &str, key: &str, enabled: bool, result: Result<(), Failure>) {
-        let Err(f) = result else { return };
+        let Err(f) = result else {
+            // Horizon: activar un shader apaga el que estaba elegido.
+            if self.is_current(id) && self.is_horizon(id) && key.starts_with("shader/") {
+                self.actions.list(id);
+            }
+            return;
+        };
         if self.is_current(id) {
             self.patch_enabled(key, !enabled);
         }
         self.toast_error(&f);
+    }
+
+    /// La instancia es Horizon.
+    fn is_horizon(&self, id: &str) -> bool {
+        self.ctl.loader_of(id).as_deref() == Some("horizon")
+    }
+
+    /// Resultado de [`ContentActions::add_files`]: cuántos se añadieron.
+    pub fn files_added(&self, id: &str, result: Result<usize, Failure>) {
+        match result {
+            Ok(0) => {}
+            Ok(_) => {
+                if self.is_current(id) {
+                    self.actions.list(id);
+                }
+            }
+            Err(f) => {
+                self.toast_error(&f);
+                if self.is_current(id) {
+                    self.actions.list(id);
+                }
+            }
+        }
     }
 
     /// Resultado de [`ContentActions::remove`].
@@ -674,6 +712,7 @@ impl InstContent {
         st.set_updates_loading(self.updates_loading.get());
         st.set_updating_all(self.updating_all.get());
         st.set_identifying(self.identifying.get());
+        st.set_horizon(self.id().is_some_and(|id| self.is_horizon(&id)));
         match &*self.load.borrow() {
             Load::Loading => st.set_load(LoadState::Loading),
             Load::Ready => st.set_load(LoadState::Ready),
@@ -783,6 +822,27 @@ impl ContentActions for CoreContent {
         self.0.rt.spawn(async move {
             let r = core.identify_content(&id).await.map(|r| (r.identified.len(), r.unmatched.len()));
             post(move |c| c.identified(&id, r.map_err(|e| fail(c, &e))));
+        });
+    }
+
+    fn add_files(&self, id: &str, kind: Option<&str>, filter_label: &str) {
+        let (core, id, label) = (self.0.core.clone(), id.to_owned(), filter_label.to_owned());
+        let kind = kind.and_then(lcore::content::ContentKind::parse);
+        self.0.rt.spawn(async move {
+            let Some(files) = rfd::AsyncFileDialog::new().add_filter(label, &["zip", "ZIP", "hshader"]).pick_files().await else {
+                return;
+            };
+            let mut added = 0;
+            let mut first = None;
+            for f in &files {
+                match core.content().add_file(&id, f.path(), kind).await {
+                    Ok(_) => added += 1,
+                    Err(e) => {
+                        first.get_or_insert(e);
+                    }
+                }
+            }
+            post(move |c| c.files_added(&id, first.map_or(Ok(added), |e| Err(fail(c, &e)))));
         });
     }
 

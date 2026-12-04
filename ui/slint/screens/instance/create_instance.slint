@@ -6,7 +6,7 @@
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
-import { Txt, Icon, Spinner } from "../../components/base.slint";
+import { Txt, Icon, Spinner, Para } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
 import { TextField, LabeledField } from "../../components/inputs.slint";
@@ -44,6 +44,8 @@ export struct PickerData {
 
 export global CreateInstanceState {
     in property <bool> open;
+    // Se ofrece Horizon (no en las escenas de paridad: Flutter no lo tiene).
+    in property <bool> horizon;
     in property <PickerData> picker;
     in-out property <string> name;
     in-out property <string> search;
@@ -284,7 +286,7 @@ component LoaderVersionField inherits Rectangle {
     border-width: 1px;
     border-color: Palette.border;
     accessible-role: combobox;
-    accessible-label: @tr("createLoaderVersion");
+    accessible-label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : @tr("createLoaderVersion");
     accessible-value: data.lv-label;
     accessible-expandable: true;
     accessible-expanded: SelectMenu.open && SelectMenu.owner == root.owner;
@@ -300,7 +302,7 @@ component LoaderVersionField inherits Rectangle {
         x: 18px;
         y: 0.75px - self.height / 2;
         width: self.preferred-width;
-        text: @tr("createLoaderVersion");
+        text: root.data.loader == "horizon" ? @tr("createHorizonBuild") : @tr("createLoaderVersion");
         style: { size: Type.body-small.size * 0.75, weight: Type.body-small.weight, line-height: Type.body-small.line-height, letter-spacing: 0 };
         color: Palette.accent;
         accessible-role: none;
@@ -337,6 +339,8 @@ component LoaderVersionField inherits Rectangle {
 // Columna del loader: título, las cinco opciones y, abajo, su versión.
 export component LoaderColumn inherits VerticalLayout {
     in property <PickerData> data;
+    // Añade Horizon (solo al crear).
+    in property <bool> horizon;
     callback select(string);
     callback select-version(string);
     Txt { text: @tr("createLoader"); style: Type.title-small; }
@@ -345,6 +349,11 @@ export component LoaderColumn inherits VerticalLayout {
         loader: l;
         selected: l == root.data.loader;
         clicked => { root.select(l); }
+    }
+    if root.horizon: LoaderOption {
+        loader: "horizon";
+        selected: root.data.loader == "horizon";
+        clicked => { root.select("horizon"); }
     }
     Rectangle { vertical-stretch: 1; }
     if root.data.lv-state == 1: Rectangle {
@@ -378,8 +387,9 @@ component CreateInstanceDialog inherits FormDialog {
     }
     Rectangle { height: 20px; }
     HorizontalLayout {
-        height: 330px;
-        VersionPicker {
+        // Con Horizon hay una opción más de loader (44 px).
+        height: CreateInstanceState.horizon ? 374px : 330px;
+        if CreateInstanceState.picker.loader != "horizon": VersionPicker {
             width: (parent.width - 20px) * 5 / 9;
             data: CreateInstanceState.picker;
             search <=> CreateInstanceState.search;
@@ -388,9 +398,29 @@ component CreateInstanceDialog inherits FormDialog {
             snapshots(v) => { CreateInstanceState.snapshots(v); }
             select(id) => { CreateInstanceState.select-version(id); }
         }
+        // Horizon trae su versión de Minecraft: en lugar de la lista, qué es.
+        if CreateInstanceState.picker.loader == "horizon": Rectangle {
+            width: (parent.width - 20px) * 5 / 9;
+            border-radius: Theme.radius-control;
+            background: Palette.surface1;
+            border-width: 1px;
+            border-color: Palette.border;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Icon { glyph: Icons.info; size: 20px; color: Fmt.loader-color("horizon"); }
+                    Txt { text: "Horizon · Minecraft 26.3"; style: Type.title-small; }
+                }
+                Para { text: @tr("createHorizonInfo"); }
+            }
+        }
         Rectangle { width: 20px; }
         LoaderColumn {
             width: (parent.width - 20px) * 4 / 9;
+            horizon: CreateInstanceState.horizon;
             data: CreateInstanceState.picker;
             select(l) => { CreateInstanceState.select-loader(l); }
             select-version(v) => { CreateInstanceState.select-loader-version(v); }

@@ -58,6 +58,7 @@ pub fn loader_label(lang: &str, loader: &str) -> String {
         "forge" => "Forge".into(),
         "neoforge" => "NeoForge".into(),
         "labymod" => "LabyMod".into(),
+        "horizon" => "Horizon".into(),
         _ => crate::i18n::text(lang, "loaderCustom"),
     }
 }
