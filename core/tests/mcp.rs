@@ -163,6 +163,30 @@ fn initialize_tools_list_y_llamadas() {
     let (_, details) = c.tool(12, "instance_details", json!({"instance": "humo"}));
     assert_eq!(details["backups"].as_array().unwrap().len(), 2);
 
+    // Una llamada que no cambia nada no deja otro backup (son zips de toda la
+    // instancia y los manuales no rotan).
+    let (err, _) = c.tool(
+        13,
+        "set_content_enabled",
+        json!({"instance": "humo", "file": "noexiste.jar", "enabled": false}),
+    );
+    assert!(err);
+    let (err, same) = c.tool(
+        14,
+        "set_content_enabled",
+        json!({"instance": "humo", "file": "estorbo.jar", "enabled": true}),
+    );
+    assert!(!err, "{same}");
+    assert_eq!(same["backup"], Value::Null);
+    let (err, _) = c.tool(
+        15,
+        "restore_backup",
+        json!({"instance": "humo", "backup_id": "backup-1"}),
+    );
+    assert!(err);
+    let (_, details) = c.tool(16, "instance_details", json!({"instance": "humo"}));
+    assert_eq!(details["backups"].as_array().unwrap().len(), 2);
+
     // Un error del núcleo vuelve como resultado con isError y el mismo JSON que la CLI.
     let (err, body) = c.tool(6, "diagnose", json!({"instance": "nada"}));
     assert!(err);

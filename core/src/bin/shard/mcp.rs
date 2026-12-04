@@ -435,6 +435,14 @@ impl Shard {
     async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
         let r = async {
             let id = self.id(&a.instance).await?;
+            // Antes del backup: un archivo que no existe o que ya está así no cambia nada.
+            let current = self.core.find_content(&id, &a.file).await?;
+            if current.enabled == a.enabled {
+                return Ok(WithBackup {
+                    backup: None,
+                    result: current,
+                });
+            }
             let what = if a.enabled { "activar" } else { "desactivar" };
             let backup = self
                 .backup(&id, &format!("antes de {what} {}", a.file))
@@ -510,6 +518,13 @@ impl Shard {
             } else {
                 RestoreMode::Full
             };
+            let known = self.core.list_backups(&id).await?;
+            if !known.iter().any(|b| b.id == a.backup_id) {
+                return Err(Error::InvalidInput(format!(
+                    "no existe el backup {}",
+                    a.backup_id
+                )));
+            }
             let backup = self
                 .backup(&id, &format!("antes de restaurar {}", a.backup_id))
                 .await?;
