@@ -5,8 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
 
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
@@ -315,6 +317,44 @@ fn extract_overrides(archive: &Path, prefixes: &[String], dest: &Path) -> Result
     Ok(written)
 }
 
+/// Lo que un pack descargado puede pasar en `cache/modpacks/` sin usarse.
+const PACK_CACHE_TTL: Duration = Duration::from_secs(24 * 3600);
+
+/// Un modpack en disco.
+struct FetchedPack {
+    path: PathBuf,
+    /// Se descargó a la caché (no es una ruta del usuario).
+    cached: bool,
+}
+
+impl FetchedPack {
+    /// Tras instalarlo (bien o mal), la copia de la caché sobra.
+    async fn done(self) {
+        if self.cached {
+            let _ = tokio::fs::remove_file(&self.path).await;
+        }
+    }
+}
+
+/// Borra de la caché de modpacks lo que lleva más de `PACK_CACHE_TTL`.
+async fn prune_pack_cache(dir: &Path) {
+    let Ok(mut rd) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        let old = entry
+            .metadata()
+            .await
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > PACK_CACHE_TTL);
+        if old {
+            let _ = tokio::fs::remove_file(entry.path()).await;
+        }
+    }
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(f)
         .await
@@ -344,8 +384,10 @@ impl Content {
     }
 
     /// Trae el modpack a disco: una ruta se usa tal cual; una URL se descarga a
-    /// `<datos>/cache/modpacks/`.
-    async fn fetch_pack(&self, source: &str) -> Result<PathBuf> {
+    /// `<datos>/cache/modpacks/`, con un nombre por URL para que la
+    /// instalación reutilice lo que bajó la vista previa. Lo que lleva más de
+    /// `PACK_CACHE_TTL` en la caché se borra.
+    async fn fetch_pack(&self, source: &str) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
             let url = url::Url::parse(source)
                 .map_err(|e| Error::InvalidInput(format!("URL no válida: {e}")))?;
@@ -372,18 +414,25 @@ impl Content {
             tokio::fs::create_dir_all(&dir)
                 .await
                 .map_err(|e| Error::io(&dir, e))?;
-            let dest = dir.join(format!("{:08x}-{name}", fastrand::u32(..)));
-            download_one(
-                self.core.http(),
-                &DownloadTask {
-                    url: source.to_owned(),
-                    dest: dest.clone(),
-                    sha1: None,
-                    size: None,
-                },
-            )
-            .await?;
-            Ok(dest)
+            prune_pack_cache(&dir).await;
+            let key = hex::encode(&Sha1::digest(source.as_bytes())[..8]);
+            let dest = dir.join(format!("{key}-{name}"));
+            if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
+                download_one(
+                    self.core.http(),
+                    &DownloadTask {
+                        url: source.to_owned(),
+                        dest: dest.clone(),
+                        sha1: None,
+                        size: None,
+                    },
+                )
+                .await?;
+            }
+            Ok(FetchedPack {
+                path: dest,
+                cached: true,
+            })
         } else {
             let path = PathBuf::from(source);
             if !tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
@@ -392,7 +441,10 @@ impl Content {
                     path.display()
                 )));
             }
-            Ok(path)
+            Ok(FetchedPack {
+                path,
+                cached: false,
+            })
         }
     }
 
@@ -403,10 +455,13 @@ impl Content {
         name: Option<String>,
     ) -> Result<ModpackInstall> {
         let pack = self.fetch_pack(source).await?;
-        match detect_format(&pack).await? {
-            PackFormat::Modrinth => self.install_mrpack_file(pack, name).await,
-            PackFormat::CurseForge => self.install_curseforge_pack(&pack, name).await,
-        }
+        let r = match detect_format(&pack.path).await {
+            Ok(PackFormat::Modrinth) => self.install_mrpack_file(pack.path.clone(), name).await,
+            Ok(PackFormat::CurseForge) => self.install_curseforge_pack(&pack.path, name).await,
+            Err(e) => Err(e),
+        };
+        pack.done().await;
+        r
     }
 
     /// Lo que haría `install_modpack` (instancia, versión, archivos y avisos)
@@ -416,7 +471,8 @@ impl Content {
         source: &str,
         name: Option<String>,
     ) -> Result<ModpackPreview> {
-        let pack = self.fetch_pack(source).await?;
+        // El pack descargado se queda en la caché para la instalación que suele seguir.
+        let pack = self.fetch_pack(source).await?.path;
         let format = detect_format(&pack).await?;
         let (name, game, warnings, files): (_, _, _, Vec<String>) = match format {
             PackFormat::Modrinth => {
@@ -448,7 +504,9 @@ impl Content {
         name: Option<String>,
     ) -> Result<ModpackInstall> {
         let pack = self.fetch_pack(source).await?;
-        self.install_mrpack_file(pack, name).await
+        let r = self.install_mrpack_file(pack.path.clone(), name).await;
+        pack.done().await;
+        r
     }
 
     async fn install_mrpack_file(
