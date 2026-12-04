@@ -69,7 +69,10 @@ fn tree(root: &Path) -> BTreeSet<String> {
             if e.file_type().unwrap().is_dir() {
                 walk(&p, root, out);
             } else {
-                out.insert(p.strip_prefix(root).unwrap().display().to_string());
+                // Con `/` también en Windows, como las rutas que se esperan.
+                let rel = p.strip_prefix(root).unwrap().components();
+                let rel: Vec<_> = rel.map(|c| c.as_os_str().to_string_lossy()).collect();
+                out.insert(rel.join("/"));
             }
         }
     }
@@ -712,7 +715,7 @@ async fn importa_prism_completo_e_idempotente() {
     assert_eq!(inst.java.path, None);
     let from = inst.imported_from.unwrap();
     assert_eq!(from.kind, "prism");
-    assert!(from.original_id.ends_with("instances/Mi Fabric"));
+    assert!(Path::new(&from.original_id).ends_with("instances/Mi Fabric"));
 
     // Se copia todo el directorio del juego, logs incluidos.
     let game = e.core.instance_game_dir("mi-fabric").unwrap();
