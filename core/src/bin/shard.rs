@@ -28,6 +28,9 @@ use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
 use lcore::{Core, Error, Options, Result};
 use serde::Serialize;
 
+#[path = "shard/mcp.rs"]
+mod mcp;
+
 #[derive(Parser)]
 #[command(name = "shard", version, about = "Shard: launcher de Minecraft (CLI)")]
 struct Cli {
@@ -120,6 +123,9 @@ enum Command {
         #[arg(long, value_name = "ID")]
         fix: Option<String>,
     },
+    /// Servidor MCP por stdio para agentes (herramientas sobre el núcleo y la
+    /// skill como recurso).
+    Mcp,
     /// Skill `shard` para agentes (Claude Code, Codex…).
     #[command(subcommand)]
     Skill(SkillCmd),
@@ -849,6 +855,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             });
         }
         Command::Skill(_) => unreachable!("se atiende antes de abrir el núcleo"),
+        Command::Mcp => return mcp::serve(core).await,
         Command::Account(cmd) => account(&core, out, cmd).await?,
         Command::Skin(cmd) => {
             let profile = match cmd {
@@ -1700,15 +1707,20 @@ fn skill_dir(
 /// Rechaza versiones de Minecraft que no están en el manifiesto de Mojang. Si
 /// el manifiesto no se puede leer (sin red ni caché), sigue con un aviso.
 async fn check_mc_version(core: &Core, out: &Out, mc: &str) -> Result<()> {
+    if let Some(w) = mc_version_warning(core, mc).await? {
+        out.warn(w);
+    }
+    Ok(())
+}
+
+/// `Err` si la versión no existe; `Ok(Some(aviso))` si no se pudo comprobar.
+async fn mc_version_warning(core: &Core, mc: &str) -> Result<Option<String>> {
     match core.version_manifest().await {
-        Ok(m) if m.find(mc).is_some() => Ok(()),
+        Ok(m) if m.find(mc).is_some() => Ok(None),
         Ok(_) => Err(Error::VersionNotFound(mc.to_owned())),
-        Err(e) => {
-            out.warn(format!(
-                "no se pudo comprobar que exista Minecraft {mc}: {e}"
-            ));
-            Ok(())
-        }
+        Err(e) => Ok(Some(format!(
+            "no se pudo comprobar que exista Minecraft {mc}: {e}"
+        ))),
     }
 }
 
