@@ -30,13 +30,13 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 | Código | Clase | `error` |
 |---|---|---|
 | 0 | bien | — |
-| 1 | fallo interno o de disco | `io`, `json`, `update_rejected` |
+| 1 | fallo interno o de disco | `io`, `json`, `update_rejected`, `horizon_prepare_failed` |
 | 2 | uso o entrada no válida | `invalid_input`, `invalid_path`, errores de `clap` |
 | 3 | no existe | `instance_not_found`, `account_not_found`, `version_not_found` |
 | 4 | ambigua | `ambiguous_instance` |
-| 5 | red o descarga | `network`, `http_status`, `offline`, `hash_mismatch` |
-| 6 | cuenta o credenciales | errores de `auth`, `curseforge_key_missing`, `secrets` |
-| 7 | requisito o estado | `java_required`, `game_already_running` |
+| 5 | red o descarga | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
+| 6 | cuenta o credenciales | errores de `auth` (también `microsoft_required`), `curseforge_key_missing`, `secrets` |
+| 7 | requisito o estado | `java_required`, `game_already_running`, `horizon_incompatible` |
 
 Una instancia se busca por id exacto, por nombre (sin distinguir mayúsculas) o
 por prefijo de id. Si el nombre o el prefijo encajan con varias, es
@@ -274,6 +274,81 @@ identificar y arreglar»), aplica las acciones y anota el backup en
     "error": null}],
  "backup": null, "results": []}
 ```
+
+## Horizon
+
+Instancias del cliente [Horizon](https://github.com/rdbtCVS/horizon) (Rust,
+Minecraft 26.3) por su Launch API. Detalle en [horizon.md](horizon.md).
+`version_not_found` (3) si la build no está instalada o no hay release que
+encaje.
+
+### `horizon install [latest|<tag>] [--dry-run]`
+
+Baja la build de la plataforma, comprueba `SHA256SUMS` contra su firma Ed25519
+(clave de Horizon incluida en Shard) y el SHA-256 del archivo, la desempaqueta
+y le pregunta `--launch-api`. Con `--dry-run` resuelve la release y comprueba la
+firma, sin descargar el archivo.
+
+```json
+{"tag": "nightly-2026-12-04-abc", "dry_run": true, "already_installed": false,
+ "url": "https://github.com/…/horizon-linux-x86_64.tar.gz",
+ "sha256": "5f1c…", "size": 98123456, "build": null}
+```
+
+### `horizon import <carpeta|.tar.gz|.zip> [--tag T] [--dry-run]`
+
+Una build local (p. ej. `~/.local/share/horizon-launcher/versions/<tag>`). No
+copia `.local/`. Sale con el aviso de que no tiene firma comprobada y
+`"source": "import"`.
+
+### `horizon builds`
+
+```json
+[{"tag": "nightly-2026-11-13-9f42064", "source": "import", "sha256": null,
+  "installed_at": 1796386251, "dir": "/…/horizon/builds/nightly-2026-11-13-9f42064",
+  "info": {"launch_api": "0.1.1", "horizon": "0.1.0", "minecraft": "26.3", "java_major": 25,
+           "client_options": ["--resources", "…"], "prepare_options": ["--prepare", "…"]}}]
+```
+
+### `horizon create <nombre> [--build latest|<tag>] [--dry-run]`
+
+Instala la build si falta y crea la instancia (`loader: "horizon"`,
+`loader_version` = tag, `mc` = el de la build). `instance create --loader
+horizon` sin una build instalada da `version_not_found`.
+
+```json
+{"dry_run": false, "instance": {"id": "rust-ms", "game": {"mc": "26.3", "loader": "horizon",
+ "loader_version": "nightly-2026-11-13-9f42064"}, "...": "..."}, "build": {"tag": "…", "...": "..."}}
+```
+
+### `horizon prepare <inst> [--account A] [--dry-run]`
+
+`horizon-prepare --check`; si no está al día, asegura Minecraft y Java del
+`--launch-api`, baja el jar del servidor y ejecuta `horizon-prepare --prepare
+--complete --progress json`. Pide una cuenta Microsoft (`microsoft_required`,
+6) salvo que ya esté al día. `messages` son las últimas líneas de la
+preparación.
+
+```json
+{"tag": "…", "output": "/…/horizon/prepared/…", "up_to_date": false, "dry_run": false,
+ "messages": ["…asset index Horizon does not know yet… Using it…"]}
+```
+
+### `horizon update <inst> [--dry-run]`
+
+Pasa la instancia a la release más reciente; la build anterior se queda en
+disco.
+
+```json
+{"instance_id": "rust-ms", "dry_run": true, "from": "nightly-2026-11-13-9f42064",
+ "to": "nightly-2026-12-04-abc", "updated": true}
+```
+
+### `launch <inst> --print` con Horizon
+
+`program` es `horizon-client` (`java` lleva lo mismo por compatibilidad) y
+`session_stdin: true`: la sesión va por la entrada estándar y nunca aparece en
+`args`.
 
 ## `shard mcp`
 
