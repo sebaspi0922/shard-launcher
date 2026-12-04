@@ -1090,6 +1090,25 @@
   "doctorApplyFix": "Aplicar arreglo",
   "doctorFixApplied": "Arreglo aplicado",
   "doctorRerun": "Volver a analizar",
+  "doctorAutoFix": "Identificar y arreglar",
+  "doctorAutoPlanTitle": "Acciones propuestas",
+  "doctorAutoDoneTitle": "Arreglos aplicados",
+  "doctorAutoPlanning": "Identificando el contenido y buscando arreglos…",
+  "doctorAutoApplying": "Aplicando…",
+  "doctorAutoNothing": "No hay nada que se pueda arreglar automáticamente.",
+  "doctorAutoOffline": "Sin conexión: solo se identificó lo que ya estaba en la caché.",
+  "doctorAutoBackupNote": "Antes de aplicar se hace un backup de la instancia; «Deshacer» la deja como estaba.",
+  "doctorAutoApply": "{n, plural, =1{Aplicar 1 arreglo} other{Aplicar {n} arreglos}}",
+  "@doctorAutoApply": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "doctorAutoDone": "Arreglos aplicados; hay un backup por si quieres deshacerlos",
+  "doctorUndo": "Deshacer",
+  "doctorUndone": "La instancia volvió a como estaba antes del arreglo",
   "crashBannerTitle": "El juego se cerró inesperadamente",
   "trayOpen": "Abrir {app}",
   "@trayOpen": {

@@ -26,6 +26,18 @@ export struct DiagnosisItem {
     applying: bool,
 }
 
+// Una acción de «Identificar y arreglar».
+export struct PlanItem {
+    title: string,
+    description: string,
+    // Por qué no se puede aplicar («» = se puede).
+    error: string,
+    // Ya se intentó aplicar, con qué resultado.
+    done: bool,
+    ok: bool,
+    result: string,
+}
+
 export global DoctorState {
     in-out property <bool> open;
     in property <string> instance-name;
@@ -41,6 +53,18 @@ export global DoctorState {
     in property <int> critical;
     in property <int> warnings;
     in property <int> notes;
+    // «Identificar y arreglar»: 0 nada, 1 buscando, 2 plan listo, 3 aplicando, 4 hecho.
+    in property <int> auto-stage;
+    in property <[PlanItem]> plan;
+    // Acciones del plan que se pueden aplicar.
+    in property <int> plan-runnable;
+    in property <bool> plan-offline;
+    // Hay un arreglo automático que se puede deshacer.
+    in property <bool> can-undo;
+    callback auto-fix;
+    callback auto-apply;
+    callback auto-cancel;
+    callback undo;
     callback rerun;
     callback apply(string);
     callback open-report;
@@ -205,6 +229,127 @@ component DiagnosisCard inherits Rectangle {
     }
 }
 
+// «Identificar y arreglar»: diagnóstico → acciones propuestas → aplicar → deshacer.
+component AutoFixPanel inherits Rectangle {
+    property <int> stage: DoctorState.auto-stage;
+    border-radius: Theme.radius-card;
+    background: Palette.accent-container.with-alpha(0.25);
+    border-width: 1px;
+    border-color: Palette.accent.with-alpha(0.35);
+    height: lay.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: @tr("doctorAutoFix");
+    accessible-id: "auto-panel";
+    lay := VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Icon { glyph: Icons.auto-fix-high; size: 20px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+            Txt {
+                text: root.stage == 4 ? @tr("doctorAutoDoneTitle") : @tr("doctorAutoPlanTitle");
+                style: Type.title-small;
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        if root.stage == 1 || root.stage == 3: HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            Spinner { }
+            Txt {
+                text: root.stage == 1 ? @tr("doctorAutoPlanning") : @tr("doctorAutoApplying");
+                style: Type.body-small;
+                color: Palette.text-secondary;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        if (root.stage == 2 || root.stage == 4) && DoctorState.plan.length == 0: Wrapped {
+            text: @tr("doctorAutoNothing");
+            spaced: true;
+            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+            color: Palette.text-secondary;
+        }
+        if root.stage == 2 || root.stage == 4: VerticalLayout {
+            spacing: 8px;
+            for a in DoctorState.plan: HorizontalLayout {
+                spacing: 10px;
+                accessible-role: list-item;
+                accessible-label: a.title;
+                accessible-id: "plan-item";
+                VerticalLayout {
+                    alignment: start;
+                    Icon {
+                        glyph: a.error != "" ? Icons.block : a.done ? (a.ok ? Icons.check-circle : Icons.error) : Icons.build;
+                        size: 18px;
+                        color: a.error != "" ? Palette.text-muted : a.done ? (a.ok ? Palette.success : Palette.danger) : Palette.accent;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Txt { text: a.title; style: Type.label-medium; }
+                    Wrapped {
+                        text: a.description;
+                        font-family: "JetBrains Mono";
+                        natural: 1.32;
+                        spaced: true;
+                        style: { size: 11.5px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+                        color: Palette.text-secondary;
+                    }
+                    if a.error != "": Wrapped {
+                        text: a.error;
+                        spaced: true;
+                        style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+                        color: Palette.text-muted;
+                    }
+                    if a.done && !a.ok: Wrapped {
+                        text: a.result;
+                        spaced: true;
+                        style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+                        color: Palette.danger;
+                    }
+                }
+            }
+        }
+        if root.stage == 2 && DoctorState.plan-offline: Wrapped {
+            text: @tr("doctorAutoOffline");
+            spaced: true;
+            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+            color: Palette.warning;
+        }
+        if root.stage == 2 && DoctorState.plan-runnable > 0: Wrapped {
+            text: @tr("doctorAutoBackupNote");
+            spaced: true;
+            style: { size: 12px, weight: 400, line-height: 1.45, letter-spacing: 0 };
+            color: Palette.text-muted;
+        }
+        if root.stage == 2 || root.stage == 4: HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            TextButton {
+                height: 48px;
+                text: root.stage == 2 ? @tr("cancel") : @tr("close");
+                accessible-id: "auto-cancel";
+                clicked => { DoctorState.auto-cancel(); }
+            }
+            if root.stage == 4 && DoctorState.can-undo: TextButton {
+                height: 48px;
+                text: @tr("doctorUndo");
+                icon: Icons.settings-backup-restore;
+                accessible-id: "auto-undo";
+                clicked => { DoctorState.undo(); }
+            }
+            if root.stage == 2 && DoctorState.plan-runnable > 0: FilledButton {
+                text: @tr("doctorAutoApply" | "doctorAutoApply" % DoctorState.plan-runnable);
+                icon: Icons.build;
+                icon-size: 16px;
+                accessible-id: "auto-apply";
+                clicked => { DoctorState.auto-apply(); }
+            }
+        }
+    }
+}
+
 // Diálogo de Doctor (va en MainWindow, encima de todo).
 export component DoctorLayer inherits Rectangle {
     property <int> critical: DoctorState.critical;
@@ -249,6 +394,10 @@ export component DoctorLayer inherits Rectangle {
                     if root.warnings > 0: ColorBadge { text: @tr("doctorWarnings" | "doctorWarnings" % root.warnings); icon: Icons.warning; tint: Palette.warning; }
                     if root.notes > 0: ColorBadge { text: @tr("doctorInfo" | "doctorInfo" % root.notes); icon: Icons.info; tint: Palette.info; }
                 }
+                if DoctorState.auto-stage > 0: VerticalLayout {
+                    padding-top: 16px;
+                    AutoFixPanel { }
+                }
                 if DoctorState.crash-excerpt != "": VerticalLayout {
                     padding-top: 16px;
                     CrashExcerpt { }
@@ -261,6 +410,23 @@ export component DoctorLayer inherits Rectangle {
             }
         }
         DialogActions {
+            if DoctorState.can-undo && DoctorState.auto-stage == 0: TextButton {
+                height: 48px;
+                text: @tr("doctorUndo");
+                icon: Icons.settings-backup-restore;
+                enabled: !DoctorState.applying;
+                accessible-id: "undo";
+                clicked => { DoctorState.undo(); }
+            }
+            if DoctorState.state == LoadState.ready && DoctorState.diagnoses.length > 0 && DoctorState.auto-stage == 0: TextButton {
+                height: 48px;
+                text: @tr("doctorAutoFix");
+                icon: Icons.auto-fix-high;
+                tint: Palette.accent;
+                enabled: !DoctorState.applying;
+                accessible-id: "auto-fix";
+                clicked => { DoctorState.auto-fix(); }
+            }
             TextButton {
                 height: 48px;
                 text: @tr("doctorRerun");

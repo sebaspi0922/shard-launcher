@@ -406,3 +406,28 @@ fn la_copia_descartada_no_genera_mas_avisos() {
         })
     );
 }
+
+#[test]
+fn un_mod_de_otra_version_no_arrastra_mas_diagnosticos() {
+    // Caso visto con jars reales: Iris para 1.20.1 en 1.21.1 junto a Sodium 0.8,
+    // que declara `breaks iris <1.8`. Lo único que hay que cambiar es Iris.
+    let t = Target {
+        mc: "1.21.1",
+        ..MC_26_3
+    };
+    let jars = vec![
+        fabric(
+            "iris-viejo.jar",
+            json!({"id": "iris", "version": "1.7.2+mc1.20.1",
+                   "depends": {"minecraft": "~1.20.1", "sodium": "0.5.x"}}),
+        ),
+        fabric(
+            "sodium.jar",
+            json!({"id": "sodium", "version": "0.8.13+mc1.21.1",
+                   "depends": {"minecraft": "1.21.1"}, "breaks": {"iris": "<1.8"}}),
+        ),
+    ];
+    let ds = check(&jars, &t, &["iris-viejo.jar".into()]);
+    assert_eq!(kinds(&ds), ["dependency_version_mismatch"]);
+    assert_eq!(ds[0].culprit.as_deref(), Some("iris-viejo.jar"));
+}

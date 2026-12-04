@@ -386,6 +386,79 @@ fn doctor(a: &App) {
     assert!(!st.get_open());
 }
 
+/// El `seq` de la última petición grabada (`… <seq>` o `… <seq> plan|apply`).
+fn last_seq(asked: &[String]) -> u64 {
+    let last = asked.last().expect("una petición");
+    last.split_whitespace()
+        .filter_map(|w| w.parse().ok())
+        .last()
+        .unwrap_or_else(|| panic!("sin seq: {last}"))
+}
+
+fn identificar_y_arreglar(a: &App) {
+    let st = a.ui.global::<DoctorState>();
+    a.doctor.open("survival-amigos");
+    let seq = last_seq(&a.rec.take());
+    a.doctor.report(seq, Ok(fixtures::sample_report()));
+    settle();
+    assert_eq!(st.get_auto_stage(), 0);
+    assert!(by_id(&a.ui, "undo").is_empty(), "nada que deshacer");
+
+    // Buscar arreglos: plan sin aplicar nada.
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let asked = a.rec.take();
+    assert!(asked[0].starts_with("auto-fix survival-amigos ") && asked[0].ends_with(" plan"), "{asked:?}");
+    assert_eq!(st.get_auto_stage(), 1);
+    assert!(st.get_applying(), "los arreglos sueltos esperan");
+    // Un resultado viejo no pisa.
+    a.doctor.planned(0, Ok(fixtures::sample_plan(false)));
+    assert_eq!(st.get_auto_stage(), 1);
+    a.doctor.planned(last_seq(&asked), Ok(fixtures::sample_plan(false)));
+    settle();
+    assert_eq!(st.get_auto_stage(), 2);
+    assert_eq!(st.get_plan().row_count(), 3);
+    assert_eq!(st.get_plan_runnable(), 2);
+    assert!(st.get_plan().row_data(2).unwrap().error.contains("Modrinth"));
+    assert!(by_id(&a.ui, "auto-fix").is_empty(), "el botón se oculta mientras hay plan");
+
+    // Cancelar vuelve atrás sin pedir nada.
+    click(&by_id(&a.ui, "auto-cancel")[0]);
+    assert_eq!(st.get_auto_stage(), 0);
+    assert!(a.rec.take().is_empty());
+
+    // Aplicar: backup y arreglos en el núcleo; resumen y nuevo análisis.
+    click(&by_id(&a.ui, "auto-fix")[0]);
+    let asked = a.rec.take();
+    a.doctor.planned(last_seq(&asked), Ok(fixtures::sample_plan(false)));
+    settle();
+    click(&by_label(&a.ui, "Aplicar 2 arreglos"));
+    let asked = a.rec.take();
+    assert!(asked[0].ends_with(" apply"), "{asked:?}");
+    assert_eq!(st.get_auto_stage(), 3);
+    a.doctor.planned(last_seq(&asked), Ok(fixtures::sample_plan(true)));
+    settle();
+    assert_eq!(st.get_auto_stage(), 4);
+    assert_eq!(a.ui.get_toast_message(), "Arreglos aplicados; hay un backup por si quieres deshacerlos");
+    let asked = a.rec.take();
+    assert!(asked[0].starts_with("diagnose survival-amigos "), "{asked:?}");
+    assert!(st.get_plan().row_data(0).unwrap().ok);
+    let mut r = fixtures::sample_report();
+    r.can_undo = true;
+    a.doctor.report(last_seq(&asked), Ok(r));
+    settle();
+    assert_eq!(st.get_auto_stage(), 4, "el resumen sigue tras el nuevo análisis");
+
+    // Deshacer.
+    click(&by_id(&a.ui, "auto-undo")[0]);
+    assert_eq!(a.rec.take(), ["undo survival-amigos"]);
+    a.doctor.undone("survival-amigos", Ok(()));
+    assert_eq!(a.ui.get_toast_message(), "La instancia volvió a como estaba antes del arreglo");
+    assert_eq!(st.get_auto_stage(), 0);
+    let asked = a.rec.take();
+    assert!(asked[0].starts_with("diagnose survival-amigos "), "{asked:?}");
+    click(&by_id(&a.ui, "filled").into_iter().find(|e| e.accessible_label().as_deref() == Some("Cerrar")).unwrap());
+}
+
 fn primer_arranque(a: &App) {
     a.first_run.show(0);
     settle();
@@ -480,5 +553,6 @@ fn fase5() {
     let a = app("es");
     ajustes(&a);
     doctor(&a);
+    identificar_y_arreglar(&a);
     primer_arranque(&a);
 }
