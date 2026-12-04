@@ -1263,6 +1263,54 @@ async fn instala_un_mrpack_desde_url() {
     assert!(seen, "debe emitir progreso con stage modpack");
 }
 
+fn cached_packs(env: &Env) -> Vec<String> {
+    match std::fs::read_dir(env.dir.path().join("cache/modpacks")) {
+        Ok(rd) => rd
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn modpack_por_url_se_descarga_una_vez_y_no_se_queda_en_cache() {
+    let env = env().await;
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    Mock::given(method("GET"))
+        .and(path("/packs/pack.mrpack"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip))
+        .expect(1)
+        .mount(&env.server)
+        .await;
+    let url = format!("{}/packs/pack.mrpack", env.server.uri());
+
+    // El `--dry-run` que pide la skill y después la instalación de verdad.
+    env.content.preview_modpack(&url, None).await.unwrap();
+    env.content.install_modpack(&url, None).await.unwrap();
+    assert_eq!(cached_packs(&env), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn la_cache_de_modpacks_borra_lo_viejo() {
+    let env = env().await;
+    let dir = env.dir.path().join("cache/modpacks");
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("1234abcd-viejo.mrpack");
+    std::fs::write(&old, b"x").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 86_400))
+        .unwrap();
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    let url = serve_pack(&env, "pack.mrpack", zip).await;
+
+    env.content.preview_modpack(&url, None).await.unwrap();
+    let left = cached_packs(&env);
+    assert!(!left.iter().any(|n| n.contains("viejo")), "{left:?}");
+}
+
 #[tokio::test]
 async fn mrpack_con_hash_incorrecto_falla_y_limpia() {
     let env = env().await;
