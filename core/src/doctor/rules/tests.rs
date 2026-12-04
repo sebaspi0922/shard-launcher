@@ -268,3 +268,37 @@ fn suspected_mods_no_culpa_a_otro_mod_con_el_mismo_prefijo() {
     };
     assert!(analyze(&input).iter().all(|d| d.kind != "mod_code_crash"));
 }
+
+/// Un primer marco en una biblioteca (Kotlin, ASM, MixinExtras, SLF4J, JOML)
+/// no es del mod que la trae: el culpable es el siguiente marco.
+#[test]
+fn un_marco_de_biblioteca_no_culpa_a_quien_la_trae() {
+    for (lib, jar) in [
+        (
+            "kotlin.jvm.internal.Intrinsics",
+            "fabric-language-kotlin-1.13.0.jar",
+        ),
+        ("org.objectweb.asm.tree.ClassNode", "asmhelper-1.0.jar"),
+        (
+            "com.llamalad7.mixinextras.injector.Wrap",
+            "mixinextras-0.4.1.jar",
+        ),
+        ("org.slf4j.helpers.Logger", "slf4jbridge-1.0.jar"),
+        ("org.joml.Matrix4f", "jomlextras-1.0.jar"),
+    ] {
+        let crash = format!(
+            "---- Minecraft Crash Report ----\nDescription: Rendering screen\n\njava.lang.NullPointerException: boom\n\tat {lib}.check(X.java:1)\n\tat com.example.toilandtrouble.Main.tick(Main.java:9)\n"
+        );
+        let input = DoctorInput {
+            crash_text: Some(crash),
+            mods: mods(&[jar, "toil_and_trouble-1.5.0.jar"]),
+            loader: LoaderKind::Fabric,
+            ..Default::default()
+        };
+        let d = analyze(&input)
+            .into_iter()
+            .find(|d| d.kind == "mod_code_crash")
+            .unwrap_or_else(|| panic!("{lib}: sin mod_code_crash"));
+        assert_eq!(d.params["mod_file"], "toil_and_trouble-1.5.0.jar", "{lib}");
+    }
+}
