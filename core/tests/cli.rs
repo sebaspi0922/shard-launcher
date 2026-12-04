@@ -182,7 +182,7 @@ fn skill_install_guarda_la_editada_y_no_sigue_enlaces() {
     let r = shard(dir.path(), &["skill", "install", dest]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     let backup = skills.join("shard/SKILL.md.bak");
-    assert_eq!(r.json["backup"], backup.to_str().unwrap());
+    assert_eq!(Path::new(r.json["backup"].as_str().unwrap()), backup);
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mis notas");
     assert!(
         std::fs::read_to_string(&file)
