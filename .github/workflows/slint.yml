@@ -37,7 +37,7 @@ jobs:
       - name: Tests (unidad, interacción y escenas de paridad)
         run: cargo test -p shard-ui --locked
       - name: Tests de lcore (biblioteca, CLI y MCP)
-        run: cargo test -p lcore --locked
+        run: cargo test -p lcore --locked --no-fail-fast
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -71,4 +71,4 @@ jobs:
       - name: Tests
         run: cargo test -p shard-ui --locked
       - name: Tests de lcore (biblioteca, CLI y MCP)
-        run: cargo test -p lcore --locked
+        run: cargo test -p lcore --locked --no-fail-fast
