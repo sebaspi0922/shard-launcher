@@ -17,6 +17,17 @@ use crate::instance::LoaderKind;
 
 /// Profundidad máxima de jars dentro de jars.
 const MAX_NESTING: u32 = 3;
+/// Lo más que se lee de un archivo de metadatos.
+const MAX_ENTRY_BYTES: u64 = 1 << 20;
+/// Tope de jars anidados que se abren por jar y de bytes que se leen de ellos.
+const MAX_NESTED_JARS: u32 = 256;
+const MAX_NESTED_BYTES: u64 = 256 << 20;
+
+/// Lo que queda por leer de jars anidados.
+struct Budget {
+    jars: u32,
+    bytes: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,7 +123,11 @@ pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
 pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> JarMeta {
     match zip::ZipArchive::new(reader) {
         Ok(mut zip) => {
-            let mut mods = mods_in(&mut zip, 0);
+            let mut budget = Budget {
+                jars: MAX_NESTED_JARS,
+                bytes: MAX_NESTED_BYTES,
+            };
+            let mut mods = mods_in(&mut zip, 0, &mut budget);
             for m in &mut mods {
                 m.file = file.to_owned();
                 m.enabled = enabled;
@@ -146,18 +161,27 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     out
 }
 
-fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
-    let mut f = zip.by_name(name).ok()?;
+/// Lee una entrada si no pasa de `limit` bytes descomprimida.
+fn read_entry<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    name: &str,
+    limit: u64,
+) -> Option<Vec<u8>> {
+    let f = zip.by_name(name).ok()?;
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(buf)
+    f.take(limit + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= limit).then_some(buf)
 }
 
 fn read_text<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
-    read_entry(zip, name).map(|b| String::from_utf8_lossy(&b).into_owned())
+    read_entry(zip, name, MAX_ENTRY_BYTES).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-fn mods_in<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, depth: u32) -> Vec<ModMeta> {
+fn mods_in<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    depth: u32,
+    budget: &mut Budget,
+) -> Vec<ModMeta> {
     let mut out = Vec::new();
     let mut nested_paths: Vec<String> = Vec::new();
     if let Some(text) = read_text(zip, "fabric.mod.json")
@@ -196,14 +220,21 @@ fn mods_in<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, depth: u32) -> Vec<ModM
     }
     if depth < MAX_NESTING && !out.is_empty() {
         let mut provided = Vec::new();
+        nested_paths.sort();
+        nested_paths.dedup();
         for p in nested_paths {
-            let Some(bytes) = read_entry(zip, &p) else {
+            if budget.jars == 0 {
+                break;
+            }
+            budget.jars -= 1;
+            let Some(bytes) = read_entry(zip, &p, budget.bytes) else {
                 continue;
             };
+            budget.bytes -= bytes.len() as u64;
             let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(bytes)) else {
                 continue;
             };
-            for m in mods_in(&mut inner, depth + 1) {
+            for m in mods_in(&mut inner, depth + 1, budget) {
                 provided.push((m.id.clone(), m.version.clone()));
                 provided.extend(m.provides);
             }

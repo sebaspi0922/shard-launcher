@@ -497,3 +497,37 @@ versionRange="[4.4,)"
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].id, "geckolib");
 }
+
+/// Un jar que lista el mismo anidado 200 veces en cada nivel: sin deduplicar
+/// ni tope son unos 8 millones de aperturas y `read_archive` no vuelve.
+#[test]
+fn un_jar_hostil_con_anidados_repetidos_no_cuelga() {
+    let mut level = fabric_jar(json!({"id": "hoja", "version": "1.0"}));
+    for i in 0..3 {
+        let meta = json!({
+            "id": format!("nivel{i}"), "version": "1.0",
+            "jars": vec![json!({"file": "META-INF/jars/x.jar"}); 200],
+        });
+        level = jar(&[
+            ("fabric.mod.json", meta.to_string().as_bytes()),
+            ("META-INF/jars/x.jar", &level),
+        ]);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(read("hostil.jar", level)).unwrap());
+    let j = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("read_archive no terminó en 10 s");
+    let m = &mods(&j)[0];
+    assert_eq!(m.id, "nivel2");
+    assert!(m.provides.contains(&("hoja".into(), "1.0".into())));
+}
+
+/// Una entrada que se descomprime a más del tope no se lee entera.
+#[test]
+fn un_metadato_enorme_se_ignora() {
+    let mut meta = json!({"id": "gordo", "version": "1.0"}).to_string();
+    meta.push_str(&" ".repeat(MAX_ENTRY_BYTES as usize));
+    let j = read("gordo.jar", jar(&[("fabric.mod.json", meta.as_bytes())]));
+    assert!(mods(&j).is_empty());
+}
