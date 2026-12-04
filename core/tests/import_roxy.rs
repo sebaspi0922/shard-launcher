@@ -1,5 +1,9 @@
 //! Importador de Roxy contra un árbol falso que imita `~/.local/share/.roxy`.
 //! Nunca se toca el Roxy real.
+//!
+//! Solo en Unix: el árbol falso usa enlaces simbólicos y las aserciones
+//! comparan inodos para ver que el contenido se enlaza y no se copia.
+#![cfg(unix)]
 
 use std::collections::BTreeSet;
 use std::fs;
