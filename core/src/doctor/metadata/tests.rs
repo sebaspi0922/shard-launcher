@@ -1,0 +1,408 @@
+use std::io::{Cursor, Write};
+
+use serde_json::json;
+
+use super::*;
+
+/// Un jar en memoria con esos archivos.
+pub(crate) fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    for (name, data) in entries {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+pub(crate) fn fabric_jar(meta: serde_json::Value) -> Vec<u8> {
+    jar(&[("fabric.mod.json", meta.to_string().as_bytes())])
+}
+
+fn read(file: &str, bytes: Vec<u8>) -> JarMeta {
+    read_archive(Cursor::new(bytes), file, true)
+}
+
+fn fabric(file: &str, meta: serde_json::Value) -> JarMeta {
+    read(file, fabric_jar(meta))
+}
+
+fn mods(j: &JarMeta) -> &[ModMeta] {
+    match j {
+        JarMeta::Mods { mods } => mods,
+        JarMeta::Corrupt { .. } => panic!("jar roto"),
+    }
+}
+
+const MC_26_3: Target = Target {
+    mc: "26.3",
+    loader: LoaderKind::Fabric,
+    loader_version: Some("0.20.1"),
+};
+
+fn kinds(ds: &[Diagnosis]) -> Vec<&str> {
+    ds.iter().map(|d| d.kind.as_str()).collect()
+}
+
+#[test]
+fn lee_fabric_con_jars_anidados() {
+    let inner = fabric_jar(json!({"id": "fabric-api-base", "version": "0.4.62"}));
+    let outer = jar(&[
+        (
+            "fabric.mod.json",
+            json!({
+                "schemaVersion": 1, "id": "fabric-api", "version": "0.140.0+26.3",
+                "name": "Fabric API", "provides": ["fabric"],
+                "depends": {"fabricloader": ">=0.17", "minecraft": ["26.3", "26.3.1"]},
+                "breaks": {"optifabric": "*"},
+                "jars": [{"file": "META-INF/jars/base.jar"}]
+            })
+            .to_string()
+            .as_bytes(),
+        ),
+        ("META-INF/jars/base.jar", &inner),
+    ]);
+    let j = read("fabric-api.jar", outer);
+    let m = &mods(&j)[0];
+    assert_eq!(
+        (m.id.as_str(), m.format),
+        ("fabric-api", MetaFormat::Fabric)
+    );
+    assert_eq!(m.file, "fabric-api.jar");
+    assert!(
+        m.provides
+            .contains(&("fabric".into(), "0.140.0+26.3".into()))
+    );
+    assert!(
+        m.provides
+            .contains(&("fabric-api-base".into(), "0.4.62".into()))
+    );
+    assert_eq!(m.depends.len(), 2);
+    assert_eq!(m.breaks[0].id, "optifabric");
+    let mc = m.depends.iter().find(|d| d.id == "minecraft").unwrap();
+    assert_eq!(mc.matches("26.3.1"), Some(true));
+    assert_eq!(mc.matches("26.2"), Some(false));
+}
+
+#[test]
+fn lee_mods_toml_de_forge_y_neoforge() {
+    let forge = jar(&[
+        (
+            "META-INF/mods.toml",
+            br#"
+modLoader="javafml"
+loaderVersion="[47,)"
+[[mods]]
+modId="jei"
+version="${file.jarVersion}"
+displayName="Just Enough Items"
+[[dependencies.jei]]
+modId="forge"
+mandatory=true
+versionRange="[47.1.3,)"
+[[dependencies.jei]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+[[dependencies.jei]]
+modId="optifine"
+mandatory=false
+versionRange="*"
+"#,
+        ),
+        (
+            "META-INF/MANIFEST.MF",
+            b"Manifest-Version: 1.0\nImplementation-Version: 15.2.0.27\n",
+        ),
+    ]);
+    let j = read("jei.jar", forge);
+    let m = &mods(&j)[0];
+    assert_eq!(m.format, MetaFormat::Forge);
+    assert_eq!(m.version, "15.2.0.27");
+    assert_eq!(m.name.as_deref(), Some("Just Enough Items"));
+    let ids: Vec<&str> = m.depends.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["forge", "minecraft"]);
+
+    let neo = jar(&[(
+        "META-INF/neoforge.mods.toml",
+        br#"
+[[mods]]
+modId="sodium"
+version="0.6.0"
+[[dependencies.sodium]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.0,)"
+[[dependencies.sodium]]
+modId="embeddium"
+type="incompatible"
+versionRange="*"
+"#,
+    )]);
+    let j = read("sodium.jar", neo);
+    let m = &mods(&j)[0];
+    assert_eq!(m.format, MetaFormat::NeoForge);
+    assert_eq!(m.depends[0].id, "neoforge");
+    assert_eq!(m.breaks[0].id, "embeddium");
+}
+
+#[test]
+fn lee_quilt() {
+    let q = jar(&[(
+        "quilt.mod.json",
+        json!({"quilt_loader": {
+            "id": "qmod", "version": "1.0.0",
+            "depends": [
+                "quilt_loader",
+                {"id": "minecraft", "versions": ">=1.20"},
+                {"id": "modmenu", "optional": true},
+                {"id": "qsl", "versions": {"any": ["6.x", "7.x"]}}
+            ],
+            "breaks": [{"id": "oldmod", "versions": "<2"}]
+        }})
+        .to_string()
+        .as_bytes(),
+    )]);
+    let j = read("qmod.jar", q);
+    let m = &mods(&j)[0];
+    let ids: Vec<&str> = m.depends.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["quilt_loader", "minecraft", "qsl"]);
+    assert_eq!(m.depends[2].matches("7.1.0"), Some(true));
+    assert_eq!(m.breaks[0].id, "oldmod");
+}
+
+#[test]
+fn caso_real_sodium_beta_rompe_iris() {
+    // Sodium 0.9.4-beta.2 declara `breaks iris <=1.12.0` y hay Iris 1.11.7.
+    let jars = vec![
+        fabric(
+            "sodium-fabric-0.9.4-beta.2+mc26.3.jar",
+            json!({"id": "sodium", "name": "Sodium", "version": "0.9.4-beta.2+mc26.3",
+                   "depends": {"minecraft": "26.3"}, "breaks": {"iris": "<=1.12.0"}}),
+        ),
+        fabric(
+            "iris-fabric-1.11.7+mc26.3.jar",
+            json!({"id": "iris", "name": "Iris", "version": "1.11.7+mc26.3",
+                   "depends": {"sodium": ">=0.9.3-beta.3"}}),
+        ),
+    ];
+    let ds = check(
+        &jars,
+        &MC_26_3,
+        &["sodium-fabric-0.9.4-beta.2+mc26.3.jar".into()],
+    );
+    assert_eq!(kinds(&ds), ["incompatible_mods"]);
+    let d = &ds[0];
+    assert_eq!(d.culprit.as_deref(), Some("sodium"));
+    assert_eq!(d.severity, Severity::Critical);
+    assert_eq!(
+        d.fix,
+        Some(FixAction::UpdateMod {
+            mod_id: "sodium".into(),
+            file_name: Some("sodium-fabric-0.9.4-beta.2+mc26.3.jar".into()),
+        })
+    );
+    // Sodium 0.9.3-beta.3 ya no lo rompe.
+    let ok = vec![
+        fabric(
+            "sodium-0.9.3-beta.3.jar",
+            json!({"id": "sodium", "version": "0.9.3-beta.3", "breaks": {"iris": "<=1.11.6"}}),
+        ),
+        jars[1].clone(),
+    ];
+    assert!(check(&ok, &MC_26_3, &[]).is_empty());
+}
+
+#[test]
+fn falta_dependencia_salvo_si_la_trae_un_jar_anidado() {
+    let needs = fabric(
+        "modmenu.jar",
+        json!({"id": "modmenu", "version": "17.0.0", "depends": {"fabric-screen-api-v1": "*"}}),
+    );
+    let ds = check(std::slice::from_ref(&needs), &MC_26_3, &[]);
+    assert_eq!(kinds(&ds), ["missing_dependency"]);
+    assert_eq!(
+        ds[0].fix,
+        Some(FixAction::InstallDependency {
+            mod_id: "fabric-screen-api-v1".into()
+        })
+    );
+    let inner = fabric_jar(json!({"id": "fabric-screen-api-v1", "version": "2.0.0"}));
+    let api = read(
+        "fabric-api.jar",
+        jar(&[
+            (
+                "fabric.mod.json",
+                json!({"id": "fabric-api", "version": "0.140.0",
+                       "jars": [{"file": "META-INF/jars/screen.jar"}]})
+                .to_string()
+                .as_bytes(),
+            ),
+            ("META-INF/jars/screen.jar", &inner),
+        ]),
+    );
+    assert!(check(&[needs, api], &MC_26_3, &[]).is_empty());
+}
+
+#[test]
+fn mod_para_otra_version_de_minecraft() {
+    let jars = vec![
+        fabric(
+            "sodium-mc1.21.1.jar",
+            json!({"id": "sodium", "version": "0.6.0", "depends": {"minecraft": "~1.21"}}),
+        ),
+        // Caso real: mixintrace declara `26.x` y carga bien en 26.3.
+        fabric(
+            "mixintrace.jar",
+            json!({"id": "mixintrace", "version": "1.0", "depends": {"minecraft": "26.x"}}),
+        ),
+    ];
+    let ds = check(&jars, &MC_26_3, &[]);
+    assert_eq!(kinds(&ds), ["dependency_version_mismatch"]);
+    assert_eq!(ds[0].culprit.as_deref(), Some("sodium-mc1.21.1.jar"));
+    // Sin identificar en Modrinth solo se puede desactivar.
+    assert!(matches!(ds[0].fix, Some(FixAction::DisableMod { .. })));
+}
+
+#[test]
+fn version_de_dependencia_incorrecta() {
+    let jars = vec![
+        fabric(
+            "iris.jar",
+            json!({"id": "iris", "version": "1.8.0", "depends": {"sodium": ">=0.6.0"}}),
+        ),
+        fabric(
+            "sodium-0.5.11.jar",
+            json!({"id": "sodium", "version": "0.5.11"}),
+        ),
+    ];
+    let t = Target {
+        mc: "1.21.1",
+        ..MC_26_3
+    };
+    let ds = check(&jars, &t, &[]);
+    assert_eq!(kinds(&ds), ["dependency_version_mismatch"]);
+    assert_eq!(ds[0].culprit.as_deref(), Some("sodium"));
+    assert_eq!(
+        ds[0].fix,
+        Some(FixAction::UpdateMod {
+            mod_id: "sodium".into(),
+            file_name: Some("sodium-0.5.11.jar".into())
+        })
+    );
+}
+
+#[test]
+fn mod_de_fabric_en_neoforge_salvo_con_connector() {
+    let t = Target {
+        mc: "1.21.1",
+        loader: LoaderKind::NeoForge,
+        loader_version: None,
+    };
+    let lithium = fabric(
+        "lithium-fabric.jar",
+        json!({"id": "lithium", "version": "0.15.0"}),
+    );
+    let ds = check(std::slice::from_ref(&lithium), &t, &[]);
+    assert_eq!(kinds(&ds), ["wrong_loader_mod"]);
+    assert_eq!(ds[0].culprit.as_deref(), Some("lithium-fabric.jar"));
+    let connector = read(
+        "connector.jar",
+        jar(&[(
+            "META-INF/neoforge.mods.toml",
+            b"[[mods]]\nmodId=\"connector\"\nversion=\"2.0.0\"\n",
+        )]),
+    );
+    assert!(check(&[lithium, connector], &t, &[]).is_empty());
+}
+
+#[test]
+fn duplicados_propone_quitar_el_mas_viejo() {
+    let jars = vec![
+        fabric(
+            "lithium-0.16.jar",
+            json!({"id": "lithium", "version": "0.16.0"}),
+        ),
+        fabric(
+            "lithium-0.15.jar",
+            json!({"id": "lithium", "version": "0.15.2"}),
+        ),
+    ];
+    let ds = check(&jars, &MC_26_3, &[]);
+    assert_eq!(kinds(&ds), ["duplicate_mods"]);
+    assert_eq!(
+        ds[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: "lithium-0.15.jar".into()
+        })
+    );
+}
+
+#[test]
+fn jar_cortado_y_desactivados() {
+    let mut cut = fabric_jar(json!({"id": "ferritecore", "version": "7.0.0"}));
+    cut.truncate(cut.len() / 2);
+    let broken = read("ferritecore.jar", cut.clone());
+    let ds = check(&[broken], &MC_26_3, &[]);
+    assert_eq!(kinds(&ds), ["corrupted_archive"]);
+    assert_eq!(ds[0].culprit.as_deref(), Some("ferritecore.jar"));
+    // Un mod desactivado no cuenta.
+    let off = read_archive(
+        Cursor::new(fabric_jar(
+            json!({"id": "a", "version": "1", "depends": {"b": "*"}}),
+        )),
+        "a.jar.disabled",
+        false,
+    );
+    assert!(check(&[off], &MC_26_3, &[]).is_empty());
+}
+
+#[test]
+fn lo_que_no_se_entiende_no_se_culpa() {
+    let jars = vec![
+        fabric(
+            "a.jar",
+            json!({"id": "a", "version": "1", "depends": {"b": ">=2.0"}}),
+        ),
+        fabric("b.jar", json!({"id": "b", "version": "${version}"})),
+        fabric(
+            "c.jar",
+            json!({"id": "c", "version": "1", "depends": {"minecraft": ">=1.21"}}),
+        ),
+    ];
+    let t = Target {
+        mc: "24w10a",
+        ..MC_26_3
+    };
+    assert!(check(&jars, &t, &[]).is_empty());
+}
+
+#[test]
+fn la_copia_descartada_no_genera_mas_avisos() {
+    // Caso visto con jars reales: Sodium para 1.20.1 junto a Sodium 0.8 (que
+    // hace `provides indium`): solo debe salir el duplicado, no un «breaks».
+    let t = Target {
+        mc: "1.21.1",
+        ..MC_26_3
+    };
+    let jars = vec![
+        fabric(
+            "sodium-viejo.jar",
+            json!({"id": "sodium", "version": "0.5.13+mc1.20.1",
+                   "depends": {"minecraft": "1.20.1"}, "breaks": {"indium": "<1.0.36"}}),
+        ),
+        fabric(
+            "sodium.jar",
+            json!({"id": "sodium", "version": "0.8.14+mc1.21.1", "provides": ["indium"],
+                   "depends": {"minecraft": "1.21.1"}}),
+        ),
+    ];
+    let ds = check(&jars, &t, &[]);
+    assert_eq!(kinds(&ds), ["duplicate_mods"]);
+    assert_eq!(
+        ds[0].fix,
+        Some(FixAction::DisableMod {
+            file_name: "sodium-viejo.jar".into()
+        })
+    );
+}

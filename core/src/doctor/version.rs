@@ -1,0 +1,256 @@
+//! Versiones y rangos de los metadatos de mods: el formato de Fabric/Quilt
+//! (`>=1.2 <2`, `~1.20`, `1.20.x`, `*`) y los rangos Maven de Forge/NeoForge
+//! (`[1.20.1,1.21)`). Ante algo que no se entiende se responde «no sé» (`None`):
+//! el doctor prefiere callar a culpar sin pruebas.
+
+use std::cmp::Ordering;
+
+/// Una versión troceada: números de la parte principal, pre-release y nada más
+/// (el `+build` no cuenta).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    core: Vec<u64>,
+    pre: Vec<String>,
+}
+
+impl Version {
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim().trim_start_matches(['v', 'V']);
+        let s = s.split('+').next()?;
+        let (core, pre) = match s.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (s, None),
+        };
+        let core: Option<Vec<u64>> = core.split('.').map(|p| p.parse().ok()).collect();
+        let core = core.filter(|c| !c.is_empty())?;
+        let pre = pre
+            .map(|p| p.split(['.', '-']).map(str::to_owned).collect())
+            .unwrap_or_default();
+        Some(Self { core, pre })
+    }
+
+    fn core_at(&self, i: usize) -> u64 {
+        self.core.get(i).copied().unwrap_or(0)
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let n = self.core.len().max(other.core.len());
+        for i in 0..n {
+            match self.core_at(i).cmp(&other.core_at(i)) {
+                Ordering::Equal => {}
+                o => return o,
+            }
+        }
+        match (self.pre.is_empty(), other.pre.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => {
+                for (a, b) in self.pre.iter().zip(&other.pre) {
+                    let o = match (a.parse::<u64>(), b.parse::<u64>()) {
+                        (Ok(x), Ok(y)) => x.cmp(&y),
+                        (Ok(_), Err(_)) => Ordering::Less,
+                        (Err(_), Ok(_)) => Ordering::Greater,
+                        _ => a.cmp(b),
+                    };
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+                self.pre.len().cmp(&other.pre.len())
+            }
+        }
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// ¿`version` cumple alguno de los predicados de Fabric/Quilt? (`any` de una lista).
+pub fn fabric_matches_any(preds: &[String], version: &str) -> Option<bool> {
+    let mut unknown = false;
+    for p in preds {
+        match fabric_matches(p, version) {
+            Some(true) => return Some(true),
+            Some(false) => {}
+            None => unknown = true,
+        }
+    }
+    if unknown { None } else { Some(false) }
+}
+
+/// Un predicado de Fabric: varios términos separados por espacios (todos deben cumplirse).
+pub fn fabric_matches(pred: &str, version: &str) -> Option<bool> {
+    let pred = pred.trim();
+    if pred.is_empty() || pred == "*" {
+        return Some(true);
+    }
+    // Quilt: «any» de varias versiones separadas por «||».
+    if pred.contains("||") {
+        let parts: Vec<String> = pred.split("||").map(|s| s.trim().to_owned()).collect();
+        return fabric_matches_any(&parts, version);
+    }
+    let v = Version::parse(version)?;
+    for term in pred.split_whitespace() {
+        if !term_matches(term, &v)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+fn term_matches(term: &str, v: &Version) -> Option<bool> {
+    let (op, rest) = ["<=", ">=", "<", ">", "=", "~", "^"]
+        .iter()
+        .find_map(|op| term.strip_prefix(op).map(|r| (*op, r)))
+        .unwrap_or(("", term));
+    // `1.20.x` o `1.x`: comodín en un número.
+    if rest.contains(['x', 'X', '*']) && matches!(op, "" | "=") {
+        let fixed: Vec<&str> = rest
+            .split('.')
+            .take_while(|p| !matches!(*p, "x" | "X" | "*"))
+            .collect();
+        let nums: Option<Vec<u64>> = fixed.iter().map(|p| p.parse().ok()).collect();
+        let nums = nums?;
+        return Some(nums.iter().enumerate().all(|(i, n)| v.core_at(i) == *n));
+    }
+    let target = Version::parse(rest)?;
+    Some(match op {
+        "" | "=" => v == &target || v.cmp(&target) == Ordering::Equal,
+        ">=" => v >= &target,
+        "<=" => v <= &target,
+        ">" => v > &target,
+        "<" => v < &target,
+        // ~1.20.1: mismo mayor y menor; ^1.2: mismo mayor (0.x: mismo menor).
+        "~" => {
+            v >= &target && v.core_at(0) == target.core_at(0) && v.core_at(1) == target.core_at(1)
+        }
+        "^" => {
+            v >= &target
+                && v.core_at(0) == target.core_at(0)
+                && (target.core_at(0) != 0 || v.core_at(1) == target.core_at(1))
+        }
+        _ => return None,
+    })
+}
+
+/// Rango Maven de Forge/NeoForge: `[a,b)`, `(,b]`, `[a,]`, `[a]`, uniones
+/// separadas por comas. Una versión suelta («1.0») es solo una recomendación y
+/// la acepta cualquier versión.
+pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
+    let range = range.trim();
+    if range.is_empty() || range == "*" {
+        return Some(true);
+    }
+    if !range.starts_with(['[', '(']) {
+        return Some(true);
+    }
+    let v = Version::parse(version)?;
+    let mut rest = range;
+    let mut any_known = false;
+    while !rest.is_empty() {
+        rest = rest.trim_start_matches([',', ' ']);
+        if rest.is_empty() {
+            break;
+        }
+        let open = rest.chars().next()?;
+        if !matches!(open, '[' | '(') {
+            return None;
+        }
+        let end = rest.find([']', ')'])?;
+        let close = rest[end..].chars().next()?;
+        let body = &rest[1..end];
+        rest = &rest[end + 1..];
+        any_known = true;
+        let ok = match body.split_once(',') {
+            None => {
+                let t = Version::parse(body)?;
+                v.cmp(&t) == Ordering::Equal
+            }
+            Some((lo, hi)) => {
+                let lo_ok = if lo.trim().is_empty() {
+                    true
+                } else {
+                    let lo = Version::parse(lo)?;
+                    if open == '[' { v >= lo } else { v > lo }
+                };
+                let hi_ok = if hi.trim().is_empty() {
+                    true
+                } else {
+                    let hi = Version::parse(hi)?;
+                    if close == ']' { v <= hi } else { v < hi }
+                };
+                lo_ok && hi_ok
+            }
+        };
+        if ok {
+            return Some(true);
+        }
+    }
+    any_known.then_some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predicados_de_fabric() {
+        let m = |p: &str, v: &str| fabric_matches(p, v);
+        assert_eq!(m("*", "1.0"), Some(true));
+        assert_eq!(m(">=0.15.0", "0.16.10"), Some(true));
+        assert_eq!(m(">=0.15.0", "0.14.9"), Some(false));
+        assert_eq!(m("<=1.12.0", "1.11.7"), Some(true));
+        assert_eq!(m("<=1.12.0", "1.12.1"), Some(false));
+        assert_eq!(m(">=1.20 <1.21", "1.20.6"), Some(true));
+        assert_eq!(m(">=1.20 <1.21", "1.21"), Some(false));
+        assert_eq!(m("1.20.x", "1.20.4"), Some(true));
+        assert_eq!(m("1.20.x", "1.21"), Some(false));
+        assert_eq!(m("26.x", "26.3"), Some(true));
+        assert_eq!(m("~1.20.1", "1.20.6"), Some(true));
+        assert_eq!(m("~1.20.1", "1.21"), Some(false));
+        assert_eq!(m("^0.9.0", "0.9.4"), Some(true));
+        assert_eq!(m("^0.9.0", "0.10.0"), Some(false));
+        assert_eq!(m("1.21.1", "1.21.1"), Some(true));
+        assert_eq!(m("1.21.1", "1.21"), Some(false));
+        // Lo que no es una versión: no se sabe.
+        assert_eq!(m(">=1.0", "24w10a"), None);
+    }
+
+    #[test]
+    fn prereleases_ordenan_antes_que_la_release() {
+        let m = |p: &str, v: &str| fabric_matches(p, v);
+        // Caso real: Sodium 0.9.3-beta.4 rompe Iris <= 1.11.7.
+        assert_eq!(m(">=0.9.3-beta.3", "0.9.3-beta.3"), Some(true));
+        assert_eq!(m(">=0.9.3-beta.3", "0.9.3-beta.2"), Some(false));
+        assert_eq!(m(">=0.9.3-beta.3", "0.9.3"), Some(true));
+        assert_eq!(m("<0.9.3", "0.9.3-beta.10"), Some(true));
+        assert!(Version::parse("0.9.3-beta.10") > Version::parse("0.9.3-beta.9"));
+        assert_eq!(
+            Version::parse("0.9.4-beta.2+mc26.3"),
+            Version::parse("0.9.4-beta.2")
+        );
+    }
+
+    #[test]
+    fn rangos_maven() {
+        let m = |r: &str, v: &str| maven_matches(r, v);
+        assert_eq!(m("[1.20.1,1.21)", "1.20.1"), Some(true));
+        assert_eq!(m("[1.20.1,1.21)", "1.21"), Some(false));
+        assert_eq!(m("[1.20.1,1.21)", "1.21.1"), Some(false));
+        assert_eq!(m("[47,)", "47.2.0"), Some(true));
+        assert_eq!(m("[47,)", "46.0.1"), Some(false));
+        assert_eq!(m("(,1.20]", "1.20"), Some(true));
+        assert_eq!(m("[1.21.1]", "1.21.1"), Some(true));
+        assert_eq!(m("[1.19,1.20),[1.21,)", "1.21.1"), Some(true));
+        assert_eq!(m("[1.19,1.20),[1.21,)", "1.20.4"), Some(false));
+        // Versión suelta: recomendación, vale cualquiera.
+        assert_eq!(m("1.0", "0.1"), Some(true));
+        assert_eq!(m("*", "3"), Some(true));
+    }
+}

@@ -184,6 +184,29 @@ anotó al instalar (`content.json`); si quedó algo sin poder consultar,
 puede declarar solo 26.1 y cargar bien en 26.3); el doctor no lo usa por sí
 solo para culpar a un mod.
 
+### Arreglos `install_dependency` y `update_mod`
+
+`shard doctor <inst>` lee los metadatos de cada jar de `mods/`
+(`fabric.mod.json`, `quilt.mod.json`, `META-INF/mods.toml`,
+`META-INF/neoforge.mods.toml`, con sus jars anidados) y los compara con la
+versión de Minecraft y el loader de la instancia antes de lanzar: dependencias
+que faltan, versiones que no encajan, `breaks`/`incompatible`, duplicados, mods
+de otro loader y jars dañados. Dos tipos de arreglo usan la red:
+
+- `{"type": "install_dependency", "mod_id": "fabric-screen-api-v1"}`: busca en
+  Modrinth el proyecto de ese id (con alias: los módulos de Fabric API van a
+  `fabric-api`) y la versión cuyo jar trae ese id en el rango que piden los mods.
+- `{"type": "update_mod", "mod_id": "sodium", "file_name": "sodium-….jar"}`:
+  prueba las versiones del proyecto para la instancia (releases primero, de la
+  más nueva a la más vieja), descarga cada candidata a
+  `cache/doctor-candidates/` y lee su `breaks`/`depends` (la API de Modrinth no
+  los da). Vale la primera que no añade problemas graves; si solo choca con
+  mods que la fijan con `=`, esos mods también se cambian en bloque. Puede
+  elegir una versión más vieja que la instalada.
+
+`--fix` con estos dos tipos hace antes un backup («antes del doctor») y el
+mensaje dice su id para `shard backup restore`.
+
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas

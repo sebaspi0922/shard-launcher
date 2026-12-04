@@ -1,0 +1,815 @@
+//! Metadatos de los mods leídos del propio jar: `fabric.mod.json`,
+//! `quilt.mod.json`, `META-INF/mods.toml` y `META-INF/neoforge.mods.toml`
+//! (id, versión, depends, breaks, conflicts y los jars anidados). Con eso
+//! [`check`] encuentra antes de lanzar lo que el loader rechazaría: faltantes,
+//! duplicados, versiones incompatibles y mods de otro loader.
+
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read, Seek};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::version::{Version, fabric_matches_any, maven_matches};
+use super::{Category, Diagnosis, FixAction, Severity};
+use crate::instance::LoaderKind;
+
+/// Profundidad máxima de jars dentro de jars.
+const MAX_NESTING: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetaFormat {
+    Fabric,
+    Quilt,
+    /// `META-INF/mods.toml` (Forge, y NeoForge hasta 1.20.4).
+    Forge,
+    /// `META-INF/neoforge.mods.toml`.
+    NeoForge,
+}
+
+/// Una regla de dependencia: id y versiones aceptadas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub id: String,
+    /// Predicados de Fabric/Quilt (basta con uno) o un rango Maven.
+    pub versions: Vec<String>,
+    pub maven: bool,
+}
+
+impl Rule {
+    /// `None` si no se puede decidir.
+    pub fn matches(&self, version: &str) -> Option<bool> {
+        if self.maven {
+            self.versions
+                .first()
+                .map_or(Some(true), |r| maven_matches(r, version))
+        } else if self.versions.is_empty() {
+            Some(true)
+        } else {
+            fabric_matches_any(&self.versions, version)
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        if self.versions.is_empty() {
+            "cualquier versión".into()
+        } else {
+            self.versions.join(" o ")
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModMeta {
+    /// Nombre del archivo en `mods/` (con `.disabled` si lo tiene).
+    pub file: String,
+    pub enabled: bool,
+    pub format: MetaFormat,
+    pub id: String,
+    pub version: String,
+    pub name: Option<String>,
+    /// Otros ids que este mod cubre (`provides` y jars anidados), con versión.
+    pub provides: Vec<(String, String)>,
+    pub depends: Vec<Rule>,
+    pub breaks: Vec<Rule>,
+    /// `conflicts` de Fabric o `discouraged` de NeoForge: funciona, pero mal.
+    pub conflicts: Vec<Rule>,
+}
+
+/// Lo que se sabe de un jar: sus mods o por qué no se pudo leer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum JarMeta {
+    Mods {
+        mods: Vec<ModMeta>,
+    },
+    /// Un zip roto (descarga cortada).
+    Corrupt {
+        file: String,
+        enabled: bool,
+        error: String,
+    },
+}
+
+/// Lee un jar de disco.
+pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
+    match std::fs::File::open(path) {
+        Ok(f) => read_archive(f, file, enabled),
+        Err(e) => JarMeta::Corrupt {
+            file: file.into(),
+            enabled,
+            error: e.to_string(),
+        },
+    }
+}
+
+/// Lee los metadatos de un jar (para las pruebas, desde memoria).
+pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> JarMeta {
+    match zip::ZipArchive::new(reader) {
+        Ok(mut zip) => {
+            let mut mods = mods_in(&mut zip, 0);
+            for m in &mut mods {
+                m.file = file.to_owned();
+                m.enabled = enabled;
+            }
+            JarMeta::Mods { mods }
+        }
+        Err(e) => JarMeta::Corrupt {
+            file: file.into(),
+            enabled,
+            error: e.to_string(),
+        },
+    }
+}
+
+fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
+    let mut f = zip.by_name(name).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn read_text<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
+    read_entry(zip, name).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+fn mods_in<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, depth: u32) -> Vec<ModMeta> {
+    let mut out = Vec::new();
+    let mut nested_paths: Vec<String> = Vec::new();
+    if let Some(text) = read_text(zip, "fabric.mod.json")
+        && let Some((m, jars)) = parse_fabric(&text)
+    {
+        out.push(m);
+        nested_paths.extend(jars);
+    }
+    if let Some(text) = read_text(zip, "quilt.mod.json")
+        && let Some((m, jars)) = parse_quilt(&text)
+    {
+        out.push(m);
+        nested_paths.extend(jars);
+    }
+    let manifest_version = read_text(zip, "META-INF/MANIFEST.MF").and_then(|m| {
+        m.lines()
+            .find_map(|l| l.strip_prefix("Implementation-Version:"))
+            .map(|v| v.trim().to_owned())
+    });
+    for (name, format) in [
+        ("META-INF/neoforge.mods.toml", MetaFormat::NeoForge),
+        ("META-INF/mods.toml", MetaFormat::Forge),
+    ] {
+        if let Some(text) = read_text(zip, name) {
+            out.extend(parse_mods_toml(&text, format, manifest_version.as_deref()));
+        }
+    }
+    if let Some(text) = read_text(zip, "META-INF/jarjar/metadata.json")
+        && let Ok(v) = serde_json::from_str::<Value>(&text)
+    {
+        for j in v["jars"].as_array().into_iter().flatten() {
+            if let Some(p) = j["path"].as_str() {
+                nested_paths.push(p.to_owned());
+            }
+        }
+    }
+    if depth < MAX_NESTING && !out.is_empty() {
+        let mut provided = Vec::new();
+        for p in nested_paths {
+            let Some(bytes) = read_entry(zip, &p) else {
+                continue;
+            };
+            let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(bytes)) else {
+                continue;
+            };
+            for m in mods_in(&mut inner, depth + 1) {
+                provided.push((m.id.clone(), m.version.clone()));
+                provided.extend(m.provides);
+            }
+        }
+        // Lo anidado lo cubre el mod principal del jar.
+        out[0].provides.extend(provided);
+    }
+    out
+}
+
+fn new_meta(format: MetaFormat, id: &str, version: &str) -> ModMeta {
+    ModMeta {
+        file: String::new(),
+        enabled: true,
+        format,
+        id: id.to_owned(),
+        version: version.to_owned(),
+        name: None,
+        provides: Vec::new(),
+        depends: Vec::new(),
+        breaks: Vec::new(),
+        conflicts: Vec::new(),
+    }
+}
+
+/// Fabric admite algunos caracteres de control sueltos en el JSON: se quitan.
+fn lenient_json(text: &str) -> Option<Value> {
+    serde_json::from_str(text).ok().or_else(|| {
+        let clean: String = text
+            .chars()
+            .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+            .collect();
+        serde_json::from_str(&clean).ok()
+    })
+}
+
+fn fabric_rules(v: &Value) -> Vec<Rule> {
+    let Some(obj) = v.as_object() else {
+        return Vec::new();
+    };
+    obj.iter()
+        .map(|(id, preds)| Rule {
+            id: id.clone(),
+            versions: match preds {
+                Value::String(s) => vec![s.clone()],
+                Value::Array(a) => a
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect(),
+                _ => vec!["*".into()],
+            },
+            maven: false,
+        })
+        .collect()
+}
+
+fn parse_fabric(text: &str) -> Option<(ModMeta, Vec<String>)> {
+    let v = lenient_json(text)?;
+    let id = v["id"].as_str()?;
+    let mut m = new_meta(MetaFormat::Fabric, id, v["version"].as_str().unwrap_or(""));
+    m.name = v["name"].as_str().map(str::to_owned);
+    m.provides = v["provides"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str())
+        .map(|p| (p.to_owned(), m.version.clone()))
+        .collect();
+    m.depends = fabric_rules(&v["depends"]);
+    m.breaks = fabric_rules(&v["breaks"]);
+    m.conflicts = fabric_rules(&v["conflicts"]);
+    let jars = v["jars"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|j| j["file"].as_str().map(str::to_owned))
+        .collect();
+    Some((m, jars))
+}
+
+/// Una entrada de `depends`/`breaks` de Quilt: un id suelto o un objeto.
+fn quilt_rule(v: &Value) -> Option<(Rule, bool)> {
+    if let Some(s) = v.as_str() {
+        let (id, _) = s.split_once('@').unwrap_or((s, ""));
+        let id = id.split_once(':').map_or(id, |(_, i)| i);
+        return Some((
+            Rule {
+                id: id.to_owned(),
+                versions: Vec::new(),
+                maven: false,
+            },
+            false,
+        ));
+    }
+    let id = v["id"].as_str()?;
+    let id = id.split_once(':').map_or(id, |(_, i)| i);
+    let versions = match &v["versions"] {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect(),
+        Value::Object(o) => o
+            .get("any")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let optional = v["optional"].as_bool().unwrap_or(false) || !v["unless"].is_null();
+    Some((
+        Rule {
+            id: id.to_owned(),
+            versions,
+            maven: false,
+        },
+        optional,
+    ))
+}
+
+fn parse_quilt(text: &str) -> Option<(ModMeta, Vec<String>)> {
+    let v = lenient_json(text)?;
+    let q = &v["quilt_loader"];
+    let id = q["id"].as_str()?;
+    let mut m = new_meta(MetaFormat::Quilt, id, q["version"].as_str().unwrap_or(""));
+    m.name = q["metadata"]["name"].as_str().map(str::to_owned);
+    m.provides = q["provides"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str().or_else(|| p["id"].as_str()))
+        .map(|p| (p.to_owned(), m.version.clone()))
+        .collect();
+    for d in q["depends"].as_array().into_iter().flatten() {
+        if let Some((r, optional)) = quilt_rule(d)
+            && !optional
+        {
+            m.depends.push(r);
+        }
+    }
+    for d in q["breaks"].as_array().into_iter().flatten() {
+        if let Some((r, _)) = quilt_rule(d) {
+            m.breaks.push(r);
+        }
+    }
+    let jars = q["jars"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|j| j.as_str().map(str::to_owned))
+        .collect();
+    Some((m, jars))
+}
+
+fn parse_mods_toml(text: &str, format: MetaFormat, manifest: Option<&str>) -> Vec<ModMeta> {
+    let Ok(doc) = toml::from_str::<toml::Table>(text) else {
+        return Vec::new();
+    };
+    let deps = doc.get("dependencies").and_then(|d| d.as_table());
+    let mut out = Vec::new();
+    for m in doc
+        .get("mods")
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = m.get("modId").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let mut version = m
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        if version.contains("${file.jarVersion}") {
+            version = manifest.unwrap_or("").to_owned();
+        }
+        let mut meta = new_meta(format, id, &version);
+        meta.name = m
+            .get("displayName")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        for d in deps
+            .and_then(|d| d.get(id))
+            .and_then(|d| d.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let Some(dep_id) = d.get("modId").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            // Solo lo que afecta al cliente.
+            if d.get("side").and_then(|v| v.as_str()) == Some("SERVER") {
+                continue;
+            }
+            let range = d
+                .get("versionRange")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let rule = Rule {
+                id: dep_id.to_owned(),
+                versions: vec![range],
+                maven: true,
+            };
+            let kind = d
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(str::to_ascii_lowercase);
+            match kind.as_deref() {
+                Some("required") => meta.depends.push(rule),
+                Some("incompatible") => meta.breaks.push(rule),
+                Some("discouraged") => meta.conflicts.push(rule),
+                Some(_) => {}
+                None => {
+                    if d.get("mandatory").and_then(|v| v.as_bool()) == Some(true) {
+                        meta.depends.push(rule);
+                    }
+                }
+            }
+        }
+        out.push(meta);
+    }
+    out
+}
+
+// --- comprobación ---------------------------------------------------------------------
+
+/// Datos de la instancia para comparar.
+#[derive(Debug, Clone)]
+pub struct Target<'a> {
+    pub mc: &'a str,
+    pub loader: LoaderKind,
+    pub loader_version: Option<&'a str>,
+}
+
+/// Ids que pone la plataforma y no un mod.
+fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
+    let loader_ids: &[&str] = match t.loader {
+        LoaderKind::Fabric => &["fabricloader", "fabric-loader"],
+        LoaderKind::Quilt => &["quilt_loader", "fabricloader", "fabric-loader"],
+        LoaderKind::Forge => &["forge", "fml"],
+        LoaderKind::NeoForge => &["neoforge", "fml"],
+        _ => &[],
+    };
+    if id == "minecraft" {
+        Some(Some(t.mc))
+    } else if loader_ids.contains(&id) {
+        Some(t.loader_version)
+    } else if matches!(
+        id,
+        "java" | "javafml" | "lowcodefml" | "mixinextras" | "mixin"
+    ) {
+        // Se comprueban por otras vías (Java) o vienen con el loader.
+        Some(None)
+    } else {
+        None
+    }
+}
+
+/// ¿El loader de la instancia carga este formato?
+fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta) -> bool {
+    let connector = all.iter().any(|m| m.id == "connector");
+    let mc = Version::parse(t.mc);
+    let at_least = |v: &str| {
+        mc.as_ref()
+            .zip(Version::parse(v))
+            .is_some_and(|(a, b)| *a >= b)
+    };
+    match (t.loader, format) {
+        (LoaderKind::Fabric, MetaFormat::Fabric) => true,
+        (LoaderKind::Quilt, MetaFormat::Fabric | MetaFormat::Quilt) => true,
+        (LoaderKind::Forge, MetaFormat::Forge) => true,
+        (LoaderKind::NeoForge, MetaFormat::NeoForge) => true,
+        // NeoForge hasta 1.20.4 lee mods.toml; los de Forge solo en 1.20.1.
+        (LoaderKind::NeoForge, MetaFormat::Forge) => {
+            !at_least("1.20.5")
+                && (!at_least("1.20.2")
+                    || !meta.depends.iter().any(|d| d.id == "forge")
+                    || meta.depends.iter().any(|d| d.id == "neoforge"))
+        }
+        (LoaderKind::Forge | LoaderKind::NeoForge, MetaFormat::Fabric | MetaFormat::Quilt) => {
+            connector
+        }
+        _ => false,
+    }
+}
+
+fn loader_label(l: LoaderKind) -> &'static str {
+    match l {
+        LoaderKind::Fabric => "Fabric",
+        LoaderKind::Quilt => "Quilt",
+        LoaderKind::Forge => "Forge",
+        LoaderKind::NeoForge => "NeoForge",
+        _ => "este loader",
+    }
+}
+
+fn mod_name(m: &ModMeta) -> String {
+    m.name.clone().unwrap_or_else(|| m.id.clone())
+}
+
+/// Busca problemas en los mods activos. `identified` son los archivos que
+/// Modrinth o CurseForge conocen (se les puede buscar otra versión).
+pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnosis> {
+    let mut out = Vec::new();
+    let known = |file: &str| {
+        identified
+            .iter()
+            .any(|f| f == file.trim_end_matches(".disabled"))
+    };
+    let fix_for = |file: &str, id: &str| {
+        if known(file) {
+            FixAction::UpdateMod {
+                mod_id: id.to_owned(),
+                file_name: Some(file.to_owned()),
+            }
+        } else {
+            FixAction::DisableMod {
+                file_name: file.to_owned(),
+            }
+        }
+    };
+
+    // 1. Jars rotos.
+    for j in jars {
+        if let JarMeta::Corrupt {
+            file,
+            enabled: true,
+            error,
+        } = j
+        {
+            out.push(
+                Diagnosis::new(
+                    "corrupted_archive",
+                    Category::CorruptedFile,
+                    Severity::Critical,
+                    95,
+                    "Archivo de mod dañado",
+                    format!("{file} no es un jar válido (descarga cortada o archivo dañado). Vuelve a descargarlo o desactívalo."),
+                )
+                .culprit(file.clone())
+                .param("mod_file", file)
+                .param("error", error)
+                .fix(FixAction::DisableMod { file_name: file.clone() }),
+            );
+        }
+    }
+
+    // 2. Qué mods carga de verdad el loader en cada jar.
+    let all: Vec<&ModMeta> = jars
+        .iter()
+        .filter_map(|j| match j {
+            JarMeta::Mods { mods } => Some(mods),
+            JarMeta::Corrupt { .. } => None,
+        })
+        .flatten()
+        .filter(|m| m.enabled)
+        .collect();
+    let mut by_file: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
+    for m in &all {
+        by_file.entry(m.file.as_str()).or_default().push(m);
+    }
+    let mut loaded: Vec<&ModMeta> = Vec::new();
+    for (file, metas) in &by_file {
+        let ok: Vec<&ModMeta> = metas
+            .iter()
+            .copied()
+            .filter(|m| format_loads(m.format, t, &all, m))
+            .collect();
+        if ok.is_empty() {
+            let m = metas[0];
+            out.push(
+                Diagnosis::new(
+                    "wrong_loader_mod",
+                    Category::Loader,
+                    Severity::Warning,
+                    90,
+                    "Mod de otro loader",
+                    format!(
+                        "{file} es para otro loader y esta instancia usa {}: el juego arranca sin él. Descarga la versión para {} o desactívalo.",
+                        loader_label(t.loader),
+                        loader_label(t.loader)
+                    ),
+                )
+                .culprit((*file).to_owned())
+                .param("mod_id", &m.id)
+                .param("instance_loader", t.loader.as_str())
+                .fix(fix_for(file, &m.id)),
+            );
+            continue;
+        }
+        // Un jar multiloader: el formato propio del loader manda.
+        let preferred = ok
+            .iter()
+            .copied()
+            .filter(|m| {
+                matches!(
+                    (t.loader, m.format),
+                    (LoaderKind::Quilt, MetaFormat::Quilt)
+                        | (LoaderKind::NeoForge, MetaFormat::NeoForge)
+                )
+            })
+            .collect::<Vec<_>>();
+        loaded.extend(if preferred.is_empty() { ok } else { preferred });
+    }
+
+    // 3. Ids presentes (con versión) y duplicados de primer nivel.
+    let mut losers: Vec<String> = Vec::new();
+    let mut ids_seen: BTreeMap<&str, Vec<&ModMeta>> = BTreeMap::new();
+    for m in &loaded {
+        ids_seen.entry(m.id.as_str()).or_default().push(m);
+    }
+    for (id, ms) in ids_seen {
+        let mut files: Vec<&ModMeta> = ms;
+        files.dedup_by_key(|m| m.file.as_str());
+        if files.len() < 2 {
+            continue;
+        }
+        // Se propone quitar la versión más vieja.
+        files.sort_by(
+            |a, b| match (Version::parse(&a.version), Version::parse(&b.version)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                _ => a.file.cmp(&b.file),
+            },
+        );
+        let names: Vec<&str> = files.iter().map(|m| m.file.as_str()).collect();
+        losers.extend(files[..files.len() - 1].iter().map(|m| m.file.clone()));
+        let forge = matches!(t.loader, LoaderKind::Forge);
+        out.push(
+            Diagnosis::new(
+                "duplicate_mods",
+                Category::ModConflict,
+                if forge { Severity::Critical } else { Severity::Warning },
+                95,
+                "Mods duplicados",
+                format!(
+                    "Hay {} copias de «{}»: {}. Deja solo una; se propone quitar la más vieja ({}).",
+                    files.len(),
+                    mod_name(files[0]),
+                    names.join(", "),
+                    files[0].file
+                ),
+            )
+            .culprit(id.to_owned())
+            .param("mod_id", id)
+            .param("files", names.join(", "))
+            .fix(FixAction::DisableMod {
+                file_name: files[0].file.clone(),
+            }),
+        );
+    }
+
+    // El loader se queda con una copia: las demás no cuentan para lo que sigue.
+    loaded.retain(|m| !losers.contains(&m.file));
+    let mut present: BTreeMap<&str, Vec<(&str, &ModMeta)>> = BTreeMap::new();
+    for m in &loaded {
+        present
+            .entry(m.id.as_str())
+            .or_default()
+            .push((m.version.as_str(), m));
+        for (pid, pv) in &m.provides {
+            present
+                .entry(pid.as_str())
+                .or_default()
+                .push((pv.as_str(), m));
+        }
+    }
+
+    // 4. depends: plataforma, faltantes y versiones.
+    for m in &loaded {
+        for dep in &m.depends {
+            if let Some(platform) = platform_version(&dep.id, t) {
+                let Some(have) = platform else { continue };
+                if dep.matches(have) == Some(false) {
+                    let what = if dep.id == "minecraft" {
+                        format!("Minecraft {}", dep.describe())
+                    } else {
+                        format!("{} {}", dep.id, dep.describe())
+                    };
+                    out.push(
+                        Diagnosis::new(
+                            "dependency_version_mismatch",
+                            Category::MissingDependency,
+                            Severity::Critical,
+                            90,
+                            "Mod para otra versión",
+                            format!(
+                                "«{}» ({}) pide {what} y la instancia tiene {have}.{}",
+                                mod_name(m),
+                                m.file,
+                                if known(&m.file) {
+                                    " Se propone cambiarlo por la versión para esta instancia."
+                                } else {
+                                    " Descarga la versión correcta o desactívalo."
+                                }
+                            ),
+                        )
+                        .culprit(m.file.clone())
+                        .param("mod_id", &m.id)
+                        .param("dependency", &dep.id)
+                        .param("expected", dep.describe())
+                        .param("actual", have)
+                        .fix(fix_for(&m.file, &m.id)),
+                    );
+                }
+                continue;
+            }
+            match present.get(dep.id.as_str()) {
+                None => out.push(
+                    Diagnosis::new(
+                        "missing_dependency",
+                        Category::MissingDependency,
+                        Severity::Critical,
+                        95,
+                        "Falta una dependencia de un mod",
+                        format!(
+                            "«{}» necesita «{}» ({}) y no está instalado.",
+                            mod_name(m),
+                            dep.id,
+                            dep.describe()
+                        ),
+                    )
+                    .culprit(dep.id.clone())
+                    .param("dependency", &dep.id)
+                    .param("required_by", &m.id)
+                    .param("expected", dep.describe())
+                    .fix(FixAction::InstallDependency {
+                        mod_id: dep.id.clone(),
+                    }),
+                ),
+                Some(providers) => {
+                    let results: Vec<Option<bool>> =
+                        providers.iter().map(|(v, _)| dep.matches(v)).collect();
+                    if results.iter().any(|r| *r != Some(false)) {
+                        continue;
+                    }
+                    let (have, provider) = providers[0];
+                    out.push(
+                        Diagnosis::new(
+                            "dependency_version_mismatch",
+                            Category::MissingDependency,
+                            Severity::Critical,
+                            90,
+                            "Versión incorrecta de una dependencia",
+                            format!(
+                                "«{}» necesita «{}» {} y está la {have} ({}).",
+                                mod_name(m),
+                                dep.id,
+                                dep.describe(),
+                                provider.file
+                            ),
+                        )
+                        .culprit(dep.id.clone())
+                        .param("mod_file", &provider.file)
+                        .param("dependency", &dep.id)
+                        .param("required_by", &m.id)
+                        .param("expected", dep.describe())
+                        .param("actual", have)
+                        .fix(FixAction::UpdateMod {
+                            mod_id: dep.id.clone(),
+                            file_name: Some(provider.file.clone()),
+                        }),
+                    );
+                }
+            }
+        }
+    }
+
+    // 5. breaks y conflicts: quien los declara es quien hay que cambiar.
+    for m in &loaded {
+        for (rules, severe) in [(&m.breaks, true), (&m.conflicts, false)] {
+            for rule in rules.iter() {
+                let Some(providers) = present.get(rule.id.as_str()) else {
+                    continue;
+                };
+                let Some((have, other)) = providers
+                    .iter()
+                    .find(|(v, o)| o.file != m.file && rule.matches(v) == Some(true))
+                else {
+                    continue;
+                };
+                out.push(
+                    Diagnosis::new(
+                        "incompatible_mods",
+                        Category::ModConflict,
+                        if severe {
+                            Severity::Critical
+                        } else {
+                            Severity::Warning
+                        },
+                        if severe { 95 } else { 60 },
+                        "Mods incompatibles entre sí",
+                        format!(
+                            "«{}» {} declara que {} con «{}» {} y está la {have}.{}",
+                            mod_name(m),
+                            m.version,
+                            if severe {
+                                "no funciona"
+                            } else {
+                                "da problemas"
+                            },
+                            rule.id,
+                            rule.describe(),
+                            if severe {
+                                " Hay que cambiar uno de los dos de versión."
+                            } else {
+                                ""
+                            }
+                        ),
+                    )
+                    .culprit(m.id.clone())
+                    .param("mod_file", &m.file)
+                    .param("other", &rule.id)
+                    .param("other_file", &other.file)
+                    .param("expected", rule.describe())
+                    .param("actual", *have)
+                    .fix(fix_for(&m.file, &m.id)),
+                );
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

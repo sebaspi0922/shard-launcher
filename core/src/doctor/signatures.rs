@@ -839,7 +839,10 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             d = d
                 .culprit(first.clone())
                 .param("dependency", first)
-                .param("dependencies", ids.join(", "));
+                .param("dependencies", ids.join(", "))
+                .fix(FixAction::InstallDependency {
+                    mod_id: first.clone(),
+                });
         }
         if !by.is_empty() {
             d = d.param("required_by", by.join(", "));
@@ -888,7 +891,14 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                     None => d,
                 }
             }
-            _ => d.culprit(first.dependency.clone()),
+            _ => d
+                .culprit(first.dependency.clone())
+                .fix(FixAction::UpdateMod {
+                    mod_id: first.dependency.clone(),
+                    file_name: mods_for_id(ctx.mods(), &first.dependency)
+                        .first()
+                        .map(|m| m.file_name.clone()),
+                }),
         };
         if let Some(by) = &first.required_by {
             d = d.param("required_by", by);

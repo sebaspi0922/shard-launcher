@@ -1890,3 +1890,248 @@ fn huella_de_curseforge_ignora_espacios() {
     assert_eq!(curseforge::fingerprint(b"Shard\tdoctor\r\n jar"), 523299404);
     assert_eq!(curseforge::fingerprint(b""), 1540447798);
 }
+
+// --- Doctor: versión correcta de Modrinth ------------------------------------------
+
+/// Una versión de Modrinth cuyo archivo es un jar de Fabric de verdad.
+struct Cand {
+    id: &'static str,
+    project: &'static str,
+    file: &'static str,
+    date: &'static str,
+    beta: bool,
+    jar: Vec<u8>,
+}
+
+impl Cand {
+    fn json(&self, server: &MockServer) -> Value {
+        let mut v = Ver::new(self.id, self.project, self.file, &self.jar);
+        v.date = self.date;
+        v.game = "26.3";
+        let mut j = v.json(server);
+        if self.beta {
+            j["version_type"] = json!("beta");
+        }
+        j
+    }
+}
+
+fn fabric_mod(id: &str, version: &str, extra: Value) -> Vec<u8> {
+    let mut meta = json!({"schemaVersion": 1, "id": id, "version": version});
+    meta.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    crate::doctor::metadata::tests::fabric_jar(meta)
+}
+
+#[tokio::test]
+async fn doctor_resuelve_el_caso_real_sodium_iris_en_bloque() {
+    let env = env().await;
+    let inst = instance(&env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+
+    let sodium_now = fabric_mod(
+        "sodium",
+        "0.9.4-beta.2+mc26.3",
+        json!({"breaks": {"iris": "<=1.12.0"}}),
+    );
+    let extra_now = fabric_mod(
+        "sodium-extra",
+        "0.9.6-beta.3",
+        json!({"depends": {"sodium": "=0.9.4-beta.2"}}),
+    );
+    let iris = fabric_mod(
+        "iris",
+        "1.11.7+mc26.3",
+        json!({"depends": {"sodium": ">=0.9.3-beta.3"}}),
+    );
+    std::fs::write(mods.join("sodium-now.jar"), &sodium_now).unwrap();
+    std::fs::write(mods.join("extra-now.jar"), &extra_now).unwrap();
+    std::fs::write(mods.join("iris.jar"), &iris).unwrap();
+
+    let sodium = [
+        Cand {
+            id: "s-b2",
+            project: "PS",
+            file: "sodium-now.jar",
+            date: "2026-11-20T00:00:00Z",
+            beta: true,
+            jar: sodium_now.clone(),
+        },
+        // La release también rompe Iris 1.11.7: no sirve aunque sea release.
+        Cand {
+            id: "s-rel",
+            project: "PS",
+            file: "sodium-0.9.3.jar",
+            date: "2026-11-10T00:00:00Z",
+            beta: false,
+            jar: fabric_mod("sodium", "0.9.3", json!({"breaks": {"iris": "<=1.11.7"}})),
+        },
+        Cand {
+            id: "s-b5",
+            project: "PS",
+            file: "sodium-0.9.3-beta.5.jar",
+            date: "2026-11-05T00:00:00Z",
+            beta: true,
+            jar: fabric_mod(
+                "sodium",
+                "0.9.3-beta.5",
+                json!({"breaks": {"iris": "<=1.12.0"}}),
+            ),
+        },
+        Cand {
+            id: "s-b3",
+            project: "PS",
+            file: "sodium-0.9.3-beta.3.jar",
+            date: "2026-11-01T00:00:00Z",
+            beta: true,
+            jar: fabric_mod("sodium", "0.9.3-beta.3", json!({})),
+        },
+    ];
+    let extra = [
+        Cand {
+            id: "e-b3",
+            project: "PE",
+            file: "extra-now.jar",
+            date: "2026-11-20T00:00:00Z",
+            beta: true,
+            jar: extra_now.clone(),
+        },
+        Cand {
+            id: "e-b2",
+            project: "PE",
+            file: "extra-0.9.6-beta.2.jar",
+            date: "2026-11-02T00:00:00Z",
+            beta: true,
+            jar: fabric_mod(
+                "sodium-extra",
+                "0.9.6-beta.2",
+                json!({"depends": {"sodium": "=0.9.3-beta.3"}}),
+            ),
+        },
+    ];
+    let iris_v = Cand {
+        id: "i-1",
+        project: "PI",
+        file: "iris.jar",
+        date: "2026-10-01T00:00:00Z",
+        beta: false,
+        jar: iris.clone(),
+    };
+
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            sha1_hex(&sodium_now): sodium[0].json(&env.server),
+            sha1_hex(&extra_now): extra[0].json(&env.server),
+            sha1_hex(&iris): iris_v.json(&env.server),
+        })))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&env.server)
+        .await;
+    for (project, list) in [("PS", &sodium[..]), ("PE", &extra[..])] {
+        let body: Vec<Value> = list.iter().map(|c| c.json(&env.server)).collect();
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/project/{project}/version")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&env.server)
+            .await;
+        for c in list {
+            mount_file(&env.server, c.file, &c.jar).await;
+            Mock::given(method("GET"))
+                .and(path(format!("/v2/version/{}", c.id)))
+                .respond_with(ResponseTemplate::new(200).set_body_json(c.json(&env.server)))
+                .mount(&env.server)
+                .await;
+        }
+    }
+
+    let fix = crate::doctor::FixAction::UpdateMod {
+        mod_id: "sodium".into(),
+        file_name: Some("sodium-now.jar".into()),
+    };
+    let plan = env
+        .content
+        .resolve_content_fix(&inst.id, &fix)
+        .await
+        .unwrap();
+    let got: Vec<(Option<&str>, &str)> = plan
+        .iter()
+        .map(|c| (c.replaces.as_deref(), c.version_id.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Some("sodium-now.jar"), "s-b3"),
+            (Some("extra-now.jar"), "e-b2")
+        ]
+    );
+
+    let msg = env.content.apply_content_fix(&inst.id, &fix).await.unwrap();
+    assert!(msg.contains("sodium-0.9.3-beta.3.jar"), "{msg}");
+    let mut on_disk: Vec<String> = std::fs::read_dir(&mods)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    on_disk.sort();
+    assert_eq!(
+        on_disk,
+        [
+            "extra-0.9.6-beta.2.jar",
+            "iris.jar",
+            "sodium-0.9.3-beta.3.jar"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn doctor_instala_la_dependencia_que_falta_por_su_slug() {
+    let env = env().await;
+    let inst = instance(&env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("modmenu.jar"),
+        fabric_mod(
+            "modmenu",
+            "17.0.0",
+            json!({"depends": {"fabric-screen-api-v1": "*"}}),
+        ),
+    )
+    .unwrap();
+    let api = Cand {
+        id: "fa-1",
+        project: "P7dR8mSH",
+        file: "fabric-api.jar",
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: fabric_mod(
+            "fabric-api",
+            "0.140.0",
+            json!({"provides": ["fabric-screen-api-v1"]}),
+        ),
+    };
+    // El id de módulo no es un proyecto: se prueba con el slug fabric-api.
+    Mock::given(method("GET"))
+        .and(path("/v2/project/fabric-api/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([api.json(&env.server)])))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, api.file, &api.jar).await;
+    let fix = crate::doctor::FixAction::InstallDependency {
+        mod_id: "fabric-screen-api-v1".into(),
+    };
+    let plan = env
+        .content
+        .resolve_content_fix(&inst.id, &fix)
+        .await
+        .unwrap();
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].replaces, None);
+    assert_eq!(plan[0].version_id, "fa-1");
+}

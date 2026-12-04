@@ -43,6 +43,18 @@ pub enum FixAction {
     ReinstallLoader,
     /// Borra `saves/*/session.lock`.
     ClearWorldLocks,
+    /// Instala de Modrinth el mod que falta (por su id de mod).
+    InstallDependency {
+        mod_id: String,
+    },
+    /// Cambia un mod por la versión de Modrinth más nueva que encaje con el
+    /// resto de mods y con la instancia (puede ser más vieja que la actual).
+    UpdateMod {
+        mod_id: String,
+        /// Archivo en `mods/`, si se sabe cuál es.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_name: Option<String>,
+    },
 }
 
 impl FixAction {
@@ -59,6 +71,13 @@ impl FixAction {
             }
             FixAction::ReinstallLoader => "Reinstalar el loader".into(),
             FixAction::ClearWorldLocks => "Borrar los bloqueos de mundo (session.lock)".into(),
+            FixAction::InstallDependency { mod_id } => {
+                format!("Instalar {mod_id} desde Modrinth")
+            }
+            FixAction::UpdateMod { mod_id, file_name } => format!(
+                "Cambiar {} por una versión compatible de Modrinth",
+                file_name.as_deref().unwrap_or(mod_id)
+            ),
         }
     }
 }
@@ -209,6 +228,23 @@ impl Core {
                     "Java {} lista en {}.",
                     java.major,
                     java.path.display()
+                ))
+            }
+            FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
+                let backup = self
+                    .create_backup(
+                        instance_id,
+                        crate::backup::BackupRequest {
+                            label: Some("antes del doctor".into()),
+                            pinned: false,
+                            automatic: false,
+                        },
+                    )
+                    .await?;
+                let msg = self.content().apply_content_fix(instance_id, fix).await?;
+                Ok(format!(
+                    "{msg} Copia previa: {} (shard backup restore).",
+                    backup.id
                 ))
             }
             FixAction::ReinstallLoader => {

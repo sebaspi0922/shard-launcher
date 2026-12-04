@@ -3,7 +3,7 @@
     "casos": 70,
     "causa_top1": 78.6,
     "culpable": 58.1,
-    "arreglo": 43.3,
+    "arreglo": 63.3,
     "falsos_positivos": 1.4,
     "desconocido": 15.7
   },
@@ -11,7 +11,7 @@
     "casos": 56,
     "causa_top1": 83.9,
     "culpable": 60.0,
-    "arreglo": 43.5,
+    "arreglo": 67.4,
     "falsos_positivos": 0.0,
     "desconocido": 12.5
   },
@@ -19,7 +19,7 @@
     "casos": 14,
     "causa_top1": 57.1,
     "culpable": 50.0,
-    "arreglo": 42.9,
+    "arreglo": 50.0,
     "falsos_positivos": 7.1,
     "desconocido": 28.6
   }
