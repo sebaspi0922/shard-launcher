@@ -170,6 +170,46 @@ fn skill_install_copia_la_skill_y_es_idempotente() {
 }
 
 #[test]
+fn skill_install_guarda_la_editada_y_no_sigue_enlaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let skills = dir.path().join("skills");
+    let dest = skills.to_str().unwrap();
+    let file = skills.join("shard/SKILL.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+
+    // Una skill editada a mano no se pierde: queda en SKILL.md.bak.
+    std::fs::write(&file, "mis notas").unwrap();
+    let r = shard(dir.path(), &["skill", "install", dest]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let backup = skills.join("shard/SKILL.md.bak");
+    assert_eq!(r.json["backup"], backup.to_str().unwrap());
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "mis notas");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("---\nname: shard\n")
+    );
+
+    // Si SKILL.md es un enlace, no se escribe a través de él.
+    #[cfg(unix)]
+    {
+        let outside = dir.path().join("mi-repo-SKILL.md");
+        std::fs::write(&outside, "la de mi repo").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        let r = shard(dir.path(), &["skill", "install", dest]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "la de mi repo");
+        assert!(!std::fs::symlink_metadata(&file).unwrap().is_symlink());
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .starts_with("---\nname: shard\n")
+        );
+    }
+}
+
+#[test]
 fn horizon_sin_builds_ni_red() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
