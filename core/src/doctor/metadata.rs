@@ -663,8 +663,22 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
 
     // El loader se queda con una copia: las demás no cuentan para lo que sigue.
     loaded.retain(|m| !losers.contains(&m.file));
+    // Un mod para otra versión del juego o del loader no carga: solo se avisa
+    // de eso, sin sacar más conclusiones de sus depends o breaks.
+    let off_platform: Vec<&str> = loaded
+        .iter()
+        .filter(|m| {
+            m.depends.iter().any(|d| {
+                matches!(platform_version(&d.id, t), Some(Some(have)) if d.matches(have) == Some(false))
+            })
+        })
+        .map(|m| m.file.as_str())
+        .collect();
     let mut present: BTreeMap<&str, Vec<(&str, &ModMeta)>> = BTreeMap::new();
-    for m in &loaded {
+    for m in loaded
+        .iter()
+        .filter(|m| !off_platform.contains(&m.file.as_str()))
+    {
         present
             .entry(m.id.as_str())
             .or_default()
@@ -714,6 +728,9 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                         .fix(fix_for(&m.file, &m.id)),
                     );
                 }
+                continue;
+            }
+            if off_platform.contains(&m.file.as_str()) {
                 continue;
             }
             match present.get(dep.id.as_str()) {
@@ -778,7 +795,10 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
     }
 
     // 5. breaks y conflicts: quien los declara es quien hay que cambiar.
-    for m in &loaded {
+    for m in loaded
+        .iter()
+        .filter(|m| !off_platform.contains(&m.file.as_str()))
+    {
         for (rules, severe) in [(&m.breaks, true), (&m.conflicts, false)] {
             for rule in rules.iter() {
                 let Some(providers) = present.get(rule.id.as_str()) else {

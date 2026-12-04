@@ -553,6 +553,7 @@ pub fn sample_report() -> Report {
         crash_report_path: Some(
             "/home/user/.local/share/shard/instances/survival-amigos/minecraft/crash-reports/crash-2026-10-11_18.02.31-client.txt".into(),
         ),
+        can_undo: false,
         diagnoses: vec![
             Diagnosis {
                 id: "mod_dependency".into(),
@@ -597,6 +598,42 @@ impl DoctorActions for Recorder {
     }
     fn open_path(&self, path: &str) {
         self.push(format!("open-path {path}"));
+    }
+    fn auto_fix(&self, instance_id: &str, seq: u64, apply: bool) {
+        self.push(format!("auto-fix {instance_id} {seq} {}", if apply { "apply" } else { "plan" }));
+    }
+    fn undo(&self, instance_id: &str) {
+        self.push(format!("undo {instance_id}"));
+    }
+}
+
+/// Plan de «Identificar y arreglar» para las pruebas.
+pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
+    use crate::doctor::{Plan, PlanAction};
+    let done = |m: &str| applied.then(|| (true, m.to_owned()));
+    Plan {
+        actions: vec![
+            PlanAction {
+                title: "Falta una dependencia de un mod".into(),
+                description: "sodium-0.5.11.jar → sodium-fabric-0.6.13+mc1.21.4.jar (mc1.21.4-0.6.13-fabric)".into(),
+                error: None,
+                result: done("Hecho: sodium cambiado."),
+            },
+            PlanAction {
+                title: "Poca memoria para tantos mods".into(),
+                description: "Asignar 4096 MB de memoria".into(),
+                error: None,
+                result: done("Memoria asignada a esta instancia: 4096 MB."),
+            },
+            PlanAction {
+                title: "Mod para otra versión".into(),
+                description: "Cambiar casero.jar por una versión compatible de Modrinth".into(),
+                error: Some("casero.jar no se encontró en Modrinth: no se puede buscar otra versión".into()),
+                result: None,
+            },
+        ],
+        applied,
+        offline: false,
     }
 }
 

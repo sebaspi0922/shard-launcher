@@ -3,6 +3,7 @@
 //! una función pura sobre texto (se prueba sin disco); `Core::diagnose` reúne
 //! los datos y `Core::apply_fix` (en `fixes`) aplica los arreglos.
 
+mod autofix;
 pub mod bisect;
 mod fixes;
 pub mod identify;
@@ -19,6 +20,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
+pub use autofix::{ActionResult, FixPlan, PlannedAction, UndoInfo};
 pub use bisect::{BisectOutcome, BisectReport, BisectStep};
 pub use fixes::FixAction;
 pub use identify::{Identification, IdentifiedFile, Origin};

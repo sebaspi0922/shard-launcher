@@ -33,6 +33,9 @@ DEFAULT_SSIM = 0.97
 SSIM_EXCEPTIONS = {
     "backup_restore_es": 0.96,
     "create_instance_es": 0.96,
+    # Doctor 5b: botón «Identificar y arreglar», que la app Flutter no tiene
+    # (0,9703 sin él, 0,968 con él).
+    "doctor_es": 0.96,
 }
 
 

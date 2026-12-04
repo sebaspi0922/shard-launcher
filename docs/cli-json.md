@@ -247,6 +247,34 @@ borra nada ni abre mundos.
 `result` puede ser `culprits`, `not_reproduced` (con todos los mods arranca),
 `fails_without_mods` (no es cosa de mods) o `inconclusive` (con `suspects`).
 
+### `doctor <inst> --auto [--dry-run]` y `doctor <inst> --undo`
+
+«Identificar y arreglar» en una orden: identifica el contenido por hash
+(con red), diagnostica y convierte cada diagnóstico con arreglo en una acción.
+`install_dependency` y `update_mod` llegan resueltos a una versión exacta de
+Modrinth (`changes`); si no se puede (sin red, sin versión compatible), la
+acción trae `error` y no se aplica. Dos arreglos sobre el mismo archivo no se
+juntan: gana el del diagnóstico más grave.
+
+Con `--dry-run` solo devuelve el plan. Sin él, hace un backup («Doctor:
+identificar y arreglar»), aplica las acciones y anota el backup en
+`instances/<id>/doctor-undo.json`. `--undo` restaura ese backup completo
+(mods, ajustes y mundos al momento anterior al arreglo).
+
+```json
+{"instance_id": "mi-pack", "dry_run": true, "offline": false,
+ "report": {"healthy": false, "diagnoses": ["..."]},
+ "actions": [
+   {"diagnosis_id": "missing_dependency", "kind": "missing_dependency",
+    "title": "Falta una dependencia de un mod",
+    "fix": {"type": "install_dependency", "mod_id": "fabric-screen-api-v1"},
+    "description": "instalar fabric-api-0.140.0+26.3.jar (0.140.0+26.3)",
+    "changes": [{"replaces": null, "project_id": "P7dR8mSH", "version_id": "…",
+                 "version_number": "0.140.0+26.3", "file": "fabric-api-0.140.0+26.3.jar"}],
+    "error": null}],
+ "backup": null, "results": []}
+```
+
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas

@@ -2135,3 +2135,107 @@ async fn doctor_instala_la_dependencia_que_falta_por_su_slug() {
     assert_eq!(plan[0].replaces, None);
     assert_eq!(plan[0].version_id, "fa-1");
 }
+
+#[tokio::test]
+async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
+    let env = env().await;
+    let inst = instance(&env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("modmenu.jar"),
+        fabric_mod(
+            "modmenu",
+            "17.0.0",
+            json!({"depends": {"fabric-screen-api-v1": "*"}}),
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        mods.join("lithium-0.15.jar"),
+        fabric_mod("lithium", "0.15.0", json!({})),
+    )
+    .unwrap();
+    std::fs::write(
+        mods.join("lithium-0.16.jar"),
+        fabric_mod("lithium", "0.16.0", json!({})),
+    )
+    .unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&env.server)
+        .await;
+    let api = Cand {
+        id: "fa-1",
+        project: "P7dR8mSH",
+        file: "fabric-api.jar",
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: fabric_mod(
+            "fabric-api",
+            "0.140.0",
+            json!({"provides": ["fabric-screen-api-v1"]}),
+        ),
+    };
+    Mock::given(method("GET"))
+        .and(path("/v2/project/fabric-api/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([api.json(&env.server)])))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/project/P7dR8mSH/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([api.json(&env.server)])))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/fa-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(api.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_project(&env.server, "P7dR8mSH", "mod").await;
+    mount_file(&env.server, api.file, &api.jar).await;
+
+    // 1. Solo plan: no cambia nada.
+    let plan = env.content.identify_and_fix(&inst.id, true).await.unwrap();
+    let kinds: Vec<&str> = plan.actions.iter().map(|a| a.kind.as_str()).collect();
+    assert!(kinds.contains(&"missing_dependency"), "{kinds:?}");
+    assert!(kinds.contains(&"duplicate_mods"), "{kinds:?}");
+    let install = plan
+        .actions
+        .iter()
+        .find(|a| a.kind == "missing_dependency")
+        .unwrap();
+    assert_eq!(install.error, None);
+    assert_eq!(install.changes[0].version_id, "fa-1");
+    assert!(plan.backup.is_none() && plan.results.is_empty());
+    let before = {
+        let mut v: Vec<String> = std::fs::read_dir(&mods)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        before,
+        ["lithium-0.15.jar", "lithium-0.16.jar", "modmenu.jar"]
+    );
+
+    // 2. Aplicar: backup, Fabric API instalada y el duplicado viejo desactivado.
+    let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
+    assert!(plan.backup.is_some());
+    assert!(plan.results.iter().all(|r| r.ok), "{:?}", plan.results);
+    assert!(mods.join("fabric-api.jar").exists());
+    assert!(mods.join("lithium-0.15.jar.disabled").exists());
+    assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_some());
+    let after = env.core.diagnose(&inst.id).await.unwrap();
+    assert!(after.healthy, "{:?}", after.diagnoses);
+
+    // 3. Deshacer: vuelve todo como estaba.
+    env.core.undo_doctor_fix(&inst.id).await.unwrap();
+    assert!(!mods.join("fabric-api.jar").exists());
+    assert!(mods.join("lithium-0.15.jar").exists());
+    assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_none());
+}

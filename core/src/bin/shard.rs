@@ -130,6 +130,16 @@ enum Command {
         /// hasta aislarlo. Restaura mods y ajustes al terminar.
         #[arg(long, conflicts_with_all = ["fix", "identify"])]
         bisect: bool,
+        /// «Identificar y arreglar»: identifica, diagnostica y aplica todos los
+        /// arreglos con un backup previo (deshacer con --undo).
+        #[arg(long, conflicts_with_all = ["fix", "identify", "bisect", "undo"])]
+        auto: bool,
+        /// Con --auto, solo muestra lo que haría.
+        #[arg(long, requires = "auto")]
+        dry_run: bool,
+        /// Deshace el último --auto (restaura su backup).
+        #[arg(long, conflicts_with_all = ["fix", "identify", "bisect"])]
+        undo: bool,
         /// Segundos máximos por prueba de la bisección.
         #[arg(long, default_value_t = 240, requires = "bisect")]
         timeout: u64,
@@ -1039,6 +1049,26 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         }
         Command::Doctor {
             instance,
+            auto: true,
+            dry_run,
+            ..
+        } => doctor_auto(&core, out, &instance, dry_run).await?,
+        Command::Doctor {
+            instance,
+            undo: true,
+            ..
+        } => {
+            let inst = core.find_instance(&instance).await?;
+            let report = core.undo_doctor_fix(&inst.id).await?;
+            out.value(&report, || {
+                println!(
+                    "Se restauró el backup {} de «{}»: la instancia está como antes del arreglo.",
+                    report.backup_id, inst.name
+                )
+            });
+        }
+        Command::Doctor {
+            instance,
             bisect: true,
             timeout,
             ..
@@ -1910,6 +1940,60 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
         &serde_json::json!({ "applied": fix_id, "fix": action, "message": message }),
         || println!("{message}"),
     );
+    Ok(())
+}
+
+async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Result<()> {
+    let instance = core.find_instance(query).await?;
+    let plan = core.identify_and_fix(&instance.id, dry_run).await?;
+    out.value(&plan, || {
+        if plan.offline {
+            println!("Sin conexión: se identificó solo lo que ya estaba en la caché.");
+        }
+        if plan.actions.is_empty() {
+            println!(
+                "{}: no hay nada que arreglar automáticamente.",
+                instance.name
+            );
+            return;
+        }
+        println!(
+            "{}: {}",
+            instance.name,
+            if dry_run {
+                "esto es lo que se haría"
+            } else {
+                "arreglos"
+            }
+        );
+        for a in &plan.actions {
+            let result = plan
+                .results
+                .iter()
+                .find(|r| r.diagnosis_id == a.diagnosis_id);
+            let mark = match (result, &a.error) {
+                (_, Some(_)) => "[NO SE PUEDE]",
+                (Some(r), _) if r.ok => "[HECHO]",
+                (Some(_), _) => "[FALLÓ]",
+                (None, _) => "[PROPUESTO]",
+            };
+            println!("\n{mark} {}\n    {}", a.title, a.description);
+            if let Some(e) = &a.error {
+                println!("    {e}");
+            }
+            if let Some(r) = result.filter(|r| !r.ok) {
+                println!("    {}", r.message);
+            }
+        }
+        if let Some(b) = &plan.backup {
+            println!(
+                "\nBackup previo: {}. Para volver atrás: shard doctor {} --undo",
+                b.id, instance.id
+            );
+        } else if dry_run {
+            println!("\nPara aplicarlo: shard doctor {} --auto", instance.id);
+        }
+    });
     Ok(())
 }
 

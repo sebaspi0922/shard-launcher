@@ -12,7 +12,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::controller::Controller;
 use crate::errors::Failure;
-use crate::{DiagnosisItem, DoctorState, LoadState, MainWindow, i18n};
+use crate::{DiagnosisItem, DoctorState, LoadState, MainWindow, PlanItem, i18n};
 
 /// Un diagnóstico (`DiagnosisView`).
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +35,62 @@ pub struct Report {
     pub diagnoses: Vec<Diagnosis>,
     pub crash_excerpt: Option<String>,
     pub crash_report_path: Option<String>,
+    /// Hay un «Identificar y arreglar» que se puede deshacer.
+    pub can_undo: bool,
+}
+
+/// Una acción de «Identificar y arreglar».
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanAction {
+    pub title: String,
+    pub description: String,
+    /// No se puede aplicar: por qué.
+    pub error: Option<String>,
+    /// Ya aplicada: (bien, mensaje).
+    pub result: Option<(bool, String)>,
+}
+
+/// `FixPlan` del núcleo, para la UI.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Plan {
+    pub actions: Vec<PlanAction>,
+    /// Se aplicó (hay backup para deshacer).
+    pub applied: bool,
+    /// La identificación no tuvo red.
+    pub offline: bool,
+}
+
+impl From<&lcore::doctor::FixPlan> for Plan {
+    fn from(p: &lcore::doctor::FixPlan) -> Self {
+        Self {
+            actions: p
+                .actions
+                .iter()
+                .map(|a| PlanAction {
+                    title: a.title.clone(),
+                    description: a.description.clone(),
+                    error: a.error.clone(),
+                    result: p
+                        .results
+                        .iter()
+                        .find(|r| r.diagnosis_id == a.diagnosis_id)
+                        .map(|r| (r.ok, r.message.clone())),
+                })
+                .collect(),
+            applied: p.backup.is_some(),
+            offline: p.offline,
+        }
+    }
+}
+
+/// Fase de «Identificar y arreglar» (`DoctorState.auto-stage`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Auto {
+    Idle = 0,
+    Planning = 1,
+    Ready = 2,
+    Applying = 3,
+    Done = 4,
 }
 
 fn category(c: lcore::doctor::Category) -> &'static str {
@@ -75,6 +131,7 @@ impl From<&lcore::doctor::DoctorReport> for Report {
                 .collect(),
             crash_excerpt: r.crash_excerpt.clone(),
             crash_report_path: r.crash_report_path.as_ref().map(|p| p.display().to_string()),
+            can_undo: false,
         }
     }
 }
@@ -88,6 +145,11 @@ pub trait DoctorActions {
     fn apply_fix(&self, instance_id: &str, diagnosis_id: &str);
     /// Abre el crash report con la aplicación del sistema.
     fn open_path(&self, path: &str);
+    /// «Identificar y arreglar»: plan (`apply = false`) o plan aplicado con
+    /// backup → [`Doctor::planned`] con el mismo `seq`.
+    fn auto_fix(&self, instance_id: &str, seq: u64, apply: bool);
+    /// Deshace el último «Identificar y arreglar» → [`Doctor::undone`].
+    fn undo(&self, instance_id: &str);
 }
 
 thread_local! {
@@ -123,6 +185,9 @@ pub struct Doctor {
     /// diálogo: hay uno a la vez.
     applying: RefCell<Option<(String, String)>>,
     items: Rc<VecModel<DiagnosisItem>>,
+    auto: Cell<Auto>,
+    plan: RefCell<Option<Plan>>,
+    plan_items: Rc<VecModel<PlanItem>>,
 }
 
 impl Doctor {
@@ -136,10 +201,39 @@ impl Doctor {
             report: RefCell::default(),
             applying: RefCell::default(),
             items: Rc::new(VecModel::default()),
+            auto: Cell::new(Auto::Idle),
+            plan: RefCell::default(),
+            plan_items: Rc::new(VecModel::default()),
         });
         DOCTOR.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<DoctorState>();
         st.set_diagnoses(ModelRc::from(me.items.clone()));
+        st.set_plan(ModelRc::from(me.plan_items.clone()));
+        let weak = Rc::downgrade(&me);
+        st.on_auto_fix(move || {
+            if let Some(d) = weak.upgrade() {
+                d.start_auto(false);
+            }
+        });
+        let weak = Rc::downgrade(&me);
+        st.on_auto_apply(move || {
+            if let Some(d) = weak.upgrade() {
+                d.start_auto(true);
+            }
+        });
+        let weak = Rc::downgrade(&me);
+        st.on_auto_cancel(move || {
+            if let Some(d) = weak.upgrade() {
+                d.reset_auto();
+                d.refresh(None);
+            }
+        });
+        let weak = Rc::downgrade(&me);
+        st.on_undo(move || {
+            if let Some(d) = weak.upgrade() {
+                d.start_undo();
+            }
+        });
         let weak = Rc::downgrade(&me);
         st.on_rerun(move || {
             if let Some(d) = weak.upgrade() {
@@ -173,6 +267,7 @@ impl Doctor {
     pub fn open(&self, instance_id: &str) {
         let name = self.shell.model.borrow().by_id(instance_id).map(|r| r.name.clone()).unwrap_or_else(|| instance_id.to_owned());
         *self.instance.borrow_mut() = Some(instance_id.to_owned());
+        self.reset_auto();
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<DoctorState>();
             st.set_instance_name(name.into());
@@ -206,6 +301,78 @@ impl Doctor {
             }
             Err(f) => self.refresh(Some(f)),
         }
+    }
+
+    fn reset_auto(&self) {
+        self.auto.set(Auto::Idle);
+        *self.plan.borrow_mut() = None;
+    }
+
+    /// Pide el plan (o aplicarlo). Comparte `seq` con el análisis: si se vuelve
+    /// a analizar o se cambia de instancia, el resultado viejo no pisa.
+    fn start_auto(&self, apply: bool) {
+        if self.applying.borrow().is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying) {
+            return;
+        }
+        let Some(id) = self.instance.borrow().clone() else { return };
+        let seq = self.seq.get() + 1;
+        self.seq.set(seq);
+        self.auto.set(if apply { Auto::Applying } else { Auto::Planning });
+        self.refresh(None);
+        self.actions.auto_fix(&id, seq, apply);
+    }
+
+    /// Resultado de «Identificar y arreglar».
+    pub fn planned(&self, seq: u64, r: Result<Plan, Failure>) {
+        if seq != self.seq.get() {
+            return;
+        }
+        match r {
+            Ok(plan) => {
+                let applied = plan.applied;
+                *self.plan.borrow_mut() = Some(plan);
+                self.auto.set(if applied { Auto::Done } else { Auto::Ready });
+                if applied {
+                    let lang = self.shell.lang();
+                    self.shell.toast(&i18n::text(&lang, "doctorAutoDone"), false);
+                    // El informe cambia: se analiza otra vez sin perder el resumen.
+                    if let Some(id) = self.instance.borrow().clone() {
+                        let seq = self.seq.get() + 1;
+                        self.seq.set(seq);
+                        self.actions.diagnose(&id, seq);
+                    }
+                }
+            }
+            Err(f) => {
+                self.shell.toast(&f.message, true);
+                self.reset_auto();
+            }
+        }
+        self.refresh(None);
+    }
+
+    fn start_undo(&self) {
+        if self.applying.borrow().is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying) {
+            return;
+        }
+        let Some(id) = self.instance.borrow().clone() else { return };
+        self.auto.set(Auto::Applying);
+        self.refresh(None);
+        self.actions.undo(&id);
+    }
+
+    /// Resultado de «Deshacer».
+    pub fn undone(&self, instance_id: &str, r: Result<(), Failure>) {
+        if self.instance.borrow().as_deref() != Some(instance_id) {
+            return;
+        }
+        let lang = self.shell.lang();
+        match r {
+            Ok(()) => self.shell.toast(&i18n::text(&lang, "doctorUndone"), false),
+            Err(f) => self.shell.toast(&f.message, true),
+        }
+        self.reset_auto();
+        self.analyze();
     }
 
     fn apply(&self, diagnosis_id: &str) {
@@ -272,7 +439,27 @@ impl Doctor {
         st.set_notes(count("info"));
         st.set_crash_excerpt(r.crash_excerpt.clone().unwrap_or_default().into());
         st.set_has_report(r.crash_report_path.is_some());
-        st.set_applying(applying.is_some());
+        st.set_applying(applying.is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying));
+        st.set_can_undo(r.can_undo);
+        st.set_auto_stage(self.auto.get() as i32);
+        let plan = self.plan.borrow();
+        let empty_plan = Plan::default();
+        let p = plan.as_ref().unwrap_or(&empty_plan);
+        st.set_plan_offline(p.offline);
+        st.set_plan_runnable(p.actions.iter().filter(|a| a.error.is_none()).count() as i32);
+        let plan_items: Vec<PlanItem> = p
+            .actions
+            .iter()
+            .map(|a| PlanItem {
+                title: a.title.as_str().into(),
+                description: a.description.as_str().into(),
+                error: a.error.clone().unwrap_or_default().into(),
+                done: a.result.is_some(),
+                ok: a.result.as_ref().is_some_and(|(ok, _)| *ok),
+                result: a.result.as_ref().map(|(_, m)| m.clone()).unwrap_or_default().into(),
+            })
+            .collect();
+        crate::controller::sync(&self.plan_items, plan_items);
         let items: Vec<DiagnosisItem> = r
             .diagnoses
             .iter()
@@ -306,7 +493,14 @@ impl DoctorActions for CoreDoctor {
     fn diagnose(&self, instance_id: &str, seq: u64) {
         let (core, lang, id) = (self.backend.core.clone(), self.lang.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
-            let r = core.diagnose(&id).await.map(|r| Report::from(&r)).map_err(|e| Failure::new(&lang, &e));
+            let r = async {
+                let report = core.diagnose(&id).await?;
+                let mut r = Report::from(&report);
+                r.can_undo = core.doctor_undo_info(&id).await?.is_some();
+                Ok::<_, lcore::Error>(r)
+            }
+            .await
+            .map_err(|e| Failure::new(&lang, &e));
             post(move |d| d.report(seq, r));
         });
     }
@@ -333,6 +527,35 @@ impl DoctorActions for CoreDoctor {
                 b.load();
             }
             post(move |d| d.fixed(&id, r));
+        });
+    }
+
+    fn auto_fix(&self, instance_id: &str, seq: u64, apply: bool) {
+        let b = self.backend.clone();
+        let (lang, id) = (self.lang.clone(), instance_id.to_owned());
+        self.backend.rt.spawn(async move {
+            let r = b
+                .core
+                .identify_and_fix(&id, !apply)
+                .await
+                .map(|p| Plan::from(&p))
+                .map_err(|e| Failure::new(&lang, &e));
+            if apply && r.is_ok() {
+                b.load();
+            }
+            post(move |d| d.planned(seq, r));
+        });
+    }
+
+    fn undo(&self, instance_id: &str) {
+        let b = self.backend.clone();
+        let (lang, id) = (self.lang.clone(), instance_id.to_owned());
+        self.backend.rt.spawn(async move {
+            let r = b.core.undo_doctor_fix(&id).await.map(|_| ()).map_err(|e| Failure::new(&lang, &e));
+            if r.is_ok() {
+                b.load();
+            }
+            post(move |d| d.undone(&id, r));
         });
     }
 
