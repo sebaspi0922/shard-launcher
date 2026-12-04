@@ -237,8 +237,10 @@ separado, busca la pareja que choca.
 
 Antes guarda una instantánea en `instances/<id>/.doctor-bisect/` (qué mods
 estaban activos, `options*.txt` y `config/`) y la restaura al terminar, también
-si algo falla. Si el proceso muere a medias, `shard doctor` o la siguiente
-bisección la restauran primero. Solo renombra `.jar` ↔ `.jar.disabled`; no
+si algo falla. Si el proceso muere a medias, `shard doctor`, jugar o la
+siguiente bisección la restauran primero. Mientras el proceso que la guardó siga
+vivo (su pid va en `state.json`), nadie más la toca: jugar u otra bisección de
+esa instancia dan error (`invalid_input`). Solo renombra `.jar` ↔ `.jar.disabled`; no
 borra nada ni abre mundos.
 
 ```json

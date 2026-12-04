@@ -219,6 +219,7 @@ async fn restaura_una_biseccion_que_quedo_a_medias() {
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
     // Simula que el proceso murió con la mitad desactivada.
+    as_if_owner_died(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     std::fs::write(game.join("options.txt"), "roto\n").unwrap();
     assert!(core.restore_pending_bisect(&id).await.unwrap());
@@ -239,6 +240,7 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
     // La bisección murió (Ctrl+C) con la mitad de los mods desactivados.
+    as_if_owner_died(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     // Aquí el arranque falla después (sin cuenta ni red); lo que importa es
     // que nunca se llega a jugar un mundo sin la mitad de sus mods.
@@ -325,4 +327,86 @@ async fn no_empieza_si_un_mod_tiene_tambien_su_copia_desactivada() {
         ]
     );
     assert!(!core.bisect_dir(&id).unwrap().exists());
+}
+
+// --- candado ---------------------------------------------------------------------------
+
+/// Reescribe la instantánea como si la hubiera dejado un proceso ya muerto.
+fn as_if_owner_died(core: &Core, id: &str) {
+    let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
+        .args(if cfg!(windows) {
+            &["/C", "exit"][..]
+        } else {
+            &[][..]
+        })
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    let path = core.bisect_dir(id).unwrap().join("state.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["pid"] = pid.into();
+    std::fs::write(&path, v.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
+    // La instantánea la guardó este proceso, que sigue vivo: la bisección está
+    // en curso y nadie más puede deshacerla por debajo.
+    let (_tmp, core, id, game) = setup().await;
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+    std::fs::write(game.join("options.txt"), "de la prueba\n").unwrap();
+
+    let err = core.restore_pending_bisect(&id).await.unwrap_err();
+    assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+    // Ni `diagnose`, ni jugar, ni otra bisección la tocan.
+    core.diagnose(&id).await.unwrap();
+    assert!(core.launch(&id, LaunchOptions::default()).await.is_err());
+    assert!(
+        core.bisect_with(&id, async |_: &BTreeSet<String>| Ok(true))
+            .await
+            .is_err()
+    );
+    assert!(core.bisect_dir(&id).unwrap().join("state.json").exists());
+    assert_eq!(
+        listing(&game.join("mods")),
+        [
+            "a.jar.disabled",
+            "apagado.jar.disabled",
+            "b.jar",
+            "malo.jar"
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "de la prueba\n"
+    );
+
+    // Cuando ese proceso ya no existe, sí se restaura.
+    as_if_owner_died(&core, &id);
+    assert!(core.restore_pending_bisect(&id).await.unwrap());
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn la_instantanea_conserva_los_enlaces_de_config() {
+    let (_tmp, core, id, game) = setup().await;
+    std::os::unix::fs::symlink("a.json", game.join("config/enlace.json")).unwrap();
+    core.bisect_with(&id, async |_: &BTreeSet<String>| {
+        std::fs::remove_file(game.join("config/enlace.json")).unwrap();
+        Ok(true)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_link(game.join("config/enlace.json")).unwrap(),
+        Path::new("a.json")
+    );
 }

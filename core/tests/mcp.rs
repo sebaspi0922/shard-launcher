@@ -94,12 +94,7 @@ fn initialize_tools_list_y_llamadas() {
             .unwrap_or_else(|| panic!("falta {name}"))
     };
     // Las de lectura lo dicen; las que cambian una instancia, también.
-    for name in [
-        "list_instances",
-        "instance_details",
-        "diagnose",
-        "search_content",
-    ] {
+    for name in ["list_instances", "instance_details", "search_content"] {
         assert_eq!(get(name)["annotations"]["readOnlyHint"], true, "{name}");
     }
     for name in [
@@ -108,6 +103,8 @@ fn initialize_tools_list_y_llamadas() {
         "set_content_enabled",
         "apply_fix",
         "restore_backup",
+        // Restaura una bisección a medias: reactiva mods y pisa config/.
+        "diagnose",
     ] {
         assert_eq!(get(name)["annotations"]["destructiveHint"], true, "{name}");
         assert_eq!(get(name)["annotations"]["readOnlyHint"], false, "{name}");

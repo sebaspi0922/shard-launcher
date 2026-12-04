@@ -4,8 +4,9 @@
 //! Antes de tocar nada se guarda una instantánea en
 //! `instances/<id>/.doctor-bisect/` (qué mods estaban activos, `options*.txt`
 //! y `config/`). Al terminar, falle lo que falle, se restaura; si el proceso
-//! muere a medias, la siguiente llamada a `diagnose` o a la bisección la
-//! restaura primero.
+//! muere a medias, la siguiente llamada a `diagnose`, `launch` o a la bisección
+//! la restaura primero. Mientras el proceso que la guardó viva (su pid va en
+//! `state.json`), nadie más la toca: jugar u otra bisección dan error.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -234,6 +235,25 @@ struct Snapshot {
     /// Mods activos al empezar (nombre sin `.disabled`).
     enabled: Vec<String>,
     created_at: i64,
+    /// Proceso que hace la bisección: mientras viva, nadie más la restaura.
+    #[serde(default)]
+    pid: Option<u32>,
+}
+
+/// `true` si el proceso que guardó la instantánea sigue vivo (y no es otro
+/// que heredó su pid: tiene que haber arrancado antes que la instantánea).
+fn owner_alive(snap: &Snapshot) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let Some(pid) = snap.pid else { return false };
+    let pid = Pid::from_u32(pid);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    sys.process(pid)
+        .is_some_and(|p| p.start_time() as i64 <= snap.created_at)
 }
 
 async fn copy_dir(from: &Path, to: &Path) -> Result<()> {
@@ -253,9 +273,25 @@ fn copy_dir_sync(from: &Path, to: &Path) -> Result<()> {
             copy_dir_sync(&entry.path(), &dest)?;
         } else if kind.is_file() {
             std::fs::copy(entry.path(), &dest).map_err(|e| Error::io(&dest, e))?;
+        } else if kind.is_symlink() {
+            copy_symlink(&entry.path(), &dest)?;
         }
     }
     Ok(())
+}
+
+/// Copia el enlace tal cual (no lo que apunta).
+fn copy_symlink(from: &Path, to: &Path) -> Result<()> {
+    let target = std::fs::read_link(from).map_err(|e| Error::io(from, e))?;
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(&target, to);
+    #[cfg(windows)]
+    let made = if from.is_dir() {
+        std::os::windows::fs::symlink_dir(&target, to)
+    } else {
+        std::os::windows::fs::symlink_file(&target, to)
+    };
+    made.map_err(|e| Error::io(to, e))
 }
 
 async fn remove_dir_if_exists(dir: &Path) -> Result<()> {
@@ -297,12 +333,33 @@ impl Core {
     }
 
     /// Si quedó una bisección a medias, deja la instancia como estaba.
-    /// Devuelve `true` si había algo que restaurar.
+    /// Devuelve `true` si había algo que restaurar. Si la bisección sigue en
+    /// curso (su proceso vive), no toca nada y devuelve un error.
     pub async fn restore_pending_bisect(&self, instance_id: &str) -> Result<bool> {
         let dir = self.bisect_dir(instance_id)?;
         let Some(snap) = read_json::<Snapshot>(&dir.join("state.json")).await? else {
             return Ok(false);
         };
+        if owner_alive(&snap) {
+            return Err(Error::InvalidInput(format!(
+                "hay una bisección en curso en esta instancia (proceso {}); espera a que termine o cancélala",
+                snap.pid.unwrap_or_default()
+            )));
+        }
+        self.restore_bisect_snapshot(instance_id, snap).await
+    }
+
+    /// Restaura la instantánea sin mirar el candado (la usa quien la guardó).
+    async fn restore_own_bisect(&self, instance_id: &str) -> Result<bool> {
+        let dir = self.bisect_dir(instance_id)?;
+        match read_json::<Snapshot>(&dir.join("state.json")).await? {
+            Some(snap) => self.restore_bisect_snapshot(instance_id, snap).await,
+            None => Ok(false),
+        }
+    }
+
+    async fn restore_bisect_snapshot(&self, instance_id: &str, snap: Snapshot) -> Result<bool> {
+        let dir = self.bisect_dir(instance_id)?;
         let game_dir = self.instance_game_dir(instance_id)?;
         let enabled: BTreeSet<String> = snap.enabled.iter().cloned().collect();
         set_enabled(&game_dir.join("mods"), &snap.enabled, &enabled).await?;
@@ -348,6 +405,7 @@ impl Core {
             &Snapshot {
                 enabled: enabled.to_vec(),
                 created_at: crate::fsutil::now_secs(),
+                pid: Some(std::process::id()),
             },
         )
         .await
@@ -409,7 +467,7 @@ impl Core {
         })
         .await;
         // Pase lo que pase, la instancia vuelve a como estaba.
-        let restored = self.restore_pending_bisect(&inst.id).await;
+        let restored = self.restore_own_bisect(&inst.id).await;
         let (outcome, steps) = result?;
         restored?;
         let diagnosis = outcome_diagnosis(&outcome);
@@ -446,7 +504,7 @@ impl Core {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        self.restore_pending_bisect(instance_id).await
+        self.restore_own_bisect(instance_id).await
     }
 
     /// Lanza, espera al menú y cierra el juego. `true` si llegó al menú.
