@@ -1,5 +1,7 @@
-# UI Slint (ui/): compila y prueba en Linux, Windows y macOS; en Linux además
-# corre el arnés de paridad contra las referencias de Flutter.
+# UI Slint (ui/) y núcleo (core/): compila y prueba en Linux, Windows y macOS;
+# en Linux además corre el arnés de paridad contra las referencias de Flutter.
+# Los tests de lcore van en estos jobs porque son los checks requeridos y ya
+# tienen compiladas sus dependencias.
 name: UI Slint
 
 on:
@@ -34,6 +36,8 @@ jobs:
         run: cargo build -p shard-ui --locked
       - name: Tests (unidad, interacción y escenas de paridad)
         run: cargo test -p shard-ui --locked
+      - name: Tests de lcore (biblioteca, CLI y MCP)
+        run: cargo test -p lcore --locked
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -66,3 +70,5 @@ jobs:
         run: cargo build -p shard-ui --locked
       - name: Tests
         run: cargo test -p shard-ui --locked
+      - name: Tests de lcore (biblioteca, CLI y MCP)
+        run: cargo test -p lcore --locked
