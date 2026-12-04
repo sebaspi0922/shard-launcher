@@ -5,11 +5,14 @@
 //! - El informe completo queda en `target/tmp/doctor-bench/{informe.md,informe.json}`.
 //! - Falla si algún porcentaje empeora respecto a `linea-base.json`.
 //! - `DOCTOR_BENCH_ACTUALIZAR=1` reescribe la línea base con los números actuales.
+//! - Los casos con `mods/` (jars esqueleto de `generar.py`) también pasan por
+//!   `metadata::check`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use lcore::doctor::metadata::read_jar;
 use lcore::doctor::{Diagnosis, DoctorInput, FixAction, ModFile, Severity, analyze};
 use lcore::instance::LoaderKind;
 use regex::Regex;
@@ -26,10 +29,8 @@ const HEALTHY: &str = "sano";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Instancia {
-    #[allow(dead_code)]
     mc: String,
     loader: LoaderKind,
-    #[allow(dead_code)]
     loader_version: Option<String>,
     memory_mb: u32,
     total_memory_mb: Option<u64>,
@@ -109,7 +110,18 @@ fn load(dir: &Path) -> Caso {
         .unwrap_or_else(|e| panic!("{name}/instancia.json: {e}"));
     let esperado: Esperado = serde_json::from_value(parse("esperado.json"))
         .unwrap_or_else(|e| panic!("{name}/esperado.json: {e}"));
+    // Los jars esqueleto de `mods/` (los guarda `generar.py`), si los hay.
+    let mods_dir = dir.join("mods");
+    let jars = mods_dir.is_dir().then(|| {
+        inst.mods
+            .iter()
+            .map(|m| read_jar(&mods_dir.join(&m.file), &m.file, m.enabled))
+            .collect()
+    });
     let input = DoctorInput {
+        jars,
+        mc: Some(inst.mc),
+        loader_version: inst.loader_version,
         crash_text: read_opt(dir, "crash-report.txt"),
         hs_err_text: read_opt(dir, "hs_err.log"),
         log_tail: read_opt(dir, "latest.log"),
@@ -470,6 +482,23 @@ fn doctor_bench() {
         "el doctor empeoró respecto a linea-base.json:\n{}",
         regressions.join("\n")
     );
+}
+
+/// Los casos con `mods/` pasan sus jars a `analyze`: si no, el banco no mide
+/// `metadata::check`.
+#[test]
+fn el_banco_lee_los_jars_del_caso() {
+    let casos = load_all();
+    let with_mods: Vec<&Caso> = casos
+        .iter()
+        .filter(|c| corpus_dir().join(&c.name).join("mods").is_dir())
+        .collect();
+    assert!(!with_mods.is_empty(), "ningún caso con mods/");
+    for c in with_mods {
+        let jars = c.input.jars.as_ref();
+        assert_eq!(jars.map(Vec::len), Some(c.mods.len()), "{}", c.name);
+        assert!(c.input.mc.is_some(), "{}: sin mc", c.name);
+    }
 }
 
 /// Ningún archivo del corpus puede llevar datos personales.

@@ -1,5 +1,8 @@
 # El corpus del doctor se compara byte a byte en los 3 sistemas.
 core/tests/doctor_corpus/** text eol=lf
+# Los jars esqueleto son binarios.
+core/tests/doctor_corpus/**/*.jar binary
+core/tests/doctor_corpus/**/*.jar.disabled binary
 
 # La skill se incluye en el binario y se compara tal cual.
 skills/** text eol=lf
