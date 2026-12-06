@@ -437,9 +437,10 @@ impl Core {
     pub async fn launch(&self, instance_id: &str, opts: LaunchOptions) -> Result<GameInfo> {
         // Una bisección interrumpida deja mods desactivados: jugar así un mundo
         // le quita sus bloques. Primero se deshace.
-        if self.restore_pending_bisect(instance_id).await? {
-            tracing::warn!(instance = instance_id, "bisección a medias restaurada");
-        }
+        crate::doctor::bisect::warn_restored(
+            instance_id,
+            self.restore_pending_bisect(instance_id).await?,
+        );
         self.launch_now(instance_id, opts).await
     }
 
