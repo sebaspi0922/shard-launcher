@@ -229,7 +229,7 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
         // Lo que ya explica el log no se repite.
         for d in metadata::check(jars, &target, &input.identified) {
             let repeated = found.iter().any(|f| {
-                f.kind == d.kind
+                same_cause(&f.kind, &d.kind)
                     && (f.culprit.is_none() || f.culprit == d.culprit || d.culprit.is_none())
             });
             if !repeated {
@@ -257,6 +257,18 @@ pub fn analyze(input: &DoctorInput) -> Vec<Diagnosis> {
         }
     }
     found
+}
+
+/// ¿El diagnóstico del log `log` y el de los metadatos `meta` son la misma
+/// causa? Los `breaks` que `metadata::check` llama `incompatible_mods`, Fabric
+/// los rechaza con «is incompatible with… yet a conflicting version is present».
+fn same_cause(log: &str, meta: &str) -> bool {
+    log == meta
+        || (meta == "incompatible_mods"
+            && matches!(
+                log,
+                "dependency_version_mismatch" | "incompatible_mod_set_fabric"
+            ))
 }
 
 /// Línea `Description:` del crash report o primer `Caused by:`; si no hay

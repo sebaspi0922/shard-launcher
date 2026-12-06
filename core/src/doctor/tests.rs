@@ -474,6 +474,36 @@ fn conjunto_incompatible_sin_mas_detalle() {
     assert_eq!(kinds(&d), vec!["incompatible_mod_set_fabric"]);
 }
 
+/// Caso real: Fabric rechaza Sodium 0.9.4-beta.2 con Iris 1.11.7 y los
+/// metadatos dicen lo mismo (`breaks iris <=1.12.0`): un solo diagnóstico.
+#[test]
+fn los_breaks_que_ya_explica_el_log_no_se_repiten() {
+    use crate::doctor::metadata::{read_archive, tests::fabric_jar};
+    let jar = |file: &str, meta: serde_json::Value| {
+        read_archive(std::io::Cursor::new(fabric_jar(meta)), file, true)
+    };
+    let mut input = crash(
+        "[main/ERROR]: Incompatible mods found!\n\
+         net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n\
+         \t - Mod 'Sodium' (sodium) 0.9.4-beta.2 is incompatible with version 1.12.0 or earlier of mod 'Iris' (iris), yet a conflicting version is present: 1.11.7!\n",
+    );
+    input.loader = LoaderKind::Fabric;
+    input.mc = Some("26.3".into());
+    input.jars = Some(vec![
+        jar(
+            "sodium.jar",
+            serde_json::json!({"id": "sodium", "version": "0.9.4-beta.2", "breaks": {"iris": "<=1.12.0"}}),
+        ),
+        jar(
+            "iris.jar",
+            serde_json::json!({"id": "iris", "version": "1.11.7"}),
+        ),
+    ]);
+    let d = analyze(&input);
+    assert_eq!(kinds(&d), vec!["dependency_version_mismatch"]);
+    assert_eq!(d[0].culprit.as_deref(), Some("sodium"));
+}
+
 #[test]
 fn mods_duplicados() {
     let mut input = crash(
