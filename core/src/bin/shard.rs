@@ -2022,11 +2022,29 @@ async fn check_mc_version(core: &Core, out: &Out, mc: &str) -> Result<()> {
 async fn mc_version_warning(core: &Core, mc: &str) -> Result<Option<String>> {
     match core.version_manifest().await {
         Ok(m) if m.find(mc).is_some() => Ok(None),
+        // Sin red el manifiesto es el de la caché, quizá viejo: una versión
+        // posterior a la última que conoce puede haber salido después.
+        Ok(m) if core.http().is_offline() && newer_than(mc, &m.latest.release) => {
+            Ok(Some(format!(
+                "Minecraft {mc} no está en el manifiesto guardado (llega hasta {}) y sin red \
+                 no se puede comprobar que exista",
+                m.latest.release
+            )))
+        }
         Ok(_) => Err(Error::VersionNotFound(mc.to_owned())),
         Err(e) => Ok(Some(format!(
             "no se pudo comprobar que exista Minecraft {mc}: {e}"
         ))),
     }
+}
+
+/// `true` si `mc` es una versión posterior a `latest` (las que no son números,
+/// como los snapshots `24w10a`, no cuentan).
+fn newer_than(mc: &str, latest: &str) -> bool {
+    use lcore::doctor::version::Version;
+    Version::parse(mc)
+        .zip(Version::parse(latest))
+        .is_some_and(|(a, b)| a > b)
 }
 
 fn parse_loader(s: &str) -> Result<LoaderKind> {

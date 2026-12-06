@@ -153,7 +153,8 @@ error: `path` es `null` y hay un aviso.
 
 Comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
 `version_not_found` (3). Sin red ni caché crea la instancia igualmente con un
-aviso.
+aviso. Con `--offline` y el manifiesto de la caché, una versión posterior a la
+última que conoce también se crea con un aviso (el manifiesto puede ser viejo).
 
 ### `doctor <inst> --identify`
 
