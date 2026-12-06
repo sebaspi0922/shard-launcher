@@ -514,6 +514,29 @@ fn estilos_y_escala_de_ui() {
     assert!((a.ui.window().scale_factor() - 1.0).abs() < 1e-4);
 }
 
+/// 1366 × 768 a 200 % (o 150 %): la ventana mínima tiene que caber. La UI
+/// encoge hasta una escala total de 0,8, como a 100 %.
+fn cabe_en_1366x768_con_escala_alta() {
+    let a = home_app("es");
+    for system in [2.0, 1.5] {
+        a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: system });
+        // Ventana mínima: 960 × 600 lógicos son 768 × 480 físicos.
+        resize_physical(&a.ui, 768.0, 480.0);
+        let sf = a.ui.window().scale_factor();
+        assert!((sf - 0.8).abs() < 1e-4, "a {system}: escala total {sf}");
+        let height = by_id(&a.ui, "rail")[0].size().height;
+        assert!((height - 600.0).abs() < 0.01, "a {system}: alto lógico {height}");
+        // Maximizada, sin la barra de tareas: «Jugar» se ve.
+        resize_physical(&a.ui, 1366.0, 728.0);
+        let sf = a.ui.window().scale_factor();
+        let play = &by_id(&a.ui, "hero-play-btn")[0];
+        let bottom = (play.absolute_position().y + play.size().height) * sf;
+        assert!(bottom <= 728.0, "a {system}: Jugar queda fuera ({bottom})");
+    }
+    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
+    resize_physical(&a.ui, 1280.0, 800.0);
+}
+
 /// Borde derecho de un elemento, en píxeles lógicos.
 fn right(e: &ElementHandle) -> f32 {
     e.absolute_position().x + e.size().width
@@ -599,5 +622,6 @@ fn interacciones() {
     sin_cuenta_ni_instancias();
     tooltip_del_rail_tras_la_espera();
     estilos_y_escala_de_ui();
+    cabe_en_1366x768_con_escala_alta();
     se_adapta_al_ancho_de_la_ventana();
 }

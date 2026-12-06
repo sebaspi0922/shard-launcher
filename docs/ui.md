@@ -43,7 +43,7 @@ Bandeja (validado en niri/Wayland, 2026-10-11): `tray_manager` 0.8 usa nativeapi
 
 ## 3. Navegación y pantallas
 
-Ventana sin decoraciones del sistema, de 1280×800 por defecto, redimensionable y con mínimo de 960×600. La barra de título es propia: arrastrar, doble clic para maximizar y botones minimizar/maximizar/cerrar. El cierre sigue `close_behavior` (preguntar, bandeja o salir).
+Ventana sin decoraciones del sistema, de 1280×800 por defecto, redimensionable y con mínimo de 960×600 lógicos. La UI encoge con la ventana hasta una escala total (sistema × UI) de 0,8, así que el mínimo mide 768×480 píxeles físicos con cualquier escala del sistema y cabe en 1366×768 también a 150 % o 200 %. La barra de título es propia: arrastrar, doble clic para maximizar y botones minimizar/maximizar/cerrar. El cierre sigue `close_behavior` (preguntar, bandeja o salir).
 
 Raíl lateral con iconos y etiqueta al pasar el ratón: Inicio, Instancias, Contenido, Servidores, Skins y Ajustes. Abajo, la cuenta activa (cabeza de la skin) con su selector.
 

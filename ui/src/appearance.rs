@@ -18,9 +18,12 @@ fn color(argb: u32) -> slint::Color {
 }
 
 /// Escala de la UI para un tamaño de ventana (`uiScaleFor`): 1 a 1280 × 800,
-/// entre 0,8 y 1,5.
-pub fn ui_scale_for(w: f32, h: f32) -> f32 {
-    (w / 1280.0).min(h / 800.0).clamp(0.8, 1.5)
+/// hasta 1,5. Por abajo, la escala total (sistema × UI) no baja de 0,8: a 150 %
+/// o 200 % la UI puede encoger más, y la ventana mínima (960 × 600 lógicos)
+/// mide siempre 768 × 480 píxeles físicos, que caben en 1366 × 768.
+pub fn ui_scale_for(w: f32, h: f32, system: f32) -> f32 {
+    let floor = 0.8 / system.max(1.0);
+    (w / 1280.0).min(h / 800.0).clamp(floor, 1.5)
 }
 
 /// Fondo que toca según las preferencias (lo que decide `AppBackdrop`).
@@ -189,7 +192,7 @@ impl Appearance {
         let base = self.base_scale.get();
         // Tamaño a la escala del sistema.
         let (sw, sh) = (w * current / base, h * current / base);
-        let u = ui_scale_for(sw, sh);
+        let u = ui_scale_for(sw, sh, base);
         let target = base * u;
         ui.global::<Theme>().set_ui_scale(u);
         self.applied_scale.set(target);
@@ -292,11 +295,13 @@ mod tests {
 
     #[test]
     fn escala_de_ui_como_flutter() {
-        assert_eq!(ui_scale_for(1280.0, 800.0), 1.0);
-        assert_eq!(ui_scale_for(960.0, 600.0), 0.8);
-        assert_eq!(ui_scale_for(1600.0, 800.0), 1.0);
-        assert_eq!(ui_scale_for(1920.0, 1200.0), 1.5);
-        assert_eq!(ui_scale_for(4000.0, 3000.0), 1.5);
+        assert_eq!(ui_scale_for(1280.0, 800.0, 1.0), 1.0);
+        assert_eq!(ui_scale_for(960.0, 600.0, 1.0), 0.8);
+        assert_eq!(ui_scale_for(1600.0, 800.0, 1.0), 1.0);
+        assert_eq!(ui_scale_for(1920.0, 1200.0, 1.0), 1.5);
+        assert_eq!(ui_scale_for(4000.0, 3000.0, 1.0), 1.5);
+        // A 200 % la escala total tampoco baja de 0,8.
+        assert_eq!(ui_scale_for(384.0, 240.0, 2.0), 0.4);
     }
 
     #[test]
