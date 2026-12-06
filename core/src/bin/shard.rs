@@ -819,25 +819,33 @@ async fn main() -> ExitCode {
         Err(e) => {
             let code = exit_code(&e);
             if out.json {
-                let mut body = serde_json::json!({
-                    "error": e.kind(),
-                    "message": e.to_string(),
-                    "exit_code": code,
-                });
-                if let Error::AmbiguousInstance { candidates, .. } = &e {
-                    body["candidates"] = serde_json::json!(candidates);
-                }
-                let warnings = out.take_warnings();
-                if !warnings.is_empty() {
-                    body["warnings"] = serde_json::json!(warnings);
-                }
-                println!("{body}");
+                println!("{}", error_json(&e, &out));
             } else {
                 eprintln!("error: {e}");
             }
             ExitCode::from(code)
         }
     }
+}
+
+/// El error de una orden con `--json` (docs/cli-json.md).
+fn error_json(e: &Error, out: &Out) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "error": e.kind(),
+        "message": e.to_string(),
+        "exit_code": exit_code(e),
+    });
+    if let Error::AmbiguousInstance { candidates, .. } = e {
+        body["candidates"] = serde_json::json!(candidates);
+    }
+    if let Some(backup) = out.take_backup() {
+        body["backup"] = serde_json::json!(backup);
+    }
+    let warnings = out.take_warnings();
+    if !warnings.is_empty() {
+        body["warnings"] = serde_json::json!(warnings);
+    }
+    body
 }
 
 /// Código de salida por clase de error (docs/cli-json.md). El `match` es
@@ -1385,13 +1393,22 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 });
                 return Ok(());
             }
-            let report = match core.content().apply_updates(&instance, dry_run).await {
+            let mut backup = None;
+            let report = match core
+                .content()
+                .apply_updates(&instance, dry_run, &mut backup)
+                .await
+            {
                 Ok(r) => r,
                 Err(e) => {
-                    out.warn(format!(
-                        "si se llegó a aplicar alguna, hay un backup «antes de actualizar \
-                         contenido» en `shard backup list {instance}`"
-                    ));
+                    if let Some(b) = backup {
+                        out.warn(format!(
+                            "actualización a medias; para volver atrás: \
+                             `shard backup restore {instance} {}`",
+                            b.id
+                        ));
+                        out.set_backup(b);
+                    }
                     return Err(e);
                 }
             };
@@ -2738,6 +2755,8 @@ fn print_import(report: &ImportReport, dry_run: bool) {
 struct Out {
     json: bool,
     warnings: std::sync::Mutex<Vec<String>>,
+    /// Backup hecho antes de una orden que falló a medias: va en el JSON de error.
+    backup: std::sync::Mutex<Option<BackupEntry>>,
 }
 
 impl Out {
@@ -2745,7 +2764,16 @@ impl Out {
         Self {
             json,
             warnings: std::sync::Mutex::new(Vec::new()),
+            backup: std::sync::Mutex::new(None),
         }
+    }
+
+    fn set_backup(&self, backup: BackupEntry) {
+        *self.backup.lock().unwrap_or_else(|e| e.into_inner()) = Some(backup);
+    }
+
+    fn take_backup(&self) -> Option<BackupEntry> {
+        self.backup.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Un aviso: a stderr en modo texto, al JSON con `--json`.
@@ -3356,6 +3384,24 @@ mod tests {
         // Sin avisos no se añade la clave.
         let (v, _) = with_warnings(serde_json::json!({"a": 1}), Vec::new());
         assert!(v.get("warnings").is_none());
+    }
+
+    #[test]
+    fn el_error_lleva_el_backup_previo() {
+        let out = Out::new(true);
+        let e = Error::Offline { url: "x".into() };
+        assert!(error_json(&e, &out).get("backup").is_none());
+        out.set_backup(BackupEntry {
+            id: "backup-1".into(),
+            created_at: 1,
+            size_bytes: 0,
+            pinned: false,
+            label: None,
+            automatic: false,
+        });
+        let body = error_json(&e, &out);
+        assert_eq!(body["error"], "offline");
+        assert_eq!(body["backup"]["id"], "backup-1");
     }
 
     #[test]

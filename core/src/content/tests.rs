@@ -874,14 +874,22 @@ async fn aplicar_actualizaciones_hace_backup_antes_y_dry_run_no_toca_nada() {
         .await;
     mount_file(&env.server, "a-2.jar", b"nuevo").await;
 
-    let plan = env.content.apply_updates(&inst.id, true).await.unwrap();
+    let plan = env
+        .content
+        .apply_updates(&inst.id, true, &mut None)
+        .await
+        .unwrap();
     assert!(plan.dry_run);
     assert_eq!(plan.updates.len(), 1);
     assert!(plan.applied.is_empty() && plan.backup.is_none());
     assert!(game.join("mods/a-1.jar").is_file());
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 
-    let done = env.content.apply_updates(&inst.id, false).await.unwrap();
+    let done = env
+        .content
+        .apply_updates(&inst.id, false, &mut None)
+        .await
+        .unwrap();
     assert_eq!(done.applied.len(), 1);
     let backup = done.backup.expect("backup previo");
     let backups = env.core.list_backups(&inst.id).await.unwrap();
@@ -908,6 +916,37 @@ async fn aplicar_actualizaciones_hace_backup_antes_y_dry_run_no_toca_nada() {
         names.iter().any(|n| n.ends_with("mods/a-1.jar")),
         "{names:?}"
     );
+}
+
+#[tokio::test]
+async fn si_una_actualizacion_falla_devuelve_el_backup_previo() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let new = Ver::new("v2", "A", "a-2.jar", b"nuevo");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ sha1_hex(b"viejo"): new.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    // `a-2.jar` no se puede descargar: la actualización falla tras el backup.
+
+    let mut backup = None;
+    env.content
+        .apply_updates(&inst.id, false, &mut backup)
+        .await
+        .unwrap_err();
+    let backup = backup.expect("backup previo");
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].id, backup.id);
 }
 
 #[tokio::test]

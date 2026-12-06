@@ -463,28 +463,13 @@ impl Shard {
         )
     )]
     async fn update_content(&self, Parameters(a): Parameters<DryRunArgs>) -> ToolResult {
-        // Como `Content::apply_updates`, pero con el backup aquí para poder
-        // devolverlo si una actualización falla a medias.
-        let r = async {
-            let content = self.core.content();
-            let mut report = content.apply_updates(&a.instance, true).await?;
-            report.dry_run = a.dry_run;
-            if a.dry_run || report.updates.is_empty() {
-                return Ok(report);
-            }
-            let id = report.instance_id.clone();
-            let backup = self.backup(&id, "antes de actualizar contenido").await?;
-            for u in &report.updates {
-                let updated = content
-                    .apply_update(&id, u)
-                    .await
-                    .map_err(Failed::after(&backup))?;
-                report.applied.push(updated);
-            }
-            report.backup = Some(backup);
-            Ok(report)
-        }
-        .await;
+        let mut backup = None;
+        let r = self
+            .core
+            .content()
+            .apply_updates(&a.instance, a.dry_run, &mut backup)
+            .await
+            .map_err(|error| Failed { error, backup });
         done_after(r)
     }
 
