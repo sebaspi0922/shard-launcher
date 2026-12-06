@@ -452,8 +452,9 @@ impl Core {
     pub async fn diagnose(&self, instance_id: &str) -> Result<DoctorReport> {
         let instance = self.get_instance(instance_id).await?;
         // Una bisección interrumpida deja mods desactivados: primero se deshace.
-        if let Err(e) = self.restore_pending_bisect(instance_id).await {
-            tracing::warn!(error = %e, "no se pudo restaurar la bisección pendiente");
+        match self.restore_pending_bisect(instance_id).await {
+            Ok(r) => bisect::warn_restored(instance_id, r),
+            Err(e) => tracing::warn!(error = %e, "no se pudo restaurar la bisección pendiente"),
         }
         let instance_dir = self.instance_dir(instance_id)?;
         let game_dir = self.instance_game_dir(instance_id)?;

@@ -222,7 +222,10 @@ async fn restaura_una_biseccion_que_quedo_a_medias() {
     as_if_owner_died(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     std::fs::write(game.join("options.txt"), "roto\n").unwrap();
-    assert!(core.restore_pending_bisect(&id).await.unwrap());
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::Restored
+    );
     assert_eq!(
         listing(&game.join("mods")),
         ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
@@ -231,7 +234,10 @@ async fn restaura_una_biseccion_que_quedo_a_medias() {
         std::fs::read_to_string(game.join("options.txt")).unwrap(),
         "keys:modded\n"
     );
-    assert!(!core.restore_pending_bisect(&id).await.unwrap());
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::None
+    );
 }
 
 #[tokio::test]
@@ -387,11 +393,50 @@ async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
 
     // Cuando ese proceso ya no existe, sí se restaura.
     as_if_owner_died(&core, &id);
-    assert!(core.restore_pending_bisect(&id).await.unwrap());
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::Restored
+    );
     assert_eq!(
         listing(&game.join("mods")),
         ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
     );
+}
+
+#[tokio::test]
+async fn una_instantanea_vieja_solo_reactiva_los_mods() {
+    // La bisección murió hace días y desde entonces el usuario cambió sus
+    // ajustes y config/: eso no se pisa, pero los mods vuelven a estar activos.
+    let (_tmp, core, id, game) = setup().await;
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    as_if_owner_died(&core, &id);
+    let path = core.bisect_dir(&id).unwrap().join("state.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["created_at"] = (crate::fsutil::now_secs() - 3 * 24 * 3600).into();
+    std::fs::write(&path, v.to_string()).unwrap();
+    std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+    std::fs::write(game.join("options.txt"), "del usuario\n").unwrap();
+    std::fs::write(game.join("config/a.json"), "{\"x\":2}").unwrap();
+
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::ModsOnly
+    );
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "del usuario\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("config/a.json")).unwrap(),
+        "{\"x\":2}"
+    );
+    assert!(!core.bisect_dir(&id).unwrap().exists());
 }
 
 #[cfg(unix)]

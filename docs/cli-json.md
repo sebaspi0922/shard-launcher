@@ -244,7 +244,9 @@ estaban activos, `options*.txt` y `config/`) y la restaura al terminar, también
 si algo falla. Si el proceso muere a medias, `shard doctor`, jugar o la
 siguiente bisección la restauran primero. Mientras el proceso que la guardó siga
 vivo (su pid va en `state.json`), nadie más la toca: jugar u otra bisección de
-esa instancia dan error (`invalid_input`). Solo renombra `.jar` ↔ `.jar.disabled`; no
+esa instancia dan error (`invalid_input`). Si la instantánea tiene más de una
+hora, solo se reactivan los mods: `options*.txt` y `config/` se dejan como están,
+porque pueden tener cambios del usuario. Solo renombra `.jar` ↔ `.jar.disabled`; no
 borra nada ni abre mundos.
 
 ```json

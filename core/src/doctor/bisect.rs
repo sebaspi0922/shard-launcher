@@ -6,7 +6,9 @@
 //! y `config/`). Al terminar, falle lo que falle, se restaura; si el proceso
 //! muere a medias, la siguiente llamada a `diagnose`, `launch` o a la bisección
 //! la restaura primero. Mientras el proceso que la guardó viva (su pid va en
-//! `state.json`), nadie más la toca: jugar u otra bisección dan error.
+//! `state.json`), nadie más la toca: jugar u otra bisección dan error. Si la
+//! instantánea tiene más de [`STALE_AFTER`], solo se reactivan los mods: los
+//! ajustes y `config/` pueden ser cambios del usuario de después.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,6 +34,34 @@ const MENU_MARKERS: [&str; 2] = ["sound engine started", "openal initialized"];
 const LOAD_ERROR_MARKERS: [&str; 2] = ["loadingerrorscreen", "failed to complete lifecycle event"];
 /// Tras llegar al menú se espera esto por si se cierra enseguida.
 const GRACE: Duration = Duration::from_secs(8);
+/// Una instantánea más vieja que esto no pisa `config/` ni `options*.txt`.
+pub const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// Qué hizo `restore_pending_bisect`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingBisect {
+    /// No había bisección a medias.
+    None,
+    /// Mods, ajustes y `config/` vuelven a como estaban.
+    Restored,
+    /// Instantánea vieja: solo se reactivaron los mods.
+    ModsOnly,
+}
+
+/// Avisa en el log de lo que se restauró de una bisección a medias.
+pub(crate) fn warn_restored(instance_id: &str, r: PendingBisect) {
+    match r {
+        PendingBisect::None => {}
+        PendingBisect::Restored => {
+            tracing::warn!(instance = instance_id, "bisección a medias restaurada");
+        }
+        PendingBisect::ModsOnly => tracing::warn!(
+            instance = instance_id,
+            "bisección a medias de hace más de una hora: se reactivaron los mods; \
+             config/ y options*.txt se dejan como están"
+        ),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
@@ -332,13 +362,13 @@ impl Core {
         Ok(self.instance_dir(instance_id)?.join(SNAPSHOT_DIR))
     }
 
-    /// Si quedó una bisección a medias, deja la instancia como estaba.
-    /// Devuelve `true` si había algo que restaurar. Si la bisección sigue en
-    /// curso (su proceso vive), no toca nada y devuelve un error.
-    pub async fn restore_pending_bisect(&self, instance_id: &str) -> Result<bool> {
+    /// Si quedó una bisección a medias, deja la instancia como estaba (solo
+    /// los mods si la instantánea es de hace más de [`STALE_AFTER`]). Si la
+    /// bisección sigue en curso (su proceso vive), no toca nada y devuelve un error.
+    pub async fn restore_pending_bisect(&self, instance_id: &str) -> Result<PendingBisect> {
         let dir = self.bisect_dir(instance_id)?;
         let Some(snap) = read_json::<Snapshot>(&dir.join("state.json")).await? else {
-            return Ok(false);
+            return Ok(PendingBisect::None);
         };
         if owner_alive(&snap) {
             return Err(Error::InvalidInput(format!(
@@ -346,7 +376,16 @@ impl Core {
                 snap.pid.unwrap_or_default()
             )));
         }
-        self.restore_bisect_snapshot(instance_id, snap).await
+        let age = crate::fsutil::now_secs().saturating_sub(snap.created_at);
+        if age > STALE_AFTER.as_secs() as i64 {
+            let mods_dir = self.instance_game_dir(instance_id)?.join("mods");
+            let enabled: BTreeSet<String> = snap.enabled.iter().cloned().collect();
+            set_enabled(&mods_dir, &snap.enabled, &enabled).await?;
+            remove_dir_if_exists(&dir).await?;
+            return Ok(PendingBisect::ModsOnly);
+        }
+        self.restore_bisect_snapshot(instance_id, snap).await?;
+        Ok(PendingBisect::Restored)
     }
 
     /// Restaura la instantánea sin mirar el candado (la usa quien la guardó).
