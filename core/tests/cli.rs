@@ -107,10 +107,21 @@ fn instance_create_valida_la_version_de_minecraft() {
     let data = dir.path();
     seed_manifest(data);
 
-    let bad = shard(data, &["instance", "create", "Rara", "--mc", "9.9.9"]);
+    // Anterior a la última del manifiesto y no está: no existe.
+    let bad = shard(data, &["instance", "create", "Rara", "--mc", "1.20.9"]);
     assert_eq!(bad.code, 3);
     assert_eq!(bad.json["error"], "version_not_found");
     assert_eq!(shard(data, &["instance", "list"]).json, json!([]));
+
+    // Posterior a la última que conoce la caché: sin red puede existir ya, así
+    // que se crea con un aviso.
+    let newer = shard(data, &["instance", "create", "Nueva", "--mc", "1.21.2"]);
+    assert_eq!(newer.code, 0, "{} {}", newer.json, newer.stderr);
+    let warnings = newer.json["warnings"].as_array().expect("warnings");
+    assert!(
+        warnings[0].as_str().unwrap().contains("1.21.2"),
+        "{warnings:?}"
+    );
 
     let ok = shard(data, &["instance", "create", "Buena", "--mc", "1.21.1"]);
     assert_eq!(ok.code, 0, "{}", ok.stderr);
