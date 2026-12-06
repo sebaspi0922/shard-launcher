@@ -700,8 +700,13 @@ impl Content {
     /// Aplica todas las actualizaciones de la instancia con un backup antes
     /// (falla sin tocar nada si el backup no se puede hacer, p. ej. con el
     /// juego abierto). Con `dry_run` solo dice qué haría. Si una actualización
-    /// falla, para ahí: el backup sigue en la lista de la instancia.
-    pub async fn apply_updates(&self, instance: &str, dry_run: bool) -> Result<UpdatesReport> {
+    /// falla, para ahí: `backup` queda con el backup previo para volver atrás.
+    pub async fn apply_updates(
+        &self,
+        instance: &str,
+        dry_run: bool,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<UpdatesReport> {
         let inst = self.core.find_instance(instance).await?;
         let updates = self.check_updates(&inst.id).await?;
         let mut report = UpdatesReport {
@@ -714,32 +719,22 @@ impl Content {
         if dry_run || report.updates.is_empty() {
             return Ok(report);
         }
-        let backup = self
-            .core
-            .create_backup(
-                &inst.id,
-                BackupRequest {
-                    label: Some("antes de actualizar contenido".into()),
-                    pinned: false,
-                    automatic: false,
-                },
-            )
-            .await?;
+        let made = backup.insert(
+            self.core
+                .create_backup(
+                    &inst.id,
+                    BackupRequest {
+                        label: Some("antes de actualizar contenido".into()),
+                        pinned: false,
+                        automatic: false,
+                    },
+                )
+                .await?,
+        );
+        report.backup = Some(made.clone());
         for u in &report.updates {
-            match self.apply_update(&inst.id, u).await {
-                Ok(done) => report.applied.push(done),
-                Err(e) => {
-                    tracing::warn!(
-                        instance = %inst.id,
-                        backup = %backup.id,
-                        applied = report.applied.len(),
-                        "actualización a medias; el backup previo permite volver atrás"
-                    );
-                    return Err(e);
-                }
-            }
+            report.applied.push(self.apply_update(&inst.id, u).await?);
         }
-        report.backup = Some(backup);
         Ok(report)
     }
 

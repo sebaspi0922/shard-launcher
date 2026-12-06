@@ -21,6 +21,8 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 
 - `error` es estable (`lcore::Error::kind`); decide con él, no con `message`.
 - `candidates` solo aparece en `ambiguous_instance`.
+- `backup` aparece si la orden hizo un backup y falló después (`content updates
+  --apply`): sirve para `shard backup restore`.
 - `warnings` aparece si hubo avisos antes del error.
 - Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
   (código 2).
@@ -109,7 +111,8 @@ nada. Con `--dry-run` solo lista.
 }
 ```
 
-Para volver atrás: `shard backup restore <inst> <backup.id>`.
+Para volver atrás: `shard backup restore <inst> <backup.id>`. Si una
+actualización falla después del backup, el JSON de error lo lleva en `backup`.
 
 ### `modpack install <archivo|url> [--name N] [--dry-run]`
 
