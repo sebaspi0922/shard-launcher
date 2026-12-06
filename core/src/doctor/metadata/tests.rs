@@ -531,3 +531,36 @@ fn un_metadato_enorme_se_ignora() {
     let j = read("gordo.jar", jar(&[("fabric.mod.json", meta.as_bytes())]));
     assert!(mods(&j).is_empty());
 }
+
+/// Caso real (JEI 19.76): pide `minecraft [1.21, 1.21.1)` y NeoForge 1.21.1 lo
+/// carga, porque FML acepta los mods de 1.21 en 1.21.1.
+#[test]
+fn neoforge_1_21_1_acepta_mods_de_1_21() {
+    let toml = r#"
+modLoader="javafml"
+loaderVersion="[4,)"
+[[mods]]
+modId="jei"
+version="19.76.1.484"
+[[dependencies.jei]]
+modId="minecraft"
+type="required"
+versionRange="[1.21, 1.21.1)"
+"#;
+    let jars = vec![read(
+        "jei.jar",
+        jar(&[("META-INF/neoforge.mods.toml", toml.as_bytes())]),
+    )];
+    let t = Target {
+        mc: "1.21.1",
+        loader: LoaderKind::NeoForge,
+        loader_version: Some("21.1.268"),
+    };
+    assert_eq!(kinds(&check(&jars, &t, &[])), Vec::<&str>::new());
+    // En 1.21.2 ya no vale.
+    let t = Target { mc: "1.21.2", ..t };
+    assert_eq!(
+        kinds(&check(&jars, &t, &[])),
+        ["dependency_version_mismatch"]
+    );
+}

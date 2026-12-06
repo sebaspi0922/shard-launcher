@@ -514,6 +514,25 @@ fn platform_version<'a>(id: &str, t: &Target<'a>) -> Option<Option<&'a str>> {
     }
 }
 
+/// ¿Acepta el loader la versión `have` de la plataforma para `dep`? Forge y
+/// NeoForge tienen una tabla de compatibilidad (`VersionSupportMatrix` de FML):
+/// si el rango no incluye la versión real, prueban también con estas.
+fn platform_matches(dep: &Rule, have: &str, t: &Target) -> Option<bool> {
+    let also: &[&str] = match (t.loader, t.mc, dep.id.as_str()) {
+        // NeoForge 1.21.1 carga los mods de 1.21.
+        (LoaderKind::NeoForge, "1.21.1", "minecraft") => &["1.21"],
+        (LoaderKind::NeoForge, "1.21.1", "neoforge") => &["21.0.166"],
+        (LoaderKind::Forge, "1.19.2", "minecraft") => &["1.19.1"],
+        (LoaderKind::Forge, "1.19.2", "forge") => &["42.0.9"],
+        (LoaderKind::Forge, "1.20.1", "forge") => &["47.1.79"],
+        _ => &[],
+    };
+    match dep.matches(have) {
+        Some(false) if dep.maven && also.iter().any(|v| dep.matches(v) == Some(true)) => Some(true),
+        r => r,
+    }
+}
+
 /// ¿El loader de la instancia carga este formato?
 fn format_loads(format: MetaFormat, t: &Target, all: &[&ModMeta], meta: &ModMeta) -> bool {
     let connector = all.iter().any(|m| m.id == "connector");
@@ -715,7 +734,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
         .iter()
         .filter(|m| {
             m.depends.iter().any(|d| {
-                matches!(platform_version(&d.id, t), Some(Some(have)) if d.matches(have) == Some(false))
+                matches!(platform_version(&d.id, t), Some(Some(have)) if platform_matches(d, have, t) == Some(false))
             })
         })
         .map(|m| m.file.as_str())
@@ -742,7 +761,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
         for dep in &m.depends {
             if let Some(platform) = platform_version(&dep.id, t) {
                 let Some(have) = platform else { continue };
-                if dep.matches(have) == Some(false) {
+                if platform_matches(dep, have, t) == Some(false) {
                     let what = if dep.id == "minecraft" {
                         format!("Minecraft {}", dep.describe())
                     } else {
