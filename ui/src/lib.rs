@@ -7,6 +7,8 @@ pub mod accent;
 pub mod accounts;
 pub mod accounts_backend;
 pub mod appearance;
+#[cfg(target_os = "linux")]
+pub mod autostart_linux;
 pub mod arb;
 pub mod art;
 pub mod backdrop;

@@ -77,23 +77,15 @@ pub fn copy_background(src: &Path, dir: &Path) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-/// Autoarranque con la sesión: `.desktop` en `~/.config/autostart` (Linux),
-/// registro (Windows) o LaunchAgent (macOS), con `--background`. En una
-/// AppImage el ejecutable cambia en cada montaje y en Flatpak la ruta interna
-/// no existe fuera: se usa `$APPIMAGE` o `flatpak run <id>`.
+/// Autoarranque con la sesión en Windows (registro) y macOS (LaunchAgent), con
+/// `--background`. En Linux lo lleva `autostart_linux` (directorio XDG,
+/// `Exec` escapado e `Icon=`).
+#[cfg(not(target_os = "linux"))]
 fn autostart() -> Result<auto_launch::AutoLaunch, String> {
-    let path = match (std::env::var("FLATPAK_ID"), std::env::var("APPIMAGE")) {
-        (Ok(id), _) => format!("flatpak run {id}"),
-        (_, Ok(appimage)) => appimage,
-        _ => std::env::current_exe().map_err(|e| e.to_string())?.display().to_string(),
-    };
-    // Exec del .desktop y valor del registro de Windows (`ruta args`): una
-    // ruta con espacios (C:\Program Files\…) va entre comillas.
-    let path = if cfg!(any(target_os = "linux", windows)) && path.contains(' ') && !path.starts_with("flatpak ") {
-        format!("\"{path}\"")
-    } else {
-        path
-    };
+    let path = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
+    // Valor del registro de Windows (`ruta args`): una ruta con espacios
+    // (C:\Program Files\…) va entre comillas.
+    let path = if cfg!(windows) && path.contains(' ') { format!("\"{path}\"") } else { path };
     auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Shard")
         .set_app_path(&path)
@@ -101,6 +93,21 @@ fn autostart() -> Result<auto_launch::AutoLaunch, String> {
         .build()
         .map_err(|e| e.to_string())
 }
+
+#[cfg(not(target_os = "linux"))]
+fn autostart_is_enabled() -> Result<bool, String> {
+    autostart()?.is_enabled().map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn autostart_set(on: bool) -> Result<bool, String> {
+    let a = autostart()?;
+    if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())?;
+    a.is_enabled().map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+use crate::autostart_linux::{is_enabled as autostart_is_enabled, set as autostart_set};
 
 impl SettingsActions for CoreSettings {
     fn load(&self, req: u64) {
@@ -139,12 +146,15 @@ impl SettingsActions for CoreSettings {
     }
 
     fn autostart_supported(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return true;
+        #[cfg(not(target_os = "linux"))]
         auto_launch::AutoLaunch::is_support()
     }
 
     fn load_autostart(&self) {
         self.backend.rt.spawn_blocking(|| {
-            let on = autostart().and_then(|a| a.is_enabled().map_err(|e| e.to_string())).unwrap_or_else(|e| {
+            let on = autostart_is_enabled().unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "no se pudo leer el autoarranque");
                 false
             });
@@ -155,12 +165,7 @@ impl SettingsActions for CoreSettings {
     fn set_autostart(&self, on: bool) {
         let lang = self.lang.clone();
         self.backend.rt.spawn_blocking(move || {
-            let r = autostart()
-                .and_then(|a| {
-                    if on { a.enable() } else { a.disable() }.map_err(|e| e.to_string())?;
-                    a.is_enabled().map_err(|e| e.to_string())
-                })
-                .map_err(|e| invalid(&lang, format!("autoarranque: {e}")));
+            let r = autostart_set(on).map_err(|e| invalid(&lang, format!("autoarranque: {e}")));
             settings::post(move |s| s.autostart_set(r));
         });
     }

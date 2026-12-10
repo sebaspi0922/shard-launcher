@@ -262,7 +262,7 @@ impl Core {
         let tasks: Vec<DownloadTask> = index
             .objects
             .values()
-            .filter(|o| o.hash.len() > 2 && o.hash.chars().all(|c| c.is_ascii_hexdigit()))
+            .filter(|o| is_object_hash(&o.hash))
             .map(|o| {
                 let prefix = &o.hash[..2];
                 DownloadTask {
@@ -347,15 +347,18 @@ impl Core {
     }
 }
 
-/// Enlace duro (o copia) de `src` en `dst` si `dst` falta o difiere en tamaño.
+/// Enlace duro (o copia) de `src` en `dst` si `dst` falta o difiere de `src`.
+///
+/// No basta con el tamaño: al reparar, `src` se vuelve a descargar con un
+/// rename, el enlace duro se rompe y `dst` puede quedarse con el jar corrupto
+/// del mismo tamaño.
 async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
-    let src_len = tokio::fs::metadata(src)
+    let src_meta = tokio::fs::metadata(src)
         .await
-        .map_err(|e| Error::io(src, e))?
-        .len();
-    if tokio::fs::metadata(dst)
-        .await
-        .is_ok_and(|m| m.len() == src_len)
+        .map_err(|e| Error::io(src, e))?;
+    if let Ok(dst_meta) = tokio::fs::metadata(dst).await
+        && dst_meta.len() == src_meta.len()
+        && (same_file(&src_meta, &dst_meta) || sha1_file(src).await? == sha1_file(dst).await?)
     {
         return Ok(());
     }
@@ -373,7 +376,30 @@ async fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Mismo fichero en disco (enlace duro vigente). Fuera de Unix no se sabe y
+/// se compara el contenido.
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Hash de un objeto de assets utilizable como ruta `objects/<xx>/<hash>`.
+fn is_object_hash(hash: &str) -> bool {
+    hash.len() > 2 && hash.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 async fn copy_object(objects: &Path, hash: &str, dest: &Path) -> Result<()> {
+    if !is_object_hash(hash) {
+        return Err(Error::InvalidInput(format!(
+            "hash de asset no válido: {hash:?}"
+        )));
+    }
     let src = objects.join(&hash[..2]).join(hash);
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent)
@@ -443,4 +469,344 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
         std::io::copy(&mut entry, &mut f).map_err(|e| Error::io(&out, e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::Options;
+    use crate::secrets::MemoryStore;
+
+    fn sha1_hex(data: &[u8]) -> String {
+        hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
+    }
+
+    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            for (name, data) in entries {
+                zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(data).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    async fn offline_core(dir: &Path) -> Core {
+        Core::open(Options {
+            data_dir: Some(dir.to_path_buf()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap()
+    }
+
+    fn write(path: &Path, data: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+    }
+
+    const URL: &str = "http://sin-red.invalid/x";
+    const CLIENTE: &[u8] = b"jar del cliente";
+    const SONIDO: &[u8] = b"OggS sonido";
+
+    /// Deja en disco una versión base (con cliente, una librería, natives
+    /// antiguos e índice de assets `virtual` + `map_to_resources`) y un perfil
+    /// de loader que hereda de ella. Todo con tamaños reales, sin red.
+    fn preparar_versiones(core: &Core) {
+        let paths = core.paths();
+        let natives_jar = zip_bytes(&[
+            ("libnativo.so", b"nativo"),
+            ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0"),
+        ]);
+        write(
+            &paths.versions_dir().join("1.0-base").join("1.0-base.jar"),
+            CLIENTE,
+        );
+        write(&paths.libraries_dir().join("org/t/a/1/a-1.jar"), b"aaa");
+        write(&paths.libraries_dir().join("org/t/c/1/c-1.jar"), b"ccc");
+        write(
+            &paths.libraries_dir().join("org/t/nat/1/nat-1-natives.jar"),
+            &natives_jar,
+        );
+
+        let hash = sha1_hex(SONIDO);
+        write(
+            &paths
+                .assets_dir()
+                .join("objects")
+                .join(&hash[..2])
+                .join(&hash),
+            SONIDO,
+        );
+        let index = serde_json::to_vec(&json!({
+            "virtual": true,
+            "map_to_resources": true,
+            "objects": { "sound/a.ogg": { "hash": hash, "size": SONIDO.len() } }
+        }))
+        .unwrap();
+        write(&paths.assets_dir().join("indexes/legacy.json"), &index);
+
+        let base = json!({
+            "id": "1.0-base",
+            "downloads": { "client": { "url": URL, "sha1": sha1_hex(CLIENTE), "size": CLIENTE.len() } },
+            "assetIndex": { "id": "legacy", "url": URL, "sha1": sha1_hex(&index), "size": index.len() },
+            "libraries": [
+                { "name": "org.t:a:1", "downloads": { "artifact": { "path": "org/t/a/1/a-1.jar", "url": URL, "size": 3 } } },
+                {
+                    "name": "org.t:nat:1",
+                    "natives": { "linux": "natives", "osx": "natives", "windows": "natives" },
+                    "extract": { "exclude": ["META-INF/"] },
+                    "downloads": { "classifiers": { "natives": { "path": "org/t/nat/1/nat-1-natives.jar", "url": URL } } }
+                }
+            ]
+        });
+        // `org.t:b` apunta al mismo jar que `org.t:a`: el classpath no lo repite.
+        let loader = json!({
+            "id": "1.0-loader",
+            "inheritsFrom": "1.0-base",
+            "libraries": [
+                { "name": "org.t:b:1", "downloads": { "artifact": { "path": "org/t/a/1/a-1.jar", "url": URL, "size": 3 } } },
+                { "name": "org.t:c:1", "downloads": { "artifact": { "path": "org/t/c/1/c-1.jar", "url": URL, "size": 3 } } }
+            ]
+        });
+        for v in [base, loader] {
+            let id = v["id"].as_str().unwrap();
+            write(
+                &paths.versions_dir().join(id).join(format!("{id}.json")),
+                &serde_json::to_vec(&v).unwrap(),
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn instala_un_loader_sin_red() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = offline_core(dir.path()).await;
+        preparar_versiones(&core);
+        let paths = core.paths();
+
+        assert_eq!(
+            core.base_version_id("1.0-loader").await.unwrap(),
+            "1.0-base"
+        );
+        assert_eq!(core.base_version_id("1.0-base").await.unwrap(), "1.0-base");
+        assert_eq!(
+            core.base_version_id("no-existe").await.unwrap(),
+            "no-existe"
+        );
+
+        let installed = core
+            .install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+
+        // El cliente se usa con el nombre del loader y con el contenido del base.
+        let loader_jar = paths
+            .versions_dir()
+            .join("1.0-loader")
+            .join("1.0-loader.jar");
+        assert_eq!(installed.client_jar, loader_jar);
+        assert_eq!(std::fs::read(&loader_jar).unwrap(), CLIENTE);
+
+        // Classpath en orden (hijo primero) y sin el jar repetido.
+        assert_eq!(
+            installed.classpath,
+            [
+                paths.libraries_dir().join("org/t/a/1/a-1.jar"),
+                paths.libraries_dir().join("org/t/c/1/c-1.jar"),
+            ]
+        );
+
+        // Natives extraídos respetando `exclude`, con su sello.
+        let natives = paths.natives_dir().join("1.0-loader");
+        assert_eq!(installed.natives_dir, natives);
+        assert_eq!(
+            std::fs::read(natives.join("libnativo.so")).unwrap(),
+            b"nativo"
+        );
+        assert!(!natives.join("META-INF").exists());
+        assert!(natives.join(".extracted").is_file());
+
+        // Índice `virtual`: copia en `assets/virtual/<id>`.
+        let virtual_dir = paths.assets_dir().join("virtual").join("legacy");
+        assert_eq!(installed.assets.game_assets, virtual_dir);
+        assert_eq!(
+            std::fs::read(virtual_dir.join("sound/a.ogg")).unwrap(),
+            SONIDO
+        );
+
+        // `map_to_resources`: copia en `<gameDir>/resources`.
+        assert!(installed.assets.map_to_resources);
+        let game = dir.path().join("juego");
+        core.map_assets_to_resources(&installed.assets, &game)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(game.join("resources/sound/a.ogg")).unwrap(),
+            SONIDO
+        );
+    }
+
+    #[tokio::test]
+    async fn natives_se_extraen_una_sola_vez_por_sello() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = offline_core(dir.path()).await;
+        preparar_versiones(&core);
+        let natives = core.paths().natives_dir().join("1.0-loader");
+        let so = natives.join("libnativo.so");
+
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        std::fs::write(&so, b"tocado").unwrap();
+
+        // Mismo jar de natives: no se vuelve a extraer.
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&so).unwrap(), b"tocado");
+
+        // Otro jar de natives: el sello ya no coincide y se extrae de nuevo.
+        write(
+            &core
+                .paths()
+                .libraries_dir()
+                .join("org/t/nat/1/nat-1-natives.jar"),
+            &zip_bytes(&[("libnativo.so", b"nativo v2")]),
+        );
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&so).unwrap(), b"nativo v2");
+    }
+
+    #[tokio::test]
+    async fn falta_libreria_generada_por_el_instalador() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = offline_core(dir.path()).await;
+        preparar_versiones(&core);
+        let perfil = json!({
+            "id": "1.0-forge",
+            "inheritsFrom": "1.0-base",
+            "libraries": [
+                { "name": "org.t:generada:1", "downloads": { "artifact": { "path": "org/t/generada/1/generada-1.jar", "url": "" } } }
+            ]
+        });
+        core.save_version_json(&serde_json::to_vec(&perfil).unwrap())
+            .await
+            .unwrap();
+        let err = core
+            .install_version("1.0-forge", Verify::Size)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("org.t:generada:1"),
+            "error inesperado: {err}"
+        );
+    }
+
+    /// Reparar (`Verify::Full`) baja el jar base de nuevo con un rename, lo que
+    /// rompe el enlace duro: la copia del loader, del mismo tamaño pero corrupta,
+    /// tiene que reemplazarse.
+    #[tokio::test]
+    async fn link_or_copy_reemplaza_destino_del_mismo_tamano() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("base.jar");
+        let dst = dir.path().join("loader").join("loader.jar");
+        write(&src, b"bueno");
+        write(&dst, b"malo!");
+
+        link_or_copy(&src, &dst).await.unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
+
+        // Sin destino: se crea.
+        std::fs::remove_file(&dst).unwrap();
+        link_or_copy(&src, &dst).await.unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"bueno");
+    }
+
+    /// Un índice de assets con hashes raros (cortos, no ASCII o con `..`) da
+    /// error, no pánico ni lecturas fuera de `objects/`.
+    #[tokio::test]
+    async fn hashes_invalidos_en_el_indice_dan_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = offline_core(dir.path()).await;
+        let root = core.paths().assets_dir();
+        // Fuera de `objects/`: `objects/..` + `../secreto` = `<root>/../secreto`.
+        write(&dir.path().join("secreto"), b"privado");
+        std::fs::create_dir_all(root.join("objects")).unwrap();
+        let game = dir.path().join("juego");
+        for hash in ["a", "aé", "../secreto"] {
+            let index = json!({
+                "map_to_resources": true,
+                "objects": { "robado.txt": { "hash": hash, "size": 7 } }
+            });
+            write(
+                &root.join("indexes/raro.json"),
+                &serde_json::to_vec(&index).unwrap(),
+            );
+            let layout = AssetsLayout {
+                index_name: "raro".into(),
+                root: root.clone(),
+                game_assets: root.clone(),
+                map_to_resources: true,
+            };
+            let res = core.map_assets_to_resources(&layout, &game).await;
+            assert!(res.is_err(), "{hash:?} debería fallar");
+            assert!(!game.join("resources/robado.txt").exists(), "{hash:?}");
+        }
+    }
+
+    #[test]
+    fn extract_zip_respeta_exclude_y_rechaza_zip_slip() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("n.jar");
+        write(
+            &archive,
+            &zip_bytes(&[
+                ("ok.so", b"ok"),
+                ("sub/dir/b.so", b"b"),
+                ("META-INF/x.sf", b"firma"),
+                ("../fuera.so", b"malo"),
+                ("/abs.so", b"malo"),
+            ]),
+        );
+        let dest = dir.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        extract_zip(&archive, &dest, &["META-INF/".into()]).unwrap();
+
+        assert_eq!(std::fs::read(dest.join("ok.so")).unwrap(), b"ok");
+        assert_eq!(std::fs::read(dest.join("sub/dir/b.so")).unwrap(), b"b");
+        assert!(!dest.join("META-INF").exists());
+        assert!(!dir.path().join("fuera.so").exists());
+        assert!(!Path::new("/abs.so").exists());
+    }
+
+    #[test]
+    fn extract_zip_de_algo_que_no_es_zip_da_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("roto.jar");
+        write(&archive, b"esto no es un zip");
+        assert!(extract_zip(&archive, dir.path(), &[]).is_err());
+    }
+
+    #[test]
+    fn dedup_conserva_el_primero_y_el_orden() {
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(
+            dedup(vec![p("b"), p("a"), p("b"), p("c"), p("a")]),
+            [p("b"), p("a"), p("c")]
+        );
+    }
 }
