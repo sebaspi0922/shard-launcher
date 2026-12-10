@@ -1468,6 +1468,76 @@ async fn borrar_archivos_solo_los_permitidos() {
 }
 
 #[tokio::test]
+async fn borrar_archivos_no_reinterpreta_rutas_raras() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Rutas".into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    // Cada ruta, si se descartaran `..` o la raíz, apuntaría a uno de estos.
+    for f in ["options.txt", "config/options.txt", "config/x"] {
+        write(&game.join(f), "x");
+    }
+    for bad in [
+        "config/../options.txt",
+        "../options.txt",
+        "/config/x",
+        "/options.txt",
+    ] {
+        let r = core
+            .apply_fix(
+                &inst.id,
+                &FixAction::DeleteInstanceFile {
+                    relative_path: bad.into(),
+                },
+            )
+            .await;
+        assert!(r.is_err(), "{bad:?} debería rechazarse");
+    }
+    for f in ["options.txt", "config/options.txt", "config/x"] {
+        assert!(game.join(f).exists(), "{f} no debería haberse borrado");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn borrar_archivos_no_sigue_enlaces_fuera_de_la_instancia() {
+    let dir = tempfile::tempdir().unwrap();
+    let fuera = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Enlaces".into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    std::fs::create_dir_all(&game).unwrap();
+    write(&fuera.path().join("importante.txt"), "x");
+    write(&fuera.path().join("sub/otro.txt"), "x");
+    std::os::unix::fs::symlink(fuera.path(), game.join("config")).unwrap();
+    for bad in ["config/importante.txt", "config/sub", "config/sub/otro.txt"] {
+        let r = core
+            .apply_fix(
+                &inst.id,
+                &FixAction::DeleteInstanceFile {
+                    relative_path: bad.into(),
+                },
+            )
+            .await;
+        assert!(r.is_err(), "{bad:?} debería rechazarse");
+    }
+    assert!(fuera.path().join("importante.txt").exists());
+    assert!(fuera.path().join("sub/otro.txt").exists());
+}
+
+#[tokio::test]
 async fn limpia_los_bloqueos_de_mundo() {
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path()).await;
