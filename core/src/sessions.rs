@@ -154,54 +154,228 @@ mod tests {
     use crate::secrets::MemoryStore;
     use std::sync::Arc;
 
-    #[tokio::test]
-    async fn suma_partidas_huerfanas() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = Core::open(Options {
-            data_dir: Some(dir.path().to_path_buf()),
+    async fn core_vacio(dir: &Path) -> Core {
+        Core::open(Options {
+            data_dir: Some(dir.to_path_buf()),
             secrets: Some(Arc::new(MemoryStore::default())),
             offline: true,
             ..Options::default()
         })
         .await
-        .unwrap();
-        let inst = core
-            .create_instance(NewInstance {
-                name: "X".into(),
-                game: GameVersion {
-                    mc: "1.20.1".into(),
-                    loader: LoaderKind::Vanilla,
-                    loader_version: None,
-                },
-            })
-            .await
-            .unwrap();
+        .unwrap()
+    }
+
+    async fn nueva_instancia(core: &Core, name: &str) -> String {
+        core.create_instance(NewInstance {
+            name: name.into(),
+            game: GameVersion {
+                mc: "1.20.1".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+            },
+        })
+        .await
+        .unwrap()
+        .id
+    }
+
+    /// Pid que ningún sistema asigna en la práctica (Linux no pasa de 2^22 y Windows
+    /// usa múltiplos de 4 pequeños). No vale `u32::MAX`: sysinfo lo convierte en -1.
+    const NO_EXISTE: u32 = i32::MAX as u32 - 3;
+
+    fn abierta(started_at: i64, pid: Option<u32>) -> LaunchRecord {
+        LaunchRecord { started_at, pid, running: true, ended_at: None }
+    }
+
+    /// Escribe `logs/latest.log` con la fecha de modificación indicada.
+    fn log_con_mtime(core: &Core, id: &str, secs: i64) {
+        let logs = core.instance_game_dir(id).unwrap().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let file = std::fs::File::create(logs.join("latest.log")).unwrap();
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64);
+        file.set_modified(t).unwrap();
+    }
+
+    #[tokio::test]
+    async fn suma_partidas_huerfanas() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
         // Un pid que no es el juego (el de este test) no cuenta como vivo.
         let started = now_secs() - 600;
-        core.write_launch_record(
-            &inst.id,
-            &LaunchRecord {
-                started_at: started,
-                pid: Some(std::process::id()),
-                running: true,
-                ended_at: None,
-            },
-        )
-        .await
-        .unwrap();
-        let logs = core.instance_game_dir(&inst.id).unwrap().join("logs");
+        core.write_launch_record(&id, &abierta(started, Some(std::process::id()))).await.unwrap();
+        let logs = core.instance_game_dir(&id).unwrap().join("logs");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("latest.log"), "x").unwrap();
 
+        assert!(!core.is_instance_running(&id).await);
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
-        let after = core.get_instance(&inst.id).await.unwrap();
+        let after = core.get_instance(&id).await.unwrap();
         assert!(
             (590..=700).contains(&after.playtime_seconds),
             "{}",
             after.playtime_seconds
         );
-        assert!(!core.last_launch(&inst.id).await.unwrap().unwrap().running);
+        let record = core.last_launch(&id).await.unwrap().unwrap();
+        assert!(!record.running);
+        assert_eq!(record.pid, Some(std::process::id()), "el pid se conserva");
+        assert_eq!(after.last_played, record.ended_at);
         // Segunda pasada: nada que hacer.
         assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, after.playtime_seconds);
+    }
+
+    #[tokio::test]
+    async fn sin_registro_o_sin_proceso_no_esta_en_marcha() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        assert!(!core.is_instance_running(&id).await, "sin registro");
+        assert!(!core.is_instance_running("no-existe").await, "instancia inexistente");
+
+        // Pid que no existe y registro sin pid.
+        for pid in [Some(NO_EXISTE), None] {
+            core.write_launch_record(&id, &abierta(now_secs() - 60, pid)).await.unwrap();
+            assert!(!core.is_instance_running(&id).await, "{pid:?}");
+        }
+        // Consultar no cierra el registro: eso solo lo hace la reconciliación.
+        assert!(core.last_launch(&id).await.unwrap().unwrap().running);
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
+    }
+
+    #[tokio::test]
+    async fn la_partida_vigilada_por_este_proceso_cuenta_y_no_se_reconcilia() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        core.write_launch_record(&id, &abierta(now_secs() - 60, Some(NO_EXISTE))).await.unwrap();
+        core.inner.games.lock().await.insert(
+            7,
+            crate::launch::GameInfo { game_id: 7, instance_id: id.clone(), pid: Some(NO_EXISTE), started_at: 0 },
+        );
+        assert!(core.is_instance_running(&id).await);
+        // La cierra la tarea que la vigila, no la reconciliación.
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+        assert!(core.last_launch(&id).await.unwrap().unwrap().running);
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
+    }
+
+    #[tokio::test]
+    async fn log_anterior_al_inicio_cierra_sin_sumar_tiempo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
+        // El log es de una partida anterior: el juego murió antes de escribirlo.
+        log_con_mtime(&core, &id, started - 3600);
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        let record = core.last_launch(&id).await.unwrap().unwrap();
+        assert_eq!(record.ended_at, Some(started));
+        let after = core.get_instance(&id).await.unwrap();
+        assert_eq!(after.playtime_seconds, 0);
+        assert_eq!(after.last_played, Some(started));
+    }
+
+    #[tokio::test]
+    async fn sin_log_cierra_en_el_inicio() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ended_at, Some(started));
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
+    }
+
+    #[tokio::test]
+    async fn last_played_no_retrocede_y_el_tiempo_se_acumula() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        // Una partida posterior (p. ej. desde otra app) ya dejó last_played más adelante.
+        let later = now_secs() + 3600;
+        core.update_instance(&id, |i| {
+            i.playtime_seconds = 1000;
+            i.last_played = Some(later);
+        })
+        .await
+        .unwrap();
+        core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
+        log_con_mtime(&core, &id, started + 300);
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        let after = core.get_instance(&id).await.unwrap();
+        assert_eq!(after.playtime_seconds, 1300);
+        assert_eq!(after.last_played, Some(later));
+        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ended_at, Some(started + 300));
+    }
+
+    #[tokio::test]
+    async fn reconcilia_varias_instancias_a_la_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let a = nueva_instancia(&core, "A").await;
+        let b = nueva_instancia(&core, "B").await;
+        let cerrada = nueva_instancia(&core, "Cerrada").await;
+        let _sin_registro = nueva_instancia(&core, "Sin registro").await;
+        let started = now_secs() - 1000;
+        core.write_launch_record(&a, &abierta(started, None)).await.unwrap();
+        log_con_mtime(&core, &a, started + 100);
+        core.write_launch_record(&b, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        log_con_mtime(&core, &b, started + 200);
+        let terminada = LaunchRecord { started_at: started, pid: None, running: false, ended_at: Some(started + 50) };
+        core.write_launch_record(&cerrada, &terminada).await.unwrap();
+        log_con_mtime(&core, &cerrada, started + 900);
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 2);
+        assert_eq!(core.get_instance(&a).await.unwrap().playtime_seconds, 100);
+        assert_eq!(core.get_instance(&b).await.unwrap().playtime_seconds, 200);
+        // La que ya estaba cerrada no se toca ni suma otra vez.
+        assert_eq!(core.get_instance(&cerrada).await.unwrap().playtime_seconds, 0);
+        assert_eq!(core.last_launch(&cerrada).await.unwrap().unwrap(), terminada);
+    }
+
+    /// Un proceso vivo cuya línea de comandos lleva el `--gameDir` de la instancia
+    /// cuenta como partida abierta, y deja de contar al terminar. Solo en Unix:
+    /// hace falta un proceso que espere con un argumento arbitrario, y con `sh`
+    /// es trivial; en Windows `cmd /C` mezcla los argumentos en una sola línea.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn el_juego_vivo_bloquea_y_al_morir_se_reconcilia() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let game_dir = core.instance_game_dir(&id).unwrap();
+        // `; :` evita que el shell haga exec de sleep y pierda el argumento.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :"])
+            .arg(&game_dir)
+            .spawn()
+            .unwrap();
+        // `spawn` vuelve antes de que el kernel publique los argumentos del exec:
+        // durante un instante la línea de comandos del hijo sale vacía.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !process_alive(child.id(), &game_dir) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let started = now_secs() - 60;
+        core.write_launch_record(&id, &abierta(started, Some(child.id()))).await.unwrap();
+
+        let vivo = core.is_instance_running(&id).await;
+        let cerradas = core.reconcile_sessions().await.unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(vivo);
+        assert_eq!(cerradas, 0, "no se cierra una partida en marcha");
+        assert!(core.last_launch(&id).await.unwrap().unwrap().running);
+
+        assert!(!core.is_instance_running(&id).await);
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
     }
 }
