@@ -31,9 +31,12 @@ recurso:
 ## Compilar
 
 ```sh
-cargo build --release
-cargo test
+cargo build --release -p shard-ui -p lcore   # la app (shard-ui) y el CLI (shard)
+cargo test -p shard-ui -p lcore
 ```
+
+Sin `-p` también se compila `app/rust`, el puente de la UI Flutter antigua (ver
+`docs/slint/F7-corte.md`).
 
 ## Licencia
 
