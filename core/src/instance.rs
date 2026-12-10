@@ -389,7 +389,12 @@ impl Core {
         // (`<id>-2__<epoch>`). La fecha sigue al final y `instance.json` guarda el id real.
         let mut trash_id = format!("{id}{TRASH_SEPARATOR}{now}");
         let mut n = 1;
-        while tokio::fs::try_exists(trash.join(&trash_id)).await.unwrap_or(true) {
+        // Si no se puede comprobar el nombre (permisos, E/S) se devuelve el error: tratarlo
+        // como ocupado dejaría el bucle girando para siempre.
+        while tokio::fs::try_exists(trash.join(&trash_id))
+            .await
+            .map_err(|e| Error::io(&trash, e))?
+        {
             n += 1;
             trash_id = format!("{id}-{n}{TRASH_SEPARATOR}{now}");
         }
@@ -490,6 +495,9 @@ impl Core {
     /// lista (no se puede mostrar ni recuperar), pero su nombre `<id>__<epoch>` prueba que la
     /// puso ahí `delete_instance` y cuándo, así que caduca igual. Lo que no tenga ese nombre
     /// no se sabe de dónde salió y no se toca.
+    ///
+    /// Pendiente: todavía no la llama nadie fuera de los tests, así que hoy la papelera no
+    /// caduca sola. Falta conectarla (al arrancar el Core o la app).
     pub async fn purge_expired_trash(&self) -> Result<usize> {
         let dir = self.paths().trash_dir();
         let mut entries = match tokio::fs::read_dir(&dir).await {
@@ -831,6 +839,24 @@ mod tests {
             let d = trash.join(format!("{}__{s}", a.id));
             assert!(d.exists());
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn borrar_con_papelera_inaccesible_falla_sin_colgarse() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Bloqueada").await;
+        let trash = core.paths().trash_dir();
+        std::fs::create_dir_all(&trash).unwrap();
+        // Sin permiso de paso no se puede comprobar si un nombre está libre.
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let r = tokio::time::timeout(std::time::Duration::from_secs(5), core.delete_instance(&a.id)).await;
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(r.expect("delete_instance se colgó").is_err());
+        // La instancia sigue donde estaba.
+        assert_eq!(core.get_instance(&a.id).await.unwrap().id, a.id);
     }
 
     #[tokio::test]
