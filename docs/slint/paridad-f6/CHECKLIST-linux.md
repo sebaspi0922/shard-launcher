@@ -28,7 +28,7 @@ Entrada: un puntero virtual (`zwlr_virtual_pointer_v1`, `tools/f6-linux/vpointer
 | Nombre de la ventana para el escritorio (app_id / WM_CLASS) | **arreglado** en [#76](https://github.com/sebaspi0922/shard-launcher/pull/76) |
 | Texto con acentos, teclas muertas y Compose (Wayland y X11) | ok |
 | IME (ibus, fcitx5) | pendiente: no hay IME instalable sin sudo |
-| Autoarranque: `.desktop` en `~/.config/autostart` | ok (dos detalles menores abajo) |
+| Autoarranque: `.desktop` en `~/.config/autostart` | ok; `XDG_CONFIG_HOME`, `Icon=` y salto final **arreglados** |
 | Orca con voz, niri, GNOME/KDE reales | pendiente: Sebas (abajo) |
 
 ## 1. Redimensionar la ventana sin marco
@@ -161,8 +161,13 @@ Al reabrir, el interruptor sale activado; al desactivarlo, el archivo se borra. 
 `$APPIMAGE` (la ruta estable, no el montaje) y entre comillas si tiene espacios. `--background` solo oculta la
 ventana si hay bandeja (`StatusNotifierWatcher`); sin bandeja abre normal. ([captura](autoarranque-ajustes.png))
 
-Detalles menores, sin arreglar: el crate `auto-launch` escribe en `~/.config/autostart` aunque haya
-`XDG_CONFIG_HOME`, y el `.desktop` no lleva `Icon=` ni salto de línea final.
+Detalles menores, **arreglados**: el crate `auto-launch` escribía en `~/.config/autostart` aunque hubiera
+`XDG_CONFIG_HOME`, y el `.desktop` no llevaba `Icon=` ni salto de línea final. Ahora Linux no usa el crate (queda
+para Windows y macOS): `ui/src/autostart_linux.rs` escribe en `$XDG_CONFIG_HOME/autostart` si es absoluto y no
+vacío, o en `~/.config/autostart`; en Flatpak usa `$HOST_XDG_CONFIG_HOME` (nunca el `XDG_CONFIG_HOME` del sandbox).
+El `.desktop` lleva `Icon=dev.shard.Shard` y salto final, el `Exec` va escapado según la spec Desktop Entry
+(pasa `desktop-file-validate`) y la escritura es atómica. Migración: el `~/.config/autostart/Shard.desktop` de
+versiones anteriores cuenta como activado y se borra al activar o desactivar, solo si lo escribió Shard.
 
 ## 6. Nombre de la ventana para el escritorio
 
