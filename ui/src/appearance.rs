@@ -219,13 +219,10 @@ impl Appearance {
         let weak = self.ui.clone();
         self.reshape.start(slint::TimerMode::SingleShot, Duration::ZERO, move || {
             let Some(ui) = weak.upgrade() else { return };
-            let window = ui.window();
-            let scale = window.scale_factor();
-            let size = window.size().to_logical(scale);
+            let scale = ui.window().scale_factor();
             for s in [scale * 1.001, scale] {
-                window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: s });
+                ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: s });
             }
-            window.dispatch_event(slint::platform::WindowEvent::Resized { size });
         });
     }
 
