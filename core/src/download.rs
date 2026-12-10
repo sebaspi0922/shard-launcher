@@ -13,6 +13,10 @@ use crate::net::{Http, check_status};
 use crate::{Error, Result};
 
 const ATTEMPTS: u32 = 3;
+/// Espera base entre intentos (se multiplica por el número de intento). Corta en
+/// los tests para que los reintentos no los alarguen.
+const RETRY_DELAY: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 1 } else { 300 });
 /// Cada cuántos bytes se informa del progreso en las descargas grandes.
 const PROGRESS_STEP: u64 = 128 * 1024;
 
@@ -92,7 +96,7 @@ pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
                 if !retry {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64)).await;
+                tokio::time::sleep(RETRY_DELAY * attempt).await;
             }
         }
     }
@@ -108,6 +112,7 @@ async fn try_download(http: &Http, task: &DownloadTask) -> Result<()> {
         .await
         .map_err(|e| Error::io(parent, e))?;
     let part = part_path(&task.dest);
+    let _guard = PartGuard(part.clone());
     let resp = http.send(|c| c.get(&task.url)).await?;
     let mut resp = check_status(resp)?;
 
@@ -116,7 +121,7 @@ async fn try_download(http: &Http, task: &DownloadTask) -> Result<()> {
         .map_err(|e| Error::io(&part, e))?;
     let mut hasher = Sha1::new();
     let mut written = 0u64;
-    let result = async {
+    async {
         while let Some(chunk) = resp.chunk().await? {
             hasher.update(&chunk);
             written += chunk.len() as u64;
@@ -149,11 +154,18 @@ async fn try_download(http: &Http, task: &DownloadTask) -> Result<()> {
             .await
             .map_err(|e| Error::io(&task.dest, e))
     }
-    .await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&part).await;
+    .await
+}
+
+/// Borra el `.part` al soltarse. Así no queda basura ni si la descarga falla ni
+/// si se aborta a medias (`download_all` aborta las demás tras el primer error);
+/// tras el `rename` ya no existe y no hace nada.
+struct PartGuard(PathBuf);
+
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
-    result
 }
 
 fn part_path(dest: &Path) -> PathBuf {
@@ -181,6 +193,11 @@ pub async fn download_sha256(
     dest: &Path,
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
+    if http.is_offline() {
+        return Err(Error::Offline {
+            url: file.url.to_owned(),
+        });
+    }
     let mut last_err = None;
     for attempt in 1..=ATTEMPTS {
         match try_download_sha256(http, file, dest, &progress).await {
@@ -193,8 +210,7 @@ pub async fn download_sha256(
                 if !retry {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(300 * u64::from(attempt)))
-                    .await;
+                tokio::time::sleep(RETRY_DELAY * attempt).await;
             }
         }
     }
@@ -207,7 +223,14 @@ async fn try_download_sha256(
     dest: &Path,
     progress: &impl Fn(u64, u64),
 ) -> Result<()> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| Error::InvalidPath(dest.display().to_string()))?;
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(|e| Error::io(parent, e))?;
     let part = part_path(dest);
+    let _guard = PartGuard(part.clone());
 
     let resp = http.send(|c| c.get(file.url)).await?;
     let mut resp = check_status(resp)?;
@@ -219,7 +242,7 @@ async fn try_download_sha256(
     let mut hasher = sha2::Sha256::new();
     let mut written = 0u64;
     let mut reported = 0u64;
-    let result = async {
+    async {
         while let Some(chunk) = resp.chunk().await? {
             hasher.update(&chunk);
             written += chunk.len() as u64;
@@ -255,11 +278,7 @@ async fn try_download_sha256(
             .await
             .map_err(|e| Error::io(dest, e))
     }
-    .await;
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&part).await;
-    }
-    result
+    .await
 }
 
 /// Descarga lo que falte de `tasks` con `concurrency` descargas a la vez.
@@ -396,5 +415,469 @@ mod tests {
         assert!(matches!(err, Error::HashMismatch { .. }), "{err:?}");
         assert!(!dir.path().join("x.jar").exists());
         assert!(!dir.path().join("x.jar.part").exists());
+    }
+
+    fn sha256_hex(data: &[u8]) -> String {
+        hex::encode(sha2::Sha256::digest(data))
+    }
+
+    /// `Http` sin reintentos propios: cada petición que llega al servidor es un
+    /// intento de `download_one`/`download_sha256`.
+    fn http_sin_reintentos(dir: &Path) -> Http {
+        Http::new(dir.join("cache"), false)
+            .unwrap()
+            .with_retry(crate::net::RetryPolicy {
+                max_attempts: 1,
+                base_delay: std::time::Duration::ZERO,
+                max_delay: std::time::Duration::ZERO,
+            })
+    }
+
+    fn tarea(server: &MockServer, dest: PathBuf, data: Option<&[u8]>) -> DownloadTask {
+        DownloadTask {
+            url: format!("{}/f", server.uri()),
+            dest,
+            sha1: data.map(sha1_hex),
+            size: data.map(|d| d.len() as u64),
+        }
+    }
+
+    /// Nombres de los `.part` que queden en `dir`.
+    fn parts(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.ends_with(".part"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn download_one_reintenta_5xx() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(ATTEMPTS as u64)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let task = tarea(&server, dir.path().join("f"), Some(b"hola"));
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 503, .. }), "{err:?}");
+        assert!(!task.dest.exists());
+        assert!(parts(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn download_one_se_recupera_tras_un_5xx() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let task = tarea(&server, dir.path().join("f"), Some(b"hola"));
+        download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap();
+        assert_eq!(std::fs::read(&task.dest).unwrap(), b"hola");
+    }
+
+    #[tokio::test]
+    async fn download_one_reintenta_hash_incorrecto() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("malo"))
+            .expect(ATTEMPTS as u64)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut task = tarea(&server, dir.path().join("f"), Some(b"bueno"));
+        task.size = None;
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
+        assert!(matches!(err, Error::HashMismatch { .. }), "{err:?}");
+        assert!(!task.dest.exists());
+        assert!(parts(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn download_one_no_reintenta_404() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let task = tarea(&server, dir.path().join("f"), None);
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 404, .. }), "{err:?}");
+        assert!(!task.dest.exists());
+    }
+
+    #[tokio::test]
+    async fn download_one_sin_conexion_no_pide_nada() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), true).unwrap();
+        let task = tarea(&server, dir.path().join("f"), Some(b"hola"));
+        let err = download_one(&http, &task).await.unwrap_err();
+        assert!(matches!(&err, Error::Offline { url } if *url == task.url), "{err:?}");
+        assert!(!task.dest.exists());
+    }
+
+    #[tokio::test]
+    async fn download_one_rechaza_tamano_incorrecto() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(ATTEMPTS as u64)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let task = DownloadTask {
+            sha1: None,
+            size: Some(10),
+            ..tarea(&server, dir.path().join("f"), None)
+        };
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
+        assert!(
+            matches!(&err, Error::HashMismatch { expected, actual, .. }
+                if expected == "10 bytes" && actual == "4 bytes"),
+            "{err:?}"
+        );
+        assert!(!task.dest.exists());
+        assert!(parts(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn is_valid_size_no_lee_el_contenido_y_full_si() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("f");
+        // Mismo tamaño que "bueno" pero otro contenido: un archivo corrupto.
+        std::fs::write(&dest, b"malo!").unwrap();
+        let task = DownloadTask {
+            url: String::new(),
+            dest: dest.clone(),
+            sha1: Some(sha1_hex(b"bueno")),
+            size: Some(5),
+        };
+        assert!(is_valid(&task, Verify::Size).await);
+        assert!(!is_valid(&task, Verify::Full).await);
+
+        // El hash se compara sin distinguir mayúsculas.
+        std::fs::write(&dest, b"bueno").unwrap();
+        let mayus = DownloadTask {
+            sha1: Some(sha1_hex(b"bueno").to_uppercase()),
+            ..task.clone()
+        };
+        assert!(is_valid(&mayus, Verify::Full).await);
+
+        // Sin hash conocido, `Full` se queda en el tamaño.
+        let sin_hash = DownloadTask {
+            sha1: None,
+            ..task.clone()
+        };
+        assert!(is_valid(&sin_hash, Verify::Full).await);
+
+        // Tamaño distinto: inválido en los dos modos, sin llegar a leer.
+        let otro_tamano = DownloadTask {
+            size: Some(6),
+            ..task.clone()
+        };
+        assert!(!is_valid(&otro_tamano, Verify::Size).await);
+        assert!(!is_valid(&otro_tamano, Verify::Full).await);
+    }
+
+    #[tokio::test]
+    async fn is_valid_rechaza_lo_que_no_es_un_archivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let falta = DownloadTask {
+            url: String::new(),
+            dest: dir.path().join("no-existe"),
+            sha1: None,
+            size: None,
+        };
+        assert!(!is_valid(&falta, Verify::Size).await);
+        let carpeta = DownloadTask {
+            dest: dir.path().to_path_buf(),
+            ..falta
+        };
+        assert!(!is_valid(&carpeta, Verify::Size).await);
+        assert!(!is_valid(&carpeta, Verify::Full).await);
+    }
+
+    #[tokio::test]
+    async fn download_sha256_informa_progreso_hasta_el_total() {
+        // Más de dos `PROGRESS_STEP` para que haya avisos intermedios.
+        let data: Vec<u8> = (0..300 * 1024).map(|i| (i % 251) as u8).collect();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(data.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("java.tar.gz");
+        let url = format!("{}/java", server.uri());
+        let sha = sha256_hex(&data);
+        let file = Sha256File {
+            url: &url,
+            sha256: &sha,
+            size: Some(data.len() as u64),
+        };
+        let calls = std::sync::Mutex::new(Vec::new());
+        download_sha256(&http_sin_reintentos(dir.path()), &file, &dest, |d, t| {
+            calls.lock().unwrap().push((d, t));
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        let calls = calls.into_inner().unwrap();
+        let n = data.len() as u64;
+        assert!(calls.len() >= 2, "{calls:?}");
+        assert!(calls.iter().all(|&(_, t)| t == n), "{calls:?}");
+        assert!(calls.windows(2).all(|w| w[0].0 <= w[1].0), "{calls:?}");
+        assert_eq!(calls.last(), Some(&(n, n)));
+        assert!(parts(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn download_sha256_rechaza_tamano_y_hash_y_reintenta() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/tamano"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(ATTEMPTS as u64)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/hash"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("malo"))
+            .expect(ATTEMPTS as u64)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = http_sin_reintentos(dir.path());
+        let dest = dir.path().join("f");
+
+        let url = format!("{}/tamano", server.uri());
+        let sha = sha256_hex(b"hola");
+        let file = Sha256File {
+            url: &url,
+            sha256: &sha,
+            size: Some(10),
+        };
+        let err = download_sha256(&http, &file, &dest, |_, _| {}).await.unwrap_err();
+        assert!(
+            matches!(&err, Error::HashMismatch { expected, .. } if expected == "10 bytes"),
+            "{err:?}"
+        );
+
+        let url = format!("{}/hash", server.uri());
+        let sha = sha256_hex(b"bueno");
+        let file = Sha256File {
+            url: &url,
+            sha256: &sha,
+            size: None,
+        };
+        let err = download_sha256(&http, &file, &dest, |_, _| {}).await.unwrap_err();
+        assert!(matches!(&err, Error::HashMismatch { expected, .. } if *expected == sha), "{err:?}");
+        assert!(!dest.exists());
+        assert!(parts(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn download_sha256_no_reintenta_404() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("{}/f", server.uri());
+        let file = Sha256File {
+            url: &url,
+            sha256: "00",
+            size: None,
+        };
+        let err = download_sha256(&http_sin_reintentos(dir.path()), &file, &dir.path().join("f"), |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 404, .. }), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn download_sha256_crea_la_carpeta_de_destino() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("no/existe/aun/f.zip");
+        let url = format!("{}/f", server.uri());
+        let sha = sha256_hex(b"hola");
+        let file = Sha256File {
+            url: &url,
+            sha256: &sha,
+            size: Some(4),
+        };
+        download_sha256(&http_sin_reintentos(dir.path()), &file, &dest, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hola");
+    }
+
+    #[tokio::test]
+    async fn download_sha256_sin_conexion_no_pide_nada() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), true).unwrap();
+        let url = format!("{}/f", server.uri());
+        let sha = sha256_hex(b"hola");
+        let file = Sha256File {
+            url: &url,
+            sha256: &sha,
+            size: Some(4),
+        };
+        let dest = dir.path().join("f");
+        let err = download_sha256(&http, &file, &dest, |_, _| {}).await.unwrap_err();
+        assert!(matches!(&err, Error::Offline { url: u } if *u == url), "{err:?}");
+        assert!(!dest.exists());
+    }
+
+    #[tokio::test]
+    async fn download_all_descarga_una_vez_cada_destino() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let task = tarea(&server, dir.path().join("lib/f.jar"), Some(b"hola"));
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let c = calls.clone();
+        let n = download_all(
+            &http_sin_reintentos(dir.path()),
+            vec![task.clone(), task.clone(), task],
+            4,
+            Verify::Size,
+            move |d, t| c.lock().unwrap().push((d, t)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(*calls.lock().unwrap(), vec![(1, 1)]);
+    }
+
+    #[tokio::test]
+    async fn download_all_cuenta_tambien_los_que_ya_estaban() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("hola"))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let tasks: Vec<_> = (0..5)
+            .map(|i| tarea(&server, dir.path().join(format!("f{i}")), Some(b"hola")))
+            .collect();
+        std::fs::write(&tasks[1].dest, b"hola").unwrap();
+        std::fs::write(&tasks[3].dest, b"hola").unwrap();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let c = calls.clone();
+        let n = download_all(&http_sin_reintentos(dir.path()), tasks, 2, Verify::Full, move |d, t| {
+            c.lock().unwrap().push((d, t))
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 3);
+        let mut calls = calls.lock().unwrap().clone();
+        calls.sort_unstable();
+        assert_eq!(calls, (1..=5).map(|d| (d, 5)).collect::<Vec<_>>());
+    }
+
+    /// Servidor HTTP a mano (wiremock no sabe dejar un cuerpo a medias):
+    /// `/lento` manda las cabeceras y unos bytes y se queda colgado; el resto
+    /// responde 404 en cuanto hay un `.part` en `dir`, es decir, cuando la
+    /// descarga lenta ya está escribiendo.
+    async fn servidor_a_medias(dir: PathBuf) -> String {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let dir = dir.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap();
+                    if buf[..n].starts_with(b"GET /lento") {
+                        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\nabc")
+                            .await
+                            .unwrap();
+                        std::future::pending::<()>().await;
+                    }
+                    for _ in 0..500 {
+                        if !parts(&dir).is_empty() {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    let _ = sock
+                        .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                        .await;
+                });
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn download_all_no_deja_part_al_abortar_tras_un_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let base = servidor_a_medias(out.clone()).await;
+        let tasks = vec![
+            DownloadTask {
+                url: format!("{base}/lento"),
+                dest: out.join("a-lento.jar"),
+                sha1: None,
+                size: None,
+            },
+            DownloadTask {
+                url: format!("{base}/roto"),
+                dest: out.join("b-roto.jar"),
+                sha1: None,
+                size: None,
+            },
+        ];
+        let err = download_all(&http_sin_reintentos(dir.path()), tasks, 2, Verify::Size, |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 404, .. }), "{err:?}");
+        assert_eq!(parts(&out), Vec::<String>::new());
+        assert!(!out.join("a-lento.jar").exists());
     }
 }
