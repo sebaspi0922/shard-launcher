@@ -190,22 +190,23 @@ pub fn from_path(path: &Path) -> Option<u32> {
 mod tests {
     use std::path::PathBuf;
 
-    /// Lo que da Flutter (`tools/paridad/flutter/accent_ref_test.dart`).
+    /// Lo que da Flutter (`tools/paridad/flutter/accent_ref_test.dart`) con
+    /// estas imágenes (copias de `app/test` en `ui/tests/data`).
     const FLUTTER: [(&str, u32); 6] = [
-        ("test/fixtures/icons/complementary-reimagined.png", 0xFFBB9199),
-        ("test/fixtures/icons/fabulously-optimized.png", 0xFFDBCEB3),
-        ("test/fixtures/icons/terralith.png", 0xFF8FB6E2),
-        ("test/fixtures/icons/journeymap.png", 0xFF3FD91E),
-        ("test/goldens/home_style_landscape_es.png", 0xFF7F5115),
-        ("test/goldens/home_style_aurora_es.png", 0xFF27CE94),
+        ("icons/complementary-reimagined.png", 0xFFBB9199),
+        ("icons/fabulously-optimized.png", 0xFFDBCEB3),
+        ("icons/terralith.png", 0xFF8FB6E2),
+        ("icons/journeymap.png", 0xFF3FD91E),
+        ("goldens/home_style_landscape_es.png", 0xFF7F5115),
+        ("goldens/home_style_aurora_es.png", 0xFF27CE94),
     ];
 
     #[test]
     fn mismo_acento_que_flutter() {
-        let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../app");
+        let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data");
         let mut wrong = vec![];
         for (path, want) in FLUTTER {
-            let got = super::from_path(&app.join(path));
+            let got = super::from_path(&data.join(path));
             if got != Some(want) {
                 wrong.push(format!("{path}: {got:08X?} ≠ {want:08X}"));
             }
