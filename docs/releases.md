@@ -40,12 +40,12 @@ Cada paquete trae el CLI `shard` junto a la app. Ningún paquete lo pone en el P
 | `.tar.gz` | `Shard-<v>-linux-x86_64/shard` | `ln -s /ruta/a/Shard-<v>-linux-x86_64/shard ~/.local/bin/shard` |
 | Instalador de Windows | `%LOCALAPPDATA%\Programs\Shard\shard.exe` | Añadir esa carpeta al PATH del usuario o usar la ruta completa |
 | ZIP de Windows | `Shard-<v>-windows-x86_64\shard.exe` | Igual, con la carpeta donde lo descomprimiste |
-| DMG de macOS | `/Applications/Shard.app/Contents/MacOS/shard` | `ln -s /Applications/Shard.app/Contents/MacOS/shard /usr/local/bin/shard` |
+| DMG de macOS | `/Applications/Shard.app/Contents/MacOS/shard` | `mkdir -p ~/.local/bin && ln -s /Applications/Shard.app/Contents/MacOS/shard ~/.local/bin/shard` (y `~/.local/bin` en el PATH) |
 
 - **AppImage.** `AppRun` abre el CLI si el primer argumento es `--cli` (se quita y el resto va al CLI) o si el AppImage se llama a través de un enlace llamado `shard`. Un AppImage **renombrado** a `shard` sigue abriendo la UI, igual que el reinicio tras actualizar y el autoarranque, que usan la ruta de `$APPIMAGE`. El enlace apunta al archivo, así que el CLI se actualiza con el AppImage (también con `shard update --install`). Si borras el AppImage y descargas otro con otro nombre, rehaz el enlace.
 - **Pendiente:** `shard launch --detach` desde el AppImage no es fiable todavía. El proceso que se queda leyendo el log se relanza desde el montaje temporal del AppImage, que desaparece al salir el CLI. Sin `--detach` funciona: el CLI dura lo que dura la partida.
 - **`.tar.gz` y ZIP.** Cada versión se descomprime en una carpeta nueva (`Shard-<v>-…`): un enlace o un PATH a la carpeta vieja se queda en la versión vieja. Rehazlo al actualizar.
-- **Instalador de Windows.** Reinstalar sustituye `shard.exe` en la misma carpeta y desinstalar lo borra. No toca el PATH (NSIS sin plugins puede truncarlo). SmartScreen también puede avisar la primera vez que se ejecuta `shard.exe`.
+- **Instalador de Windows.** Reinstalar sustituye `shard.exe` en la misma carpeta y desinstalar lo borra. No toca el PATH (NSIS sin plugins puede truncarlo). SmartScreen también puede avisar la primera vez que se ejecuta `shard.exe`. Si `shard.exe` está abierto (por ejemplo `shard mcp` de un agente), el instalador no puede sustituirlo y el desinstalador deja la carpeta: cerrar el agente antes.
 - **macOS.** El CLI va firmado ad hoc como la app. Si macOS lo bloquea al ejecutarlo desde la terminal, abre la app una vez desde el Finder (ver [Gatekeeper](#macos-gatekeeper)) o quita la cuarentena: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
 - Si copias el binario fuera de su paquete (por ejemplo a `~/.local/bin`), `shard update` ya no sabe de qué paquete viene y enlaza la página de descargas.
 

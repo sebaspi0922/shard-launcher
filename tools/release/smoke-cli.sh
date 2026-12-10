@@ -40,10 +40,17 @@ py=$(command -v python3 || command -v python)
 server=$!
 trap 'kill "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
 manifest="http://127.0.0.1:$port/latest.json"
+ready=
 for _ in $(seq 30); do
-    curl --silent --fail --output /dev/null "$manifest" && break
+    if curl --silent --fail --output /dev/null "$manifest"; then ready=1; break; fi
+    kill -0 "$server" 2>/dev/null || break
     sleep 1
 done
+if [[ -z "$ready" ]]; then
+    echo "el servidor de prueba no arrancó en el puerto $port:" >&2
+    cat "$work/http.log" >&2
+    exit 1
+fi
 # Ruta nativa para shard.exe en Git Bash.
 data=$work/data
 if command -v cygpath > /dev/null; then data=$(cygpath -m "$data"); fi
