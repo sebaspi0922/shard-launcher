@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Sesión sway headless NOMBRE, sin tocar ninguna sesión gráfica ni el bus de
+# accesibilidad de la máquina (XDG_RUNTIME_DIR y bus de sesión propios).
+#   run.sh NOMBRE start ESCALA [ANCHOxALTO]  arranca sway
+#   run.sh NOMBRE app [ENV=...]       lanza shard-ui (Wayland) con los datos de ejemplo
+#   run.sh NOMBRE x11app [ENV=...]    lanza shard-ui por Xwayland (X11)
+#   run.sh NOMBRE shot ARCHIVO.png    captura con grim
+#   run.sh NOMBRE msg ARGS...         swaymsg
+#   run.sh NOMBRE in 'comando'        corre un comando dentro de la sesión
+#   run.sh NOMBRE ptr-start | ptr abs X Y | ptr press | ptr release   puntero virtual
+#   run.sh NOMBRE kill | stop
+# Binario: $SHARD_BIN o target/release/shard-ui. Estado en $F6/run/NOMBRE.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+export F6=${F6:-$HOME/f6-tools}
+name=$1 cmd=$2; shift 2
+dir=$F6/run/$name
+# Runtime propio: así el bus de accesibilidad (XDG_RUNTIME_DIR/at-spi/bus)
+# no pisa el de la sesión real de la máquina.
+export XDG_RUNTIME_DIR=$dir/xdg
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+source "$here/env.sh"
+export SWAYSOCK=$XDG_RUNTIME_DIR/f6-$name.swaysock
+bin=${SHARD_BIN:-$here/../../target/release/shard-ui}
+data=$F6/data
+inside() { # corre $1 dentro de la sesión y espera a que termine
+  rm -f "$dir/in.done"
+  printf '. %s/env.sh
+( %s ) > %s/in.log 2>&1
+touch %s/in.done
+' "$here" "$1" "$dir" "$dir" > "$dir/in.sh"
+  swaymsg -q exec "sh $dir/in.sh"
+  for _ in $(seq 1 120); do [ -e "$dir/in.done" ] && break; sleep 0.5; done
+  cat "$dir/in.log"
+}
+case $cmd in
+  start)
+    mkdir -p "$dir"
+    (setsid nohup dbus-run-session -- "$here/sway-headless.sh" "$name" "$1" "${2:-1920x1080}" > "$dir/sway.log" 2>&1 &)
+    for _ in $(seq 1 40); do [ -S "$SWAYSOCK" ] && swaymsg -q -t get_version 2>/dev/null && break; sleep 0.25; done
+    [ -d "$data" ] || "$bin" --seed "$data"
+    ;;
+  app)
+    swaymsg -q exec "env $* SHARD_TRAY=0 SHARD_LOG=info $bin --data-dir $data > $dir/app.log 2>&1"
+    ;;
+  x11app)
+    swaymsg -q exec "env -u WAYLAND_DISPLAY $* SHARD_TRAY=0 SHARD_LOG=info $bin --data-dir $data > $dir/app.log 2>&1"
+    ;;
+  shot) inside "grim $1" ;;
+  msg) swaymsg "$@" ;;
+  in) inside "$1" ;;
+  pids) swaymsg -t get_tree | python3 -c '
+import json, sys
+def w(n):
+    if n.get("pid"): print(n["pid"])
+    for c in n.get("nodes", []) + n.get("floating_nodes", []): w(c)
+w(json.load(sys.stdin))' ;;
+  kill) # cerrar la ventana pide confirmación: se mata por pid
+    for p in $("$0" "$name" pids); do kill "$p" 2>/dev/null || true; done; sleep 0.5 ;;
+  ptr-start) # puntero virtual persistente (vpointer.py), órdenes por FIFO
+    [ -p "$dir/ptr.fifo" ] || mkfifo "$dir/ptr.fifo"
+    pgrep -f "vpointer.py $dir/ptr.fifo" >/dev/null && exit 0
+    read -r ow oh < <(swaymsg -t get_outputs | python3 -c 'import json,sys; r=json.load(sys.stdin)[0]["rect"]; print(r["width"], r["height"])')
+    swaymsg -q exec "F6_PROTO=$F6/proto python3 $here/vpointer.py $dir/ptr.fifo $ow $oh > $dir/ptr.log 2>&1"
+    sleep 1; cat "$dir/ptr.log" ;;
+  ptr) echo "$*" > "$dir/ptr.fifo"; sleep 0.05 ;;
+  stop) swaymsg -q exit || true ;;
+esac
