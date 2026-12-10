@@ -291,7 +291,7 @@ nada. Estimación en hilos de agente (como F0, que fue uno).
 | **4** | Contenido (Modrinth/CurseForge, ficha, instalación, modpacks) y Servidores | Red y listas con imágenes | `content_*` ×3, `project_sheet_es`, `modpack_installing_es`, `servers_es`, `server_dialog_en` | 2 |
 | **5** ✅ | Ajustes (todos los grupos, Java, Acerca de con `AboutSlint`), primer arranque (4 pasos, importar), Doctor | Formularios, poco riesgo | `settings_*` ×5, `first_run_*` ×4, `doctor_es` | 2 |
 | **6** | Plataforma: Windows y macOS probados a mano, autoarranque, redimensionar sin marco, accesibilidad (Orca/Narrador), IME, HiDPI 1,25/1,5/2, empaquetado (AppImage/Flatpak/pacman, MSI, dmg) | Lo que el arnés no ve | checklist por plataforma (niri, GNOME, KDE, X11, Windows 11, macOS) y `medir.sh` en el PC de Sebas | 2 |
-| **7** | Corte: una versión con las dos UIs, luego borrar `app/` y `app/rust` | — | una semana de uso de Sebas sin regresiones | 1 |
+| **7** | Corte: una versión con las dos UIs, luego borrar `app/` y `app/rust` | — | una semana de uso de Sebas sin regresiones; plan en [`F7-corte.md`](F7-corte.md) | 1 |
 
 Total restante: **~14–15 hilos** (12 si se acepta paridad «parecida» en
 las pantallas de poco uso).
