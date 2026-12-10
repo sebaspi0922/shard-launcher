@@ -213,6 +213,20 @@ impl Http {
         Ok(value)
     }
 
+    /// Pruebas: deja `body` en la caché de `url` como recién pedido, para
+    /// probar sin red lo que lee URLs fijas (el manifiesto de Mojang…).
+    #[cfg(test)]
+    pub(crate) async fn seed_cache(&self, url: &str, body: &str) {
+        let entry = CacheEntry {
+            url: url.into(),
+            etag: None,
+            last_modified: None,
+            fetched_at: now_secs(),
+            body: body.into(),
+        };
+        write_json(&self.cache_path(url), &entry).await.unwrap();
+    }
+
     fn cache_path(&self, url: &str) -> PathBuf {
         let hash = hex::encode(Sha256::digest(url.as_bytes()));
         self.cache_dir.join(format!("{}.json", &hash[..32]))
