@@ -267,12 +267,12 @@ impl Core {
             } else {
                 format!("{base}-{n}")
             };
-            let taken = tokio::fs::try_exists(self.instance_dir(&candidate)?)
-                .await
-                .unwrap_or(true)
-                || tokio::fs::try_exists(self.paths().backups_dir().join(&candidate))
-                    .await
-                    .unwrap_or(true);
+            // Un error al mirar (permisos, E/S) se devuelve: contarlo como
+            // «ocupado» hacía que el bucle no terminara nunca.
+            let dir = self.instance_dir(&candidate)?;
+            let backups = self.paths().backups_dir().join(&candidate);
+            let taken = tokio::fs::try_exists(&dir).await.map_err(|e| Error::io(&dir, e))?
+                || tokio::fs::try_exists(&backups).await.map_err(|e| Error::io(&backups, e))?;
             if !taken {
                 return Ok(candidate);
             }
@@ -857,6 +857,21 @@ mod tests {
         assert!(r.expect("delete_instance se colgó").is_err());
         // La instancia sigue donde estaba.
         assert_eq!(core.get_instance(&a.id).await.unwrap().id, a.id);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn id_libre_con_instancias_inaccesibles_falla_sin_colgarse() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let instances = core.paths().instances_dir();
+        std::fs::create_dir_all(&instances).unwrap();
+        // Sin permiso de paso no se puede comprobar si un id está libre.
+        std::fs::set_permissions(&instances, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let r = tokio::time::timeout(std::time::Duration::from_secs(5), core.unique_instance_id("Bloqueada")).await;
+        std::fs::set_permissions(&instances, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(r.expect("unique_instance_id se colgó").is_err());
     }
 
     #[tokio::test]
