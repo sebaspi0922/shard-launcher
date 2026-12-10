@@ -6,11 +6,13 @@ trap 'rm -rf "$work"' EXIT
 bundle="$work/$name"
 mkdir -p "$bundle" dist
 install -m755 target/release/shard-ui "$bundle/shard-ui"
+install -m755 target/release/shard "$bundle/shard"
 install -m644 LICENSE "$bundle/LICENSE"
 tar -C "$work" -czf "dist/$name.tar.gz" "$name"
 
 app="$work/Shard.AppDir"
 install -Dm755 "$bundle/shard-ui" "$app/usr/bin/shard-ui"
+install -Dm755 "$bundle/shard" "$app/usr/bin/shard"
 install -Dm644 LICENSE "$app/usr/share/licenses/shard/LICENSE"
 install -Dm644 ui/img/shard-512.png "$app/usr/share/icons/hicolor/512x512/apps/dev.shard.Shard.png"
 ln -s usr/share/icons/hicolor/512x512/apps/dev.shard.Shard.png "$app/dev.shard.Shard.png"
@@ -25,9 +27,22 @@ Categories=Game;
 Terminal=false
 DESKTOP
 install -Dm644 "$app/dev.shard.Shard.desktop" "$app/usr/share/applications/dev.shard.Shard.desktop"
+# El AppImage abre la UI salvo con `--cli` delante o si se llama por un enlace
+# llamado `shard` (ARGV0 lo pone el runtime). Un AppImage renombrado a `shard`
+# sigue abriendo la UI: su nombre es el de $APPIMAGE (reinicio tras actualizar
+# y autoarranque lo lanzan por esa ruta).
 cat > "$app/AppRun" <<'APPRUN'
 #!/bin/sh
-exec "$(dirname "$(readlink -f "$0")")/usr/bin/shard-ui" "$@"
+here=$(dirname "$(readlink -f "$0")")
+if [ "${1-}" = --cli ]; then
+    shift
+    exec "$here/usr/bin/shard" "$@"
+fi
+name=${ARGV0##*/}
+if [ "$name" = shard ] && [ "$name" != "${APPIMAGE##*/}" ]; then
+    exec "$here/usr/bin/shard" "$@"
+fi
+exec "$here/usr/bin/shard-ui" "$@"
 APPRUN
 chmod +x "$app/AppRun"
 

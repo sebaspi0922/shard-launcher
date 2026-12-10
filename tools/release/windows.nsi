@@ -12,6 +12,7 @@ UninstPage instfiles
 Section
   SetOutPath "$INSTDIR"
   File "${ROOT}\target\release\shard-ui.exe"
+  File "${ROOT}\target\release\shard.exe"
   File "${ROOT}\LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Shard.lnk" "$INSTDIR\shard-ui.exe"
@@ -23,6 +24,7 @@ SectionEnd
 Section "Uninstall"
   Delete "$SMPROGRAMS\Shard.lnk"
   Delete "$INSTDIR\shard-ui.exe"
+  Delete "$INSTDIR\shard.exe"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

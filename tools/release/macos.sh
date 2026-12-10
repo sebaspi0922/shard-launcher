@@ -8,10 +8,13 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
 
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
     rustup target add "$target"
-    cargo build --locked --release -p shard-ui --target "$target"
+    cargo build --locked --release -p shard-ui -p lcore --target "$target"
 done
-lipo -create target/{aarch64,x86_64}-apple-darwin/release/shard-ui -output "$app/Contents/MacOS/shard-ui"
-lipo "$app/Contents/MacOS/shard-ui" -verify_arch arm64 x86_64
+# La app (shard-ui) y el CLI (shard), los dos universales.
+for bin in shard-ui shard; do
+    lipo -create target/{aarch64,x86_64}-apple-darwin/release/"$bin" -output "$app/Contents/MacOS/$bin"
+    lipo "$app/Contents/MacOS/$bin" -verify_arch arm64 x86_64
+done
 install -m644 LICENSE "$app/Contents/Resources/LICENSE"
 
 mkdir "$work/Shard.iconset"
@@ -37,6 +40,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 # Apple Silicon necesita una firma ad hoc para arrancar. No usa Developer ID.
+# El CLI se firma antes que la app: la firma de la app no firma otros
+# ejecutables de Contents/MacOS y --strict fallaría con uno sin firmar. Sin
+# --deep, que firma a ciegas lo que encuentre.
+codesign --force --sign - "$app/Contents/MacOS/shard"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ln -s /Applications "$work/dmg/Applications"
