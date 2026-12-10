@@ -66,6 +66,7 @@ pub struct Appearance {
     painted: Cell<(f32, f32, f32)>,
     size: Cell<(f32, f32)>,
     repaint: slint::Timer,
+    reshape: slint::Timer,
     sphere: RefCell<Sphere>,
     sphere_timer: slint::Timer,
     /// Segundos de giro fijos (escenas); `None` = reloj real.
@@ -87,6 +88,7 @@ impl Appearance {
             painted: Cell::new((0.0, 0.0, 0.0)),
             size: Cell::new((0.0, 0.0)),
             repaint: slint::Timer::default(),
+            reshape: slint::Timer::default(),
             sphere: RefCell::new(Sphere::new()),
             sphere_timer: slint::Timer::default(),
             sphere_at: Cell::new(None),
@@ -202,7 +204,29 @@ impl Appearance {
             // tamaño físico, medido con la escala nueva (lo que haría winit).
             let k = current / target;
             ui.window().dispatch_event(slint::platform::WindowEvent::Resized { size: slint::LogicalSize::new(w * k, h * k) });
+            self.reshape_text_later();
         }
+    }
+
+    /// Con el renderer software, Slint 1.19 deja parte del texto conformado
+    /// a la escala anterior cuando la escala cambia mientras se arma la
+    /// ventana: letras más grandes o más chicas que su caja, y cortadas por
+    /// abajo (se ve al abrir a 125 %, 150 % y 200 %, o con la ventana por
+    /// debajo de 1280 × 800). Otro cambio de escala, ya con todo armado, lo
+    /// vuelve a conformar: ida y vuelta en el siguiente giro del bucle, uno
+    /// solo aunque lleguen varios cambios seguidos.
+    fn reshape_text_later(&self) {
+        let weak = self.ui.clone();
+        self.reshape.start(slint::TimerMode::SingleShot, Duration::ZERO, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let window = ui.window();
+            let scale = window.scale_factor();
+            let size = window.size().to_logical(scale);
+            for s in [scale * 1.001, scale] {
+                window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: s });
+            }
+            window.dispatch_event(slint::platform::WindowEvent::Resized { size });
+        });
     }
 
     fn paint_backdrop(self: &Rc<Self>) {
