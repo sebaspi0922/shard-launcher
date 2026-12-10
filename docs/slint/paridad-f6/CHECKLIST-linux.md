@@ -144,7 +144,7 @@ final de lo escrito queda tapado (ver la captura de Wayland).
 **Cómo.** Con `HOME` en una carpeta de prueba, se activa «Abrir al iniciar sesión» en Ajustes (por AT-SPI), se lee el
 archivo, se reabre Shard para ver que el interruptor lo refleja y se desactiva.
 
-**Resultado: ok.** Crea `~/.config/autostart/Shard.desktop`:
+**Resultado: ok.** Crea `~/.config/autostart/Shard.desktop` (el de la prueba original, antes del arreglo de abajo):
 
 ```ini
 [Desktop Entry]
