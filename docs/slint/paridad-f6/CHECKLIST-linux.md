@@ -136,8 +136,9 @@ escrito directo con wtype sí entró bien. Comprobarlo con el teclado de Sebas.
 **IME (ibus, fcitx5): pendiente.** No hay paquete instalable sin sudo y la prueba necesita el método de entrada
 corriendo (`text-input-v3` en Wayland, XIM en X11).
 
-Visto de paso, sin arreglar: cuando el texto no cabe en el buscador, el campo no se desplaza hasta el cursor y el
-final de lo escrito queda tapado (ver la captura de Wayland).
+Visto de paso, ya arreglado: cuando el texto no cabía en el buscador, el campo no se desplazaba hasta el cursor y
+el final de lo escrito quedaba tapado (ver la captura de Wayland). Ahora `TextField` y `LabeledField` se desplazan
+como el `LineEdit` de Slint.
 
 ## 5. Autoarranque
 
