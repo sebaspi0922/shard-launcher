@@ -3,6 +3,22 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icon, Txt } from "base.slint";
 
+// Desplazamiento horizontal de un TextInput de una línea dentro de un
+// recorte de ancho `view`, como LineEditBase de Slint 1.19 (TextInput no se
+// desplaza solo).
+global TextScroll {
+    // x del TextInput: nunca más a la derecha que el origen ni más a la
+    // izquierda que el final del texto (con el cursor).
+    pure public function x(computed: length, width: length, cursor: length, view: length) -> length {
+        min(0px, max(view - width - cursor, computed))
+    }
+    // Nuevo desplazamiento si el cursor (en `cursor-x` dentro del TextInput)
+    // sale del recorte por la izquierda o por la derecha.
+    pure public function follow(computed: length, cursor-x: length, cursor: length, view: length) -> length {
+        cursor-x + computed < 0px ? -cursor-x : cursor-x + computed > view - cursor ? view - cursor-x - cursor : computed
+    }
+}
+
 // TextField relleno (superficie 1), borde de 1 px que pasa al acento con el
 // foco, icono opcional delante y botón de borrar detrás.
 export component TextField inherits Rectangle {
@@ -52,20 +68,31 @@ export component TextField inherits Rectangle {
         overflow: elide;
         accessible-role: none;
     }
-    input := TextInput {
+    // TextInput no se desplaza solo: como LineEdit de Slint, va dentro de un
+    // recorte y se corre a mano para que el cursor quede a la vista.
+    Rectangle {
         x: root.lead + 4px;
         width: parent.width - self.x - root.trail;
         height: parent.height;
-        font-family: root.font-family;
-        font-size: root.font-size;
-        color: Palette.text;
-        selection-background-color: Palette.accent.with-alpha(0.35);
-        selection-foreground-color: Palette.text;
-        vertical-alignment: center;
-        single-line: true;
-        accessible-role: none;
-        edited => { root.edited(self.text); }
-        accepted => { root.accepted(self.text); }
+        clip: true;
+        input := TextInput {
+            property <length> computed-x;
+            x: TextScroll.x(self.computed-x, self.width, self.text-cursor-width, parent.width);
+            // Al menos 1 px: si no, no recibe el foco con el clic.
+            width: max(1px, parent.width - self.text-cursor-width, self.preferred-width);
+            height: parent.height;
+            font-family: root.font-family;
+            font-size: root.font-size;
+            color: Palette.text;
+            selection-background-color: Palette.accent.with-alpha(0.35);
+            selection-foreground-color: Palette.text;
+            vertical-alignment: center;
+            single-line: true;
+            accessible-role: none;
+            cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+        }
     }
     if clearable && text != "": Rectangle {
         x: parent.width - 48px;
@@ -163,23 +190,33 @@ export component LabeledField inherits VerticalLayout {
             overflow: elide;
             accessible-role: none;
         }
-        input := TextInput {
+        // El recorte va aquí dentro y no en `box`, que cortaría la etiqueta
+        // flotante (sube por encima del borde).
+        Rectangle {
             x: root.lead + 4px;
             width: parent.width - self.x - 14px;
             height: parent.height;
-            font-family: "Inter";
-            font-size: root.text-size;
-            // Deshabilitado: el texto al 38 % (Material).
-            color: root.enabled ? Palette.text : Palette.text.with-alpha(0.38);
-            selection-background-color: Palette.accent.with-alpha(0.35);
-            selection-foreground-color: Palette.text;
-            vertical-alignment: center;
-            single-line: true;
-            input-type: root.password ? InputType.password : InputType.text;
-            enabled: root.enabled;
-            accessible-role: none;
-            edited => { root.edited(self.text); }
-            accepted => { root.accepted(self.text); }
+            clip: true;
+            input := TextInput {
+                property <length> computed-x;
+                x: TextScroll.x(self.computed-x, self.width, self.text-cursor-width, parent.width);
+                width: max(1px, parent.width - self.text-cursor-width, self.preferred-width);
+                height: parent.height;
+                font-family: "Inter";
+                font-size: root.text-size;
+                // Deshabilitado: el texto al 38 % (Material).
+                color: root.enabled ? Palette.text : Palette.text.with-alpha(0.38);
+                selection-background-color: Palette.accent.with-alpha(0.35);
+                selection-foreground-color: Palette.text;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: root.password ? InputType.password : InputType.text;
+                enabled: root.enabled;
+                accessible-role: none;
+                cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
         }
     }
     if root.helper != "" || root.error != "": Rectangle { height: 4px; }

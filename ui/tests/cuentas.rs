@@ -475,6 +475,34 @@ fn cuenta_antigua_visible_sin_activacion() {
     assert_eq!(st.get_remove_id(), "antigua");
 }
 
+// El campo con etiqueta (LabeledField) también se desplaza hasta el cursor:
+// con un nombre que no cabe se ve el final, y al volver al principio vuelve a su sitio.
+fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
+    let a = app("en");
+    click(&by_label(&a.ui, "NadiaK")[0]);
+    click(&by_label(&a.ui, "Add offline account")[0]);
+    let field = by_id(&a.ui, "field").into_iter().next().unwrap();
+    let input = field.query_descendants().match_id("LabeledField::input").find_first().unwrap();
+    let x0 = input.absolute_position().x;
+    // Borde derecho de la zona del texto (margen de 14 a la derecha).
+    let right = field.absolute_position().x + field.size().width - 14.0;
+    let name = "nombre_demasiado_largo_".repeat(4);
+    type_text(&a.ui, &name);
+    assert!(input.size().width > field.size().width, "ancho {}", input.size().width);
+    let end = input.absolute_position().x + input.size().width;
+    assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
+    // Al principio con flechas (Inicio no mueve el cursor en macOS).
+    let left: slint::SharedString = slint::platform::Key::LeftArrow.into();
+    for _ in 0..name.chars().count() {
+        a.ui.window().dispatch_event(WindowEvent::KeyPressed { text: left.clone() });
+        a.ui.window().dispatch_event(WindowEvent::KeyReleased { text: left.clone() });
+    }
+    settle();
+    assert_eq!(input.absolute_position().x, x0);
+    a.ui.global::<AccountsState>().set_offline_open(false);
+    settle();
+}
+
 #[test]
 fn cuentas_y_skins() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -488,6 +516,7 @@ fn cuentas_y_skins() {
     panel_cambia_de_cuenta_y_quita_con_confirmacion();
     cuenta_antigua_visible_sin_activacion();
     alta_offline_valida_el_nombre();
+    campo_con_etiqueta_se_desplaza_hasta_el_cursor();
     login_de_microsoft_con_codigo_y_caducidad();
     skins_cambiar_modelo_capa_y_restablecer();
     skins_resultados_viejos_y_reintentos();

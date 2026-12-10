@@ -21,7 +21,7 @@ use shard_ui::{
     AccountsState, Backdrop, BackdropKind, HomeState, InstancesState, LaunchPhase, LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase,
     fixtures,
 };
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 /// Acciones registradas en lugar de ir al núcleo.
@@ -143,6 +143,91 @@ fn buscar_filtra_y_borrar_restaura() {
     type_text(&a.ui, "zzz");
     assert!(visible_names(&a.ui).is_empty());
     assert_eq!(by_id(&a.ui, "no-results").len(), 1);
+}
+
+fn key(ui: &MainWindow, k: Key) {
+    let t: slint::SharedString = k.into();
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+    settle();
+}
+
+/// La tecla `k` `n` veces seguidas. Para ir al principio o al final del texto
+/// se usan flechas: Inicio y Fin no mueven el cursor en macOS (allí desplazan
+/// la página, como en el sistema).
+fn key_times(ui: &MainWindow, k: Key, n: usize) {
+    let t: slint::SharedString = k.into();
+    for _ in 0..n {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t.clone() });
+    }
+    settle();
+}
+
+/// El TextInput de dentro del TextField (sin rol accesible: se busca por id).
+fn text_input(field: &ElementHandle) -> ElementHandle {
+    field.query_descendants().match_id("TextField::input").find_first().expect("TextInput del campo")
+}
+
+/// Borde derecho de la parte del campo donde se ve el texto: antes de la ✕
+/// (48) si hay texto, o del margen (14) si no.
+fn text_area_right(field: &ElementHandle, clearable: bool) -> f32 {
+    field.absolute_position().x + field.size().width - if clearable { 48.0 } else { 14.0 }
+}
+
+// Un texto más largo que el buscador se desplaza para que se vea el final
+// (y el cursor) antes de la ✕; al volver al principio vuelve a su sitio y Limpiar lo deja
+// como estaba.
+fn buscador_se_desplaza_hasta_el_cursor() {
+    let a = app("es");
+    let field = by_id(&a.ui, "search").into_iter().next().unwrap();
+    click(&field);
+    let input = text_input(&field);
+    let x0 = input.absolute_position().x;
+    let long = "una búsqueda larguísima que no cabe en el buscador de instancias";
+    type_text(&a.ui, long);
+    assert_eq!(a.ctl.model.borrow().query, long);
+    let right = text_area_right(&field, true);
+    // El TextInput crece con el texto y se corre a la izquierda…
+    assert!(input.size().width > field.size().width, "ancho {}", input.size().width);
+    assert!(input.absolute_position().x < x0 - 10.0, "x {} vs {x0}", input.absolute_position().x);
+    // …hasta que su final (con el cursor) queda a la vista, antes de la ✕.
+    let end = input.absolute_position().x + input.size().width;
+    assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
+
+    // Clic en el borde izquierdo de lo visible: el cursor cae a mitad del
+    // texto, no al principio (el clic respeta el desplazamiento).
+    let p = slint::LogicalPosition::new(x0 + 2.0, field.absolute_position().y + field.size().height / 2.0);
+    a.ui.window().dispatch_event(WindowEvent::PointerPressed { position: p, button: PointerEventButton::Left });
+    a.ui.window().dispatch_event(WindowEvent::PointerReleased { position: p, button: PointerEventButton::Left });
+    settle();
+    assert!(input.absolute_position().x < x0 - 10.0, "un clic dentro no debe mover el texto");
+    type_text(&a.ui, "#");
+    let q = a.ctl.model.borrow().query.clone();
+    let at = q.find('#').unwrap();
+    assert!(at > 10 && at < long.len() - 10, "«#» en {at}: {q}");
+
+    // Al principio del texto: vuelve a su sitio.
+    key_times(&a.ui, Key::LeftArrow, q.chars().count());
+    assert_eq!(input.absolute_position().x, x0);
+    // Al final: otra vez el final a la vista.
+    key_times(&a.ui, Key::RightArrow, q.chars().count());
+    let end = input.absolute_position().x + input.size().width;
+    assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
+
+    // Limpiar: el campo vuelve a su sitio y a su ancho.
+    click(&by_label(&a.ui, "Limpiar"));
+    assert_eq!(a.ctl.model.borrow().query, "");
+    assert_eq!(input.absolute_position().x, x0);
+    assert!(input.absolute_position().x + input.size().width <= text_area_right(&field, false) + 0.5);
+    // Un clic en el campo vacío sigue dándole el foco.
+    key(&a.ui, Key::Tab);
+    type_text(&a.ui, "x");
+    assert_eq!(a.ctl.model.borrow().query, "", "Tab saca el foco del buscador");
+    click(&field);
+    type_text(&a.ui, "sur");
+    assert_eq!(a.ctl.model.borrow().query, "sur");
+    assert_eq!(input.absolute_position().x, x0);
 }
 
 fn cambiar_a_lista_y_jugar() {
@@ -603,6 +688,7 @@ fn interacciones() {
     )))
     .unwrap();
     buscar_filtra_y_borrar_restaura();
+    buscador_se_desplaza_hasta_el_cursor();
     cambiar_a_lista_y_jugar();
     botones_de_la_cabecera();
     partida_en_marcha_en_tarjeta_y_titulo();
