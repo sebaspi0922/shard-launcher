@@ -1854,4 +1854,200 @@ mod tests {
         assert!(legacy_excluded("logs/latest_launch.log"));
         assert!(!legacy_excluded("saves/instance.json"));
     }
+
+    // --- Helpers de restauración y retención ---
+
+    fn leer(path: &Path) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    /// Carpeta `name` dentro de `base` con un `marca.txt` que dice `contenido`.
+    fn carpeta(base: &Path, name: &str, contenido: &str) -> PathBuf {
+        let dir = base.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("marca.txt"), contenido).unwrap();
+        dir
+    }
+
+    /// Nombres de `dir` que empiezan por `prefijo`, ordenados.
+    fn nombres(dir: &Path, prefijo: &str) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with(prefijo))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn swap_in_sin_actual_solo_mueve_lo_nuevo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let current = tmp.path().join("game");
+        let new = carpeta(tmp.path(), "staging", "nuevo");
+        assert_eq!(swap_in(&current, &new, 7).unwrap(), None);
+        assert_eq!(leer(&current.join("marca.txt")), "nuevo");
+        assert!(!new.exists());
+        assert_eq!(nombres(tmp.path(), "game.old"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn swap_in_aparta_lo_actual() {
+        let tmp = tempfile::tempdir().unwrap();
+        let current = carpeta(tmp.path(), "game", "viejo");
+        let new = carpeta(tmp.path(), "staging", "nuevo");
+        let old = swap_in(&current, &new, 7).unwrap().unwrap();
+        assert_eq!(old, tmp.path().join("game.old-7"));
+        assert_eq!(leer(&old.join("marca.txt")), "viejo");
+        assert_eq!(leer(&current.join("marca.txt")), "nuevo");
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn swap_in_no_pisa_un_old_que_ya_existe() {
+        let tmp = tempfile::tempdir().unwrap();
+        carpeta(tmp.path(), "game.old-7", "previo");
+        fs::write(tmp.path().join("game.old-7-2"), "archivo previo").unwrap();
+        let current = carpeta(tmp.path(), "game", "viejo");
+        let new = carpeta(tmp.path(), "staging", "nuevo");
+        let old = swap_in(&current, &new, 7).unwrap().unwrap();
+        assert_eq!(old, tmp.path().join("game.old-7-3"));
+        assert_eq!(leer(&old.join("marca.txt")), "viejo");
+        assert_eq!(leer(&current.join("marca.txt")), "nuevo");
+        // Lo que ya estaba apartado sigue intacto.
+        assert_eq!(leer(&tmp.path().join("game.old-7/marca.txt")), "previo");
+        assert_eq!(leer(&tmp.path().join("game.old-7-2")), "archivo previo");
+    }
+
+    #[test]
+    fn swap_in_si_falla_lo_nuevo_devuelve_lo_actual() {
+        let tmp = tempfile::tempdir().unwrap();
+        let current = carpeta(tmp.path(), "game", "viejo");
+        // `new` no existe: el segundo rename falla después de apartar `current`.
+        let new = tmp.path().join("staging");
+        assert!(swap_in(&current, &new, 7).is_err());
+        assert_eq!(leer(&current.join("marca.txt")), "viejo");
+        assert_eq!(nombres(tmp.path(), "game.old"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn swap_in_si_falla_sin_actual_no_crea_nada() {
+        let tmp = tempfile::tempdir().unwrap();
+        let current = tmp.path().join("game");
+        assert!(swap_in(&current, &tmp.path().join("staging"), 7).is_err());
+        assert!(fs::symlink_metadata(&current).is_err());
+        assert_eq!(nombres(tmp.path(), "game"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn rollback_swap_devuelve_lo_anterior() {
+        let tmp = tempfile::tempdir().unwrap();
+        let current = carpeta(tmp.path(), "game", "viejo");
+        let new = carpeta(tmp.path(), "staging", "nuevo");
+        let old = swap_in(&current, &new, 7).unwrap();
+        assert!(old.is_some());
+        rollback_swap(&current, old.as_deref());
+        assert_eq!(leer(&current.join("marca.txt")), "viejo");
+        assert_eq!(nombres(tmp.path(), "game"), vec!["game".to_owned()]);
+    }
+
+    #[test]
+    fn rollback_swap_sin_anterior_quita_lo_restaurado() {
+        let tmp = tempfile::tempdir().unwrap();
+        let current = tmp.path().join("game");
+        let new = carpeta(tmp.path(), "staging", "nuevo");
+        let old = swap_in(&current, &new, 7).unwrap();
+        assert_eq!(old, None);
+        rollback_swap(&current, None);
+        assert!(fs::symlink_metadata(&current).is_err());
+        // También con un archivo suelto en lugar de carpeta.
+        fs::write(&current, "x").unwrap();
+        rollback_swap(&current, None);
+        assert!(fs::symlink_metadata(&current).is_err());
+    }
+
+    #[test]
+    fn unique_epoch_salta_zips_y_parciales_ocupados() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = unique_epoch(tmp.path());
+        fs::write(tmp.path().join(format!("backup-{}.zip", a + 1)), "").unwrap();
+        fs::write(tmp.path().join(format!("backup-{}.zip.part", a + 2)), "").unwrap();
+        let b = unique_epoch(tmp.path());
+        // Nunca repite (aunque `a` no llegó a usarse) ni pisa lo que hay en disco.
+        assert!(b >= a + 3, "a={a} b={b}");
+        assert!(!tmp.path().join(format!("backup-{b}.zip")).exists());
+        // Una carpeta que no existe no deja el bucle colgado.
+        assert!(unique_epoch(&tmp.path().join("no-existe")) > b);
+    }
+
+    fn entrada(id: &str, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+        BackupEntry {
+            id: id.into(),
+            created_at,
+            size_bytes: 0,
+            pinned,
+            label: None,
+            automatic,
+        }
+    }
+
+    fn ids(entries: &[BackupEntry]) -> Vec<&str> {
+        entries.iter().map(|e| e.id.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn retencion_con_empates_borra_el_de_id_menor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut entries = vec![
+            entrada("backup-1700000003", 50, true, false),
+            entrada("backup-1700000001", 50, true, false),
+            entrada("backup-1700000002", 50, true, false),
+        ];
+        for e in &entries {
+            fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
+        }
+        apply_retention(tmp.path(), &mut entries, 1).await;
+        assert_eq!(ids(&entries), ["backup-1700000003"]);
+        assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1700000003.zip"]);
+    }
+
+    #[tokio::test]
+    async fn retencion_con_zips_ya_borrados_limpia_el_indice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut entries = vec![
+            entrada("backup-1", 10, true, false),
+            entrada("backup-2", 20, true, false),
+            entrada("backup-3", 30, true, false),
+        ];
+        // Solo queda en disco el más nuevo: los otros dos dan NotFound al borrarlos.
+        fs::write(tmp.path().join("backup-3.zip"), "").unwrap();
+        apply_retention(tmp.path(), &mut entries, 1).await;
+        assert_eq!(ids(&entries), ["backup-3"]);
+        assert!(tmp.path().join("backup-3.zip").exists());
+    }
+
+    #[tokio::test]
+    async fn retencion_limite_cero_y_uno_respeta_manuales_y_fijados() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = vec![
+            entrada("backup-1", 10, false, false),
+            entrada("backup-2", 20, true, true),
+            entrada("backup-3", 30, true, false),
+            entrada("backup-4", 40, true, false),
+        ];
+        for e in &base {
+            fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
+        }
+        let mut entries = base.clone();
+        apply_retention(tmp.path(), &mut entries, 1).await;
+        assert_eq!(ids(&entries), ["backup-1", "backup-2", "backup-4"]);
+        assert!(!tmp.path().join("backup-3.zip").exists());
+        apply_retention(tmp.path(), &mut entries, 0).await;
+        assert_eq!(ids(&entries), ["backup-1", "backup-2"]);
+        assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1.zip", "backup-2.zip"]);
+        // Con sitio de sobra no se toca nada.
+        let mut entries = base.clone();
+        apply_retention(tmp.path(), &mut entries, 5).await;
+        assert_eq!(entries, base);
+    }
 }
