@@ -25,7 +25,9 @@ bridge). Escrito el 10-dic-2026, con `main` en 705a95f.
 | Paso del CI | `.github/workflows/slint.yml:10` (`app/lib/l10n/**` en `paths`), `:46` («Paridad Flutter → Slint») | disparar CI con los ARB; nombre del paso |
 | Scripts | `tools/flutter.sh`, `tools/rustup-shim` (solo lo usa `flutter.sh`), `tools/package.sh` (paquetes Flutter: PKGBUILD, Flatpak), `tools/paridad.sh --refs`, `tools/paridad/flutter/*.dart`, `tools/medir.sh` (compara con el bundle Flutter), `tools/export-web-shots.sh` (goldens de `app/test`) | desarrollo |
 | Empaquetado Linux extra | `app/linux/packaging/` (PKGBUILD, Flatpak `dev.shard.Shard.yml`, `.desktop`, metainfo) | solo Flutter hoy; el Flatpak declara `--filesystem=xdg-config/autostart:create` |
-| Docs | `PLAN.md:168`, `docs/ui.md`, `docs/decisiones.md` (D1, D7), `docs/arquitectura.md`, `docs/plan.md`, `CODEX-IMPLEMENTACION.md`, comentarios `//!` «port de app/lib/…» en ~15 archivos de `ui/src` | historia |
+| Docs | `PLAN.md:168`, `docs/ui.md`, `docs/decisiones.md` (D1, D7), `docs/arquitectura.md`, `docs/plan.md`, `docs/releases.md`, `docs/slint/licencias-f5.md`, `CODEX-IMPLEMENTACION.md` | historia |
+| Comentarios | «port de `app/lib/…`» en ~15 archivos de `ui/src`, `ui/build.rs:2`, `ui/slint/{fmt,theme}.slint:1`; cabecera de `slint.yml:1-2` | dicen de qué archivo Dart sale cada pieza |
+| `.gitignore` | sección «Flutter / Dart» (`.dart_tool/`, `.fvm/`, `build/`) | — |
 
 ## Pasos
 
@@ -49,9 +51,11 @@ Cada paso es un PR propio con los tres checks en verde. «Riesgo» es para los u
 4. **Quitar `app/rust` del workspace** y regenerar `Cargo.lock` en el mismo PR (CI usa `--locked`). Muy probablemente
    deja a Flutter sin compilar (`app/rust/Cargo.toml` hereda `version.workspace` y `license.workspace`). Después se puede
    simplificar el comentario del perfil `release-ui`.
-5. **Borrar `app/`**, `tools/flutter.sh`, `tools/rustup-shim`, `tools/paridad/flutter/` y la opción `--refs` de
-   `tools/paridad.sh`. Renombrar el paso «Paridad Flutter → Slint» de `slint.yml` **sin** cambiar el nombre del
-   job, que es un check requerido.
+5. **Borrar `app/`**, `tools/flutter.sh`, `tools/rustup-shim`, `tools/paridad/flutter/`, la opción `--refs` de
+   `tools/paridad.sh` y `tools/export-web-shots.sh` (lee los goldens de `app/test`; adaptarlo a Slint o borrarlo). Renombrar el paso «Paridad Flutter → Slint» de `slint.yml` (y su comentario de cabecera)
+   **sin** cambiar el nombre del job, que es un check requerido. Limpiar la sección de Flutter de `.gitignore`.
+   Los comentarios «port de `app/lib/…`» pueden quedarse (dicen de dónde salió cada pieza) o pasar a «portado de
+   Flutter»; da igual para el corte.
 
 Los pasos 3 a 5 pueden ir en un solo PR («corte») o en tres seguidos; lo importante es que vayan juntos en el
 tiempo, porque cada uno rompe Flutter.
@@ -73,8 +77,10 @@ tiempo, porque cada uno rompe Flutter.
 
 ## Cómo comprobar que el corte no rompió nada
 
-- Los tres checks requeridos y el workflow de paquetes (`release.yml`, que corre en PRs que tocan `tools/release/**`)
-  en verde.
+- Los tres checks requeridos en verde, y el workflow de paquetes (`release.yml`) lanzado a mano con
+  `gh workflow run release.yml --ref <rama>`: el PR del corte no toca ninguno de sus `paths`, así que no se dispara
+  solo.
 - `cargo build --locked` sin `-p` funciona (ya no hay bridge).
-- `rg -n '\.\./app/|app/lib|app/test' ui core tools .github` no devuelve nada.
+- Ningún código lee de `app/`: `rg -n '\.\./app\b|"app/' ui core tools .github Cargo.toml` no devuelve nada (los
+  comentarios «port de `app/lib/…`» no cuentan: no llevan `../app` ni comillas).
 - `tools/paridad.sh all` con el mismo resultado que antes del corte.
