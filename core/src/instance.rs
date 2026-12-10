@@ -380,12 +380,19 @@ impl Core {
         let instance = self.get_instance(id).await?;
         self.ensure_instance_stopped(id).await?;
         let now = now_secs();
-        let trash_id = format!("{id}{TRASH_SEPARATOR}{now}");
         let trash = self.paths().trash_dir();
         tokio::fs::create_dir_all(&trash)
             .await
             .map_err(|e| Error::io(&trash, e))?;
         let from = self.instance_dir(id)?;
+        // Borrar el mismo id dos veces en el mismo segundo choca en el nombre: se numera
+        // (`<id>-2__<epoch>`). La fecha sigue al final y `instance.json` guarda el id real.
+        let mut trash_id = format!("{id}{TRASH_SEPARATOR}{now}");
+        let mut n = 1;
+        while tokio::fs::try_exists(trash.join(&trash_id)).await.unwrap_or(true) {
+            n += 1;
+            trash_id = format!("{id}-{n}{TRASH_SEPARATOR}{now}");
+        }
         let to = trash.join(&trash_id);
         tokio::fs::rename(&from, &to)
             .await
@@ -413,10 +420,7 @@ impl Core {
         };
         while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
             let trash_id = entry.file_name().to_string_lossy().into_owned();
-            let Some(deleted_at) = trash_id
-                .rsplit_once(TRASH_SEPARATOR)
-                .and_then(|(_, t)| t.parse::<i64>().ok())
-            else {
+            let Some(deleted_at) = trash_deleted_at(&trash_id) else {
                 continue;
             };
             if let Ok(Some(instance)) =
@@ -481,17 +485,39 @@ impl Core {
     }
 
     /// Borra lo que lleve más de 30 días en la papelera. Devuelve cuántas.
+    ///
+    /// Mira las carpetas, no `list_trash`: una entrada con `instance.json` ilegible no se
+    /// lista (no se puede mostrar ni recuperar), pero su nombre `<id>__<epoch>` prueba que la
+    /// puso ahí `delete_instance` y cuándo, así que caduca igual. Lo que no tenga ese nombre
+    /// no se sabe de dónde salió y no se toca.
     pub async fn purge_expired_trash(&self) -> Result<usize> {
+        let dir = self.paths().trash_dir();
+        let mut entries = match tokio::fs::read_dir(&dir).await {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(Error::io(&dir, e)),
+        };
         let now = now_secs();
         let mut n = 0;
-        for t in self.list_trash().await? {
-            if now - t.deleted_at >= TRASH_RETENTION_SECS {
-                self.purge_instance(&t.trash_id).await?;
+        while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
+            let trash_id = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = entry.file_type().await.is_ok_and(|t| t.is_dir());
+            if is_dir
+                && trash_deleted_at(&trash_id).is_some_and(|t| now - t >= TRASH_RETENTION_SECS)
+            {
+                self.purge_instance(&trash_id).await?;
                 n += 1;
             }
         }
         Ok(n)
     }
+}
+
+/// Fecha de borrado que lleva el nombre de una carpeta de la papelera (`<id>__<epoch>`).
+fn trash_deleted_at(trash_id: &str) -> Option<i64> {
+    trash_id
+        .rsplit_once(TRASH_SEPARATOR)
+        .and_then(|(_, t)| t.parse::<i64>().ok())
 }
 
 #[cfg(test)]
@@ -673,5 +699,162 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), 6, "{ids:?}");
+    }
+
+    async fn nueva(core: &Core, name: &str) -> Instance {
+        core.create_instance(NewInstance {
+            name: name.into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn purga_lo_caducado_y_deja_lo_reciente() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let vieja = nueva(&core, "Vieja").await;
+        let reciente = nueva(&core, "Reciente").await;
+        let t = core.delete_instance(&vieja.id).await.unwrap();
+        core.delete_instance(&reciente.id).await.unwrap();
+        // Se borró hace más de 30 días: la fecha va en el nombre de la carpeta.
+        let trash = core.paths().trash_dir();
+        let caducada = trash.join(format!("{}__{}", vieja.id, now_secs() - TRASH_RETENTION_SECS));
+        std::fs::rename(trash.join(&t.trash_id), &caducada).unwrap();
+
+        assert_eq!(core.purge_expired_trash().await.unwrap(), 1);
+        assert!(!caducada.exists());
+        let quedan = core.list_trash().await.unwrap();
+        assert_eq!(quedan.len(), 1);
+        assert_eq!(quedan[0].instance.id, reciente.id);
+        assert_eq!(core.purge_expired_trash().await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn recuperar_devuelve_instancia_y_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Creativo").await;
+        let game = core.instance_game_dir(&a.id).unwrap();
+        std::fs::write(game.join("options.txt"), "fov:90").unwrap();
+        let backups = core.paths().backups_dir().join(&a.id);
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("backup-1.zip"), "zip").unwrap();
+
+        let t = core.delete_instance(&a.id).await.unwrap();
+        assert!(core.paths().trash_dir().join(&t.trash_id).join(".backups/backup-1.zip").exists());
+        let r = core.restore_instance(&t.trash_id).await.unwrap();
+        assert_eq!(r.id, a.id);
+        assert_eq!(std::fs::read_to_string(game.join("options.txt")).unwrap(), "fov:90");
+        assert_eq!(std::fs::read_to_string(backups.join("backup-1.zip")).unwrap(), "zip");
+        assert!(!core.instance_dir(&a.id).unwrap().join(".backups").exists());
+        assert!(core.list_trash().await.unwrap().is_empty());
+        assert_eq!(core.get_instance(&a.id).await.unwrap().id, a.id);
+    }
+
+    #[tokio::test]
+    async fn recuperar_con_id_ocupado_no_toca_los_backups_del_otro() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Hardcore").await;
+        let backups = core.paths().backups_dir();
+        std::fs::create_dir_all(backups.join(&a.id)).unwrap();
+        std::fs::write(backups.join(&a.id).join("viejo.zip"), "viejo").unwrap();
+        let t = core.delete_instance(&a.id).await.unwrap();
+
+        let b = nueva(&core, "Hardcore").await;
+        assert_eq!(b.id, a.id);
+        std::fs::create_dir_all(backups.join(&b.id)).unwrap();
+        std::fs::write(backups.join(&b.id).join("nuevo.zip"), "nuevo").unwrap();
+
+        let r = core.restore_instance(&t.trash_id).await.unwrap();
+        assert_eq!(r.id, "hardcore-2");
+        assert_eq!(core.get_instance("hardcore-2").await.unwrap().id, "hardcore-2");
+        assert_eq!(std::fs::read_to_string(backups.join("hardcore-2/viejo.zip")).unwrap(), "viejo");
+        assert_eq!(std::fs::read_to_string(backups.join("hardcore/nuevo.zip")).unwrap(), "nuevo");
+        assert!(!backups.join("hardcore/viejo.zip").exists());
+    }
+
+    #[tokio::test]
+    async fn borrar_recuperar_y_borrar_en_el_mismo_segundo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Rapida").await;
+        std::fs::write(core.instance_game_dir(&a.id).unwrap().join("mundo.dat"), "1").unwrap();
+        let t = core.delete_instance(&a.id).await.unwrap();
+        core.restore_instance(&t.trash_id).await.unwrap();
+        let t2 = core.delete_instance(&a.id).await.unwrap();
+        let papelera = core.list_trash().await.unwrap();
+        assert_eq!(papelera.len(), 1);
+        assert_eq!(papelera[0].trash_id, t2.trash_id);
+        let dat = core.paths().trash_dir().join(&t2.trash_id).join("game/mundo.dat");
+        assert_eq!(std::fs::read_to_string(dat).unwrap(), "1");
+    }
+
+    #[tokio::test]
+    async fn borrar_el_mismo_id_dos_veces_en_el_mismo_segundo() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Doble").await;
+        std::fs::write(core.instance_game_dir(&a.id).unwrap().join("mundo.dat"), "primera").unwrap();
+        core.delete_instance(&a.id).await.unwrap();
+        // Ocupa en la papelera los nombres de los próximos segundos para que el choque
+        // sea seguro aunque el reloj avance durante el test.
+        let trash = core.paths().trash_dir();
+        let ahora = now_secs();
+        for s in ahora..ahora + 5 {
+            let d = trash.join(format!("{}__{s}", a.id));
+            if !d.exists() {
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("ocupada"), "x").unwrap();
+            }
+        }
+        let b = nueva(&core, "Doble").await;
+        assert_eq!(b.id, a.id);
+        std::fs::write(core.instance_game_dir(&b.id).unwrap().join("mundo.dat"), "segunda").unwrap();
+
+        let t = core.delete_instance(&b.id).await.unwrap();
+        let dat = trash.join(&t.trash_id).join("game/mundo.dat");
+        assert_eq!(std::fs::read_to_string(dat).unwrap(), "segunda");
+        let mut datos: Vec<String> = core
+            .list_trash()
+            .await
+            .unwrap()
+            .iter()
+            .map(|t| std::fs::read_to_string(trash.join(&t.trash_id).join("game/mundo.dat")).unwrap())
+            .collect();
+        datos.sort();
+        assert_eq!(datos, ["primera", "segunda"]);
+        // Las carpetas que ocupaban el nombre siguen intactas.
+        for s in ahora..ahora + 5 {
+            let d = trash.join(format!("{}__{s}", a.id));
+            assert!(d.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn papelera_con_instance_json_corrupto() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let trash = core.paths().trash_dir();
+        let caducada = trash.join("rota__0");
+        let reciente = trash.join(format!("rota-2__{}", now_secs()));
+        let sin_fecha = trash.join("algo-del-usuario");
+        let viejo_sin_fecha = trash.join("otra__no-es-fecha");
+        for d in [&caducada, &reciente, &sin_fecha, &viejo_sin_fecha] {
+            std::fs::create_dir_all(d.join("game")).unwrap();
+            std::fs::write(d.join("instance.json"), "{ no es json").unwrap();
+            std::fs::write(d.join("game/mundo.dat"), "datos").unwrap();
+        }
+        // Sin instance.json legible no se puede mostrar ni recuperar.
+        assert!(core.list_trash().await.unwrap().is_empty());
+        assert!(core.restore_instance("rota__0").await.is_err());
+        // Pero la fecha del nombre basta para purgarla cuando caduca.
+        assert_eq!(core.purge_expired_trash().await.unwrap(), 1);
+        assert!(!caducada.exists());
+        assert!(reciente.join("game/mundo.dat").exists());
+        assert!(sin_fecha.join("game/mundo.dat").exists());
+        assert!(viejo_sin_fecha.join("game/mundo.dat").exists());
     }
 }
