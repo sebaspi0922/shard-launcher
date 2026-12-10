@@ -35,10 +35,11 @@ Cada paso es un PR propio con los tres checks en verde. «Riesgo» es para los u
 
 1. **Este plan** y el README: `cargo build`/`cargo test` del README pasan a `-p shard-ui -p lcore` (sin `-p`
    compilan también el bridge de Flutter).
-2. **Copiar a `ui/tests/data/` los recursos de prueba que Slint lee de `app/test`**: los iconos de
-   `app/test/fixtures/icons` y los dos goldens de `accent.rs`. Se copian byte a byte (no se mueven: `app/` sigue
-   entero) y se cambian las dos rutas. Verificación: `cargo test -p shard-ui` (escenas de paridad incluidas) y
-   `tools/paridad.sh all` dan lo mismo que antes. Si una referencia cambiase, el SSIM lo delataría.
+2. **Que Slint no lea recursos de prueba de `app/test`.** Los iconos ya tienen copia idéntica en
+   `ui/tests/data/icons` (la usa `fixtures.rs`); faltan las dos rutas que aún apuntan a `app/test`
+   (`inst_content.rs`, `accent.rs`) y copiar byte a byte los dos goldens que usa `accent.rs`. `app/` sigue entero.
+   Verificación: `cargo test -p shard-ui` (escenas de paridad incluidas) y `tools/paridad.sh all` dan lo mismo que
+   antes; si una imagen cambiase, el SSIM o el test del acento lo delatarían.
 
 ### B. Necesitan la semana de uso de Sebas (criterio del plan)
 
