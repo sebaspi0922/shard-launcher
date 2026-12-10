@@ -70,7 +70,7 @@ async fn reparar_rehace_copias_corruptas_del_mismo_tamano() {
     write(&resources_copy, corrupto);
 
     let installed = core.install_version("viejo", Verify::Full).await.unwrap();
-    core.map_assets_to_resources(&installed.assets, &game, Verify::Full)
+    core.map_assets_to_resources_with(&installed.assets, &game, Verify::Full)
         .await
         .unwrap();
 
@@ -78,23 +78,28 @@ async fn reparar_rehace_copias_corruptas_del_mismo_tamano() {
     assert_eq!(std::fs::read(&resources_copy).unwrap(), SONIDO);
 }
 
-/// En un arranque normal (`Verify::Size`) no se calcula ningún hash, pero una
-/// copia de otro tamaño (p. ej. cortada) se rehace igual.
+/// En un arranque normal (`Verify::Size`) no se calcula ningún hash. La copia
+/// de `assets/virtual`, que es del launcher, se rehace si tiene otro tamaño
+/// (p. ej. cortada); la de `<gameDir>/resources` se deja como está, porque ahí
+/// se cambiaban sonidos a mano antes de la 1.6 y solo reparar la sobrescribe.
 #[tokio::test]
-async fn arranque_normal_rehace_copias_de_otro_tamano() {
+async fn arranque_normal_rehace_virtual_y_respeta_resources() {
     let dir = tempfile::tempdir().unwrap();
     let core = preparar(dir.path()).await;
     let virtual_copy = core.paths().assets_dir().join("virtual/legacy/sound/a.ogg");
     let game = dir.path().join("juego");
     let resources_copy = game.join("resources/sound/a.ogg");
     write(&virtual_copy, b"cortado");
-    write(&resources_copy, b"cortado");
+    write(&resources_copy, b"mi sonido de mod");
 
     let installed = core.install_version("viejo", Verify::Size).await.unwrap();
-    core.map_assets_to_resources(&installed.assets, &game, Verify::Size)
-        .await
-        .unwrap();
+    core.map_assets_to_resources(&installed.assets, &game).await.unwrap();
 
     assert_eq!(std::fs::read(&virtual_copy).unwrap(), SONIDO);
+    assert_eq!(std::fs::read(&resources_copy).unwrap(), b"mi sonido de mod");
+
+    // Lo que falta en `resources` sí se copia.
+    std::fs::remove_file(&resources_copy).unwrap();
+    core.map_assets_to_resources(&installed.assets, &game).await.unwrap();
     assert_eq!(std::fs::read(&resources_copy).unwrap(), SONIDO);
 }

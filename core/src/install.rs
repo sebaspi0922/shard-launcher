@@ -309,8 +309,15 @@ impl Core {
     }
 
     /// Copia los assets a `<gameDir>/resources` (versiones anteriores a 1.6).
-    /// Con `verify` se decide, como en `assets/objects`, si una copia existente vale.
-    pub async fn map_assets_to_resources(
+    /// Solo copia lo que falta: un archivo existente no se toca, porque ahí se
+    /// cambiaban sonidos a mano. Para reparar, [`Self::map_assets_to_resources_with`].
+    pub async fn map_assets_to_resources(&self, assets: &AssetsLayout, game_dir: &Path) -> Result<()> {
+        self.map_assets_to_resources_with(assets, game_dir, Verify::Size).await
+    }
+
+    /// Como [`Self::map_assets_to_resources`], pero con `Verify::Full` (reparar)
+    /// también rehace las copias existentes cuyo SHA-1 no coincide con el índice.
+    pub async fn map_assets_to_resources_with(
         &self,
         assets: &AssetsLayout,
         game_dir: &Path,
@@ -330,7 +337,11 @@ impl Core {
         let resources = game_dir.join("resources");
         for (name, obj) in &index.objects {
             let dest = safe_join(&resources, name)?;
-            refresh_object(&objects, obj, &dest, verify).await?;
+            if verify == Verify::Full {
+                refresh_object(&objects, obj, &dest, verify).await?;
+            } else if !dest.exists() {
+                copy_object(&objects, &obj.hash, &dest).await?;
+            }
         }
         Ok(())
     }
