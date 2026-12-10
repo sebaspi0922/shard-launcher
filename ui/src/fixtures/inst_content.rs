@@ -1,6 +1,6 @@
 //! Datos de ejemplo de fake_bridge.dart: contenido instalado
 //! (`sampleContent`), actualizaciones (`sampleUpdates`) e iconos de
-//! `app/test/fixtures/icons` (los que sirve el puente falso). Fase 3.
+//! `ui/tests/data/icons` (copia de `app/test/fixtures/icons`, los que sirve el puente falso). Fase 3.
 
 use std::path::PathBuf;
 
@@ -81,11 +81,11 @@ pub fn sample_icons(items: &[Item]) -> Vec<(String, String)> {
     items.iter().filter_map(|c| icon_slug(&c.file).map(|s| (key(&c.kind, &c.file), format!("{ICON_BASE}{s}.png")))).collect()
 }
 
-/// `fixtureIconPath`: el PNG de `app/test/fixtures/icons` de una URL de
+/// `fixtureIconPath`: el PNG de `ui/tests/data/icons` de una URL de
 /// ejemplo.
 pub fn icon_path(url: &str) -> Option<PathBuf> {
     let name = url.strip_prefix(ICON_BASE)?;
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../app/test/fixtures/icons").join(name);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/icons").join(name);
     p.exists().then_some(p)
 }
 
