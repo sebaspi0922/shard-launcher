@@ -702,7 +702,14 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
     let latest = dir.join("latest.log");
     if latest.exists() {
         let stamp = crate::fsutil::now_secs();
-        let _ = tokio::fs::rename(&latest, dir.join(format!("launch-{stamp}.log"))).await;
+        // Dos lanzamientos en el mismo segundo no deben pisar el log anterior: `rename` sobrescribe.
+        let mut target = dir.join(format!("launch-{stamp}.log"));
+        let mut n = 1;
+        while target.exists() {
+            target = dir.join(format!("launch-{stamp}-{n}.log"));
+            n += 1;
+        }
+        let _ = tokio::fs::rename(&latest, target).await;
     }
     let mut old: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| {
@@ -714,7 +721,8 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
                 .collect()
         })
         .unwrap_or_default();
-    old.sort();
+    // Por nombre sin `.log`, para que `launch-S` quede antes que `launch-S-1`.
+    old.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
     while old.len() > KEPT_LOGS {
         let _ = tokio::fs::remove_file(old.remove(0)).await;
     }
@@ -937,5 +945,106 @@ mod tests {
         let mut same = Vec::new();
         relay_masked(&b"x\n"[..], &mut same, "").unwrap();
         assert_eq!(same, b"x\n");
+    }
+
+    #[test]
+    fn substitute_casos_borde() {
+        let vars: HashMap<&str, String> =
+            [("a", "1".to_owned()), ("b", "2".to_owned()), ("vacia", String::new())].into();
+        // Adyacentes y vacías.
+        assert_eq!(substitute("${a}${b}", &vars), "12");
+        assert_eq!(substitute("x${vacia}y", &vars), "xy");
+        // Desconocidas (incluido el nombre vacío) se dejan tal cual y no cortan las siguientes.
+        assert_eq!(substitute("${nada}-${a}", &vars), "${nada}-1");
+        assert_eq!(substitute("${}${a}", &vars), "${}1");
+        // `${` sin cerrar: se copia el resto sin tocar.
+        assert_eq!(substitute("pre ${a", &vars), "pre ${a");
+        assert_eq!(substitute("${a} ${", &vars), "1 ${");
+        // Un `$` o `{` sueltos no son variables.
+        assert_eq!(substitute("$a {b} $", &vars), "$a {b} $");
+    }
+
+    #[test]
+    fn mask_bytes_casos_borde() {
+        // Secreto vacío o de 1 byte: no se enmascara (taparía casi todo el log).
+        assert_eq!(mask_bytes(b"abc", b""), b"abc");
+        assert_eq!(mask_bytes(b"a0b0", b"0"), b"a0b0");
+        // Al final de la línea, con y sin salto.
+        assert_eq!(mask_bytes(b"clave tok\n", b"tok"), b"clave ***\n");
+        assert_eq!(mask_bytes(b"x tok", b"tok"), b"x ***");
+        // Repetido y solapado: no se pierde ni se duplica texto.
+        assert_eq!(mask_bytes(b"tok tok", b"tok"), b"*** ***");
+        assert_eq!(mask_bytes(b"aaaa", b"aa"), b"******");
+        assert_eq!(mask_bytes(b"aaa", b"aa"), b"***a");
+        // Línea más corta que el secreto.
+        assert_eq!(mask_bytes(b"to", b"tok"), b"to");
+    }
+
+    fn launch_logs(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("launch-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn open_new_log_no_pierde_logs_en_el_mismo_segundo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // Tres lanzamientos seguidos: los dos primeros `latest.log` deben quedar archivados aunque
+        // ambos renombres caigan en el mismo segundo.
+        for contenido in ["primero", "segundo", ""] {
+            let file = open_new_log(dir).await.unwrap();
+            assert!(file.is_some());
+            std::fs::write(dir.join("latest.log"), contenido).unwrap();
+        }
+        let mut archivados: Vec<String> = launch_logs(dir)
+            .iter()
+            .map(|n| std::fs::read_to_string(dir.join(n)).unwrap())
+            .collect();
+        archivados.sort();
+        assert_eq!(archivados, ["primero", "segundo"]);
+    }
+
+    #[tokio::test]
+    async fn open_new_log_conserva_los_ultimos_kept_logs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for i in 0..12 {
+            std::fs::write(dir.join(format!("launch-10000000{i:02}.log")), "").unwrap();
+        }
+        std::fs::write(dir.join("otro.txt"), "").unwrap();
+        std::fs::write(dir.join("latest.log"), "último").unwrap();
+        open_new_log(dir).await.unwrap();
+        let quedan = launch_logs(dir);
+        assert_eq!(quedan.len(), KEPT_LOGS);
+        // Se borran los más viejos y se conserva el recién archivado.
+        assert!(!quedan.contains(&"launch-1000000000.log".to_owned()));
+        assert!(!quedan.contains(&"launch-1000000002.log".to_owned()));
+        assert!(quedan.contains(&"launch-1000000011.log".to_owned()));
+        assert!(quedan.iter().any(|n| std::fs::read_to_string(dir.join(n)).unwrap() == "último"));
+        assert!(dir.join("otro.txt").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("latest.log")).unwrap(), "");
+    }
+
+    #[tokio::test]
+    async fn open_new_log_rota_primero_el_sin_sufijo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // `launch-S.log` es anterior a `launch-S-1.log` (mismo segundo, archivado después).
+        std::fs::write(dir.join("launch-1000000000.log"), "").unwrap();
+        std::fs::write(dir.join("launch-1000000000-1.log"), "").unwrap();
+        for i in 1..KEPT_LOGS - 1 {
+            std::fs::write(dir.join(format!("launch-10000000{i:02}.log")), "").unwrap();
+        }
+        std::fs::write(dir.join("latest.log"), "").unwrap();
+        open_new_log(dir).await.unwrap();
+        let quedan = launch_logs(dir);
+        assert_eq!(quedan.len(), KEPT_LOGS);
+        assert!(!quedan.contains(&"launch-1000000000.log".to_owned()));
+        assert!(quedan.contains(&"launch-1000000000-1.log".to_owned()));
     }
 }
