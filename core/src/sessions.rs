@@ -353,24 +353,31 @@ mod tests {
         let id = nueva_instancia(&core, "X").await;
         let game_dir = core.instance_game_dir(&id).unwrap();
         // `; :` evita que el shell haga exec de sleep y pierda el argumento.
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :"])
-            .arg(&game_dir)
-            .spawn()
-            .unwrap();
+        // Se mata al salir aunque falle una aserción (no queda vivo 30 s).
+        struct Hijo(std::process::Child);
+        impl Drop for Hijo {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let child = Hijo(std::process::Command::new("sh").args(["-c", "sleep 30; :"]).arg(&game_dir).spawn().unwrap());
         // `spawn` vuelve antes de que el kernel publique los argumentos del exec:
         // durante un instante la línea de comandos del hijo sale vacía.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !process_alive(child.id(), &game_dir) && std::time::Instant::now() < deadline {
+        while !process_alive(child.0.id(), &game_dir) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let started = now_secs() - 60;
-        core.write_launch_record(&id, &abierta(started, Some(child.id()))).await.unwrap();
+        // Un registro ya cerrado no cuenta aunque su pid siga vivo con el game_dir.
+        let cerrada = LaunchRecord { running: false, ended_at: Some(started + 1), ..abierta(started, Some(child.0.id())) };
+        core.write_launch_record(&id, &cerrada).await.unwrap();
+        assert!(!core.is_instance_running(&id).await, "un registro cerrado no está en marcha");
+        core.write_launch_record(&id, &abierta(started, Some(child.0.id()))).await.unwrap();
 
         let vivo = core.is_instance_running(&id).await;
         let cerradas = core.reconcile_sessions().await.unwrap();
-        child.kill().unwrap();
-        child.wait().unwrap();
+        drop(child);
         assert!(vivo);
         assert_eq!(cerradas, 0, "no se cierra una partida en marcha");
         assert!(core.last_launch(&id).await.unwrap().unwrap().running);
