@@ -66,6 +66,8 @@ pub struct Appearance {
     painted: Cell<(f32, f32, f32)>,
     size: Cell<(f32, f32)>,
     repaint: slint::Timer,
+    /// Ida y vuelta de escala: en el siguiente giro y otra vez a los 150 ms.
+    reshape: [slint::Timer; 2],
     sphere: RefCell<Sphere>,
     sphere_timer: slint::Timer,
     /// Segundos de giro fijos (escenas); `None` = reloj real.
@@ -87,6 +89,7 @@ impl Appearance {
             painted: Cell::new((0.0, 0.0, 0.0)),
             size: Cell::new((0.0, 0.0)),
             repaint: slint::Timer::default(),
+            reshape: Default::default(),
             sphere: RefCell::new(Sphere::new()),
             sphere_timer: slint::Timer::default(),
             sphere_at: Cell::new(None),
@@ -202,6 +205,28 @@ impl Appearance {
             // tamaño físico, medido con la escala nueva (lo que haría winit).
             let k = current / target;
             ui.window().dispatch_event(slint::platform::WindowEvent::Resized { size: slint::LogicalSize::new(w * k, h * k) });
+            self.reshape_text_later();
+        }
+    }
+
+    /// Con el renderer software, Slint 1.19 deja parte del texto conformado
+    /// a la escala anterior cuando la escala cambia mientras se arma la
+    /// ventana: letras más grandes o más chicas que su caja, y cortadas por
+    /// abajo (se ve al abrir a 125 %, 150 % y 200 %, o con la ventana por
+    /// debajo de 1280 × 800). Otro cambio de escala, ya con todo armado, lo
+    /// vuelve a conformar: ida y vuelta en el siguiente giro del bucle y otra
+    /// vez a los 150 ms (cuando el compositor impone el tamaño, la primera
+    /// llega antes de tiempo). Varios cambios seguidos dan una sola.
+    fn reshape_text_later(&self) {
+        for (timer, ms) in self.reshape.iter().zip([0, 150]) {
+            let weak = self.ui.clone();
+            timer.start(slint::TimerMode::SingleShot, Duration::from_millis(ms), move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let scale = ui.window().scale_factor();
+                for s in [scale * 1.001, scale] {
+                    ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: s });
+                }
+            });
         }
     }
 
