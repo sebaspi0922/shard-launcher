@@ -4,7 +4,7 @@ on:
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
-    paths: [.github/workflows/release.yml, 'tools/release/**', 'tools/shard-release/**', core/src/update.rs, ui/src/backend.rs]
+    paths: [.github/workflows/release.yml, 'tools/release/**', 'tools/shard-release/**', core/src/update.rs, core/Cargo.toml, 'core/src/bin/**', ui/src/backend.rs, ui/src/main.rs]
 permissions:
   contents: read
 jobs:
@@ -40,13 +40,34 @@ jobs:
           sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libdbus-1-dev squashfs-tools xvfb xauth libgl1 libegl1 libxkbcommon-x11-0
       - name: Compilar Shard
         if: runner.os != 'macOS'
-        run: cargo build --locked --release -p shard-ui
+        run: cargo build --locked --release -p shard-ui -p lcore
       - name: AppImage y tar.gz
         if: runner.os == 'Linux'
         run: bash tools/release/linux.sh
       - name: Arrancar el AppImage
         if: runner.os == 'Linux'
         run: bash tools/release/smoke-appimage.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
+      - name: CLI en el tar.gz y en el AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          name="Shard-${SHARD_VERSION}-linux-x86_64"
+          work=$(mktemp -d)
+          tar -tzf "dist/$name.tar.gz" | grep -x "$name/shard" > /dev/null
+          tar -C "$work" -xzf "dist/$name.tar.gz"
+          bash tools/release/smoke-cli.sh "$work/$name/shard" linux-x86_64-tar
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          image=$(realpath "dist/$name.AppImage")
+          bash tools/release/smoke-cli.sh "$image" linux-x86_64-appimage --cli
+          # Un enlace llamado shard abre el CLI…
+          ln -s "$image" "$work/shard"
+          bash tools/release/smoke-cli.sh "$work/shard" linux-x86_64-appimage
+          # …pero el AppImage renombrado a shard sigue siendo la UI (--seed es
+          # de shard-ui; el CLI lo rechazaría).
+          mkdir "$work/copia"
+          cp "$image" "$work/copia/shard"
+          "$work/copia/shard" --seed "$work/seed"
+          test -d "$work/seed/instances"
       - name: Manifiesto, firmas y actualizador (shard-release y lcore::update)
         if: runner.os == 'Linux'
         run: |
@@ -62,7 +83,7 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
           $name = "Shard-$env:SHARD_VERSION-windows-x86_64"
           New-Item -ItemType Directory -Path dist, "$name" | Out-Null
-          Copy-Item target/release/shard-ui.exe, LICENSE "$name"
+          Copy-Item target/release/shard-ui.exe, target/release/shard.exe, LICENSE "$name"
           Compress-Archive -Path "$name" -DestinationPath "dist/$name.zip"
           & $nsis "/DVERSION=$env:SHARD_VERSION" "/DROOT=$PWD" tools/release/windows.nsi
       - name: App universal y DMG
@@ -87,6 +108,37 @@ jobs:
             # La app recién cerrada puede tener el volumen ocupado unos segundos.
             hdiutil detach /tmp/shard-dmg || { sleep 5; hdiutil detach -force /tmp/shard-dmg; }
           fi
+      - name: CLI en el ZIP y en el instalador
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          name="Shard-$SHARD_VERSION-windows-x86_64"
+          zip=$(mktemp -d)
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath 'dist/$name.zip' -DestinationPath '$(cygpath -w "$zip")'"
+          bash tools/release/smoke-cli.sh "$zip/$name/shard.exe" windows-x86_64-zip
+          bash tools/release/smoke-cli.sh "$(cygpath -u "$LOCALAPPDATA")/Programs/Shard/shard.exe" windows-x86_64-nsis
+      # Después de los pasos que usan la app instalada.
+      - name: Desinstalar sin dejar la carpeta
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Shard'
+          $p = Start-Process -Wait -PassThru (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S'
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          # El desinstalador se copia a TEMP y termina desde ahí: se espera a que borre.
+          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
+          if (Test-Path $dir) { Get-ChildItem -Force $dir; throw "el desinstalador dejó $dir" }
+      - name: CLI en el DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/shard-dmg "dist/Shard-$SHARD_VERSION-macos-universal.dmg"
+          cli=/tmp/shard-dmg/Shard.app/Contents/MacOS/shard
+          lipo "$cli" -verify_arch arm64 x86_64
+          codesign --verify --strict "$cli"
+          codesign --verify --strict /tmp/shard-dmg/Shard.app
+          bash tools/release/smoke-cli.sh "$cli" macos-universal-dmg
+          hdiutil detach /tmp/shard-dmg
       - uses: actions/upload-artifact@v4
         with:
           name: shard-${{ matrix.platform }}

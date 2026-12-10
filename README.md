@@ -11,8 +11,14 @@ Documentación en `docs/` (arquitectura, plan, guía de Azure, hosting).
 ## Con agentes de IA
 
 El CLI `shard` está pensado para que un agente lo use con `--json` (contrato en
-`docs/cli-json.md`). La skill `skills/shard/SKILL.md` le enseña los flujos
-habituales (por qué crashea, actualizar sin romper, montar un modpack):
+`docs/cli-json.md`). Viene en todos los paquetes junto a la app, pero ninguno lo
+pone en el PATH: en el AppImage es `Shard-<v>-linux-x86_64.AppImage --cli` (o un
+enlace al AppImage llamado `shard`), en Windows
+`%LOCALAPPDATA%\Programs\Shard\shard.exe` y en macOS
+`/Applications/Shard.app/Contents/MacOS/shard`. Detalles en `docs/releases.md`.
+
+La skill `skills/shard/SKILL.md` le enseña los flujos habituales (por qué
+crashea, actualizar sin romper, montar un modpack):
 
 ```sh
 shard skill install          # en ~/.claude/skills
@@ -27,6 +33,9 @@ recurso:
 ```json
 {"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}
 ```
+
+Sin `shard` en el PATH, pon la ruta completa en `command` (con el AppImage:
+`"command": "/ruta/a/Shard.AppImage", "args": ["--cli", "mcp"]`).
 
 ## Compilar
 

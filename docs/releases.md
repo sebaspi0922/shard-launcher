@@ -12,7 +12,7 @@ Cómo se publica una versión y qué ve quien la descarga. La decisión de fondo
 | Windows x86_64 | `Shard-<v>-windows-x86_64.zip` (portable) | `windows-x86_64-zip` | Aviso con enlace al ZIP |
 | macOS universal (arm64 + x86_64) | `Shard-<v>-macos-universal.dmg` | `macos-universal-dmg` | Aviso con enlace al DMG |
 
-Cada archivo lleva su `.minisig` y su entrada en `latest.json` con tamaño, SHA-256 y firma. La app sabe qué paquete es por dónde está el ejecutable (`Package::detect` en `core/src/update.rs`):
+Todos traen la app (`shard-ui`) y el CLI (`shard`, el de `core/src/bin/shard.rs`, de la misma versión): ver [El CLI](#el-cli). Cada archivo lleva su `.minisig` y su entrada en `latest.json` con tamaño, SHA-256 y firma. La app sabe qué paquete es por dónde está el ejecutable (`Package::detect` en `core/src/update.rs`):
 
 - Junto a `Uninstall.exe` → instalador de Windows.
 - Dentro de `*.app/Contents/MacOS` → DMG de macOS.
@@ -22,13 +22,32 @@ Cada archivo lleva su `.minisig` y su entrada en `latest.json` con tamaño, SHA-
 ## Publicar
 
 1. Sube `version` en `[workspace.package]` de `Cargo.toml` y actualiza `tools/release/notes.md`.
-2. Tag `v<versión>` en `main` y push. `release.yml` compila los tres sistemas, arranca cada paquete (AppImage, ZIP, instalador y DMG) contra un `latest.json` local y, en el trabajo «Publicar release», firma con el secreto `MINISIGN_KEY`, escribe `latest.json` y crea la release como **borrador y prerelease**. Así nadie la descarga ni el actualizador la ve mientras se prueba.
+2. Tag `v<versión>` en `main` y push. `release.yml` compila los tres sistemas, arranca cada paquete (AppImage, ZIP, instalador y DMG) contra un `latest.json` local, prueba el CLI de los cinco (`tools/release/smoke-cli.sh`: `shard --version` y que `shard update` detecta su paquete), desinstala el instalador de Windows y, en el trabajo «Publicar release», firma con el secreto `MINISIGN_KEY`, escribe `latest.json` y crea la release como **borrador y prerelease**. Así nadie la descarga ni el actualizador la ve mientras se prueba.
 3. Prueba los paquetes del borrador. Para publicarla: `gh release edit v<versión> --draft=false --prerelease=false --latest`. Tiene que quedar como `Latest`: la app lee `latest.json` de `/releases/latest`, que no ve borradores ni prereleases (D8).
 4. Después de publicar, el redeploy de la web.
 
 ### Probar sin publicar
 
 `gh workflow run release.yml --ref <rama>` hace lo mismo pero no crea ninguna release: sube los paquetes (`shard-linux`, `shard-windows`, `shard-macos`) y las firmas con `latest.json` y `SHA256SUMS.txt` (`shard-release-prueba`) como artefactos del workflow. Las URL del manifiesto apuntan al tag de la versión de `Cargo.toml`, que en una prueba no existe.
+
+## El CLI
+
+Cada paquete trae el CLI `shard` junto a la app. Ningún paquete lo pone en el PATH: hazlo a mano si lo quieres usar desde la terminal o desde un agente (`shard mcp`, `skills/shard/SKILL.md`).
+
+| Paquete | Dónde está | Para tenerlo en el PATH |
+|---|---|---|
+| AppImage | Dentro del AppImage (`usr/bin/shard`) | `ln -s /ruta/a/Shard-<v>-linux-x86_64.AppImage ~/.local/bin/shard`, o llamarlo como `Shard-<v>-linux-x86_64.AppImage --cli <orden>` |
+| `.tar.gz` | `Shard-<v>-linux-x86_64/shard` | `ln -s /ruta/a/Shard-<v>-linux-x86_64/shard ~/.local/bin/shard` |
+| Instalador de Windows | `%LOCALAPPDATA%\Programs\Shard\shard.exe` | Añadir esa carpeta al PATH del usuario o usar la ruta completa |
+| ZIP de Windows | `Shard-<v>-windows-x86_64\shard.exe` | Igual, con la carpeta donde lo descomprimiste |
+| DMG de macOS | `/Applications/Shard.app/Contents/MacOS/shard` | `ln -s /Applications/Shard.app/Contents/MacOS/shard /usr/local/bin/shard` |
+
+- **AppImage.** `AppRun` abre el CLI si el primer argumento es `--cli` (se quita y el resto va al CLI) o si el AppImage se llama a través de un enlace llamado `shard`. Un AppImage **renombrado** a `shard` sigue abriendo la UI, igual que el reinicio tras actualizar y el autoarranque, que usan la ruta de `$APPIMAGE`. El enlace apunta al archivo, así que el CLI se actualiza con el AppImage (también con `shard update --install`). Si borras el AppImage y descargas otro con otro nombre, rehaz el enlace.
+- **Pendiente:** `shard launch --detach` desde el AppImage no es fiable todavía. El proceso que se queda leyendo el log se relanza desde el montaje temporal del AppImage, que desaparece al salir el CLI. Sin `--detach` funciona: el CLI dura lo que dura la partida.
+- **`.tar.gz` y ZIP.** Cada versión se descomprime en una carpeta nueva (`Shard-<v>-…`): un enlace o un PATH a la carpeta vieja se queda en la versión vieja. Rehazlo al actualizar.
+- **Instalador de Windows.** Reinstalar sustituye `shard.exe` en la misma carpeta y desinstalar lo borra. No toca el PATH (NSIS sin plugins puede truncarlo). SmartScreen también puede avisar la primera vez que se ejecuta `shard.exe`.
+- **macOS.** El CLI va firmado ad hoc como la app. Si macOS lo bloquea al ejecutarlo desde la terminal, abre la app una vez desde el Finder (ver [Gatekeeper](#macos-gatekeeper)) o quita la cuarentena: `xattr -dr com.apple.quarantine /Applications/Shard.app`.
+- Si copias el binario fuera de su paquete (por ejemplo a `~/.local/bin`), `shard update` ya no sabe de qué paquete viene y enlaza la página de descargas.
 
 ## Sin firma de código
 

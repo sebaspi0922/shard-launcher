@@ -16,6 +16,12 @@ archivos de la instancia salvo que el usuario lo pida.
 mismo con backup incluido; las reglas de abajo valen igual. Si una falla
 después de hacer el backup, el error trae `backup.id` para volver atrás.)
 
+- Si `shard` no está en el PATH, búscalo en el paquete de Shard del usuario:
+  `Shard-<v>-linux-x86_64.AppImage --cli …` (el AppImage, con `--cli` delante),
+  `Shard-<v>-linux-x86_64/shard` (tar.gz),
+  `%LOCALAPPDATA%\Programs\Shard\shard.exe` (instalador de Windows),
+  `Shard-<v>-windows-x86_64\shard.exe` (ZIP) o
+  `/Applications/Shard.app/Contents/MacOS/shard` (macOS).
 - Siempre con `--json` y lee stdout como un único documento JSON.
 - Si el usuario te da un directorio de datos, pásalo en cada orden:
   `shard --data-dir <dir> --json …`.
