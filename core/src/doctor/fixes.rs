@@ -93,20 +93,25 @@ impl FixAction {
 }
 
 /// Comprueba que `relative_path` sea un archivo que Doctor puede borrar y
-/// devuelve sus componentes normalizados.
+/// devuelve sus componentes normalizados. Rechaza `..`, rutas absolutas,
+/// prefijos de Windows y `\\`: descartarlos haría que la ruta apuntara a
+/// otro archivo distinto del que se pidió.
 fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
-    let comps: Vec<String> = std::path::Path::new(relative_path)
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(c) => Some(c.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    let allowed = match comps.as_slice() {
-        [one] => REGENERABLE_FILES.contains(&one.as_str()),
-        [first, _, ..] => first == "config",
-        [] => false,
-    };
+    let mut comps = Vec::new();
+    let mut valid = !relative_path.contains('\\');
+    for c in std::path::Path::new(relative_path).components() {
+        match c {
+            Component::Normal(c) => comps.push(c.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => valid = false,
+        }
+    }
+    let allowed = valid
+        && match comps.as_slice() {
+            [one] => REGENERABLE_FILES.contains(&one.as_str()),
+            [first, _, ..] => first == "config",
+            [] => false,
+        };
     if allowed {
         Ok(comps)
     } else {
@@ -115,6 +120,40 @@ fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
             REGENERABLE_FILES.join(", ")
         )))
     }
+}
+
+/// Resuelve los enlaces simbólicos de la carpeta que contiene `path` y
+/// comprueba que siga dentro de `game_dir`: si `config/` fuera un enlace a otra
+/// parte, se borraría fuera de la instancia. Devuelve la ruta con la carpeta ya
+/// resuelta; el último componente no se resuelve (si es un enlace, se borra el
+/// enlace, no a lo que apunta).
+async fn inside_game_dir(
+    game_dir: &std::path::Path,
+    path: &std::path::Path,
+    relative_path: &str,
+) -> Result<std::path::PathBuf> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(Error::InvalidPath(format!(
+            "ruta insegura: {relative_path:?}"
+        )));
+    };
+    let canon = |p: std::path::PathBuf| async move {
+        match tokio::fs::canonicalize(&p).await {
+            Ok(c) => Ok(c),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(Error::InvalidInput(format!("{relative_path} no existe")))
+            }
+            Err(e) => Err(Error::io(&p, e)),
+        }
+    };
+    let root = canon(game_dir.to_path_buf()).await?;
+    let parent = canon(parent.to_path_buf()).await?;
+    if !parent.starts_with(&root) {
+        return Err(Error::InvalidPath(format!(
+            "Doctor no puede borrar {relative_path:?}: queda fuera de la instancia"
+        )));
+    }
+    Ok(parent.join(name))
 }
 
 impl Core {
@@ -183,6 +222,7 @@ impl Core {
             FixAction::DeleteInstanceFile { relative_path } => {
                 let comps = allowed_instance_file(relative_path)?;
                 let path = safe_join(&game_dir, &comps.join("/"))?;
+                let path = inside_game_dir(&game_dir, &path, relative_path).await?;
                 let meta = match tokio::fs::symlink_metadata(&path).await {
                     Ok(m) => m,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -370,6 +410,31 @@ impl Core {
                     )
                 })
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowed_instance_file_rechaza_componentes_raros() {
+        assert!(allowed_instance_file("options.txt").is_ok());
+        assert!(allowed_instance_file("./config/foo/bar.toml").is_ok());
+        for bad in [
+            "../options.txt",
+            "config/../options.txt",
+            "config/../../options.txt",
+            "/options.txt",
+            "/config/x",
+            "config/..",
+            "C:\\options.txt",
+            "C:options.txt",
+            "\\\\servidor\\c\\config\\x",
+            "config\\x",
+        ] {
+            assert!(allowed_instance_file(bad).is_err(), "{bad:?}");
         }
     }
 }
