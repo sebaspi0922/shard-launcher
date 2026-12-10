@@ -22,7 +22,9 @@ Cada archivo lleva su `.minisig` y su entrada en `latest.json` con tamaño, SHA-
 ## Publicar
 
 1. Sube `version` en `[workspace.package]` de `Cargo.toml` y actualiza `tools/release/notes.md`.
-2. Tag `v<versión>` en `main` y push. `release.yml` compila los tres sistemas, arranca cada paquete (AppImage, ZIP, instalador y DMG) contra un `latest.json` local y, en el trabajo «Publicar release», firma con el secreto `MINISIGN_KEY`, escribe `latest.json` y crea la release como `Latest`.
+2. Tag `v<versión>` en `main` y push. `release.yml` compila los tres sistemas, arranca cada paquete (AppImage, ZIP, instalador y DMG) contra un `latest.json` local y, en el trabajo «Publicar release», firma con el secreto `MINISIGN_KEY`, escribe `latest.json` y crea la release como **borrador y prerelease**. Así nadie la descarga ni el actualizador la ve mientras se prueba.
+3. Prueba los paquetes del borrador. Para publicarla: `gh release edit v<versión> --draft=false --prerelease=false --latest`. Tiene que quedar como `Latest`: la app lee `latest.json` de `/releases/latest`, que no ve borradores ni prereleases (D8).
+4. Después de publicar, el redeploy de la web.
 
 ### Probar sin publicar
 

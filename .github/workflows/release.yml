@@ -147,8 +147,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          # Release normal: /releases/latest (de donde la app lee latest.json)
-          # no ve las prereleases. Las notas dicen que es beta.
-          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+          # Borrador y prerelease: nadie la ve (ni el actualizador, que lee
+          # /releases/latest) hasta que se prueba y se publica a mano como
+          # Latest (docs/releases.md).
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --latest=false \
             --title "Shard $GITHUB_REF_NAME" --notes-file ../tools/release/notes.md \
             Shard-* SHA256SUMS.txt latest.json
