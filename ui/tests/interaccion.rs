@@ -152,6 +152,18 @@ fn key(ui: &MainWindow, k: Key) {
     settle();
 }
 
+/// La tecla `k` `n` veces seguidas. Para ir al principio o al final del texto
+/// se usan flechas: Inicio y Fin no mueven el cursor en macOS (allí desplazan
+/// la página, como en el sistema).
+fn key_times(ui: &MainWindow, k: Key, n: usize) {
+    let t: slint::SharedString = k.into();
+    for _ in 0..n {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t.clone() });
+    }
+    settle();
+}
+
 /// El TextInput de dentro del TextField (sin rol accesible: se busca por id).
 fn text_input(field: &ElementHandle) -> ElementHandle {
     field.query_descendants().match_id("TextField::input").find_first().expect("TextInput del campo")
@@ -164,7 +176,7 @@ fn text_area_right(field: &ElementHandle, clearable: bool) -> f32 {
 }
 
 // Un texto más largo que el buscador se desplaza para que se vea el final
-// (y el cursor) antes de la ✕; Inicio vuelve al principio y Limpiar lo deja
+// (y el cursor) antes de la ✕; al volver al principio vuelve a su sitio y Limpiar lo deja
 // como estaba.
 fn buscador_se_desplaza_hasta_el_cursor() {
     let a = app("es");
@@ -195,11 +207,11 @@ fn buscador_se_desplaza_hasta_el_cursor() {
     let at = q.find('#').unwrap();
     assert!(at > 10 && at < long.len() - 10, "«#» en {at}: {q}");
 
-    // Inicio: vuelta al principio.
-    key(&a.ui, Key::Home);
+    // Al principio del texto: vuelve a su sitio.
+    key_times(&a.ui, Key::LeftArrow, q.chars().count());
     assert_eq!(input.absolute_position().x, x0);
-    // Fin: otra vez el final a la vista.
-    key(&a.ui, Key::End);
+    // Al final: otra vez el final a la vista.
+    key_times(&a.ui, Key::RightArrow, q.chars().count());
     let end = input.absolute_position().x + input.size().width;
     assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
 

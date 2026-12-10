@@ -476,7 +476,7 @@ fn cuenta_antigua_visible_sin_activacion() {
 }
 
 // El campo con etiqueta (LabeledField) también se desplaza hasta el cursor:
-// con un nombre que no cabe se ve el final, e Inicio vuelve al principio.
+// con un nombre que no cabe se ve el final, y al volver al principio vuelve a su sitio.
 fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     let a = app("en");
     click(&by_label(&a.ui, "NadiaK")[0]);
@@ -486,13 +486,17 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     let x0 = input.absolute_position().x;
     // Borde derecho de la zona del texto (margen de 14 a la derecha).
     let right = field.absolute_position().x + field.size().width - 14.0;
-    type_text(&a.ui, &"nombre_demasiado_largo_".repeat(4));
+    let name = "nombre_demasiado_largo_".repeat(4);
+    type_text(&a.ui, &name);
     assert!(input.size().width > field.size().width, "ancho {}", input.size().width);
     let end = input.absolute_position().x + input.size().width;
     assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
-    let home: slint::SharedString = slint::platform::Key::Home.into();
-    a.ui.window().dispatch_event(WindowEvent::KeyPressed { text: home.clone() });
-    a.ui.window().dispatch_event(WindowEvent::KeyReleased { text: home });
+    // Al principio con flechas (Inicio no mueve el cursor en macOS).
+    let left: slint::SharedString = slint::platform::Key::LeftArrow.into();
+    for _ in 0..name.chars().count() {
+        a.ui.window().dispatch_event(WindowEvent::KeyPressed { text: left.clone() });
+        a.ui.window().dispatch_event(WindowEvent::KeyReleased { text: left.clone() });
+    }
     settle();
     assert_eq!(input.absolute_position().x, x0);
     a.ui.global::<AccountsState>().set_offline_open(false);
