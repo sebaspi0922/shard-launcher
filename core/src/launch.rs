@@ -329,7 +329,7 @@ impl Core {
         tokio::fs::create_dir_all(&game_dir)
             .await
             .map_err(|e| Error::io(&game_dir, e))?;
-        self.map_assets_to_resources(&installed.assets, &game_dir)
+        self.map_assets_to_resources(&installed.assets, &game_dir, verify)
             .await?;
 
         let major = installed.version.java_major();

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 
-use crate::download::{DownloadTask, Verify, download_all, sha1_file};
+use crate::download::{DownloadTask, Verify, download_all, is_valid, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::fsutil::{read_json, write_atomic};
 use crate::launcher::Core;
@@ -296,9 +296,7 @@ impl Core {
             let virtual_dir = root.join("virtual").join(&index_ref.id);
             for (name, obj) in &index.objects {
                 let dest = safe_join(&virtual_dir, name)?;
-                if !dest.exists() {
-                    copy_object(&objects, &obj.hash, &dest).await?;
-                }
+                refresh_object(&objects, obj, &dest, verify).await?;
             }
             game_assets = virtual_dir;
         }
@@ -311,10 +309,12 @@ impl Core {
     }
 
     /// Copia los assets a `<gameDir>/resources` (versiones anteriores a 1.6).
+    /// Con `verify` se decide, como en `assets/objects`, si una copia existente vale.
     pub async fn map_assets_to_resources(
         &self,
         assets: &AssetsLayout,
         game_dir: &Path,
+        verify: Verify,
     ) -> Result<()> {
         if !assets.map_to_resources {
             return Ok(());
@@ -330,9 +330,7 @@ impl Core {
         let resources = game_dir.join("resources");
         for (name, obj) in &index.objects {
             let dest = safe_join(&resources, name)?;
-            if !dest.exists() {
-                copy_object(&objects, &obj.hash, &dest).await?;
-            }
+            refresh_object(&objects, obj, &dest, verify).await?;
         }
         Ok(())
     }
@@ -375,6 +373,23 @@ async fn copy_object(objects: &Path, hash: &str, dest: &Path) -> Result<()> {
         .await
         .map(|_| ())
         .map_err(|e| Error::io(&src, e))
+}
+
+/// Copia el objeto a `dest` si falta o no vale según `verify`: con `Size` solo
+/// se mira el tamaño (un `stat`, como antes); con `Full` se calcula también el
+/// SHA-1 de la copia, para que reparar arregle copias hechas de un objeto que
+/// estaba corrupto y se ha vuelto a descargar.
+async fn refresh_object(objects: &Path, obj: &AssetObject, dest: &Path, verify: Verify) -> Result<()> {
+    let copy = DownloadTask {
+        url: String::new(),
+        dest: dest.to_path_buf(),
+        sha1: Some(obj.hash.clone()),
+        size: Some(obj.size),
+    };
+    if is_valid(&copy, verify).await {
+        return Ok(());
+    }
+    copy_object(objects, &obj.hash, dest).await
 }
 
 fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
