@@ -23,6 +23,9 @@ export component TextField inherits Rectangle {
     border-width: input.has-focus ? 1.5px : 1px;
     border-color: input.has-focus ? Palette.accent : Palette.border;
     accessible-role: text-input;
+    // Sin etiqueta visible: el lector de pantalla nombra el campo por la
+    // pista («Buscar instancias…»); AT-SPI no da nombre con solo la pista.
+    accessible-label: placeholder;
     accessible-placeholder-text: placeholder;
     accessible-value: text;
     accessible-action-set-value(v) => {
