@@ -615,6 +615,12 @@ where
 
 /// Arranca el relé de log (desacoplado) y devuelve el extremo de escritura de
 /// su entrada.
+///
+/// Dentro del AppImage `current_exe` está en el montaje `/tmp/.mount_*`, y aun así
+/// sirve: el runtime (type2) solo desmonta cuando se cierran todos los extremos de
+/// lectura de su pipe de keepalive, que la CLI recibe como fd 3 sin `O_CLOEXEC`.
+/// `Command` no cierra fds heredados, así que el relé (y el juego) lo heredan y el
+/// montaje sigue vivo hasta que sale el último de ellos, no al salir la CLI.
 fn spawn_log_relay(log: &Path, secret: &str) -> std::io::Result<std::io::PipeWriter> {
     let (reader, writer) = std::io::pipe()?;
     let mut relay = Command::new(std::env::current_exe()?);
