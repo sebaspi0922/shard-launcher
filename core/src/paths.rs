@@ -25,7 +25,8 @@ pub fn host_data_dir() -> Option<PathBuf> {
     )
 }
 
-fn in_flatpak() -> bool {
+/// ¿Corre dentro de Flatpak?
+pub fn in_flatpak() -> bool {
     std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
 }
 
