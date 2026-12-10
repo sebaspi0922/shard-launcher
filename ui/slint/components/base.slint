@@ -117,20 +117,29 @@ export component Wrapped {
 }
 
 // Icono de Material Symbols Rounded (subset en fonts/ShardIcons*.ttf).
-export component Icon inherits Text {
+// Decorativo: el nombre lo pone el botón o la fila que lo contiene. El Text
+// va dentro y no es la raíz porque `accessible-role: none` en la raíz de un
+// componente que hereda de Text lo deja en el árbol de accesibilidad con el
+// glifo como nombre (Orca leería «U+E037»).
+export component Icon {
     in property <string> glyph;
     in property <length> size: 20px;
     // FILL 1 + peso 500 (icono seleccionado).
     in property <bool> filled;
-    text: glyph;
-    font-family: filled ? "ShardIconsFill" : "ShardIcons";
-    font-size: size;
-    color: Palette.text-secondary;
+    in property <brush> color: Palette.text-secondary;
     width: size;
     height: size;
-    horizontal-alignment: center;
-    vertical-alignment: center;
-    accessible-role: none;
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.glyph;
+        font-family: root.filled ? "ShardIconsFill" : "ShardIcons";
+        font-size: root.size;
+        color: root.color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
 }
 
 // Curves.fastOutSlowIn (Cubic(0,4, 0, 0,2, 1)) muestreada cada 0,01, con
