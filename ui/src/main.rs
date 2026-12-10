@@ -47,6 +47,22 @@ fn parse_args() -> Result<Args, String> {
     Ok(out)
 }
 
+/// Nombre de la ventana para el compositor (app_id en Wayland, WM_CLASS en
+/// X11): el del `.desktop` (`dev.shard.Shard`), para que la ventana tome su
+/// icono y se agrupe con el acceso de la barra de tareas. Sin esto winit no
+/// pone app_id y en X11 la clase es «shard-ui».
+fn app_id(attrs: slint::winit_030::winit::window::WindowAttributes) -> slint::winit_030::winit::window::WindowAttributes {
+    #[cfg(target_os = "linux")]
+    {
+        use slint::winit_030::winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
+        const ID: &str = "dev.shard.Shard";
+        let attrs = WindowAttributesExtWayland::with_name(attrs, ID, "");
+        WindowAttributesExtX11::with_name(attrs, ID, ID)
+    }
+    #[cfg(not(target_os = "linux"))]
+    attrs
+}
+
 fn main() {
     let started = Instant::now();
     tracing_subscriber::fmt()
@@ -73,9 +89,11 @@ fn main() {
         return;
     }
 
-    if std::env::var_os("SLINT_BACKEND").is_none()
-        && let Err(e) = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()
-    {
+    let mut selector = slint::BackendSelector::new().with_winit_window_attributes_hook(app_id);
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        selector = selector.backend_name("winit".into()).renderer_name("software".into());
+    }
+    if let Err(e) = selector.select() {
         eprintln!("no se pudo iniciar la ventana: {e}");
         std::process::exit(1)
     }
