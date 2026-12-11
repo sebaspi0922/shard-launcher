@@ -35,6 +35,11 @@ const FORGE_PROMOTIONS: &str =
 const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases";
 
 /// `launcher_profiles.json` mínimo que exigen los instaladores.
+/// Lo más que se lee de un JSON del instalador (los reales ocupan KiB).
+const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
+/// Y del jar universal de los instaladores antiguos (unos MiB).
+const MAX_UNIVERSAL_BYTES: u64 = 256 * 1024 * 1024;
+
 const PROFILES_STUB: &str = r#"{"profiles":{},"selectedProfile":null,"clientToken":"","authenticationDatabase":{},"launcherVersion":{"name":"shard","format":21},"settings":{},"version":3}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,21 +516,30 @@ struct Legacy {
     lib_path: String,
 }
 
+/// Lee una entrada del instalador si no pasa de `limit` bytes descomprimida.
 fn read_zip_entry(
     zip: &mut zip::ZipArchive<std::fs::File>,
     name: &str,
     archive: &Path,
+    limit: u64,
 ) -> Result<Option<Vec<u8>>> {
     use std::io::Read;
-    let mut entry = match zip.by_name(name) {
+    let entry = match zip.by_name(name) {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(Error::InvalidInput(format!("{}: {e}", archive.display()))),
     };
     let mut buf = Vec::new();
     entry
+        .take(limit + 1)
         .read_to_end(&mut buf)
         .map_err(|e| Error::io(archive, e))?;
+    if buf.len() as u64 > limit {
+        return Err(Error::InvalidInput(format!(
+            "{}: {name} es demasiado grande",
+            archive.display()
+        )));
+    }
     Ok(Some(buf))
 }
 
@@ -542,7 +556,12 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
         serde_json::from_slice(bytes).map_err(|e| Error::json(format!("{ctx}!{name}"), e))
     };
 
-    let profile = match read_zip_entry(&mut zip, "install_profile.json", archive)? {
+    let profile = match read_zip_entry(
+        &mut zip,
+        "install_profile.json",
+        archive,
+        MAX_JSON_BYTES,
+    )? {
         Some(b) => Some(json("install_profile.json", &b)?),
         None => None,
     };
@@ -575,7 +594,8 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
     }
 
     // Formato moderno: `version.json` es lo que se escribe en `versions/<id>/`.
-    let from_version_json = match read_zip_entry(&mut zip, "version.json", archive)? {
+    let version_json = read_zip_entry(&mut zip, "version.json", archive, MAX_JSON_BYTES)?;
+    let from_version_json = match version_json {
         Some(b) => json("version.json", &b)?
             .get("id")
             .and_then(Value::as_str)
@@ -638,7 +658,7 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
             let file = std::fs::File::open(&jar).map_err(|e| Error::io(&jar, e))?;
             let mut zip = zip::ZipArchive::new(file)
                 .map_err(|e| Error::InvalidInput(format!("{}: {e}", jar.display())))?;
-            read_zip_entry(&mut zip, &entry, &jar)?.ok_or_else(|| {
+            read_zip_entry(&mut zip, &entry, &jar, MAX_UNIVERSAL_BYTES)?.ok_or_else(|| {
                 Error::InvalidInput(format!("{} no contiene {entry}", jar.display()))
             })
         })
@@ -1002,6 +1022,18 @@ mod tests {
         assert!(inspect_installer(&jar).is_err());
     }
 
+    #[test]
+    fn instalador_con_un_json_enorme() {
+        // Comprimido ocupa unos KiB; descomprimido se leía entero en memoria.
+        let tmp = tempfile::tempdir().unwrap();
+        let jar = tmp.path().join("installer.jar");
+        let mut big = br#"{"version":"x"}"#.to_vec();
+        big.resize(MAX_JSON_BYTES as usize + 1, b' ');
+        std::fs::write(&jar, zip_bytes(&[("install_profile.json", &big)])).unwrap();
+        let err = inspect_installer(&jar).unwrap_err();
+        assert!(err.to_string().contains("demasiado grande"), "{err}");
+    }
+
     const LEGACY_PROFILE: &str = r#"{
       "install": {
         "profileName": "Forge", "target": "Forge10.13.4.1614",
@@ -1197,6 +1229,87 @@ mod tests {
                 missing_generated(&core, &id).await.unwrap().unwrap(),
                 Vec::<String>::new()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use std::io::Write;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, json_object_with, weird_string};
+
+    fn version() -> impl Strategy<Value = String> {
+        prop_oneof![
+            "[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,3}(-beta|-[0-9.]{1,6})?(\\+snapshot-[0-9])?",
+            "1\\.[0-9]{1,2}(\\.[0-9])?-[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,3}",
+            weird_string(),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        /// La lista sale sin duplicados, de la más nueva a la más vieja, y solo
+        /// con versiones de esa versión de Minecraft.
+        #[test]
+        fn versiones_del_maven(
+            all in prop::collection::vec(version(), 0..12),
+            mc in prop_oneof!["1\\.[0-9]{1,2}(\\.[0-9])?", "2[0-9]\\.[0-9](\\.[0-9])?", weird_string()],
+            neo in any::<bool>(),
+        ) {
+            let xml: String = all.iter().map(|v| format!("<version> {v} </version>\n")).collect();
+            let parsed = parse_maven_versions(&xml);
+            let mut uniq = parsed.clone();
+            uniq.sort();
+            uniq.dedup();
+            prop_assert_eq!(uniq.len(), parsed.len());
+            let _ = neoforge_prefix(&mc);
+            let Ok(src) = Source::new(if neo { Flavor::NeoForge } else { Flavor::Forge }, &mc) else {
+                return Ok(());
+            };
+            let list = filter_versions(&src, &parsed);
+            prop_assert!(list.windows(2).all(|w| sort_key(&w[0]) >= sort_key(&w[1])));
+            if !src.mc_prefixed {
+                let prefix = neoforge_prefix(&mc).unwrap_or_default();
+                prop_assert!(list.iter().all(|v| !prefix.is_empty() && v.starts_with(&prefix)));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(64))]
+
+        /// Instaladores con perfiles raros: error o un id, sin pánico.
+        #[test]
+        fn instaladores_raros(
+            profile in json_object_with(&["versionInfo", "install", "version"]),
+            install in json_object_with(&["filePath", "path", "minecraft"]),
+            version_info in json_object_with(&["id"]),
+            version_json in json_object_with(&["id"]),
+            legacy in any::<bool>(),
+        ) {
+            let mut profile = profile;
+            if legacy {
+                profile["versionInfo"] = version_info;
+                profile["install"] = install;
+            }
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("installer.jar");
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("install_profile.json", opts).unwrap();
+            zip.write_all(profile.to_string().as_bytes()).unwrap();
+            zip.start_file("version.json", opts).unwrap();
+            zip.write_all(version_json.to_string().as_bytes()).unwrap();
+            zip.finish().unwrap();
+            if let Ok(InstallerInfo { legacy: Some(l), .. }) = inspect_installer(&path) {
+                // La ruta del universal se valida al usarla.
+                let _ = safe_join(tmp.path(), &l.lib_path);
+            }
         }
     }
 }
