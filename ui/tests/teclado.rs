@@ -140,7 +140,9 @@ fn ajustes_cargados() {
             "-XX:+UseG1GC",
             "Volver a buscar",
             "Descargas simultáneas",
-            "Añadir clave",
+            // `app()` arranca con clave de CurseForge guardada.
+            "Quitar",
+            "Cambiar clave",
             "Discord Rich Presence",
             "Buscar",
             "Buscar actualizaciones automáticamente",
@@ -627,8 +629,9 @@ fn crear_instancia_foco_dentro() {
     assert_eq!(atras, esperado, "Shift+Tab");
     teclado::esc(&a.ui);
     assert!(!a.ui.global::<CreateInstanceState>().get_open());
-    teclado::tab(&a.ui);
-    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some(BUSCADOR), "tras cerrar, Tab sigue funcionando");
+    // Tras cerrar, Tab recorre la página otra vez (empieza por los botones
+    // de la ventana) y llega al buscador.
+    assert!(tab_hasta(&a.ui, 8, |f| f.nombre() == BUSCADOR).is_some(), "tras cerrar, Tab sigue funcionando");
 
     // Los que ya enfocaban su campo al abrir lo siguen haciendo.
     let acc = a.ui.global::<AccountsState>();
