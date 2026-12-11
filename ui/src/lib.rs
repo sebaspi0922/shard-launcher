@@ -14,6 +14,7 @@ pub mod art;
 pub mod backdrop;
 pub mod backend;
 pub mod cache;
+pub mod clipboard;
 pub mod content;
 pub mod content_backend;
 pub mod controller;
