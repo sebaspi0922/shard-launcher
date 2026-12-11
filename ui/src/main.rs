@@ -63,6 +63,18 @@ fn app_id(attrs: slint::winit_030::winit::window::WindowAttributes) -> slint::wi
     attrs
 }
 
+/// No se pudo crear el bucle de eventos o la ventana. En Linux, los errores
+/// conocidos de winit (sin sesión, faltan bibliotecas) salen con el mensaje
+/// de `libs_linux`; el resto, tal cual.
+fn sin_ventana(error: &str) -> ! {
+    eprintln!("no se pudo iniciar la ventana: {error}");
+    #[cfg(target_os = "linux")]
+    if let Some(d) = shard_ui::libs_linux::diagnosticar_error(error, shard_ui::libs_linux::sonda) {
+        shard_ui::libs_linux::avisar_y_salir(&d)
+    }
+    std::process::exit(1)
+}
+
 fn main() {
     let started = Instant::now();
     tracing_subscriber::fmt()
@@ -93,15 +105,28 @@ fn main() {
     if std::env::var_os("SLINT_BACKEND").is_none() {
         selector = selector.backend_name("winit".into()).renderer_name("software".into());
     }
+    // Sin sesión gráfica o sin las bibliotecas que winit abre con dlopen:
+    // mensaje con el paquete a instalar en vez del error genérico de winit.
+    #[cfg(target_os = "linux")]
+    {
+        use shard_ui::libs_linux::{self, Diagnostico};
+        match libs_linux::comprobar() {
+            Diagnostico::Ok => {}
+            Diagnostico::ForzarX11 => {
+                tracing::warn!("falta libwayland-client.so.0: se abre con X11");
+                selector = selector.with_winit_event_loop_builder(libs_linux::bucle_x11());
+            }
+            d => libs_linux::avisar_y_salir(&d),
+        }
+    }
     if let Err(e) = selector.select() {
-        eprintln!("no se pudo iniciar la ventana: {e}");
-        std::process::exit(1)
+        sin_ventana(&e.to_string())
     }
 
     // Abrir el núcleo es leer unos JSON locales: se espera aquí para pintar
     // el primer fotograma ya con idioma y ajustes.
     let core = rt.block_on(Core::open(Options { data_dir: args.data_dir, ..Default::default() }));
-    let ui = MainWindow::new().expect("ventana");
+    let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string()));
     let (core, settings) = match core {
         Ok(core) => {
             if let Err(e) = rt.block_on(core.reconcile_sessions()) {

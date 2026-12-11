@@ -64,6 +64,8 @@ zbus = { version = "5.19.0", default-features = false, features = ["async-io", "
 # abortaba antes de main; ahora arranca con las fuentes integradas.
 # Misma versión que slint.
 i-slint-common = { version = "=1.19.0", features = ["fontconfig-dlopen"] }
+# dlopen para comprobar X11/Wayland antes de abrir la ventana (libs_linux).
+libc = "0.2.190"
 
 [dev-dependencies]
 i-slint-backend-testing = { version = "=1.19.0", features = ["renderer-software"] }
