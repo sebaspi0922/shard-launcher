@@ -268,7 +268,8 @@ fn desplegable_con_teclado() {
     teclado::enter(&a.ui);
     assert!(menu.get_open(), "Intro abre el menú");
     let opciones: Vec<String> = menu.get_options().iter().map(|o| o.value.to_string()).collect();
-    let i = opciones.iter().position(|v| *v == menu.get_value().to_string()).unwrap_or(0);
+    let valor = menu.get_value();
+    let i = opciones.iter().position(|v| v.as_str() == valor.as_str()).unwrap_or(0);
     assert!(opciones.len() > i + 1, "{opciones:?}");
     teclado::abajo(&a.ui, &[]);
     teclado::enter(&a.ui);
