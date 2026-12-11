@@ -127,20 +127,22 @@ fn main() {
     // el primer fotograma ya con idioma y ajustes.
     let core = rt.block_on(Core::open(Options { data_dir: args.data_dir, ..Default::default() }));
     let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string()));
-    let (core, settings) = match core {
+    let (core, settings, open_error) = match core {
         Ok(core) => {
             if let Err(e) = rt.block_on(core.reconcile_sessions()) {
                 tracing::warn!(error = %e, "no se pudieron revisar las partidas");
             }
             let s = rt.block_on(core.settings());
-            (Some(core), s)
+            (Some(core), s, None)
         }
         Err(e) => {
-            tracing::error!(error = %e, "no se pudo abrir el núcleo");
-            (None, Default::default())
+            tracing::error!(error = %e, detail = %e.detail(), "no se pudo abrir el núcleo");
+            (None, Default::default(), Some(e))
         }
     };
     let lang = i18n::resolve(settings.language.as_deref(), i18n::system_locale().as_deref());
+    // Sin núcleo, el error real (permiso, disco lleno…) va a Inicio y Ajustes.
+    let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));
     let ui_prefs = backend.as_ref().map(|b| prefs::load(b.core.paths().root())).unwrap_or_default();
 
@@ -268,9 +270,9 @@ fn main() {
         sys.total_memory() / (1024 * 1024)
     };
     let data_dir = backend.as_ref().map(|b| b.core.paths().root().display().to_string()).unwrap_or_default();
-    let settings_actions: Box<dyn shard_ui::settings::SettingsActions> = match &backend {
-        Some(b) => Box::new(CoreSettings::new(b.clone(), lang)),
-        None => Box::new(NoCore),
+    let settings_actions: Box<dyn shard_ui::settings::SettingsActions> = match (&backend, &open_failure) {
+        (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
+        (None, f) => Box::new(NoCoreSettings(f.clone().unwrap_or_else(|| unopened(lang)))),
     };
     let _doctor = backend.as_ref().map(|b| {
         shard_ui::doctor::Doctor::new(&ui, ctl.clone(), Box::new(shard_ui::doctor::CoreDoctor { backend: b.clone(), lang: lang.to_owned() }))
@@ -295,7 +297,10 @@ fn main() {
                 b.image_accent(path.to_owned());
             }
         }
-        None => ctl.set_failed(i18n::text(lang, "errGeneric"), "lcore: no se pudo abrir la carpeta de datos".into()),
+        None => {
+            let f = open_failure.unwrap_or_else(|| unopened(lang));
+            ctl.set_failed(f.message, f.detail)
+        }
     }
 
     // Primer arranque: se decide antes de pintar para no mostrar Inicio un
@@ -443,17 +448,23 @@ impl shard_ui::trash::TrashActions for NoCore {
     fn purge(&self, _: &[String]) {}
 }
 
-impl shard_ui::settings::SettingsActions for NoCore {
+/// Fallo sin `lcore::Error` (no debería pasar: sin núcleo siempre lo hay).
+fn unopened(lang: &str) -> shard_ui::errors::Failure {
+    shard_ui::errors::Failure {
+        kind: "io".into(),
+        cause: None,
+        message: i18n::text(lang, "errGeneric"),
+        detail: "lcore: no se pudo abrir la carpeta de datos".into(),
+    }
+}
+
+/// Ajustes sin núcleo: la página muestra por qué no se pudo abrir.
+struct NoCoreSettings(shard_ui::errors::Failure);
+
+impl shard_ui::settings::SettingsActions for NoCoreSettings {
     fn load(&self, req: u64) {
-        shard_ui::settings::post(move |s| {
-            let lang = "es";
-            s.loaded(req, Err(shard_ui::errors::Failure {
-                kind: "io".into(),
-                cause: None,
-                message: shard_ui::i18n::text(lang, "errGeneric"),
-                detail: "lcore: no se pudo abrir la carpeta de datos".into(),
-            }))
-        });
+        let f = self.0.clone();
+        shard_ui::settings::post(move |s| s.loaded(req, Err(f)));
     }
     fn save(&self, _: &shard_ui::settings::Values, _: u64) {}
     fn list_java(&self) {}
