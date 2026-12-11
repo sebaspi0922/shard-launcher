@@ -11,7 +11,8 @@ pub fn key(kind: &str, cause: Option<&str>) -> &'static str {
 fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
     Some(match (kind, cause) {
         ("network", "no_ca_certs") => "errNetCerts",
-        ("network", "tls_cert_time" | "tls_cert_untrusted" | "tls") => "errNetTlsCert",
+        ("network", "tls_cert_time" | "tls_cert_untrusted") => "errNetTlsCert",
+        ("network", "tls") => "errNetTls",
         ("network", "dns") => "errNetDns",
         ("network", "timeout") => "errNetTimeout",
         ("network", "connect") => "errNetConnect",
@@ -125,7 +126,7 @@ mod tests {
         ("network", "no_ca_certs", "errNetCerts"),
         ("network", "tls_cert_time", "errNetTlsCert"),
         ("network", "tls_cert_untrusted", "errNetTlsCert"),
-        ("network", "tls", "errNetTlsCert"),
+        ("network", "tls", "errNetTls"),
         ("network", "dns", "errNetDns"),
         ("network", "timeout", "errNetTimeout"),
         ("network", "connect", "errNetConnect"),
