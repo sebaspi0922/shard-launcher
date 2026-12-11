@@ -41,6 +41,9 @@ jobs:
       - name: Compilar Shard
         if: runner.os != 'macOS'
         run: cargo build --locked --release -p shard-ui -p lcore
+      - name: Solo glibc como NEEDED
+        if: runner.os == 'Linux'
+        run: bash tools/release/check-needed.sh target/release/shard-ui target/release/shard
       - name: AppImage y tar.gz
         if: runner.os == 'Linux'
         run: bash tools/release/linux.sh
