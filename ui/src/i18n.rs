@@ -442,8 +442,8 @@ mod tests {
             }
             // La expresión acaba en `;` o `,` de su nivel, o al cerrar el bloque.
             let (mut depth, mut end) = (0, toks.len());
-            for j in i + 2..toks.len() {
-                match &toks[j].1 {
+            for (j, (_, tok)) in toks.iter().enumerate().skip(i + 2) {
+                match tok {
                     Punct('(' | '[' | '{') => depth += 1,
                     Punct(')' | ']' | '}' | ';' | ',') if depth == 0 => {
                         end = j;
