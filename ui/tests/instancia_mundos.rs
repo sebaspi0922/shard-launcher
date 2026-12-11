@@ -103,7 +103,7 @@ fn type_text(ui: &MainWindow, text: &str) {
 }
 
 fn fail(kind: &str, message: &str) -> Failure {
-    Failure { kind: kind.into(), message: message.into(), detail: format!("{kind}: algo") }
+    Failure { kind: kind.into(), cause: None, message: message.into(), detail: format!("{kind}: algo") }
 }
 
 fn toast(ui: &MainWindow) -> String {

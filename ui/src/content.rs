@@ -1509,7 +1509,7 @@ mod tests {
     }
 
     fn fail() -> Failure {
-        Failure { kind: "network".into(), message: "sin red".into(), detail: "network: x".into() }
+        Failure { kind: "network".into(), cause: None, message: "sin red".into(), detail: "network: x".into() }
     }
 
     #[test]

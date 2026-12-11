@@ -109,7 +109,7 @@ fn type_text(ui: &MainWindow, text: &str) {
 }
 
 fn failure(message: &str) -> Failure {
-    Failure { kind: "io".into(), message: message.into(), detail: "io: detalle".into() }
+    Failure { kind: "io".into(), cause: None, message: message.into(), detail: "io: detalle".into() }
 }
 
 fn entry(id: &str, pinned: bool, label: Option<&str>) -> BackupEntry {

@@ -175,7 +175,7 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert!(rec.take().is_empty(), "no se guarda dos veces a la vez");
 
     // Error: nota con el motivo, el formulario sigue igual.
-    let err = Failure { kind: "io".into(), message: "No se pudo guardar".into(), detail: "io: disco lleno".into() };
+    let err = Failure { kind: "io".into(), cause: None, message: "No se pudo guardar".into(), detail: "io: disco lleno".into() };
     settings.saved("survival-amigos", Err(err));
     assert!(!st.get_saving());
     assert_eq!(st.get_error(), "No se pudo guardar");

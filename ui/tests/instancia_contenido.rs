@@ -117,7 +117,7 @@ fn toast(a: &App) -> String {
 }
 
 fn failure(kind: &str, message: &str) -> Failure {
-    Failure { kind: kind.into(), message: message.into(), detail: format!("{kind}: detalle") }
+    Failure { kind: kind.into(), cause: None, message: message.into(), detail: format!("{kind}: detalle") }
 }
 
 fn carga_lista_iconos_y_avisos() {

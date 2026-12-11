@@ -144,7 +144,7 @@ fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
     assert_eq!(a.rec.take(), ["load"]);
 
     // Un error al cambiar de cuenta avisa.
-    a.acc.activated(Err(Failure { kind: "io".into(), message: "x".into(), detail: "y".into() }));
+    a.acc.activated(Err(Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "y".into() }));
     assert!(a.ui.get_toast_error());
 }
 
@@ -168,7 +168,7 @@ fn alta_offline_valida_el_nombre() {
     assert!(a.ui.global::<AccountsState>().get_offline_busy());
 
     // Error del núcleo: se queda abierto y lo muestra.
-    a.acc.offline_added(a.acc.credentials_attempt(), Err(Failure { kind: "io".into(), message: "Disk error".into(), detail: "io: denied".into() }));
+    a.acc.offline_added(a.acc.credentials_attempt(), Err(Failure { kind: "io".into(), cause: None, message: "Disk error".into(), detail: "io: denied".into() }));
     settle();
     assert!(a.ui.global::<AccountsState>().get_offline_open());
     assert!(!by_label(&a.ui, "Disk error").is_empty());
@@ -182,14 +182,14 @@ fn alta_offline_valida_el_nombre() {
     a.ui.global::<AccountsState>().invoke_add_offline();
     settle();
     // Abierto sin enviar: tampoco lo toca.
-    a.acc.offline_added(first, Err(Failure { kind: "io".into(), message: "Viejo".into(), detail: String::new() }));
+    a.acc.offline_added(first, Err(Failure { kind: "io".into(), cause: None, message: "Viejo".into(), detail: String::new() }));
     settle();
     assert!(a.ui.global::<AccountsState>().get_offline_open() && !a.ui.global::<AccountsState>().get_offline_busy());
     assert!(by_label(&a.ui, "Viejo").is_empty());
     type_text(&a.ui, "abc_9");
     click(&by_label(&a.ui, "Add")[0]);
     assert_eq!(a.rec.take(), ["offline abc_9"]);
-    a.acc.offline_added(first, Err(Failure { kind: "io".into(), message: "Viejo".into(), detail: String::new() }));
+    a.acc.offline_added(first, Err(Failure { kind: "io".into(), cause: None, message: "Viejo".into(), detail: String::new() }));
     a.acc.offline_added(first, Ok("abc_9".into()));
     settle();
     assert!(a.ui.global::<AccountsState>().get_offline_open() && a.ui.global::<AccountsState>().get_offline_busy());
@@ -256,7 +256,7 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     st.invoke_add_microsoft();
     settle();
     let attempt: u64 = a.rec.take()[0].trim_start_matches("login ").parse().unwrap();
-    a.acc.login_failed(attempt, Failure { kind: "network".into(), message: "Sin red".into(), detail: "network: x".into() });
+    a.acc.login_failed(attempt, Failure { kind: "network".into(), cause: None, message: "Sin red".into(), detail: "network: x".into() });
     settle();
     assert_eq!(st.get_login_phase(), LoginPhase::Failed);
     assert!(!by_label(&a.ui, "Sin red").is_empty());
@@ -306,7 +306,7 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert!(st.get_can_apply());
     click(&by_id(&a.ui, "apply")[0]);
     assert_eq!(a.rec.take(), [format!("apply a1 {:?}", Apply::Url { url: "https://x.y/s.png".into(), slim: true })]);
-    a.skins.changed("a1", false, Err(Failure { kind: "network".into(), message: "Sin red".into(), detail: String::new() }));
+    a.skins.changed("a1", false, Err(Failure { kind: "network".into(), cause: None, message: "Sin red".into(), detail: String::new() }));
     settle();
     assert_eq!(toast(&a.ui), "Sin red");
     assert!(a.ui.get_toast_error());

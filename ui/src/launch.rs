@@ -19,15 +19,15 @@ pub const STARTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// Motivo de un fallo de lanzamiento o de partida.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// El núcleo rechazó el lanzamiento (`Error::kind` y mensaje).
-    Launch { kind: String, message: String },
+    /// El núcleo rechazó el lanzamiento (`Error::kind`, `cause` y `detail`).
+    Launch { kind: String, cause: Option<String>, message: String },
     /// El juego se cerró con un crash report o un código distinto de 0.
     Crash { code: Option<i32>, crash_report: Option<String> },
 }
 
 impl Failure {
     pub fn from_error(e: &lcore::Error) -> Self {
-        Self::Launch { kind: e.kind().to_owned(), message: e.to_string() }
+        Self::Launch { kind: e.kind().to_owned(), cause: e.cause().map(str::to_owned), message: e.detail() }
     }
 }
 
@@ -318,12 +318,20 @@ mod tests {
     fn fallo_al_lanzar_y_cerrar_el_aviso() {
         let mut l = Launches::default();
         l.begin("a");
-        l.failed("a", Failure::Launch { kind: "java_required".into(), message: "x".into() });
+        l.failed("a", Failure::Launch { kind: "java_required".into(), cause: None, message: "x".into() });
         assert_eq!(l.phase("a"), Phase::Error);
         assert!(l.begin("a"), "reintentar desde el error");
-        l.failed("a", Failure::Launch { kind: "io".into(), message: "x".into() });
+        l.failed("a", Failure::Launch { kind: "io".into(), cause: None, message: "x".into() });
         l.dismiss("a");
         assert_eq!(l.phase("a"), Phase::Idle);
+    }
+
+    #[test]
+    fn el_fallo_al_lanzar_guarda_la_causa_y_el_detalle() {
+        let e = lcore::Error::HttpStatus { status: 429, url: "https://meta.example/v1/x".into() };
+        let Failure::Launch { kind, cause, message } = Failure::from_error(&e) else { panic!() };
+        assert_eq!((kind.as_str(), cause.as_deref()), ("http_status", Some("rate_limited")));
+        assert!(message.contains("https://meta.example/v1/x"), "{message}");
     }
 
     #[test]

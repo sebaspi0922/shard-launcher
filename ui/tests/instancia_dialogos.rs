@@ -106,7 +106,7 @@ fn toast(ui: &MainWindow) -> String {
 }
 
 fn failure() -> Failure {
-    Failure { kind: "network".into(), message: "Sin conexión".into(), detail: "network: x".into() }
+    Failure { kind: "network".into(), cause: None, message: "Sin conexión".into(), detail: "network: x".into() }
 }
 
 fn version_ids(ui: &MainWindow) -> Vec<String> {

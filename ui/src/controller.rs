@@ -678,11 +678,11 @@ impl Controller {
         let t = |k| i18n::text(&lang, k);
         match f {
             None => LaunchFailure::default(),
-            Some(Failure::Launch { kind, message }) => LaunchFailure {
+            Some(Failure::Launch { kind, cause, message }) => LaunchFailure {
                 present: true,
                 title: t("launchFailed").into(),
-                detail: t(errors::key(kind)).into(),
-                tech: if message.is_empty() { String::new() } else { format!("{kind}: {message}") }.into(),
+                detail: t(errors::key(kind, cause.as_deref())).into(),
+                tech: if message.is_empty() { String::new() } else { errors::tech(kind, cause.as_deref(), message) }.into(),
                 crashed: false,
             },
             Some(Failure::Crash { code, crash_report }) => {
