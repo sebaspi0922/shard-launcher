@@ -263,6 +263,7 @@ fn main() {
         });
     }
     let shell = Shell::new(&ui, settings.close_behavior, backend.clone());
+    shell.pause_background(&ctl.appearance);
     // Ajustes (sin núcleo, la página muestra el error de carga).
     let total_mb = {
         let mut sys = sysinfo::System::new();

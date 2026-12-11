@@ -14,7 +14,17 @@ export component Atmosphere inherits Rectangle {
     // `false` = formas quietas en `still-at` (modo rendimiento, capturas).
     in property <bool> animate: true;
     in property <duration> still-at: 0ms;
-    property <duration> t: animate && Theme.motion ? animation-tick() : still-at;
+    // Ventana oculta o sin foco: quietas donde estaban.
+    in property <bool> paused;
+    // Reloj propio a 10 Hz: las formas van a menos de 1 px por paso y
+    // `animation-tick()` repintaba toda la ventana en cada vsync.
+    property <duration> clock;
+    Timer {
+        interval: 100ms;
+        running: root.animate && Theme.motion && !root.paused;
+        triggered => { root.clock += 100ms; }
+    }
+    property <duration> t: animate && Theme.motion ? clock : still-at;
     property <float> phase: mod(t / 18s, 1) * 2;
     property <float> swing: phase < 1 ? phase : 2 - phase;
     property <float> sway: -28 + 62 * swing;

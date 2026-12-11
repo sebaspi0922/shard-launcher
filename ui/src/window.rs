@@ -7,19 +7,24 @@ use std::rc::Rc;
 use lcore::settings::CloseBehavior;
 use slint::ComponentHandle;
 
+use crate::appearance::Appearance;
 use crate::backend::Backend;
 use crate::{MainWindow, ResizeEdge, ShardTray};
+
+/// Aviso al ocultarse en la bandeja (`false`) y al volver (`true`).
+type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 
 pub struct Shell {
     ui: slint::Weak<MainWindow>,
     tray: RefCell<Option<ShardTray>>,
     close: Cell<CloseBehavior>,
     backend: Option<Backend>,
+    shown: Rc<Shown>,
 }
 
 impl Shell {
     pub fn new(ui: &MainWindow, close: CloseBehavior, backend: Option<Backend>) -> Rc<Self> {
-        let shell = Rc::new(Self { ui: ui.as_weak(), tray: RefCell::default(), close: Cell::new(close), backend });
+        let shell = Rc::new(Self { ui: ui.as_weak(), tray: RefCell::default(), close: Cell::new(close), backend, shown: Rc::default() });
         let weak = ui.as_weak();
         ui.on_minimize(move || {
             if let Some(u) = weak.upgrade() {
@@ -64,6 +69,41 @@ impl Shell {
             shell.ensure_tray();
         }
         shell
+    }
+
+    /// La ventana se oculta en la bandeja o vuelve de ella.
+    pub fn on_shown(&self, f: impl Fn(bool) + 'static) {
+        *self.shown.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// El fondo animado se queda quieto con la ventana oculta en la
+    /// bandeja, sin foco (minimizada, detrás del juego) o tapada.
+    pub fn pause_background(&self, appearance: &Rc<Appearance>) {
+        use slint::winit_030::winit::event::WindowEvent as Ev;
+        use slint::winit_030::{EventResult, WinitWindowAccessor};
+        let a = Rc::downgrade(appearance);
+        self.on_shown(move |shown| {
+            if let Some(a) = a.upgrade() {
+                a.set_hidden(!shown);
+            }
+        });
+        let Some(ui) = self.ui.upgrade() else { return };
+        let a = Rc::downgrade(appearance);
+        ui.window().on_winit_window_event(move |w, ev| {
+            if let Some(a) = a.upgrade() {
+                match ev {
+                    // En macOS el valor del evento puede mentir (winit#4371):
+                    // Slint pregunta a la ventana y aquí igual.
+                    Ev::Focused(f) => {
+                        let f = if cfg!(target_os = "macos") { w.with_winit_window(|w| w.has_focus()).unwrap_or(*f) } else { *f };
+                        a.set_focused(f);
+                    }
+                    Ev::Occluded(o) => a.set_occluded(*o),
+                    _ => {}
+                }
+            }
+            EventResult::Propagate
+        });
     }
 
     /// Ajustes cambió «al cerrar la ventana».
@@ -115,7 +155,9 @@ impl Shell {
         self.ensure_tray();
         if let Err(e) = u.hide() {
             tracing::warn!(error = %e, "no se pudo ocultar la ventana");
+            return;
         }
+        notify(&self.shown, false);
     }
 
     pub fn ensure_tray(&self) {
@@ -130,9 +172,12 @@ impl Shell {
             }
         };
         let weak = self.ui.clone();
+        let shown = self.shown.clone();
         tray.on_open(move || {
-            if let Some(u) = weak.upgrade() {
-                u.show().ok();
+            if let Some(u) = weak.upgrade()
+                && u.show().is_ok()
+            {
+                notify(&shown, true);
             }
         });
         tray.on_quit(quit);
@@ -152,6 +197,12 @@ impl Shell {
         if let Some(t) = self.tray.borrow().as_ref() {
             t.set_last_instance(name.into());
         }
+    }
+}
+
+fn notify(shown: &Shown, visible: bool) {
+    if let Some(f) = shown.borrow().as_ref() {
+        f(visible);
     }
 }
 

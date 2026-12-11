@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use slint::ComponentHandle;
 
@@ -70,9 +70,14 @@ pub struct Appearance {
     reshape: [slint::Timer; 2],
     sphere: RefCell<Sphere>,
     sphere_timer: slint::Timer,
-    /// Segundos de giro fijos (escenas); `None` = reloj real.
+    /// Segundos de giro fijos (escenas); `None` = su reloj.
     sphere_at: Cell<Option<f64>>,
-    started: Instant,
+    /// Reloj de la esfera: suma un paso por cuadro y se para con el fondo.
+    sphere_clock: Cell<Duration>,
+    /// Ventana oculta en la bandeja, sin foco o tapada: fondo quieto.
+    hidden: Cell<bool>,
+    unfocused: Cell<bool>,
+    occluded: Cell<bool>,
     /// Escala de la ventana que puso el sistema y la que aplicamos.
     base_scale: Cell<f32>,
     applied_scale: Cell<f32>,
@@ -93,7 +98,10 @@ impl Appearance {
             sphere: RefCell::new(Sphere::new()),
             sphere_timer: slint::Timer::default(),
             sphere_at: Cell::new(None),
-            started: Instant::now(),
+            sphere_clock: Cell::new(Duration::ZERO),
+            hidden: Cell::new(false),
+            unfocused: Cell::new(false),
+            occluded: Cell::new(false),
             base_scale: Cell::new(scale),
             applied_scale: Cell::new(scale),
         })
@@ -123,6 +131,59 @@ impl Appearance {
     pub fn set_sphere_time(self: &Rc<Self>, t: Option<f64>) {
         self.sphere_at.set(t);
         self.paint_sphere();
+        self.run_motion();
+    }
+
+    /// La ventana ganó o perdió el foco. Sin foco (detrás del juego,
+    /// minimizada) el fondo no gasta CPU; con el foco sigue donde estaba.
+    pub fn set_focused(self: &Rc<Self>, focused: bool) {
+        self.unfocused.set(!focused);
+        self.run_motion();
+    }
+
+    /// La ventana se ocultó en la bandeja o volvió. Al volver se anima
+    /// aunque el sistema no le dé el foco (Windows, Wayland al recrearla):
+    /// la pausa sin foco solo vale tras un `Focused(false)` posterior.
+    pub fn set_hidden(self: &Rc<Self>, hidden: bool) {
+        self.hidden.set(hidden);
+        if !hidden {
+            self.unfocused.set(false);
+        }
+        self.run_motion();
+    }
+
+    /// El sistema dice que la ventana está tapada del todo o minimizada
+    /// (según la plataforma: macOS, X11, Windows).
+    pub fn set_occluded(self: &Rc<Self>, occluded: bool) {
+        self.occluded.set(occluded);
+        self.run_motion();
+    }
+
+    fn paused(&self) -> bool {
+        self.hidden.get() || self.unfocused.get() || self.occluded.get()
+    }
+
+    /// Pone en marcha o para el movimiento del fondo: Grafito con
+    /// `Backdrop.paused` y la esfera con su temporizador.
+    fn run_motion(self: &Rc<Self>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let paused = self.paused();
+        ui.global::<Backdrop>().set_paused(paused);
+        let p = self.prefs.borrow();
+        let spin = !paused && !p.performance && self.sphere_at.get().is_none() && kind_for(&p) == Kind::Sphere;
+        drop(p);
+        if !spin {
+            self.sphere_timer.stop();
+        } else if !self.sphere_timer.running() {
+            let step = Duration::from_millis(1000 / backdrop::SPHERE_FPS as u64);
+            let weak = Rc::downgrade(self);
+            self.sphere_timer.start(slint::TimerMode::Repeated, step, move || {
+                if let Some(a) = weak.upgrade() {
+                    a.sphere_clock.set(a.sphere_clock.get() + step);
+                    a.paint_sphere();
+                }
+            });
+        }
     }
 
     fn apply(self: &Rc<Self>) {
@@ -246,7 +307,6 @@ impl Appearance {
         let bd = ui.global::<Backdrop>();
         let (wf, hf, sf) = (w as f64, h as f64, scale as f64);
         let blur = if p.performance { 0.0 } else { p.blur };
-        self.sphere_timer.stop();
         match kind_for(&p) {
             Kind::Atmosphere => {
                 bd.set_kind(BackdropKind::Atmosphere);
@@ -279,20 +339,9 @@ impl Appearance {
                 bd.set_dim(-1.0);
                 bd.set_base(backdrop::sebaspi_base(c.accent.accent, wf, hf, sf).image());
                 self.paint_sphere();
-                if !p.performance && self.sphere_at.get().is_none() {
-                    let weak = Rc::downgrade(self);
-                    self.sphere_timer.start(
-                        slint::TimerMode::Repeated,
-                        Duration::from_millis(1000 / backdrop::SPHERE_FPS as u64),
-                        move || {
-                            if let Some(a) = weak.upgrade() {
-                                a.paint_sphere();
-                            }
-                        },
-                    );
-                }
             }
         }
+        self.run_motion();
     }
 
     fn paint_sphere(&self) {
@@ -304,7 +353,7 @@ impl Appearance {
         if w < 1.0 {
             return;
         }
-        let t = self.sphere_at.get().unwrap_or_else(|| self.started.elapsed().as_secs_f64());
+        let t = self.sphere_at.get().unwrap_or_else(|| self.sphere_clock.get().as_secs_f64());
         let scale = ui.window().scale_factor() as f64;
         let f = self.sphere.borrow_mut().frame(t, w as f64, h as f64, scale, self.colors.get().accent.accent);
         let bd = ui.global::<Backdrop>();
