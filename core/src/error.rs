@@ -208,7 +208,10 @@ pub(crate) fn classify_net(e: &reqwest::Error) -> Option<NetCause> {
     if let Some(cause) = classify_chain(e, e.is_builder()) {
         return Some(cause);
     }
-    if e.is_body() || e.is_decode() {
+    // reqwest también marca como «decode» el JSON que no encaja con el tipo
+    // de `Response::json()`: eso no es un corte y reintentar no lo arregla.
+    let json = chain(e).any(|l| l.is::<serde_json::Error>());
+    if e.is_body() || (e.is_decode() && !json) {
         Some(NetCause::Interrupted)
     } else if e.is_connect() {
         Some(NetCause::Connect)

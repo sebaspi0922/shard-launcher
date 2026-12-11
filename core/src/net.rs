@@ -407,6 +407,55 @@ mod tests {
         assert!(err.to_string().contains("tardó demasiado"), "{err}");
     }
 
+    #[tokio::test]
+    async fn un_json_que_no_encaja_no_es_una_descarga_cortada() {
+        // Como en auth/mc.rs: `check_status(resp)?.json()` con un cuerpo
+        // completo que no es el JSON esperado. Reintentar no lo arregla.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<html>mantenimiento</html>"))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = http(dir.path());
+        let url = format!("{}/x", server.uri());
+        let resp = http.send(|c| c.get(&url)).await.unwrap();
+        let err: Error = check_status(resp)
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap_err()
+            .into();
+        assert_eq!(err.kind(), "network");
+        assert_eq!(err.cause(), None, "{}", err.detail());
+        assert!(err.to_string().starts_with("error de red: "), "{err}");
+        assert!(!err.to_string().contains("se cortó"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn un_cuerpo_cortado_da_interrupted() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // Promete 100 bytes, manda 5 y cierra tras leer la petición.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhola!")
+                .await;
+            let _ = sock.shutdown().await;
+            while matches!(sock.read(&mut buf).await, Ok(n) if n > 0) {}
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("http://127.0.0.1:{port}/x");
+        let resp = http(dir.path()).send(|c| c.get(&url)).await.unwrap();
+        let err: Error = resp.bytes().await.unwrap_err().into();
+        assert_eq!(err.cause(), Some("interrupted"), "{}", err.detail());
+        assert!(err.to_string().contains("se cortó a medias"), "{err}");
+    }
+
     /// Resolver que nunca encuentra nada, como un DNS caído.
     struct SinDns;
 
