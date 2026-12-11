@@ -12,6 +12,7 @@ import { PlayButton, OutlinedButton, LaunchPhase } from "../components/buttons.s
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
 import { Tag, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
+import { ModalScope } from "../components/modal.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
 import { ContentTab } from "instance/content.slint";
 import { WorldsTab } from "instance/worlds.slint";
@@ -324,18 +325,9 @@ export component InstancePage inherits Rectangle {
 // va en esta capa y no en un PopupWindow para que se cierre con clic fuera
 // o Escape y los tests lo encuentren como cualquier otro elemento.
 export component InstanceLayer inherits Rectangle {
-    if InstanceState.menu-open: Rectangle {
+    if InstanceState.menu-open: ModalScope {
+        dismissed => { InstanceState.menu-open = false; }
         TouchArea { clicked => { InstanceState.menu-open = false; } }
-        FocusScope {
-            init => { self.focus(); }
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    InstanceState.menu-open = false;
-                    return accept;
-                }
-                reject
-            }
-        }
         MenuPanel {
             x: InstanceState.menu-x;
             y: InstanceState.menu-y + 6px;

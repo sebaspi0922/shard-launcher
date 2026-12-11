@@ -10,6 +10,7 @@ import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField, LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, CloseButton } from "../components/feedback.slint";
+import { ModalScope } from "../components/modal.slint";
 import { Tag, TipArea } from "../components/common.slint";
 import { ColorBadge } from "../components/panels.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
@@ -782,159 +783,163 @@ component ProjectSheet inherits Rectangle {
     animate opacity { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
     accessible-role: none;
     TouchArea { clicked => { ContentState.sheet-close(); } }
-    panel := Rectangle {
-        x: parent.width - 580px + (root.shown ? 0 : 145px);
-        animate x { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-        width: 580px;
-        background: Theme.blend(Palette.surface2, Palette.background);
-        accessible-role: groupbox;
-        accessible-label: root.p.title;
-        accessible-id: "sheet";
-        TouchArea { }
-        Rectangle { x: 0; width: 1px; background: Palette.border-strong; }
-        VerticalLayout {
-            // Cabecera: icono, título, autor, etiquetas y cerrar.
-            HorizontalLayout {
-                padding-left: 24px;
-                padding-top: 24px;
-                padding-right: 16px;
-                VerticalLayout {
-                    alignment: start;
-                    ProjectIcon {
-                        size: 76px;
-                        has-icon: ContentState.sheet-has-icon;
-                        icon: ContentState.sheet-icon;
-                        id: root.p.id;
-                        title: root.p.title;
-                        initials: root.p.initials;
-                        from: root.p.icon-from;
-                        to: root.p.icon-to;
-                        accessible-id: "sheet-icon";
-                    }
-                }
-                Rectangle { width: 16px; }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: start;
-                    Txt { text: root.p.title; style: Type.headline-small; accessible-id: "txt-sheet-title"; }
-                    if root.p.author != "": Txt { text: root.p.author; style: Type.body-small; color: Palette.text-secondary; }
-                    Rectangle { height: 8px; }
-                    HorizontalLayout {
+    // Fuera del panel, como en AccountPanel: no adelanta su animación.
+    ModalScope {
+        dismissed => { ContentState.sheet-close(); }
+        panel := Rectangle {
+            x: parent.width - 580px + (root.shown ? 0 : 145px);
+            animate x { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+            width: 580px;
+            background: Theme.blend(Palette.surface2, Palette.background);
+            accessible-role: groupbox;
+            accessible-label: root.p.title;
+            accessible-id: "sheet";
+            TouchArea { }
+            Rectangle { x: 0; width: 1px; background: Palette.border-strong; }
+            VerticalLayout {
+                // Cabecera: icono, título, autor, etiquetas y cerrar.
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-top: 24px;
+                    padding-right: 16px;
+                    VerticalLayout {
                         alignment: start;
-                        spacing: 8px;
-                        ColorBadge {
-                            text: ContentState.sheet-kind-label;
-                            icon: KindStyle.icon(ContentState.sheet-kind);
-                            tint: KindStyle.tint(ContentState.sheet-kind);
-                            y: (parent.height - self.height) / 2;
+                        ProjectIcon {
+                            size: 76px;
+                            has-icon: ContentState.sheet-has-icon;
+                            icon: ContentState.sheet-icon;
+                            id: root.p.id;
+                            title: root.p.title;
+                            initials: root.p.initials;
+                            from: root.p.icon-from;
+                            to: root.p.icon-to;
+                            accessible-id: "sheet-icon";
                         }
-                        Tag { text: root.p.downloads; icon: Icons.download; }
-                        Tag { text: root.p.follows; icon: Icons.favorite; }
-                        Tag { text: ContentState.sheet-source-label; }
+                    }
+                    Rectangle { width: 16px; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: start;
+                        Txt { text: root.p.title; style: Type.headline-small; accessible-id: "txt-sheet-title"; }
+                        if root.p.author != "": Txt { text: root.p.author; style: Type.body-small; color: Palette.text-secondary; }
+                        Rectangle { height: 8px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            ColorBadge {
+                                text: ContentState.sheet-kind-label;
+                                icon: KindStyle.icon(ContentState.sheet-kind);
+                                tint: KindStyle.tint(ContentState.sheet-kind);
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Tag { text: root.p.downloads; icon: Icons.download; }
+                            Tag { text: root.p.follows; icon: Icons.favorite; }
+                            Tag { text: ContentState.sheet-source-label; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        IconAction { icon: Icons.close; icon-size: 24px; tooltip: @tr("close"); accessible-id: "sheet-close"; clicked => { ContentState.sheet-close(); } }
                     }
                 }
-                VerticalLayout {
-                    alignment: start;
-                    IconAction { icon: Icons.close; icon-size: 24px; tooltip: @tr("close"); accessible-id: "sheet-close"; clicked => { ContentState.sheet-close(); } }
-                }
-            }
-            HorizontalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 16px;
-                Wrapped {
-            spaced: true; text: root.p.description; style: Type.body-medium; }
-            }
-            if ContentState.sheet-categories.length > 0: HorizontalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 12px;
-                alignment: start;
-                spacing: 4px;
-                for c in ContentState.sheet-categories: Tag { text: c; }
-            }
-            Rectangle { height: 20px; }
-            Rectangle { height: 1px; background: Palette.border; }
-            // Destino.
-            if !ContentState.sheet-pack: VerticalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 16px;
-                Txt { text: @tr("installIn"); style: Type.label-large; }
-                Rectangle { height: 8px; }
-                SelectButton {
-                    options: ContentState.sheet-instance-options;
-                    value: ContentState.sheet-instance;
-                    menu-min-width: 472px;
-                    accessible-id: "sheet-select";
-                    changed(v) => { if v != "" { ContentState.sheet-pick-instance(v); } }
-                }
-                if ContentState.sheet-kind == "datapack": VerticalLayout {
-                    Rectangle { height: 12px; }
-                    Txt { text: @tr("installInWorld"); style: Type.label-large; }
-                    Rectangle { height: 8px; }
-                    if !ContentState.sheet-has-worlds: Txt { text: @tr("worldsNone"); style: Type.body-small; color: Palette.text-secondary; }
-                    if ContentState.sheet-has-worlds: SelectButton {
-                        icon: Icons.public;
-                        options: ContentState.sheet-world-options;
-                        value: ContentState.sheet-world;
-                        accessible-id: "world-select";
-                        changed(v) => { if v != "" { ContentState.sheet-pick-world(v); } }
-                    }
-                }
-            }
-            if ContentState.sheet-installed != "": HorizontalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 12px;
-                spacing: 8px;
-                Icon { glyph: Icons.check-circle; size: 16px; color: Palette.success; y: (parent.height - self.height) / 2; }
-                Txt { text: ContentState.sheet-installed; style: Type.body-small; color: Palette.success; horizontal-stretch: 1; accessible-id: "txt-installed"; }
-            }
-            // «Versiones compatibles» y «Instalar la última».
-            HorizontalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 20px;
-                padding-bottom: 8px;
-                height: 48px + 28px;
-                Txt { text: @tr("versionsCompatible"); style: Type.title-medium; y: 20px + (48px - self.height) / 2; horizontal-stretch: 0; accessible-id: "txt-versions"; }
-                Rectangle { width: 8px; }
-                if ContentState.sheet-count >= 0: Tag { text: ContentState.sheet-count; y: 20px + (48px - self.height) / 2; }
-                Rectangle { horizontal-stretch: 1; }
-                if !ContentState.sheet-pack: FilledButton {
-                    text: @tr("installLatest");
-                    icon: Icons.download;
-                    icon-size: 18px;
-                    enabled: ContentState.sheet-can-latest;
-                    busy: ContentState.sheet-latest-busy;
-                    accessible-id: "latest-play";
-                    clicked => { ContentState.sheet-install(""); }
-                }
-            }
-            Rectangle {
-                vertical-stretch: 1;
-                if ContentState.sheet-state == LoadState.loading: Spinner { }
-                if ContentState.sheet-state == LoadState.failed: VerticalLayout {
-                    padding: 24px;
-                    alignment: start;
-                    ErrorNote { message: ContentState.sheet-error-message; detail: ContentState.sheet-error-detail; details-label: @tr("details"); }
-                }
-                if ContentState.sheet-state == LoadState.ready && ContentState.sheet-versions.length == 0: VerticalLayout {
-                    padding: 24px;
-                    alignment: start;
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 16px;
                     Wrapped {
-            spaced: true; text: ContentState.sheet-empty-text; style: Type.body-medium; accessible-id: "txt-no-versions"; }
+                spaced: true; text: root.p.description; style: Type.body-medium; }
                 }
-                if ContentState.sheet-state == LoadState.ready && ContentState.sheet-versions.length > 0: Flickable {
-                    content-height: ContentState.sheet-versions.length * 70px - 4px + 24px;
-                    for v[i] in ContentState.sheet-versions: VersionRow {
-                        x: 16px;
-                        y: i * 70px;
-                        width: parent.width - 32px;
-                        version: v;
-                        pack: ContentState.sheet-pack;
-                        install => { ContentState.sheet-install(v.id); }
+                if ContentState.sheet-categories.length > 0: HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 12px;
+                    alignment: start;
+                    spacing: 4px;
+                    for c in ContentState.sheet-categories: Tag { text: c; }
+                }
+                Rectangle { height: 20px; }
+                Rectangle { height: 1px; background: Palette.border; }
+                // Destino.
+                if !ContentState.sheet-pack: VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 16px;
+                    Txt { text: @tr("installIn"); style: Type.label-large; }
+                    Rectangle { height: 8px; }
+                    SelectButton {
+                        options: ContentState.sheet-instance-options;
+                        value: ContentState.sheet-instance;
+                        menu-min-width: 472px;
+                        accessible-id: "sheet-select";
+                        changed(v) => { if v != "" { ContentState.sheet-pick-instance(v); } }
+                    }
+                    if ContentState.sheet-kind == "datapack": VerticalLayout {
+                        Rectangle { height: 12px; }
+                        Txt { text: @tr("installInWorld"); style: Type.label-large; }
+                        Rectangle { height: 8px; }
+                        if !ContentState.sheet-has-worlds: Txt { text: @tr("worldsNone"); style: Type.body-small; color: Palette.text-secondary; }
+                        if ContentState.sheet-has-worlds: SelectButton {
+                            icon: Icons.public;
+                            options: ContentState.sheet-world-options;
+                            value: ContentState.sheet-world;
+                            accessible-id: "world-select";
+                            changed(v) => { if v != "" { ContentState.sheet-pick-world(v); } }
+                        }
+                    }
+                }
+                if ContentState.sheet-installed != "": HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 12px;
+                    spacing: 8px;
+                    Icon { glyph: Icons.check-circle; size: 16px; color: Palette.success; y: (parent.height - self.height) / 2; }
+                    Txt { text: ContentState.sheet-installed; style: Type.body-small; color: Palette.success; horizontal-stretch: 1; accessible-id: "txt-installed"; }
+                }
+                // «Versiones compatibles» y «Instalar la última».
+                HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 20px;
+                    padding-bottom: 8px;
+                    height: 48px + 28px;
+                    Txt { text: @tr("versionsCompatible"); style: Type.title-medium; y: 20px + (48px - self.height) / 2; horizontal-stretch: 0; accessible-id: "txt-versions"; }
+                    Rectangle { width: 8px; }
+                    if ContentState.sheet-count >= 0: Tag { text: ContentState.sheet-count; y: 20px + (48px - self.height) / 2; }
+                    Rectangle { horizontal-stretch: 1; }
+                    if !ContentState.sheet-pack: FilledButton {
+                        text: @tr("installLatest");
+                        icon: Icons.download;
+                        icon-size: 18px;
+                        enabled: ContentState.sheet-can-latest;
+                        busy: ContentState.sheet-latest-busy;
+                        accessible-id: "latest-play";
+                        clicked => { ContentState.sheet-install(""); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if ContentState.sheet-state == LoadState.loading: Spinner { }
+                    if ContentState.sheet-state == LoadState.failed: VerticalLayout {
+                        padding: 24px;
+                        alignment: start;
+                        ErrorNote { message: ContentState.sheet-error-message; detail: ContentState.sheet-error-detail; details-label: @tr("details"); }
+                    }
+                    if ContentState.sheet-state == LoadState.ready && ContentState.sheet-versions.length == 0: VerticalLayout {
+                        padding: 24px;
+                        alignment: start;
+                        Wrapped {
+                spaced: true; text: ContentState.sheet-empty-text; style: Type.body-medium; accessible-id: "txt-no-versions"; }
+                    }
+                    if ContentState.sheet-state == LoadState.ready && ContentState.sheet-versions.length > 0: Flickable {
+                        content-height: ContentState.sheet-versions.length * 70px - 4px + 24px;
+                        for v[i] in ContentState.sheet-versions: VersionRow {
+                            x: 16px;
+                            y: i * 70px;
+                            width: parent.width - 32px;
+                            version: v;
+                            pack: ContentState.sheet-pack;
+                            install => { ContentState.sheet-install(v.id); }
+                        }
                     }
                 }
             }

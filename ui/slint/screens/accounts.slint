@@ -9,6 +9,7 @@ import { Icons } from "../icons.slint";
 import { Txt, Para, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { FormDialog, DialogActions, ConfirmDialog, ErrorNote } from "../components/feedback.slint";
+import { ModalScope } from "../components/modal.slint";
 import { LabeledField } from "../components/inputs.slint";
 import { PlayerAvatar, AccountChip } from "../components/shell.slint";
 
@@ -169,63 +170,68 @@ export component AccountPanel inherits Rectangle {
     property <bool> shown;
     init => { shown = true; }
     TouchArea { clicked => { AccountsState.panel-open = false; } }
-    panel := Rectangle {
-        x: 84px + (root.shown ? 0 : -0.04 * self.width);
-        y: root.height - 12px - self.height + (root.shown ? 0 : 0.02 * self.height);
-        width: 340px;
-        height: col.preferred-height;
-        opacity: root.shown ? 1 : 0;
-        animate x, y, opacity { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-        border-radius: Theme.radius-panel;
-        background: Theme.blend(Palette.surface3, Palette.background);
-        border-width: 1px;
-        border-color: Palette.border-strong;
-        drop-shadow-color: #00000080;
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
-        accessible-role: groupbox;
-        accessible-label: @tr("accountsTitle");
-        accessible-id: "panel";
-        TouchArea { }
-        col := VerticalLayout {
-            padding: 12px;
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 4px;
-                padding-bottom: 12px;
-                Txt { text: @tr("accountsTitle"); style: Type.title-medium; accessible-id: "txt-panel-title"; }
-            }
-            if AccountsState.loading && AccountsState.items.length == 0: HorizontalLayout {
-                padding: 20px;
-                alignment: center;
-                Spinner { }
-            }
-            if !AccountsState.loading && AccountsState.items.length == 0: HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 12px;
-                padding-bottom: 12px;
-                Para { text: @tr("accountsEmpty"); }
-            }
-            for a in AccountsState.items: AccountTile { account: a; }
-            Rectangle { height: 8px; }
-            Rectangle { height: 1px; background: Palette.border; }
-            Rectangle { height: 8px; }
-            ActionTile {
-                glyph: Icons.add-circle;
-                text: @tr("accountsAddMicrosoft");
-                clicked => {
-                    AccountsState.panel-open = false;
-                    AccountsState.add-microsoft();
+    // Envuelve el panel desde fuera: al enfocarse no calcula antes de tiempo
+    // la posición animada del panel (entraría desde otro sitio).
+    ModalScope {
+        dismissed => { AccountsState.panel-open = false; }
+        panel := Rectangle {
+            x: 84px + (root.shown ? 0 : -0.04 * self.width);
+            y: root.height - 12px - self.height + (root.shown ? 0 : 0.02 * self.height);
+            width: 340px;
+            height: col.preferred-height;
+            opacity: root.shown ? 1 : 0;
+            animate x, y, opacity { duration: Theme.motion ? Theme.medium : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+            border-radius: Theme.radius-panel;
+            background: Theme.blend(Palette.surface3, Palette.background);
+            border-width: 1px;
+            border-color: Palette.border-strong;
+            drop-shadow-color: #00000080;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            accessible-role: groupbox;
+            accessible-label: @tr("accountsTitle");
+            accessible-id: "panel";
+            TouchArea { }
+            col := VerticalLayout {
+                padding: 12px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 4px;
+                    padding-bottom: 12px;
+                    Txt { text: @tr("accountsTitle"); style: Type.title-medium; accessible-id: "txt-panel-title"; }
                 }
-            }
-            ActionTile {
-                glyph: Icons.person-add;
-                text: @tr("accountsAddOffline");
-                clicked => {
-                    AccountsState.panel-open = false;
-                    AccountsState.add-offline();
+                if AccountsState.loading && AccountsState.items.length == 0: HorizontalLayout {
+                    padding: 20px;
+                    alignment: center;
+                    Spinner { }
+                }
+                if !AccountsState.loading && AccountsState.items.length == 0: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    Para { text: @tr("accountsEmpty"); }
+                }
+                for a in AccountsState.items: AccountTile { account: a; }
+                Rectangle { height: 8px; }
+                Rectangle { height: 1px; background: Palette.border; }
+                Rectangle { height: 8px; }
+                ActionTile {
+                    glyph: Icons.add-circle;
+                    text: @tr("accountsAddMicrosoft");
+                    clicked => {
+                        AccountsState.panel-open = false;
+                        AccountsState.add-microsoft();
+                    }
+                }
+                ActionTile {
+                    glyph: Icons.person-add;
+                    text: @tr("accountsAddOffline");
+                    clicked => {
+                        AccountsState.panel-open = false;
+                        AccountsState.add-offline();
+                    }
                 }
             }
         }
