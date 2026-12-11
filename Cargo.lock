@@ -3684,6 +3684,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rmcp",
+ "rustls",
  "serde",
  "serde_json",
  "sha1",
