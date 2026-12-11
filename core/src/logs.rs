@@ -562,3 +562,33 @@ mod tests {
         assert_eq!(c.lines, ["nuevo"]);
     }
 }
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::config;
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        /// Líneas de consola cualquiera (con escapes ANSI y cabeceras a medias).
+        #[test]
+        fn lineas_cualquiera(
+            raw in prop_oneof![
+                "\\PC{0,80}",
+                "(\x1b\\[[0-9;]{0,6}m)?\\[[0-9:]{0,8}\\] \\[[A-Za-z /#-]{0,12}(/[A-Z]{0,5})?\\]:? ?\\PC{0,20}",
+                "[Cc]rash report (has been )?saved to:? *(#@!@#)? *\\PC{0,20}",
+            ],
+            prev in prop::sample::select(&[LogLevel::Info, LogLevel::Warn, LogLevel::Error][..]),
+        ) {
+            let line = parse_line(&raw, LogStream::Stdout, prev);
+            // Sin cabecera reconocida, la línea hereda el nivel anterior.
+            if line.continuation {
+                prop_assert_eq!(line.level, prev);
+            }
+            let _ = crash_report_path(&raw);
+        }
+    }
+}

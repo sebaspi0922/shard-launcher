@@ -710,3 +710,33 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
     }
     Ok(game)
 }
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, weird_string};
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        #[test]
+        fn ids_cualquiera(id in prop_oneof![weird_string(), "(fabric-loader-|quilt-loader-|neoforge-|[0-9.]{0,6}-forge-?)\\PC{0,12}"], parent in prop::option::of(weird_string())) {
+            let g = infer_game(&id, parent.as_deref());
+            if let Some(p) = &parent {
+                prop_assert!(g.mc == *p || g.loader == LoaderKind::Custom);
+            }
+            let _ = neoforge_mc(&id);
+        }
+
+        /// `fabric-loader-<loader>-<mc>` se entiende siempre igual.
+        #[test]
+        fn ids_de_fabric(loader in "[0-9][0-9a-z.+]{0,8}", mc in "[0-9a-z.-]{1,10}") {
+            let g = infer_game(&format!("fabric-loader-{loader}-{mc}"), None);
+            prop_assert_eq!(g.loader, LoaderKind::Fabric);
+            prop_assert_eq!(g.mc, mc);
+            prop_assert_eq!(g.loader_version, Some(loader));
+        }
+    }
+}

@@ -146,7 +146,9 @@ pub fn safe_join(base: &Path, rel: &str) -> Result<PathBuf> {
     let mut any = false;
     for comp in rel_path.components() {
         match comp {
-            Component::Normal(c) => {
+            // En Windows, «C:» o «c:..» en medio salen como Normal, pero
+            // `push` de una ruta con unidad sustituye `out` entero.
+            Component::Normal(c) if is_plain_relative(Path::new(c)) => {
                 out.push(c);
                 any = true;
             }
@@ -158,6 +160,13 @@ pub fn safe_join(base: &Path, rel: &str) -> Result<PathBuf> {
         return Err(Error::InvalidPath(format!("ruta insegura: {rel:?}")));
     }
     Ok(out)
+}
+
+/// Para lo que devuelve `enclosed_name` de un zip: solo nombres normales. En
+/// Windows, zip 9.0 convierte `a/C:/x` en `C:x` (relativa a la unidad C:), y
+/// `dest.join` de eso queda fuera de `dest`.
+pub fn is_plain_relative(rel: &Path) -> bool {
+    rel.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 #[cfg(test)]
@@ -193,6 +202,20 @@ mod tests {
     }
 
     #[test]
+    fn rutas_relativas_normales() {
+        for ok in ["", "a", "a/b.jar", "a b/c"] {
+            assert!(is_plain_relative(Path::new(ok)), "{ok:?}");
+        }
+        for bad in ["../x", "/x", "./x", "a/../b"] {
+            assert!(!is_plain_relative(Path::new(bad)), "{bad:?}");
+        }
+        #[cfg(windows)]
+        for bad in ["C:x", "C:\\x", "\\\\server\\share\\x"] {
+            assert!(!is_plain_relative(Path::new(bad)), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn safe_join_rechaza_escapes() {
         let base = Path::new("/base");
         assert_eq!(
@@ -202,6 +225,47 @@ mod tests {
         assert_eq!(safe_join(base, "./x").unwrap(), PathBuf::from("/base/x"));
         for bad in ["../x", "a/../../x", "/etc/passwd", "", ".", "a\\..\\b"] {
             assert!(safe_join(base, bad).is_err(), "{bad:?}");
+        }
+        #[cfg(windows)]
+        for bad in ["a/C:/x", "mods/C:/x.jar", "28y//c:..", ".//c:..", "a/C:", "C:x"] {
+            assert!(safe_join(base, bad).is_err(), "{bad:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, tricky_path};
+
+    fn base() -> PathBuf {
+        std::env::temp_dir().join("shard-base")
+    }
+
+    proptest! {
+        #![proptest_config(config(512))]
+
+        /// Lo que `safe_join` acepta queda siempre dentro de `base`.
+        #[test]
+        fn safe_join_no_sale_de_la_base(rel in prop_oneof![tricky_path(), "\\PC{0,30}"]) {
+            let base = base();
+            if let Ok(out) = safe_join(&base, &rel) {
+                let tail = out.strip_prefix(&base).expect("dentro de la base");
+                prop_assert!(!tail.as_os_str().is_empty());
+                prop_assert!(tail.components().all(|c| matches!(c, Component::Normal(_))));
+                prop_assert!(!rel.contains('\\'));
+            }
+        }
+
+        #[test]
+        fn single_segment_es_un_solo_nombre(name in prop_oneof![tricky_path(), "\\PC{0,12}"]) {
+            if let Ok(n) = single_segment(&name) {
+                let base = base();
+                let joined = base.join(n);
+                prop_assert_eq!(joined.parent(), Some(base.as_path()));
+            }
         }
     }
 }

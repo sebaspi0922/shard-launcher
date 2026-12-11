@@ -6,8 +6,8 @@
 use std::cmp::Ordering;
 
 /// Una versión troceada: números de la parte principal, pre-release y nada más
-/// (el `+build` no cuenta).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// (el `+build` no cuenta). `1.2` y `1.2.0` son la misma versión.
+#[derive(Debug, Clone)]
 pub struct Version {
     core: Vec<u64>,
     pre: Vec<String>,
@@ -65,6 +65,14 @@ impl Ord for Version {
     }
 }
 
+impl PartialEq for Version {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Version {}
+
 impl PartialOrd for Version {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
@@ -121,7 +129,7 @@ fn term_matches(term: &str, v: &Version) -> Option<bool> {
     }
     let target = Version::parse(rest)?;
     Some(match op {
-        "" | "=" => v == &target || v.cmp(&target) == Ordering::Equal,
+        "" | "=" => v == &target,
         ">=" => v >= &target,
         "<=" => v <= &target,
         ">" => v > &target,
@@ -165,10 +173,7 @@ pub fn maven_matches(range: &str, version: &str) -> Option<bool> {
         rest = &rest[end + 1..];
         any_known = true;
         let ok = match body.split_once(',') {
-            None => {
-                let t = Version::parse(body)?;
-                v.cmp(&t) == Ordering::Equal
-            }
+            None => v == Version::parse(body)?,
             Some((lo, hi)) => {
                 let lo_ok = if lo.trim().is_empty() {
                     true
@@ -238,6 +243,13 @@ mod tests {
     }
 
     #[test]
+    fn escrituras_de_la_misma_version_son_iguales() {
+        // `cmp` ya las daba por iguales; `==` tiene que decir lo mismo.
+        assert_eq!(Version::parse("0"), Version::parse("0.0"));
+        assert_eq!(Version::parse("1.20"), Version::parse("01.20.0"));
+    }
+
+    #[test]
     fn rangos_maven() {
         let m = |r: &str, v: &str| maven_matches(r, v);
         assert_eq!(m("[1.20.1,1.21)", "1.20.1"), Some(true));
@@ -252,5 +264,63 @@ mod tests {
         // Versión suelta: recomendación, vale cualquiera.
         assert_eq!(m("1.0", "0.1"), Some(true));
         assert_eq!(m("*", "3"), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::config;
+
+    /// Versiones parecidas a las reales (ceros a la izquierda, pre-releases, `+build`).
+    fn version() -> impl Strategy<Value = String> {
+        "[vV]?0?[0-9]{1,2}(\\.0?[0-9]{1,2}){0,3}(-[a-z0-9]{1,3}([.-][a-z0-9]{1,3}){0,2})?(\\+[a-z0-9.]{1,4})?"
+    }
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        #[test]
+        fn nada_entra_en_panico(pred in "\\PC{0,40}", v in "\\PC{0,20}") {
+            let _ = Version::parse(&v);
+            let _ = fabric_matches(&pred, &v);
+            let _ = maven_matches(&pred, &v);
+        }
+
+        #[test]
+        fn rangos_con_forma_de_maven(
+            pred in "([\\[(][0-9.,x ]{0,8}[\\])],?){1,3}",
+            v in version(),
+        ) {
+            let _ = maven_matches(&pred, &v);
+            let _ = fabric_matches(&pred, &v);
+        }
+
+        /// `cmp` es un orden total y coherente con `==`.
+        #[test]
+        fn orden_total(a in version(), b in version(), c in version()) {
+            let (a, b, c) = (
+                Version::parse(&a).unwrap(),
+                Version::parse(&b).unwrap(),
+                Version::parse(&c).unwrap(),
+            );
+            prop_assert_eq!(a.cmp(&b), b.cmp(&a).reverse());
+            prop_assert_eq!(a == b, a.cmp(&b) == Ordering::Equal);
+            if a <= b && b <= c {
+                prop_assert!(a <= c);
+            }
+        }
+
+        /// Dos escrituras de la misma versión (`1.2` y `1.2.0`, `01` y `1`) son iguales.
+        #[test]
+        fn escrituras_equivalentes(core in prop::collection::vec(0u64..50, 1..4), zeros in 1usize..3) {
+            let a = core.iter().map(u64::to_string).collect::<Vec<_>>().join(".");
+            let b = format!("0{a}{}", ".0".repeat(zeros));
+            let (a, b) = (Version::parse(&a).unwrap(), Version::parse(&b).unwrap());
+            prop_assert_eq!(a.cmp(&b), Ordering::Equal);
+            prop_assert_eq!(&a, &b);
+        }
     }
 }

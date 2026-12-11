@@ -692,13 +692,9 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
         if files.len() < 2 {
             continue;
         }
-        // Se propone quitar la versión más vieja.
-        files.sort_by(
-            |a, b| match (Version::parse(&a.version), Version::parse(&b.version)) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                _ => a.file.cmp(&b.file),
-            },
-        );
+        // Se propone quitar la versión más vieja; la que no se entiende cuenta
+        // como la más vieja (y, a igualdad, manda el nombre: orden total).
+        files.sort_by_cached_key(|m| (Version::parse(&m.version), m.file.as_str()));
         let names: Vec<&str> = files.iter().map(|m| m.file.as_str()).collect();
         losers.extend(files[..files.len() - 1].iter().map(|m| m.file.clone()));
         let forge = matches!(t.loader, LoaderKind::Forge);
@@ -920,3 +916,6 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod props;

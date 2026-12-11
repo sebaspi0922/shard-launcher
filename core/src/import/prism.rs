@@ -541,3 +541,50 @@ fn plan(
     }
     Ok((report, work))
 }
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, json_object_with, weird_string};
+
+    proptest! {
+        #![proptest_config(config(64))]
+
+        /// instance.cfg y mmc-pack.json cualquiera: la instancia se lee (quizá
+        /// marcada como inutilizable), sin pánico.
+        #[test]
+        fn instancias_raras(
+            cfg in prop::collection::vec(
+                (
+                    prop::sample::select(&[
+                        "name", "iconKey", "OverrideMemory", "MaxMemAlloc", "OverrideJavaArgs",
+                        "JvmArgs", "OverrideWindow", "MinecraftWinWidth", "MinecraftWinHeight",
+                        "lastLaunchTime", "totalTimePlayed", "[General]", "; x",
+                    ][..]),
+                    prop_oneof![weird_string(), Just("true".to_owned()), "[0-9]{1,22}", "-[0-9]{1,5}"],
+                ),
+                0..12,
+            ),
+            pack in json_object_with(&["components", "formatVersion"]),
+            components in prop::collection::vec(
+                json_object_with(&["uid", "version"]),
+                0..4,
+            ),
+            raw in "\\PC{0,60}",
+        ) {
+            let text: String = cfg.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+            let _ = parse_ini(&raw);
+            let tmp = tempfile::tempdir().unwrap();
+            std::fs::write(tmp.path().join("instance.cfg"), format!("\u{feff}{text}")).unwrap();
+            let mut pack = pack;
+            if components.len() > 1 {
+                pack["components"] = serde_json::Value::Array(components);
+            }
+            std::fs::write(tmp.path().join("mmc-pack.json"), pack.to_string()).unwrap();
+            let info = read_instance(tmp.path(), "x");
+            prop_assert!(info.memory_mb != Some(0));
+        }
+    }
+}

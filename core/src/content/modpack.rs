@@ -1035,3 +1035,104 @@ mod tests {
         assert_eq!(parse_cf_loader("raro-1"), None);
     }
 }
+
+#[cfg(test)]
+mod props {
+    use std::io::Write;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, json_object_with, tricky_path, weird_string};
+
+    /// Todo lo que hay bajo `dir` (sin seguir enlaces).
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            out.push(p.clone());
+            if e.file_type().unwrap().is_dir() {
+                walk(&p, out);
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        #[test]
+        fn rutas_y_loaders_cualquiera(s in prop_oneof![weird_string(), tricky_path()]) {
+            let _ = classify_path(&s);
+            let _ = parse_cf_loader(&s);
+            let _ = modrinth_ids(&s);
+            let _ = modrinth_ids(&format!("https://cdn.modrinth.com/data/{s}"));
+        }
+
+        #[test]
+        fn indices_con_valores_raros(
+            index in json_object_with(&["formatVersion", "game", "name", "files", "dependencies"]),
+            manifest in json_object_with(&["minecraft", "name", "files", "overrides"]),
+            deps in prop::collection::hash_map(
+                prop::sample::select(&["minecraft", "fabric-loader", "quilt-loader", "forge", "neoforge", "otro"][..])
+                    .prop_map(str::to_owned),
+                weird_string(),
+                0..4,
+            ),
+        ) {
+            let _ = serde_json::from_value::<MrIndex>(index);
+            let _ = serde_json::from_value::<CfManifest>(manifest);
+            if let Ok(g) = mrpack_game(&deps) {
+                prop_assert_eq!(Some(&g.mc), deps.get("minecraft"));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(64))]
+
+        /// Zip-slip: ninguna entrada de los overrides se escribe fuera del juego,
+        /// con cualquier nombre de entrada y cualquier prefijo.
+        #[test]
+        fn overrides_no_salen_del_destino(
+            names in prop::collection::btree_set(
+                prop_oneof![
+                    3 => tricky_path().prop_map(|p| format!("overrides/{p}")),
+                    1 => tricky_path(),
+                ],
+                1..8,
+            ),
+            dirs in prop::collection::vec(any::<bool>(), 8),
+            prefix in prop_oneof![3 => Just("overrides".to_owned()), 1 => tricky_path()],
+        ) {
+            let tmp = tempfile::tempdir().unwrap();
+            let pack = tmp.path().join("pack.zip");
+            {
+                let mut zip = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+                let opts = zip::write::SimpleFileOptions::default();
+                for (name, dir) in names.iter().zip(&dirs) {
+                    if *dir {
+                        let _ = zip.add_directory(name.as_str(), opts);
+                    } else if zip.start_file(name.as_str(), opts).is_ok() {
+                        zip.write_all(b"x").unwrap();
+                    }
+                }
+                zip.finish().unwrap();
+            }
+            let dest = tmp.path().join("inst").join("game");
+            std::fs::create_dir_all(&dest).unwrap();
+            if let Ok(written) = extract_overrides(&pack, &[prefix], &dest) {
+                for rel in &written {
+                    prop_assert!(safe_join(&dest, rel).is_ok(), "{rel:?}");
+                }
+            }
+            let mut all = Vec::new();
+            walk(tmp.path(), &mut all);
+            for p in all {
+                prop_assert!(
+                    p == pack || p == dest || p.starts_with(&dest) || dest.starts_with(&p),
+                    "fuera del destino: {}",
+                    p.display()
+                );
+            }
+        }
+    }
+}

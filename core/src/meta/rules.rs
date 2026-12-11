@@ -112,6 +112,9 @@ pub struct OsRule {
     pub version: Option<String>,
 }
 
+/// Tope de tamaño de la expresión regular de `os.version` ya compilada.
+const OS_VERSION_REGEX_LIMIT: usize = 1 << 16;
+
 /// Funciones activas al lanzar (`has_custom_resolution`, `is_quick_play_multiplayer`…).
 pub type Features = BTreeMap<String, bool>;
 
@@ -141,7 +144,12 @@ impl Rule {
                 }
             }
             if let Some(version) = &os.version {
-                match regex::Regex::new(version) {
+                // Las de Mojang son cortas (`^10\\.5\\.\\d$`); una enorme se descarta
+                // en vez de tardar segundos en compilarse para cada librería.
+                match regex::RegexBuilder::new(version)
+                    .size_limit(OS_VERSION_REGEX_LIMIT)
+                    .build()
+                {
                     Ok(re) if re.is_match(&platform.os_version) => {}
                     _ => return false,
                 }
@@ -214,5 +222,15 @@ mod tests {
         let mut on = Features::new();
         on.insert("is_demo_user".into(), true);
         assert!(rules_allow(&demo, &linux, &on));
+    }
+
+    #[test]
+    fn os_version_de_mojang() {
+        let r = rules(r#"[{"action":"allow","os":{"name":"osx","version":"^10\\.5\\.\\d$"}}]"#);
+        let mut mac = Platform::new(Os::Osx, Arch::X86_64);
+        mac.os_version = "10.5.8".into();
+        assert!(rules_allow(&r, &mac, &Features::new()));
+        mac.os_version = "14.1".into();
+        assert!(!rules_allow(&r, &mac, &Features::new()));
     }
 }

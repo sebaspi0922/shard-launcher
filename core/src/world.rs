@@ -520,6 +520,7 @@ pub fn read_level(path: &Path) -> Result<Value> {
     } else {
         bytes
     };
+    crate::nbt::check(&raw).map_err(|e| bad_level(path, e))?;
     fastnbt::from_bytes::<Value>(&raw).map_err(|e| bad_level(path, e))
 }
 
@@ -1285,5 +1286,32 @@ mod tests {
         fs::write(&plain, fastnbt::to_bytes(&root).unwrap()).unwrap();
         assert_eq!(read_level(&plain).unwrap(), root);
         assert!(read_level(&tmp.path().join("no-existe")).is_err());
+    }
+
+    /// Un level.dat con 100 000 compuestos anidados desbordaba la pila
+    /// (abortaba el proceso). Con bytes al azar, error o valor, sin pánico.
+    #[test]
+    fn level_dat_hostil() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        let mut deep = vec![0x0a, 0, 0];
+        for _ in 0..100_000 {
+            deep.extend_from_slice(&[0x0a, 0, 1, b'x']);
+        }
+        fs::write(&path, &deep).unwrap();
+        assert!(read_level(&path).is_err());
+        let mut seed = 0x9e37_79b9_u32;
+        for len in 0..200 {
+            let bytes: Vec<u8> = (0..len)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    [0, 1, 8, 9, 10, 11, b'x'][(seed % 7) as usize]
+                })
+                .collect();
+            fs::write(&path, [&[0x0a, 0, 0][..], &bytes].concat()).unwrap();
+            let _ = read_level(&path);
+        }
     }
 }
