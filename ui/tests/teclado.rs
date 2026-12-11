@@ -20,7 +20,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
-use shard_ui::{ContentState, InstanceTab, MainWindow, Route, SelectMenu};
+use shard_ui::{ContentState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
@@ -287,6 +287,35 @@ fn desplegable_con_teclado() {
     assert_eq!(a.ui.global::<ContentState>().get_loader().to_string(), opciones[0], "Inicio va a la primera");
 }
 
+/// Menú ⋮ del detalle: Tab entra en la primera entrada, ↓/↑ recorren las
+/// entradas con anillo (sin salir por arriba) e Intro activa la enfocada.
+fn menu_con_flechas() {
+    let a = app(Route::Instances);
+    a.detail.open("survival-amigos", Some(InstanceTab::Content));
+    settle();
+    let st = a.ui.global::<InstanceState>();
+    st.set_menu_open(true);
+    settle();
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Cambiar versión");
+    teclado::abajo(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Diagnosticar");
+    assert_eq!(anillos(&a.ui), 1, "anillo con las flechas");
+    teclado::abajo(&a.ui, &[]);
+    teclado::arriba(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Diagnosticar");
+    teclado::arriba(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Cambiar versión");
+    teclado::arriba(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Cambiar versión", "↑ en la primera no sale del menú");
+    teclado::abajo(&a.ui, &[]);
+    teclado::abajo(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Abrir carpeta");
+    // (Cada entrada cierra el menú al activarse.)
+    teclado::enter(&a.ui);
+    assert!(!st.get_menu_open(), "Intro activa la entrada");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -305,4 +334,5 @@ fn recorridos_con_tab() {
     cerrar_shard();
     ajustes_interruptor();
     desplegable_con_teclado();
+    menu_con_flechas();
 }
