@@ -1,0 +1,78 @@
+// Foco de teclado de los controles: un `FocusRing` dentro de cada botón,
+// casilla, interruptor o desplegable lo hace alcanzable con Tab, llama a
+// `activated` con Intro o Espacio (lo mismo que el clic) y pinta el anillo
+// solo si el foco llegó con el teclado.
+//
+// El anillo (2 px del acento, 2 px por fuera de la forma visible) no cambia
+// medidas ni layout: es un rectángulo superpuesto que solo existe mientras
+// se ve. El clic no mueve el foco (`focus-on-click: false`: no le quita la
+// pulsación al TouchArea ni el foco a un campo de texto); quien lo usa llama
+// a `clicked()` y se apaga el anillo que hubiera: el ratón manda.
+
+import { Palette, Theme } from "../theme.slint";
+
+// Cuenta los clics en controles: cada uno apaga los anillos.
+global FocusRings {
+    out property <int> clicks;
+
+    public function click() {
+        self.clicks += 1;
+    }
+}
+
+export component FocusRing inherits FocusScope {
+    // Forma visible del control (por defecto, toda el área).
+    in property <length> ring-x: 0;
+    in property <length> ring-y: 0;
+    in property <length> ring-width: self.width;
+    in property <length> ring-height: self.height;
+    in property <length> ring-radius: Theme.radius-control;
+    // El anillo se ve (foco llegado con Tab o devuelto con el teclado).
+    out property <bool> focus-visible;
+    // Intro o Espacio.
+    callback activated;
+    // Otras teclas (flechas…); `reject` las pasa al padre.
+    callback other-key(KeyEvent) -> EventResult;
+    focus-on-click: false;
+    key-pressed(e) => {
+        if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") {
+            root.activated();
+            return accept;
+        }
+        root.other-key(e)
+    }
+    // Al volver a la ventana, el anillo vuelve como estaba.
+    property <bool> keep;
+    focus-gained(reason) => {
+        self.focus-visible = reason == FocusReason.window-activation ? self.keep : reason == FocusReason.tab-navigation;
+    }
+    focus-lost(reason) => {
+        self.keep = reason == FocusReason.window-activation && self.focus-visible;
+        self.focus-visible = false;
+    }
+
+    property <int> clicks: FocusRings.clicks;
+    changed clicks => { self.focus-visible = false; }
+
+    // Un clic en un control (este u otro).
+    public function clicked() {
+        FocusRings.click();
+    }
+
+    // Toma el foco con anillo (navegación con el teclado: flechas de un
+    // menú, vuelta desde un desplegable).
+    public function grab() {
+        self.focus();
+        self.focus-visible = self.has-focus;
+    }
+
+    if root.focus-visible: Rectangle {
+        x: root.ring-x - 4px;
+        y: root.ring-y - 4px;
+        width: root.ring-width + 8px;
+        height: root.ring-height + 8px;
+        border-radius: root.ring-radius + 4px;
+        border-width: 2px;
+        border-color: Palette.focus-ring;
+    }
+}

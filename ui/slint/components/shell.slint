@@ -6,6 +6,7 @@ import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "base.slint";
 import { LaunchPhase } from "buttons.slint";
 import { TipArea, TipSide } from "common.slint";
+import { FocusRing } from "focus.slint";
 
 struct Shape { x: float, fx: float, y: float, fy: float, sx: float, lx: float, sy: float, ly: float, size: float, c: color, radius: float, outline: bool }
 
@@ -284,7 +285,15 @@ component WindowButton inherits Rectangle {
         animate background { duration: Theme.fast; }
     }
     Icon { glyph: root.glyph; size: root.glyph-size; color: ta.has-hover && root.danger ? white : Palette.text-secondary; }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    // Pegado al borde de la ventana: el anillo va por dentro.
+    fr := FocusRing {
+        ring-x: 6px;
+        ring-y: 4px;
+        ring-width: 32px;
+        ring-height: root.height - 8px;
+        activated => { root.clicked(); }
+    }
+    ta := TouchArea { clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Barra de título propia (TitleBar): arrastre, doble clic, píldora y botones.
