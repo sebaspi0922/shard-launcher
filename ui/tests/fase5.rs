@@ -391,7 +391,7 @@ fn last_seq(asked: &[String]) -> u64 {
     let last = asked.last().expect("una petición");
     last.split_whitespace()
         .filter_map(|w| w.parse().ok())
-        .last()
+        .next_back()
         .unwrap_or_else(|| panic!("sin seq: {last}"))
 }
 
