@@ -15,6 +15,7 @@ import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from 
 import { Panel, ColorBadge } from "../../components/panels.slint";
 import { TipArea } from "../../components/common.slint";
 import { MenuPanel, MenuEntry } from "../../components/menu.slint";
+import { ModalScope } from "../../components/modal.slint";
 import { Switch, Slider } from "../../components/controls.slint";
 import { LabeledField } from "../../components/inputs.slint";
 
@@ -656,7 +657,7 @@ component CreateBackupDialog inherits FormDialog {
     dismissible: false;
     accessible-id: "create-dialog";
     property <bool> busy: BackupsState.create-busy;
-    init => { label.focus-input(); }
+    opened => { label.focus-input(); }
     Lines { text: @tr("backupCreateBody"); color: Palette.text; }
     Rectangle { height: 16px; }
     label := LabeledField {
@@ -801,7 +802,7 @@ component RenameBackupDialog inherits FormDialog {
     accessible-id: "rename-dialog";
     property <string> id: BackupsState.menu-item.id;
     dismissed => { BackupsState.rename-open = false; }
-    init => {
+    opened => {
         field.text = BackupsState.menu-item.label;
         field.focus-input();
         field.select-all();
@@ -823,18 +824,9 @@ component RenameBackupDialog inherits FormDialog {
 
 // Menú ⋮ y diálogos de la pestaña, por encima de toda la ventana.
 export component BackupsLayer inherits Rectangle {
-    if BackupsState.menu-open: Rectangle {
+    if BackupsState.menu-open: ModalScope {
+        dismissed => { BackupsState.menu-open = false; }
         TouchArea { clicked => { BackupsState.menu-open = false; } }
-        FocusScope {
-            init => { self.focus(); }
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    BackupsState.menu-open = false;
-                    return accept;
-                }
-                reject
-            }
-        }
         MenuPanel {
             x: BackupsState.menu-x;
             y: BackupsState.menu-y;

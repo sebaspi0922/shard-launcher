@@ -4,6 +4,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Para, Wrapped, Icon, Spinner } from "base.slint";
 import { FilledButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
+import { ModalScope } from "modal.slint";
 
 // EmptyState (common.dart): icono en caja de acento, título, texto y acción.
 export component EmptyState inherits VerticalLayout {
@@ -125,10 +126,13 @@ export component Snackbar inherits Rectangle {
 }
 
 // Diálogo modal (DialogThemeData): velo, panel con borde fuerte y sombra.
-// El contenido va como hijo (@children) dentro del panel.
+// El contenido va como hijo (@children) dentro del panel. Teclado: el foco
+// queda dentro y Esc cierra (ModalScope).
 export component AppDialog inherits Rectangle {
     in property <string> title;
     in property <length> panel-width: 440px;
+    // Hay una confirmación encima (ModalScope.covered).
+    in property <bool> covered;
     callback dismissed;
     background: #00000080;
     accessible-role: none;
@@ -146,11 +150,15 @@ export component AppDialog inherits Rectangle {
         accessible-role: groupbox;
         accessible-label: root.title;
         TouchArea { }
-        body := VerticalLayout {
-            padding: 24px;
-            spacing: 12px;
-            if root.title != "": Txt { text: root.title; style: Type.title-large; }
-            @children
+        ModalScope {
+            covered: root.covered;
+            dismissed => { root.dismissed(); }
+            body := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                if root.title != "": Txt { text: root.title; style: Type.title-large; }
+                @children
+            }
         }
     }
 }
@@ -159,13 +167,21 @@ export component AppDialog inherits Rectangle {
 // ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con icono de
 // acento y título, 16 hasta el cuerpo. El cuerpo y las acciones van como
 // hijos; para las acciones, `DialogActions` (24 por encima, a la derecha).
+// Teclado: el foco queda dentro y Esc cierra si es descartable (ModalScope).
 export component FormDialog inherits Rectangle {
     in property <string> title;
     in property <string> icon;
     in property <length> panel-width: 440px;
-    // `false` = el clic en el velo no cierra (login de Microsoft).
+    // `false` = ni el clic en el velo ni Esc cierran (login de Microsoft).
     in property <bool> dismissible: true;
+    // Intro (sin que lo use un campo o botón de dentro) llama a `enter`.
+    in property <bool> enter-accepts;
+    // Hay una confirmación encima (ModalScope.covered).
+    in property <bool> covered;
     callback dismissed;
+    callback enter;
+    // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
+    callback opened;
     background: #00000080;
     accessible-role: none;
     TouchArea { clicked => { if root.dismissible { root.dismissed(); } } }
@@ -183,18 +199,26 @@ export component FormDialog inherits Rectangle {
         accessible-label: root.title;
         accessible-id: "dialog";
         TouchArea { }
-        body := VerticalLayout {
-            padding-left: 24px;
-            padding-right: 24px;
-            padding-top: 24px;
-            padding-bottom: 20px;
-            HorizontalLayout {
-                spacing: 12px;
-                if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.accent; y: (parent.height - self.height) / 2; }
-                Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
+        ModalScope {
+            dismissible: root.dismissible;
+            enter-accepts: root.enter-accepts;
+            covered: root.covered;
+            dismissed => { root.dismissed(); }
+            enter => { root.enter(); }
+            opened => { root.opened(); }
+            body := VerticalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 24px;
+                padding-bottom: 20px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    if root.icon != "": Icon { glyph: root.icon; size: 22px; color: Palette.accent; y: (parent.height - self.height) / 2; }
+                    Txt { text: root.title; style: Type.title-large; accessible-id: "txt-dialog-title"; horizontal-stretch: 1; }
+                }
+                Rectangle { height: 16px; }
+                @children
             }
-            Rectangle { height: 16px; }
-            @children
         }
     }
 }
@@ -207,6 +231,10 @@ export component DialogActions inherits HorizontalLayout {
 }
 
 // confirm() de common.dart: título, texto, «Cancelar» y la acción.
+// Intro acepta, salvo en las de borrar (`danger`): ahí hay que llegar al
+// botón con Tab, para que un Intro sin pensar no borre nada para siempre.
+// Si el foco está en «Cancelar», Intro es de ese botón. Un Intro repetido
+// (que se quedó pulsado) no cuenta.
 export component ConfirmDialog inherits FormDialog {
     in property <string> body;
     in property <string> action;
@@ -214,6 +242,8 @@ export component ConfirmDialog inherits FormDialog {
     in property <bool> danger;
     callback accepted;
     panel-width: 420px;
+    enter-accepts: !root.danger;
+    enter => { root.accepted(); }
     Para { text: root.body; color: Palette.text; }
     DialogActions {
         TextButton { text: root.cancel-label; height: 48px; clicked => { root.dismissed(); } }

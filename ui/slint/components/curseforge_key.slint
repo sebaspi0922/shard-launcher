@@ -30,12 +30,12 @@ export component CurseforgeKeyLayer inherits Rectangle {
         icon: Icons.key;
         accessible-id: "cf-key-dialog";
         dismissed => { CurseforgeKey.dialog-open = false; }
+        opened => { field.focus-input(); }
         field := LabeledField {
             label: @tr("cfKeyLabel");
             helper: @tr("cfKeyHelper");
             password: true;
             accessible-id: "field";
-            init => { self.focus-input(); }
             accepted(v) => {
                 if v.is-empty == false {
                     CurseforgeKey.save(v);

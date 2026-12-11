@@ -1,0 +1,68 @@
+// Ámbito de teclado de una capa modal (diálogo, panel, ficha o menú): toma el
+// foco al abrir, Esc la cierra (si es descartable) y Tab da la vuelta dentro
+// sin llegar a lo que hay detrás del velo. No pinta nada.
+//
+// El propio ámbito es una parada de Tab (el «principio» de la capa): Tab
+// desde el último control vuelve a él y Shift+Tab desde él va al último.
+// Para dar el foco a un campo al abrir, hazlo en `opened`, no en un `init`:
+// el orden de los `init` entre componentes no está garantizado y este
+// podría quitárselo después.
+export component ModalScope inherits FocusScope {
+    // `false` = Esc no cierra (login de Microsoft, servidor guardándose).
+    in property <bool> dismissible: true;
+    // Intro que nadie de dentro ha usado llama a `enter` (ConfirmDialog).
+    in property <bool> enter-accepts;
+    // `true` mientras otra capa (una confirmación) está encima y tiene el
+    // foco; al volver a `false` el foco vuelve aquí, no se queda en la capa
+    // que ya no existe.
+    in property <bool> covered;
+    changed covered => {
+        if !self.covered {
+            self.focus();
+        }
+    }
+    callback dismissed;
+    callback enter;
+    // Ya tiene el foco: aquí se le puede pasar al primer campo.
+    callback opened;
+    // Un clic en un hueco (o en un botón desactivado) no le quita el foco
+    // al campo que lo tenga.
+    focus-on-click: false;
+    init => {
+        self.focus();
+        root.opened();
+    }
+    key-pressed(e) => {
+        if e.text == Key.Escape {
+            if root.dismissible {
+                root.dismissed();
+            }
+            return accept;
+        }
+        // Sin repetición: un Intro que se quedó pulsado al abrir no confirma.
+        if root.enter-accepts && e.text == Key.Return && !e.repeat {
+            root.enter();
+            return accept;
+        }
+        reject
+    }
+    capture-key-pressed(e) => {
+        // Shift+Tab desde el principio: se salta al final y Slint sigue
+        // hacia atrás desde ahí, hasta el último control de dentro.
+        if self.has-focus && (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+            end.focus();
+        }
+        reject
+    }
+    @children
+    // Centinela del final: Tab desde el último control llega aquí y vuelve
+    // al principio.
+    end := FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation {
+                root.focus();
+            }
+        }
+    }
+}

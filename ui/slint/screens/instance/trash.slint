@@ -170,6 +170,7 @@ component TrashDialog inherits FormDialog {
     title: @tr("trashTitle");
     icon: Icons.delete;
     panel-width: 620px;
+    covered: TrashState.confirm-open;
     dismissed => { TrashState.close(); }
     if TrashState.state == 0: Rectangle {
         height: 200px;

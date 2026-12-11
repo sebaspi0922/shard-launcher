@@ -9,6 +9,7 @@ import { Txt, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../components/feedback.slint";
+import { ModalScope } from "../components/modal.slint";
 import { TipArea } from "../components/common.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
@@ -511,7 +512,12 @@ component ServerDialog inherits Rectangle {
         dismissible: !ServersState.dialog-busy;
         accessible-id: "server-dialog";
         dismissed => { ServersState.dialog-close(); }
-        LabeledField {
+        opened => {
+            if !ServersState.dialog-editing {
+                address.focus-input();
+            }
+        }
+        address := LabeledField {
             label: @tr("serverAddress");
             placeholder: "play.example.net:25565";
             prefix-icon: Icons.language;
@@ -519,11 +525,6 @@ component ServerDialog inherits Rectangle {
             enabled: !ServersState.dialog-busy;
             text <=> ServersState.dialog-address;
             accessible-id: "field";
-            init => {
-                if !ServersState.dialog-editing {
-                    self.focus-input();
-                }
-            }
             edited => { ServersState.address-edited(); }
             accepted => { ServersState.dialog-save(); }
         }
@@ -582,7 +583,8 @@ component ServerDialog inherits Rectangle {
 
 // Lo que va encima de toda la ventana: menús, confirmación y diálogo.
 export component ServersLayer inherits Rectangle {
-    if ServersState.menu != "": Rectangle {
+    if ServersState.menu != "": ModalScope {
+        dismissed => { ServersState.menu = ""; }
         TouchArea { clicked => { ServersState.menu = ""; } }
         if ServersState.menu == "import": MenuPanel {
             x: ServersState.menu-x;
