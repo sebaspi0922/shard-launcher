@@ -393,6 +393,8 @@ fn foco_tras_cerrar_dialogo() {
     }
     teclado::enter(&a.ui);
     assert_eq!(a.rec.take(), ["offline abc_9"]);
+}
+
 fn click(e: &ElementHandle) {
     e.mock_single_click(PointerEventButton::Left);
     settle();
