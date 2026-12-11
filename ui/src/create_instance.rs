@@ -620,7 +620,7 @@ mod tests {
     use slint::Model;
 
     fn failure() -> Failure {
-        Failure { kind: "network".into(), message: "sin red".into(), detail: "network: x".into() }
+        Failure { kind: "network".into(), cause: None, message: "sin red".into(), detail: "network: x".into() }
     }
 
     #[test]

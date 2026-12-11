@@ -93,7 +93,7 @@ fn toast(ui: &MainWindow) -> String {
 }
 
 fn fail() -> Failure {
-    Failure { kind: "network".into(), message: "Sin conexión".into(), detail: "network: x".into() }
+    Failure { kind: "network".into(), cause: None, message: "Sin conexión".into(), detail: "network: x".into() }
 }
 
 /// Abre Contenido y contesta la primera búsqueda con los datos de ejemplo.

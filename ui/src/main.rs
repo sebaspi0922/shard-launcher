@@ -449,6 +449,7 @@ impl shard_ui::settings::SettingsActions for NoCore {
             let lang = "es";
             s.loaded(req, Err(shard_ui::errors::Failure {
                 kind: "io".into(),
+                cause: None,
                 message: shard_ui::i18n::text(lang, "errGeneric"),
                 detail: "lcore: no se pudo abrir la carpeta de datos".into(),
             }))

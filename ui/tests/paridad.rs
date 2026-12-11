@@ -262,7 +262,7 @@ const SCENES: &[Scene] = &[
             home(c, ui);
             c.set_failure(
                 "survival-amigos",
-                Failure::Launch { kind: "java_required".into(), message: "hace falta Java 21: instálala con `lcore java install 21`".into() },
+                Failure::Launch { kind: "java_required".into(), cause: None, message: "hace falta Java 21: instálala con `lcore java install 21`".into() },
             );
         },
     },

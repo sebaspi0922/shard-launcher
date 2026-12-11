@@ -114,6 +114,17 @@
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
   "errGeneric": "Algo salió mal.",
+  "errNetCerts": "No se pudieron cargar los certificados del sistema, así que Shard no puede usar HTTPS. Instala el paquete ca-certificates y vuelve a abrir Shard.",
+  "errNetTlsCert": "El certificado del servidor no es válido. Revisa la fecha y la hora del sistema; si usas un proxy o un antivirus que inspecciona HTTPS, añade su certificado al sistema.",
+  "errNetDns": "No se encontró el servidor. Comprueba que tienes conexión a internet.",
+  "errNetTimeout": "El servidor tardó demasiado en responder. Vuelve a intentarlo en un rato.",
+  "errNetConnect": "No se pudo conectar con el servidor. Revisa tu conexión, el cortafuegos o el proxy.",
+  "errNetInterrupted": "La conexión se cortó a medias. Vuelve a intentarlo.",
+  "errHttpServer": "El servidor no está disponible ahora. Vuelve a intentarlo más tarde.",
+  "errIoDiskFull": "No queda espacio en el disco. Libera espacio y vuelve a intentarlo.",
+  "errIoPermission": "No hay permiso para leer o escribir en una carpeta. Revisa sus permisos.",
+  "errIoReadOnly": "El disco es de solo lectura. Elige otra carpeta o móntalo con permiso de escritura.",
+  "errIoNotFound": "No se encontró el archivo o la carpeta.",
   "homeGreeting": "Hola, {name}",
   "@homeGreeting": {
     "placeholders": {

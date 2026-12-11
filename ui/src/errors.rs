@@ -1,8 +1,31 @@
 //! Texto de un error del núcleo para la UI (app/lib/core/errors.dart): el
-//! tipo (`Error::kind`) decide la clave del ARB; el mensaje va de detalle.
+//! tipo (`Error::kind`) y su causa (`Error::cause`) deciden la clave del ARB;
+//! la cadena técnica (`Error::detail`) va de detalle.
 
-/// Clave del ARB para un `kind` de `lcore::Error`.
-pub fn key(kind: &str) -> &'static str {
+/// Clave del ARB para un `kind` y una causa de `lcore::Error`: la de la
+/// causa si tiene una propia; si no, la del `kind`.
+pub fn key(kind: &str, cause: Option<&str>) -> &'static str {
+    cause.and_then(|c| cause_key(kind, c)).unwrap_or_else(|| kind_key(kind))
+}
+
+fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
+    Some(match (kind, cause) {
+        ("network", "no_ca_certs") => "errNetCerts",
+        ("network", "tls_cert_time" | "tls_cert_untrusted" | "tls") => "errNetTlsCert",
+        ("network", "dns") => "errNetDns",
+        ("network", "timeout") => "errNetTimeout",
+        ("network", "connect") => "errNetConnect",
+        ("network", "interrupted") => "errNetInterrupted",
+        ("http_status", "server_error" | "rate_limited") => "errHttpServer",
+        ("io", "disk_full" | "quota") => "errIoDiskFull",
+        ("io", "permission_denied") => "errIoPermission",
+        ("io", "read_only") => "errIoReadOnly",
+        ("io", "not_found") => "errIoNotFound",
+        _ => return None,
+    })
+}
+
+fn kind_key(kind: &str) -> &'static str {
     match kind {
         "auth_missing_client_id" => "errAuthMissingClientId",
         "auth_app_not_approved" => "errAuthAppNotApproved",
@@ -39,7 +62,15 @@ pub fn key(kind: &str) -> &'static str {
 /// (texto, detalle) de un error del núcleo. El detalle lleva la cadena
 /// completa (`Error::detail`), con el texto del sistema («os error N»).
 pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
-    (crate::i18n::text(lang, key(e.kind())), format!("{}: {}", e.kind(), e.detail()))
+    (crate::i18n::text(lang, key(e.kind(), e.cause())), tech(e.kind(), e.cause(), &e.detail()))
+}
+
+/// Detalle para depurar: «kind/causa: cadena técnica» (o «kind: …»).
+pub fn tech(kind: &str, cause: Option<&str>, detail: &str) -> String {
+    match cause {
+        Some(c) => format!("{kind}/{c}: {detail}"),
+        None => format!("{kind}: {detail}"),
+    }
 }
 
 /// Error del núcleo ya traducido, para cruzar de tokio al hilo de la UI.
@@ -47,6 +78,8 @@ pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
 pub struct Failure {
     /// `lcore::Error::kind` (decide qué hace la UI: caducado, cancelado…).
     pub kind: String,
+    /// `lcore::Error::cause`, si la hay.
+    pub cause: Option<String>,
     pub message: String,
     pub detail: String,
 }
@@ -54,7 +87,7 @@ pub struct Failure {
 impl Failure {
     pub fn new(lang: &str, e: &lcore::Error) -> Self {
         let (message, detail) = describe(lang, e);
-        Self { kind: e.kind().to_owned(), message, detail }
+        Self { kind: e.kind().to_owned(), cause: e.cause().map(str::to_owned), message, detail }
     }
 }
 
@@ -64,7 +97,7 @@ mod tests {
     fn el_detalle_conserva_el_error_del_sistema() {
         let e = lcore::Error::Io { path: "/datos/x".into(), source: std::io::Error::from_raw_os_error(13) };
         let (_, detail) = super::describe("en", &e);
-        assert!(detail.starts_with("io: "), "{detail}");
+        assert!(detail.starts_with("io/permission_denied: "), "{detail}");
         assert!(detail.contains("/datos/x"), "{detail}");
         assert!(detail.contains("(os error 13)"), "{detail}");
     }
@@ -81,9 +114,65 @@ mod tests {
         ];
         for lang in ["es", "en"] {
             for k in kinds {
-                let key = super::key(k);
+                let key = super::key(k, None);
                 assert_ne!(crate::i18n::text(lang, key), key, "{lang}: falta {key}");
             }
         }
+    }
+
+    /// (kind, causa) → clave específica; las causas salen de `Error::cause`.
+    const POR_CAUSA: [(&str, &str, &str); 17] = [
+        ("network", "no_ca_certs", "errNetCerts"),
+        ("network", "tls_cert_time", "errNetTlsCert"),
+        ("network", "tls_cert_untrusted", "errNetTlsCert"),
+        ("network", "tls", "errNetTlsCert"),
+        ("network", "dns", "errNetDns"),
+        ("network", "timeout", "errNetTimeout"),
+        ("network", "connect", "errNetConnect"),
+        ("network", "interrupted", "errNetInterrupted"),
+        ("http_status", "server_error", "errHttpServer"),
+        ("http_status", "rate_limited", "errHttpServer"),
+        ("io", "disk_full", "errIoDiskFull"),
+        ("io", "quota", "errIoDiskFull"),
+        ("io", "permission_denied", "errIoPermission"),
+        ("io", "read_only", "errIoReadOnly"),
+        ("io", "not_found", "errIoNotFound"),
+        // Sin clave propia: la del kind.
+        ("io", "file_too_large", "errIo"),
+        ("http_status", "forbidden", "errNetwork"),
+    ];
+
+    #[test]
+    fn la_causa_elige_una_clave_que_existe_en_los_arb() {
+        for (kind, cause, want) in POR_CAUSA {
+            assert_eq!(super::key(kind, Some(cause)), want, "{kind}/{cause}");
+            for lang in ["es", "en"] {
+                assert_ne!(crate::i18n::text(lang, want), want, "{lang}: falta {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn causa_desconocida_o_de_otro_kind_cae_en_la_del_kind() {
+        assert_eq!(super::key("network", Some("nueva")), "errNetwork");
+        assert_eq!(super::key("io", Some("dns")), "errIo");
+        // `not_found` de HTTP no es el de disco.
+        assert_eq!(super::key("http_status", Some("not_found")), "errNetwork");
+        assert_eq!(super::key("java_required", Some("timeout")), "errJavaRequired");
+    }
+
+    #[test]
+    fn failure_conserva_la_causa_y_el_detalle_lleva_la_url() {
+        let e = lcore::Error::HttpStatus { status: 503, url: "https://meta.example/v1/x.json?q=1".into() };
+        let f = super::Failure::new("es", &e);
+        assert_eq!(f.kind, "http_status");
+        assert_eq!(f.cause.as_deref(), Some("server_error"));
+        assert_eq!(f.message, crate::i18n::text("es", "errHttpServer"));
+        assert!(f.detail.starts_with("http_status/server_error: "), "{}", f.detail);
+        assert!(f.detail.contains("https://meta.example/v1/x.json?q=1"), "{}", f.detail);
+        // Sin causa, el detalle es «kind: …».
+        let f = super::Failure::new("en", &lcore::Error::VersionNotFound("9.9".into()));
+        assert_eq!(f.cause, None);
+        assert!(f.detail.starts_with("version_not_found: "), "{}", f.detail);
     }
 }

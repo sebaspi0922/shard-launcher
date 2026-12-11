@@ -258,7 +258,7 @@ fn ajustes(a: &App) {
     assert_eq!(a.rec.take(), ["java"], "se vuelve a buscar");
     assert_eq!(a.ui.get_toast_message(), "Java 17 instalada (17.0.13)");
     // Un fallo deja un aviso de error.
-    a.settings.java_installed(25, Err(Failure { kind: "network".into(), message: "Sin conexión".into(), detail: "x".into() }));
+    a.settings.java_installed(25, Err(Failure { kind: "network".into(), cause: None, message: "Sin conexión".into(), detail: "x".into() }));
     assert!(a.ui.get_toast_error());
 
     // Integraciones (diálogo de la clave de F4): quitar pide confirmación.
@@ -287,9 +287,9 @@ fn ajustes(a: &App) {
     assert_eq!(st.get_update_description(), format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION")));
 
     // Un guardado fallido avisa.
-    a.settings.saved(99, Err(Failure { kind: "io".into(), message: "x".into(), detail: "x".into() }));
+    a.settings.saved(99, Err(Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "x".into() }));
     a.settings.flush();
-    let seq_err = Failure { kind: "io".into(), message: "x".into(), detail: "disco".into() };
+    let seq_err = Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "disco".into() };
     a.rec.take();
     // El último `seq` es el del `flush`: su error sí avisa.
     a.settings.saved(u64::MAX, Err(seq_err.clone()));
@@ -347,7 +347,7 @@ fn doctor(a: &App) {
     // Volver a analizar y error.
     click(&by_label(&a.ui, "Volver a analizar"));
     assert_eq!(a.rec.take(), ["diagnose survival-amigos 3"]);
-    a.doctor.report(3, Err(Failure { kind: "instance_not_found".into(), message: "No existe".into(), detail: "d".into() }));
+    a.doctor.report(3, Err(Failure { kind: "instance_not_found".into(), cause: None, message: "No existe".into(), detail: "d".into() }));
     assert_eq!(st.get_state(), LoadState::Failed);
     assert_eq!(st.get_error_message(), "No existe");
 
@@ -359,7 +359,7 @@ fn doctor(a: &App) {
     assert_eq!(a.rec.take(), ["fix survival-amigos mod_dependency"]);
     a.doctor.open("create-aeronautica");
     assert_eq!(a.rec.take(), ["diagnose create-aeronautica 4"]);
-    a.doctor.report(4, Err(Failure { kind: "io".into(), message: "Falló".into(), detail: "d".into() }));
+    a.doctor.report(4, Err(Failure { kind: "io".into(), cause: None, message: "Falló".into(), detail: "d".into() }));
     assert!(st.get_applying(), "el de A sigue en marcha");
     a.doctor.fixed("survival-amigos", Ok(String::new()));
     assert!(!st.get_applying());
@@ -374,9 +374,9 @@ fn doctor(a: &App) {
     settle();
     click(&by_id(&a.ui, "apply-fix")[0]);
     a.doctor.open("create-aeronautica");
-    a.doctor.report(7, Err(Failure { kind: "io".into(), message: "Falló".into(), detail: "d".into() }));
+    a.doctor.report(7, Err(Failure { kind: "io".into(), cause: None, message: "Falló".into(), detail: "d".into() }));
     a.rec.take();
-    a.doctor.fixed("survival-amigos", Err(Failure { kind: "io".into(), message: "No".into(), detail: "d".into() }));
+    a.doctor.fixed("survival-amigos", Err(Failure { kind: "io".into(), cause: None, message: "No".into(), detail: "d".into() }));
     assert!(!st.get_applying());
     assert_eq!(st.get_state(), LoadState::Failed, "el error de B se queda");
     assert!(a.rec.take().is_empty(), "no se analiza B por el arreglo de A");

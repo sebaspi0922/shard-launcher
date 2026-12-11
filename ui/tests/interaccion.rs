@@ -440,7 +440,7 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     a.ctl.launch_done(
         "survival-amigos",
-        Err(Failure::Launch { kind: "java_required".into(), message: "hace falta Java 21".into() }),
+        Err(Failure::Launch { kind: "java_required".into(), cause: None, message: "hace falta Java 21".into() }),
     );
     settle();
     let f = a.ui.global::<HomeState>().get_hero_failure();
@@ -452,6 +452,16 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
     click(&inside(&by_id(&a.ui, "hero-failure")[0], "Cerrar"));
     assert!(by_id(&a.ui, "hero-failure").is_empty());
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Idle);
+    // Con causa, el texto es el de la causa y el detalle la lleva.
+    click(&by_id(&a.ui, "hero-play-btn")[0]);
+    a.ctl.launch_done(
+        "survival-amigos",
+        Err(Failure::Launch { kind: "network".into(), cause: Some("dns".into()), message: "dns error".into() }),
+    );
+    settle();
+    let f = a.ui.global::<HomeState>().get_hero_failure();
+    assert_eq!(f.detail, "No se encontró el servidor. Comprueba que tienes conexión a internet.");
+    assert_eq!(f.tech, "network/dns: dns error");
 }
 
 fn aviso_de_cierre_inesperado() {
