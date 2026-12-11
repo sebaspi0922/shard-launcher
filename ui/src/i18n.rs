@@ -340,11 +340,11 @@ mod tests {
     ];
 
     /// ¿Es una propiedad que acaba en texto visible o leído por el lector de
-    /// pantalla?
+    /// pantalla? Las que traducen en algún .slint se suman en `slint_tr_props`.
     fn visible_prop(name: &str) -> bool {
-        const PROPS: [&str; 14] = [
+        const PROPS: [&str; 18] = [
             "text", "title", "label", "placeholder", "tip", "tooltip", "hint", "helper", "body", "subtitle", "message", "action", "caption",
-            "description",
+            "description", "primary", "eyebrow", "prefix", "detail",
         ];
         PROPS.contains(&name) || ["-text", "-label", "-title", "-description", "-hint", "-tooltip", "-message"].iter().any(|s| name.ends_with(s))
     }
@@ -414,37 +414,96 @@ mod tests {
         plain.chars().any(char::is_alphabetic)
     }
 
-    /// Literales con letras en propiedades de texto visible y fuera del msgid
-    /// de `@tr`: `(línea, propiedad, literal)`.
-    fn slint_hardcoded(src: &str) -> Vec<(usize, String, String)> {
+    /// Enlaces `prop: expr` de un .slint: `(índice, propiedad, fin de la
+    /// expresión, ¿campo de un struct literal?)`.
+    fn slint_bindings(toks: &[(usize, Tok)]) -> Vec<(usize, &str, usize, bool)> {
         use Tok::*;
-        let toks = slint_tokens(src);
+        // Pila de aperturas: `{` de struct literal si viene tras `[`, `(` o `,`.
+        let (mut stack, mut in_struct) = (Vec::new(), vec![false; toks.len()]);
+        for i in 0..toks.len() {
+            in_struct[i] = stack.last() == Some(&true);
+            match &toks[i].1 {
+                Punct('{') => stack.push(i > 0 && matches!(toks[i - 1].1, Punct('[' | '(' | ','))),
+                Punct('[' | '(') => stack.push(false),
+                Punct('}' | ']' | ')') => drop(stack.pop()),
+                _ => {}
+            }
+        }
         let mut out = Vec::new();
         for i in 0..toks.len() {
             let (Ident(name), Some((_, Punct(':'))), next) = (&toks[i].1, toks.get(i + 1), toks.get(i + 2)) else { continue };
-            if !visible_prop(name) || matches!(next, Some((_, Punct('=')))) {
+            // `x := Elem` no es un enlace, ni `c ? a : b` (tras `?`, `(`, `!`…)
+            // ni `if n > 0: Elem`; `>` solo vale si cierra `property <tipo>`.
+            let start = i == 0
+                || matches!(toks[i - 1].1, Punct(';' | '{' | '}' | ','))
+                || (toks[i - 1].1 == Punct('>') && toks[i.saturating_sub(8)..i].iter().any(|t| t.1 == Ident("property".into())));
+            if !start || !name.starts_with(char::is_alphabetic) || matches!(next, Some((_, Punct('=')))) {
                 continue;
             }
             // La expresión acaba en `;` o `,` de su nivel, o al cerrar el bloque.
-            let mut depth = 0;
+            let (mut depth, mut end) = (0, toks.len());
             for j in i + 2..toks.len() {
                 match &toks[j].1 {
                     Punct('(' | '[' | '{') => depth += 1,
-                    Punct(')' | ']' | '}') if depth == 0 => break,
-                    Punct(')' | ']' | '}') => depth -= 1,
-                    Punct(';' | ',') if depth == 0 => break,
-                    Str(s) => {
-                        let prev = |k: usize| toks.get(j.wrapping_sub(k)).map(|t| &t.1);
-                        // msgid de `@tr("k")` o de su plural `@tr("k" | "k" % n)`.
-                        let msgid = matches!((prev(3), prev(2), prev(1)), (Some(Punct('@')), Some(Ident(t)), Some(Punct('('))) if t == "tr")
-                            || matches!(prev(1), Some(Punct('|')));
-                        // Comparaciones: `kind == "mod" ? … : …`.
-                        let cmp = matches!(prev(1), Some(Punct('='))) || matches!(toks.get(j + 1).map(|t| &t.1), Some(Punct('=' | '!')));
-                        if !msgid && !cmp && has_letters(s) {
-                            out.push((toks[j].0, name.clone(), s.clone()));
-                        }
+                    Punct(')' | ']' | '}' | ';' | ',') if depth == 0 => {
+                        end = j;
+                        break;
                     }
+                    Punct(')' | ']' | '}') => depth -= 1,
                     _ => {}
+                }
+            }
+            out.push((i, name.as_str(), end, in_struct[i]));
+        }
+        out
+    }
+
+    /// Propiedades que reciben `@tr(` en algún enlace: si una traduce, pinta
+    /// texto, aunque no esté en `visible_prop` (`primary`, `eyebrow`…). No
+    /// cuenta el `@tr` dentro de `[…]` o `{…}` (`items: [{ label: @tr(…) }]`).
+    fn slint_tr_props(src: &str) -> std::collections::HashSet<String> {
+        use Tok::*;
+        let toks = slint_tokens(src);
+        let tr_arriba = |expr: &[(usize, Tok)]| {
+            let mut depth = 0;
+            (0..expr.len()).any(|k| {
+                match expr[k].1 {
+                    Punct('[' | '{') => depth += 1,
+                    Punct(']' | '}') => depth -= 1,
+                    _ => {}
+                }
+                depth == 0 && expr[k].1 == Punct('@') && expr.get(k + 1).is_some_and(|t| t.1 == Ident("tr".into()))
+            })
+        };
+        slint_bindings(&toks)
+            .into_iter()
+            .filter(|&(i, _, end, _)| tr_arriba(&toks[i + 2..end]))
+            .map(|(_, name, _, _)| name.to_string())
+            .collect()
+    }
+
+    /// Literales con letras en propiedades de texto visible (las de
+    /// `visible_prop` y las de `tr_props`) y fuera del msgid de `@tr`:
+    /// `(línea, propiedad, literal)`. De `tr_props` no se miran los campos de
+    /// struct literal (`{ value: "mod", label: … }`: `value` es un id).
+    fn slint_hardcoded(src: &str, tr_props: &std::collections::HashSet<String>) -> Vec<(usize, String, String)> {
+        use Tok::*;
+        let toks = slint_tokens(src);
+        let mut out = Vec::new();
+        for (i, name, end, in_struct) in slint_bindings(&toks) {
+            if !visible_prop(name) && (in_struct || !tr_props.contains(name)) {
+                continue;
+            }
+            for j in i + 2..end {
+                let Str(s) = &toks[j].1 else { continue };
+                let prev = |k: usize| toks.get(j.wrapping_sub(k)).map(|t| &t.1);
+                // msgid de `@tr("k")` o de su plural `@tr("k" | "k" % n)`.
+                let msgid = matches!((prev(3), prev(2), prev(1)), (Some(Punct('@')), Some(Ident(t)), Some(Punct('('))) if t == "tr")
+                    || matches!(prev(1), Some(Punct('|')));
+                // Comparaciones: `kind == "mod" ? … : …`.
+                let cmp = matches!(prev(1), Some(Punct('='))) || matches!(toks.get(j + 1).map(|t| &t.1), Some(Punct('=' | '!')));
+                if !msgid && !cmp && has_letters(s) {
+                    out.push((toks[j].0, name.to_string(), s.clone()));
                 }
             }
         }
@@ -462,8 +521,26 @@ mod tests {
             Row { accessible-label: @tr("x", "Shard"); in property <string> placeholder-text: "Buscar"; }
             Num { text: "1.21.4"; }
         "#;
-        let got: Vec<_> = slint_hardcoded(src).into_iter().map(|(l, p, s)| format!("{l}:{p}:{s}")).collect();
+        let got: Vec<_> = slint_hardcoded(src, &slint_tr_props(src)).into_iter().map(|(l, p, s)| format!("{l}:{p}:{s}")).collect();
         assert_eq!(got, ["2:text:Hola", "4:text:Otro", "6:label:Mods", "7:accessible-label:Shard", "7:placeholder-text:Buscar"]);
+    }
+
+    #[test]
+    fn slint_hardcoded_mira_las_propiedades_que_traducen_en_otro_sitio() {
+        // `primary`, `eyebrow` y `value` no están en `visible_prop`, pero
+        // reciben `@tr` en algún enlace: un literal en ellas es texto en duro.
+        let src = r#"
+            A { primary: @tr("firstRunStart"); eyebrow: cond ? @tr("k") : ""; }
+            B { primary: "Empezar"; eyebrow: "Bienvenida"; }
+            C { value: @tr("k"); }
+            D { value: "Versión"; options: [{ value: "modrinth", label: "Modrinth" }]; }
+            E { kind: "mod"; items: [{ id: "mod", label: @tr("k") }]; }
+            F { items: [{ id: "shader", label: @tr("k") }]; }
+            if n > 0: G { kind: c ? primary : "pill"; }
+        "#;
+        let props = slint_tr_props(src);
+        let got: Vec<_> = slint_hardcoded(src, &props).into_iter().map(|(l, p, s)| format!("{l}:{p}:{s}")).collect();
+        assert_eq!(got, ["3:primary:Empezar", "3:eyebrow:Bienvenida", "5:value:Versión", "5:label:Modrinth"]);
     }
 
     fn slint_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -483,11 +560,13 @@ mod tests {
         let mut files = Vec::new();
         slint_files(&root.join("slint"), &mut files);
         assert!(files.len() > 10, "solo {} .slint: ¿cambió la ruta?", files.len());
+        let srcs: Vec<_> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+        // Toda propiedad que traduce en algún .slint cuenta como visible en todos.
+        let tr_props = srcs.iter().flat_map(|s| slint_tr_props(s)).collect();
         let mut errs = Vec::new();
-        for file in files {
-            let src = std::fs::read_to_string(&file).unwrap();
+        for (file, src) in files.iter().zip(&srcs) {
             let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
-            for (line, prop, lit) in slint_hardcoded(&src) {
+            for (line, prop, lit) in slint_hardcoded(src, &tr_props) {
                 if !SLINT_EN_DURO_OK.contains(&lit.as_str()) {
                     errs.push(format!("{shown}:{line}: {prop}: \"{lit}\" (usa @tr con una clave del ARB o añádelo a SLINT_EN_DURO_OK con su motivo)"));
                 }
