@@ -310,10 +310,13 @@ pub fn check_status(resp: Response) -> Result<Response> {
 
 /// Pruebas: servidor que responde en texto plano a todo lo que llegue y
 /// cuenta las conexiones. A su URL https:// le toca un error de TLS.
+/// Lee el ClientHello antes de responder y no cierra hasta el EOF del
+/// cliente: si quedaran datos sin leer, el cierre sería un RST, y Windows
+/// descarta lo recibido (el cliente vería ConnectionReset, no TLS).
 #[cfg(test)]
 pub(crate) async fn servidor_texto_plano() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let count = std::sync::Arc::new(AtomicUsize::new(0));
@@ -321,9 +324,15 @@ pub(crate) async fn servidor_texto_plano() -> (String, std::sync::Arc<std::sync:
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
             c.fetch_add(1, Ordering::SeqCst);
-            let _ = sock
-                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
-                .await;
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+                let _ = sock.shutdown().await;
+                while matches!(sock.read(&mut buf).await, Ok(n) if n > 0) {}
+            });
         }
     });
     (format!("https://127.0.0.1:{port}/x"), count)
