@@ -34,12 +34,12 @@ const FORGE_PROMOTIONS: &str =
     "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases";
 
-/// `launcher_profiles.json` mínimo que exigen los instaladores.
 /// Lo más que se lee de un JSON del instalador (los reales ocupan KiB).
 const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 /// Y del jar universal de los instaladores antiguos (unos MiB).
 const MAX_UNIVERSAL_BYTES: u64 = 256 * 1024 * 1024;
 
+/// `launcher_profiles.json` mínimo que exigen los instaladores.
 const PROFILES_STUB: &str = r#"{"profiles":{},"selectedProfile":null,"clientToken":"","authenticationDatabase":{},"launcherVersion":{"name":"shard","format":21},"settings":{},"version":3}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -536,7 +536,7 @@ fn read_zip_entry(
         .map_err(|e| Error::io(archive, e))?;
     if buf.len() as u64 > limit {
         return Err(Error::InvalidInput(format!(
-            "{}: {name} es demasiado grande",
+            "{}: {name} es demasiado grande; el instalador parece dañado: bórralo y vuelve a descargarlo",
             archive.display()
         )));
     }
