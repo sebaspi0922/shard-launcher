@@ -34,6 +34,8 @@ jobs:
           key: slint
       - name: Compilar
         run: cargo build -p shard-ui --locked
+      - name: Sin bibliotecas gráficas enlazadas (NEEDED)
+        run: tools/release/check-needed.sh target/debug/shard-ui
       - name: Tests (unidad, interacción y escenas de paridad)
         run: cargo test -p shard-ui --locked
       - name: Tests de lcore (biblioteca, CLI y MCP)
