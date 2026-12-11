@@ -1,6 +1,7 @@
 //! Teclado: por dónde pasa Tab en cada pantalla, leyendo el foco real
-//! (`comun::teclado`). Hoy solo los campos de texto reciben foco; lo que se
-//! comprueba aquí es que Tab no se pierde en paradas invisibles.
+//! (`comun::teclado`). Hoy reciben foco los campos de texto y los
+//! deslizadores; lo que se comprueba aquí es que Tab no se pierde en paradas
+//! invisibles. Cada pantalla se recorre con sus datos cargados.
 //!
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
@@ -25,7 +26,7 @@ struct App {
     ui: MainWindow,
     ctl: Rc<Controller>,
     _servers: Rc<Servers>,
-    _settings: Rc<Settings>,
+    settings: Rc<Settings>,
     detail: Rc<InstanceDetail>,
     _console: Rc<Console>,
 }
@@ -54,16 +55,14 @@ fn app(route: Route) -> App {
     ui.invoke_route_changed(route);
     ui.show().unwrap();
     settle();
-    App { ui, ctl, _servers: servers, _settings: settings, detail, _console: console }
+    App { ui, ctl, _servers: servers, settings, detail, _console: console }
 }
 
 /// Al arrancar nada tiene el foco; Tab no pasa por nada invisible ni mudo.
 fn sin_paradas_invisibles() {
-    for (donde, route) in [("Inicio", Route::Home), ("Ajustes", Route::Settings)] {
-        let a = app(route);
-        assert_eq!(teclado::focused(&a.ui), None, "{donde}: foco al arrancar");
-        assert_tab_sin_paradas_invisibles(&a.ui, donde);
-    }
+    let a = app(Route::Home);
+    assert_eq!(teclado::focused(&a.ui), None, "Inicio: foco al arrancar");
+    assert_tab_sin_paradas_invisibles(&a.ui, "Inicio");
 }
 
 /// Servidores con la lista y sus estados (botones «más» y menús incluidos).
@@ -75,6 +74,20 @@ fn servidores_con_lista() {
     assert_eq!(by_id(&a.ui, "server").len(), 4, "Servidores: la lista está pintada");
     assert_eq!(teclado::focused(&a.ui), None, "Servidores: foco al arrancar");
     assert_tab_sin_paradas_invisibles(&a.ui, "Servidores");
+}
+
+/// Ajustes cargados (como en fase5): Tab pasa por los dos deslizadores y el
+/// campo de argumentos JVM, en orden y todos con tamaño y etiqueta.
+fn ajustes_cargados() {
+    let a = app(Route::Settings);
+    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
+    a.settings.java_listed(Ok(fixtures::sample_javas()));
+    a.settings.autostart_loaded(false);
+    settle();
+    assert_eq!(teclado::focused(&a.ui), None, "Ajustes: foco al arrancar");
+    assert_tab_sin_paradas_invisibles(&a.ui, "Ajustes");
+    teclado::quitar_foco(&a.ui);
+    assert_orden_tab(&a.ui, &["Memoria por defecto", "-XX:+UseG1GC", "Descargas simultáneas"]);
 }
 
 fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
@@ -113,6 +126,7 @@ fn recorridos_con_tab() {
     .unwrap();
     sin_paradas_invisibles();
     servidores_con_lista();
+    ajustes_cargados();
     instancias_solo_el_buscador();
     registros_sin_paradas_invisibles();
 }
