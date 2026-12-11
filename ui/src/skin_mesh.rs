@@ -233,13 +233,17 @@ pub struct Quad {
 }
 
 impl Quad {
-    /// Profundidad en el punto de pantalla (x, y) del plano del cuadrilátero.
-    fn depth_at(&self, x: f64, y: f64) -> f64 {
-        let (dx, dy) = (x - self.x, y - self.y);
-        let det = self.ux * self.vy - self.uy * self.vx;
-        let a = (dx * self.vy - dy * self.vx) / det;
-        let b = (self.ux * dy - self.uy * dx) / det;
-        self.depth + self.uz * (a - 0.5) + self.vz * (b - 0.5)
+    /// Profundidad en el punto de pantalla (x, y) del plano del cuadrilátero,
+    /// acotada a su borde: en una cara casi de canto, un píxel del solape
+    /// caería lejísimos en el plano y saldría delante de todo.
+    fn depth_at(&self) -> impl Fn(f64, f64) -> f64 + '_ {
+        let inv = 1.0 / (self.ux * self.vy - self.uy * self.vx);
+        move |x, y| {
+            let (dx, dy) = (x - self.x, y - self.y);
+            let a = ((dx * self.vy - dy * self.vx) * inv).clamp(0.0, 1.0);
+            let b = ((self.ux * dy - self.uy * dx) * inv).clamp(0.0, 1.0);
+            self.depth + self.uz * (a - 0.5) + self.vz * (b - 0.5)
+        }
     }
 }
 
@@ -437,9 +441,10 @@ pub fn render(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: C
         let c = ((x0 + vx) * s, (y0 + vy) * s);
         let d = ((x0 + ux + vx) * s, (y0 + uy + vy) * s);
         let opaque = q.color >> 24 == 0xFF;
+        let depth = q.depth_at();
         let mut plot = |x: i64, y: i64| {
             let i = (y * pw as i64 + x) as usize;
-            let z = q.depth_at((x as f64 + 0.5) / s, (y as f64 + 0.5) / s);
+            let z = depth((x as f64 + 0.5) / s, (y as f64 + 0.5) / s);
             if z < zbuf[i] - 1e-6 {
                 return;
             }
