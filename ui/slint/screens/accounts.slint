@@ -173,6 +173,7 @@ export component AccountPanel inherits Rectangle {
     // Envuelve el panel desde fuera: al enfocarse no calcula antes de tiempo
     // la posición animada del panel (entraría desde otro sitio).
     ModalScope {
+        covered: AccountsState.remove-id != "";
         dismissed => { AccountsState.panel-open = false; }
         panel := Rectangle {
             x: 84px + (root.shown ? 0 : -0.04 * self.width);

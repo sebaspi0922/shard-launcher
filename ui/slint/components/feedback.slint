@@ -131,6 +131,8 @@ export component Snackbar inherits Rectangle {
 export component AppDialog inherits Rectangle {
     in property <string> title;
     in property <length> panel-width: 440px;
+    // Hay una confirmación encima (ModalScope.covered).
+    in property <bool> covered;
     callback dismissed;
     background: #00000080;
     accessible-role: none;
@@ -149,6 +151,7 @@ export component AppDialog inherits Rectangle {
         accessible-label: root.title;
         TouchArea { }
         ModalScope {
+            covered: root.covered;
             dismissed => { root.dismissed(); }
             body := VerticalLayout {
                 padding: 24px;
@@ -173,6 +176,8 @@ export component FormDialog inherits Rectangle {
     in property <bool> dismissible: true;
     // Intro (sin que lo use un campo o botón de dentro) llama a `enter`.
     in property <bool> enter-accepts;
+    // Hay una confirmación encima (ModalScope.covered).
+    in property <bool> covered;
     callback dismissed;
     callback enter;
     // Al abrir, ya con el foco dentro: aquí se enfoca el primer campo.
@@ -197,6 +202,7 @@ export component FormDialog inherits Rectangle {
         ModalScope {
             dismissible: root.dismissible;
             enter-accepts: root.enter-accepts;
+            covered: root.covered;
             dismissed => { root.dismissed(); }
             enter => { root.enter(); }
             opened => { root.opened(); }

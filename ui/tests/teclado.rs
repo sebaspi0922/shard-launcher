@@ -514,6 +514,72 @@ fn esc_cierra_dialogos_y_menus() {
     assert!(fallos.is_empty(), "{} fallos:\n{}", fallos.len(), fallos.join("\n"));
 }
 
+/// Una confirmación encima de otra capa (panel de cuentas, Papelera): al
+/// cerrarla con `cerrar` (Esc o Intro), el foco vuelve a la capa de abajo;
+/// Tab sigue dentro de ella y Esc la cierra.
+fn confirmacion_encima(
+    a: &App,
+    nombre: &str,
+    abrir: impl Fn(&App),
+    abierto: impl Fn(&App) -> bool,
+    confirmar: impl Fn(&App),
+    confirmando: impl Fn(&App) -> bool,
+    cerrar: impl Fn(&App),
+) -> Option<String> {
+    abrir(a);
+    settle();
+    confirmar(a);
+    settle();
+    let r = (|| {
+        if !abierto(a) || !confirmando(a) {
+            return Some("no se abrió".to_owned());
+        }
+        cerrar(a);
+        settle();
+        if confirmando(a) || !abierto(a) {
+            return Some(format!("tras cerrar la confirmación: confirmando={} abierto={}", confirmando(a), abierto(a)));
+        }
+        if teclado::focused(&a.ui).is_none() {
+            return Some("tras cerrar la confirmación, nada tiene el foco".to_owned());
+        }
+        let paradas = teclado::recorrer_con_tab(&a.ui, 30);
+        if paradas.iter().any(|p| p == BUSCADOR) {
+            return Some(format!("Tab sale de la capa: {paradas:?}"));
+        }
+        teclado::esc(&a.ui);
+        if abierto(a) {
+            return Some("Esc ya no cierra la capa de abajo".to_owned());
+        }
+        None
+    })();
+    cerrar_todo(a);
+    r.map(|e| format!("{nombre}: {e}"))
+}
+
+/// El foco no se queda en el limbo al cerrar una confirmación anidada.
+fn confirmaciones_encima_de_otra_capa() {
+    let a = app(Route::Instances);
+    let mut fallos: Vec<String> = Vec::new();
+    let panel = |a: &App| a.ui.global::<AccountsState>().set_panel_open(true);
+    let panel_abierto = |a: &App| a.ui.global::<AccountsState>().get_panel_open();
+    let quitar = |a: &App| a.ui.global::<AccountsState>().set_remove_id("nadia".into());
+    let quitando = |a: &App| a.ui.global::<AccountsState>().get_remove_id() != "";
+    let papelera = |a: &App| {
+        a.trash.open();
+        a.trash.listed(Ok(fixtures::trash::sample_trash()));
+    };
+    let papelera_abierta = |a: &App| a.ui.global::<TrashState>().get_open();
+    let vaciar = |a: &App| a.ui.global::<TrashState>().invoke_ask_empty();
+    let vaciando = |a: &App| a.ui.global::<TrashState>().get_confirm_open();
+    let esc = |a: &App| teclado::esc(&a.ui);
+    let intro = |a: &App| teclado::enter(&a.ui);
+    fallos.extend(confirmacion_encima(&a, "quitar cuenta (Esc)", panel, panel_abierto, quitar, quitando, esc));
+    fallos.extend(confirmacion_encima(&a, "quitar cuenta (Intro)", panel, panel_abierto, quitar, quitando, intro));
+    fallos.extend(confirmacion_encima(&a, "papelera (Esc)", papelera, papelera_abierta, vaciar, vaciando, esc));
+    fallos.extend(confirmacion_encima(&a, "papelera (Intro)", papelera, papelera_abierta, vaciar, vaciando, intro));
+    assert!(fallos.is_empty(), "{} fallos:\n{}", fallos.len(), fallos.join("\n"));
+}
+
 /// En «Nueva instancia» el foco empieza en Nombre y Tab no vuelve al
 /// buscador de detrás; al cerrar, el siguiente Tab sí llega a él.
 fn crear_instancia_foco_dentro() {
@@ -594,6 +660,7 @@ fn recorridos_con_tab() {
     menu_con_flechas();
     foco_tras_cerrar_dialogo();
     esc_cierra_dialogos_y_menus();
+    confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
     intro_confirma();
 }

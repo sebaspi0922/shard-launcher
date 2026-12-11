@@ -12,6 +12,15 @@ export component ModalScope inherits FocusScope {
     in property <bool> dismissible: true;
     // Intro que nadie de dentro ha usado llama a `enter` (ConfirmDialog).
     in property <bool> enter-accepts;
+    // `true` mientras otra capa (una confirmación) está encima y tiene el
+    // foco; al volver a `false` el foco vuelve aquí, no se queda en la capa
+    // que ya no existe.
+    in property <bool> covered;
+    changed covered => {
+        if !self.covered {
+            self.focus();
+        }
+    }
     callback dismissed;
     callback enter;
     // Ya tiene el foco: aquí se le puede pasar al primer campo.
