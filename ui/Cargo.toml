@@ -60,6 +60,10 @@ auto-launch = { version = "0.6.0", default-features = false }
 # ventana: Slint no avisa si no pudo crear el icono. Misma versión que ksni.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+# fontconfig por dlopen y no como NEEDED: sin libfontconfig el cargador
+# abortaba antes de main; ahora arranca con las fuentes integradas.
+# Misma versión que slint.
+i-slint-common = { version = "=1.19.0", features = ["fontconfig-dlopen"] }
 
 [dev-dependencies]
 i-slint-backend-testing = { version = "=1.19.0", features = ["renderer-software"] }

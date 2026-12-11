@@ -19,6 +19,8 @@ Todos traen la app (`shard-ui`) y el CLI (`shard`, el de `core/src/bin/shard.rs`
 - En una carpeta `Shard-<versión>-…` → ZIP o `.tar.gz` descomprimido.
 - Si no encaja en nada (compilación propia), el aviso enlaza `https://shardlauncher.com/#descargas`.
 
+En Linux, `shard-ui` y `shard` solo enlazan glibc y libgcc (`tools/release/check-needed.sh` lo comprueba en `release.yml`). El AppImage no lleva bibliotecas: X11, Wayland, xkbcommon y fontconfig se abren con dlopen desde las del sistema. Sin libfontconfig la UI arranca igual, con sus fuentes integradas (Inter, JetBrains Mono), pero sin las del sistema: los caracteres que no estén en ellas (CJK, por ejemplo) se quedan sin fuente.
+
 ## Publicar
 
 1. Sube `version` en `[workspace.package]` de `Cargo.toml` y actualiza `tools/release/notes.md`.

@@ -6246,6 +6246,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "i-slint-backend-testing",
+ "i-slint-common",
  "image",
  "indexmap",
  "lcore",
