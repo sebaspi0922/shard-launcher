@@ -96,11 +96,13 @@ impl Failure {
 mod tests {
     #[test]
     fn el_detalle_conserva_el_error_del_sistema() {
-        let e = lcore::Error::Io { path: "/datos/x".into(), source: std::io::Error::from_raw_os_error(13) };
+        // Por ErrorKind y no por código: el 13 no es «permiso» en Windows.
+        let source = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "texto del sistema");
+        let e = lcore::Error::Io { path: "/datos/x".into(), source };
         let (_, detail) = super::describe("en", &e);
         assert!(detail.starts_with("io/permission_denied: "), "{detail}");
         assert!(detail.contains("/datos/x"), "{detail}");
-        assert!(detail.contains("(os error 13)"), "{detail}");
+        assert!(detail.contains("texto del sistema"), "{detail}");
     }
 
     #[test]
