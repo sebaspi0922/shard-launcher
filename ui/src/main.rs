@@ -514,6 +514,9 @@ impl shard_ui::servers::ServerActions for NoCore {
     fn move_to(&self, _: &str, _: usize) {}
     fn import(&self, _: &str, _: &str) {}
     fn reload(&self) {}
+    fn copy_address(&self, _: &str) -> bool {
+        false
+    }
 }
 
 /// `SHARD_FIRST_FRAME unix_ms=…` tras pintar el primer fotograma (el

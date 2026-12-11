@@ -32,11 +32,6 @@ impl CoreSettings {
     }
 }
 
-thread_local! {
-    /// En X11 y Wayland el texto copiado vive mientras viva quien lo copió.
-    static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
-}
-
 /// `Error::Io` con la ruta que falló.
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> lcore::Error {
     let path = path.to_owned();
@@ -213,14 +208,7 @@ impl SettingsActions for CoreSettings {
     }
 
     fn copy_text(&self, text: &str) -> bool {
-        CLIPBOARD.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.is_none() {
-                *c = arboard::Clipboard::new().map_err(|e| tracing::warn!(error = %e, "no hay portapapeles")).ok();
-            }
-            let Some(cb) = c.as_mut() else { return false };
-            cb.set_text(text.to_owned()).map_err(|e| tracing::warn!(error = %e, "no se pudo copiar al portapapeles")).is_ok()
-        })
+        crate::clipboard::copy_text(text)
     }
 
     fn check_update(&self) {

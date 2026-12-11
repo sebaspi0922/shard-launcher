@@ -5,6 +5,8 @@
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
 //! por proceso; cada caso usa una ventana nueva.
 
+mod comun;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -146,13 +148,6 @@ fn buscar_filtra_y_borrar_restaura() {
     assert_eq!(by_id(&a.ui, "no-results").len(), 1);
 }
 
-fn key(ui: &MainWindow, k: Key) {
-    let t: slint::SharedString = k.into();
-    ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-    ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
-    settle();
-}
-
 /// La tecla `k` `n` veces seguidas. Para ir al principio o al final del texto
 /// se usan flechas: Inicio y Fin no mueven el cursor en macOS (allí desplazan
 /// la página, como en el sistema).
@@ -222,9 +217,9 @@ fn buscador_se_desplaza_hasta_el_cursor() {
     assert_eq!(input.absolute_position().x, x0);
     assert!(input.absolute_position().x + input.size().width <= text_area_right(&field, false) + 0.5);
     // Un clic en el campo vacío sigue dándole el foco.
-    key(&a.ui, Key::Tab);
+    comun::teclado::quitar_foco(&a.ui);
     type_text(&a.ui, "x");
-    assert_eq!(a.ctl.model.borrow().query, "", "Tab saca el foco del buscador");
+    assert_eq!(a.ctl.model.borrow().query, "", "sin foco no se escribe");
     click(&field);
     type_text(&a.ui, "sur");
     assert_eq!(a.ctl.model.borrow().query, "sur");
