@@ -30,7 +30,7 @@ export component FocusRing inherits FocusScope {
     in property <length> ring-radius: Theme.radius-control;
     // El anillo se ve (foco llegado con Tab o devuelto con el teclado).
     out property <bool> focus-visible;
-    // Intro o Espacio.
+    // Intro o Espacio (sin la autorrepetición de la tecla pulsada).
     callback activated;
     // Otras teclas (flechas…); `reject` las pasa al padre.
     callback other-key(KeyEvent) -> EventResult;
@@ -39,7 +39,7 @@ export component FocusRing inherits FocusScope {
         // Slint entrega las teclas a un FocusScope deshabilitado que ya
         // tenía el foco (p. ej. un botón que se apaga mientras trabaja).
         if !root.enabled { return reject; }
-        if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") {
+        if !e.repeat && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") {
             root.activated();
             return accept;
         }
