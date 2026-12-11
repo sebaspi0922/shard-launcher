@@ -99,6 +99,8 @@ pub struct Controller {
     /// Favicons decodificados, por hash del base64.
     favicons: RefCell<Capped<u64>>,
     hero_size: Cell<(f32, f32)>,
+    /// Paisajes pintados de verdad (los de la caché no cuentan).
+    painted: Cell<usize>,
     /// Temporizadores de «Iniciando» por instancia.
     starting: RefCell<HashMap<String, slint::Timer>>,
     pub update: RefCell<Update>,
@@ -181,6 +183,7 @@ impl Controller {
             statuses: RefCell::default(),
             favicons: RefCell::new(Capped::new(FAVICON_BYTES)),
             hero_size: Cell::new((0.0, 0.0)),
+            painted: Cell::new(0),
             starting: RefCell::default(),
             update: RefCell::default(),
             update_progress: Cell::new(-1.0),
@@ -637,6 +640,7 @@ impl Controller {
         if let Some(img) = self.art.borrow_mut().get(&key) {
             return img;
         }
+        self.painted.set(self.painted.get() + 1);
         let cv = art::landscape(seed, block, w, h, scale);
         let mut px = cv.to_bgra();
         for p in px.as_chunks_mut::<4>().0.iter_mut() {
@@ -645,6 +649,11 @@ impl Controller {
         let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&px, cv.w as u32, cv.h as u32));
         self.art.borrow_mut().insert(key, img.clone());
         img
+    }
+
+    /// Cuántos paisajes se han pintado (sin contar los de la caché).
+    pub fn landscapes_painted(&self) -> usize {
+        self.painted.get()
     }
 
     fn refresh_hero_art(&self) {

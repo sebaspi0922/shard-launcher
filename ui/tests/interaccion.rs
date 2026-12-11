@@ -12,13 +12,14 @@ use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use lcore::events::{Event, LogStream, ProgressUnit};
 use lcore::settings::CloseBehavior;
 use shard_ui::controller::{Actions, Controller};
+use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, HomeState, InstancesState, LaunchPhase, LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase,
+    AccountsState, Backdrop, BackdropKind, HomeState, InstanceState, InstancesState, LaunchPhase, LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase,
     fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -387,6 +388,40 @@ fn inicio_y_cambiar_instancia() {
     assert_eq!(a.ui.get_route(), Route::Instances);
 }
 
+/// Al arrancar, la ventana pasa por tamaños de paso y el hero avisa de cada
+/// uno: el paisaje se pinta una sola vez, al último tamaño.
+fn paisaje_del_hero_una_vez_por_rafaga() {
+    let a = home_app("es");
+    settle();
+    let hs = a.ui.global::<HomeState>();
+    let before = a.ctl.landscapes_painted();
+    for (w, h) in [(656.0, 479.0), (656.0, 317.0), (936.0, 472.0)] {
+        hs.invoke_hero_size(w, h);
+    }
+    settle();
+    assert_eq!(a.ctl.landscapes_painted(), before + 1);
+    // El que se ve es el del último tamaño (sale de la caché: no se repinta).
+    assert!(hs.get_hero_art() == a.ctl.landscape(&hero_id(&a.ui), 18.0, 936.0, 472.0));
+    assert_eq!(a.ctl.landscapes_painted(), before + 1);
+}
+
+/// Lo mismo con la cabecera del detalle de una instancia.
+fn paisaje_del_detalle_una_vez_por_rafaga() {
+    let a = app("es");
+    let _detail = InstanceDetail::new(&a.ui, a.ctl.clone(), Box::new(fixtures::Recorder::default()));
+    a.ctl.open_instance("survival-amigos", None);
+    settle();
+    let st = a.ui.global::<InstanceState>();
+    let before = a.ctl.landscapes_painted();
+    for (w, h) in [(700.0, 151.0), (900.0, 151.0), (1100.0, 163.0)] {
+        st.invoke_art_size(w, h);
+    }
+    settle();
+    assert_eq!(a.ctl.landscapes_painted(), before + 1);
+    assert!(st.get_art() == a.ctl.landscape("survival-amigos", 16.0, 1100.0, 163.0));
+    assert_eq!(a.ctl.landscapes_painted(), before + 1);
+}
+
 fn jugar_con_progreso_hasta_en_juego() {
     let a = home_app("es");
     click(&by_id(&a.ui, "hero-play-btn")[0]);
@@ -707,6 +742,8 @@ fn interacciones() {
     cerrar_pregunta_y_recuerda();
     sin_bandeja_minimiza_en_vez_de_ocultar();
     inicio_y_cambiar_instancia();
+    paisaje_del_hero_una_vez_por_rafaga();
+    paisaje_del_detalle_una_vez_por_rafaga();
     jugar_con_progreso_hasta_en_juego();
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();
