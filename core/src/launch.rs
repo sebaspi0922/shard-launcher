@@ -1054,3 +1054,50 @@ mod tests {
         assert!(quedan.contains(&"launch-1000000000-1.log".to_owned()));
     }
 }
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, weird_string};
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        /// Sin variables conocidas el argumento queda igual; una conocida se
+        /// sustituye y lo de alrededor no cambia.
+        #[test]
+        fn sustituciones(
+            arg in "([a-z${}_]|\\PC){0,40}",
+            pre in "[^$]{0,10}",
+            post in "[^$]{0,10}",
+            value in "\\PC{0,10}",
+        ) {
+            prop_assert_eq!(substitute(&arg, &HashMap::new()), arg.clone());
+            let vars = HashMap::from([("auth_token", value.clone())]);
+            let _ = substitute(&arg, &vars);
+            let out = substitute(&format!("{pre}${{auth_token}}{post}"), &vars);
+            prop_assert_eq!(out, format!("{pre}{value}{post}"));
+        }
+
+        /// El secreto (un token: sin `*`) nunca queda en lo que se escribe.
+        #[test]
+        fn el_secreto_no_se_escapa(
+            line in prop::collection::vec(prop::sample::select(&[b'a', b'b', b'c', b'*', 0xff][..]), 0..40),
+            secret in "[abc]{2,4}",
+        ) {
+            let masked = mask_bytes(&line, secret.as_bytes());
+            prop_assert!(!masked.windows(secret.len()).any(|w| w == secret.as_bytes()));
+            let text = String::from_utf8_lossy(&line).into_owned();
+            prop_assert!(!mask(&text, &secret).contains(&secret));
+        }
+
+        #[test]
+        fn servidores_cualquiera(s in prop_oneof![weird_string(), "\\[?[a-z0-9.:]{0,12}\\]?(:[0-9]{0,6})?"]) {
+            if let Ok((host, _)) = parse_server(&s) {
+                prop_assert!(!host.is_empty() || s.trim().starts_with('['));
+            }
+        }
+    }
+}

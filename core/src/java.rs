@@ -1803,3 +1803,44 @@ mod tests {
         assert_eq!(found.version, install.version);
     }
 }
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, tricky_path};
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        #[test]
+        fn versiones_y_salidas_de_java(
+            v in prop_oneof!["\\PC{0,20}", "1?\\.?[0-9]{1,12}([._+-][0-9a-z]{0,4}){0,3}"],
+            text in "\\PC{0,80}",
+        ) {
+            let _ = parse_major(&v);
+            let _ = parse_probe_output(&text);
+            let _ = parse_probe_output(&format!("version \"{v}\"\njava.version={v}"));
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(64))]
+
+        /// Las entradas de un JDK descargado no se escriben fuera de la carpeta.
+        #[test]
+        fn entradas_del_jdk_dentro(rel in tricky_path()) {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("jdk");
+            std::fs::create_dir(&root).unwrap();
+            let root = std::fs::canonicalize(&root).unwrap();
+            if let Ok(Some(out)) = entry_target(&root, &rel) {
+                prop_assert!(out.starts_with(&root));
+            }
+            for e in std::fs::read_dir(tmp.path()).unwrap().flatten() {
+                prop_assert_eq!(e.file_name(), "jdk");
+            }
+        }
+    }
+}

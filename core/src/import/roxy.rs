@@ -1375,3 +1375,49 @@ mod tests {
         assert_eq!(by_file["s.zip"].source, "modrinth");
     }
 }
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, tricky_path, weird_string};
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        #[test]
+        fn ids_con_epoch(id in "[a-z0-9-]{1,12}", epoch in "[0-9]{9,22}", other in weird_string()) {
+            let full = format!("{id}-{epoch}");
+            prop_assert_eq!(strip_epoch(&full), id.as_str());
+            prop_assert_eq!(epoch_suffix(&full), epoch.parse().ok());
+            let _ = (strip_epoch(&other), epoch_suffix(&other), split_jvm_args(Some(&other)));
+            let _ = convert_sources(other.as_bytes());
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(64))]
+
+        /// El icono solo puede ser un archivo de dentro de la instancia.
+        #[test]
+        fn icono_dentro_de_la_instancia(icon in prop_oneof![
+            tricky_path(),
+            Just("../fuera.png".to_owned()),
+            Just("icon.png".to_owned()),
+            Just("enlace.png".to_owned()),
+        ], absolute in any::<bool>()) {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("inst");
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("icon.png"), b"png").unwrap();
+            fs::write(tmp.path().join("fuera.png"), b"png").unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(tmp.path().join("fuera.png"), dir.join("enlace.png")).unwrap();
+            let icon = if absolute { tmp.path().join(&icon).to_string_lossy().into_owned() } else { icon };
+            if let Some(p) = resolve_icon(&dir, Some(&icon)) {
+                prop_assert!(p.starts_with(fs::canonicalize(&dir).unwrap()));
+            }
+        }
+    }
+}
