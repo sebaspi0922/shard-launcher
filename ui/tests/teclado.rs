@@ -13,14 +13,22 @@ use std::rc::Rc;
 
 use comun::teclado::{self, Foco, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
 use shard_ui::accounts::Accounts;
+use shard_ui::change_version::{ChangeVersion, Current};
 use shard_ui::console::Console;
 use shard_ui::content::Content;
 use shard_ui::controller::Controller;
+use shard_ui::create_instance::CreateInstance;
+use shard_ui::curseforge::Keys;
+use shard_ui::doctor::Doctor;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
-use shard_ui::{AccountsState, ContentState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu, ServersState};
+use shard_ui::trash::Trash;
+use shard_ui::{
+    AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey, DoctorState, InstanceState, InstanceTab, MainWindow,
+    Route, SelectMenu, ServersState, SkinsState, TrashState,
+};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
@@ -30,11 +38,16 @@ use slint::{ComponentHandle, Model};
 struct App {
     ui: MainWindow,
     ctl: Rc<Controller>,
-    _servers: Rc<Servers>,
+    servers: Rc<Servers>,
     settings: Rc<Settings>,
     detail: Rc<InstanceDetail>,
     _console: Rc<Console>,
-    _content: Rc<Content>,
+    create: Rc<CreateInstance>,
+    trash: Rc<Trash>,
+    change: Rc<ChangeVersion>,
+    doctor: Rc<Doctor>,
+    keys: Rc<Keys>,
+    content: Rc<Content>,
     rec: Recorder,
 }
 
@@ -48,6 +61,7 @@ fn app(route: Route) -> App {
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec.clone()));
+    let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     // Como en main.rs: Servidores y Contenido siguen al controlador.
     let (s, c) = (Rc::downgrade(&servers), Rc::downgrade(&content));
@@ -59,15 +73,27 @@ fn app(route: Route) -> App {
             c.refresh();
         }
     });
+    let c = Rc::downgrade(&content);
+    keys.on_change(move |has| {
+        if let Some(c) = c.upgrade() {
+            c.key_state(has);
+        }
+    });
+    keys.state(true);
     let settings = Settings::new(&ui, ctl.clone(), Box::new(rec.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let console = Console::new(&ui, &detail);
+    let create = CreateInstance::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let trash = Trash::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| fixtures::NOW));
+    shard_ui::create_instance::dialog_hooks(&ctl, &create, &trash);
+    let change = ChangeVersion::new(&ui, detail.clone(), Box::new(rec.clone()));
+    let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
     ui.set_route(route);
     ui.invoke_route_changed(route);
     ui.show().unwrap();
     settle();
     rec.take();
-    App { ui, ctl, _servers: servers, settings, detail, _console: console, _content: content, rec }
+    App { ui, ctl, servers, settings, detail, _console: console, create, trash, change, doctor, keys, content, rec }
 }
 
 /// Al arrancar nada tiene el foco; Tab no pasa por nada invisible ni mudo.
@@ -367,6 +393,183 @@ fn foco_tras_cerrar_dialogo() {
     }
     teclado::enter(&a.ui);
     assert_eq!(a.rec.take(), ["offline abc_9"]);
+fn click(e: &ElementHandle) {
+    e.mock_single_click(PointerEventButton::Left);
+    settle();
+}
+
+const BUSCADOR: &str = "Buscar por nombre, versión o loader";
+
+/// Abre la capa con `abrir`; Esc la cierra. Antes, un Tab no la cierra ni
+/// saca el foco de ella (con el foco fuera, Esc no llegaría), y Tab no
+/// alcanza nada de lo que hay detrás del velo. Devuelve el fallo, si lo hay,
+/// para ver todos de una vez.
+fn esc_cierra(a: &App, nombre: &str, abrir: impl Fn(&App), abierto: impl Fn(&App) -> bool) -> Option<String> {
+    abrir(a);
+    settle();
+    let r = (|| {
+        if !abierto(a) {
+            return Some("no se abrió".to_owned());
+        }
+        if teclado::focused(&a.ui).is_none() {
+            return Some("al abrir, nada tiene el foco".to_owned());
+        }
+        teclado::tab(&a.ui);
+        if !abierto(a) {
+            return Some("Tab lo cerró".to_owned());
+        }
+        let paradas = teclado::recorrer_con_tab(&a.ui, 30);
+        if paradas.iter().any(|p| p == BUSCADOR) {
+            return Some(format!("Tab sale del diálogo: {paradas:?}"));
+        }
+        teclado::esc(&a.ui);
+        if abierto(a) {
+            return Some("Esc no lo cierra".to_owned());
+        }
+        None
+    })();
+    if r.is_some() {
+        // Cerrar por las malas para seguir con el siguiente.
+        cerrar_todo(a);
+    }
+    r.map(|e| format!("{nombre}: {e}"))
+}
+
+fn cerrar_todo(a: &App) {
+    let ui = &a.ui;
+    ui.set_close_dialog_open(false);
+    a.create.close();
+    a.ui.global::<TrashState>().invoke_close();
+    ui.global::<CurseforgeKey>().set_dialog_open(false);
+    let acc = ui.global::<AccountsState>();
+    acc.set_panel_open(false);
+    acc.set_offline_open(false);
+    acc.set_remove_id("".into());
+    ui.global::<DoctorState>().set_open(false);
+    let inst = ui.global::<InstanceState>();
+    inst.set_menu_open(false);
+    inst.set_confirm_delete(false);
+    ui.global::<ChangeVersionState>().invoke_cancel();
+    if a.servers.dialog_open() {
+        ui.global::<ServersState>().invoke_dialog_close();
+    }
+    ui.global::<ServersState>().set_menu("".into());
+    ui.global::<ServersState>().set_confirm_id("".into());
+    if a.content.sheet_open() {
+        ui.global::<shard_ui::ContentState>().invoke_sheet_close();
+    }
+    settle();
+    teclado::quitar_foco(ui);
+}
+
+/// Esc cierra cada diálogo, panel y menú, y Tab no se escapa de ellos.
+fn esc_cierra_dialogos_y_menus() {
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    let mut fallos: Vec<String> = Vec::new();
+    let mut f = |r: Option<String>| fallos.extend(r);
+    f(esc_cierra(&a, "cerrar Shard", |a| a.ui.set_close_dialog_open(true), |a| a.ui.get_close_dialog_open()));
+    f(esc_cierra(&a, "crear instancia", |a| a.create.open(), |a| a.ui.global::<CreateInstanceState>().get_open()));
+    f(esc_cierra(&a, "papelera", |a| a.trash.open(), |a| a.ui.global::<TrashState>().get_open()));
+    f(esc_cierra(&a, "CurseForge", |a| a.keys.open_dialog(), |a| a.ui.global::<CurseforgeKey>().get_dialog_open()));
+    f(esc_cierra(&a, "panel de cuentas", |a| a.ui.global::<AccountsState>().set_panel_open(true), |a| a.ui.global::<AccountsState>().get_panel_open()));
+    f(esc_cierra(&a, "cuenta sin conexión", |a| a.ui.global::<AccountsState>().invoke_add_offline(), |a| a.ui.global::<AccountsState>().get_offline_open()));
+    f(esc_cierra(&a, "borrar cuenta", |a| a.ui.global::<AccountsState>().set_remove_id("nadia".into()), |a| a.ui.global::<AccountsState>().get_remove_id() != ""));
+    f(esc_cierra(&a, "Doctor", |a| a.doctor.open("survival-amigos"), |a| a.ui.global::<DoctorState>().get_open()));
+
+    a.detail.open("survival-amigos", Some(InstanceTab::Settings));
+    a.detail.loaded("survival-amigos", Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()));
+    settle();
+    f(esc_cierra(&a, "menú ⋮ de instancia", |a| a.ui.global::<InstanceState>().set_menu_open(true), |a| a.ui.global::<InstanceState>().get_menu_open()));
+    f(esc_cierra(&a, "cambiar versión", |a| a.change.open(Current::from_detail(&a.detail.detail().unwrap())), |a| a.ui.global::<ChangeVersionState>().get_open()));
+    f(esc_cierra(&a, "borrar instancia", |a| a.ui.global::<InstanceState>().set_confirm_delete(true), |a| a.ui.global::<InstanceState>().get_confirm_delete()));
+
+    ui.set_route(Route::Servers);
+    ui.invoke_route_changed(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    settle();
+    let id = fixtures::sample_servers()[0].id.clone();
+    f(esc_cierra(&a, "añadir servidor", |a| a.servers.open_dialog(None), |a| a.servers.dialog_open()));
+    f(esc_cierra(&a, "menú ⋮ de servidor", |a| a.ui.global::<ServersState>().set_menu(id.as_str().into()), |a| a.ui.global::<ServersState>().get_menu() != ""));
+    f(esc_cierra(&a, "borrar servidor", |a| a.ui.global::<ServersState>().set_confirm_id(id.as_str().into()), |a| a.ui.global::<ServersState>().get_confirm_id() != ""));
+
+    ui.set_route(Route::Content);
+    ui.invoke_route_changed(Route::Content);
+    settle();
+    let s = a.content.search_state();
+    a.content.page(s.generation(), Ok(fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE)));
+    settle();
+    f(esc_cierra(&a, "ficha de proyecto", |a| click(&by_id(&a.ui, "card")[0]), |a| a.content.sheet_open()));
+
+    // El inicio de sesión de Microsoft no es descartable: Esc no lo cierra.
+    let acc = ui.global::<AccountsState>();
+    acc.set_login_open(true);
+    settle();
+    teclado::esc(ui);
+    if !acc.get_login_open() {
+        f(Some("Microsoft: Esc no debe cerrarlo".into()));
+    }
+    acc.set_login_open(false);
+    settle();
+    assert!(fallos.is_empty(), "{} fallos:\n{}", fallos.len(), fallos.join("\n"));
+}
+
+/// En «Nueva instancia» el foco empieza en Nombre y Tab no vuelve al
+/// buscador de detrás; al cerrar, el siguiente Tab sí llega a él.
+fn crear_instancia_foco_dentro() {
+    let a = app(Route::Instances);
+    a.create.open();
+    settle();
+    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Nombre"), "foco inicial en Nombre");
+    let paradas = teclado::recorrer_con_tab(&a.ui, 30);
+    // El diálogo mismo es el principio del ciclo: Tab vuelve a él.
+    assert!(paradas.contains(&"Nombre".to_owned()) && paradas.contains(&"Nueva instancia".to_owned()), "{paradas:?}");
+    assert!(!paradas.iter().any(|p| p == BUSCADOR), "Tab sale del diálogo: {paradas:?}");
+    // Shift+Tab recorre el mismo ciclo al revés (también desde el principio
+    // al último campo).
+    let atras: Vec<String> = paradas
+        .iter()
+        .map(|_| {
+            teclado::shift_tab(&a.ui);
+            teclado::focused(&a.ui).map(|f| f.nombre()).unwrap_or_default()
+        })
+        .collect();
+    let esperado: Vec<String> = paradas.iter().rev().cloned().collect();
+    assert_eq!(atras, esperado, "Shift+Tab");
+    teclado::esc(&a.ui);
+    assert!(!a.ui.global::<CreateInstanceState>().get_open());
+    teclado::tab(&a.ui);
+    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some(BUSCADOR), "tras cerrar, Tab sigue funcionando");
+
+    // Los que ya enfocaban su campo al abrir lo siguen haciendo.
+    let acc = a.ui.global::<AccountsState>();
+    acc.invoke_add_offline();
+    settle();
+    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Nombre de jugador"), "cuenta sin conexión");
+    acc.set_offline_open(false);
+    a.keys.open_dialog();
+    settle();
+    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Clave de API"), "CurseForge");
+}
+
+/// Intro en una confirmación la acepta; una tecla repetida (Intro que se
+/// quedó pulsado al abrirla) no.
+fn intro_confirma() {
+    let a = app(Route::Servers);
+    a.ctl.set_servers(fixtures::sample_servers());
+    settle();
+    let id = fixtures::sample_servers()[0].id.clone();
+    let st = a.ui.global::<ServersState>();
+    st.set_confirm_id(id.as_str().into());
+    settle();
+    a.rec.take();
+    a.ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressRepeated { text: slint::platform::Key::Return.into() });
+    settle();
+    assert_ne!(st.get_confirm_id(), "", "Intro repetido no confirma");
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_confirm_id(), "", "Intro confirma");
+    let pedido = a.rec.take();
+    assert!(pedido.iter().any(|p| p.starts_with(&format!("remove-server {id} "))), "{pedido:?}");
 }
 
 #[test]
@@ -390,4 +593,7 @@ fn recorridos_con_tab() {
     desplegable_con_teclado();
     menu_con_flechas();
     foco_tras_cerrar_dialogo();
+    esc_cierra_dialogos_y_menus();
+    crear_instancia_foco_dentro();
+    intro_confirma();
 }
