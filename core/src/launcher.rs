@@ -61,7 +61,7 @@ impl Core {
         let settings = read_json::<Settings>(&paths.settings_file())
             .await?
             .unwrap_or_default();
-        let mut http = Http::new(paths.http_cache_dir(), opts.offline)?;
+        let mut http = Http::new(paths.http_cache_dir(), opts.offline);
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
         }

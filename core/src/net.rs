@@ -2,6 +2,7 @@
 //! caché de JSON con validación (ETag / Last-Modified) para trabajar sin red.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::{RequestBuilder, Response, StatusCode, header};
@@ -48,7 +49,10 @@ impl RetryPolicy {
 
 #[derive(Debug, Clone)]
 pub struct Http {
-    client: reqwest::Client,
+    /// Se crea en `new` y, si falla, se vuelve a probar en cada uso: sin
+    /// certificados del sistema no se puede crear, y eso no debe impedir lo
+    /// que no usa la red (rutas, instancias, `--offline`).
+    client: OnceLock<reqwest::Client>,
     cache_dir: PathBuf,
     offline: bool,
     retry: RetryPolicy,
@@ -64,18 +68,29 @@ struct CacheEntry {
 }
 
 impl Http {
-    pub fn new(cache_dir: PathBuf, offline: bool) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(60))
-            .build()?;
-        Ok(Self {
+    /// No falla: si el cliente no se puede crear, el error sale en cada
+    /// petición (y se vuelve a probar, por si se arregló).
+    pub fn new(cache_dir: PathBuf, offline: bool) -> Self {
+        let client = OnceLock::new();
+        match build_client() {
+            Ok(c) => {
+                let _ = client.set(c);
+            }
+            Err(e) => tracing::warn!(error = %Error::from(e), "no se pudo preparar el cliente HTTP"),
+        }
+        Self {
             client,
             cache_dir,
             offline,
             retry: RetryPolicy::default(),
-        })
+        }
+    }
+
+    /// Pruebas: usa este cliente (timeouts cortos, otro resolver DNS…).
+    #[cfg(test)]
+    pub(crate) fn with_client(mut self, client: reqwest::Client) -> Self {
+        self.client = OnceLock::from(client);
+        self
     }
 
     pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
@@ -83,8 +98,13 @@ impl Http {
         self
     }
 
-    pub fn client(&self) -> &reqwest::Client {
-        &self.client
+    /// El cliente HTTP; si aún no existe, se intenta crear otra vez.
+    pub fn client(&self) -> Result<&reqwest::Client> {
+        if let Some(c) = self.client.get() {
+            return Ok(c);
+        }
+        let c = build_client()?;
+        Ok(self.client.get_or_init(|| c))
     }
 
     pub fn is_offline(&self) -> bool {
@@ -92,23 +112,25 @@ impl Http {
     }
 
     /// Envía la petición que construye `build`, reintentando errores de
-    /// conexión, 429 y 5xx. Devuelve la última respuesta sea cual sea su estado.
+    /// conexión, 429 y 5xx (no los de TLS ni certificados). Devuelve la última
+    /// respuesta sea cual sea su estado.
     pub async fn send(
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
     ) -> Result<Response> {
+        let client = self.client()?;
         let mut attempt = 0;
         loop {
             attempt += 1;
             let last = attempt >= self.retry.max_attempts;
-            match build(&self.client).send().await {
+            match build(client).send().await {
                 Ok(resp) if !last && is_retryable(resp.status()) => {
                     let wait = retry_after(&resp).unwrap_or_else(|| self.retry.delay(attempt));
                     tracing::debug!(url = %resp.url(), status = %resp.status(), ?wait, "reintento");
                     tokio::time::sleep(wait.min(self.retry.max_delay * 3)).await;
                 }
                 Ok(resp) => return Ok(resp),
-                Err(e) if !last && (e.is_connect() || e.is_timeout() || e.is_request()) => {
+                Err(e) if !last && is_retryable_error(&e) => {
                     let wait = self.retry.delay(attempt);
                     tracing::debug!(error = %e, ?wait, "reintento por error de red");
                     tokio::time::sleep(wait).await;
@@ -233,6 +255,24 @@ impl Http {
     }
 }
 
+fn build_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+}
+
+/// Errores que fallarían igual al repetir: TLS, certificados o el propio
+/// cliente (sin certificados del sistema no se puede crear).
+pub(crate) fn is_permanent(e: &reqwest::Error) -> bool {
+    e.is_builder() || crate::error::classify_net(e).is_some_and(|c| c.is_permanent())
+}
+
+fn is_retryable_error(e: &reqwest::Error) -> bool {
+    (e.is_connect() || e.is_timeout() || e.is_request()) && !is_permanent(e)
+}
+
 fn is_retryable(status: StatusCode) -> bool {
     status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
 }
@@ -268,11 +308,39 @@ pub fn check_status(resp: Response) -> Result<Response> {
     }
 }
 
+/// Pruebas: servidor que responde en texto plano a todo lo que llegue y
+/// cuenta las conexiones. A su URL https:// le toca un error de TLS.
+#[cfg(test)]
+pub(crate) async fn servidor_texto_plano() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(AtomicUsize::new(0));
+    let c = count.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            c.fetch_add(1, Ordering::SeqCst);
+            let _ = sock
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        }
+    });
+    (format!("https://127.0.0.1:{port}/x"), count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
     use wiremock::matchers::{header as h, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn http(dir: &Path) -> Http {
+        Http::new(dir.into(), false)
+    }
 
     fn fast() -> RetryPolicy {
         RetryPolicy {
@@ -280,6 +348,107 @@ mod tests {
             base_delay: Duration::from_millis(1),
             max_delay: Duration::from_millis(5),
         }
+    }
+
+    #[tokio::test]
+    async fn un_error_de_tls_no_se_reintenta() {
+        let (url, count) = servidor_texto_plano().await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = http(dir.path()).with_retry(fast());
+        let err = http.get_json::<serde_json::Value>(&url).await.unwrap_err();
+        assert!(matches!(err, Error::Network(_)), "{err:?}");
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{err}");
+        assert_eq!(err.cause(), Some("tls"), "{}", err.detail());
+        assert!(err.to_string().contains("127.0.0.1"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn conexion_rechazada_da_connect() {
+        // Un puerto que estaba libre y se cierra: nadie escucha.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dir = tempfile::tempdir().unwrap();
+        let err = http(dir.path())
+            .with_retry(fast())
+            .get_json::<serde_json::Value>(&format!("http://127.0.0.1:{port}/x"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), "network");
+        assert_eq!(err.cause(), Some("connect"), "{}", err.detail());
+        assert!(
+            err.to_string().starts_with("no se pudo conectar con 127.0.0.1"),
+            "{err}"
+        );
+        assert!(err.detail().contains("onnection refused"), "{}", err.detail());
+    }
+
+    #[tokio::test]
+    async fn servidor_lento_da_timeout() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+            .mount(&server)
+            .await;
+        let client = reqwest::Client::builder()
+            .read_timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let err = http(dir.path())
+            .with_client(client)
+            .with_retry(fast())
+            .get_json::<serde_json::Value>(&format!("{}/x", server.uri()))
+            .await
+            .unwrap_err();
+        assert_eq!(err.cause(), Some("timeout"), "{}", err.detail());
+        assert!(err.to_string().contains("tardó demasiado"), "{err}");
+    }
+
+    /// Resolver que nunca encuentra nada, como un DNS caído.
+    struct SinDns;
+
+    impl reqwest::dns::Resolve for SinDns {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            Box::pin(async {
+                Err(std::io::Error::other("Name or service not known").into())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn dns_que_falla_da_dns() {
+        let client = reqwest::Client::builder()
+            .dns_resolver(Arc::new(SinDns))
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let err = http(dir.path())
+            .with_client(client)
+            .with_retry(fast())
+            .get_json::<serde_json::Value>("http://no-existe.test/x")
+            .await
+            .unwrap_err();
+        assert_eq!(err.cause(), Some("dns"), "{}", err.detail());
+        assert!(
+            err.to_string().starts_with("no se pudo encontrar no-existe.test"),
+            "{err}"
+        );
+        assert!(err.detail().contains("Name or service not known"), "{}", err.detail());
+    }
+
+    #[tokio::test]
+    async fn sin_red_la_cache_no_necesita_el_cliente() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), true);
+        http.seed_cache("https://x.invalid/a.json", "[7]").await;
+        let v: Vec<u32> = http
+            .get_json_cached("https://x.invalid/a.json", Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(v, vec![7]);
     }
 
     #[tokio::test]
@@ -298,7 +467,6 @@ mod tests {
             .await;
         let dir = tempfile::tempdir().unwrap();
         let http = Http::new(dir.path().into(), false)
-            .unwrap()
             .with_retry(fast());
         let v: Vec<u32> = http.get_json(&format!("{}/x", server.uri())).await.unwrap();
         assert_eq!(v, vec![1]);
@@ -314,7 +482,6 @@ mod tests {
             .await;
         let dir = tempfile::tempdir().unwrap();
         let http = Http::new(dir.path().into(), false)
-            .unwrap()
             .with_retry(fast());
         let err = http
             .get_json::<serde_json::Value>(&format!("{}/x", server.uri()))
@@ -344,7 +511,6 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let http = Http::new(dir.path().into(), false)
-            .unwrap()
             .with_retry(fast());
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
@@ -352,7 +518,7 @@ mod tests {
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
 
-        let offline = Http::new(dir.path().into(), true).unwrap();
+        let offline = Http::new(dir.path().into(), true);
         let v: serde_json::Value = offline.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
         let err = offline
