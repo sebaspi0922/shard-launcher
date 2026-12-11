@@ -355,7 +355,9 @@ fn http_message(status: u16, url: &str) -> String {
         Some("rate_limited") => format!(
             "{host} pide esperar (demasiadas peticiones, HTTP {status}): vuelve a intentarlo en un minuto"
         ),
-        Some("forbidden") => format!("{host} rechazó el acceso (HTTP {status}) a {url}"),
+        Some("forbidden") => format!(
+            "{host} rechazó el acceso (HTTP {status}) a {url}: si usa tu cuenta, cierra sesión y vuelve a entrar; si no, el recurso puede haber dejado de estar disponible"
+        ),
         Some("not_found") => format!("no existe {url} en el servidor (HTTP {status})"),
         _ => format!("HTTP {status} en {url}"),
     }

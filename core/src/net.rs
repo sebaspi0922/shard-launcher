@@ -76,7 +76,9 @@ impl Http {
             Ok(c) => {
                 let _ = client.set(c);
             }
-            Err(e) => tracing::warn!(error = %Error::from(e), "no se pudo preparar el cliente HTTP"),
+            // debug: el error ya sale, claro, en la primera petición; las
+            // órdenes sin red no deben ensuciar stderr.
+            Err(e) => tracing::debug!(error = %Error::from(e), "no se pudo preparar el cliente HTTP"),
         }
         Self {
             client,
