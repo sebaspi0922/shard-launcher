@@ -25,7 +25,7 @@ use crate::fsutil::{now_secs, read_json, write_json};
 use crate::install::next_task_id;
 use crate::instance::{BackupSettings, JavaSettings};
 use crate::launcher::Core;
-use crate::paths::single_segment;
+use crate::paths::{is_plain_relative, single_segment};
 use crate::{Error, Result};
 
 pub const BACKUP_SCHEMA: u32 = 1;
@@ -832,7 +832,7 @@ impl RestoreJob {
             let entry = zip
                 .by_index_raw(i)
                 .map_err(|e| zip_error(&self.archive, e))?;
-            let Some(rel) = entry.enclosed_name() else {
+            let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
                 return Err(Error::InvalidInput(format!(
                     "el backup contiene una ruta insegura ({:?}); no se restaura",
                     String::from_utf8_lossy(entry.name_raw())
@@ -1055,7 +1055,7 @@ fn extract_filtered(
     let strip_dir = strip.trim_end_matches('/');
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| zip_error(archive, e))?;
-        let Some(rel) = entry.enclosed_name() else {
+        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
             return Err(Error::InvalidInput(
                 "el backup contiene una ruta insegura; no se restaura".into(),
             ));
@@ -2049,5 +2049,101 @@ mod tests {
         let mut entries = base.clone();
         apply_retention(tmp.path(), &mut entries, 5).await;
         assert_eq!(entries, base);
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use std::io::Write;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, tricky_path};
+
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            out.push(e.path());
+            if e.file_type().unwrap().is_dir() {
+                walk(&e.path(), out);
+            }
+        }
+    }
+
+    /// Escribe un backup con esas entradas (`true`: carpeta) y lo extrae en
+    /// `<tmp>/dest`. Devuelve el resultado, la carpeta temporal y el zip.
+    fn extract(
+        entries: &[(&str, bool)],
+        strip: &str,
+    ) -> (Result<Extracted>, tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("backup.zip");
+        {
+            let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, dir) in entries {
+                if *dir {
+                    let _ = zip.add_directory(*name, opts);
+                } else if zip.start_file(*name, opts).is_ok() {
+                    zip.write_all(b"x").unwrap();
+                }
+            }
+            zip.finish().unwrap();
+        }
+        let dest = tmp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        let mut zip = zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
+        let mut ticker = Ticker {
+            events: EventBus::new(),
+            task_id: 0,
+            stage: "restore",
+            total: 0,
+            done: 0,
+        };
+        let r = extract_filtered(&mut zip, &archive, &dest, strip, |_| true, &mut ticker);
+        (r, tmp, archive)
+    }
+
+    /// En Windows, zip 9.0 da `C:prueba` como nombre «seguro» de
+    /// `a/C:/prueba`, y `dest.join` lo dejaba en la unidad C:.
+    #[cfg(windows)]
+    #[test]
+    fn restaurar_no_sigue_una_unidad_de_windows() {
+        let outside = Path::new("C:shard-zip-slip-backup");
+        let _ = fs::remove_file(outside);
+        let (r, _tmp, _) = extract(&[("a/C:/shard-zip-slip-backup", false)], "");
+        let escaped = outside.exists();
+        let _ = fs::remove_file(outside);
+        assert!(!escaped);
+        assert!(r.is_err());
+    }
+
+    proptest! {
+        #![proptest_config(config(64))]
+
+        /// Zip-slip: restaurar un backup con cualquier nombre de entrada no
+        /// escribe nada fuera del destino (o falla entero).
+        #[test]
+        fn restaurar_no_sale_del_destino(
+            names in prop::collection::btree_set(
+                prop_oneof![
+                    3 => tricky_path().prop_map(|p| format!("game/{p}")),
+                    1 => tricky_path(),
+                ],
+                1..8,
+            ),
+            dirs in prop::collection::vec(any::<bool>(), 8),
+            strip in prop_oneof![Just("game/".to_owned()), Just(String::new())],
+        ) {
+            let entries: Vec<(&str, bool)> =
+                names.iter().map(String::as_str).zip(dirs.iter().copied()).collect();
+            let (_, tmp, archive) = extract(&entries, &strip);
+            let dest = tmp.path().join("dest");
+            let mut all = Vec::new();
+            walk(tmp.path(), &mut all);
+            for p in all {
+                prop_assert!(p == archive || p.starts_with(&dest), "fuera: {}", p.display());
+            }
+        }
     }
 }

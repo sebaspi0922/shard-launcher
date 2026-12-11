@@ -160,6 +160,13 @@ pub fn safe_join(base: &Path, rel: &str) -> Result<PathBuf> {
     Ok(out)
 }
 
+/// Para lo que devuelve `enclosed_name` de un zip: solo nombres normales. En
+/// Windows, zip 9.0 convierte `a/C:/x` en `C:x` (relativa a la unidad C:), y
+/// `dest.join` de eso queda fuera de `dest`.
+pub fn is_plain_relative(rel: &Path) -> bool {
+    rel.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +196,20 @@ mod tests {
         assert!(single_segment("mi-instancia").is_ok());
         for bad in ["", ".", "..", "a/b", "/abs", "a\\b"] {
             assert!(single_segment(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rutas_relativas_normales() {
+        for ok in ["", "a", "a/b.jar", "a b/c"] {
+            assert!(is_plain_relative(Path::new(ok)), "{ok:?}");
+        }
+        for bad in ["../x", "/x", "./x", "a/../b"] {
+            assert!(!is_plain_relative(Path::new(bad)), "{bad:?}");
+        }
+        #[cfg(windows)]
+        for bad in ["C:x", "C:\\x", "\\\\server\\share\\x"] {
+            assert!(!is_plain_relative(Path::new(bad)), "{bad:?}");
         }
     }
 

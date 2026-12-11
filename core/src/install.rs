@@ -13,7 +13,7 @@ use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::library::{LibraryKind, ResolvedLibrary};
 use crate::meta::rules::{Features, Platform};
-use crate::paths::safe_join;
+use crate::paths::{is_plain_relative, safe_join};
 use crate::{Error, Result};
 
 const RESOURCES_URL: &str = "https://resources.download.minecraft.net";
@@ -453,7 +453,7 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
         if exclude.iter().any(|ex| name.starts_with(ex.as_str())) {
             continue;
         }
-        let Some(rel) = entry.enclosed_name() else {
+        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
             tracing::warn!(%name, "entrada insegura ignorada");
             continue;
         };
@@ -808,5 +808,22 @@ mod tests {
             dedup(vec![p("b"), p("a"), p("b"), p("c"), p("a")]),
             [p("b"), p("a"), p("c")]
         );
+    }
+
+    /// En Windows, zip 9.0 da `C:prueba` como nombre «seguro» de
+    /// `a/C:/prueba`, y `dest.join` lo dejaba en la unidad C:.
+    #[cfg(windows)]
+    #[test]
+    fn extraer_no_sigue_una_unidad_de_windows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip = tmp.path().join("natives.jar");
+        std::fs::write(&zip, zip_bytes(&[("a/C:/shard-zip-slip-natives", b"x")])).unwrap();
+        let outside = Path::new("C:shard-zip-slip-natives");
+        let _ = std::fs::remove_file(outside);
+        let dest = tmp.path().join("natives");
+        let _ = extract_zip(&zip, &dest, &[]);
+        let escaped = outside.exists();
+        let _ = std::fs::remove_file(outside);
+        assert!(!escaped);
     }
 }
