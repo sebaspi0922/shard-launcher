@@ -50,6 +50,8 @@ component BannerBox inherits Rectangle {
     // AnimatedSlide (0, 1,4) + AnimatedOpacity.
     opacity: shown ? 1 : 0;
     animate opacity { duration: Theme.fast; }
+    // Oculto del todo, sus botones no son paradas de Tab.
+    visible: shown || self.opacity > 0;
     box := Rectangle {
         y: root.shown ? 0 : self.height * 1.4;
         animate y { duration: Theme.medium; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
