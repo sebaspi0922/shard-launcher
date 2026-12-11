@@ -567,7 +567,7 @@ pub fn sample_report() -> Report {
                 explanation: "sodium-extra necesita una versión más nueva de Sodium. Actualiza Sodium o desactiva sodium-extra.".into(),
                 confidence: 92,
                 culprit: Some("sodium-extra-0.5.4+mc1.21.4.jar".into()),
-                fix: Some("Desactivar el mod sodium-extra-0.5.4+mc1.21.4.jar".into()),
+                fix: Some(lcore::doctor::FixAction::DisableMod { file_name: "sodium-extra-0.5.4+mc1.21.4.jar".into() }),
             },
             Diagnosis {
                 id: "low_memory".into(),
@@ -577,7 +577,7 @@ pub fn sample_report() -> Report {
                 explanation: "La instancia tiene 87 mods y 2 GB asignados. Con menos de 4 GB es habitual que se quede sin memoria.".into(),
                 confidence: 64,
                 culprit: None,
-                fix: Some("Asignar 4096 MB de memoria".into()),
+                fix: Some(lcore::doctor::FixAction::SetMemory { mb: 4096 }),
             },
             Diagnosis {
                 id: "world_lock".into(),
