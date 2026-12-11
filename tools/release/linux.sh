@@ -31,9 +31,27 @@ install -Dm644 "$app/dev.shard.Shard.desktop" "$app/usr/share/applications/dev.s
 # llamado `shard` (ARGV0 lo pone el runtime). Un AppImage renombrado a `shard`
 # sigue abriendo la UI: su nombre es el de $APPIMAGE (reinicio tras actualizar
 # y autoarranque lo lanzan por esa ruta).
+# Antes, para los dos, la glibc: con una más vieja que la que piden los
+# binarios el cargador aborta antes de main (en inglés y, desde el
+# escritorio, sin que se vea nada). La mínima sale de los propios binarios.
+glibc=$(readelf -V --wide "$bundle/shard-ui" "$bundle/shard" | grep -o 'GLIBC_[0-9]*\.[0-9]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)
+[[ "$glibc" =~ ^2\.[0-9]+$ ]] || { echo "glibc mínima ilegible: «$glibc»" >&2; exit 1; }
 cat > "$app/AppRun" <<'APPRUN'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
+min=@GLIBC@
+v=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9]*\.[0-9]*\).*/\1/p')
+if [ -n "$v" ] && [ "${v%%.*}" -eq 2 ] && [ "${v#*.}" -lt "${min#*.}" ]; then
+    msg="Shard necesita glibc $min o más nueva y este sistema tiene la $v: actualiza la distribución."
+    echo "$msg" >&2
+    if [ -n "${DISPLAY-}${WAYLAND_DISPLAY-}" ]; then
+        zenity --error --no-wrap --no-markup --title=Shard --text="$msg" 2>/dev/null ||
+            kdialog --title Shard --error "$msg" 2>/dev/null ||
+            notify-send -u critical -a Shard Shard "$msg" 2>/dev/null ||
+            xmessage -center "$msg" 2>/dev/null
+    fi
+    exit 3
+fi
 if [ "${1-}" = --cli ]; then
     shift
     exec "$here/usr/bin/shard" "$@"
@@ -44,6 +62,7 @@ if [ "$name" = shard ] && [ "$name" != "${APPIMAGE##*/}" ]; then
 fi
 exec "$here/usr/bin/shard-ui" "$@"
 APPRUN
+sed -i "s/@GLIBC@/$glibc/" "$app/AppRun"
 chmod +x "$app/AppRun"
 
 tool="$work/appimagetool"
