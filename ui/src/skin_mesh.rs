@@ -237,12 +237,17 @@ impl Quad {
     /// acotada a su borde: en una cara casi de canto, un píxel del solape
     /// caería lejísimos en el plano y saldría delante de todo.
     fn depth_at(&self) -> impl Fn(f64, f64) -> f64 + '_ {
+        // El determinante es positivo: las caras de espaldas no llegan aquí.
         let inv = 1.0 / (self.ux * self.vy - self.uy * self.vx);
         move |x, y| {
             let (dx, dy) = (x - self.x, y - self.y);
-            let a = ((dx * self.vy - dy * self.vx) * inv).clamp(0.0, 1.0);
-            let b = ((self.ux * dy - self.uy * dx) * inv).clamp(0.0, 1.0);
-            self.depth + self.uz * (a - 0.5) + self.vz * (b - 0.5)
+            let a = (dx * self.vy - dy * self.vx) * inv;
+            let b = (self.ux * dy - self.uy * dx) * inv;
+            let (ca, cb) = (a.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
+            // Fuera del borde (el solape) pierde ante la cara que de verdad
+            // cubre el píxel aunque estén en el mismo plano.
+            let margin = if ca != a || cb != b { 0.02 } else { 0.0 };
+            self.depth + self.uz * (ca - 0.5) + self.vz * (cb - 0.5) - margin
         }
     }
 }
@@ -421,7 +426,8 @@ pub fn render(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: C
             }
         }
     }
-    // Un poco de solape (0,04 px lógicos) para que no se vean costuras.
+    // Un poco de solape (0,04 px lógicos por cada lado del cuadrilátero)
+    // para que no se vean costuras.
     const E: f64 = 0.04;
     // Profundidad de lo pintado en cada píxel. Ordenar los cuadriláteros por
     // su centro no basta: una cara casi de canto (la de un cubo interior o
@@ -429,13 +435,17 @@ pub fn render(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: C
     // la tapa y se colaba en finas líneas sobre la capa exterior. Lo opaco va
     // en el orden de las piezas (en un empate gana la última); lo translúcido
     // después, del fondo al frente, y sin escribir profundidad.
-    let (pw, ph) = (out.width, out.height);
+    let (pw, ph, inv_s) = (out.width, out.height, 1.0 / s);
     let mut zbuf = vec![f64::NEG_INFINITY; (pw * ph) as usize];
     let (opaque, mut translucent): (Vec<Quad>, Vec<Quad>) = build_mesh(skin, cape, slim, cam, w, h).into_iter().partition(|q| q.color >> 24 == 0xFF);
     translucent.sort_by(|a, b| a.depth.total_cmp(&b.depth));
     for q in opaque.into_iter().chain(translucent) {
-        let (x0, y0) = (q.x - E, q.y - E);
-        let (ux, uy, vx, vy) = (q.ux * (1.0 + E), q.uy * (1.0 + E), q.vx * (1.0 + E), q.vy * (1.0 + E));
+        // Hacia fuera en el espacio del cuadrilátero, no hacia arriba a la
+        // izquierda de la pantalla: si u apunta a la izquierda o v hacia
+        // arriba, eso metía el borde hacia dentro y dejaba una grieta.
+        let (eu, ev) = (E / q.ux.hypot(q.uy), E / q.vx.hypot(q.vy));
+        let (x0, y0) = (q.x - q.ux * eu - q.vx * ev, q.y - q.uy * eu - q.vy * ev);
+        let (ux, uy, vx, vy) = (q.ux * (1.0 + 2.0 * eu), q.uy * (1.0 + 2.0 * eu), q.vx * (1.0 + 2.0 * ev), q.vy * (1.0 + 2.0 * ev));
         let a = (x0 * s, y0 * s);
         let b = ((x0 + ux) * s, (y0 + uy) * s);
         let c = ((x0 + vx) * s, (y0 + vy) * s);
@@ -444,7 +454,7 @@ pub fn render(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: C
         let depth = q.depth_at();
         let mut plot = |x: i64, y: i64| {
             let i = (y * pw as i64 + x) as usize;
-            let z = depth((x as f64 + 0.5) / s, (y as f64 + 0.5) / s);
+            let z = depth((x as f64 + 0.5) * inv_s, (y as f64 + 0.5) * inv_s);
             if z < zbuf[i] - 1e-6 {
                 return;
             }
@@ -580,12 +590,13 @@ mod tests {
         let dump = std::env::var_os("SHARD_SKIN_DUMP").map(std::path::PathBuf::from);
         let mut fallos = Vec::new();
         for slim in [false, true] {
-            for i in 0..24 {
-                let cam = Camera { yaw: i as f64 * std::f64::consts::TAU / 24.0, pitch: [0.0, 0.16, -0.4][i % 3] };
-                let p = render(&skin, None, slim, cam, 300.0, 420.0, 1.0, false);
+            // Cada 5° de giro, toda la inclinación permitida y dos escalas.
+            for (i, (yaw, pitch, scale)) in (0..72).flat_map(|y| [-0.6, 0.0, 0.3, 0.8].map(move |p| (y, p))).flat_map(|(y, p)| [1.0, 1.5].map(move |s| ((y * 5) as f64, p, s))).enumerate() {
+                let cam = Camera { yaw: yaw.to_radians(), pitch };
+                let p = render(&skin, None, slim, cam, 300.0, 420.0, scale, false);
                 if let Some(dir) = &dump {
                     std::fs::create_dir_all(dir).unwrap();
-                    let f = std::fs::File::create(dir.join(format!("{}_{i:02}.png", if slim { "slim" } else { "clasico" }))).unwrap();
+                    let f = std::fs::File::create(dir.join(format!("{}_{i:03}.png", if slim { "slim" } else { "clasico" }))).unwrap();
                     let mut enc = png::Encoder::new(f, p.width, p.height);
                     enc.set_color(png::ColorType::Rgba);
                     enc.set_depth(png::BitDepth::Eight);
@@ -593,11 +604,11 @@ mod tests {
                 }
                 let n = interior_visible(&p);
                 if n > 0 {
-                    fallos.push(format!("slim={slim} yaw={:.2} pitch={:.2}: {n} px", cam.yaw, cam.pitch));
+                    fallos.push(format!("slim={slim} yaw={yaw}° pitch={pitch} escala={scale}: {n} px"));
                 }
             }
         }
-        assert!(fallos.is_empty(), "se ve la capa interior:\n{}", fallos.join("\n"));
+        assert!(fallos.is_empty(), "se ve la capa interior en {} vistas:\n{}", fallos.len(), fallos.join("\n"));
     }
 
     /// Cuadriláteros de Flutter (`tools/paridad/flutter/skin_mesh_ref_test.dart`).
