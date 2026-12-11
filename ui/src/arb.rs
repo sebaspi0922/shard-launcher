@@ -178,6 +178,38 @@ pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, 
     Ok(out)
 }
 
+/// Forma de un mensaje, para comparar idiomas en los tests: argumentos de
+/// primer nivel y, por cada plural, su variable y sus casos (selector →
+/// argumentos del caso, sin la variable).
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Firma {
+    pub args: std::collections::BTreeSet<String>,
+    pub plurales: Vec<(String, std::collections::BTreeMap<String, std::collections::BTreeSet<String>>)>,
+}
+
+#[cfg(test)]
+pub(crate) fn firma(msg: &str) -> Result<Firma, String> {
+    let mut f = Firma { args: Default::default(), plurales: Vec::new() };
+    for p in parts(msg)? {
+        match p {
+            Part::Text(_) => {}
+            Part::Arg(a) => {
+                f.args.insert(a.to_owned());
+            }
+            Part::Plural(var, cases) => {
+                let mut casos = std::collections::BTreeMap::new();
+                for (sel, text) in cases {
+                    let args = arg_order(text)?.into_iter().filter(|a| a != var).collect();
+                    casos.insert(sel.to_owned(), args);
+                }
+                f.plurales.push((var.to_owned(), casos));
+            }
+        }
+    }
+    Ok(f)
+}
+
 fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for ch in s.chars() {
@@ -236,6 +268,17 @@ mod tests {
     }
 
     #[test]
+    fn firma_sin_confundir_las_palabras_de_los_casos() {
+        let f = firma("{count, plural, =0{Nada} one{1 día · {size}} other{{count} días · {size}}} en {name}").unwrap();
+        assert_eq!(f.args, ["name".to_owned()].into());
+        let (var, casos) = &f.plurales[0];
+        assert_eq!(var, "count");
+        assert_eq!(casos.keys().collect::<Vec<_>>(), ["=0", "one", "other"]);
+        assert!(casos["=0"].is_empty());
+        assert_eq!(casos["other"], ["size".to_owned()].into());
+    }
+
+    #[test]
     fn plural_con_cero_y_texto_alrededor() {
         let m = "{count, plural, =0{Nada} =1{1 instancia · {size}} other{{count} instancias · {size}}} · usa {shared}";
         assert_eq!(arg_order(m).unwrap(), ["size", "shared"]);
@@ -272,8 +315,7 @@ mod tests {
             let po = to_po(lang, es).unwrap();
             assert!(po.contains("msgid \"instancesTitle\""));
         }
-        // Mismas claves en los dos idiomas.
-        let keys = |s| parse_arb(s).unwrap().into_iter().map(|(k, _)| k).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(keys(es), keys(en));
+        // Que las claves, argumentos y plurales coincidan lo miran los tests
+        // de `i18n`, con archivo y línea.
     }
 }
