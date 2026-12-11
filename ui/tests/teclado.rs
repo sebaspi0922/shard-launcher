@@ -20,12 +20,12 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
-use shard_ui::{InstanceTab, MainWindow, Route};
+use shard_ui::{ContentState, InstanceTab, MainWindow, Route, SelectMenu};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
 use slint::platform::PointerEventButton;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 struct App {
     ui: MainWindow,
@@ -255,6 +255,38 @@ fn ajustes_interruptor() {
     assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
 }
 
+/// Contenido: el desplegable «Loader» se abre con Intro; ↓ e Intro eligen
+/// la opción siguiente y el foco vuelve al botón.
+fn desplegable_con_teclado() {
+    let a = app(Route::Content);
+    a.ctl.refresh();
+    settle();
+    let f = tab_hasta(&a.ui, 40, |f| f.rol == "Combobox" && f.etiqueta == "Loader").expect("Tab llega al desplegable");
+    assert_eq!(f.id, "filter");
+    let menu = a.ui.global::<SelectMenu>();
+    assert!(!menu.get_open());
+    teclado::enter(&a.ui);
+    assert!(menu.get_open(), "Intro abre el menú");
+    let opciones: Vec<String> = menu.get_options().iter().map(|o| o.value.to_string()).collect();
+    let i = opciones.iter().position(|v| *v == menu.get_value().to_string()).unwrap_or(0);
+    assert!(opciones.len() > i + 1, "{opciones:?}");
+    teclado::abajo(&a.ui, &[]);
+    teclado::enter(&a.ui);
+    assert!(!menu.get_open(), "Intro elige y cierra");
+    assert_eq!(a.ui.global::<ContentState>().get_loader().to_string(), opciones[i + 1]);
+    assert_eq!(nombre_foco(&a.ui), "Loader", "el foco vuelve al botón");
+    // Espacio y Alt+↓ también abren; Esc cierra sin elegir.
+    teclado::espacio(&a.ui);
+    assert!(menu.get_open(), "Espacio abre");
+    teclado::esc(&a.ui);
+    assert!(!menu.get_open(), "Esc cierra");
+    teclado::abajo(&a.ui, &[teclado::Mod::Alt]);
+    assert!(menu.get_open(), "Alt+↓ abre");
+    teclado::pulsar(&a.ui, &[], slint::platform::Key::Home);
+    teclado::enter(&a.ui);
+    assert_eq!(a.ui.global::<ContentState>().get_loader().to_string(), opciones[0], "Inicio va a la primera");
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -272,4 +304,5 @@ fn recorridos_con_tab() {
     registros_sin_paradas_invisibles();
     cerrar_shard();
     ajustes_interruptor();
+    desplegable_con_teclado();
 }
