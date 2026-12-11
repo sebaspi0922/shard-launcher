@@ -22,6 +22,8 @@ pub mod logs;
 pub mod meta;
 pub mod net;
 pub mod paths;
+#[cfg(test)]
+mod proptest_util;
 pub mod secrets;
 pub mod servers;
 pub mod sessions;

@@ -56,6 +56,8 @@ libc = "0.2.190"
 
 [dev-dependencies]
 insta = "1.49.0"
+# Tests de propiedades de los parsers (sin fork ni timeout).
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 tokio = { version = "1.53.2", features = ["test-util", "rt-multi-thread", "macros"] }
 wiremock = "0.6.5"
