@@ -36,9 +36,10 @@ pub fn key(kind: &str) -> &'static str {
     }
 }
 
-/// (texto, detalle) de un error del núcleo.
+/// (texto, detalle) de un error del núcleo. El detalle lleva la cadena
+/// completa (`Error::detail`), con el texto del sistema («os error N»).
 pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
-    (crate::i18n::text(lang, key(e.kind())), format!("{}: {e}", e.kind()))
+    (crate::i18n::text(lang, key(e.kind())), format!("{}: {}", e.kind(), e.detail()))
 }
 
 /// Error del núcleo ya traducido, para cruzar de tokio al hilo de la UI.
@@ -59,6 +60,15 @@ impl Failure {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn el_detalle_conserva_el_error_del_sistema() {
+        let e = lcore::Error::Io { path: "/datos/x".into(), source: std::io::Error::from_raw_os_error(13) };
+        let (_, detail) = super::describe("en", &e);
+        assert!(detail.starts_with("io: "), "{detail}");
+        assert!(detail.contains("/datos/x"), "{detail}");
+        assert!(detail.contains("(os error 13)"), "{detail}");
+    }
+
     #[test]
     fn todas_las_claves_existen_en_los_arb() {
         let kinds = [

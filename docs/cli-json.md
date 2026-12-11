@@ -55,6 +55,12 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 | `http_status` | `rate_limited` | 429 |
 | `http_status` | `forbidden` | 401 o 403 |
 | `http_status` | `not_found` | 404 |
+| `io` | `disk_full` | no queda espacio en el disco |
+| `io` | `quota` | se acabó la cuota de disco del usuario |
+| `io` | `file_too_large` | el archivo es demasiado grande para el sistema de archivos (FAT32…) |
+| `io` | `permission_denied` | no hay permiso para leer o escribir en la ruta |
+| `io` | `read_only` | la ruta está en un disco de solo lectura |
+| `io` | `not_found` | no existe el archivo o la carpeta |
 
 Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
 
