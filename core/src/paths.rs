@@ -146,7 +146,9 @@ pub fn safe_join(base: &Path, rel: &str) -> Result<PathBuf> {
     let mut any = false;
     for comp in rel_path.components() {
         match comp {
-            Component::Normal(c) => {
+            // En Windows, «C:» o «c:..» en medio salen como Normal, pero
+            // `push` de una ruta con unidad sustituye `out` entero.
+            Component::Normal(c) if is_plain_relative(Path::new(c)) => {
                 out.push(c);
                 any = true;
             }
@@ -222,6 +224,10 @@ mod tests {
         );
         assert_eq!(safe_join(base, "./x").unwrap(), PathBuf::from("/base/x"));
         for bad in ["../x", "a/../../x", "/etc/passwd", "", ".", "a\\..\\b"] {
+            assert!(safe_join(base, bad).is_err(), "{bad:?}");
+        }
+        #[cfg(windows)]
+        for bad in ["a/C:/x", "mods/C:/x.jar", "28y//c:..", ".//c:..", "a/C:", "C:x"] {
             assert!(safe_join(base, bad).is_err(), "{bad:?}");
         }
     }
