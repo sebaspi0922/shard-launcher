@@ -4,6 +4,8 @@
 //! puede lanzar sin red.
 
 pub mod library;
+#[cfg(test)]
+mod props;
 pub mod rules;
 pub mod version;
 
