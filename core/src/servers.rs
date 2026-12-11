@@ -296,6 +296,7 @@ fn parse_servers_dat(bytes: &[u8]) -> std::result::Result<Vec<(String, String)>,
     } else {
         bytes
     };
+    crate::nbt::check(bytes)?;
     let file: DatFile = fastnbt::from_bytes(bytes).map_err(|e| e.to_string())?;
     Ok(file
         .servers
@@ -1566,4 +1567,150 @@ mod tests {
         let empty = fastnbt::to_bytes(&json!({})).unwrap();
         assert!(parse_servers_dat(&empty).unwrap().is_empty());
     }
+}
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, json_value, weird_string};
+
+    /// NBT de un compuesto raíz con una lista o array de longitud declarada `len`.
+    fn nbt_with_len(tag: u8, elem: Option<u8>, len: i32) -> Vec<u8> {
+        let mut b = vec![0x0a, 0, 0, tag, 0, 7];
+        b.extend_from_slice(b"servers");
+        if let Some(e) = elem {
+            b.push(e);
+        }
+        b.extend_from_slice(&len.to_be_bytes());
+        b.extend_from_slice(&[0; 16]);
+        b
+    }
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        #[test]
+        fn varint_de_ida_y_vuelta(v in any::<i32>()) {
+            let enc = encode_varint(v);
+            prop_assert!(enc.len() <= 5);
+            prop_assert_eq!(decode_varint(&enc), Some((v, enc.len())));
+        }
+
+        #[test]
+        fn varint_con_bytes_cualquiera(bytes in prop::collection::vec(any::<u8>(), 0..8)) {
+            if let Some((v, used)) = decode_varint(&bytes) {
+                prop_assert!((1..=5).contains(&used));
+                // Puede venir sin normalizar (`80 00` es 0): se compara el valor.
+                prop_assert_eq!(decode_varint(&encode_varint(v)).map(|(x, _)| x), Some(v));
+            }
+        }
+
+        /// Lo que se acepta como dirección se vuelve a escribir y leer igual.
+        #[test]
+        fn direcciones(s in prop_oneof![
+            weird_string(),
+            "\\[?[a-z0-9.:]{0,12}\\]?(:[0-9]{0,6})?",
+        ]) {
+            if let Ok((host, port)) = split_address(&s) {
+                prop_assert!(!host.is_empty());
+                if let Some(p) = port {
+                    prop_assert_eq!(split_address(&display_endpoint(&host, p)).unwrap(), (host, Some(p)));
+                }
+            }
+            let _ = crate::launch::parse_server(&s);
+        }
+
+        #[test]
+        fn servers_dat_con_bytes_cualquiera(
+            mut bytes in prop_oneof![
+                prop::collection::vec(any::<u8>(), 0..256),
+                // Casi NBT: etiquetas y longitudes pequeñas tras un compuesto raíz.
+                prop::collection::vec(prop::sample::select(&[0u8, 0, 0, 1, 1, 8, 9, 10, 11, b'x'][..]), 0..64)
+                    .prop_map(|b| [&[0x0a, 0, 0][..], &b].concat()),
+            ],
+            gz in any::<bool>(),
+        ) {
+            if gz {
+                use std::io::Write;
+                let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                e.write_all(&bytes).unwrap();
+                bytes = e.finish().unwrap();
+            }
+            let _ = parse_servers_dat(&bytes);
+        }
+
+        #[test]
+        fn respuesta_de_estado_cualquiera(
+            data in prop::collection::vec(any::<u8>(), 0..64),
+            json in json_value(),
+            extra in -3i32..3,
+        ) {
+            let _ = parse_status_payload(&data);
+            let text = json.to_string();
+            let mut framed = encode_varint((text.len() as i32).saturating_add(extra));
+            framed.extend_from_slice(text.as_bytes());
+            if let Ok(v) = parse_status_payload(&framed) {
+                let _ = status_from_json(&v, "x", String::new());
+            }
+            let _ = chat_to_plain(&json);
+        }
+
+        #[test]
+        fn textos_con_codigos(s in "[§a-z0-9 \\n]{0,40}|\\PC{0,40}") {
+            let plain = strip_legacy_codes(&s);
+            prop_assert!(!plain.contains('§'));
+            let _ = parse_favicon(&s);
+            let _ = parse_favicon(&format!("{FAVICON_PREFIX}{s}"));
+        }
+    }
+
+    /// Una lista o array que declara 2^31-1 elementos y no los trae: error, sin
+    /// reservar gigas.
+    #[test]
+    fn servers_dat_con_longitudes_enormes() {
+        for (tag, elem) in [(9, Some(10)), (9, Some(1)), (7, None), (11, None), (12, None)] {
+            for len in [i32::MAX, -1, i32::MIN] {
+                let _ = parse_servers_dat(&nbt_with_len(tag, elem, len));
+            }
+        }
+    }
+
+    /// Una lista de `End` no vacía en un campo que no se lee: fastnbt llegaba a
+    /// un `unreachable!()`.
+    #[test]
+    fn servers_dat_con_lista_de_end_en_un_campo_ignorado() {
+        let bytes = [0x0a, 0, 0, 0x09, 0, 1, b'x', 0x00, 0, 0, 0, 1, 0x00];
+        assert!(parse_servers_dat(&bytes).is_err());
+    }
+
+    /// Compuestos o listas anidados sin fin: error, sin desbordar la pila.
+    #[test]
+    fn servers_dat_muy_anidado() {
+        let depth = 100_000;
+        let mut compounds = vec![0x0a, 0, 0];
+        for _ in 0..depth {
+            compounds.extend_from_slice(&[0x0a, 0, 1, b'x']);
+        }
+        let mut lists = vec![0x0a, 0, 0, 0x09, 0, 1, b'x'];
+        for _ in 0..depth {
+            lists.extend_from_slice(&[0x09, 0, 0, 0, 1]);
+        }
+        for bytes in [compounds, lists] {
+            assert!(parse_servers_dat(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn chat_muy_anidado() {
+        // serde_json corta en 128 niveles; por debajo, `push_chat` corta en 32.
+        let deep = |n: usize| {
+            format!("{}\"x\"{}", r#"{"text":"a","extra":["#.repeat(n), "]}".repeat(n))
+        };
+        assert!(serde_json::from_str::<Value>(&deep(10_000)).is_err());
+        let v: Value = serde_json::from_str(&deep(60)).unwrap();
+        assert!(chat_to_plain(&v).starts_with("aaa"));
+    }
+
 }

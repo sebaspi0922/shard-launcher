@@ -20,6 +20,7 @@ pub mod launcher;
 pub mod loader;
 pub mod logs;
 pub mod meta;
+mod nbt;
 pub mod net;
 pub mod paths;
 #[cfg(test)]
