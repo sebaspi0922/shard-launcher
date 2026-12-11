@@ -13,6 +13,7 @@ import { ErrorNote } from "../../components/feedback.slint";
 import { Panel } from "../../components/panels.slint";
 import { Switch, MemorySlider } from "../../components/controls.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
+import { FocusRings } from "../../components/focus.slint";
 
 export global InstSettingsState {
     // `false` hasta que llega la instancia completa.
@@ -127,6 +128,7 @@ component ArgsField inherits Rectangle {
         enabled: root.enabled;
         accessible-role: none;
         edited => { root.edited(); }
+        changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
     }
 }
 

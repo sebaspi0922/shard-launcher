@@ -14,9 +14,10 @@
 import { Palette, Theme } from "../theme.slint";
 
 // Si el foco lo tiene un `FocusRing` (y no un campo de texto o nadie). Si el
-// control enfocado desaparece se queda en true: el clic siguiente se lleva
-// el foco, como en un navegador.
-global FocusRings {
+// control enfocado desaparece, Slint no le manda `focus-lost` y se queda en
+// true: por eso cada campo de texto lo pone a false al tomar el foco
+// (`changed has-focus`), o el clic siguiente en un botón se lo quitaría.
+export global FocusRings {
     in-out property <bool> focused;
 }
 

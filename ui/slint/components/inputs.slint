@@ -2,6 +2,7 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icon, Txt } from "base.slint";
+import { FocusRings } from "focus.slint";
 
 // Desplazamiento horizontal de un TextInput de una línea dentro de un
 // recorte de ancho `view`, como LineEditBase de Slint 1.19 (TextInput no se
@@ -92,6 +93,7 @@ export component TextField inherits Rectangle {
             cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
             edited => { root.edited(self.text); }
             accepted => { root.accepted(self.text); }
+            changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
         }
     }
     if clearable && text != "": Rectangle {
@@ -216,6 +218,7 @@ export component LabeledField inherits VerticalLayout {
                 cursor-position-changed(p) => { self.computed-x = TextScroll.follow(self.computed-x, p.x, self.text-cursor-width, parent.width); }
                 edited => { root.edited(self.text); }
                 accepted => { root.accepted(self.text); }
+                changed has-focus => { if self.has-focus { FocusRings.focused = false; } }
             }
         }
     }

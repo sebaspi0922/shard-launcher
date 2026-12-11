@@ -20,7 +20,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
-use shard_ui::{ContentState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu, ServersState};
+use shard_ui::{AccountsState, ContentState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu, ServersState};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
@@ -342,6 +342,33 @@ fn menu_con_flechas() {
     assert!(!st.get_menu_open(), "Intro activa la entrada");
 }
 
+/// Si el control enfocado desaparece (Intro en «Cancelar» cierra el
+/// diálogo), un campo que toma el foco después lo conserva al pulsar un
+/// botón: lo que se escribe sigue llegando al campo.
+fn foco_tras_cerrar_dialogo() {
+    let a = app(Route::Home);
+    a.ui.set_close_dialog_open(true);
+    settle();
+    tab_hasta(&a.ui, 120, |f| f.nombre() == "Cancelar").expect("Tab llega a «Cancelar»");
+    teclado::enter(&a.ui);
+    assert!(!a.ui.get_close_dialog_open());
+    a.ui.global::<AccountsState>().invoke_add_offline();
+    settle();
+    for c in ["a", "b"] {
+        teclado::pulsar_texto(&a.ui, &[], c);
+    }
+    ElementHandle::find_by_accessible_label(&a.ui, "Añadir").next().unwrap().mock_single_click(PointerEventButton::Left);
+    settle();
+    assert!(a.rec.take().is_empty(), "nombre corto: no se pide nada");
+    let f = teclado::focused(&a.ui);
+    assert!(f.as_ref().is_some_and(|f| f.elemento.starts_with("TextInput")), "el campo conserva el foco: {f:?}");
+    for c in ["c", "_", "9"] {
+        teclado::pulsar_texto(&a.ui, &[], c);
+    }
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["offline abc_9"]);
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -362,4 +389,5 @@ fn recorridos_con_tab() {
     deshabilitado_con_foco();
     desplegable_con_teclado();
     menu_con_flechas();
+    foco_tras_cerrar_dialogo();
 }
