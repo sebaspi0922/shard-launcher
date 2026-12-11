@@ -205,3 +205,40 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::proptest_util::{config, tricky_path};
+
+    fn base() -> PathBuf {
+        std::env::temp_dir().join("shard-base")
+    }
+
+    proptest! {
+        #![proptest_config(config(512))]
+
+        /// Lo que `safe_join` acepta queda siempre dentro de `base`.
+        #[test]
+        fn safe_join_no_sale_de_la_base(rel in prop_oneof![tricky_path(), "\\PC{0,30}"]) {
+            let base = base();
+            if let Ok(out) = safe_join(&base, &rel) {
+                let tail = out.strip_prefix(&base).expect("dentro de la base");
+                prop_assert!(!tail.as_os_str().is_empty());
+                prop_assert!(tail.components().all(|c| matches!(c, Component::Normal(_))));
+                prop_assert!(!rel.contains('\\'));
+            }
+        }
+
+        #[test]
+        fn single_segment_es_un_solo_nombre(name in prop_oneof![tricky_path(), "\\PC{0,12}"]) {
+            if let Ok(n) = single_segment(&name) {
+                let base = base();
+                let joined = base.join(n);
+                prop_assert_eq!(joined.parent(), Some(base.as_path()));
+            }
+        }
+    }
+}

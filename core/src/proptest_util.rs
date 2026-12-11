@@ -67,3 +67,32 @@ pub fn json_object_with(keys: &'static [&'static str]) -> impl Strategy<Value = 
             Value::Object(obj)
         })
 }
+
+/// Rutas hechas de trozos peligrosos con `/` o `\`.
+pub fn tricky_path() -> impl Strategy<Value = String> {
+    let seg = prop_oneof![
+        Just(String::new()),
+        Just(".".to_owned()),
+        Just("..".to_owned()),
+        Just("...".to_owned()),
+        Just("C:".to_owned()),
+        Just("c:..".to_owned()),
+        Just("\\\\?\\C:".to_owned()),
+        Just("~".to_owned()),
+        Just("a\0b".to_owned()),
+        "[a-zA-Z0-9 ._-]{1,6}",
+        "\\PC{1,4}",
+    ];
+    (
+        prop::collection::vec((seg, prop::sample::select(&["/", "\\", "//"][..])), 0..6),
+        any::<bool>(),
+    )
+        .prop_map(|(parts, abs)| {
+            let mut s = if abs { "/".to_owned() } else { String::new() };
+            for (seg, sep) in parts {
+                s.push_str(&seg);
+                s.push_str(sep);
+            }
+            s.trim_end_matches(['/', '\\']).to_owned()
+        })
+}
