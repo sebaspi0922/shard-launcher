@@ -63,45 +63,515 @@ mod tests {
         assert_eq!(resolve(None, None), "es");
     }
 
-    /// Claves de `@tr("…")` en todos los .slint (las de plural aparecen dos
-    /// veces con la misma clave).
-    fn tr_keys(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                tr_keys(&p, out);
-            } else if p.extension().is_some_and(|x| x == "slint") {
-                let src = std::fs::read_to_string(&p).unwrap();
-                for (i, _) in src.match_indices("@tr(\"") {
-                    let rest = &src[i + 5..];
-                    let key = &rest[..rest.find('"').unwrap()];
-                    out.push((p.display().to_string(), key.to_owned()));
-                }
+    /// `(archivo:línea, clave)` de cada `@tr("…")` de los .slint (las de
+    /// plural aparecen dos veces con la misma clave).
+    fn tr_keys() -> Vec<(String, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        slint_files(&root.join("slint"), &mut files);
+        let mut out = Vec::new();
+        for p in files {
+            let src = std::fs::read_to_string(&p).unwrap();
+            let shown = p.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            for (i, _) in src.match_indices("@tr(\"") {
+                let rest = &src[i + 5..];
+                let key = &rest[..rest.find('"').unwrap()];
+                let line = src[..i].matches('\n').count() + 1;
+                out.push((format!("{shown}:{line}"), key.to_owned()));
             }
+        }
+        out
+    }
+
+    /// Por qué `key`, usada en `at`, no vale en `lang` (si no vale).
+    /// `<clave>.zero` es el caso `=0` de un plural.
+    fn falta(lang: &str, at: &str, key: &str) -> Option<String> {
+        let base = key.strip_suffix(".zero").unwrap_or(key);
+        match table(lang).get(base) {
+            None => Some(format!("{at}: «{key}» no está en app_{lang}.arb")),
+            Some(m) if key.ends_with(".zero") && !m.contains("=0{") => Some(format!("{at}: «{base}» no tiene caso =0 en app_{lang}.arb")),
+            Some(_) => None,
         }
     }
 
     #[test]
     fn toda_clave_de_la_ui_existe_en_los_dos_arb() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("slint");
-        let mut keys = Vec::new();
-        tr_keys(&dir, &mut keys);
+        let keys = tr_keys();
         assert!(keys.len() > 30, "solo {} claves: ¿cambió la ruta?", keys.len());
+        let mut errs = Vec::new();
         for lang in LANGS {
-            for (file, key) in &keys {
-                // `<clave>.zero` sale del caso `=0` de un plural.
-                let base = key.strip_suffix(".zero").unwrap_or(key);
-                assert!(table(lang).contains_key(base), "{file}: «{key}» no está en app_{lang}.arb");
-                if key.ends_with(".zero") {
-                    assert!(table(lang)[base].contains("=0{"), "{file}: «{base}» no tiene caso =0");
-                }
+            for (at, key) in &keys {
+                errs.extend(falta(lang, at, key));
             }
         }
+        sin_errores("claves de @tr que faltan", errs);
     }
 
     #[test]
     fn textos_de_rust() {
         assert_eq!(text("es", "loaderCustom"), "Personalizado");
         assert_eq!(text("en", "loaderCustom"), "Custom");
+    }
+
+    // --- Coherencia de los ARB y de quien los usa ---------------------------
+    // Si falta una clave, la app no cae al español: enseña la clave. Por eso
+    // los fallos de abajo dicen archivo:línea y clave.
+
+    fn arb_src(lang: &str) -> &'static str {
+        match lang {
+            "en" => include_str!("../../app/lib/l10n/app_en.arb"),
+            _ => include_str!("../../app/lib/l10n/app_es.arb"),
+        }
+    }
+
+    fn arb(lang: &str) -> Vec<(String, String)> {
+        crate::arb::parse_arb(arb_src(lang)).unwrap_or_else(|e| panic!("app_{lang}.arb: {e}"))
+    }
+
+    /// `app/lib/l10n/app_<lang>.arb:<línea>` de una clave.
+    fn donde(lang: &str, key: &str) -> String {
+        let pat = format!("\"{key}\":");
+        let line = arb_src(lang).lines().position(|l| l.trim_start().starts_with(&pat)).map_or(0, |i| i + 1);
+        format!("app/lib/l10n/app_{lang}.arb:{line}")
+    }
+
+    /// Falla con todos los problemas a la vez, uno por línea.
+    fn sin_errores(what: &str, errs: Vec<String>) {
+        assert!(errs.is_empty(), "{what} ({}):\n{}", errs.len(), errs.join("\n"));
+    }
+
+    #[test]
+    fn los_dos_arb_tienen_las_mismas_claves_y_ninguna_vacia() {
+        let mut errs = Vec::new();
+        for (lang, other) in [("es", "en"), ("en", "es")] {
+            let theirs = arb(other).into_iter().map(|(k, _)| k).collect::<std::collections::HashSet<_>>();
+            for (key, msg) in arb(lang) {
+                if !theirs.contains(&key) {
+                    errs.push(format!("{}: «{key}» no está en app_{other}.arb", donde(lang, &key)));
+                }
+                if msg.trim().is_empty() {
+                    errs.push(format!("{}: «{key}» está vacía", donde(lang, &key)));
+                }
+            }
+        }
+        sin_errores("claves de los ARB", errs);
+    }
+
+    #[test]
+    fn argumentos_y_plurales_iguales_en_los_dos_arb() {
+        let en: HashMap<_, _> = arb("en").into_iter().collect();
+        let mut errs = Vec::new();
+        for (key, es) in arb("es") {
+            let Some(en) = en.get(&key) else { continue }; // lo cuenta el test de claves
+            match (crate::arb::firma(&es), crate::arb::firma(en)) {
+                (Ok(a), Ok(b)) if a == b => {}
+                (Ok(a), Ok(b)) => errs.push(format!(
+                    "{}: «{key}» no coincide con es ({})\n    es: {a:?}\n    en: {b:?}",
+                    donde("en", &key),
+                    donde("es", &key)
+                )),
+                (Err(e), _) => errs.push(format!("{}: «{key}»: {e}", donde("es", &key))),
+                (_, Err(e)) => errs.push(format!("{}: «{key}»: {e}", donde("en", &key))),
+            }
+        }
+        sin_errores("argumentos o plurales distintos", errs);
+    }
+
+    /// Claves con el mismo texto en es y en a propósito.
+    const IGUALES_EN_ES: &[&str] = &[
+        // Marcas y nombres propios.
+        "accountMicrosoft", "settingsCurseforge", "settingsDiscord", "firstRunRoxy", "styleSebaspi", "appearanceAurora",
+        "loaderVanilla", "settingsJava", "doctorTitle", "firstRunFeatureDoctor",
+        // Términos de Minecraft que en español se usan tal cual.
+        "navSkins", "skinsTitle", "kindMod", "kindMods", "kindShader", "kindShaders", "kindDatapack", "kindDatapacks",
+        "kindModpack", "kindModpacks", "modpackFiles", "sectionMods", "sectionShaderpacks", "createSnapshots", "createLoader",
+        "filterLoader", "createHorizonBuild", "worldHardcore", "releaseBeta", "accountOffline", "logLevelInfo",
+        "appearanceAccentAuto",
+        // Palabras iguales en los dos idiomas.
+        "isGeneral", "settingsGeneral", "isMemoryGlobal", "diffNormal", "modpackFromUrl", "skinsFromUrl",
+        // Solo números y unidades.
+        "playtimeHours", "playtimeMinutes", "playtimeHoursMinutes", "playtimeNone", "memoryGb", "backupKeepCount",
+        "serverPing", "serverPlayersText",
+    ];
+
+    #[test]
+    fn en_no_copia_el_texto_en_espanol() {
+        let es: HashMap<_, _> = arb("es").into_iter().collect();
+        let errs = arb("en")
+            .into_iter()
+            .filter(|(k, v)| es.get(k) == Some(v) && !IGUALES_EN_ES.contains(&k.as_str()))
+            .map(|(k, v)| format!("{}: «{k}» = «{v}», igual que en es (tradúcelo o añádelo a IGUALES_EN_ES con su motivo)", donde("en", &k)))
+            .collect();
+        sin_errores("textos de en copiados de es", errs);
+    }
+
+    /// Archivos `.rs` de `ui/src` sin los datos de ejemplo.
+    fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.file_stem().is_some_and(|s| s == "fixtures") {
+                continue;
+            }
+            if p.is_dir() {
+                rust_sources(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// Llamada que recibe el literal: nombre de la función del `(` sin cerrar
+    /// más cercano antes de él (`text` en `i18n::text(&s.lang(), "copied")`).
+    fn callee(before: &str) -> &str {
+        let mut depth = 0;
+        for (i, c) in before.char_indices().rev() {
+            match c {
+                ')' => depth += 1,
+                '(' if depth > 0 => depth -= 1,
+                '(' => {
+                    let name = &before[..i];
+                    let start = name.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |j| j + 1);
+                    return &name[start..];
+                }
+                _ => {}
+            }
+        }
+        ""
+    }
+
+    /// Literales con forma de clave del ARB en código Rust: `(línea, clave)`.
+    /// Cuenta todo `"camelCase"` (con `.zero` opcional) y las claves de una
+    /// palabra (`"copied"`) cuando van a `text`, `t`, `message` o `toast`.
+    fn rust_keys(src: &str) -> Vec<(usize, String)> {
+        let is_camel = |k: &str| {
+            let k = k.strip_suffix(".zero").unwrap_or(k);
+            k.starts_with(|c: char| c.is_ascii_lowercase())
+                && k.chars().all(|c| c.is_ascii_alphanumeric())
+                && k.chars().any(|c| c.is_ascii_uppercase())
+        };
+        let mut out = Vec::new();
+        // El módulo de tests (siempre al final del archivo) usa claves de
+        // mentira. Sin `\r`: en Windows git puede dejar los .rs con CRLF.
+        let src = src.replace("\r\n", "\n");
+        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        for (n, line) in code.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            let mut rest = line;
+            while let Some(i) = rest.find('"') {
+                let after = &rest[i + 1..];
+                let Some(j) = after.find('"') else { break };
+                let lit = &after[..j];
+                let word = !lit.is_empty() && lit.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+                let before = &line[..line.len() - rest.len() + i];
+                let single = lit.chars().all(|c| c.is_ascii_lowercase());
+                if word && (is_camel(lit) || (single && matches!(callee(before), "text" | "t" | "message" | "toast"))) {
+                    out.push((n + 1, lit.to_owned()));
+                }
+                // Si no era un literal de una palabra, este `"` cerraba otro.
+                rest = if word { &after[j + 1..] } else { after };
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn toda_clave_de_rust_existe_en_los_dos_arb() {
+        // Literales con forma de clave que no lo son.
+        const NO_SON_CLAVES: [&str; 5] = [
+            // Paquetes del sistema en el aviso de bibliotecas (libs_linux.rs).
+            "libX11", "libXcursor", "libXcursor1", "libXi", "libXi6",
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_sources(&root.join("src"), &mut files);
+        let (mut errs, mut seen) = (Vec::new(), 0);
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap();
+            let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            for (line, key) in rust_keys(&src) {
+                if NO_SON_CLAVES.contains(&key.as_str()) {
+                    continue;
+                }
+                seen += 1;
+                for lang in LANGS {
+                    errs.extend(falta(lang, &format!("{shown}:{line}"), &key));
+                }
+            }
+        }
+        assert!(seen > 100, "solo {seen} claves desde Rust: ¿cambió la ruta o la forma de llamar?");
+        sin_errores("claves usadas desde Rust que faltan", errs);
+    }
+
+    #[test]
+    fn rust_keys_reconoce_las_formas_de_uso() {
+        let src = "let a = i18n::text(&s.shell.lang(), \"copied\");\n\
+                   let b = t(\"settingsJava\"); let c = \"no es clave\";\n\
+                   // \"comentarioIgnorado\"\n\
+                   x.toast(\"saved\", false); let d = \"plain\"; let e = \"trashDaysLeft.zero\";\n\
+                   #[cfg(test)]\nmod tests { \"claveDeMentira\" }";
+        let keys: Vec<_> = rust_keys(src).into_iter().map(|(l, k)| format!("{l}:{k}")).collect();
+        assert_eq!(keys, ["1:copied", "2:settingsJava", "4:saved", "4:trashDaysLeft.zero"]);
+    }
+
+    // --- Texto en duro en los .slint ------------------------------------------
+
+    /// Literales con letras que se dejan en los .slint a propósito.
+    const SLINT_EN_DURO_OK: &[&str] = &[
+        // Marcas y nombres propios.
+        "Shard",
+        "Modrinth",
+        "CurseForge",
+        // Cada idioma se nombra en su propia lengua (selector de primera ejecución).
+        "Español",
+        "España · Latinoamérica",
+        "English",
+        "United Kingdom · United States",
+        // Términos técnicos y ejemplos de campos.
+        "URL",
+        "Java ",
+        "-XX:+UseG1GC",
+        "play.example.net:25565",
+        "https://cdn.modrinth.com/…/pack.mrpack",
+        "https://…/skin.png",
+        // Nombre de la build de Horizon (la versión fija es un pendiente aparte).
+        "Horizon · Minecraft 26.3",
+    ];
+
+    /// ¿Es una propiedad que acaba en texto visible o leído por el lector de
+    /// pantalla? Las que traducen en algún .slint se suman en `slint_tr_props`.
+    fn visible_prop(name: &str) -> bool {
+        const PROPS: [&str; 18] = [
+            "text", "title", "label", "placeholder", "tip", "tooltip", "hint", "helper", "body", "subtitle", "message", "action", "caption",
+            "description", "primary", "eyebrow", "prefix", "detail",
+        ];
+        PROPS.contains(&name) || ["-text", "-label", "-title", "-description", "-hint", "-tooltip", "-message"].iter().any(|s| name.ends_with(s))
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Tok {
+        Ident(String),
+        Str(String),
+        Punct(char),
+    }
+
+    /// Tokens de un .slint con su línea (sin comentarios `//`).
+    fn slint_tokens(src: &str) -> Vec<(usize, Tok)> {
+        let mut out = Vec::new();
+        let mut it = src.chars().peekable();
+        let mut line = 1;
+        while let Some(c) = it.next() {
+            match c {
+                '\n' => line += 1,
+                '/' if it.peek() == Some(&'/') => {
+                    while it.peek().is_some_and(|c| *c != '\n') {
+                        it.next();
+                    }
+                }
+                '"' => {
+                    let (start, mut s) = (line, String::new());
+                    while let Some(c) = it.next() {
+                        match c {
+                            '"' => break,
+                            '\\' => {
+                                s.push(c);
+                                s.extend(it.next());
+                            }
+                            '\n' => {
+                                line += 1;
+                                s.push(c);
+                            }
+                            _ => s.push(c),
+                        }
+                    }
+                    out.push((start, Tok::Str(s)));
+                }
+                c if c.is_alphanumeric() || c == '_' => {
+                    let mut s = String::from(c);
+                    while let Some(&c) = it.peek().filter(|c| c.is_alphanumeric() || **c == '_' || **c == '-') {
+                        s.push(c);
+                        it.next();
+                    }
+                    out.push((line, Tok::Ident(s)));
+                }
+                c if c.is_whitespace() => {}
+                c => out.push((line, Tok::Punct(c))),
+            }
+        }
+        out
+    }
+
+    /// ¿Tiene letras un literal de Slint, sin contar `\u{…}` (iconos)?
+    fn has_letters(lit: &str) -> bool {
+        let mut rest = lit;
+        let mut plain = String::new();
+        while let Some(i) = rest.find("\\u{") {
+            plain.push_str(&rest[..i]);
+            rest = rest[i..].find('}').map_or("", |j| &rest[i + j + 1..]);
+        }
+        plain.push_str(rest);
+        plain.chars().any(char::is_alphabetic)
+    }
+
+    /// Enlaces `prop: expr` de un .slint: `(índice, propiedad, fin de la
+    /// expresión, ¿campo de un struct literal?)`.
+    fn slint_bindings(toks: &[(usize, Tok)]) -> Vec<(usize, &str, usize, bool)> {
+        use Tok::*;
+        // Pila de aperturas: `{` de struct literal si viene tras `[`, `(` o `,`.
+        let (mut stack, mut in_struct) = (Vec::new(), vec![false; toks.len()]);
+        for i in 0..toks.len() {
+            in_struct[i] = stack.last() == Some(&true);
+            match &toks[i].1 {
+                Punct('{') => stack.push(i > 0 && matches!(toks[i - 1].1, Punct('[' | '(' | ','))),
+                Punct('[' | '(') => stack.push(false),
+                Punct('}' | ']' | ')') => drop(stack.pop()),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for i in 0..toks.len() {
+            let (Ident(name), Some((_, Punct(':'))), next) = (&toks[i].1, toks.get(i + 1), toks.get(i + 2)) else { continue };
+            // `x := Elem` no es un enlace, ni `c ? a : b` (tras `?`, `(`, `!`…)
+            // ni `if n > 0: Elem`; `>` solo vale si cierra `property <tipo>`.
+            let start = i == 0
+                || matches!(toks[i - 1].1, Punct(';' | '{' | '}' | ','))
+                || (toks[i - 1].1 == Punct('>') && toks[i.saturating_sub(8)..i].iter().any(|t| t.1 == Ident("property".into())));
+            if !start || !name.starts_with(char::is_alphabetic) || matches!(next, Some((_, Punct('=')))) {
+                continue;
+            }
+            // La expresión acaba en `;` o `,` de su nivel, o al cerrar el bloque.
+            let (mut depth, mut end) = (0, toks.len());
+            for j in i + 2..toks.len() {
+                match &toks[j].1 {
+                    Punct('(' | '[' | '{') => depth += 1,
+                    Punct(')' | ']' | '}' | ';' | ',') if depth == 0 => {
+                        end = j;
+                        break;
+                    }
+                    Punct(')' | ']' | '}') => depth -= 1,
+                    _ => {}
+                }
+            }
+            out.push((i, name.as_str(), end, in_struct[i]));
+        }
+        out
+    }
+
+    /// Propiedades que reciben `@tr(` en algún enlace: si una traduce, pinta
+    /// texto, aunque no esté en `visible_prop` (`primary`, `eyebrow`…). No
+    /// cuenta el `@tr` dentro de `[…]` o `{…}` (`items: [{ label: @tr(…) }]`).
+    fn slint_tr_props(src: &str) -> std::collections::HashSet<String> {
+        use Tok::*;
+        let toks = slint_tokens(src);
+        let tr_arriba = |expr: &[(usize, Tok)]| {
+            let mut depth = 0;
+            (0..expr.len()).any(|k| {
+                match expr[k].1 {
+                    Punct('[' | '{') => depth += 1,
+                    Punct(']' | '}') => depth -= 1,
+                    _ => {}
+                }
+                depth == 0 && expr[k].1 == Punct('@') && expr.get(k + 1).is_some_and(|t| t.1 == Ident("tr".into()))
+            })
+        };
+        slint_bindings(&toks)
+            .into_iter()
+            .filter(|&(i, _, end, _)| tr_arriba(&toks[i + 2..end]))
+            .map(|(_, name, _, _)| name.to_string())
+            .collect()
+    }
+
+    /// Literales con letras en propiedades de texto visible (las de
+    /// `visible_prop` y las de `tr_props`) y fuera del msgid de `@tr`:
+    /// `(línea, propiedad, literal)`. De `tr_props` no se miran los campos de
+    /// struct literal (`{ value: "mod", label: … }`: `value` es un id).
+    fn slint_hardcoded(src: &str, tr_props: &std::collections::HashSet<String>) -> Vec<(usize, String, String)> {
+        use Tok::*;
+        let toks = slint_tokens(src);
+        let mut out = Vec::new();
+        for (i, name, end, in_struct) in slint_bindings(&toks) {
+            if !visible_prop(name) && (in_struct || !tr_props.contains(name)) {
+                continue;
+            }
+            for j in i + 2..end {
+                let Str(s) = &toks[j].1 else { continue };
+                let prev = |k: usize| toks.get(j.wrapping_sub(k)).map(|t| &t.1);
+                // msgid de `@tr("k")` o de su plural `@tr("k" | "k" % n)`.
+                let msgid = matches!((prev(3), prev(2), prev(1)), (Some(Punct('@')), Some(Ident(t)), Some(Punct('('))) if t == "tr")
+                    || matches!(prev(1), Some(Punct('|')));
+                // Comparaciones: `kind == "mod" ? … : …`.
+                let cmp = matches!(prev(1), Some(Punct('='))) || matches!(toks.get(j + 1).map(|t| &t.1), Some(Punct('=' | '!')));
+                if !msgid && !cmp && has_letters(s) {
+                    out.push((toks[j].0, name.to_string(), s.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn slint_hardcoded_reconoce_los_casos() {
+        let src = r#"
+            Txt { text: "Hola"; }  // text: "comentario"
+            Txt { text: @tr("navHome"); title: @tr("k" | "k" % n); }
+            Txt { text: kind == "mod" ? @tr("kindMod") : "Otro"; }
+            Icon { glyph: "\u{e873}"; label: "\u{e893}"; }
+            Pills { items: [{ value: "mod", label: "Mods" }]; }
+            Row { accessible-label: @tr("x", "Shard"); in property <string> placeholder-text: "Buscar"; }
+            Num { text: "1.21.4"; }
+        "#;
+        let got: Vec<_> = slint_hardcoded(src, &slint_tr_props(src)).into_iter().map(|(l, p, s)| format!("{l}:{p}:{s}")).collect();
+        assert_eq!(got, ["2:text:Hola", "4:text:Otro", "6:label:Mods", "7:accessible-label:Shard", "7:placeholder-text:Buscar"]);
+    }
+
+    #[test]
+    fn slint_hardcoded_mira_las_propiedades_que_traducen_en_otro_sitio() {
+        // `primary`, `eyebrow` y `value` no están en `visible_prop`, pero
+        // reciben `@tr` en algún enlace: un literal en ellas es texto en duro.
+        let src = r#"
+            A { primary: @tr("firstRunStart"); eyebrow: cond ? @tr("k") : ""; }
+            B { primary: "Empezar"; eyebrow: "Bienvenida"; }
+            C { value: @tr("k"); }
+            D { value: "Versión"; options: [{ value: "modrinth", label: "Modrinth" }]; }
+            E { kind: "mod"; items: [{ id: "mod", label: @tr("k") }]; }
+            F { items: [{ id: "shader", label: @tr("k") }]; }
+            if n > 0: G { kind: c ? primary : "pill"; }
+        "#;
+        let props = slint_tr_props(src);
+        let got: Vec<_> = slint_hardcoded(src, &props).into_iter().map(|(l, p, s)| format!("{l}:{p}:{s}")).collect();
+        assert_eq!(got, ["3:primary:Empezar", "3:eyebrow:Bienvenida", "5:value:Versión", "5:label:Modrinth"]);
+    }
+
+    fn slint_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                slint_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "slint") {
+                out.push(p);
+            }
+        }
+    }
+
+    #[test]
+    fn ningun_slint_lleva_texto_visible_en_duro() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        slint_files(&root.join("slint"), &mut files);
+        assert!(files.len() > 10, "solo {} .slint: ¿cambió la ruta?", files.len());
+        let srcs: Vec<_> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+        // Toda propiedad que traduce en algún .slint cuenta como visible en todos.
+        let tr_props = srcs.iter().flat_map(|s| slint_tr_props(s)).collect();
+        let mut errs = Vec::new();
+        for (file, src) in files.iter().zip(&srcs) {
+            let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            for (line, prop, lit) in slint_hardcoded(src, &tr_props) {
+                if !SLINT_EN_DURO_OK.contains(&lit.as_str()) {
+                    errs.push(format!("{shown}:{line}: {prop}: \"{lit}\" (usa @tr con una clave del ARB o añádelo a SLINT_EN_DURO_OK con su motivo)"));
+                }
+            }
+        }
+        sin_errores("texto en duro en los .slint", errs);
     }
 }
