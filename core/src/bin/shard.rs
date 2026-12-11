@@ -813,6 +813,7 @@ async fn main() -> ExitCode {
     }
     let cli = Cli::parse();
     init_tracing(cli.verbose);
+    let verbose = cli.verbose > 0;
     let out = Out::new(cli.json);
     match run(cli, &out).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -822,22 +823,35 @@ async fn main() -> ExitCode {
                 println!("{}", error_json(&e, &out));
             } else {
                 eprintln!("error: {e}");
+                if verbose {
+                    eprintln!("detalle: {}", e.detail());
+                }
             }
             ExitCode::from(code)
         }
     }
 }
 
-/// El error de una orden con `--json` (docs/cli-json.md).
-fn error_json(e: &Error, out: &Out) -> serde_json::Value {
+/// Lo común al error de la CLI y al de MCP (docs/cli-json.md).
+fn error_body(e: &Error) -> serde_json::Value {
     let mut body = serde_json::json!({
         "error": e.kind(),
         "message": e.to_string(),
-        "exit_code": exit_code(e),
+        "detail": e.detail(),
     });
+    if let Some(cause) = e.cause() {
+        body["cause"] = serde_json::json!(cause);
+    }
     if let Error::AmbiguousInstance { candidates, .. } = e {
         body["candidates"] = serde_json::json!(candidates);
     }
+    body
+}
+
+/// El error de una orden con `--json` (docs/cli-json.md).
+fn error_json(e: &Error, out: &Out) -> serde_json::Value {
+    let mut body = error_body(e);
+    body["exit_code"] = serde_json::json!(exit_code(e));
     if let Some(backup) = out.take_backup() {
         body["backup"] = serde_json::json!(backup);
     }
@@ -3420,6 +3434,25 @@ mod tests {
         let body = error_json(&e, &out);
         assert_eq!(body["error"], "offline");
         assert_eq!(body["backup"]["id"], "backup-1");
+    }
+
+    #[test]
+    fn el_error_lleva_causa_y_detalle() {
+        let out = Out::new(true);
+        let e = Error::HttpStatus {
+            status: 503,
+            url: "https://api.modrinth.com/v2/x".into(),
+        };
+        let body = error_json(&e, &out);
+        assert_eq!(body["error"], "http_status");
+        assert_eq!(body["exit_code"], 5);
+        assert_eq!(body["cause"], "server_error");
+        assert_eq!(body["message"], e.to_string());
+        assert_eq!(body["detail"], "HTTP 503 en https://api.modrinth.com/v2/x");
+        // Sin causa conocida no hay campo `cause`, pero sí detalle.
+        let body = error_json(&Error::Offline { url: "x".into() }, &out);
+        assert!(body.get("cause").is_none(), "{body}");
+        assert_eq!(body["detail"], body["message"]);
     }
 
     #[test]

@@ -39,7 +39,9 @@ después de hacer el backup, el error trae `backup.id` para volver atrás.)
 | 1 | fallo interno o de disco | para y enséñale el `message` |
 
 - Los errores llegan como `{"error": "<tipo>", "message": "…", "exit_code": N}`.
-  Decide con `error`, no con el texto.
+  Decide con `error`, no con el texto. Si hay `cause` (p. ej. `no_ca_certs`,
+  `tls_cert_time`, `dns`), afina el motivo: con certificados o TLS no
+  reintentes y pásale al usuario el `message`, que dice qué hacer.
 - Usa el **id** de la instancia (`shard --json instance list`), no el nombre:
   dos instancias pueden llamarse igual.
 - Los avisos (`warnings`) son información útil: cuéntaselos al usuario.

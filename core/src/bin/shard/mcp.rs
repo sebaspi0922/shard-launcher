@@ -99,10 +99,7 @@ impl Failed {
 /// `backup` si se llegó a hacer uno.
 fn fail(f: Failed) -> ToolResult {
     let e = f.error;
-    let mut body = serde_json::json!({ "error": e.kind(), "message": e.to_string() });
-    if let Error::AmbiguousInstance { candidates, .. } = &e {
-        body["candidates"] = serde_json::json!(candidates);
-    }
+    let mut body = super::error_body(&e);
     if let Some(backup) = f.backup {
         body["backup"] = serde_json::json!(backup);
     }

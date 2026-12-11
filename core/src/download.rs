@@ -89,8 +89,7 @@ pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
         match try_download(http, task).await {
             Ok(()) => return Ok(()),
             Err(e) => {
-                let retry = matches!(e, Error::Network(_) | Error::HashMismatch { .. })
-                    || matches!(e, Error::HttpStatus { status, .. } if status >= 500);
+                let retry = is_retryable(&e);
                 tracing::debug!(url = %task.url, attempt, error = %e, "descarga fallida");
                 last_err = Some(e);
                 if !retry {
@@ -157,6 +156,17 @@ async fn try_download(http: &Http, task: &DownloadTask) -> Result<()> {
     .await
 }
 
+/// Errores que vale la pena repetir: de red (salvo TLS y certificados), 5xx y
+/// hashes que no coinciden.
+fn is_retryable(e: &Error) -> bool {
+    match e {
+        Error::Network(e) => !crate::net::is_permanent(e),
+        Error::HashMismatch { .. } => true,
+        Error::HttpStatus { status, .. } => *status >= 500,
+        _ => false,
+    }
+}
+
 /// Borra el `.part` al soltarse. Así no queda basura ni si la descarga falla ni
 /// si se aborta a medias (`download_all` aborta las demás tras el primer error);
 /// tras el `rename` ya no existe y no hace nada.
@@ -203,8 +213,7 @@ pub async fn download_sha256(
         match try_download_sha256(http, file, dest, &progress).await {
             Ok(()) => return Ok(()),
             Err(e) => {
-                let retry = matches!(e, Error::Network(_) | Error::HashMismatch { .. })
-                    || matches!(e, Error::HttpStatus { status, .. } if status >= 500);
+                let retry = is_retryable(&e);
                 tracing::debug!(url = %file.url, attempt, error = %e, "descarga fallida");
                 last_err = Some(e);
                 if !retry {
@@ -365,7 +374,7 @@ mod tests {
                 .await;
         }
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().join("cache"), false).unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
         let tasks: Vec<_> = (0..5)
             .map(|i| DownloadTask {
                 url: format!("{}/f{i}", server.uri()),
@@ -402,7 +411,7 @@ mod tests {
             .mount(&server)
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().join("cache"), false).unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
         let task = DownloadTask {
             url: format!("{}/x", server.uri()),
             dest: dir.path().join("x.jar"),
@@ -421,11 +430,38 @@ mod tests {
         hex::encode(sha2::Sha256::digest(data))
     }
 
+    #[tokio::test]
+    async fn un_error_de_tls_no_se_reintenta_al_descargar() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = http_sin_reintentos(dir.path());
+        let (url, count) = crate::net::servidor_texto_plano().await;
+        let task = DownloadTask {
+            url: url.clone(),
+            dest: dir.path().join("a.jar"),
+            sha1: None,
+            size: None,
+        };
+        let err = download_one(&http, &task).await.unwrap_err();
+        assert!(matches!(err, Error::Network(_)), "{err:?}");
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{err}");
+
+        let (url, count) = crate::net::servidor_texto_plano().await;
+        let file = Sha256File {
+            url: &url,
+            sha256: "00",
+            size: None,
+        };
+        let err = download_sha256(&http, &file, &dir.path().join("b.bin"), |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Network(_)), "{err:?}");
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{err}");
+    }
+
     /// `Http` sin reintentos propios: cada petición que llega al servidor es un
     /// intento de `download_one`/`download_sha256`.
     fn http_sin_reintentos(dir: &Path) -> Http {
         Http::new(dir.join("cache"), false)
-            .unwrap()
             .with_retry(crate::net::RetryPolicy {
                 max_attempts: 1,
                 base_delay: std::time::Duration::ZERO,
@@ -531,7 +567,7 @@ mod tests {
             .mount(&server)
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().join("cache"), true).unwrap();
+        let http = Http::new(dir.path().join("cache"), true);
         let task = tarea(&server, dir.path().join("f"), Some(b"hola"));
         let err = download_one(&http, &task).await.unwrap_err();
         assert!(matches!(&err, Error::Offline { url } if *url == task.url), "{err:?}");
@@ -752,7 +788,7 @@ mod tests {
             .mount(&server)
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().join("cache"), true).unwrap();
+        let http = Http::new(dir.path().join("cache"), true);
         let url = format!("{}/f", server.uri());
         let sha = sha256_hex(b"hola");
         let file = Sha256File {
