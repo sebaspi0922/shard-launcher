@@ -1,6 +1,7 @@
 //! Error común del núcleo. Cada variante tiene un `kind` estable que la UI usa
 //! para traducir el mensaje y Doctor para reaccionar. `cause` afina el `kind`
-//! (por qué falló la red, qué dijo el servidor) y `detail` da la cadena técnica.
+//! (por qué falló la red, qué dijo el servidor, por qué no se pudo escribir) y
+//! `detail` da la cadena técnica.
 
 use std::error::Error as StdError;
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("error de E/S en {path}: {source}")]
+    #[error("{}", io_message(path, source))]
     Io {
         path: PathBuf,
         #[source]
@@ -127,11 +128,13 @@ impl Error {
     }
 
     /// Subcausa estable y opcional dentro del `kind` (docs/cli-json.md):
-    /// `None` si no se reconoce. Las causas de red e HTTP no se solapan.
+    /// `None` si no se reconoce. Las causas de red e HTTP no se solapan; la
+    /// de E/S `not_found` sí coincide con la de HTTP, pero con otro `kind`.
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Error::Network(e) => classify_net(e).map(NetCause::as_str),
             Error::HttpStatus { status, .. } => http_cause(*status),
+            Error::Io { source, .. } => classify_io(source).map(IoCause::as_str),
             _ => None,
         }
     }
@@ -363,6 +366,118 @@ fn http_message(status: u16, url: &str) -> String {
     }
 }
 
+/// Por qué falló una operación de disco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IoCause {
+    DiskFull,
+    Quota,
+    FileTooLarge,
+    PermissionDenied,
+    ReadOnly,
+    NotFound,
+}
+
+impl IoCause {
+    fn as_str(self) -> &'static str {
+        match self {
+            IoCause::DiskFull => "disk_full",
+            IoCause::Quota => "quota",
+            IoCause::FileTooLarge => "file_too_large",
+            IoCause::PermissionDenied => "permission_denied",
+            IoCause::ReadOnly => "read_only",
+            IoCause::NotFound => "not_found",
+        }
+    }
+}
+
+/// Por el tipo del error y, si no lo dice, por el código del sistema. Baja
+/// por los `io::Error` envueltos (tar, zip…), que a veces cambian el tipo.
+fn classify_io(e: &std::io::Error) -> Option<IoCause> {
+    use std::io::ErrorKind as K;
+    let mut link = Some(e);
+    while let Some(io) = link {
+        let cause = match io.kind() {
+            K::StorageFull => Some(IoCause::DiskFull),
+            K::QuotaExceeded => Some(IoCause::Quota),
+            K::FileTooLarge => Some(IoCause::FileTooLarge),
+            K::PermissionDenied => Some(IoCause::PermissionDenied),
+            K::ReadOnlyFilesystem => Some(IoCause::ReadOnly),
+            K::NotFound => Some(IoCause::NotFound),
+            _ => io.raw_os_error().and_then(os_cause),
+        };
+        if cause.is_some() {
+            return cause;
+        }
+        link = io.get_ref().and_then(|inner| inner.downcast_ref());
+    }
+    None
+}
+
+/// Respaldo por si el tipo no se reconoció; los códigos cambian por sistema.
+#[cfg(unix)]
+fn os_cause(code: i32) -> Option<IoCause> {
+    match code {
+        libc::ENOSPC => Some(IoCause::DiskFull),
+        libc::EDQUOT => Some(IoCause::Quota),
+        libc::EFBIG => Some(IoCause::FileTooLarge),
+        libc::EACCES | libc::EPERM => Some(IoCause::PermissionDenied),
+        libc::EROFS => Some(IoCause::ReadOnly),
+        libc::ENOENT => Some(IoCause::NotFound),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn os_cause(code: i32) -> Option<IoCause> {
+    // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED,
+    // ERROR_FILE_TOO_LARGE, ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT,
+    // ERROR_FILE_NOT_FOUND y ERROR_PATH_NOT_FOUND.
+    match code {
+        39 | 112 => Some(IoCause::DiskFull),
+        1295 => Some(IoCause::Quota),
+        223 => Some(IoCause::FileTooLarge),
+        5 => Some(IoCause::PermissionDenied),
+        19 => Some(IoCause::ReadOnly),
+        2 | 3 => Some(IoCause::NotFound),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn os_cause(_code: i32) -> Option<IoCause> {
+    None
+}
+
+/// No se sabe si la operación leía o escribía, salvo cuando la causa solo
+/// puede darse al escribir (disco lleno, cuota, solo lectura).
+fn io_message(path: &std::path::Path, source: &std::io::Error) -> String {
+    let path = if path.as_os_str().is_empty() {
+        "(ruta desconocida)".to_string()
+    } else {
+        path.display().to_string()
+    };
+    let otra = "usa otra carpeta de datos con --data-dir o SHARD_DATA_DIR";
+    match classify_io(source) {
+        Some(IoCause::DiskFull) => format!(
+            "no queda espacio en el disco para escribir {path}: libera espacio y vuelve a intentarlo"
+        ),
+        Some(IoCause::Quota) => format!(
+            "se acabó tu cuota de disco al escribir {path}: libera espacio o pide más cuota y vuelve a intentarlo"
+        ),
+        Some(IoCause::FileTooLarge) => format!(
+            "{path} es demasiado grande para ese disco (FAT32, por ejemplo, no admite archivos de más de 4 GiB): {otra} en otro disco"
+        ),
+        Some(IoCause::PermissionDenied) => format!(
+            "no hay permiso para leer o escribir en {path}: revisa los permisos de la carpeta (o {otra})"
+        ),
+        Some(IoCause::ReadOnly) => format!(
+            "{path} está en un disco de solo lectura: móntalo con escritura (o {otra})"
+        ),
+        Some(IoCause::NotFound) => format!("no existe {path}: comprueba la ruta"),
+        None => format!("error de E/S en {path}: {source}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +558,108 @@ mod tests {
         assert!(e(404).to_string().contains("https://api.modrinth.com/v2/x"), "{}", e(404));
         // Sin causa conocida, el texto de siempre.
         assert_eq!(e(418).to_string(), "HTTP 418 en https://api.modrinth.com/v2/x");
+    }
+
+    fn io_err(source: io::Error) -> Error {
+        Error::io("/datos/shard/instances", source)
+    }
+
+    /// Los códigos son los de Linux (en macOS EDQUOT es otro).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn e_s_por_codigo_del_sistema() {
+        let casos: &[(i32, &str, &str)] = &[
+            (28, "disk_full", "libera espacio"),
+            (122, "quota", "cuota"),
+            (27, "file_too_large", "demasiado grande"),
+            (13, "permission_denied", "permiso"),
+            (30, "read_only", "solo lectura"),
+            (2, "not_found", "no existe"),
+        ];
+        for &(code, cause, texto) in casos {
+            let e = io_err(io::Error::from_raw_os_error(code));
+            assert_eq!(e.kind(), "io");
+            assert_eq!(e.cause(), Some(cause), "código {code}");
+            let msg = e.to_string();
+            assert!(msg.contains("/datos/shard/instances"), "{msg}");
+            assert!(msg.contains(texto), "{msg}");
+            assert!(!msg.contains("os error"), "{msg}");
+            // El texto del sistema queda en el detalle.
+            assert!(e.detail().contains(&format!("os error {code}")), "{}", e.detail());
+        }
+    }
+
+    #[test]
+    fn e_s_por_tipo() {
+        use io::ErrorKind as K;
+        let casos = [
+            (K::StorageFull, "disk_full"),
+            (K::QuotaExceeded, "quota"),
+            (K::FileTooLarge, "file_too_large"),
+            (K::PermissionDenied, "permission_denied"),
+            (K::ReadOnlyFilesystem, "read_only"),
+            (K::NotFound, "not_found"),
+        ];
+        for (kind, cause) in casos {
+            let e = io_err(io::Error::from(kind));
+            assert_eq!(e.cause(), Some(cause), "{kind:?}");
+            assert!(e.to_string().contains("/datos/shard/instances"), "{e}");
+        }
+        // Envuelto por otra biblioteca (tar, zip…) con otro tipo.
+        let e = io_err(io::Error::other(io::Error::from(K::StorageFull)));
+        assert_eq!(e.cause(), Some("disk_full"));
+    }
+
+    #[test]
+    fn e_s_mensajes() {
+        use io::ErrorKind as K;
+        let msg = |k| io_err(io::Error::from(k)).to_string();
+        assert_eq!(
+            msg(K::StorageFull),
+            "no queda espacio en el disco para escribir /datos/shard/instances: libera espacio y vuelve a intentarlo"
+        );
+        // No se sabe si se leía o se escribía.
+        let permiso = msg(K::PermissionDenied);
+        assert!(permiso.contains("leer o escribir"), "{permiso}");
+        assert!(permiso.contains("--data-dir") && permiso.contains("SHARD_DATA_DIR"), "{permiso}");
+        let ro = msg(K::ReadOnlyFilesystem);
+        assert!(ro.contains("--data-dir"), "{ro}");
+    }
+
+    #[test]
+    fn e_s_sin_causa_conocida_conserva_el_texto() {
+        let e = io_err(io::Error::other("tarea interrumpida"));
+        assert_eq!(e.cause(), None);
+        assert_eq!(e.to_string(), "error de E/S en /datos/shard/instances: tarea interrumpida");
+    }
+
+    #[test]
+    fn e_s_sin_ruta() {
+        let e = Error::io("", io::Error::from(io::ErrorKind::StorageFull));
+        let msg = e.to_string();
+        assert!(!msg.contains("escribir :"), "{msg}");
+        assert!(msg.contains("libera espacio"), "{msg}");
+    }
+
+    /// Permiso de verdad: una carpeta en 500 no deja crear nada dentro.
+    #[cfg(unix)]
+    #[test]
+    fn e_s_permiso_real() {
+        use std::os::unix::fs::PermissionsExt;
+        // root se salta los permisos.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let dest = dir.path().join("instances");
+        let e = std::fs::create_dir(&dest)
+            .map_err(|e| Error::io(&dest, e))
+            .unwrap_err();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(e.cause(), Some("permission_denied"));
+        assert!(e.to_string().starts_with("no hay permiso"), "{e}");
+        assert!(e.to_string().contains(&dest.display().to_string()), "{e}");
     }
 
     #[test]
