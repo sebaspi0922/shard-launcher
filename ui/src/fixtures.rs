@@ -429,6 +429,10 @@ impl crate::servers::ServerActions for Recorder {
     fn reload(&self) {
         self.push("reload-servers".into());
     }
+    fn copy_address(&self, address: &str) -> bool {
+        self.push(format!("copy-address {address}"));
+        true
+    }
 }
 
 /// Estados de `sampleStatuses()` más `localhost` sin conexión (lo que

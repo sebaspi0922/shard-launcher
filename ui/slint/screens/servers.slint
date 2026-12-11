@@ -63,7 +63,6 @@ export global ServersState {
     in-out property <length> menu-x;
     in-out property <length> menu-y;
     in-out property <string> menu-name;
-    in-out property <string> menu-address;
     // Servidor a quitar (confirmación).
     in-out property <string> confirm-id;
     in-out property <string> confirm-name;
@@ -445,7 +444,6 @@ export component ServersPage inherits Rectangle {
                         ServersState.menu-x = x - 140px;
                         ServersState.menu-y = y + 4px;
                         ServersState.menu-name = it.name;
-                        ServersState.menu-address = it.address;
                         ServersState.menu = it.id;
                     }
                 }
@@ -584,8 +582,6 @@ component ServerDialog inherits Rectangle {
 
 // Lo que va encima de toda la ventana: menús, confirmación y diálogo.
 export component ServersLayer inherits Rectangle {
-    // Copiar al portapapeles (Slint no tiene otra vía sin dependencias).
-    clip := TextInput { width: 0; height: 0; opacity: 0; read-only: true; accessible-role: none; }
     if ServersState.menu != "": Rectangle {
         TouchArea { clicked => { ServersState.menu = ""; } }
         if ServersState.menu == "import": MenuPanel {
@@ -620,9 +616,6 @@ export component ServersLayer inherits Rectangle {
                 text: @tr("serverCopyAddress");
                 accessible-id: "menu-copy";
                 activated => {
-                    clip.text = ServersState.menu-address;
-                    clip.select-all();
-                    clip.copy();
                     ServersState.copy(ServersState.menu);
                     ServersState.menu = "";
                 }

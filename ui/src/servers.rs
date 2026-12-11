@@ -48,6 +48,8 @@ pub trait ServerActions {
     fn import(&self, instance_id: &str, instance_name: &str);
     /// Vuelve a leer la lista y a consultar los estados.
     fn reload(&self);
+    /// Copia la dirección al portapapeles; `false` si no se pudo.
+    fn copy_address(&self, address: &str) -> bool;
 }
 
 thread_local! {
@@ -184,9 +186,10 @@ impl Servers {
         self.refresh();
     }
 
-    /// La UI ya copió la dirección (TextInput oculto): solo el aviso.
+    /// Copia la dirección y avisa.
     fn copy(&self, id: &str) {
-        if self.server(id).is_some() {
+        let Some(s) = self.server(id) else { return };
+        if self.actions.copy_address(&s.address) {
             self.shell.toast(&i18n::text(&self.lang(), "copied"), false);
         }
     }
@@ -532,6 +535,10 @@ impl ServerActions for CoreServers {
 
     fn reload(&self) {
         self.backend.load_servers();
+    }
+
+    fn copy_address(&self, address: &str) -> bool {
+        crate::clipboard::copy_text(address)
     }
 }
 

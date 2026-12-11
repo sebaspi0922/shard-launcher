@@ -482,9 +482,10 @@ fn servidores_dialogo() {
 fn servidores_menu_importar_y_orden() {
     let a = app("es");
     open_servers(&a);
-    // Copiar avisa; quitar pide confirmación.
-    click(&by_id(&a.ui, "server-more")[0]);
+    // Copiar pide la dirección al portapapeles y avisa; quitar pide confirmación.
+    click(&by_id(&a.ui, "server-more")[2]);
     click(&by_id(&a.ui, "menu-copy")[0]);
+    assert_eq!(a.rec.take(), ["copy-address create.smp.example:25570"]);
     assert_eq!(toast(&a.ui), "Copiado");
     click(&by_id(&a.ui, "server-more")[3]);
     click(&by_id(&a.ui, "menu-remove")[0]);
