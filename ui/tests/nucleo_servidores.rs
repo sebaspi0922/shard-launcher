@@ -38,11 +38,20 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     let timer = slint::Timer::default();
     let ok = std::rc::Rc::new(std::cell::Cell::new(false));
     let ok2 = ok.clone();
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
+        // Un solo `quit` por espera: con la máquina lenta el timer puede
+        // saltar otra vez antes de que el bucle salga, y ese `quit` de más
+        // haría volver al instante la siguiente espera.
+        if done.get() {
+            return;
+        }
         if cond() {
+            done.set(true);
             ok2.set(true);
             let _ = slint::quit_event_loop();
         } else if start.elapsed() > Duration::from_secs(10) {
+            done.set(true);
             let _ = slint::quit_event_loop();
         }
     });
