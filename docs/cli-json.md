@@ -16,16 +16,47 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 ```json
 {"error": "ambiguous_instance", "exit_code": 4,
  "message": "«mi pack» es ambiguo: puede ser mi-pack-2, mi-pack; usa el id",
+ "detail": "«mi pack» es ambiguo: puede ser mi-pack-2, mi-pack; usa el id",
  "candidates": ["mi-pack-2", "mi-pack"]}
 ```
 
+```json
+{"error": "network", "cause": "no_ca_certs", "exit_code": 5,
+ "message": "no se pudieron cargar los certificados del sistema, así que no se puede usar HTTPS: instala el paquete ca-certificates (o indica un archivo con SSL_CERT_FILE)",
+ "detail": "builder error: unexpected error: No CA certificates were loaded from the system"}
+```
+
 - `error` es estable (`lcore::Error::kind`); decide con él, no con `message`.
+- `cause` afina `error` cuando se reconoce el motivo (tabla de abajo); si no
+  se reconoce, no aparece. También es estable.
+- `detail` es la cadena técnica completa (con lo que dijo la biblioteca de
+  red, en inglés). Sirve para informes, no para decidir. En texto sale con
+  `-v` como una línea `detalle: …` tras `error: …`.
 - `candidates` solo aparece en `ambiguous_instance`.
 - `backup` aparece si la orden hizo un backup y falló después (`content updates
   --apply`): sirve para `shard backup restore`.
 - `warnings` aparece si hubo avisos antes del error.
 - Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
   (código 2).
+
+### Causas
+
+| `error` | `cause` | Qué pasó |
+|---|---|---|
+| `network` | `no_ca_certs` | no se cargó ningún certificado raíz del sistema: no hay HTTPS (en Linux, falta `ca-certificates`) |
+| `network` | `tls_cert_time` | el certificado del servidor está caducado o aún no vale: suele ser el reloj del sistema |
+| `network` | `tls_cert_untrusted` | el certificado del servidor no es de confianza (proxy o antivirus que inspecciona HTTPS) |
+| `network` | `tls` | otro fallo de la conexión segura |
+| `network` | `dns` | no se encontró el servidor |
+| `network` | `timeout` | el servidor tardó demasiado |
+| `network` | `connect` | no se pudo conectar (rechazada, red o host inalcanzable) |
+| `network` | `interrupted` | la respuesta se cortó a medias |
+| `http_status` | `server_error` | 5xx |
+| `http_status` | `rate_limited` | 429 |
+| `http_status` | `forbidden` | 401 o 403 |
+| `http_status` | `not_found` | 404 |
+
+Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
 
 ## Códigos de salida
 
@@ -390,4 +421,5 @@ resto del CLI. Configuración típica de un cliente:
 
 Cada resultado es el mismo JSON que da la CLI con `--json`. Las herramientas
 que hacen backup devuelven también su `backup`. Un error del núcleo llega como
-resultado con `isError: true` y el cuerpo `{"error", "message"}` de arriba.
+resultado con `isError: true` y el cuerpo de arriba (`error`, `message`,
+`detail` y, si se reconoce, `cause`), sin `exit_code`.

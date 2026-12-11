@@ -188,6 +188,8 @@ fn initialize_tools_list_y_llamadas() {
     let (err, body) = c.tool(6, "diagnose", json!({"instance": "nada"}));
     assert!(err);
     assert_eq!(body["error"], "instance_not_found");
+    assert_eq!(body["detail"], body["message"], "{body}");
+    assert!(body.get("cause").is_none(), "{body}");
 
     // La skill, como recurso.
     let res = c.call(7, "resources/list", json!({}));
