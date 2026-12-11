@@ -21,6 +21,18 @@ Todos traen la app (`shard-ui`) y el CLI (`shard`, el de `core/src/bin/shard.rs`
 
 En Linux, `shard-ui` y `shard` solo enlazan glibc y libgcc (`tools/release/check-needed.sh` lo comprueba en `release.yml`). El AppImage no lleva bibliotecas: X11, Wayland, xkbcommon y fontconfig se abren con dlopen desde las del sistema. Sin libfontconfig la UI arranca igual, con sus fuentes integradas (Inter, JetBrains Mono), pero sin las del sistema: los caracteres que no estén en ellas (CJK, por ejemplo) se quedan sin fuente.
 
+Dependencias de sistema de la UI en Linux (el CLI no necesita ninguna):
+
+| Sesión | Bibliotecas | Debian/Ubuntu | Fedora | Arch |
+|---|---|---|---|---|
+| X11 | libX11.so.6, libX11-xcb.so.1, libXcursor.so.1, libXi.so.6, libxkbcommon.so.0, libxkbcommon-x11.so.0 | `libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0` | `libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11` | `libx11 libxcursor libxi libxkbcommon libxkbcommon-x11` |
+| Wayland | libwayland-client.so.0, libxkbcommon.so.0 | `libwayland-client0 libxkbcommon0` | `libwayland-client libxkbcommon` | `wayland libxkbcommon` |
+| Opcional | libfontconfig.so.1 (fuentes del sistema) | `libfontconfig1` | `fontconfig` | `fontconfig` |
+
+Antes de abrir la ventana, `ui/src/libs_linux.rs` mira la sesión (la misma regla que winit) y abre esas bibliotecas con dlopen. Si no hay sesión gráfica o falta alguna, lo dice por stderr con la orden para instalarlas según `/etc/os-release` (y con un diálogo de zenity, kdialog, notify-send o xmessage si hay sesión) y sale con código 3. En Wayland sin libwayland-client, si hay `DISPLAY` y X11 completo, abre con X11. Con `SLINT_BACKEND` de otro backend que no sea winit no comprueba nada. El AppRun comprueba antes la glibc (la mínima sale de los binarios al empaquetar; con una más vieja el cargador abortaría antes de main) y sale también con código 3; con `--cli` o el enlace `shard`, solo por stderr, sin diálogo y con 127 (el 3 es «no existe» en el contrato del CLI, `docs/cli-json.md`).
+
+`tools/release/smoke-minimal.sh` lo prueba en `release.yml` con docker y `ubuntu:24.04` (sin X11, xkbcommon ni fontconfig): `--cli` funciona, sin `DISPLAY` y sin bibliotecas sale con 3 y el mensaje, y con las de X11 instaladas llega al primer frame. En local, `smoke-minimal.sh --rootfs <rootfs de Ubuntu> <AppImage>` hace lo mismo con unshare y chroot (`SMOKE_DISPLAY=:N` usa un display que ya esté abierto).
+
 ## Publicar
 
 1. Sube `version` en `[workspace.package]` de `Cargo.toml` y actualiza `tools/release/notes.md`.

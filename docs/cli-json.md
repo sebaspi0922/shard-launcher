@@ -77,6 +77,10 @@ Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
 | 6 | cuenta o credenciales | errores de `auth` (también `microsoft_required`), `curseforge_key_missing`, `secrets` |
 | 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible` |
 
+En el AppImage (`Shard.AppImage --cli …` o el enlace `shard`), si la glibc del
+sistema es más vieja que la que piden los binarios, el AppRun no arranca el CLI:
+lo dice en stderr, no escribe JSON y sale con 127, como el cargador.
+
 Una instancia se busca por id exacto, por nombre (sin distinguir mayúsculas) o
 por prefijo de id. Si el nombre o el prefijo encajan con varias, es
 `ambiguous_instance` (4): repite con uno de los `candidates`.
