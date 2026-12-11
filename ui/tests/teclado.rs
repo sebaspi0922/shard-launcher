@@ -20,7 +20,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
-use shard_ui::{ContentState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu};
+use shard_ui::{ContentState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu, ServersState};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
@@ -255,6 +255,21 @@ fn ajustes_interruptor() {
     assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
 }
 
+/// Un botón deshabilitado que conserva el foco no responde a Intro ni a
+/// Espacio (Slint entrega las teclas a un FocusScope deshabilitado).
+fn deshabilitado_con_foco() {
+    let a = app(Route::Servers);
+    let st = a.ui.global::<ServersState>();
+    tab_hasta(&a.ui, 20, |f| f.etiqueta == "Importar").expect("Tab llega a «Importar»");
+    st.set_has_instances(false);
+    settle();
+    assert_eq!(by_id(&a.ui, "import")[0].accessible_enabled(), Some(false));
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "", "Intro en un botón deshabilitado");
+    teclado::espacio(&a.ui);
+    assert_eq!(st.get_menu(), "", "Espacio en un botón deshabilitado");
+}
+
 /// Contenido: el desplegable «Loader» se abre con Intro; ↓ e Intro eligen
 /// la opción siguiente y el foco vuelve al botón.
 fn desplegable_con_teclado() {
@@ -334,6 +349,7 @@ fn recorridos_con_tab() {
     registros_sin_paradas_invisibles();
     cerrar_shard();
     ajustes_interruptor();
+    deshabilitado_con_foco();
     desplegable_con_teclado();
     menu_con_flechas();
 }

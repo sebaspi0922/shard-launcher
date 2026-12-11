@@ -35,6 +35,9 @@ export component FocusRing inherits FocusScope {
     callback other-key(KeyEvent) -> EventResult;
     focus-on-click: false;
     key-pressed(e) => {
+        // Slint entrega las teclas a un FocusScope deshabilitado que ya
+        // tenía el foco (p. ej. un botón que se apaga mientras trabaja).
+        if !root.enabled { return reject; }
         if !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") {
             root.activated();
             return accept;
