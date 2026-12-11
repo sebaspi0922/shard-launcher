@@ -6,6 +6,7 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon } from "base.slint";
+import { FocusRing } from "focus.slint";
 import { Icons } from "../icons.slint";
 
 // Switch de Material 3 (switchTheme): pista de 52 × 32 en un área de 60 × 48
@@ -48,10 +49,20 @@ export component Switch inherits Rectangle {
             animate x, width, height { duration: Theme.motion ? Theme.fast : 0ms; easing: ease-out; }
         }
     }
+    // El anillo rodea la pista.
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-x: 4px;
+        ring-y: (root.height - 32px) / 2;
+        ring-width: 52px;
+        ring-height: 32px;
+        ring-radius: 16px;
+        activated => { root.toggle(); }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.toggle(); }
+        clicked => { fr.clicked(); root.toggle(); }
     }
     function toggle() {
         if !enabled { return; }
@@ -232,7 +243,27 @@ export component SegmentedButton inherits Rectangle {
                 horizontal-alignment: center;
                 color: fg;
             }
-            seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.pick(i); } }
+            seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.pick(i); } }
+        }
+    }
+    // Una sola parada de Tab; ←/→ cambian de segmento. El anillo rodea el
+    // elegido (fuera del recorte del grupo).
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-x: max(0, root.selected) * root.seg;
+        ring-y: 4px;
+        ring-width: root.seg;
+        ring-height: 32px;
+        other-key(e) => {
+            if e.text == Key.LeftArrow && root.selected > 0 {
+                root.pick(root.selected - 1);
+                return accept;
+            }
+            if e.text == Key.RightArrow && root.selected < root.options.length - 1 {
+                root.pick(root.selected + 1);
+                return accept;
+            }
+            reject
         }
     }
     function pick(i: int) {

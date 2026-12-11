@@ -6,6 +6,7 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon, Spinner } from "base.slint";
+import { FocusRing } from "focus.slint";
 
 // Panel (common.dart): superficie de tarjeta con borde y radio de tarjeta.
 // El contenido va 1 px dentro (el borde, como Container de Flutter).
@@ -209,9 +210,17 @@ export component TonalIconButton inherits Rectangle {
             color: root.enabled ? root.tint : Palette.text.with-alpha(0.38);
         }
     }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-x: 4px;
+        ring-y: 4px;
+        ring-width: 40px;
+        ring-height: 40px;
+        activated => { root.clicked(); }
+    }
     ta := TipArea {
         tip: root.tooltip;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { if root.enabled { root.clicked(); } }
+        clicked => { if root.enabled { fr.clicked(); root.clicked(); } }
     }
 }

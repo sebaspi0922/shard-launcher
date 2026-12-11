@@ -9,6 +9,26 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
+import { FocusRing } from "focus.slint";
+
+// ↑/↓ entre las entradas del menú abierto: cada entrada toma un número al
+// crearse (en orden) y la del número pedido se enfoca. Solo hay un menú
+// abierto a la vez.
+global MenuNav {
+    property <int> next;
+    out property <int> target;
+    out property <int> serial;
+
+    public function take() -> int {
+        self.next += 1;
+        return self.next;
+    }
+
+    public function go(n: int) {
+        self.target = n;
+        self.serial += 1;
+    }
+}
 
 export component MenuPanel inherits Rectangle {
     width: max(192px, col.preferred-width + 12px);
@@ -59,7 +79,23 @@ export component MenuEntry inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.activated(); } }
+    property <int> seq;
+    init => { seq = MenuNav.take(); }
+    property <int> nav: MenuNav.serial;
+    changed nav => {
+        if MenuNav.target == root.seq { fr.grab(); }
+    }
+    fr := FocusRing {
+        activated => { root.activated(); }
+        other-key(e) => {
+            if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                MenuNav.go(root.seq + (e.text == Key.DownArrow ? 1 : -1));
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.activated(); } }
 }
 
 // Divider(height: 9).

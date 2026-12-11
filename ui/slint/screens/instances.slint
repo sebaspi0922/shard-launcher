@@ -112,7 +112,7 @@ component InstanceCard inherits Rectangle {
             y: 12px;
             state: root.item.launch;
             label: Fmt.launch-label(root.item.launch);
-            opacity: ta.has-hover || root.item.launch.phase != LaunchPhase.idle ? 1 : 0;
+            opacity: ta.has-hover || self.has-focus || root.item.launch.phase != LaunchPhase.idle ? 1 : 0;
             animate opacity { duration: Theme.fast; }
             accessible-id: "card-play";
             clicked => { root.play(); }

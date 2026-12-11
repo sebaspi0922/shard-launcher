@@ -3,6 +3,7 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon, Spinner } from "base.slint";
+import { FocusRing } from "focus.slint";
 
 // FilledButton(.icon): acento, alto 12 + contenido + 12 (44 con el icono de
 // 20 de serie), radio de control. Área de toque de 48 (MaterialTapTargetSize
@@ -57,10 +58,16 @@ export component FilledButton inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
     }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-y: (root.height - root.visible-height) / 2;
+        ring-height: root.visible-height;
+        activated => { root.clicked(); }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => { fr.clicked(); root.clicked(); }
     }
 }
 
@@ -97,7 +104,13 @@ export component OutlinedButton inherits Rectangle {
         if icon != "": Icon { glyph: icon; size: 18px; y: (parent.height - self.height) / 2; color: root.enabled ? Palette.text : Palette.text-muted; }
         Txt { text: root.text; style: Type.label-large; color: root.enabled ? Palette.text : Palette.text-muted; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-y: (root.height - root.visible-height) / 2;
+        ring-height: root.visible-height;
+        activated => { root.clicked(); }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // TextButton(.icon): solo texto secundario. `icon`, `tint` (color) y
@@ -132,7 +145,13 @@ export component TextButton inherits Rectangle {
         if root.icon != "": Icon { glyph: root.icon; size: root.icon-size; color: root.fg; y: (parent.height - self.height) / 2; }
         Txt { text: root.text; style: Type.label-large; color: root.fg; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-y: (root.height - self.ring-height) / 2;
+        ring-height: min(root.height, 40px);
+        activated => { root.clicked(); }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // IconButton.outlined: 40 × 40 visible dentro de un área de toque de 48.
@@ -155,7 +174,14 @@ export component OutlinedIconButton inherits Rectangle {
         animate background { duration: Theme.fast; }
         Icon { glyph: icon; size: 20px; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fr := FocusRing {
+        ring-x: 4px;
+        ring-y: 4px;
+        ring-width: 40px;
+        ring-height: 40px;
+        activated => { root.clicked(); }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // SegmentedButton de dos iconos (densidad compacta: 32 de alto, en 48).
@@ -189,7 +215,7 @@ export component SegmentedIcons inherits Rectangle {
             accessible-checked: root.first;
             accessible-action-default => { root.pick(true); }
             Icon { glyph: root.first-icon; size: 18px; color: root.first ? Palette.on-accent-container : Palette.text-secondary; }
-            TouchArea { mouse-cursor: pointer; clicked => { root.pick(true); } }
+            TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.pick(true); } }
         }
         Rectangle { x: root.seg - 0.5px; width: 1px; background: Palette.border; }
         b := Rectangle {
@@ -203,7 +229,22 @@ export component SegmentedIcons inherits Rectangle {
             accessible-checked: !root.first;
             accessible-action-default => { root.pick(false); }
             Icon { glyph: root.second-icon; size: 18px; color: !root.first ? Palette.on-accent-container : Palette.text-secondary; }
-            TouchArea { mouse-cursor: pointer; clicked => { root.pick(false); } }
+            TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.pick(false); } }
+        }
+    }
+    // Una sola parada de Tab; ←/→ cambian de segmento. El anillo rodea el
+    // elegido (fuera del recorte del grupo).
+    fr := FocusRing {
+        ring-x: root.first ? 0 : root.seg;
+        ring-y: 4px;
+        ring-width: root.seg;
+        ring-height: 32px;
+        other-key(e) => {
+            if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                root.pick(e.text == Key.LeftArrow);
+                return accept;
+            }
+            reject
         }
     }
     function pick(v: bool) {
@@ -234,6 +275,8 @@ export component PlayButton inherits Rectangle {
     in property <bool> large;
     in property <bool> medium;
     callback clicked;
+    // Con foco de teclado (la tarjeta lo muestra aunque no haya ratón).
+    out property <bool> has-focus: fr.has-focus;
     property <bool> idle: state.phase == LaunchPhase.idle;
     property <bool> running: state.phase == LaunchPhase.running;
     property <bool> failed: state.phase == LaunchPhase.error;
@@ -300,10 +343,15 @@ export component PlayButton inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
     }
+    fr := FocusRing {
+        enabled: idle || failed;
+        ring-radius: root.border-radius;
+        activated => { root.clicked(); }
+    }
     ta := TouchArea {
         enabled: idle || failed;
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => { fr.clicked(); root.clicked(); }
     }
 }
 
@@ -344,7 +392,16 @@ export component Checkbox inherits Rectangle {
         }
         Txt { text: root.text; style: Type.body-medium; y: (40px - self.height) / 2; }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
+    // El anillo rodea la caja de 18.
+    fr := FocusRing {
+        ring-x: 11px;
+        ring-y: 11px;
+        ring-width: 18px;
+        ring-height: 18px;
+        ring-radius: 4px;
+        activated => { root.toggle(); }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.toggle(); } }
     function toggle() {
         checked = !checked;
         toggled(checked);

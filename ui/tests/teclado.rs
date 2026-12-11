@@ -1,6 +1,7 @@
 //! Teclado: por dónde pasa Tab en cada pantalla, leyendo el foco real
-//! (`comun::teclado`). Hoy reciben foco los campos de texto y los
-//! deslizadores; lo que se comprueba aquí es que Tab no se pierde en paradas
+//! (`comun::teclado`). Reciben foco los campos de texto, los deslizadores y
+//! los botones, casillas, interruptores, segmentados y desplegables (con su
+//! anillo); se comprueba el orden y que Tab no se pierde en paradas
 //! invisibles. Cada pantalla se recorre con sus datos cargados.
 //!
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
@@ -10,17 +11,21 @@ mod comun;
 
 use std::rc::Rc;
 
-use comun::teclado::{self, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
+use comun::teclado::{self, Foco, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
 use shard_ui::accounts::Accounts;
 use shard_ui::console::Console;
+use shard_ui::content::Content;
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
-use shard_ui::{InstanceTab, MainWindow, Route};
+use shard_ui::{AccountsState, ContentState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu, ServersState};
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
-use slint::ComponentHandle;
+use i_slint_core::items::FocusScope;
+use i_slint_core::window::WindowInner;
+use slint::platform::PointerEventButton;
+use slint::{ComponentHandle, Model};
 
 struct App {
     ui: MainWindow,
@@ -29,6 +34,8 @@ struct App {
     settings: Rc<Settings>,
     detail: Rc<InstanceDetail>,
     _console: Rc<Console>,
+    _content: Rc<Content>,
+    rec: Recorder,
 }
 
 fn app(route: Route) -> App {
@@ -41,11 +48,15 @@ fn app(route: Route) -> App {
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(rec.clone()));
-    // Como en main.rs: la lista de Servidores sigue al controlador.
-    let s = Rc::downgrade(&servers);
+    let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    // Como en main.rs: Servidores y Contenido siguen al controlador.
+    let (s, c) = (Rc::downgrade(&servers), Rc::downgrade(&content));
     ctl.on_refresh(move |_| {
         if let Some(s) = s.upgrade() {
             s.refresh();
+        }
+        if let Some(c) = c.upgrade() {
+            c.refresh();
         }
     });
     let settings = Settings::new(&ui, ctl.clone(), Box::new(rec.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
@@ -55,7 +66,8 @@ fn app(route: Route) -> App {
     ui.invoke_route_changed(route);
     ui.show().unwrap();
     settle();
-    App { ui, ctl, _servers: servers, settings, detail, _console: console }
+    rec.take();
+    App { ui, ctl, _servers: servers, settings, detail, _console: console, _content: content, rec }
 }
 
 /// Al arrancar nada tiene el foco; Tab no pasa por nada invisible ni mudo.
@@ -87,7 +99,28 @@ fn ajustes_cargados() {
     assert_eq!(teclado::focused(&a.ui), None, "Ajustes: foco al arrancar");
     assert_tab_sin_paradas_invisibles(&a.ui, "Ajustes");
     teclado::quitar_foco(&a.ui);
-    assert_orden_tab(&a.ui, &["Memoria por defecto", "-XX:+UseG1GC", "Descargas simultáneas"]);
+    assert_orden_tab(
+        &a.ui,
+        &[
+            "Minimizar",
+            "Maximizar",
+            "Cerrar",
+            "Idioma",
+            "Al cerrar la ventana",
+            "Permitir varias partidas",
+            "Abrir al iniciar sesión",
+            "Modo rendimiento",
+            "Memoria por defecto",
+            "-XX:+UseG1GC",
+            "Volver a buscar",
+            "Descargas simultáneas",
+            "Añadir clave",
+            "Discord Rich Presence",
+            "Buscar",
+            "Buscar actualizaciones automáticamente",
+            "Copiar",
+        ],
+    );
 }
 
 fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
@@ -98,12 +131,30 @@ fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
         .find_all()
 }
 
-/// En Instancias, Tab solo pasa por el buscador (ida y vuelta).
-fn instancias_solo_el_buscador() {
+/// En Instancias, Tab va de izquierda a derecha por la cabecera y luego por
+/// el «Jugar» de cada tarjeta; Shift+Tab vuelve al último. (Las tarjetas y
+/// el raíl aún no son paradas.)
+fn instancias_orden() {
     let a = app(Route::Instances);
-    assert_orden_tab(&a.ui, &["Buscar por nombre, versión o loader"]);
+    assert_orden_tab(
+        &a.ui,
+        &[
+            "Minimizar",
+            "Maximizar",
+            "Cerrar",
+            "Buscar por nombre, versión o loader",
+            "#view-toggle",
+            "Papelera",
+            "Nueva instancia",
+            "Jugar",
+            "Jugar",
+            "Jugar",
+            "Jugar",
+            "Jugar",
+        ],
+    );
     teclado::shift_tab(&a.ui);
-    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Buscar por nombre, versión o loader"));
+    assert_eq!(nombre_foco(&a.ui), "Jugar");
 }
 
 /// Registros del detalle: el filtro y nada invisible.
@@ -112,6 +163,210 @@ fn registros_sin_paradas_invisibles() {
     a.detail.open("survival-amigos", Some(InstanceTab::Logs));
     settle();
     assert_tab_sin_paradas_invisibles(&a.ui, "Registros");
+}
+
+/// Pulsa Tab hasta que el foco cumpla `pred` (o `max` veces).
+fn tab_hasta(ui: &MainWindow, max: usize, pred: impl Fn(&Foco) -> bool) -> Option<Foco> {
+    for _ in 0..max {
+        teclado::tab(ui);
+        if let Some(f) = teclado::focused(ui).filter(|f| pred(f)) {
+            return Some(f);
+        }
+    }
+    None
+}
+
+fn nombre_foco(ui: &MainWindow) -> String {
+    teclado::focused(ui).map(|f| f.nombre()).unwrap_or_default()
+}
+
+/// Anillos de foco pintados ahora mismo: 1 si el control enfocado lo
+/// muestra (el `FocusRing` solo tiene un hijo, el anillo, mientras se ve).
+fn anillos(ui: &MainWindow) -> usize {
+    let item = WindowInner::from_pub(ui.window()).focus_item.borrow().upgrade();
+    let Some(item) = item else { return 0 };
+    let con_foco = item.downcast::<FocusScope>().is_some_and(|f| f.as_pin_ref().has_focus());
+    usize::from(con_foco && item.element_type_names_and_ids(0).is_some_and(|t| t.iter().any(|(t, _)| t == "FocusRing")) && item.first_child().is_some())
+}
+
+fn cargar_ajustes(a: &App) {
+    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
+    a.settings.java_listed(Ok(fixtures::sample_javas()));
+    a.settings.autostart_loaded(false);
+    settle();
+    a.rec.take();
+}
+
+/// «¿Cerrar Shard?»: Tab recorre casilla y botones en orden (Shift+Tab al
+/// revés), Espacio marca la casilla e Intro en «Cancelar» cierra.
+fn cerrar_shard() {
+    let a = app(Route::Home);
+    a.ui.set_close_dialog_open(true);
+    settle();
+    let recordar = "Recordar mi elección";
+    assert!(tab_hasta(&a.ui, 120, |f| f.nombre() == recordar).is_some(), "Tab llega a la casilla del diálogo");
+    let mut visto = Vec::new();
+    for _ in 0..3 {
+        teclado::tab(&a.ui);
+        visto.push(nombre_foco(&a.ui));
+    }
+    assert_eq!(visto, ["Cancelar", "Dejar en segundo plano", "Salir"], "Tab en el diálogo");
+    let mut visto = Vec::new();
+    for _ in 0..3 {
+        teclado::shift_tab(&a.ui);
+        visto.push(nombre_foco(&a.ui));
+    }
+    assert_eq!(visto, ["Dejar en segundo plano", "Cancelar", recordar], "Shift+Tab en el diálogo");
+    assert_eq!(anillos(&a.ui), 1, "anillo en la casilla tras Tab");
+    let casilla = ElementHandle::find_by_accessible_label(&a.ui, recordar).next().unwrap();
+    assert_eq!(casilla.accessible_checked(), Some(false));
+    teclado::espacio(&a.ui);
+    assert_eq!(casilla.accessible_checked(), Some(true), "Espacio marca la casilla");
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Cancelar");
+    teclado::enter(&a.ui);
+    assert!(!a.ui.get_close_dialog_open(), "Intro en «Cancelar» cierra");
+}
+
+/// Ajustes: Tab llega al interruptor «Permitir varias partidas» y Espacio
+/// lo cambia y lo guarda. El anillo sale con Tab, no con un clic.
+fn ajustes_interruptor() {
+    let a = app(Route::Settings);
+    cargar_ajustes(&a);
+    let varias = "Permitir varias partidas";
+    let f = tab_hasta(&a.ui, 60, |f| f.etiqueta == varias).expect("Tab llega al interruptor");
+    assert_eq!(f.rol, "Switch");
+    assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
+    teclado::espacio(&a.ui);
+    let guardado = a.rec.take().into_iter().rfind(|x| x.starts_with("save ")).unwrap_or_default();
+    assert!(guardado.contains("multiple: true"), "Espacio cambia y guarda: {guardado:?}");
+    teclado::enter(&a.ui);
+    let guardado = a.rec.take().into_iter().rfind(|x| x.starts_with("save ")).unwrap_or_default();
+    assert!(guardado.contains("multiple: false"), "Intro también: {guardado:?}");
+
+    // Un clic en otro interruptor se lleva el foco, sin anillo: Espacio
+    // cambia el pulsado, no el que tenía el foco antes. Tab sigue desde ahí.
+    let switches = by_id(&a.ui, "switch");
+    switches[1].mock_single_click(PointerEventButton::Left);
+    settle();
+    a.rec.take();
+    assert_eq!(nombre_foco(&a.ui), "Abrir al iniciar sesión", "el clic se lleva el foco");
+    assert_eq!(anillos(&a.ui), 0, "sin anillo tras un clic");
+    teclado::espacio(&a.ui);
+    let hecho = a.rec.take();
+    assert!(hecho.iter().any(|x| x.starts_with("autostart ")) && !hecho.iter().any(|x| x.starts_with("save ")), "Espacio cambia el interruptor pulsado: {hecho:?}");
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Modo rendimiento");
+    assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
+    // A un campo de texto el clic no le quita el foco.
+    tab_hasta(&a.ui, 10, |f| f.nombre() == "-XX:+UseG1GC").expect("Tab llega al campo");
+    switches[1].mock_single_click(PointerEventButton::Left);
+    settle();
+    assert_eq!(nombre_foco(&a.ui), "-XX:+UseG1GC", "el campo conserva el foco");
+}
+
+/// Un botón deshabilitado que conserva el foco no responde a Intro ni a
+/// Espacio (Slint entrega las teclas a un FocusScope deshabilitado).
+fn deshabilitado_con_foco() {
+    let a = app(Route::Servers);
+    let st = a.ui.global::<ServersState>();
+    tab_hasta(&a.ui, 20, |f| f.etiqueta == "Importar").expect("Tab llega a «Importar»");
+    st.set_has_instances(false);
+    settle();
+    assert_eq!(by_id(&a.ui, "import")[0].accessible_enabled(), Some(false));
+    teclado::enter(&a.ui);
+    assert_eq!(st.get_menu(), "", "Intro en un botón deshabilitado");
+    teclado::espacio(&a.ui);
+    assert_eq!(st.get_menu(), "", "Espacio en un botón deshabilitado");
+}
+
+/// Contenido: el desplegable «Loader» se abre con Intro; ↓ e Intro eligen
+/// la opción siguiente y el foco vuelve al botón.
+fn desplegable_con_teclado() {
+    let a = app(Route::Content);
+    a.ctl.refresh();
+    settle();
+    let f = tab_hasta(&a.ui, 40, |f| f.rol == "Combobox" && f.etiqueta == "Loader").expect("Tab llega al desplegable");
+    assert_eq!(f.id, "filter");
+    let menu = a.ui.global::<SelectMenu>();
+    assert!(!menu.get_open());
+    teclado::enter(&a.ui);
+    assert!(menu.get_open(), "Intro abre el menú");
+    let opciones: Vec<String> = menu.get_options().iter().map(|o| o.value.to_string()).collect();
+    let valor = menu.get_value();
+    let i = opciones.iter().position(|v| v.as_str() == valor.as_str()).unwrap_or(0);
+    assert!(opciones.len() > i + 1, "{opciones:?}");
+    teclado::abajo(&a.ui, &[]);
+    teclado::enter(&a.ui);
+    assert!(!menu.get_open(), "Intro elige y cierra");
+    assert_eq!(a.ui.global::<ContentState>().get_loader().to_string(), opciones[i + 1]);
+    assert_eq!(nombre_foco(&a.ui), "Loader", "el foco vuelve al botón");
+    // Espacio y Alt+↓ también abren; Esc cierra sin elegir.
+    teclado::espacio(&a.ui);
+    assert!(menu.get_open(), "Espacio abre");
+    teclado::esc(&a.ui);
+    assert!(!menu.get_open(), "Esc cierra");
+    teclado::abajo(&a.ui, &[teclado::Mod::Alt]);
+    assert!(menu.get_open(), "Alt+↓ abre");
+    teclado::pulsar(&a.ui, &[], slint::platform::Key::Home);
+    teclado::enter(&a.ui);
+    assert_eq!(a.ui.global::<ContentState>().get_loader().to_string(), opciones[0], "Inicio va a la primera");
+}
+
+/// Menú ⋮ del detalle: Tab entra en la primera entrada, ↓/↑ recorren las
+/// entradas con anillo (sin salir por arriba) e Intro activa la enfocada.
+fn menu_con_flechas() {
+    let a = app(Route::Instances);
+    a.detail.open("survival-amigos", Some(InstanceTab::Content));
+    settle();
+    let st = a.ui.global::<InstanceState>();
+    st.set_menu_open(true);
+    settle();
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Cambiar versión");
+    teclado::abajo(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Diagnosticar");
+    assert_eq!(anillos(&a.ui), 1, "anillo con las flechas");
+    teclado::abajo(&a.ui, &[]);
+    teclado::arriba(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Diagnosticar");
+    teclado::arriba(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Cambiar versión");
+    teclado::arriba(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Cambiar versión", "↑ en la primera no sale del menú");
+    teclado::abajo(&a.ui, &[]);
+    teclado::abajo(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Abrir carpeta");
+    // (Cada entrada cierra el menú al activarse.)
+    teclado::enter(&a.ui);
+    assert!(!st.get_menu_open(), "Intro activa la entrada");
+}
+
+/// Si el control enfocado desaparece (Intro en «Cancelar» cierra el
+/// diálogo), un campo que toma el foco después lo conserva al pulsar un
+/// botón: lo que se escribe sigue llegando al campo.
+fn foco_tras_cerrar_dialogo() {
+    let a = app(Route::Home);
+    a.ui.set_close_dialog_open(true);
+    settle();
+    tab_hasta(&a.ui, 120, |f| f.nombre() == "Cancelar").expect("Tab llega a «Cancelar»");
+    teclado::enter(&a.ui);
+    assert!(!a.ui.get_close_dialog_open());
+    a.ui.global::<AccountsState>().invoke_add_offline();
+    settle();
+    for c in ["a", "b"] {
+        teclado::pulsar_texto(&a.ui, &[], c);
+    }
+    ElementHandle::find_by_accessible_label(&a.ui, "Añadir").next().unwrap().mock_single_click(PointerEventButton::Left);
+    settle();
+    assert!(a.rec.take().is_empty(), "nombre corto: no se pide nada");
+    let f = teclado::focused(&a.ui);
+    assert!(f.as_ref().is_some_and(|f| f.elemento.starts_with("TextInput")), "el campo conserva el foco: {f:?}");
+    for c in ["c", "_", "9"] {
+        teclado::pulsar_texto(&a.ui, &[], c);
+    }
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["offline abc_9"]);
 }
 
 #[test]
@@ -127,6 +382,12 @@ fn recorridos_con_tab() {
     sin_paradas_invisibles();
     servidores_con_lista();
     ajustes_cargados();
-    instancias_solo_el_buscador();
+    instancias_orden();
     registros_sin_paradas_invisibles();
+    cerrar_shard();
+    ajustes_interruptor();
+    deshabilitado_con_foco();
+    desplegable_con_teclado();
+    menu_con_flechas();
+    foco_tras_cerrar_dialogo();
 }

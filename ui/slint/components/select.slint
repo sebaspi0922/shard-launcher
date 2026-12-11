@@ -16,6 +16,7 @@
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
+import { FocusRing } from "focus.slint";
 
 export struct SelectOption {
     value: string,
@@ -89,6 +90,10 @@ export global SelectMenu {
     out property <int> serial;
     out property <int> picked-owner;
     out property <string> picked;
+    // Teclado: fila de la opción elegida al abrir y fila resaltada con
+    // ↑/↓/Inicio/Fin (-1 = ninguna todavía).
+    out property <int> cursor: -1;
+    out property <int> active: -1;
     property <int> next: 0;
 
     public function new-owner() -> int {
@@ -109,7 +114,33 @@ export global SelectMenu {
         self.ay = y;
         self.aw = w;
         self.ah = h;
+        self.cursor = -1;
+        self.active = -1;
         self.open = true;
+    }
+
+    // La fila `i` es la opción elegida (la avisa al crearse).
+    public function mark(i: int) {
+        self.cursor = i;
+    }
+
+    // Resalta la fila `i` (acotada a las que hay).
+    public function go(i: int) {
+        self.active = clamp(i, 0, self.options.length - 1);
+    }
+
+    // ↓ (`d` = 1) o ↑ (-1) desde la resaltada, o desde la elegida.
+    public function step(d: int) {
+        self.go((self.active >= 0 ? self.active : self.cursor < 0 && d < 0 ? self.options.length : self.cursor) + d);
+    }
+
+    // Intro: elige la resaltada; sin ninguna, cierra.
+    public function pick-active() {
+        if self.active >= 0 && self.active < self.options.length {
+            self.pick(self.options[self.active].value);
+        } else {
+            self.open = false;
+        }
     }
 
     public function pick(value: string) {
@@ -151,6 +182,15 @@ export component SelectButton inherits Rectangle {
         }
     }
     init => { owner = SelectMenu.new-owner(); }
+    // Abierto con el teclado: al cerrarse, el foco vuelve al botón.
+    property <bool> expanded: SelectMenu.open && SelectMenu.owner == root.owner;
+    property <bool> by-key;
+    changed expanded => {
+        if !expanded && by-key {
+            by-key = false;
+            fr.grab();
+        }
+    }
     height: 48px;
     preferred-width: lay.preferred-width;
     min-width: lay.min-width;
@@ -161,7 +201,7 @@ export component SelectButton inherits Rectangle {
     accessible-value: root.value == "" && root.placeholder != "" ? root.placeholder : root.value;
     accessible-enabled: enabled;
     accessible-expandable: true;
-    accessible-expanded: SelectMenu.open && SelectMenu.owner == root.owner;
+    accessible-expanded: expanded;
     accessible-action-default => { root.toggle(); }
     Rectangle {
         y: 4px;
@@ -224,10 +264,28 @@ export component SelectButton inherits Rectangle {
         Rectangle { width: 4px; }
         Icon { glyph: "\u{e5cf}"; size: 18px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
     }
+    // Intro, Espacio o Alt+↓ abren.
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-y: 4px;
+        ring-height: 40px;
+        activated => { root.toggle-by-key(); }
+        other-key(e) => {
+            if e.modifiers.alt && e.text == Key.DownArrow {
+                root.toggle-by-key();
+                return accept;
+            }
+            reject
+        }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { root.toggle(); }
+        clicked => { fr.clicked(); root.toggle(); }
+    }
+    function toggle-by-key() {
+        root.toggle();
+        root.by-key = root.expanded;
     }
     function toggle() {
         if root.enabled {
@@ -247,9 +305,22 @@ export component SelectMenuLayer inherits Rectangle {
         TouchArea { clicked => { SelectMenu.close(); } }
         FocusScope {
             init => { self.focus(); }
+            // Esc cierra; ↑/↓/Inicio/Fin resaltan; Intro o Espacio eligen.
             key-pressed(e) => {
                 if e.text == Key.Escape {
                     SelectMenu.close();
+                    return accept;
+                }
+                if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                    SelectMenu.step(e.text == Key.DownArrow ? 1 : -1);
+                    return accept;
+                }
+                if e.text == Key.Home || e.text == Key.End {
+                    SelectMenu.go(e.text == Key.Home ? 0 : SelectMenu.options.length - 1);
+                    return accept;
+                }
+                if e.text == Key.Return || e.text == " " {
+                    SelectMenu.pick-active();
                     return accept;
                 }
                 reject
@@ -274,19 +345,27 @@ export component SelectMenuLayer inherits Rectangle {
             accessible-role: AccessibleRole.list;
             accessible-id: "select-menu";
             TouchArea { }
-            Flickable {
+            flick := Flickable {
                 x: root.pad + 1px;
                 y: root.pad + 1px;
                 width: parent.width - 2 * root.pad - 2px;
                 height: parent.height - 2 * root.pad - 2px;
                 content-height: list.preferred-height;
                 list := VerticalLayout {
-                    for o in SelectMenu.options: Rectangle {
+                    for o[i] in SelectMenu.options: Rectangle {
                         property <bool> on: o.value == SelectMenu.value;
+                        property <bool> active: i == SelectMenu.active;
+                        init => { if on { SelectMenu.mark(i); } }
+                        // La resaltada con el teclado siempre a la vista.
+                        changed active => {
+                            if active {
+                                flick.content-y = max(min(flick.content-y, -self.y), flick.height - self.y - self.height);
+                            }
+                        }
                         min-height: root.row-h;
                         preferred-width: row.preferred-width;
                         border-radius: Theme.radius-control;
-                        background: item-ta.has-hover ? Palette.surface2 : transparent;
+                        background: item-ta.has-hover || active ? Palette.surface2 : transparent;
                         accessible-role: list-item;
                         accessible-label: o.label;
                         accessible-checkable: true;
