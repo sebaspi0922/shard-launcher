@@ -187,13 +187,24 @@ pub fn mensaje_sin_sesion(en: bool, cli: &str) -> String {
     }
 }
 
-/// Cómo abrir el CLI: con `--cli` desde el AppImage (variable APPIMAGE del
-/// runtime) o el binario `shard` de al lado.
-pub fn cli(appimage: Option<&str>) -> String {
-    match appimage.and_then(|a| std::path::Path::new(a).file_name()) {
-        Some(n) => format!("{} --cli", n.to_string_lossy()),
-        None => "shard".into(),
+/// Cómo abrir el CLI, con ruta completa para que funcione desde cualquier
+/// carpeta: `--cli` desde el AppImage (variable APPIMAGE del runtime, ya
+/// absoluta) o el binario `shard` de al lado (tar.gz), si existe.
+pub fn cli(appimage: Option<&str>, junto: Option<&std::path::Path>) -> String {
+    let citar = |s: String| if s.contains(' ') { format!("\"{s}\"") } else { s };
+    match appimage.filter(|a| !a.is_empty()) {
+        Some(a) => format!("{} --cli", citar(a.to_owned())),
+        None => match junto {
+            Some(p) => citar(p.display().to_string()),
+            None => "shard".into(),
+        },
     }
+}
+
+/// `shard` junto al ejecutable actual, si está.
+fn shard_junto() -> Option<std::path::PathBuf> {
+    let p = std::env::current_exe().ok()?.with_file_name("shard");
+    p.is_file().then_some(p)
 }
 
 /// ¿Se puede abrir `soname` con dlopen, como lo hará winit?
@@ -228,7 +239,7 @@ pub fn bucle_x11() -> slint::winit_030::EventLoopBuilder {
 /// y sale con [`SALIDA`].
 pub fn avisar_y_salir(d: &Diagnostico) -> ! {
     let en = crate::i18n::resolve(None, crate::i18n::system_locale().as_deref()) == "en";
-    let cli = cli(std::env::var("APPIMAGE").ok().as_deref());
+    let cli = cli(std::env::var("APPIMAGE").ok().as_deref(), shard_junto().as_deref());
     match d {
         Diagnostico::Faltan { sesion, faltan } => {
             let os = std::fs::read_to_string("/etc/os-release")
@@ -430,9 +441,12 @@ mod tests {
 
     #[test]
     fn cli_segun_appimage() {
-        assert_eq!(cli(Some("/home/a/Descargas/Shard-0.1.2-linux-x86_64.AppImage")), "Shard-0.1.2-linux-x86_64.AppImage --cli");
-        assert_eq!(cli(Some("")), "shard");
-        assert_eq!(cli(None), "shard");
+        let ai = "/home/a/Descargas/Shard-0.1.2-linux-x86_64.AppImage";
+        assert_eq!(cli(Some(ai), None), format!("{ai} --cli"));
+        assert_eq!(cli(Some("/home/a/Mis cosas/Shard.AppImage"), None), "\"/home/a/Mis cosas/Shard.AppImage\" --cli");
+        let junto = std::path::Path::new("/opt/shard/shard");
+        assert_eq!(cli(Some(""), Some(junto)), "/opt/shard/shard");
+        assert_eq!(cli(None, None), "shard");
     }
 
     #[test]
