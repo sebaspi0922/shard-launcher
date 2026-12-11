@@ -448,30 +448,30 @@ fn os_cause(_code: i32) -> Option<IoCause> {
     None
 }
 
-/// No se sabe si la operación leía o escribía, salvo cuando la causa solo
-/// puede darse al escribir (disco lleno, cuota, solo lectura).
+/// Neutro: no se sabe si la operación leía o escribía, ni si `path` es la
+/// ruta que falló o el origen (p. ej. el archivo que se extraía), ni si está
+/// en la carpeta de datos; el texto del sistema va en `detail()`.
 fn io_message(path: &std::path::Path, source: &std::io::Error) -> String {
     let path = if path.as_os_str().is_empty() {
         "(ruta desconocida)".to_string()
     } else {
         path.display().to_string()
     };
-    let otra = "usa otra carpeta de datos con --data-dir o SHARD_DATA_DIR";
     match classify_io(source) {
         Some(IoCause::DiskFull) => format!(
-            "no queda espacio en el disco para escribir {path}: libera espacio y vuelve a intentarlo"
+            "no queda espacio en el disco ({path}): libera espacio y vuelve a intentarlo"
         ),
         Some(IoCause::Quota) => format!(
-            "se acabó tu cuota de disco al escribir {path}: libera espacio o pide más cuota y vuelve a intentarlo"
+            "se acabó tu cuota de disco ({path}): libera espacio o pide más cuota y vuelve a intentarlo"
         ),
         Some(IoCause::FileTooLarge) => format!(
-            "{path} es demasiado grande para ese disco (FAT32, por ejemplo, no admite archivos de más de 4 GiB): {otra} en otro disco"
+            "un archivo es demasiado grande para el disco de {path} (FAT32, por ejemplo, no admite archivos de más de 4 GiB): usa otro disco"
         ),
         Some(IoCause::PermissionDenied) => format!(
-            "no hay permiso para leer o escribir en {path}: revisa los permisos de la carpeta (o {otra})"
+            "no hay permiso para leer o escribir en {path}: revisa sus permisos"
         ),
         Some(IoCause::ReadOnly) => format!(
-            "{path} está en un disco de solo lectura: móntalo con escritura (o {otra})"
+            "{path} está en un disco de solo lectura: vuelve a montarlo con permiso de escritura o usa otro disco"
         ),
         Some(IoCause::NotFound) => format!("no existe {path}: comprueba la ruta"),
         None => format!("error de E/S en {path}: {source}"),
@@ -616,7 +616,7 @@ mod tests {
         let msg = |k| io_err(io::Error::from(k)).to_string();
         assert_eq!(
             msg(K::StorageFull),
-            "no queda espacio en el disco para escribir /datos/shard/instances: libera espacio y vuelve a intentarlo"
+            "no queda espacio en el disco (/datos/shard/instances): libera espacio y vuelve a intentarlo"
         );
         // No se sabe si se leía o se escribía.
         let permiso = msg(K::PermissionDenied);
