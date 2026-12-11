@@ -393,7 +393,8 @@ mod tests {
             err.to_string().starts_with("no se pudo conectar con 127.0.0.1"),
             "{err}"
         );
-        assert!(err.detail().contains("onnection refused"), "{}", err.detail());
+        // Linux: «Connection refused»; Windows: «…actively refused it».
+        assert!(err.detail().contains("refused"), "{}", err.detail());
     }
 
     #[tokio::test]
