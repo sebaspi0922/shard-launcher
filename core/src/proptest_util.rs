@@ -6,7 +6,7 @@ use proptest::test_runner::{Config, RngSeed};
 pub fn config(cases: u32) -> Config {
     Config {
         cases,
-        rng_seed: RngSeed::Fixed(0x5348_4152_44),
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
         failure_persistence: None,
         ..Config::default()
     }
