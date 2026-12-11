@@ -44,6 +44,9 @@ jobs:
       - name: Solo glibc como NEEDED
         if: runner.os == 'Linux'
         run: bash tools/release/check-needed.sh target/release/shard-ui target/release/shard
+      - name: AppRun (glibc y despacho al CLI)
+        if: runner.os == 'Linux'
+        run: bash tools/release/test-apprun.sh
       - name: AppImage y tar.gz
         if: runner.os == 'Linux'
         run: bash tools/release/linux.sh

@@ -31,19 +31,32 @@ install -Dm644 "$app/dev.shard.Shard.desktop" "$app/usr/share/applications/dev.s
 # llamado `shard` (ARGV0 lo pone el runtime). Un AppImage renombrado a `shard`
 # sigue abriendo la UI: su nombre es el de $APPIMAGE (reinicio tras actualizar
 # y autoarranque lo lanzan por esa ruta).
-# Antes, para los dos, la glibc: con una más vieja que la que piden los
+# Antes de exec, para los dos, la glibc: con una más vieja que la que piden los
 # binarios el cargador aborta antes de main (en inglés y, desde el
 # escritorio, sin que se vea nada). La mínima sale de los propios binarios.
+# El CLI solo avisa por stderr y sale con 127, como el cargador: un diálogo
+# dejaría esperando al script y el 3 es «no existe» en docs/cli-json.md.
 glibc=$(readelf -V --wide "$bundle/shard-ui" "$bundle/shard" | grep -o 'GLIBC_[0-9]*\.[0-9]*' | sed 's/GLIBC_//' | sort -uV | tail -n1)
 [[ "$glibc" =~ ^2\.[0-9]+$ ]] || { echo "glibc mínima ilegible: «$glibc»" >&2; exit 1; }
 cat > "$app/AppRun" <<'APPRUN'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
+bin=shard-ui
+if [ "${1-}" = --cli ]; then
+    shift
+    bin=shard
+else
+    name=${ARGV0##*/}
+    if [ "$name" = shard ] && [ "$name" != "${APPIMAGE##*/}" ]; then
+        bin=shard
+    fi
+fi
 min=@GLIBC@
 v=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9]*\.[0-9]*\).*/\1/p')
 if [ -n "$v" ] && [ "${v%%.*}" -eq 2 ] && [ "${v#*.}" -lt "${min#*.}" ]; then
     msg="Shard necesita glibc $min o más nueva y este sistema tiene la $v: actualiza la distribución."
     echo "$msg" >&2
+    [ "$bin" = shard ] && exit 127
     if [ -n "${DISPLAY-}${WAYLAND_DISPLAY-}" ]; then
         zenity --error --no-wrap --no-markup --title=Shard --text="$msg" 2>/dev/null ||
             kdialog --title Shard --error "$msg" 2>/dev/null ||
@@ -52,15 +65,7 @@ if [ -n "$v" ] && [ "${v%%.*}" -eq 2 ] && [ "${v#*.}" -lt "${min#*.}" ]; then
     fi
     exit 3
 fi
-if [ "${1-}" = --cli ]; then
-    shift
-    exec "$here/usr/bin/shard" "$@"
-fi
-name=${ARGV0##*/}
-if [ "$name" = shard ] && [ "$name" != "${APPIMAGE##*/}" ]; then
-    exec "$here/usr/bin/shard" "$@"
-fi
-exec "$here/usr/bin/shard-ui" "$@"
+exec "$here/usr/bin/$bin" "$@"
 APPRUN
 sed -i "s/@GLIBC@/$glibc/" "$app/AppRun"
 chmod +x "$app/AppRun"
