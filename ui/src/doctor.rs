@@ -8,11 +8,34 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use lcore::doctor::FixAction;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::{DiagnosisItem, DoctorState, LoadState, MainWindow, PlanItem, i18n};
+
+/// El núcleo devuelve una frase en español para el CLI. La UI usa la
+/// acción que se aplicó tras volver a analizar, incluso si cambió el informe.
+fn fix_text(lang: &str, fix: &FixAction, done: bool) -> String {
+    use FixAction::*;
+    let (name, value) = match fix {
+        DisableMod { file_name } => ("DisableMod", file_name.clone()),
+        SetMemory { mb } => ("SetMemory", mb.to_string()),
+        InstallJava { major } => ("InstallJava", major.to_string()),
+        RemoveJvmArg { arg } => ("RemoveJvmArg", arg.clone()),
+        ClearJvmArgs => ("ClearJvmArgs", String::new()),
+        DeleteInstanceFile { relative_path } => ("DeleteInstanceFile", relative_path.clone()),
+        ReinstallLoader => ("ReinstallLoader", String::new()),
+        ClearWorldLocks => ("ClearWorldLocks", String::new()),
+        InstallDependency { mod_id } => ("InstallDependency", mod_id.clone()),
+        SelectResourcePack { file } => ("SelectResourcePack", file.clone()),
+        SetShaderPack { file } => ("SetShaderPack", file.clone()),
+        UpdateMod { mod_id, file_name } => ("UpdateMod", file_name.as_ref().unwrap_or(mod_id).clone()),
+    };
+    let suffix = if done { "Done" } else { "" };
+    i18n::text(lang, &format!("fix{name}{suffix}")).replace("{value}", &value)
+}
 
 /// Un diagnóstico (`DiagnosisView`).
 #[derive(Clone, Debug, PartialEq)]
@@ -25,8 +48,7 @@ pub struct Diagnosis {
     pub explanation: String,
     pub confidence: u8,
     pub culprit: Option<String>,
-    /// Descripción del arreglo automático.
-    pub fix: Option<String>,
+    pub fix: Option<FixAction>,
 }
 
 /// `DoctorReportView`.
@@ -126,7 +148,7 @@ impl From<&lcore::doctor::DoctorReport> for Report {
                     explanation: d.explanation.clone(),
                     confidence: d.confidence,
                     culprit: d.culprit.clone(),
-                    fix: d.fix.as_ref().map(|f| f.describe()),
+                    fix: d.fix.clone(),
                 })
                 .collect(),
             crash_excerpt: r.crash_excerpt.clone(),
@@ -460,6 +482,7 @@ impl Doctor {
             })
             .collect();
         crate::controller::sync(&self.plan_items, plan_items);
+        let lang = self.shell.lang();
         let items: Vec<DiagnosisItem> = r
             .diagnoses
             .iter()
@@ -475,7 +498,7 @@ impl Doctor {
                 explanation: d.explanation.as_str().into(),
                 confidence: d.confidence as i32,
                 culprit: d.culprit.clone().unwrap_or_default().into(),
-                fix: d.fix.clone().unwrap_or_default().into(),
+                fix: d.fix.as_ref().map(|f| fix_text(&lang, f, false)).unwrap_or_default().into(),
                 applying: applying.as_ref().is_some_and(|(i, a)| self.instance.borrow().as_deref() == Some(i.as_str()) && *a == d.id),
             })
             .collect();
@@ -519,14 +542,14 @@ impl DoctorActions for CoreDoctor {
                     .find(|d| d.id == did)
                     .ok_or_else(|| lcore::Error::InvalidInput(format!("el diagnóstico {did:?} ya no aparece")))?;
                 let fix = d.fix.as_ref().ok_or_else(|| lcore::Error::InvalidInput(format!("el diagnóstico {did:?} no tiene arreglo automático")))?;
-                b.core.apply_fix(&id, fix).await
+                b.core.apply_fix(&id, fix).await.map(|_| fix.clone())
             }
             .await
             .map_err(|e| Failure::new(&lang, &e));
             if r.is_ok() {
                 b.load();
             }
-            post(move |d| d.fixed(&id, r));
+            post(move |d| d.fixed(&id, r.map(|fix| fix_text(&d.shell.lang(), &fix, true))));
         });
     }
 

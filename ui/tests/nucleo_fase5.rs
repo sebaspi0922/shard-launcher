@@ -18,7 +18,7 @@ use shard_ui::first_run::{CoreFirstRun, FirstRun};
 use shard_ui::settings::Settings;
 use shard_ui::settings_backend::CoreSettings;
 use shard_ui::{DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use slint::platform::{PointerEventButton, WindowEvent};
 
 struct NoActions;
@@ -153,6 +153,31 @@ fn fase5_con_el_nucleo_real() {
     let path = ui_json.clone();
     wait("ui.json", move || std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"aurora\"")));
     assert_eq!(shard_ui::prefs::load(&data).style, shard_ui::theme::Style::Aurora);
+    // El backend arrancó en español. Tanto la propuesta como el resultado
+    // deben seguir el idioma que se acaba de elegir.
+    let game = core.instance_game_dir("survival-amigos").unwrap();
+    std::fs::create_dir_all(game.join("logs")).unwrap();
+    std::fs::write(game.join("logs/latest.log"), "Failed to load options.txt").unwrap();
+    std::fs::write(game.join("options.txt"), "datos de prueba").unwrap();
+    doctor.open("survival-amigos");
+    let w = ui.as_weak();
+    wait("diagnóstico", move || w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready);
+    let st = ui.global::<DoctorState>();
+    let proposal = st.get_diagnoses().iter().find(|d| d.id == "corrupted_options").unwrap().fix;
+    click(&by_id(&ui, "apply-fix")[0]);
+    let w = ui.as_weak();
+    wait("arreglo", move || {
+        let st = w.unwrap();
+        let doctor = st.global::<DoctorState>();
+        !doctor.get_applying() && doctor.get_state() == LoadState::Ready
+    });
+    assert!(!game.join("options.txt").exists());
+    assert_eq!((proposal.as_str(), ui.get_toast_message().as_str()), (
+        "Delete options.txt (the game recreates it on startup)",
+        "Deleted options.txt. The game will recreate it on startup.",
+    ));
+    click(&by_label(&ui, "Close"));
+
     // Volver a español para los textos de abajo.
     settings.scroll_to(0.0);
     pause(100);
