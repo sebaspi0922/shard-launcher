@@ -621,9 +621,11 @@ mod tests {
         // No se sabe si se leía o se escribía.
         let permiso = msg(K::PermissionDenied);
         assert!(permiso.contains("leer o escribir"), "{permiso}");
-        assert!(permiso.contains("--data-dir") && permiso.contains("SHARD_DATA_DIR"), "{permiso}");
+        // Sin consejos del CLI: la ruta puede no ser de la carpeta de datos
+        // y la UI muestra el mismo texto.
+        assert!(!permiso.contains("--data-dir"), "{permiso}");
         let ro = msg(K::ReadOnlyFilesystem);
-        assert!(ro.contains("--data-dir"), "{ro}");
+        assert!(ro.contains("solo lectura") && ro.contains("escritura"), "{ro}");
     }
 
     #[test]
