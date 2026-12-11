@@ -574,9 +574,30 @@ fn confirmaciones_encima_de_otra_capa() {
     let esc = |a: &App| teclado::esc(&a.ui);
     let intro = |a: &App| teclado::enter(&a.ui);
     fallos.extend(confirmacion_encima(&a, "quitar cuenta (Esc)", panel, panel_abierto, quitar, quitando, esc));
-    fallos.extend(confirmacion_encima(&a, "quitar cuenta (Intro)", panel, panel_abierto, quitar, quitando, intro));
     fallos.extend(confirmacion_encima(&a, "papelera (Esc)", papelera, papelera_abierta, vaciar, vaciando, esc));
-    fallos.extend(confirmacion_encima(&a, "papelera (Intro)", papelera, papelera_abierta, vaciar, vaciando, intro));
+    // Las de borrar (`danger`) no se aceptan con Intro: hay que llegar al
+    // botón con Tab. Intro no las cierra y Esc sí.
+    for (nombre, abrir, abierto, confirmar, confirmando) in [
+        ("quitar cuenta", &panel as &dyn Fn(&App), &panel_abierto as &dyn Fn(&App) -> bool, &quitar as &dyn Fn(&App), &quitando as &dyn Fn(&App) -> bool),
+        ("vaciar papelera", &papelera, &papelera_abierta, &vaciar, &vaciando),
+    ] {
+        abrir(&a);
+        settle();
+        confirmar(&a);
+        settle();
+        intro(&a);
+        settle();
+        if !confirmando(&a) {
+            fallos.push(format!("{nombre}: Intro aceptó una confirmación de borrar"));
+        }
+        esc(&a);
+        settle();
+        if confirmando(&a) || !abierto(&a) {
+            fallos.push(format!("{nombre}: Esc no cerró solo la confirmación"));
+        }
+        esc(&a);
+        settle();
+    }
     assert!(fallos.is_empty(), "{} fallos:\n{}", fallos.len(), fallos.join("\n"));
 }
 
@@ -618,24 +639,36 @@ fn crear_instancia_foco_dentro() {
     assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Clave de API"), "CurseForge");
 }
 
-/// Intro en una confirmación la acepta; una tecla repetida (Intro que se
-/// quedó pulsado al abrirla) no.
+/// Intro acepta una confirmación que no es de borrar (Restablecer skin);
+/// una tecla repetida (Intro que se quedó pulsado al abrirla) no. En las de
+/// borrar (`danger`, p. ej. quitar servidor) Intro no hace nada.
 fn intro_confirma() {
     let a = app(Route::Servers);
     a.ctl.set_servers(fixtures::sample_servers());
     settle();
+    let skins = a.ui.global::<SkinsState>();
+    skins.set_reset_confirm(true);
+    settle();
+    a.ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressRepeated { text: slint::platform::Key::Return.into() });
+    settle();
+    assert!(skins.get_reset_confirm(), "Intro repetido no confirma");
+    teclado::enter(&a.ui);
+    settle();
+    assert!(!skins.get_reset_confirm(), "Intro confirma");
+
     let id = fixtures::sample_servers()[0].id.clone();
     let st = a.ui.global::<ServersState>();
     st.set_confirm_id(id.as_str().into());
     settle();
     a.rec.take();
-    a.ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressRepeated { text: slint::platform::Key::Return.into() });
-    settle();
-    assert_ne!(st.get_confirm_id(), "", "Intro repetido no confirma");
     teclado::enter(&a.ui);
-    assert_eq!(st.get_confirm_id(), "", "Intro confirma");
+    settle();
+    assert_ne!(st.get_confirm_id(), "", "Intro no borra un servidor");
     let pedido = a.rec.take();
-    assert!(pedido.iter().any(|p| p.starts_with(&format!("remove-server {id} "))), "{pedido:?}");
+    assert!(!pedido.iter().any(|p| p.starts_with("remove-server")), "{pedido:?}");
+    teclado::esc(&a.ui);
+    settle();
+    assert_eq!(st.get_confirm_id(), "", "Esc cierra la confirmación");
 }
 
 #[test]

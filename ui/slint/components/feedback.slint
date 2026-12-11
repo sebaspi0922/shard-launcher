@@ -231,9 +231,10 @@ export component DialogActions inherits HorizontalLayout {
 }
 
 // confirm() de common.dart: título, texto, «Cancelar» y la acción.
-// Intro acepta, también en las de borrar: abrirla ya fue pedirlo, y la
-// acción es el botón principal. Si el foco está en «Cancelar», Intro es de
-// ese botón. Un Intro repetido (que se quedó pulsado) no cuenta.
+// Intro acepta, salvo en las de borrar (`danger`): ahí hay que llegar al
+// botón con Tab, para que un Intro sin pensar no borre nada para siempre.
+// Si el foco está en «Cancelar», Intro es de ese botón. Un Intro repetido
+// (que se quedó pulsado) no cuenta.
 export component ConfirmDialog inherits FormDialog {
     in property <string> body;
     in property <string> action;
@@ -241,7 +242,7 @@ export component ConfirmDialog inherits FormDialog {
     in property <bool> danger;
     callback accepted;
     panel-width: 420px;
-    enter-accepts: true;
+    enter-accepts: !root.danger;
     enter => { root.accepted(); }
     Para { text: root.body; color: Palette.text; }
     DialogActions {
