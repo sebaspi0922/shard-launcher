@@ -603,7 +603,7 @@ component RenameDialog inherits FormDialog {
     property <bool> valid: WorldsState.name-valid(field.text);
     title: @tr("worldRename");
     dismissed => { WorldsState.rename-open = false; }
-    init => {
+    opened => {
         field.text = root.name;
         field.focus-input();
         field.select-all();

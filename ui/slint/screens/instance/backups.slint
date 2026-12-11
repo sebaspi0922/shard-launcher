@@ -656,7 +656,7 @@ component CreateBackupDialog inherits FormDialog {
     dismissible: false;
     accessible-id: "create-dialog";
     property <bool> busy: BackupsState.create-busy;
-    init => { label.focus-input(); }
+    opened => { label.focus-input(); }
     Lines { text: @tr("backupCreateBody"); color: Palette.text; }
     Rectangle { height: 16px; }
     label := LabeledField {
@@ -801,7 +801,7 @@ component RenameBackupDialog inherits FormDialog {
     accessible-id: "rename-dialog";
     property <string> id: BackupsState.menu-item.id;
     dismissed => { BackupsState.rename-open = false; }
-    init => {
+    opened => {
         field.text = BackupsState.menu-item.label;
         field.focus-input();
         field.select-all();

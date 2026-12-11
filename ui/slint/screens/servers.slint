@@ -511,7 +511,12 @@ component ServerDialog inherits Rectangle {
         dismissible: !ServersState.dialog-busy;
         accessible-id: "server-dialog";
         dismissed => { ServersState.dialog-close(); }
-        LabeledField {
+        opened => {
+            if !ServersState.dialog-editing {
+                address.focus-input();
+            }
+        }
+        address := LabeledField {
             label: @tr("serverAddress");
             placeholder: "play.example.net:25565";
             prefix-icon: Icons.language;
@@ -519,11 +524,6 @@ component ServerDialog inherits Rectangle {
             enabled: !ServersState.dialog-busy;
             text <=> ServersState.dialog-address;
             accessible-id: "field";
-            init => {
-                if !ServersState.dialog-editing {
-                    self.focus-input();
-                }
-            }
             edited => { ServersState.address-edited(); }
             accepted => { ServersState.dialog-save(); }
         }

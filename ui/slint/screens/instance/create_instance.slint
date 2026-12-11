@@ -376,7 +376,8 @@ component CreateInstanceDialog inherits FormDialog {
     icon: Icons.add-box;
     panel-width: 720px;
     dismissed => { CreateInstanceState.cancel(); }
-    LabeledField {
+    opened => { name.focus-input(); }
+    name := LabeledField {
         text <=> CreateInstanceState.name;
         label: @tr("createName");
         text-size: Type.body-large.size;

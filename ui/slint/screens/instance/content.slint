@@ -511,29 +511,17 @@ export component ContentTab inherits Rectangle {
 // Confirmación de «Quitar» (confirm() de common.dart), por encima de toda la
 // ventana; Escape la cierra.
 export component ContentTabLayer inherits Rectangle {
-    if InstContentState.remove-key != "": Rectangle {
-        FocusScope {
-            init => { self.focus(); }
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    InstContentState.remove-key = "";
-                    return accept;
-                }
-                reject
-            }
-        }
-        ConfirmDialog {
-            title: @tr("contentRemoveTitle", InstContentState.remove-name);
-            body: @tr("contentRemoveBody");
-            action: @tr("remove");
-            cancel-label: @tr("cancel");
-            danger: true;
-            accessible-id: "confirm-remove";
-            dismissed => { InstContentState.remove-key = ""; }
-            accepted => {
-                InstContentState.remove(InstContentState.remove-key);
-                InstContentState.remove-key = "";
-            }
+    if InstContentState.remove-key != "": ConfirmDialog {
+        title: @tr("contentRemoveTitle", InstContentState.remove-name);
+        body: @tr("contentRemoveBody");
+        action: @tr("remove");
+        cancel-label: @tr("cancel");
+        danger: true;
+        accessible-id: "confirm-remove";
+        dismissed => { InstContentState.remove-key = ""; }
+        accepted => {
+            InstContentState.remove(InstContentState.remove-key);
+            InstContentState.remove-key = "";
         }
     }
 }

@@ -369,7 +369,7 @@ export component OfflineAccountDialog inherits FormDialog {
     property <bool> valid: AccountsState.offline-valid(name.text);
     property <bool> busy: AccountsState.offline-busy;
     dismissed => { AccountsState.offline-open = false; }
-    init => { name.focus(); }
+    opened => { name.focus(); }
     Para { text: @tr("offlineBody"); color: Palette.text; }
     Rectangle { height: 16px; }
     name := LabeledField {
