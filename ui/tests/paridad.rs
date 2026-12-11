@@ -732,6 +732,9 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
     ui.set_animate_background(false);
     // Que terminen las transiciones (150–260 ms) antes de capturar.
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
+    // Otra vuelta: los paisajes se pintan en un Timer de 0 ms que se arma
+    // con el último tamaño (como el bucle de eventos antes del frame).
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     let snap = ui.window().take_snapshot().expect("captura");
     write_png(&out.join(format!("{}.png", scene.name)), &snap);
     let json = serde_json::json!({ "boxes": boxes(&ui, &ref_box_names(refs, scene.name)) });

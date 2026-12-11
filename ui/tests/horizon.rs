@@ -52,6 +52,8 @@ fn out_dir() -> PathBuf {
 
 fn snap(ui: &MainWindow, path: &Path) {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
+    // Otra vuelta para el paisaje aplazado (Timer de 0 ms).
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     let buf = ui.window().take_snapshot().expect("captura");
     let file = std::fs::File::create(path).unwrap();
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());

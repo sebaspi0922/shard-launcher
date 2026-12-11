@@ -87,6 +87,8 @@ pub struct InstanceDetail {
     detail: RefCell<Option<Detail>>,
     /// Tamaño lógico del paisaje de la cabecera.
     art_size: Cell<(f32, f32)>,
+    /// Aplaza el paisaje hasta que el tamaño se asienta.
+    art_timer: slint::Timer,
     listeners: RefCell<Vec<Listener>>,
 }
 
@@ -111,6 +113,7 @@ impl InstanceDetail {
             tab: Cell::new(InstanceTab::Settings),
             detail: RefCell::default(),
             art_size: Cell::new((0.0, 0.0)),
+            art_timer: slint::Timer::default(),
             listeners: RefCell::default(),
         });
         DETAIL.with(|c| *c.borrow_mut() = Some(me.clone()));
@@ -153,7 +156,13 @@ impl InstanceDetail {
         });
         on!(me, st, on_art_size, |d, w, h| {
             d.art_size.set((w, h));
-            d.refresh_art();
+            // Solo el último de una ráfaga de tamaños (como el hero de Inicio).
+            let weak = Rc::downgrade(&d);
+            d.art_timer.start(slint::TimerMode::SingleShot, std::time::Duration::ZERO, move || {
+                if let Some(d) = weak.upgrade() {
+                    d.refresh_art();
+                }
+            });
         });
         // Abrir desde Instancias, Inicio, la píldora o «Ver registros».
         let weak = Rc::downgrade(&me);

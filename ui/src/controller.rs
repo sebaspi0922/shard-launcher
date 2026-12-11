@@ -99,6 +99,8 @@ pub struct Controller {
     /// Favicons decodificados, por hash del base64.
     favicons: RefCell<Capped<u64>>,
     hero_size: Cell<(f32, f32)>,
+    /// Aplaza el paisaje del hero hasta que el tamaño se asienta.
+    hero_timer: slint::Timer,
     /// Paisajes pintados de verdad (los de la caché no cuentan).
     painted: Cell<usize>,
     /// Temporizadores de «Iniciando» por instancia.
@@ -183,6 +185,7 @@ impl Controller {
             statuses: RefCell::default(),
             favicons: RefCell::new(Capped::new(FAVICON_BYTES)),
             hero_size: Cell::new((0.0, 0.0)),
+            hero_timer: slint::Timer::default(),
             painted: Cell::new(0),
             starting: RefCell::default(),
             update: RefCell::default(),
@@ -232,7 +235,14 @@ impl Controller {
         on!(ctl, hs, on_show_logs, |c, id| c.show_logs(&id));
         on!(ctl, hs, on_hero_size, |c, w, h| {
             c.hero_size.set((w, h));
-            c.refresh_hero_art();
+            // Al arrancar llegan varios tamaños de paso seguidos: se pinta
+            // solo el último, en la siguiente vuelta del bucle.
+            let weak = Rc::downgrade(&c);
+            c.hero_timer.start(slint::TimerMode::SingleShot, std::time::Duration::ZERO, move || {
+                if let Some(c) = weak.upgrade() {
+                    c.refresh_hero_art();
+                }
+            });
         });
 
         let nt = ui.global::<Notices>();
