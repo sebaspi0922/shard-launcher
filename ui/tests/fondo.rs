@@ -153,6 +153,17 @@ fn grafito_quieto_sin_foco_u_oculto() {
     advance(200, GRAFITO_MS);
     assert!(snap(&ui) == grafito_still(700), "al volver de la bandeja sigue desde donde estaba");
 
+    // Perdió el foco, se ocultó y vuelve sin que el sistema le dé el foco
+    // (Windows, Wayland): se anima igual.
+    ctl.appearance.set_focused(false);
+    ctl.appearance.set_hidden(true);
+    advance(1000, GRAFITO_MS);
+    ctl.appearance.set_hidden(false);
+    advance(300, GRAFITO_MS);
+    // 700 + 1000 que avanzó grafito_still(700) con esta ventana animándose.
+    let frozen = snap(&ui);
+    assert!(frozen == grafito_still(2000), "al volver de la bandeja se anima aunque no tenga el foco");
+
     // Tapada por completo (macOS, X11 sin compositor): también quieta.
     let (ui, ctl) = window(Style::Graphite, true);
     advance(500, GRAFITO_MS);

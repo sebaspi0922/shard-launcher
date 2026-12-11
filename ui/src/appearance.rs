@@ -141,13 +141,19 @@ impl Appearance {
         self.run_motion();
     }
 
-    /// La ventana se ocultó en la bandeja o volvió.
+    /// La ventana se ocultó en la bandeja o volvió. Al volver se anima
+    /// aunque el sistema no le dé el foco (Windows, Wayland al recrearla):
+    /// la pausa sin foco solo vale tras un `Focused(false)` posterior.
     pub fn set_hidden(self: &Rc<Self>, hidden: bool) {
         self.hidden.set(hidden);
+        if !hidden {
+            self.unfocused.set(false);
+        }
         self.run_motion();
     }
 
-    /// El sistema dice que la ventana está tapada del todo (macOS, X11).
+    /// El sistema dice que la ventana está tapada del todo o minimizada
+    /// (según la plataforma: macOS, X11, Windows).
     pub fn set_occluded(self: &Rc<Self>, occluded: bool) {
         self.occluded.set(occluded);
         self.run_motion();
