@@ -244,15 +244,25 @@ fn ajustes_interruptor() {
     let guardado = a.rec.take().into_iter().rfind(|x| x.starts_with("save ")).unwrap_or_default();
     assert!(guardado.contains("multiple: false"), "Intro también: {guardado:?}");
 
-    // Un clic en otro interruptor apaga el anillo (el foco no se mueve: un
-    // clic no se lo quita a un campo de texto); Tab lo vuelve a encender.
+    // Un clic en otro interruptor se lleva el foco, sin anillo: Espacio
+    // cambia el pulsado, no el que tenía el foco antes. Tab sigue desde ahí.
     let switches = by_id(&a.ui, "switch");
     switches[1].mock_single_click(PointerEventButton::Left);
     settle();
+    a.rec.take();
+    assert_eq!(nombre_foco(&a.ui), "Abrir al iniciar sesión", "el clic se lleva el foco");
     assert_eq!(anillos(&a.ui), 0, "sin anillo tras un clic");
+    teclado::espacio(&a.ui);
+    let hecho = a.rec.take();
+    assert!(hecho.iter().any(|x| x.starts_with("autostart ")) && !hecho.iter().any(|x| x.starts_with("save ")), "Espacio cambia el interruptor pulsado: {hecho:?}");
     teclado::tab(&a.ui);
-    assert_eq!(nombre_foco(&a.ui), "Abrir al iniciar sesión");
+    assert_eq!(nombre_foco(&a.ui), "Modo rendimiento");
     assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
+    // A un campo de texto el clic no le quita el foco.
+    tab_hasta(&a.ui, 10, |f| f.nombre() == "-XX:+UseG1GC").expect("Tab llega al campo");
+    switches[1].mock_single_click(PointerEventButton::Left);
+    settle();
+    assert_eq!(nombre_foco(&a.ui), "-XX:+UseG1GC", "el campo conserva el foco");
 }
 
 /// Un botón deshabilitado que conserva el foco no responde a Intro ni a

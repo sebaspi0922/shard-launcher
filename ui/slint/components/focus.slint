@@ -5,19 +5,19 @@
 //
 // El anillo (2 px del acento, 2 px por fuera de la forma visible) no cambia
 // medidas ni layout: es un rectángulo superpuesto que solo existe mientras
-// se ve. El clic no mueve el foco (`focus-on-click: false`: no le quita la
-// pulsación al TouchArea ni el foco a un campo de texto); quien lo usa llama
-// a `clicked()` y se apaga el anillo que hubiera: el ratón manda.
+// se ve. El FocusScope no toma el foco al pulsar (`focus-on-click: false`:
+// no le quita la pulsación al TouchArea); el TouchArea llama a `clicked()`,
+// que se lleva el foco sin anillo si lo tenía otro control, para que Intro o
+// Espacio no activen luego aquel sin que se vea. A un campo de texto no se
+// lo quita: se sigue escribiendo tras pulsar un botón.
 
 import { Palette, Theme } from "../theme.slint";
 
-// Cuenta los clics en controles: cada uno apaga los anillos.
+// Si el foco lo tiene un `FocusRing` (y no un campo de texto o nadie). Si el
+// control enfocado desaparece se queda en true: el clic siguiente se lleva
+// el foco, como en un navegador.
 global FocusRings {
-    out property <int> clicks;
-
-    public function click() {
-        self.clicks += 1;
-    }
+    in-out property <bool> focused;
 }
 
 export component FocusRing inherits FocusScope {
@@ -47,19 +47,19 @@ export component FocusRing inherits FocusScope {
     // Al volver a la ventana, el anillo vuelve como estaba.
     property <bool> keep;
     focus-gained(reason) => {
+        FocusRings.focused = true;
         self.focus-visible = reason == FocusReason.window-activation ? self.keep : reason == FocusReason.tab-navigation;
     }
     focus-lost(reason) => {
+        FocusRings.focused = false;
         self.keep = reason == FocusReason.window-activation && self.focus-visible;
         self.focus-visible = false;
     }
 
-    property <int> clicks: FocusRings.clicks;
-    changed clicks => { self.focus-visible = false; }
-
-    // Un clic en un control (este u otro).
+    // Un clic en el control: toma el foco (sin anillo) si lo tenía otro.
     public function clicked() {
-        FocusRings.click();
+        if FocusRings.focused { self.focus(); }
+        self.focus-visible = false;
     }
 
     // Toma el foco con anillo (navegación con el teclado: flechas de un
