@@ -70,6 +70,8 @@ export global Backdrop {
     in property <length> sphere-y;
     // `true` = sin fondo (captura para la web).
     in property <bool> hidden;
+    // Ventana oculta o sin foco: el fondo animado se queda quieto.
+    in property <bool> paused;
 }
 
 // Contenedor de una sección: entra con un fundido (CustomTransitionPage de
@@ -150,6 +152,7 @@ export component MainWindow inherits Window {
     if !Backdrop.hidden && Backdrop.kind == BackdropKind.atmosphere: Atmosphere {
         animate: root.animate-background;
         still-at: root.background-still-at;
+        paused: Backdrop.paused;
     }
     if !Backdrop.hidden && Backdrop.kind != BackdropKind.atmosphere: Rectangle {
         background: Palette.background-deep;
