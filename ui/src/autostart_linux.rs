@@ -171,17 +171,19 @@ fn command() -> Result<Vec<String>, String> {
     Ok(vec![program, BACKGROUND_ARG.into()])
 }
 
-/// Activa o desactiva el autoarranque y devuelve el estado que queda.
-pub fn set(on: bool) -> Result<bool, String> {
-    let (dir, legacy) = system_paths()?;
+/// Activa o desactiva el autoarranque y devuelve el estado que queda. Los
+/// fallos de disco dan `Error::Io` (la UI dice si es permiso, disco lleno…).
+pub fn set(on: bool) -> lcore::Result<bool> {
+    let invalid = |e: String| lcore::Error::InvalidInput(format!("autoarranque: {e}"));
+    let (dir, legacy) = system_paths().map_err(invalid)?;
     let r = if on {
-        let argv = command()?;
+        let argv = command().map_err(invalid)?;
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         enable_in(&dir, legacy.as_deref(), &desktop_entry(&exec_line(&argv)))
     } else {
         disable_in(&dir, legacy.as_deref())
     };
-    r.map_err(|e| format!("{}: {e}", dir.display()))?;
+    r.map_err(|source| lcore::Error::Io { path: dir.clone(), source })?;
     Ok(is_enabled_in(&dir, legacy.as_deref()))
 }
 
