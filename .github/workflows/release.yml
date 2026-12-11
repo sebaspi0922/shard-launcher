@@ -4,7 +4,7 @@ on:
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
-    paths: [.github/workflows/release.yml, 'tools/release/**', 'tools/shard-release/**', core/src/update.rs, core/Cargo.toml, 'core/src/bin/**', ui/src/backend.rs, ui/src/main.rs]
+    paths: [.github/workflows/release.yml, 'tools/release/**', 'tools/shard-release/**', core/src/update.rs, core/Cargo.toml, 'core/src/bin/**', ui/src/backend.rs, ui/src/main.rs, ui/src/libs_linux.rs]
 permissions:
   contents: read
 jobs:
@@ -50,6 +50,10 @@ jobs:
       - name: Arrancar el AppImage
         if: runner.os == 'Linux'
         run: bash tools/release/smoke-appimage.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
+      # Ubuntu 24.04 mínimo en docker: sin sesión, sin bibliotecas de X11 y sin fontconfig.
+      - name: AppImage en un sistema mínimo
+        if: runner.os == 'Linux'
+        run: bash tools/release/smoke-minimal.sh "dist/Shard-${SHARD_VERSION}-linux-x86_64.AppImage"
       - name: CLI en el tar.gz y en el AppImage
         if: runner.os == 'Linux'
         shell: bash
