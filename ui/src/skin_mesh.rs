@@ -1,10 +1,10 @@
 //! Modelo 3D del jugador (port 1:1 de `app/lib/ui/skins/skin_mesh.dart`) y su
 //! pintado (`_SkinPainter` y `_CapePainter` de skin_viewer.dart).
 //!
-//! Cada píxel de la textura es un cuadrilátero; se proyectan en ortográfica,
-//! se ordenan por profundidad (pintor) y se rasterizan en CPU sin
-//! antialias, como `drawVertices` de Skia: un píxel se pinta si su centro
-//! cae dentro (filas y bordes redondeados al centro, vértices en 1/64 px).
+//! Cada píxel de la textura es un cuadrilátero; se proyectan en ortográfica
+//! y se rasterizan en CPU sin antialias, como `drawVertices` de Skia: un
+//! píxel se pinta si su centro cae dentro (filas y bordes redondeados al
+//! centro, vértices en 1/64 px) y está más cerca que lo ya pintado ahí.
 //! Slint no pinta triángulos con textura: el resultado es una imagen RGBA.
 
 use crate::skin::SkinTexture;
@@ -144,11 +144,14 @@ fn boxes(slim: bool, legacy: bool, cape: bool) -> Vec<Box3> {
     // Capas exteriores (solo en la plantilla de 64×64).
     if !legacy {
         out.extend([
-            Box3 { x: -4.0, y: 12.0, z: -2.0, w: 8, h: 12, d: 4, u: 16, v: 32, ..outer },
             Box3 { x: -4.0 - awf, y: 12.0, z: -2.0, w: aw, h: 12, d: 4, u: 40, v: 32, pose: right_arm, ..outer },
             Box3 { x: 4.0, y: 12.0, z: -2.0, w: aw, h: 12, d: 4, u: 48, v: 48, pose: left_arm, ..outer },
             Box3 { x: -4.0, y: 0.0, z: -2.0, w: 4, h: 12, d: 4, u: 0, v: 32, ..outer },
             Box3 { x: 0.0, y: 0.0, z: -2.0, w: 4, h: 12, d: 4, u: 0, v: 48, ..outer },
+            // La chaqueta, al final: su borde de abajo y el de arriba del
+            // pantalón (inflados) están en el mismo plano, y gana la última,
+            // como en el juego.
+            Box3 { x: -4.0, y: 12.0, z: -2.0, w: 8, h: 12, d: 4, u: 16, v: 32, ..outer },
         ]);
     }
     if cape {
@@ -213,7 +216,8 @@ fn corners(b: &Box3, f: Face) -> (V3, V3, V3) {
 }
 
 /// Un píxel de la textura en pantalla: esquina, vectores de sus lados,
-/// profundidad (mayor = más cerca) y color ARGB ya iluminado.
+/// profundidad en el centro (mayor = más cerca) y cuánto cambia a lo largo
+/// de cada lado, y color ARGB ya iluminado.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
     pub x: f64,
@@ -223,7 +227,29 @@ pub struct Quad {
     pub vx: f64,
     pub vy: f64,
     pub depth: f64,
+    pub uz: f64,
+    pub vz: f64,
     pub color: u32,
+}
+
+impl Quad {
+    /// Profundidad en el punto de pantalla (x, y) del plano del cuadrilátero,
+    /// acotada a su borde: en una cara casi de canto, un píxel del solape
+    /// caería lejísimos en el plano y saldría delante de todo.
+    fn depth_at(&self) -> impl Fn(f64, f64) -> f64 + '_ {
+        // El determinante es positivo: las caras de espaldas no llegan aquí.
+        let inv = 1.0 / (self.ux * self.vy - self.uy * self.vx);
+        move |x, y| {
+            let (dx, dy) = (x - self.x, y - self.y);
+            let a = (dx * self.vy - dy * self.vx) * inv;
+            let b = (self.ux * dy - self.uy * dx) * inv;
+            let (ca, cb) = (a.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
+            // Fuera del borde (el solape) pierde ante la cara que de verdad
+            // cubre el píxel aunque estén en el mismo plano.
+            let margin = if ca != a || cb != b { 0.02 } else { 0.0 };
+            self.depth + self.uz * (ca - 0.5) + self.vz * (cb - 0.5) - margin
+        }
+    }
 }
 
 /// Píxeles de pantalla por píxel del modelo. El modelo mide ~33 de alto y,
@@ -238,8 +264,8 @@ fn lit(argb: u32, k: f64) -> u32 {
     (argb & 0xFF00_0000) | ch(16) | ch(8) | ch(0)
 }
 
-/// Cuadriláteros visibles del jugador dentro de `w × h`, del más lejano al
-/// más cercano.
+/// Cuadriláteros visibles del jugador dentro de `w × h`, en el orden de las
+/// piezas.
 pub fn build_mesh(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: Camera, w: f64, h: f64) -> Vec<Quad> {
     let scale = skin_scale(w, h);
     let (cx, cy) = (w / 2.0, h / 2.0);
@@ -291,215 +317,15 @@ pub fn build_mesh(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, ca
                         vx,
                         vy,
                         depth: az + uz * (fi + 0.5) + vz * (fj + 0.5),
+                        uz,
+                        vz,
                         color: lit(argb, k),
                     });
                 }
             }
         }
     }
-    // El orden de los empates (caras paralelas a la pantalla) decide qué
-    // cuadrilátero gana en las costuras: se ordena como `List.sort` de Dart.
-    dart_sort(&mut quads, |a, b| dart_compare(a.depth, b.depth));
     quads
-}
-
-/// `double.compareTo` de Dart (−0,0 va antes que 0,0).
-fn dart_compare(a: f64, b: f64) -> i32 {
-    if a < b {
-        -1
-    } else if a > b {
-        1
-    } else if a == b {
-        if a == 0.0 { (b.is_sign_negative() as i32) - (a.is_sign_negative() as i32) } else { 0 }
-    } else {
-        // NaN: no aparece en la malla; mismo criterio que Dart (NaN al final).
-        (a.is_nan() as i32) - (b.is_nan() as i32)
-    }
-}
-
-/// `Sort.sort` de `dart:_internal` (inserción hasta 32 y quicksort de dos
-/// pivotes), portado tal cual: no es estable y el orden de los empates
-/// cambia lo que se ve en las costuras.
-fn dart_sort<T: Copy>(a: &mut [T], cmp: impl Fn(&T, &T) -> i32 + Copy) {
-    if !a.is_empty() {
-        do_sort(a, 0, a.len() as isize - 1, cmp);
-    }
-}
-
-fn do_sort<T: Copy>(a: &mut [T], left: isize, right: isize, cmp: impl Fn(&T, &T) -> i32 + Copy) {
-    if right - left <= 32 {
-        insertion_sort(a, left, right, cmp);
-    } else {
-        dual_pivot_quicksort(a, left, right, cmp);
-    }
-}
-
-fn insertion_sort<T: Copy>(a: &mut [T], left: isize, right: isize, cmp: impl Fn(&T, &T) -> i32) {
-    for i in left + 1..=right {
-        let el = a[i as usize];
-        let mut j = i;
-        while j > left && cmp(&a[(j - 1) as usize], &el) > 0 {
-            a[j as usize] = a[(j - 1) as usize];
-            j -= 1;
-        }
-        a[j as usize] = el;
-    }
-}
-
-fn dual_pivot_quicksort<T: Copy>(a: &mut [T], left: isize, right: isize, cmp: impl Fn(&T, &T) -> i32 + Copy) {
-    let at = |i: isize| i as usize;
-    let sixth = (right - left + 1) / 6;
-    let index1 = left + sixth;
-    let index5 = right - sixth;
-    let index3 = (left + right) / 2;
-    let index2 = index3 - sixth;
-    let index4 = index3 + sixth;
-    let (mut el1, mut el2, mut el3, mut el4, mut el5) = (a[at(index1)], a[at(index2)], a[at(index3)], a[at(index4)], a[at(index5)]);
-    let swap = |x: &mut T, y: &mut T| {
-        if cmp(x, y) > 0 {
-            std::mem::swap(x, y);
-        }
-    };
-    swap(&mut el1, &mut el2);
-    swap(&mut el4, &mut el5);
-    swap(&mut el1, &mut el3);
-    swap(&mut el2, &mut el3);
-    swap(&mut el1, &mut el4);
-    swap(&mut el3, &mut el4);
-    swap(&mut el2, &mut el5);
-    swap(&mut el2, &mut el3);
-    swap(&mut el4, &mut el5);
-    let (pivot1, pivot2) = (el2, el4);
-    a[at(index1)] = el1;
-    a[at(index3)] = el3;
-    a[at(index5)] = el5;
-    a[at(index2)] = a[at(left)];
-    a[at(index4)] = a[at(right)];
-    let mut less = left + 1;
-    let mut great = right - 1;
-    let pivots_are_equal = cmp(&pivot1, &pivot2) == 0;
-    if pivots_are_equal {
-        let pivot = pivot1;
-        let mut k = less;
-        while k <= great {
-            let ak = a[at(k)];
-            let comp = cmp(&ak, &pivot);
-            if comp < 0 {
-                if k != less {
-                    a[at(k)] = a[at(less)];
-                    a[at(less)] = ak;
-                }
-                less += 1;
-            } else if comp > 0 {
-                loop {
-                    let comp = cmp(&a[at(great)], &pivot);
-                    if comp > 0 {
-                        great -= 1;
-                        continue;
-                    } else if comp < 0 {
-                        a[at(k)] = a[at(less)];
-                        a[at(less)] = a[at(great)];
-                        less += 1;
-                        a[at(great)] = ak;
-                        great -= 1;
-                    } else {
-                        a[at(k)] = a[at(great)];
-                        a[at(great)] = ak;
-                        great -= 1;
-                    }
-                    break;
-                }
-            }
-            k += 1;
-        }
-    } else {
-        let mut k = less;
-        while k <= great {
-            let ak = a[at(k)];
-            if cmp(&ak, &pivot1) < 0 {
-                if k != less {
-                    a[at(k)] = a[at(less)];
-                    a[at(less)] = ak;
-                }
-                less += 1;
-            } else if cmp(&ak, &pivot2) > 0 {
-                loop {
-                    if cmp(&a[at(great)], &pivot2) > 0 {
-                        great -= 1;
-                        if great < k {
-                            break;
-                        }
-                        continue;
-                    }
-                    if cmp(&a[at(great)], &pivot1) < 0 {
-                        a[at(k)] = a[at(less)];
-                        a[at(less)] = a[at(great)];
-                        less += 1;
-                        a[at(great)] = ak;
-                        great -= 1;
-                    } else {
-                        a[at(k)] = a[at(great)];
-                        a[at(great)] = ak;
-                        great -= 1;
-                    }
-                    break;
-                }
-            }
-            k += 1;
-        }
-    }
-    a[at(left)] = a[at(less - 1)];
-    a[at(less - 1)] = pivot1;
-    a[at(right)] = a[at(great + 1)];
-    a[at(great + 1)] = pivot2;
-    do_sort(a, left, less - 2, cmp);
-    do_sort(a, great + 2, right, cmp);
-    if pivots_are_equal {
-        return;
-    }
-    if less < index1 && great > index5 {
-        while cmp(&a[at(less)], &pivot1) == 0 {
-            less += 1;
-        }
-        while cmp(&a[at(great)], &pivot2) == 0 {
-            great -= 1;
-        }
-        let mut k = less;
-        while k <= great {
-            let ak = a[at(k)];
-            if cmp(&ak, &pivot1) == 0 {
-                if k != less {
-                    a[at(k)] = a[at(less)];
-                    a[at(less)] = ak;
-                }
-                less += 1;
-            } else if cmp(&ak, &pivot2) == 0 {
-                loop {
-                    if cmp(&a[at(great)], &pivot2) == 0 {
-                        great -= 1;
-                        if great < k {
-                            break;
-                        }
-                        continue;
-                    }
-                    if cmp(&a[at(great)], &pivot1) < 0 {
-                        a[at(k)] = a[at(less)];
-                        a[at(less)] = a[at(great)];
-                        less += 1;
-                        a[at(great)] = ak;
-                        great -= 1;
-                    } else {
-                        a[at(k)] = a[at(great)];
-                        a[at(great)] = ak;
-                        great -= 1;
-                    }
-                    break;
-                }
-            }
-            k += 1;
-        }
-    }
-    do_sort(a, less, great, cmp);
 }
 
 /// Imagen RGBA sin premultiplicar (para `slint::Image::from_rgba8`).
@@ -540,33 +366,35 @@ impl Pixels {
         self.rgba[i + 3] = (oa * 255.0).round() as u8;
     }
 
-    /// Triángulo sin antialias, como el rasterizador de Skia: vértices en
-    /// 1/64 px, filas cuyo centro cae dentro y en cada fila los píxeles de
-    /// `round(x_izq)` a `round(x_der)` (sin incluir este).
-    fn triangle(&mut self, p: [(f64, f64); 3], argb: u32) {
-        let q = |v: f64| (v * 64.0).round() / 64.0;
-        let p = p.map(|(x, y)| (q(x), q(y)));
-        let round = |v: f64| (v + 0.5).floor() as i64;
-        let top = round(p.iter().map(|v| v.1).fold(f64::INFINITY, f64::min));
-        let bot = round(p.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max));
-        for row in top.max(0)..bot.min(self.height as i64) {
-            let yc = row as f64 + 0.5;
-            let mut xs = [0.0; 2];
-            let mut n = 0;
-            for e in 0..3 {
-                let (a, b) = if p[e].1 <= p[(e + 1) % 3].1 { (p[e], p[(e + 1) % 3]) } else { (p[(e + 1) % 3], p[e]) };
-                if round(a.1) <= row && row < round(b.1) && n < 2 {
-                    xs[n] = a.0 + (b.0 - a.0) * (yc - a.1) / (b.1 - a.1);
-                    n += 1;
-                }
+}
+
+/// Triángulo sin antialias, como el rasterizador de Skia: vértices en
+/// 1/64 px, filas cuyo centro cae dentro y en cada fila los píxeles de
+/// `round(x_izq)` a `round(x_der)` (sin incluir este). `plot` recibe cada
+/// píxel cubierto.
+fn triangle(width: u32, height: u32, p: [(f64, f64); 3], mut plot: impl FnMut(i64, i64)) {
+    let q = |v: f64| (v * 64.0).round() / 64.0;
+    let p = p.map(|(x, y)| (q(x), q(y)));
+    let round = |v: f64| (v + 0.5).floor() as i64;
+    let top = round(p.iter().map(|v| v.1).fold(f64::INFINITY, f64::min));
+    let bot = round(p.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max));
+    for row in top.max(0)..bot.min(height as i64) {
+        let yc = row as f64 + 0.5;
+        let mut xs = [0.0; 2];
+        let mut n = 0;
+        for e in 0..3 {
+            let (a, b) = if p[e].1 <= p[(e + 1) % 3].1 { (p[e], p[(e + 1) % 3]) } else { (p[(e + 1) % 3], p[e]) };
+            if round(a.1) <= row && row < round(b.1) && n < 2 {
+                xs[n] = a.0 + (b.0 - a.0) * (yc - a.1) / (b.1 - a.1);
+                n += 1;
             }
-            if n < 2 {
-                continue;
-            }
-            let (l, r) = (round(xs[0].min(xs[1])), round(xs[0].max(xs[1])));
-            for x in l.max(0)..r.min(self.width as i64) {
-                self.blend(x, row, argb);
-            }
+        }
+        if n < 2 {
+            continue;
+        }
+        let (l, r) = (round(xs[0].min(xs[1])), round(xs[0].max(xs[1])));
+        for x in l.max(0)..r.min(width as i64) {
+            plot(x, row);
         }
     }
 }
@@ -598,17 +426,45 @@ pub fn render(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: C
             }
         }
     }
-    // Un poco de solape (0,04 px lógicos) para que no se vean costuras.
+    // Un poco de solape (0,04 px lógicos por cada lado del cuadrilátero)
+    // para que no se vean costuras.
     const E: f64 = 0.04;
-    for q in build_mesh(skin, cape, slim, cam, w, h) {
-        let (x0, y0) = (q.x - E, q.y - E);
-        let (ux, uy, vx, vy) = (q.ux * (1.0 + E), q.uy * (1.0 + E), q.vx * (1.0 + E), q.vy * (1.0 + E));
+    // Profundidad de lo pintado en cada píxel. Ordenar los cuadriláteros por
+    // su centro no basta: una cara casi de canto (la de un cubo interior o
+    // la de un cubo vecino) puede tener el centro más cerca que el píxel que
+    // la tapa y se colaba en finas líneas sobre la capa exterior. Lo opaco va
+    // en el orden de las piezas (en un empate gana la última); lo translúcido
+    // después, del fondo al frente, y sin escribir profundidad.
+    let (pw, ph, inv_s) = (out.width, out.height, 1.0 / s);
+    let mut zbuf = vec![f64::NEG_INFINITY; (pw * ph) as usize];
+    let (opaque, mut translucent): (Vec<Quad>, Vec<Quad>) = build_mesh(skin, cape, slim, cam, w, h).into_iter().partition(|q| q.color >> 24 == 0xFF);
+    translucent.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    for q in opaque.into_iter().chain(translucent) {
+        // Hacia fuera en el espacio del cuadrilátero, no hacia arriba a la
+        // izquierda de la pantalla: si u apunta a la izquierda o v hacia
+        // arriba, eso metía el borde hacia dentro y dejaba una grieta.
+        let (eu, ev) = (E / q.ux.hypot(q.uy), E / q.vx.hypot(q.vy));
+        let (x0, y0) = (q.x - q.ux * eu - q.vx * ev, q.y - q.uy * eu - q.vy * ev);
+        let (ux, uy, vx, vy) = (q.ux * (1.0 + 2.0 * eu), q.uy * (1.0 + 2.0 * eu), q.vx * (1.0 + 2.0 * ev), q.vy * (1.0 + 2.0 * ev));
         let a = (x0 * s, y0 * s);
         let b = ((x0 + ux) * s, (y0 + uy) * s);
         let c = ((x0 + vx) * s, (y0 + vy) * s);
         let d = ((x0 + ux + vx) * s, (y0 + uy + vy) * s);
-        out.triangle([a, b, c], q.color);
-        out.triangle([b, d, c], q.color);
+        let opaque = q.color >> 24 == 0xFF;
+        let depth = q.depth_at();
+        let mut plot = |x: i64, y: i64| {
+            let i = (y * pw as i64 + x) as usize;
+            let z = depth((x as f64 + 0.5) * inv_s, (y as f64 + 0.5) * inv_s);
+            if z < zbuf[i] - 1e-6 {
+                return;
+            }
+            if opaque {
+                zbuf[i] = z;
+            }
+            out.blend(x, y, q.color);
+        };
+        triangle(pw, ph, [a, b, c], &mut plot);
+        triangle(pw, ph, [b, d, c], &mut plot);
     }
     out
 }
@@ -658,12 +514,6 @@ mod tests {
     }
 
     #[test]
-    fn ordenados_del_fondo_al_frente() {
-        let m = build_mesh(&sample_skin(), None, false, DEFAULT_CAMERA, 444.0, 555.0);
-        assert!(m.windows(2).all(|w| w[0].depth <= w[1].depth));
-    }
-
-    #[test]
     fn el_render_cabe_y_escala() {
         let skin = sample_skin();
         let one = render(&skin, None, true, DEFAULT_CAMERA, 100.0, 150.0, 1.0, true);
@@ -693,7 +543,78 @@ mod tests {
         assert!(p.rgba.chunks(4).all(|c| c[3] == 255));
     }
 
-    /// Referencias de Flutter: `tools/paridad/flutter/skin_mesh_ref_test.dart`.
+    /// Skin de prueba: capa interior amarilla pura y capa exterior opaca
+    /// con un color distinto por región (sombrero, chaqueta, mangas y
+    /// perneras), para ver a simple vista qué región cae en cada cara.
+    fn skin_por_regiones() -> SkinTexture {
+        const BASE: u32 = 0xFFFFFF00;
+        let mut argb = vec![0u32; 64 * 64];
+        let mut fill = |u: usize, v: usize, w: usize, h: usize, d: usize, c: u32| {
+            for y in v..v + d + h {
+                for x in u..u + 2 * (w + d) {
+                    if y < v + d && (x < u + d || x >= u + d + 2 * w) {
+                        continue;
+                    }
+                    argb[y * 64 + x] = c;
+                }
+            }
+        };
+        // Capa interior: cabeza, cuerpo, brazos y piernas.
+        for (u, v, w, h, d) in [(0, 0, 8, 8, 8), (16, 16, 8, 12, 4), (40, 16, 4, 12, 4), (32, 48, 4, 12, 4), (0, 16, 4, 12, 4), (16, 48, 4, 12, 4)] {
+            fill(u, v, w, h, d, BASE);
+        }
+        // Capa exterior, opaca: sombrero, chaqueta, mangas y perneras.
+        for (u, v, w, h, d, c) in [
+            (32, 0, 8, 8, 8, 0xFFE04040),
+            (16, 32, 8, 12, 4, 0xFF20A040),
+            (40, 32, 4, 12, 4, 0xFF2080E0),
+            (48, 48, 4, 12, 4, 0xFF8040C0),
+            (0, 32, 4, 12, 4, 0xFF2040A0),
+            (0, 48, 4, 12, 4, 0xFF40C0C0),
+        ] {
+            fill(u, v, w, h, d, c);
+        }
+        SkinTexture { width: 64, height: 64, argb }
+    }
+
+    /// Píxeles de la capa interior (amarilla) que se ven en un render.
+    fn interior_visible(p: &Pixels) -> usize {
+        p.rgba.chunks(4).filter(|c| c[3] > 0 && c[2] < 8 && c[0] > 60 && c[0].abs_diff(c[1]) < 8).count()
+    }
+
+    /// Con la capa exterior opaca en todo el cuerpo, la interior no se ve
+    /// desde ningún ángulo: ni costuras ni caras escondidas pintadas encima.
+    #[test]
+    fn la_capa_exterior_opaca_tapa_la_interior() {
+        let skin = skin_por_regiones();
+        let dump = std::env::var_os("SHARD_SKIN_DUMP").map(std::path::PathBuf::from);
+        let mut fallos = Vec::new();
+        for slim in [false, true] {
+            // Cada 5° de giro, toda la inclinación permitida y dos escalas.
+            for (i, (yaw, pitch, scale)) in (0..72).flat_map(|y| [-0.6, 0.0, 0.3, 0.8].map(move |p| (y, p))).flat_map(|(y, p)| [1.0, 1.5].map(move |s| ((y * 5) as f64, p, s))).enumerate() {
+                let cam = Camera { yaw: yaw.to_radians(), pitch };
+                let p = render(&skin, None, slim, cam, 300.0, 420.0, scale, false);
+                if let Some(dir) = &dump {
+                    std::fs::create_dir_all(dir).unwrap();
+                    let f = std::fs::File::create(dir.join(format!("{}_{i:03}.png", if slim { "slim" } else { "clasico" }))).unwrap();
+                    let mut enc = png::Encoder::new(f, p.width, p.height);
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    enc.write_header().unwrap().write_image_data(&p.rgba).unwrap();
+                }
+                let n = interior_visible(&p);
+                if n > 0 {
+                    fallos.push(format!("slim={slim} yaw={yaw}° pitch={pitch} escala={scale}: {n} px"));
+                }
+            }
+        }
+        assert!(fallos.is_empty(), "se ve la capa interior en {} vistas:\n{}", fallos.len(), fallos.join("\n"));
+    }
+
+    /// Cuadriláteros de Flutter (`tools/paridad/flutter/skin_mesh_ref_test.dart`).
+    /// Sus imágenes ya no sirven de referencia: Flutter pinta en orden de
+    /// pintor y tiene las costuras que arregla la profundidad por píxel. Las
+    /// imágenes las cubren los goldens de abajo.
     #[test]
     fn igual_que_flutter() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
@@ -706,30 +627,62 @@ mod tests {
             let f = |k: &str| case[k].as_f64().unwrap();
             let tex = if case["legacy"].as_bool().unwrap() { &legacy } else { &skin };
             let cape = case["cape"].as_bool().unwrap().then_some(&cape);
-            let slim = case["slim"].as_bool().unwrap();
             let cam = Camera { yaw: f("yaw"), pitch: f("pitch") };
-            let (w, h) = (f("w"), f("h"));
-            let quads = build_mesh(tex, cape, slim, cam, w, h).len();
+            let quads = build_mesh(tex, cape, case["slim"].as_bool().unwrap(), cam, f("w"), f("h")).len();
             assert_eq!(quads as u64, case["quads"].as_u64().unwrap(), "{name}: cuadriláteros");
-            let got = render(tex, cape, slim, cam, w, h, 1.0, case["shadow"].as_bool().unwrap());
-            let want = crate::skin::SkinTexture::decode(&std::fs::read(dir.join(format!("skin_{name}.png"))).unwrap()).unwrap();
+        }
+    }
+
+    /// Vistas frontal, trasera y 3/4 en clásico y slim, con y sin capa, de
+    /// la skin por regiones (y la antigua de 64×32). Regenerar:
+    /// `SHARD_UPDATE_GOLDENS=1 cargo test -p shard-ui --lib skin_mesh`.
+    #[test]
+    fn goldens_del_visor() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/visor");
+        let update = std::env::var_os("SHARD_UPDATE_GOLDENS").is_some();
+        let skin = skin_por_regiones();
+        let legacy = SkinTexture { width: 64, height: 32, argb: sample_skin().argb[..64 * 32].to_vec() };
+        let cape = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
+        let back = Camera { yaw: std::f64::consts::PI, pitch: 0.0 };
+        let views = [("frente", FRONT), ("espalda", back), ("tres_cuartos", DEFAULT_CAMERA)];
+        let mut cases = Vec::new();
+        for (model, slim) in [("clasico", false), ("slim", true)] {
+            for (view, cam) in views {
+                for with_cape in [false, true] {
+                    let name = format!("{model}_{view}{}", if with_cape { "_capa" } else { "" });
+                    cases.push((name, &skin, slim, cam, with_cape));
+                }
+            }
+        }
+        cases.push(("antigua_tres_cuartos".into(), &legacy, false, DEFAULT_CAMERA, false));
+        let mut fallos = Vec::new();
+        for (name, tex, slim, cam, with_cape) in cases {
+            let got = render(tex, with_cape.then_some(&cape), slim, cam, 150.0, 210.0, 1.0, false);
+            let path = dir.join(format!("{name}.png"));
+            if update {
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), got.width, got.height);
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header().unwrap().write_image_data(&got.rgba).unwrap();
+                continue;
+            }
+            let want = SkinTexture::decode(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!((got.width, got.height), (want.width, want.height), "{name}: tamaño");
+            // Margen para el redondeo de coma flotante entre plataformas.
             let differ = got
                 .rgba
                 .chunks(4)
                 .zip(&want.argb)
                 .filter(|(g, w)| {
                     let w = [(**w >> 16) as u8, (**w >> 8) as u8, **w as u8, (**w >> 24) as u8];
-                    // Sin alfa el color no importa.
-                    if g[3] == 0 && w[3] == 0 {
-                        return false;
-                    }
-                    g.iter().zip(w).any(|(a, b)| a.abs_diff(b) > 6)
+                    (g[3] > 0 || w[3] > 0) && g.iter().zip(w).any(|(a, b)| a.abs_diff(b) > 6)
                 })
                 .count();
-            let share = differ as f64 / (got.width * got.height) as f64;
-            println!("{name}: {quads} cuadriláteros, {differ} píxeles distintos ({:.3} %)", share * 100.0);
-            assert!(share <= 0.001, "{name}: {:.3} % de píxeles distintos", share * 100.0);
+            if differ as f64 > 0.001 * (got.width * got.height) as f64 {
+                fallos.push(format!("{name}: {differ} píxeles distintos"));
+            }
         }
+        assert!(fallos.is_empty(), "{}", fallos.join("\n"));
     }
 }
