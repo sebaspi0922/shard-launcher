@@ -1,6 +1,7 @@
 // Marco de la app (app_shell.dart, title_bar.dart, atmosphere.dart, art.dart):
 // fondo, raíl de navegación, barra de título y marca.
 
+import { GroupItem } from "group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "base.slint";
@@ -137,24 +138,25 @@ export component PlayerAvatar inherits Rectangle {
 
 export enum Route { home, instances, content, servers, skins, settings }
 
-component RailItem inherits Rectangle {
+component RailItem inherits GroupItem {
     in property <string> glyph;
     in property <string> label;
-    in property <bool> selected;
-    callback clicked;
     height: 54px;
+    total: 6;
+    vertical: true;
+    inset: 5px;
     accessible-role: tab;
     accessible-label: label;
     accessible-item-selectable: true;
-    accessible-item-selected: selected;
-    accessible-action-default => { clicked(); }
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
     // Indicador lateral de la sección activa.
     Rectangle {
         x: 0;
-        y: selected ? 15px : 27px;
+        y: root.selected ? 15px : 27px;
         width: 3px;
-        height: selected ? 24px : 0px;
-        background: selected ? Palette.accent : transparent;
+        height: root.selected ? 24px : 0px;
+        background: root.selected ? Palette.accent : transparent;
         border-top-right-radius: 3px;
         border-bottom-right-radius: 3px;
         animate y, height { duration: Theme.medium; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
@@ -163,7 +165,7 @@ component RailItem inherits Rectangle {
         width: 48px;
         height: 44px;
         border-radius: Theme.radius-card;
-        background: selected ? Palette.accent-container.with-alpha(0.75) : ta.has-hover ? Palette.surface2 : transparent;
+        background: root.selected ? Palette.accent-container.with-alpha(0.75) : ta.has-hover ? Palette.surface2 : transparent;
         animate background { duration: Theme.fast; }
         Icon {
             glyph: root.glyph;
@@ -172,11 +174,12 @@ component RailItem inherits Rectangle {
             color: root.selected ? Palette.on-accent-container : Palette.text-secondary;
         }
     }
-    ta := TipArea { tip: root.label; side: TipSide.right; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TipArea { tip: root.label; side: TipSide.right; mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // Raíl de navegación (_NavRail).
 export component NavRail inherits Rectangle {
+    property <int> destination: -1;
     in property <Route> route;
     in property <AccountChip> account;
     callback navigate(Route);
@@ -207,17 +210,17 @@ export component NavRail inherits Rectangle {
             }
         }
         Rectangle { height: 8px; }
-        RailItem { glyph: Icons.home; label: @tr("navHome"); selected: route == Route.home; clicked => { navigate(Route.home); } }
-        RailItem { glyph: Icons.deployed-code; label: @tr("navInstances"); selected: route == Route.instances; clicked => { navigate(Route.instances); } }
-        RailItem { glyph: Icons.extension; label: @tr("navContent"); selected: route == Route.content; clicked => { navigate(Route.content); } }
-        RailItem { glyph: Icons.dns; label: @tr("navServers"); selected: route == Route.servers; clicked => { navigate(Route.servers); } }
-        RailItem { glyph: Icons.checkroom; label: @tr("navSkins"); selected: route == Route.skins; clicked => { navigate(Route.skins); } }
+        RailItem { position: 0; target <=> root.destination; glyph: Icons.home; label: @tr("navHome"); selected: route == Route.home; clicked => { navigate(Route.home); } }
+        RailItem { position: 1; target <=> root.destination; glyph: Icons.deployed-code; label: @tr("navInstances"); selected: route == Route.instances; clicked => { navigate(Route.instances); } }
+        RailItem { position: 2; target <=> root.destination; glyph: Icons.extension; label: @tr("navContent"); selected: route == Route.content; clicked => { navigate(Route.content); } }
+        RailItem { position: 3; target <=> root.destination; glyph: Icons.dns; label: @tr("navServers"); selected: route == Route.servers; clicked => { navigate(Route.servers); } }
+        RailItem { position: 4; target <=> root.destination; glyph: Icons.checkroom; label: @tr("navSkins"); selected: route == Route.skins; clicked => { navigate(Route.skins); } }
     }
     VerticalLayout {
         alignment: end;
         width: root.width;
         padding-bottom: 16px;
-        RailItem { glyph: Icons.settings; label: @tr("navSettings"); selected: route == Route.settings; clicked => { navigate(Route.settings); } }
+        RailItem { position: 5; target <=> root.destination; glyph: Icons.settings; label: @tr("navSettings"); selected: route == Route.settings; clicked => { navigate(Route.settings); } }
         Rectangle { height: 8px; }
         Rectangle { height: 1px; Rectangle { width: 36px; background: Palette.border; } }
         Rectangle { height: 12px; }
@@ -243,13 +246,19 @@ export component NavRail inherits Rectangle {
                 border-color: Palette.background-deep;
                 Icon { glyph: Icons.add; size: 11px; color: Palette.on-accent; }
             }
+            account-ring := FocusRing {
+                ring-x: (self.width - 52px) / 2;
+                ring-width: 52px;
+                ring-radius: Theme.radius-card;
+                activated => { root.account-clicked(); }
+            }
             account-ta := TipArea {
                 x: (parent.width - 52px) / 2;
                 width: 52px;
                 tip: root.account.present ? root.account.name : @tr("accountNone");
                 side: TipSide.right;
                 mouse-cursor: pointer;
-                clicked => { root.account-clicked(); }
+                clicked => { account-ring.clicked(); root.account-clicked(); }
             }
         }
     }
@@ -355,7 +364,15 @@ export component TitleBar inherits Rectangle {
                 color: root.activity.phase == LaunchPhase.running ? Palette.success : Palette.text-secondary;
             }
         }
-        TouchArea { mouse-cursor: pointer; clicked => { root.activity-clicked(); } }
+        activity-ring := FocusRing {
+            ring-x: 4px;
+            ring-y: 4px;
+            ring-width: self.width - 8px;
+            ring-height: self.height - 8px;
+            ring-radius: 10px;
+            activated => { root.activity-clicked(); }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { activity-ring.clicked(); root.activity-clicked(); } }
     }
     HorizontalLayout {
         x: parent.width - 3 * 44px - 4px;

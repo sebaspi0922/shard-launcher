@@ -3,6 +3,7 @@
 // restablecerla y elegir capa. Solo cuentas de Microsoft. Rust (`skins.rs`)
 // rellena `SkinsState` y pinta el visor (`skin_mesh.rs`).
 
+import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Para, Icon, Spinner } from "../components/base.slint";
@@ -216,6 +217,7 @@ component ViewerPanel inherits Panel {
 
 // Archivo PNG | URL (SegmentedButton con icono y texto, sin marca).
 component SourceToggle inherits Rectangle {
+    property <int> destination: -1;
     // 32 visibles en 40 (como SegmentedIcons).
     height: 40px;
     accessible-role: groupbox;
@@ -230,10 +232,17 @@ component SourceToggle inherits Rectangle {
         for seg[i] in [
             { glyph: Icons.upload-file, label: @tr("skinsFromFile"), url: false },
             { glyph: Icons.link, label: @tr("skinsFromUrl"), url: true },
-        ]: Rectangle {
+        ]: GroupItem {
+            position: i;
+            total: 2;
+            target <=> root.destination;
+            inset: 4px;
+            selected: SkinsState.from-url == seg.url;
+            available: true;
+            clicked => { SkinsState.source-changed(seg.url); }
             x: i * box.width / 2;
             width: box.width / 2;
-            property <bool> on: SkinsState.from-url == seg.url;
+            property <bool> on: self.selected;
             background: on ? Palette.accent-container : Palette.surface1;
             accessible-role: button;
             accessible-label: seg.label;
@@ -246,7 +255,7 @@ component SourceToggle inherits Rectangle {
                 Icon { glyph: seg.glyph; size: 18px; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
                 Txt { text: seg.label; style: on ? Type.title-small : Type.label-medium; color: on ? Palette.on-accent-container : Palette.text-secondary; y: (parent.height - self.height) / 2; }
             }
-            TouchArea { mouse-cursor: pointer; clicked => { SkinsState.source-changed(seg.url); } }
+            TouchArea { mouse-cursor: pointer; clicked => { parent.press(); } }
         }
         Rectangle { x: box.width / 2 - 0.5px; width: 1px; background: Palette.border; }
     }

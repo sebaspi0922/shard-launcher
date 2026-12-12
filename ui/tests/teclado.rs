@@ -96,6 +96,86 @@ fn app(route: Route) -> App {
     App { ui, ctl, servers, settings, detail, _console: console, create, trash, change, doctor, keys, content, rec }
 }
 
+/// Una parada por grupo. Las flechas cambian la vista y llevan el anillo
+/// al elemento que queda seleccionado.
+fn rail_y_pestanas() {
+    use slint::platform::Key;
+
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    let mover = |key, label: &str| {
+        teclado::pulsar(ui, &[], key);
+        assert_eq!(nombre_foco(ui), label);
+        assert_eq!(anillos(ui), 1, "anillo en {label}");
+    };
+    mover(Key::Tab, "Instancias");
+    mover(Key::DownArrow, "Contenido");
+    assert_eq!(ui.get_route(), Route::Content);
+    mover(Key::DownArrow, "Servidores");
+    mover(Key::End, "Ajustes");
+    assert_eq!(ui.get_route(), Route::Settings);
+    mover(Key::UpArrow, "Skins");
+    mover(Key::Home, "Inicio");
+    assert_eq!(ui.get_route(), Route::Home);
+    mover(Key::DownArrow, "Instancias");
+    assert_eq!(ui.get_route(), Route::Instances);
+    teclado::tab(ui);
+    assert_ne!(teclado::focused(ui).unwrap().rol, "Tab");
+    teclado::shift_tab(ui);
+    assert_eq!(nombre_foco(ui), "Instancias");
+
+    let content = shard_ui::inst_content::InstContent::new(ui, &a.detail, Box::new(a.rec.clone()));
+    let id = "survival-amigos";
+    a.detail.open(id, Some(InstanceTab::Worlds));
+    a.detail.loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    settle();
+    tab_hasta(ui, 40, |f| f.id == "tab").expect("pestaña del detalle");
+    assert_eq!(nombre_foco(ui), "Mundos");
+    mover(Key::RightArrow, "Capturas");
+    assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Screenshots);
+    mover(Key::RightArrow, "Copias");
+    mover(Key::End, "Ajustes");
+    mover(Key::LeftArrow, "Registros");
+    mover(Key::Home, "Contenido");
+    assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Content);
+    fixtures::inst_content::deliver(&content, id);
+    settle();
+    mover(Key::Tab, "Todo");
+    mover(Key::RightArrow, "Mods");
+    mover(Key::RightArrow, "Paquetes de recursos");
+    mover(Key::End, "Shaders");
+    assert_eq!(ui.global::<shard_ui::InstContentState>().get_filter(), 3);
+    mover(Key::Home, "Todo");
+    click(&by_id(ui, "tab")[1]);
+    assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Worlds);
+    assert_eq!(anillos(ui), 0);
+
+    let backups = shard_ui::backups::Backups::new(ui, a.detail.clone(), Box::new(a.rec.clone()));
+    a.detail.select_tab(InstanceTab::Backups);
+    a.detail.loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    backups.listed(id, Ok(fixtures::backups::sample_backups()));
+    settle();
+    tab_hasta(ui, 60, |f| f.id == "interval").expect("frecuencia de las copias");
+    mover(Key::LeftArrow, "Cada 12 h");
+    assert_eq!(ui.global::<shard_ui::BackupsState>().get_interval(), 12);
+
+    let b = app(Route::Content);
+    b.content.shown();
+    settle();
+    tab_hasta(&b.ui, 40, |f| f.id == "kind-pill").expect("tipo de contenido");
+    for kind in ["resourcepack", "shader", "datapack"] {
+        teclado::derecha(&b.ui, &[]);
+        assert_eq!(b.ui.global::<ContentState>().get_kind(), kind);
+        assert_eq!(teclado::focused(&b.ui).unwrap().id, "kind-pill");
+    }
+    teclado::pulsar(&b.ui, &[], Key::End);
+    assert_eq!(nombre_foco(&b.ui), "Modpacks");
+    assert_eq!(b.ui.global::<ContentState>().get_kind(), "modpack");
+    teclado::pulsar(&b.ui, &[], Key::Home);
+    assert_eq!(nombre_foco(&b.ui), "Mods");
+    assert_eq!(anillos(&b.ui), 1);
+}
+
 /// Al arrancar nada tiene el foco; Tab no pasa por nada invisible ni mudo.
 fn sin_paradas_invisibles() {
     let a = app(Route::Home);
@@ -128,6 +208,8 @@ fn ajustes_cargados() {
     assert_orden_tab(
         &a.ui,
         &[
+            "Ajustes",
+            "NadiaK",
             "Minimizar",
             "Maximizar",
             "Cerrar",
@@ -160,13 +242,14 @@ fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
 }
 
 /// En Instancias, Tab va de izquierda a derecha por la cabecera y luego por
-/// el «Jugar» de cada tarjeta; Shift+Tab vuelve al último. (Las tarjetas y
-/// el raíl aún no son paradas.)
+/// el «Jugar» de cada tarjeta. Shift+Tab vuelve al último.
 fn instancias_orden() {
     let a = app(Route::Instances);
     assert_orden_tab(
         &a.ui,
         &[
+            "Instancias",
+            "NadiaK",
             "Minimizar",
             "Maximizar",
             "Cerrar",
@@ -686,6 +769,7 @@ fn recorridos_con_tab() {
         },
     )))
     .unwrap();
+    rail_y_pestanas();
     sin_paradas_invisibles();
     servidores_con_lista();
     ajustes_cargados();

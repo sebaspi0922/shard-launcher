@@ -4,6 +4,7 @@
 // e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
 // de verdad: aquí solo hay vista.
 
+import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
@@ -353,6 +354,7 @@ component ProjectCard inherits Rectangle {
 // Modrinth | CurseForge (SegmentedButton compacto, sin marca): segmentos
 // iguales, el elegido con el contenedor del acento.
 component Segments inherits Rectangle {
+    property <int> destination: -1;
     in property <[{ value: string, label: string, icon: string }]> options;
     in property <string> selected;
     in property <bool> enabled: true;
@@ -371,8 +373,15 @@ component Segments inherits Rectangle {
         border-width: 1px;
         border-color: Palette.border;
         clip: true;
-        for o[i] in root.options: Rectangle {
-            property <bool> on: o.value == root.selected;
+        for o[i] in root.options: GroupItem {
+            position: i;
+            total: 2;
+            target <=> root.destination;
+            inset: 4px;
+            selected: o.value == root.selected;
+            available: root.enabled;
+            clicked => { root.pick(o.value); }
+            property <bool> on: self.selected;
             x: i * root.seg;
             width: root.seg;
             background: on ? Palette.accent-container : seg-ta.has-hover && root.enabled ? Palette.surface2 : Palette.surface1;
@@ -395,7 +404,7 @@ component Segments inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                 }
             }
-            seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.pick(o.value); } }
+            seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { parent.press(); } }
         }
     }
     function pick(v: string) {
