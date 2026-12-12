@@ -595,7 +595,7 @@
   "diagMissingDependencyListTitle": "Missing mod dependency",
   "diagMissingDependencyListBody": "Required mods are missing ({dependencies}). Install them from Modrinth or CurseForge.",
   "diagMissingDependencyByTitle": "Missing mod dependency",
-  "diagMissingDependencyByBody": "{required_by} requires {dependency}. Install it or disable the mod that needs it.",
+  "diagMissingDependencyByBody": "{required_by} requires {dependency} ({expected}). Install it or disable the mod that needs it.",
   "diagDependencyVersionMismatchTitle": "Wrong dependency version",
   "diagDependencyVersionMismatchBody": "Other mods require a different version of {dependency}. Install a compatible version.",
   "diagForgeDependencyVersionMismatchTitle": "Wrong dependency version",

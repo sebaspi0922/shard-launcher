@@ -22,7 +22,7 @@ fn variant(d: &Diagnosis) -> &str {
         "out_of_memory" if param(d, "scope") == Some("native") => "out_of_memory_native",
         "bad_jvm_flag" if param(d, "flag").is_some_and(|f| !f.to_ascii_lowercase().starts_with("-xmx")) => "bad_jvm_flag_arg",
         "missing_dependency" if has("dependencies") => "missing_dependency_list",
-        "missing_dependency" if has("required_by") && has("dependency") => "missing_dependency_by",
+        "missing_dependency" if has("required_by") && has("dependency") && has("expected") => "missing_dependency_by",
         "dependency_version_mismatch" if has("class") => "dependency_version_mismatch_class",
         "dependency_version_mismatch" if has("expected") && has("actual") => "dependency_version_mismatch_exact",
         "duplicate_mods" if has("files") && has("mod_id") => "duplicate_mods_files",
@@ -61,10 +61,12 @@ pub(super) fn diagnosis(lang: &str, d: &Diagnosis) -> (String, String) {
         }
         render(&template, |name| {
             let value = param(d, name)?;
-            // Rule::describe usa estas dos formas en los metadatos del jar.
             Some(match (name, value) {
-                ("expected", "cualquier versión") => i18n::text(lang, "doctorExpectedAny"),
-                ("expected", s) => s.replace(" o ", &format!(" {} ", i18n::text(lang, "doctorExpectedOr"))),
+                ("expected", "*") => i18n::text(lang, "doctorExpectedAny"),
+                ("expected", s) if s.contains("||") => {
+                    let or = i18n::text(lang, "doctorExpectedOr");
+                    s.split("||").map(str::trim).collect::<Vec<_>>().join(&format!(" {or} "))
+                }
                 _ => value.to_owned(),
             })
         })

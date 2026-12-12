@@ -83,7 +83,7 @@ fn catalogo_del_doctor() {
             ("mixin_crash_unknown", ""),
             ("missing_dependency", ""),
             ("missing_dependency_list", "dependencies"),
-            ("missing_dependency_by", "dependency required_by"),
+            ("missing_dependency_by", "dependency expected required_by"),
             ("dependency_version_mismatch", "dependency"),
             ("forge_dependency_version_mismatch", "dependency"),
             ("dependency_version_mismatch_class", "class mod_file"),
@@ -176,4 +176,52 @@ fn plan_sin_red_con_el_nucleo_real() {
         assert_eq!(failed.title, "Damaged options file");
         assert_eq!(failed.result, Some((false, i18n::text("en", "errInvalidInput"))));
     });
+}
+
+fn informe_con_dependencia(id: &str, versions: &[&str]) -> lcore::doctor::DoctorReport {
+    use lcore::doctor::metadata::{self, JarMeta, MetaFormat, ModMeta, Rule, Target};
+    use lcore::instance::LoaderKind;
+
+    let target = Target { mc: "1.21.4", loader: LoaderKind::Fabric, loader_version: None };
+    let dep = Rule { id: id.into(), versions: versions.iter().map(|v| v.to_string()).collect(), maven: false };
+    let mapa = ModMeta {
+        file: "mapa.jar".into(),
+        enabled: true,
+        format: MetaFormat::Fabric,
+        id: "mapa".into(),
+        version: "1.0".into(),
+        name: None,
+        provides: vec![],
+        depends: vec![dep],
+        breaks: vec![],
+        conflicts: vec![],
+    };
+    let jar = JarMeta::Mods { mods: vec![mapa], packages: vec![] };
+    let diagnoses = metadata::check(&[jar], &target, &[]);
+    assert_eq!(diagnoses.len(), 1);
+    lcore::doctor::DoctorReport { healthy: false, diagnoses, crash_excerpt: None, crash_report_path: None }
+}
+
+#[test]
+fn dependencia_sin_restriccion_de_version() {
+    use shard_ui::doctor::Report;
+
+    let report = informe_con_dependencia("base", &[]);
+    let d = &report.diagnoses[0];
+    assert_eq!(d.explanation, "«mapa» necesita «base» (cualquier versión) y no está instalado.");
+    assert_eq!(d.params["expected"], "*");
+    assert!(Report::localized(&report, "es").diagnoses[0].explanation.contains("base (cualquier versión)"));
+    assert!(Report::localized(&report, "en").diagnoses[0].explanation.contains("base (any version)"));
+}
+
+#[test]
+fn dependencia_con_versiones_alternativas() {
+    use shard_ui::doctor::Report;
+
+    let report = informe_con_dependencia("minecraft", &["1.20.1", "1.20.2"]);
+    let d = &report.diagnoses[0];
+    assert_eq!(d.explanation, "«mapa» (mapa.jar) pide Minecraft 1.20.1 o 1.20.2 y la instancia tiene 1.21.4. Descarga la versión correcta o desactívalo.");
+    assert_eq!(d.params["expected"], "1.20.1 || 1.20.2");
+    assert!(Report::localized(&report, "es").diagnoses[0].explanation.contains("1.20.1 o 1.20.2"));
+    assert!(Report::localized(&report, "en").diagnoses[0].explanation.contains("1.20.1 or 1.20.2"));
 }

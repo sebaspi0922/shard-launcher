@@ -1163,7 +1163,7 @@
   "diagMissingDependencyListTitle": "Falta una dependencia de un mod",
   "diagMissingDependencyListBody": "Faltan mods necesarios ({dependencies}). Instálalos desde Modrinth o CurseForge.",
   "diagMissingDependencyByTitle": "Falta una dependencia de un mod",
-  "diagMissingDependencyByBody": "{required_by} necesita {dependency}. Instala la dependencia o desactiva el mod que la pide.",
+  "diagMissingDependencyByBody": "{required_by} necesita {dependency} ({expected}). Instala la dependencia o desactiva el mod que la pide.",
   "diagDependencyVersionMismatchTitle": "Versión incorrecta de una dependencia",
   "diagDependencyVersionMismatchBody": "Otros mods necesitan otra versión de {dependency}. Instala una versión compatible.",
   "diagForgeDependencyVersionMismatchTitle": "Versión incorrecta de una dependencia",
