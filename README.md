@@ -6,6 +6,7 @@ Launcher de Minecraft de escritorio (Linux, Windows y macOS) con núcleo en Rust
 - Instancias con Fabric, Quilt, Forge y NeoForge, Java gestionado, mods de Modrinth y CurseForge.
 - Importa instancias de Prism y de Roxy Launcher.
 
+[Guía de usuario](docs/guia.md) para instalar Shard, crear una instancia y usar el Doctor.
 Documentación en `docs/` (arquitectura, plan, guía de Azure, hosting).
 
 ## Con agentes de IA
