@@ -232,14 +232,19 @@ pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: b
     use i_slint_core::items::AccessibleRole;
 
     fn acciones(item: &ItemRc, out: &mut Vec<ItemRc>) {
-        // El raíl y las pestañas se comprueban aparte con Tab y flechas.
-        // Los controles segmentados reciben el foco como una unidad.
+        // Tab entra en la opción activa. rail_y_pestanas prueba las flechas.
         let id = item.accessible_string_property(Prop::Id);
-        if matches!(id.as_deref(), Some("rail" | "tabs" | "interval" | "segment" | "kind-pill"))
-            || (id.as_deref() == Some("filter") && item.accessible_role() == AccessibleRole::Tab)
-        {
+        let checked = item.accessible_string_property(Prop::Checked);
+        if item.accessible_role() == AccessibleRole::Tab {
+            let selected = item.accessible_string_property(Prop::ItemSelected);
+            if selected.as_deref().or(checked.as_deref()) == Some("false") {
+                return;
+            }
+        }
+        if matches!(id.as_deref(), Some("segment" | "interval")) && checked.as_deref() == Some("false") {
             return;
         }
+        // Estos controles segmentados toman el foco como unidad.
         if matches!(id.as_deref(), Some("view-toggle" | "mode" | "difficulty")) && item.is_visible() {
             out.push(item.clone());
             return;
