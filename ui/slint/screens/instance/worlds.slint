@@ -3,6 +3,8 @@
 // trucos, datapacks y borrado. Rust (`worlds::Worlds`) rellena
 // `WorldsState` y atiende sus callbacks.
 
+import { FocusRing } from "../../components/focus.slint";
+import { ListCell } from "../../components/list.slint";
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
@@ -133,17 +135,19 @@ component IconBtn inherits Rectangle {
     accessible-label: tooltip;
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
+    fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
     Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text.with-alpha(0.38); }
     ta := TipArea {
         tip: root.tooltip;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { if root.enabled { root.clicked(); } }
+        clicked => { if root.enabled { fr.clicked(); root.clicked(); } }
     }
 }
 
 // Tarjeta de un mundo (_WorldCard): icono, nombre (y corazón si es
 // hardcore), modo · dificultad, hace cuánto · tamaño.
-component WorldCard inherits Rectangle {
+component WorldCard inherits ListCell {
+    activate => { root.clicked(); }
     in property <WorldItem> world;
     in property <bool> selected;
     callback clicked;
@@ -189,7 +193,7 @@ component WorldCard inherits Rectangle {
             }
         }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // SettingRow: título (y descripción) a la izquierda, control a la derecha,
@@ -256,6 +260,7 @@ component DangerButton inherits Rectangle {
     accessible-label: text;
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
+    fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
     property <color> fg: enabled ? Palette.danger : Palette.text.with-alpha(0.38);
     Rectangle {
         y: 2px;
@@ -272,7 +277,7 @@ component DangerButton inherits Rectangle {
         Icon { glyph: root.icon; size: 18px; color: root.fg; y: (parent.height - self.height) / 2; }
         Txt { text: root.text; style: Type.label-large; color: root.fg; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Una fila de datapack: icono, nombre, tamaño, interruptor y quitar.
@@ -558,6 +563,7 @@ component WorldDetail inherits Rectangle {
 }
 
 export component WorldsTab inherits Rectangle {
+    property <int> destination: -1;
     in property <string> instance-id;
     property <[WorldItem]> items: WorldsState.items;
     if root.items.length == 0 && WorldsState.loading: Spinner { }
@@ -583,6 +589,8 @@ export component WorldsTab inherits Rectangle {
             width: root.list-w;
             content-height: root.items.length * (78px + 8px) - 8px;
             for w[i] in root.items: WorldCard {
+                index: i; total: root.items.length;
+                destination <=> root.destination;
                 y: i * (78px + 8px);
                 width: root.list-w;
                 world: w;

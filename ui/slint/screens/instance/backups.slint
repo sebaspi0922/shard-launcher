@@ -10,6 +10,8 @@ import { GroupItem } from "../../components/group.slint";
 import { Palette, Theme, Type, TextStyle } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
+import { FocusRing } from "../../components/focus.slint";
+import { ListCell } from "../../components/list.slint";
 import { Txt, Icon, Spinner, InterMetrics } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
@@ -161,6 +163,7 @@ component RowIconButton inherits Rectangle {
     accessible-role: button;
     accessible-label: tooltip;
     accessible-action-default => { clicked(); }
+    fr := FocusRing { activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -168,7 +171,7 @@ component RowIconButton inherits Rectangle {
         background: ta.has-hover ? root.tint.with-alpha(0.08) : transparent;
         Icon { glyph: root.icon; filled: root.filled; size: 19px; color: root.tint; }
     }
-    ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // OutlinedButton.icon de la fila (minimumSize 34): icono 18 + texto, 42
@@ -184,6 +187,7 @@ component RestoreButton inherits Rectangle {
     accessible-label: @tr("backupRestore");
     accessible-enabled: enabled;
     accessible-action-default => { if enabled { clicked(); } }
+    fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
     property <color> fg: enabled ? Palette.text : Palette.text.with-alpha(0.38);
     Rectangle {
         y: 3px;
@@ -204,19 +208,23 @@ component RestoreButton inherits Rectangle {
     ta := TipArea {
         tip: root.tooltip;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { if root.enabled { root.clicked(); } }
+        clicked => { if root.enabled { fr.clicked(); root.clicked(); } }
     }
 }
 
 // Una copia (_BackupRow): icono, título con insignias, fecha · hace cuánto
 // · tamaño, fijar, «Restaurar» y ⋮.
-component BackupRow inherits Rectangle {
+component BackupRow inherits ListCell {
+    available: !BackupsState.locked;
+    activate => { if !BackupsState.locked { BackupsState.open-restore(root.item); } }
     in property <BackupItem> item;
     property <color> tint: item.automatic ? Palette.info : Palette.accent;
     height: 68px;
     accessible-role: groupbox;
     accessible-label: item.title;
     accessible-id: "backup";
+    accessible-enabled: !BackupsState.locked;
+    accessible-action-default => { root.activate(); }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 8px;
@@ -470,6 +478,7 @@ component AutoSettings inherits Panel {
 }
 
 export component BackupsTab inherits Rectangle {
+    property <int> destination: -1;
     in property <string> instance-id;
     property <bool> empty: BackupsState.items.length == 0;
     HorizontalLayout {
@@ -535,7 +544,11 @@ export component BackupsTab inherits Rectangle {
                                     height: 1px;
                                     Rectangle { x: 16px; width: parent.width - 32px; background: Palette.border; }
                                 }
-                                BackupRow { item: item; }
+                                BackupRow {
+                                    index: i; total: BackupsState.items.length;
+                                    destination <=> root.destination;
+                                    item: item;
+                                }
                             }
                         }
                     }
@@ -570,6 +583,7 @@ component CheckTile inherits Rectangle {
     accessible-checked: checked;
     accessible-enabled: enabled;
     accessible-action-default => { toggle(); }
+    fr := FocusRing { enabled: root.enabled; activated => { root.toggle(); } }
     Rectangle {
         x: 11px;
         width: 18px;
@@ -597,7 +611,7 @@ component CheckTile inherits Rectangle {
         Txt { text: root.text; style: Type.body-medium; color: root.enabled ? Palette.text : Palette.text-muted; }
         if root.subtitle != "": Lines { text: root.subtitle; style: Type.body-small; }
     }
-    TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.toggle(); } }
+    TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.toggle(); } }
     function toggle() {
         if enabled {
             checked = !checked;

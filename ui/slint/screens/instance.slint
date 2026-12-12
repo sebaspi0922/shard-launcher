@@ -8,6 +8,7 @@ import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
+import { FocusRing } from "../components/focus.slint";
 import { Txt, Icon, Spinner } from "../components/base.slint";
 import { PlayButton, OutlinedButton, LaunchPhase } from "../components/buttons.slint";
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
@@ -69,6 +70,7 @@ component HeaderIconButton inherits Rectangle {
     accessible-role: button;
     accessible-label: tooltip;
     accessible-action-default => { clicked(); }
+    fr := FocusRing { activated => { root.clicked(); } }
     Rectangle {
         width: 44px;
         height: 44px;
@@ -78,7 +80,7 @@ component HeaderIconButton inherits Rectangle {
         border-color: #FFFFFF29;
         Icon { glyph: root.icon; size: 20px; color: Palette.text; }
     }
-    ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Cabecera (_Header): paisaje, velo, «← Instancias», icono, nombre,
@@ -131,7 +133,8 @@ component Header inherits Rectangle {
                 Icon { glyph: Icons.arrow-back; size: 18px; color: Palette.text; y: (parent.height - self.height) / 2; }
                 Txt { text: @tr("navInstances"); style: Type.label-large; y: (parent.height - self.height) / 2; }
             }
-            bta := TouchArea { mouse-cursor: pointer; clicked => { InstanceState.close(); } }
+            back-ring := FocusRing { activated => { InstanceState.close(); } }
+            bta := TouchArea { mouse-cursor: pointer; clicked => { back-ring.clicked(); InstanceState.close(); } }
         }
         HorizontalLayout {
             padding-left: 24px;

@@ -1,6 +1,8 @@
 // Inicio (home_page.dart): saludo, tarjeta grande para seguir jugando,
 // recientes, sesión, partidas en marcha y servidores rápidos.
 
+import { FocusRing } from "../components/focus.slint";
+import { ListCell } from "../components/list.slint";
 import { AccountsState } from "accounts.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
@@ -89,7 +91,8 @@ component MiniPlay inherits Rectangle {
 }
 
 // Tarjeta de una reciente (_RecentCard).
-component RecentCard inherits Rectangle {
+component RecentCard inherits ListCell {
+    activate => { root.open(); }
     in property <InstanceItem> item;
     callback open;
     callback play;
@@ -106,7 +109,7 @@ component RecentCard inherits Rectangle {
         background: ta.has-hover ? Palette.text.with-alpha(0.04) : transparent;
         animate background { duration: Theme.fast; }
     }
-    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.open(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     // Material con borde: el hijo no se mete dentro del borde.
     HorizontalLayout {
         padding: 12px;
@@ -153,8 +156,6 @@ component ServerRow inherits HorizontalLayout {
     callback join;
     padding-top: 4px;
     padding-bottom: 4px;
-    accessible-role: list-item;
-    accessible-label: item.name;
     VerticalLayout {
         alignment: center;
         Rectangle {
@@ -270,6 +271,7 @@ component SessionCard inherits Panel {
 }
 
 component RunningCard inherits Panel {
+    property <int> destination: -1;
     height: lay.preferred-height + 2px;
     accessible-role: groupbox;
     accessible-id: "running";
@@ -285,7 +287,10 @@ component RunningCard inherits Panel {
             Icon { glyph: Icons.bedtime; size: 18px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
             Txt { text: @tr("homeNothingRunning"); style: Type.body-medium; color: Palette.text-secondary; }
         }
-        for r in HomeState.running: Rectangle {
+        for r[i] in HomeState.running: ListCell {
+            index: i; total: HomeState.running.length;
+            destination <=> root.destination;
+            activate => { HomeState.open(r.id); }
             height: row.preferred-height;
             border-radius: Theme.radius-control;
             background: rta.has-hover ? Palette.text.with-alpha(0.04) : transparent;
@@ -316,6 +321,7 @@ component RunningCard inherits Panel {
 }
 
 component QuickServersCard inherits Panel {
+    property <int> destination: -1;
     height: lay.preferred-height + 2px;
     accessible-role: groupbox;
     accessible-id: "servers";
@@ -352,9 +358,19 @@ component QuickServersCard inherits Panel {
                 }
             }
         }
-        for s in HomeState.servers: ServerRow {
-            item: s;
-            join => { HomeState.join(s.id); }
+        for s[i] in HomeState.servers: ListCell {
+            index: i; total: HomeState.servers.length;
+            destination <=> root.destination;
+            height: row.preferred-height;
+            accessible-role: list-item;
+            accessible-label: s.name;
+            accessible-enabled: s.can-join;
+            accessible-action-default => { self.activate(); }
+            activate => { if s.can-join { HomeState.join(s.id); } }
+            row := ServerRow {
+                item: s;
+                join => { HomeState.join(s.id); }
+            }
         }
     }
 }
@@ -362,6 +378,7 @@ component QuickServersCard inherits Panel {
 // Menú de «Cambiar instancia» (MenuAnchor): filas de 38 como
 // MenuItemButton; con más de cinco instancias se desplaza.
 component PickerMenu inherits Rectangle {
+    in-out property <int> destination: -1;
     in property <string> current;
     callback picked(string);
     property <length> row-h: 38px;
@@ -382,7 +399,10 @@ component PickerMenu inherits Rectangle {
         content-height: col.preferred-height;
         col := VerticalLayout {
             padding: 6px;
-            for i in HomeState.picker: Rectangle {
+            for i[n] in HomeState.picker: ListCell {
+                index: n; total: HomeState.picker.length;
+                destination <=> root.destination;
+                activate => { root.picked(i.id); }
                 height: max(root.row-h, row.preferred-height);
                 border-radius: Theme.radius-control;
                 background: ita.has-hover ? Palette.surface2 : transparent;
@@ -412,6 +432,7 @@ component PickerMenu inherits Rectangle {
 
 // Tarjeta grande (_HeroCard).
 component HeroCard inherits Rectangle {
+    property <int> picker-target: -1;
     property <InstanceItem> item: HomeState.hero;
     property <bool> failed: item.launch.phase == LaunchPhase.error && HomeState.hero-failure.present;
     // Alto mínimo para que la cabecera y el bloque de abajo no se pisen
@@ -505,7 +526,10 @@ component HeroCard inherits Rectangle {
                             Icon { glyph: Icons.swap-horiz; size: 20px; color: Palette.text; y: (parent.height - self.height) / 2; }
                             Txt { text: @tr("homeChangeInstance"); style: Type.label-large; y: (parent.height - self.height) / 2; }
                         }
-                        pta := TouchArea { mouse-cursor: pointer; clicked => { menu.show(); } }
+                        picker-ring := FocusRing {
+                            activated => { menu.show(); root.picker-target = 0; }
+                        }
+                        pta := TouchArea { mouse-cursor: pointer; clicked => { picker-ring.clicked(); menu.show(); } }
                         menu := PopupWindow {
                             x: 0;
                             y: parent.height + 6px;
@@ -513,6 +537,7 @@ component HeroCard inherits Rectangle {
                             height: picker.height;
                             close-policy: close-on-click-outside;
                             picker := PickerMenu {
+                                destination <=> root.picker-target;
                                 x: 0;
                                 y: 0;
                                 current: root.item.id;
@@ -550,6 +575,7 @@ component HeroCard inherits Rectangle {
 }
 
 export component HomePage inherits Rectangle {
+    property <int> destination: -1;
     in property <AccountChip> account;
     // Columna de la tarjeta grande: lo que queda junto a la lateral de 296.
     property <length> main-w: root.width - 64px - 24px - 296px;
@@ -632,6 +658,8 @@ export component HomePage inherits Rectangle {
                                 property <length> card-w: (self.width - (root.recent-cols - 1) * 16px) / root.recent-cols;
                                 height: 78px;
                                 for r[i] in HomeState.recent: RecentCard {
+                                    index: i; total: min(root.recent-cols, HomeState.recent.length);
+                                    destination <=> root.destination;
                                     // Siempre la misma fracción (Expanded), mida lo que mida el texto.
                                     x: i * (recent-row.card-w + 16px);
                                     width: recent-row.card-w;

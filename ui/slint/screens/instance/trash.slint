@@ -2,6 +2,8 @@
 // siempre (con confirmación) y vaciar. Rust (trash.rs) lleva la lista, lo
 // que está en curso y la confirmación.
 
+import { FocusRing } from "../../components/focus.slint";
+import { ListCell } from "../../components/list.slint";
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
@@ -60,6 +62,8 @@ component RestoreButton inherits Rectangle {
     accessible-label: @tr("trashRestore");
     accessible-enabled: enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
+    public function grab() { fr.grab(); }
+    fr := FocusRing { enabled: root.enabled; activated => { root.clicked(); } }
     property <color> fg: root.enabled ? Palette.text : Palette.text-muted;
     Rectangle {
         y: 2px;
@@ -81,12 +85,18 @@ component RestoreButton inherits Rectangle {
         }
         Txt { text: @tr("trashRestore"); style: Type.label-large; color: root.fg; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // _TrashRow: icono atenuado, nombre y detalle, días que quedan, borrar y
 // recuperar.
-component TrashRow inherits Panel {
+component TrashRow inherits ListCell {
+    Panel { z: -1; }
+    available: root.enabled;
+    // Intro lleva a Recuperar. La operación necesita otra pulsación.
+    activate => { if root.enabled { restore.grab(); } }
+    accessible-action-default => { root.activate(); }
+    accessible-enabled: root.enabled;
     in property <TrashItem> item;
     in property <bool> enabled;
     callback restore;
@@ -147,7 +157,8 @@ component TrashRow inherits Panel {
                 background: purge-ta.has-hover && root.enabled ? Palette.surface2 : transparent;
                 Icon { glyph: Icons.delete-forever; size: 20px; color: root.enabled ? Palette.danger : Palette.text-muted; }
             }
-            purge-ta := TipArea { tip: @tr("trashPurge"); enabled: root.enabled; mouse-cursor: pointer; clicked => { root.purge(); } }
+            purge-ring := FocusRing { enabled: root.enabled; activated => { root.purge(); } }
+            purge-ta := TipArea { tip: @tr("trashPurge"); enabled: root.enabled; mouse-cursor: pointer; clicked => { purge-ring.clicked(); root.purge(); } }
         }
         Rectangle { width: 4px; }
         Rectangle {
@@ -167,6 +178,7 @@ component TrashRow inherits Panel {
 }
 
 component TrashDialog inherits FormDialog {
+    property <int> destination: -1;
     title: @tr("trashTitle");
     icon: Icons.delete;
     panel-width: 620px;
@@ -192,6 +204,8 @@ component TrashDialog inherits FormDialog {
             height: min(420px, self.full);
             content-height: self.full;
             for it[i] in TrashState.items: TrashRow {
+                index: i; total: TrashState.items.length;
+                destination <=> root.destination;
                 y: i * (74px + 8px);
                 width: parent.width;
                 item: it;

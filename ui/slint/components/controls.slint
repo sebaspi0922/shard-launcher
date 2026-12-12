@@ -49,6 +49,7 @@ export component Switch inherits Rectangle {
             animate x, width, height { duration: Theme.motion ? Theme.fast : 0ms; easing: ease-out; }
         }
     }
+    public function grab() { fr.grab(); }
     // El anillo rodea la pista.
     fr := FocusRing {
         enabled: root.enabled;

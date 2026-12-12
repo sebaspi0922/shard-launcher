@@ -7,6 +7,8 @@
 import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
+import { FocusRing } from "../components/focus.slint";
+import { ListCell } from "../components/list.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField, LabeledField } from "../components/inputs.slint";
@@ -208,6 +210,7 @@ component TonalButton inherits Rectangle {
     accessible-label: text;
     accessible-enabled: !busy;
     accessible-action-default => { if !busy { clicked(); } }
+    fr := FocusRing { enabled: !root.busy; activated => { root.clicked(); } }
     Rectangle {
         y: 8px;
         height: 32px;
@@ -225,7 +228,7 @@ component TonalButton inherits Rectangle {
         if !root.busy: Icon { glyph: root.icon; size: 16px; color: Palette.on-accent-container; y: (parent.height - self.height) / 2; }
         Txt { text: root.text; style: Type.label-large; color: root.busy ? Palette.text.with-alpha(0.38) : Palette.on-accent-container; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { enabled: !root.busy; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { enabled: !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Categoría (_Category): píldora tenue.
@@ -247,7 +250,8 @@ component Category inherits Rectangle {
 }
 
 // Tarjeta de un proyecto (ProjectCard).
-component ProjectCard inherits Rectangle {
+component ProjectCard inherits ListCell {
+    activate => { root.open(); }
     in property <ProjectItem> item;
     callback open;
     callback install;
@@ -265,7 +269,7 @@ component ProjectCard inherits Rectangle {
         background: ta.has-hover ? Palette.text.with-alpha(0.04) : transparent;
         animate background { duration: Theme.fast; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
     ProjectIcon {
         x: 16px;
         y: 16px;
@@ -425,6 +429,7 @@ component IconAction inherits Rectangle {
     accessible-role: button;
     accessible-label: tooltip;
     accessible-action-default => { clicked(); }
+    fr := FocusRing { activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -432,7 +437,7 @@ component IconAction inherits Rectangle {
         background: ta.has-hover ? Palette.surface2 : transparent;
         Icon { glyph: root.icon; size: root.icon-size; }
     }
-    ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TipArea { tip: root.tooltip; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Aviso de destino (_TargetBanner): «Añadiendo a X · 1.21.4 · Fabric».
@@ -478,6 +483,7 @@ component TargetBanner inherits Rectangle {
 }
 
 export component ContentPage inherits Rectangle {
+    property <int> destination: -1;
     property <length> pad: 32px;
     property <length> top: 4px;
     property <length> avail: root.width - 2 * pad;
@@ -658,6 +664,8 @@ export component ContentPage inherits Rectangle {
             changed content-y => { ContentState.scrolled((self.content-height + self.content-y - self.height) / 1px); }
             changed content-height => { ContentState.scrolled((self.content-height + self.content-y - self.height) / 1px); }
             for it[i] in ContentState.items: ProjectCard {
+                index: i; total: ContentState.items.length; columns: root.cols;
+                destination <=> root.destination;
                 x: mod(i, root.cols) * (root.card-w + 12px);
                 y: floor(i / root.cols) * (148px + 12px);
                 width: root.card-w;
@@ -736,6 +744,7 @@ component VersionRow inherits Rectangle {
             accessible-enabled: root.version.enabled;
             accessible-id: "version-play";
             accessible-action-default => { if root.version.enabled { root.install(); } }
+            FocusRing { enabled: root.version.enabled; activated => { root.install(); } }
             Rectangle {
                 y: 8px;
                 height: 32px;

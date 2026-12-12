@@ -223,3 +223,64 @@ pub fn assert_tab_sin_paradas_invisibles<C: ComponentHandle>(ui: &C, donde: &str
     let malas: Vec<String> = recorrer_con_tab_focos(ui, 40).iter().filter(|f| !f.es_valido()).map(Foco::to_string).collect();
     assert!(malas.is_empty(), "{donde}: Tab pasa por {malas:?}");
 }
+
+/// Compara los objetos reales, no sus etiquetas: varias tarjetas tienen
+/// un botón «Jugar». En un diálogo solo cuenta el contenido de esa capa.
+pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: bool) {
+    use i_slint_core::accessibility::{AccessibleStringProperty as Prop, SupportedAccessibilityAction};
+    use i_slint_core::item_tree::ItemRc;
+    use i_slint_core::items::AccessibleRole;
+
+    fn acciones(item: &ItemRc, out: &mut Vec<ItemRc>) {
+        // El raíl y las pestañas se comprueban aparte con Tab y flechas.
+        // Los controles segmentados reciben el foco como una unidad.
+        let id = item.accessible_string_property(Prop::Id);
+        if matches!(id.as_deref(), Some("rail" | "tabs" | "interval" | "segment" | "kind-pill"))
+            || (id.as_deref() == Some("filter") && item.accessible_role() == AccessibleRole::Tab)
+        {
+            return;
+        }
+        if matches!(id.as_deref(), Some("view-toggle" | "mode" | "difficulty")) && item.is_visible() {
+            out.push(item.clone());
+            return;
+        }
+        if item.is_accessible()
+            && item.is_visible()
+            && matches!(item.accessible_role(), AccessibleRole::Button | AccessibleRole::Tab | AccessibleRole::ListItem | AccessibleRole::Checkbox | AccessibleRole::Switch)
+            && item.supported_accessibility_actions().contains(SupportedAccessibilityAction::Default)
+            && item.accessible_string_property(Prop::Enabled).as_deref() != Some("false")
+        {
+            out.push(item.clone());
+        }
+        let mut child = item.first_child();
+        while let Some(node) = child {
+            acciones(&node, out);
+            child = node.next_sibling();
+        }
+    }
+
+    let window = WindowInner::from_pub(ui.window());
+    let focus = || window.focus_item.borrow().upgrade().expect("sin foco tras Tab");
+    let root = if dialogo { focus() } else { ItemRc::new(window.component(), 0) };
+    let mut pendientes = Vec::new();
+    acciones(&root, &mut pendientes);
+    assert!(!pendientes.is_empty(), "{pantalla}: faltan acciones de prueba");
+    let mut visitados = Vec::new();
+    loop {
+        tab(ui);
+        let item = focus();
+        if visitados.contains(&item) { break; }
+        visitados.push(item.clone());
+        let mut parent = Some(item);
+        while let Some(node) = parent {
+            if let Some(i) = pendientes.iter().position(|p| p == &node) {
+                pendientes.swap_remove(i);
+                break;
+            }
+            parent = node.parent_item(ParentItemTraversalMode::StopAtPopups);
+        }
+    }
+    let nombres: Vec<_> = pendientes.iter().map(|p| format!("{:?} {:?} {:?}", p.accessible_role(),
+        p.accessible_string_property(Prop::Id), p.accessible_string_property(Prop::Label))).collect();
+    assert!(nombres.is_empty(), "{pantalla}: Tab no llegó a {nombres:?}");
+}
