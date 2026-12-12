@@ -1,0 +1,95 @@
+//! El tipo es estable, pero el mismo diagnóstico puede tener distintas
+//! explicaciones según los datos que pudo reunir el núcleo.
+use crate::i18n;
+use lcore::doctor::{Diagnosis, PlannedAction};
+
+// En estas dos firmas el dato ya viene en el campo que identifica
+// al culpable. Solo el catálogo necesita darle un nombre al interpolarlo.
+fn param<'a>(d: &'a Diagnosis, name: &str) -> Option<&'a str> {
+    match (d.kind.as_str(), name) {
+        ("bad_jvm_flag", "flag") | ("world_tick_crash_known", "entity") => d.culprit.as_deref(),
+        _ => d.params.get(name).map(String::as_str),
+    }
+}
+
+fn variant(d: &Diagnosis) -> &str {
+    let has = |key| param(d, key).is_some();
+    match d.kind.as_str() {
+        "java_version_mismatch" if has("mod_file") && has("required") => "java_version_mismatch_mod",
+        "java_version_mismatch" if has("class_file_major") => "java_version_mismatch_tool",
+        "java_version_mismatch" if has("flag") => "java_version_mismatch_flag",
+        "java_version_mismatch" if has("required") => "java_version_mismatch_required",
+        "out_of_memory" if param(d, "scope") == Some("native") => "out_of_memory_native",
+        "bad_jvm_flag" if param(d, "flag").is_some_and(|f| !f.to_ascii_lowercase().starts_with("-xmx")) => "bad_jvm_flag_arg",
+        "missing_dependency" if has("dependencies") => "missing_dependency_list",
+        "missing_dependency" if has("required_by") && has("dependency") => "missing_dependency_by",
+        "dependency_version_mismatch" if has("class") => "dependency_version_mismatch_class",
+        "dependency_version_mismatch" if has("expected") && has("actual") => "dependency_version_mismatch_exact",
+        "duplicate_mods" if has("files") && has("mod_id") => "duplicate_mods_files",
+        "corrupted_archive" if has("mod_file") => "corrupted_archive_mod",
+        "bisect_culprit" if param(d, "files").is_some_and(|s| s.contains(", ")) => "bisect_culprit_pair",
+        kind => kind,
+    }
+}
+
+// Interpolar una sola vez. Un nombre de archivo puede contener llaves.
+fn render(template: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut parts = template.split('{');
+    let mut out = parts.next()?.to_owned();
+    for part in parts {
+        let (name, rest) = part.split_once('}')?;
+        out.push_str(&value(name)?);
+        out.push_str(rest);
+    }
+    Some(out)
+}
+
+pub(super) fn diagnosis(lang: &str, d: &Diagnosis) -> (String, String) {
+    let mut prefix = String::from("diag");
+    for word in variant(d).split(['_', '-']) {
+        let mut chars = word.chars();
+        if let Some(c) = chars.next() {
+            prefix.extend(c.to_uppercase());
+            prefix.push_str(chars.as_str());
+        }
+    }
+    let tr = |suffix, fallback: &str| {
+        let key = format!("{prefix}{suffix}");
+        let template = i18n::text(lang, &key);
+        if template == key {
+            return fallback.to_owned();
+        }
+        render(&template, |name| {
+            let value = param(d, name)?;
+            // Rule::describe usa estas dos formas en los metadatos del jar.
+            Some(match (name, value) {
+                ("expected", "cualquier versión") => i18n::text(lang, "doctorExpectedAny"),
+                ("expected", s) => s.replace(" o ", &format!(" {} ", i18n::text(lang, "doctorExpectedOr"))),
+                _ => value.to_owned(),
+            })
+        })
+        .unwrap_or_else(|| fallback.to_owned())
+    };
+    (tr("Title", &d.title), tr("Body", &d.explanation))
+}
+
+pub(super) fn description(lang: &str, a: &PlannedAction) -> String {
+    if a.changes.is_empty() {
+        return super::fix_text(lang, &a.fix, false);
+    }
+    a.changes
+        .iter()
+        .map(|c| {
+            if let Some(old) = &c.replaces {
+                return format!("{old} → {} ({})", c.file, c.version_number);
+            }
+            render(&i18n::text(lang, "doctorPlanInstall"), |key| match key {
+                "file" => Some(c.file.clone()),
+                "version" => Some(c.version_number.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| c.describe())
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}

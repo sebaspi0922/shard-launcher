@@ -6,9 +6,6 @@
 //! `Text` son el propio texto, y placeholders). No se buscan tildes en
 //! general: los datos de ejemplo traen nombres en español («Survival con
 //! amigos»).
-//!
-//! Un `#[test]` por proceso (el backend de Slint se inicia una vez): el del
-//! Doctor va aparte, con `--ignored`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -182,19 +179,36 @@ fn pantallas_principales_en_ingles() {
     sin_errores(&errs);
 }
 
-/// El Doctor pinta el título y la explicación que manda el núcleo, que hoy
-/// están en español.
+/// El informe tiene que pasar por la misma conversión que en la aplicación.
+/// El ejemplo de paridad ya trae todos los textos resueltos en español.
 #[test]
-#[ignore = "el Doctor muestra textos del núcleo en español; PR pendiente (Doctor en inglés por kind y FixAction)"]
 fn doctor_en_ingles() {
+    use lcore::doctor::{DoctorInput, DoctorReport, ModFile, analyze};
+    use shard_ui::{DoctorState, doctor::Report};
+    use slint::Model;
+
     platform();
-    let d = Delatores::new();
     let a = app();
-    let mut errs = BTreeSet::new();
+    let input = DoctorInput {
+        log_tail: Some("Mod 'Mod Menu' (modmenu) 9.0.0 requires version 0.91.0 or later of fabric-api, which is missing!\nFailed to check session lock".into()),
+        memory_mb: 1024,
+        total_memory_mb: Some(16384),
+        mods: (0..87).map(|i| ModFile { file_name: format!("mod{i}.jar"), enabled: true }).collect(),
+        ..Default::default()
+    };
+    let report = DoctorReport { healthy: false, diagnoses: analyze(&input), crash_excerpt: None, crash_report_path: None };
     a.doctor.open("survival-amigos");
-    a.doctor.report(1, Ok(fixtures::sample_report()));
-    revisar(&a, &d, "Doctor", &mut errs);
-    // Frases del núcleo que llegan tal cual (no están en los ARB).
+    a.doctor.report(1, Ok(Report::localized(&report, "en")));
+    let mut errs = BTreeSet::new();
+    revisar(&a, &Delatores::new(), "Doctor", &mut errs);
+    let items = a.ui.global::<DoctorState>().get_diagnoses();
+    let item = |id: &str| items.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("falta {id}"));
+    let memory = item("low_memory_for_mods");
+    assert_eq!(memory.title, "Low memory for this many mods");
+    assert!(memory.explanation.contains("87 mods and 1024 MB"));
+    assert!(memory.fix.contains("4096 MB"));
+    assert_eq!(item("session_lock_corrupted").title, "Leftover world lock");
+    assert!(item("missing_dependency").explanation.contains("fabric-api"));
     for t in textos(&a.ui) {
         if ["Falta una dependencia", "Poca memoria", "Quedó un bloqueo", "Desactivar el mod", "Asignar 4096 MB"].iter().any(|p| t.contains(p)) {
             errs.insert(format!("Doctor: «{t}» viene del núcleo en español"));
