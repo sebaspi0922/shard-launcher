@@ -63,6 +63,15 @@ impl Rule {
         }
     }
 
+    /// Predicado para el informe estructurado. El CLI conserva la descripción en español.
+    fn expected(&self) -> String {
+        if self.versions.is_empty() {
+            "*".into()
+        } else {
+            self.versions.join(" || ")
+        }
+    }
+
     pub fn describe(&self) -> String {
         if self.versions.is_empty() {
             "cualquier versión".into()
@@ -784,7 +793,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                         .culprit(m.file.clone())
                         .param("mod_id", &m.id)
                         .param("dependency", &dep.id)
-                        .param("expected", dep.describe())
+                        .param("expected", dep.expected())
                         .param("actual", have)
                         .fix(fix_for(&m.file, &m.id)),
                     );
@@ -812,7 +821,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                     .culprit(dep.id.clone())
                     .param("dependency", &dep.id)
                     .param("required_by", &m.id)
-                    .param("expected", dep.describe())
+                    .param("expected", dep.expected())
                     .fix(FixAction::InstallDependency {
                         mod_id: dep.id.clone(),
                     }),
@@ -843,7 +852,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                         .param("mod_file", &provider.file)
                         .param("dependency", &dep.id)
                         .param("required_by", &m.id)
-                        .param("expected", dep.describe())
+                        .param("expected", dep.expected())
                         .param("actual", have)
                         .fix(FixAction::UpdateMod {
                             mod_id: dep.id.clone(),
@@ -904,7 +913,7 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                     .param("mod_file", &m.file)
                     .param("other", &rule.id)
                     .param("other_file", &other.file)
-                    .param("expected", rule.describe())
+                    .param("expected", rule.expected())
                     .param("actual", *have)
                     .fix(fix_for(&m.file, &m.id)),
                 );
