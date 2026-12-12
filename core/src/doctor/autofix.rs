@@ -14,6 +14,9 @@ use crate::{Error, Result};
 const UNDO_FILE: &str = "doctor-undo.json";
 const BACKUP_LABEL: &str = "Doctor: identificar y arreglar";
 
+/// Código para localizar un error sin interpretar el mensaje del CLI.
+pub type ErrorCode = (&'static str, Option<&'static str>);
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PlannedAction {
     pub diagnosis_id: String,
@@ -25,6 +28,8 @@ pub struct PlannedAction {
     pub changes: Vec<PlannedChange>,
     /// No se puede aplicar: por qué (sin red, sin versión compatible…).
     pub error: Option<String>,
+    #[serde(skip)]
+    pub error_code: Option<ErrorCode>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -32,6 +37,8 @@ pub struct ActionResult {
     pub diagnosis_id: String,
     pub ok: bool,
     pub message: String,
+    #[serde(skip)]
+    pub error_code: Option<ErrorCode>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -93,7 +100,7 @@ impl Content {
                 FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
                     match self.resolve_content_fix(&inst.id, fix).await {
                         Ok(c) => (c, None),
-                        Err(e) => (Vec::new(), Some(e.to_string())),
+                        Err(e) => (Vec::new(), Some(e)),
                     }
                 }
                 _ => (Vec::new(), None),
@@ -114,7 +121,8 @@ impl Content {
                 fix: fix.clone(),
                 description,
                 changes,
-                error,
+                error_code: error.as_ref().map(|e| (e.kind(), e.cause())),
+                error: error.map(|e| e.to_string()),
             });
         }
 
@@ -159,11 +167,13 @@ impl Content {
                 Ok(message) => ActionResult {
                     diagnosis_id: a.diagnosis_id.clone(),
                     ok: true,
+                    error_code: None,
                     message,
                 },
                 Err(e) => ActionResult {
                     diagnosis_id: a.diagnosis_id.clone(),
                     ok: false,
+                    error_code: Some((e.kind(), e.cause())),
                     message: e.to_string(),
                 },
             });

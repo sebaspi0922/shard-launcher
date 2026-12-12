@@ -5,6 +5,8 @@
 //! el núcleo lo hace un `DoctorActions` (`CoreDoctor` en la app, un registro
 //! en los tests), que entrega los resultados con [`post`].
 
+mod texts;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -82,21 +84,25 @@ pub struct Plan {
     pub offline: bool,
 }
 
-impl From<&lcore::doctor::FixPlan> for Plan {
-    fn from(p: &lcore::doctor::FixPlan) -> Self {
+impl Plan {
+    pub fn localized(p: &lcore::doctor::FixPlan, lang: &str) -> Self {
+        let error = |(kind, cause)| i18n::text(lang, crate::errors::key(kind, cause));
         Self {
             actions: p
                 .actions
                 .iter()
                 .map(|a| PlanAction {
-                    title: a.title.clone(),
-                    description: a.description.clone(),
-                    error: a.error.clone(),
+                    title: p.report.diagnoses.iter()
+                        .find(|d| d.id == a.diagnosis_id)
+                        .map(|d| texts::diagnosis(lang, d).0)
+                        .unwrap_or_else(|| a.title.clone()),
+                    description: texts::description(lang, a),
+                    error: a.error_code.map(error),
                     result: p
                         .results
                         .iter()
                         .find(|r| r.diagnosis_id == a.diagnosis_id)
-                        .map(|r| (r.ok, r.message.clone())),
+                        .map(|r| (r.ok, r.error_code.map(error).unwrap_or_else(|| fix_text(lang, &a.fix, true)))),
                 })
                 .collect(),
             applied: p.backup.is_some(),
@@ -134,21 +140,24 @@ fn category(c: lcore::doctor::Category) -> &'static str {
     }
 }
 
-impl From<&lcore::doctor::DoctorReport> for Report {
-    fn from(r: &lcore::doctor::DoctorReport) -> Self {
+impl Report {
+    pub fn localized(r: &lcore::doctor::DoctorReport, lang: &str) -> Self {
         Self {
             diagnoses: r
                 .diagnoses
                 .iter()
-                .map(|d| Diagnosis {
-                    id: d.id.clone(),
-                    category: category(d.category).into(),
-                    severity: d.severity.as_str().into(),
-                    title: d.title.clone(),
-                    explanation: d.explanation.clone(),
-                    confidence: d.confidence,
-                    culprit: d.culprit.clone(),
-                    fix: d.fix.clone(),
+                .map(|d| {
+                    let (title, explanation) = texts::diagnosis(lang, d);
+                    Diagnosis {
+                        id: d.id.clone(),
+                        category: category(d.category).into(),
+                        severity: d.severity.as_str().into(),
+                        title,
+                        explanation,
+                        confidence: d.confidence,
+                        culprit: d.culprit.clone(),
+                        fix: d.fix.clone(),
+                    }
                 })
                 .collect(),
             crash_excerpt: r.crash_excerpt.clone(),
@@ -518,13 +527,18 @@ impl DoctorActions for CoreDoctor {
         self.backend.rt.spawn(async move {
             let r = async {
                 let report = core.diagnose(&id).await?;
-                let mut r = Report::from(&report);
-                r.can_undo = core.doctor_undo_info(&id).await?.is_some();
-                Ok::<_, lcore::Error>(r)
+                let can_undo = core.doctor_undo_info(&id).await?.is_some();
+                Ok::<_, lcore::Error>((report, can_undo))
             }
             .await
             .map_err(|e| Failure::new(&lang, &e));
-            post(move |d| d.report(seq, r));
+            post(move |d| {
+                let report = r.map(|(report, can_undo)| Report {
+                    can_undo,
+                    ..Report::localized(&report, &d.shell.lang())
+                });
+                d.report(seq, report);
+            });
         });
     }
 
@@ -561,12 +575,11 @@ impl DoctorActions for CoreDoctor {
                 .core
                 .identify_and_fix(&id, !apply)
                 .await
-                .map(|p| Plan::from(&p))
                 .map_err(|e| Failure::new(&lang, &e));
             if apply && r.is_ok() {
                 b.load();
             }
-            post(move |d| d.planned(seq, r));
+            post(move |d| d.planned(seq, r.map(|p| Plan::localized(&p, &d.shell.lang()))));
         });
     }
 

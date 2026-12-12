@@ -1,0 +1,179 @@
+//! Los tipos de diagnóstico proceden del núcleo. Se revisan también las
+//! firmas simples, las parejas y el tipo elegido según el loader.
+use shard_ui::{arb, i18n};
+use std::collections::BTreeSet;
+
+fn prefix(kind: &str) -> String {
+    let mut key = String::from("diag");
+    for word in kind.split(['_', '-']) {
+        let mut chars = word.chars();
+        key.extend(chars.next().unwrap().to_uppercase());
+        key.push_str(chars.as_str());
+    }
+    key
+}
+
+#[test]
+fn catalogo_del_doctor() {
+    let mut kinds = BTreeSet::new();
+    let mut params = std::collections::BTreeMap::<String, BTreeSet<String>>::new();
+    let doctor = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/src/doctor");
+    for file in std::fs::read_dir(doctor).unwrap() {
+        let path = file.unwrap().path();
+        if !path.is_file() || path.ends_with("tests.rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(path).unwrap();
+        for call in ["Diagnosis::new(", "\n    add("] {
+            for rest in src.split(call).skip(1) {
+                let arg = rest.trim_start().split(',').next().unwrap();
+                if arg == "kind" {
+                    continue;
+                }
+                let kind = arg.trim_matches('"').to_owned();
+                kinds.insert(kind.clone());
+                let keys = params.entry(kind).or_default();
+                let body = rest.split("Diagnosis::new(").next().unwrap().split("\n}").next().unwrap();
+                for param in body.split(".param(").skip(1) {
+                    keys.insert(param.trim_start().split('"').nth(1).unwrap().to_owned());
+                }
+            }
+        }
+        for lit in src.lines().map(|s| s.trim().trim_end_matches(',').trim_matches('"')) {
+            if lit.starts_with("incompatible_pair_") || lit.ends_with("_dependency_version_mismatch") {
+                kinds.insert(lit.to_owned());
+            }
+        }
+    }
+    // Parámetros de los constructores indirectos y del campo culprit.
+    for (kind, name) in [
+        ("bad_jvm_flag", "flag"),
+        ("world_tick_crash_known", "entity"),
+        ("java_version_mismatch", "mod_file"),
+        ("forge_dependency_version_mismatch", "dependency"),
+    ] {
+        params.entry(kind.into()).or_default().insert(name.into());
+    }
+    for kind in kinds.iter().filter(|k| k.starts_with("incompatible_pair_")) {
+        params.entry(kind.clone()).or_default().insert("mods".into());
+    }
+    for lang in i18n::LANGS {
+        for kind in &kinds {
+            for suffix in ["Title", "Body"] {
+                let key = format!("{}{suffix}", prefix(kind));
+                assert_ne!(i18n::text(lang, &key), key, "falta {key} en {lang}");
+            }
+        }
+        for (kind, expected) in [
+            ("bisect_fails_without_mods", ""),
+            ("unknown_crash", ""),
+            ("java_version_mismatch", ""),
+            ("java_version_mismatch_required", "required"),
+            ("java_version_mismatch_tool", ""),
+            ("java_version_mismatch_flag", "flag"),
+            ("java_version_mismatch_mod", "mod_file required"),
+            ("reserve_space_failed", "current"),
+            ("out_of_memory", "current"),
+            ("out_of_memory_native", ""),
+            ("bad_jvm_flag", ""),
+            ("bad_jvm_flag_arg", "flag"),
+            ("bad_jvm_flag_unknown", ""),
+            ("bad_jvm_flag_no_custom_args", ""),
+            ("mixin_crash_known", "mod_id"),
+            ("mixin_crash_unknown", ""),
+            ("missing_dependency", ""),
+            ("missing_dependency_list", "dependencies"),
+            ("missing_dependency_by", "dependency required_by"),
+            ("dependency_version_mismatch", "dependency"),
+            ("forge_dependency_version_mismatch", "dependency"),
+            ("dependency_version_mismatch_class", "class mod_file"),
+            ("dependency_version_mismatch_exact", "actual dependency expected"),
+            ("duplicate_mods", ""),
+            ("duplicate_mods_files", "files mod_id"),
+            ("incompatible_mod_set_fabric", ""),
+            ("forge_mod_resolution_failed", ""),
+            ("corrupted_archive", ""),
+            ("corrupted_archive_mod", "mod_file"),
+            ("corrupted_options", ""),
+            ("corrupted_servers_dat", ""),
+            ("session_lock_corrupted", ""),
+            ("world_tick_crash_known", "entity"),
+            ("world_tick_crash_unknown", ""),
+            ("verify_error", ""),
+            ("native_driver_crash", "library"),
+            ("vanilla_opengl_not_supported", ""),
+            ("pixel_format_not_accelerated", ""),
+            ("address_already_in_use", ""),
+            ("too_many_open_files", ""),
+            ("disk_full", ""),
+            ("access_denied_writing", ""),
+            ("optifine_incompatibility", ""),
+            ("loader_install_broken", ""),
+            ("wrong_loader_mod", "instance_loader"),
+            ("memory_exceeds_ram", "current total"),
+            ("low_memory_for_mods", "current mods"),
+            ("incompatible_mods", "actual mod_file other other_file"),
+            ("mod_code_crash", "mod_file"),
+            ("resource_pack_missing", "pack"),
+            ("resource_pack_incompatible", "pack"),
+            ("shader_pack_missing", "pack"),
+            ("shader_newer_than_game", "pack variable"),
+            ("bisect_culprit", "files"),
+            ("bisect_culprit_pair", "files"),
+            ("bisect_inconclusive", "files"),
+            ("incompatible_pair_optifine_sodium", "mods"),
+            ("incompatible_pair_optifine_iris", "mods"),
+            ("incompatible_pair_phosphor_starlight", "mods"),
+            ("incompatible_pair_fabricproxy_fabricproxy-lite", "mods"),
+        ] {
+            let mut args = BTreeSet::new();
+            for suffix in ["Title", "Body"] {
+                let key = format!("{}{suffix}", prefix(kind));
+                let text = i18n::text(lang, &key);
+                assert_ne!(text, key, "{lang}: {key}");
+                args.extend(arb::arg_order(&text).unwrap());
+            }
+            assert_eq!(args, expected.split_whitespace().map(str::to_owned).collect(), "{lang}: {kind}");
+            let base = kinds.iter().filter(|k| kind.starts_with(k.as_str())).max_by_key(|k| k.len()).unwrap();
+            for arg in args {
+                assert!(params[base].contains(&arg), "el núcleo no da {arg} para {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn plan_sin_red_con_el_nucleo_real() {
+    use shard_ui::{doctor::Plan, fixtures};
+    let dir = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let core = lcore::Core::open(lcore::Options {
+            data_dir: Some(dir.path().to_owned()),
+            offline: true,
+            secrets: Some(std::sync::Arc::new(lcore::secrets::MemoryStore::default())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        fixtures::seed(&core).await.unwrap();
+        let logs = core.instance_game_dir("survival-amigos").unwrap().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(
+            logs.join("latest.log"),
+            "Mod 'Mod Menu' (modmenu) 9.0.0 requires version 0.91.0 or later of fabric-api, which is missing!\nFailed to load options.txt",
+        )
+        .unwrap();
+        let raw = core.identify_and_fix("survival-amigos", false).await.unwrap();
+        let json = serde_json::to_string(&raw).unwrap();
+        assert!(!json.contains("error_code"));
+        let plan = Plan::localized(&raw, "en");
+        let blocked = plan.actions.iter().find(|a| a.error.is_some()).unwrap();
+        assert_eq!(blocked.title, "Missing mod dependency");
+        assert!(blocked.description.contains("Install fabric-api"));
+        assert_eq!(blocked.error.as_deref(), Some("Offline, and what’s needed isn’t cached."));
+        let failed = plan.actions.iter().find(|a| a.result.is_some()).unwrap();
+        assert_eq!(failed.title, "Damaged options file");
+        assert_eq!(failed.result, Some((false, i18n::text("en", "errInvalidInput"))));
+    });
+}
