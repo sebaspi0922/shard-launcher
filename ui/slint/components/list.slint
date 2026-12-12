@@ -1,0 +1,44 @@
+// El foco real de cada fila permite que Slint desplace la lista al navegar.
+// Tab sigue los controles de la fila. Las flechas saltan a otra fila o tarjeta.
+import { FocusRing } from "focus.slint";
+
+export component ListCell inherits Rectangle {
+    in property <bool> available: true;
+    in property <int> index;
+    in property <int> columns: 1;
+    in property <int> total;
+    in-out property <int> destination: -1;
+    callback activate;
+    changed destination => {
+        if root.destination == root.index {
+            root.destination = -1;
+            ring.grab();
+        }
+    }
+    public function press() {
+        ring.clicked();
+        root.activate();
+    }
+    ring := FocusRing {
+        enabled: root.available;
+        // Las portadas y las listas recortan en el borde de la tarjeta.
+        ring-x: 5px;
+        ring-y: 5px;
+        ring-width: self.width - 10px;
+        ring-height: self.height - 10px;
+        ring-radius: max(0px, root.border-radius - 5px);
+        activated => { root.activate(); }
+        other-key(e) => {
+            if e.modifiers.alt || e.modifiers.meta || e.modifiers.control { return reject; }
+            if e.text == Key.Home { root.destination = 0; }
+            else if e.text == Key.End { root.destination = root.total - 1; }
+            else if e.text == Key.DownArrow { root.destination = min(root.index + root.columns, root.total - 1); }
+            else if e.text == Key.UpArrow { root.destination = max(root.index - root.columns, 0); }
+            else if e.text == Key.LeftArrow { root.destination = max(root.index - 1, 0); }
+            else if e.text == Key.RightArrow { root.destination = min(root.index + 1, root.total - 1); }
+            else { return reject; }
+            accept
+        }
+    }
+    @children
+}

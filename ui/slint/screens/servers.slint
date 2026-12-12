@@ -3,6 +3,8 @@
 // importar de una instancia y el diálogo de añadir/editar. Rust
 // (`servers.rs`) es la fuente de verdad: aquí solo hay vista.
 
+import { FocusRing } from "../components/focus.slint";
+import { ListCell } from "../components/list.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Icon, Spinner } from "../components/base.slint";
@@ -131,6 +133,7 @@ component IconAction inherits Rectangle {
     accessible-label: tooltip;
     accessible-enabled: enabled && !busy;
     accessible-action-default => { if enabled && !busy { clicked(); } }
+    fr := FocusRing { enabled: root.enabled && !root.busy; activated => { root.clicked(); } }
     Rectangle {
         width: 40px;
         height: 40px;
@@ -139,7 +142,7 @@ component IconAction inherits Rectangle {
         if !root.busy: Icon { glyph: root.icon; size: root.icon-size; color: root.enabled ? Palette.text-secondary : Palette.text-muted; }
         if root.busy: Spinner { size: 16px; stroke: 2px; }
     }
-    ta := TipArea { tip: root.tooltip; enabled: root.enabled && !root.busy; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TipArea { tip: root.tooltip; enabled: root.enabled && !root.busy; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Favicon del servidor o el paisaje de su dirección.
@@ -167,9 +170,9 @@ component Favicon inherits Rectangle {
 }
 
 // Tarjeta de un servidor (_ServerCard).
-component ServerCardView inherits Rectangle {
+component ServerCardView inherits ListCell {
+    activate => { root.more(more-btn.absolute-position.x, more-btn.absolute-position.y + more-btn.height); }
     in property <ServerCard> item;
-    in property <int> index;
     // Desplazamiento mientras se arrastra.
     // Desplazamiento mientras se arrastra (en coordenadas de la ventana: la
     // tarjeta se mueve con el puntero).
@@ -189,6 +192,7 @@ component ServerCardView inherits Rectangle {
     accessible-role: list-item;
     accessible-label: item.name;
     accessible-id: "server";
+    accessible-action-default => { root.activate(); }
     HorizontalLayout {
         x: 1px;
         y: 1px;
@@ -353,6 +357,7 @@ component ServerCardView inherits Rectangle {
 }
 
 export component ServersPage inherits Rectangle {
+    property <int> destination: -1;
     property <length> pad: 32px;
     property <length> top: 4px;
     property <length> avail: root.width - 2 * pad;
@@ -429,6 +434,8 @@ export component ServersPage inherits Rectangle {
         if ServersState.items.length > 0: Flickable {
             content-height: ServersState.items.length * 96px + 32px;
             for it[i] in ServersState.items: card := ServerCardView {
+                total: ServersState.items.length;
+                destination <=> root.destination;
                 // Mientras se arrastra va encima y sigue al ratón.
                 y: i * 96px + self.drag-dy;
                 z: self.dragging ? 1 : 0;

@@ -1,6 +1,7 @@
 // Biblioteca de instancias (instances_page.dart): rejilla o lista, búsqueda,
 // estados de carga, error, vacío y sin resultados.
 
+import { ListCell } from "../components/list.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
@@ -76,7 +77,8 @@ export component InstanceIcon inherits Rectangle {
 }
 
 // Tarjeta de la rejilla (InstanceCard).
-component InstanceCard inherits Rectangle {
+component InstanceCard inherits ListCell {
+    activate => { root.open(); }
     in property <InstanceItem> item;
     callback open;
     callback play;
@@ -91,22 +93,24 @@ component InstanceCard inherits Rectangle {
     accessible-id: "card";
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.open(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
+    // La portada queda detrás del anillo sin cambiar el orden de Tab.
+    Image {
+        z: -1;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: 104px;
+        source: InstancesState.art(root.item.id, self.width / 1px);
+        image-fit: fill;
+        accessible-role: none;
+    }
     // Container con borde: Flutter mete el hijo 1 px dentro (BoxDecoration.padding).
     inner := Rectangle {
         x: 1px;
         y: 1px;
         width: parent.width - 2px;
         height: parent.height - 2px;
-        Image {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: 104px;
-            source: InstancesState.art(root.item.id, self.width / 1px);
-            image-fit: fill;
-            accessible-role: none;
-        }
         PlayButton {
             x: parent.width - self.width - 12px;
             y: 12px;
@@ -177,7 +181,8 @@ component InstanceCard inherits Rectangle {
 }
 
 // Fila de la lista (InstanceRow).
-component InstanceRow inherits Rectangle {
+component InstanceRow inherits ListCell {
+    activate => { root.open(); }
     in property <InstanceItem> item;
     callback open;
     callback play;
@@ -192,7 +197,7 @@ component InstanceRow inherits Rectangle {
     accessible-id: "row";
     accessible-label: item.name;
     accessible-action-default => { open(); }
-    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.open(); } }
+    ta := TipArea { tip: name.elided ? root.item.name : ""; mouse-cursor: pointer; clicked => { root.press(); } }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -246,6 +251,7 @@ component InstanceRow inherits Rectangle {
 }
 
 export component InstancesPage inherits Rectangle {
+    property <int> destination: -1;
     property <LoadState> state: InstancesState.state;
     property <[InstanceItem]> items: InstancesState.items;
     property <int> total: InstancesState.total;
@@ -370,6 +376,8 @@ export component InstancesPage inherits Rectangle {
             width: root.avail;
             content-height: ceil(root.items.length / root.cols) * (232px + 16px) - 16px + 32px;
             for it[i] in root.items: InstanceCard {
+                index: i; total: root.items.length; columns: root.cols;
+                destination <=> root.destination;
                 x: mod(i, root.cols) * (root.card-w + 16px);
                 y: floor(i / root.cols) * (232px + 16px);
                 width: root.card-w;
@@ -383,6 +391,8 @@ export component InstancesPage inherits Rectangle {
             width: root.avail;
             content-height: ceil(root.items.length / root.row-cols) * (64px + 8px) - 8px + 32px;
             for it[i] in root.items: InstanceRow {
+                index: i; total: root.items.length; columns: root.row-cols;
+                destination <=> root.destination;
                 x: mod(i, root.row-cols) * (root.row-w + 16px);
                 y: floor(i / root.row-cols) * (64px + 8px);
                 width: root.row-w;

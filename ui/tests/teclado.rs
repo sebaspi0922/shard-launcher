@@ -160,8 +160,7 @@ fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
 }
 
 /// En Instancias, Tab va de izquierda a derecha por la cabecera y luego por
-/// el «Jugar» de cada tarjeta; Shift+Tab vuelve al último. (Las tarjetas y
-/// el raíl aún no son paradas.)
+/// el «Jugar» de cada tarjeta. Shift+Tab vuelve al último.
 fn instancias_orden() {
     let a = app(Route::Instances);
     assert_orden_tab(
@@ -174,10 +173,15 @@ fn instancias_orden() {
             "#view-toggle",
             "Papelera",
             "Nueva instancia",
+            "Survival con amigos",
             "Jugar",
+            "Vanilla puro",
             "Jugar",
+            "Create: Aeronáutica",
             "Jugar",
+            "Skyblock técnico",
             "Jugar",
+            "Pruebas de shaders",
             "Jugar",
         ],
     );
@@ -676,6 +680,115 @@ fn intro_confirma() {
     assert_eq!(st.get_confirm_id(), "", "Esc cierra la confirmación");
 }
 
+fn tarjetas_y_filas() {
+    use shard_ui::{BackupsState, WorldsState};
+    use slint::platform::Key;
+
+    fn entrar(ui: &MainWindow, id: &str, key: Key) {
+        tab_hasta(ui, 160, |f| f.id == id).unwrap_or_else(|| panic!("Tab no llegó a {id}"));
+        teclado::pulsar(ui, &[], Key::Home);
+        let first = teclado::focused(ui).unwrap();
+        teclado::pulsar(ui, &[], key);
+        let next = teclado::focused(ui).expect("la flecha conserva el foco");
+        assert_eq!(next.id, id);
+        assert_ne!(first.etiqueta, next.etiqueta, "la flecha no avanzó en {id}");
+        assert_eq!(anillos(ui), 1, "{id}");
+    }
+
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    teclado::comprobar_acciones(ui, "Instancias", false);
+    entrar(ui, "card", Key::RightArrow);
+    teclado::izquierda(ui, &[]);
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Jugar");
+    teclado::enter(ui);
+    assert_eq!(a.rec.take(), ["play survival-amigos"]);
+    teclado::shift_tab(ui);
+    teclado::enter(ui);
+    assert_eq!(a.detail.id().as_deref(), Some("survival-amigos"));
+    a.detail.close();
+    settle();
+    tab_hasta(ui, 80, |f| f.id == "view-toggle").unwrap();
+    teclado::derecha(ui, &[]);
+    entrar(ui, "row", Key::DownArrow);
+    teclado::enter(ui);
+    assert!(a.detail.id().is_some());
+
+    let b = app(Route::Home);
+    b.ctl.set_servers(fixtures::sample_servers());
+    b.ctl.set_statuses(fixtures::sample_statuses_all());
+    settle();
+    teclado::comprobar_acciones(&b.ui, "Inicio", false);
+    tab_hasta(&b.ui, 80, |f| f.id == "hero-picker-btn").unwrap();
+    teclado::enter(&b.ui);
+    settle();
+    assert_eq!(teclado::focused(&b.ui).unwrap().id, "picker-item");
+    teclado::abajo(&b.ui, &[]);
+    teclado::enter(&b.ui);
+    settle();
+    assert_eq!(b.ui.global::<shard_ui::HomeState>().get_hero().id, "vanilla-puro");
+    entrar(&b.ui, "recent", Key::RightArrow);
+    teclado::enter(&b.ui);
+    assert!(b.detail.id().is_some());
+
+    let c = app(Route::Content);
+    c.content.shown();
+    let state = c.content.search_state();
+    c.content.page(state.generation(), Ok(fixtures::search_page(&state.filters, 0, shard_ui::content::PAGE)));
+    settle();
+    teclado::comprobar_acciones(&c.ui, "Contenido", false);
+    entrar(&c.ui, "card", Key::RightArrow);
+    teclado::enter(&c.ui);
+    assert!(c.ui.global::<ContentState>().get_sheet_open());
+
+    let id = "survival-amigos";
+    let d = app(Route::Instances);
+    let mods = shard_ui::inst_content::InstContent::new(&d.ui, &d.detail, Box::new(d.rec.clone()));
+    let worlds = shard_ui::worlds::Worlds::new(&d.ui, &d.detail, Box::new(d.rec.clone()), Box::new(|| fixtures::NOW));
+    let backups = shard_ui::backups::Backups::new(&d.ui, d.detail.clone(), Box::new(d.rec.clone()));
+    d.detail.open(id, Some(InstanceTab::Content));
+    d.detail.loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    fixtures::inst_content::deliver(&mods, id);
+    settle();
+    teclado::comprobar_acciones(&d.ui, "Contenido instalado", false);
+    entrar(&d.ui, "content-row", Key::DownArrow);
+    teclado::enter(&d.ui);
+    assert_eq!(teclado::focused(&d.ui).unwrap().id, "content-switch");
+    d.detail.select_tab(InstanceTab::Worlds);
+    worlds.listed(id, Ok(fixtures::worlds::sample_worlds()));
+    settle();
+    teclado::comprobar_acciones(&d.ui, "Mundos", false);
+    entrar(&d.ui, "world", Key::DownArrow);
+    teclado::enter(&d.ui);
+    assert_eq!(d.ui.global::<WorldsState>().get_selected(), 1);
+    d.detail.select_tab(InstanceTab::Backups);
+    backups.listed(id, Ok(fixtures::backups::sample_backups()));
+    settle();
+    teclado::comprobar_acciones(&d.ui, "Copias", false);
+    entrar(&d.ui, "backup", Key::DownArrow);
+    teclado::enter(&d.ui);
+    assert!(d.ui.global::<BackupsState>().get_restore_open());
+
+    let t = app(Route::Instances);
+    t.trash.open();
+    t.trash.listed(Ok(fixtures::trash::sample_trash()));
+    settle();
+    teclado::comprobar_acciones(&t.ui, "Papelera", true);
+    entrar(&t.ui, "trash-row", Key::DownArrow);
+    teclado::enter(&t.ui);
+    assert_eq!(nombre_foco(&t.ui), "Recuperar");
+
+    let s = app(Route::Servers);
+    s.ctl.set_servers(fixtures::sample_servers());
+    s.ctl.set_statuses(fixtures::sample_statuses_all());
+    settle();
+    teclado::comprobar_acciones(&s.ui, "Servidores", false);
+    entrar(&s.ui, "server", Key::DownArrow);
+    teclado::enter(&s.ui);
+    assert!(!s.ui.global::<ServersState>().get_menu().is_empty());
+}
+
 #[test]
 fn recorridos_con_tab() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -701,4 +814,5 @@ fn recorridos_con_tab() {
     confirmaciones_encima_de_otra_capa();
     crear_instancia_foco_dentro();
     intro_confirma();
+    tarjetas_y_filas();
 }
