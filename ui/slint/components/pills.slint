@@ -7,6 +7,7 @@
 //       changed(v) => { … }
 //   }
 
+import { GroupItem } from "group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
 
@@ -19,10 +20,9 @@ export struct PillItem {
     count: int,
 }
 
-component Pill inherits Rectangle {
+component Pill inherits GroupItem {
     in property <PillItem> item;
-    in property <bool> on;
-    callback clicked;
+    property <bool> on: root.selected;
     height: 36px;
     // El texto de Slint mide medio píxel más que el de Flutter.
     width: row.preferred-width + 1.5px;
@@ -35,7 +35,7 @@ component Pill inherits Rectangle {
     accessible-label: item.label;
     accessible-checkable: true;
     accessible-checked: on;
-    accessible-action-default => { clicked(); }
+    accessible-action-default => { root.clicked(); }
     // Container con borde: el contenido va 1 px dentro.
     row := HorizontalLayout {
         x: 1px;
@@ -62,19 +62,23 @@ component Pill inherits Rectangle {
             }
         }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 export component PillTabs inherits HorizontalLayout {
+    property <int> destination: -1;
     in property <[PillItem]> items;
     in-out property <string> selected;
     callback changed(string);
     spacing: 8px;
     alignment: start;
     accessible-role: tab-list;
-    for it in root.items: Pill {
+    for it[i] in root.items: Pill {
+        position: i;
+        total: root.items.length;
+        target <=> root.destination;
         item: it;
-        on: it.value == root.selected;
+        selected: it.value == root.selected;
         accessible-id: "kind-pill";
         clicked => {
             if root.selected != it.value {

@@ -6,6 +6,7 @@
 //
 // Rust (`backups::Backups`) rellena `BackupsState` y atiende sus callbacks.
 
+import { GroupItem } from "../../components/group.slint";
 import { Palette, Theme, Type, TextStyle } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
@@ -285,22 +286,20 @@ component BackupRow inherits Rectangle {
 }
 
 // Una píldora de PillTabs (media.dart _Pill): 14/8 de relleno más el borde.
-component Pill inherits Rectangle {
+component Pill inherits GroupItem {
     in property <string> text;
-    in property <bool> selected;
-    callback clicked;
     width: t.preferred-width + 30px;
     height: 36px;
     border-radius: 18px;
-    background: selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
+    background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
-    border-color: selected ? Palette.accent.with-alpha(0.45) : Palette.border;
+    border-color: root.selected ? Palette.accent.with-alpha(0.45) : Palette.border;
     animate background { duration: Theme.fast; }
     accessible-role: button;
     accessible-label: text;
     accessible-checkable: true;
-    accessible-checked: selected;
-    accessible-action-default => { clicked(); }
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
     t := Txt {
         x: 15px;
         y: (parent.height - self.height) / 2;
@@ -309,12 +308,13 @@ component Pill inherits Rectangle {
         style: { size: Type.label-large.size, weight: root.selected ? 600 : 500, line-height: Type.label-large.line-height, letter-spacing: 0 };
         color: root.selected ? Palette.on-accent-container : Palette.text-secondary;
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // PillTabs de las frecuencias: Wrap con 8 entre píldoras y entre filas.
 // Hasta 6 (las 5 de serie y la de la instancia si es otra).
 component IntervalPills inherits Rectangle {
+    property <int> destination: -1;
     in property <[int]> hours;
     in property <int> selected;
     callback picked(int);
@@ -332,6 +332,10 @@ component IntervalPills inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: @tr("backupInterval");
     p0 := Pill {
+        position: 0;
+        total: root.hours.length;
+        available: BackupsState.auto;
+        target <=> root.destination;
         x: 0;
         y: 0;
         visible: root.hours.length > 0;
@@ -341,6 +345,10 @@ component IntervalPills inherits Rectangle {
         clicked => { root.picked(root.hours[0]); }
     }
     p1 := Pill {
+        position: 1;
+        total: root.hours.length;
+        available: BackupsState.auto;
+        target <=> root.destination;
         x: root.fit1 ? p0.x + p0.width + root.gap : 0;
         y: root.fit1 ? p0.y : p0.y + root.line;
         visible: root.hours.length > 1;
@@ -350,6 +358,10 @@ component IntervalPills inherits Rectangle {
         clicked => { root.picked(root.hours[1]); }
     }
     p2 := Pill {
+        position: 2;
+        total: root.hours.length;
+        available: BackupsState.auto;
+        target <=> root.destination;
         x: root.fit2 ? p1.x + p1.width + root.gap : 0;
         y: root.fit2 ? p1.y : p1.y + root.line;
         visible: root.hours.length > 2;
@@ -359,6 +371,10 @@ component IntervalPills inherits Rectangle {
         clicked => { root.picked(root.hours[2]); }
     }
     p3 := Pill {
+        position: 3;
+        total: root.hours.length;
+        available: BackupsState.auto;
+        target <=> root.destination;
         x: root.fit3 ? p2.x + p2.width + root.gap : 0;
         y: root.fit3 ? p2.y : p2.y + root.line;
         visible: root.hours.length > 3;
@@ -368,6 +384,10 @@ component IntervalPills inherits Rectangle {
         clicked => { root.picked(root.hours[3]); }
     }
     p4 := Pill {
+        position: 4;
+        total: root.hours.length;
+        available: BackupsState.auto;
+        target <=> root.destination;
         x: root.fit4 ? p3.x + p3.width + root.gap : 0;
         y: root.fit4 ? p3.y : p3.y + root.line;
         visible: root.hours.length > 4;
@@ -377,6 +397,10 @@ component IntervalPills inherits Rectangle {
         clicked => { root.picked(root.hours[4]); }
     }
     p5 := Pill {
+        position: 5;
+        total: root.hours.length;
+        available: BackupsState.auto;
+        target <=> root.destination;
         x: root.fit5 ? p4.x + p4.width + root.gap : 0;
         y: root.fit5 ? p4.y : p4.y + root.line;
         visible: root.hours.length > 5;

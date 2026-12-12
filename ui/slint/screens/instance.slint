@@ -4,6 +4,7 @@
 // Cada pestaña vive en `screens/instance/<pestaña>.slint` con su propio
 // global de estado; este archivo solo las coloca.
 
+import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
@@ -215,11 +216,9 @@ component Header inherits Rectangle {
 
 // Una pestaña (_TabItem): icono 18 + texto, raya de 2 px del acento debajo
 // si está elegida.
-component TabItem inherits Rectangle {
+component TabItem inherits GroupItem {
     in property <string> icon;
     in property <string> text;
-    in property <bool> selected;
-    callback clicked;
     // El ancho del texto de Slint sale redondeado hacia arriba; medio píxel
     // menos por pestaña deja las seis donde Flutter (que no redondea).
     width: row.preferred-width - 0.5px;
@@ -227,9 +226,9 @@ component TabItem inherits Rectangle {
     border-radius: Theme.radius-control;
     accessible-role: tab;
     accessible-label: text;
-    accessible-item-selected: selected;
+    accessible-item-selected: root.selected;
     accessible-id: "tab";
-    accessible-action-default => { clicked(); }
+    accessible-action-default => { root.clicked(); }
     Rectangle {
         border-radius: Theme.radius-control;
         background: ta.has-hover ? Palette.text.with-alpha(0.08) : transparent;
@@ -254,10 +253,11 @@ component TabItem inherits Rectangle {
         }
     }
     if root.selected: Rectangle { y: parent.height - 2px; height: 2px; background: Palette.accent; }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 component TabBar inherits Rectangle {
+    property <int> destination: -1;
     height: 45px;
     accessible-role: tab-list;
     accessible-id: "tabs";
@@ -265,7 +265,7 @@ component TabBar inherits Rectangle {
         alignment: start;
         height: 44px;
         y: 0;
-        for t in [
+        for t[i] in [
             { tab: InstanceTab.content, icon: Icons.extension, text: @tr("tabContent") },
             { tab: InstanceTab.worlds, icon: Icons.public, text: @tr("tabWorlds") },
             { tab: InstanceTab.screenshots, icon: Icons.photo-library, text: @tr("tabScreenshots") },
@@ -273,6 +273,10 @@ component TabBar inherits Rectangle {
             { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
             { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
         ]: TabItem {
+            position: i;
+            total: 6;
+            target <=> root.destination;
+            inset: 4px;
             icon: t.icon;
             text: t.text;
             selected: InstanceState.tab == t.tab;

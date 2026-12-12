@@ -1,0 +1,47 @@
+// Una sola parada de Tab por grupo. Cada grupo comparte el índice de
+// destino entre sus elementos, incluso cuando están en filas distintas.
+import { FocusRing } from "focus.slint";
+
+export component GroupItem inherits Rectangle {
+    in property <int> position;
+    in property <int> total;
+    in property <bool> vertical;
+    in property <bool> selected;
+    in property <bool> available: true;
+    in property <length> inset: 0px;
+    in-out property <int> target: -1;
+    callback clicked;
+
+    public function press() {
+        root.clicked();
+        ring.clicked();
+    }
+    changed target => {
+        if root.target == root.position {
+            root.target = -1;
+            root.clicked();
+            ring.grab();
+        }
+    }
+    @children
+    ring := FocusRing {
+        enabled: root.selected && root.available;
+        ring-x: root.inset;
+        ring-y: root.inset;
+        ring-width: self.width - 2 * root.inset;
+        ring-height: self.height - 2 * root.inset;
+        ring-radius: root.border-radius;
+        activated => { root.clicked(); }
+        other-key(e) => {
+            if e.modifiers.alt || e.modifiers.control || e.modifiers.meta { return reject; }
+            if e.text == Key.Home { root.target = 0; }
+            else if e.text == Key.End { root.target = root.total - 1; }
+            else if e.text == (root.vertical ? Key.DownArrow : Key.RightArrow) {
+                root.target = mod(root.position + 1, root.total);
+            } else if e.text == (root.vertical ? Key.UpArrow : Key.LeftArrow) {
+                root.target = mod(root.position + root.total - 1, root.total);
+            } else { return reject; }
+            accept
+        }
+    }
+}

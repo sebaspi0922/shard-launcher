@@ -3,6 +3,7 @@
 // actualizaciones y de archivos desconocidos, y por fila activar/desactivar,
 // actualizar y quitar. Rust (`inst_content.rs`) rellena `InstContentState`.
 
+import { GroupItem } from "../../components/group.slint";
 import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Txt, Icon, Spinner } from "../../components/base.slint";
@@ -87,24 +88,22 @@ export global InstContentState {
 }
 
 // Píldora de PillTabs (media.dart) con contador.
-component Pill inherits Rectangle {
+component Pill inherits GroupItem {
     in property <string> text;
     in property <int> count;
-    in property <bool> selected;
-    callback clicked;
     // El ancho del texto de Slint sale redondeado hacia arriba; medio píxel
     // menos por texto (como TabItem) deja las píldoras donde Flutter.
     width: row.preferred-width - 1px;
     height: row.preferred-height;
     border-radius: self.height / 2;
-    background: selected ? Palette.accent-container : Palette.surface1;
+    background: root.selected ? Palette.accent-container : Palette.surface1;
     border-width: 1px;
-    border-color: selected ? Palette.accent.with-alpha(0.45) : Palette.border;
+    border-color: root.selected ? Palette.accent.with-alpha(0.45) : Palette.border;
     animate background, border-color { duration: Theme.motion ? Theme.fast : 0ms; }
     accessible-role: tab;
     accessible-label: text;
-    accessible-item-selected: selected;
-    accessible-action-default => { clicked(); }
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
     // Relleno 14 × 8 más el borde (Container lo suma).
     row := HorizontalLayout {
         padding-left: 15px;
@@ -125,7 +124,7 @@ component Pill inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
     }
-    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // IconButton estándar (iconButtonTheme): 40 visibles en 48 de toque, icono
@@ -348,6 +347,7 @@ component RowView inherits Rectangle {
 }
 
 export component ContentTab inherits Rectangle {
+    property <int> destination: -1;
     in property <string> instance-id;
     VerticalLayout {
         HorizontalLayout {
@@ -355,6 +355,9 @@ export component ContentTab inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 for f[i] in [@tr("filterAll"), @tr("kindMods"), @tr("kindResourcepacks"), @tr("kindShaders")]: Pill {
+                    position: i;
+                    total: 4;
+                    target <=> root.destination;
                     text: f;
                     count: InstContentState.counts[i];
                     selected: InstContentState.filter == i;
