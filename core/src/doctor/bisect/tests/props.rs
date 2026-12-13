@@ -1,0 +1,788 @@
+//! Propiedades de la bisección: la sonda frente a un modelo, el candado, la
+//! instantánea vieja, los choques de nombres, jugar con una bisección a medias
+//! y los enlaces de `config/`.
+
+use std::collections::BTreeMap;
+
+use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
+
+use super::*;
+use crate::proptest_util::config;
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+// --- sonda frente a un modelo (B061, B062) -------------------------------------------------
+
+const JUEGO: u64 = 7;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marca {
+    Ninguna,
+    Menu,
+    Error,
+    Ambas,
+}
+
+#[derive(Debug, Clone)]
+enum Ev {
+    Log {
+        nuestro: bool,
+        linea: String,
+        marca: Marca,
+    },
+    Sale {
+        nuestro: bool,
+    },
+    /// Un evento que la sonda no mira.
+    Otro,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Veredicto {
+    Menu(bool),
+    Tarda,
+}
+
+fn ruido() -> impl Strategy<Value = String> {
+    "[A-Za-z0-9 \\[\\]/:._-]{0,20}"
+}
+
+/// Una línea de log con los marcadores (si toca) en mayúsculas y minúsculas
+/// mezcladas y con texto alrededor.
+fn linea() -> impl Strategy<Value = (String, Marca)> {
+    (
+        ruido(),
+        ruido(),
+        prop_oneof![
+            3 => Just(Marca::Ninguna),
+            3 => Just(Marca::Menu),
+            3 => Just(Marca::Error),
+            1 => Just(Marca::Ambas),
+        ],
+        0..2usize,
+        0..2usize,
+        any::<bool>(),
+        prop::collection::vec(any::<bool>(), 40),
+    )
+        .prop_map(|(pre, suf, marca, m, e, error_primero, mascara)| {
+            let menu = MENU_MARKERS[m];
+            let error = LOAD_ERROR_MARKERS[e];
+            let marcadores = match (marca, error_primero) {
+                (Marca::Ninguna, _) => String::new(),
+                (Marca::Menu, _) => menu.to_owned(),
+                (Marca::Error, _) => error.to_owned(),
+                (Marca::Ambas, false) => format!("{menu} {error}"),
+                (Marca::Ambas, true) => format!("{error} {menu}"),
+            };
+            let mezclado: String = marcadores
+                .chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    if mascara[i % mascara.len()] {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            (format!("{pre}{mezclado}{suf}"), marca)
+        })
+}
+
+fn evento() -> impl Strategy<Value = Ev> {
+    prop_oneof![
+        8 => (prop::bool::weighted(0.75), linea())
+            .prop_map(|(nuestro, (linea, marca))| Ev::Log { nuestro, linea, marca }),
+        1 => prop::bool::weighted(0.5).prop_map(|nuestro| Ev::Sale { nuestro }),
+        1 => Just(Ev::Otro),
+    ]
+}
+
+/// Qué debe devolver la sonda: el menú cuenta desde el primer marcador de
+/// nuestro juego; un error de carga o la salida de nuestro juego dan `false`;
+/// pasar el límite (o GRACE tras el menú) sin eventos decide por el menú. Los
+/// tiempos (ms) nunca coinciden con un plazo, así que no hay empates.
+fn modelo(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Veredicto {
+    let grace = GRACE.as_millis() as u64;
+    let vence = |menu: Option<u64>| match menu {
+        Some(_) => Veredicto::Menu(true),
+        None => Veredicto::Tarda,
+    };
+    let (mut t, mut menu) = (0u64, None::<u64>);
+    for (d, ev) in evs {
+        t += d;
+        let hasta = menu.map_or(timeout_ms, |m| (m + grace).min(timeout_ms));
+        if t > hasta {
+            return vence(menu);
+        }
+        match ev {
+            Ev::Log {
+                nuestro: true,
+                marca,
+                ..
+            } => {
+                if matches!(marca, Marca::Error | Marca::Ambas) {
+                    return Veredicto::Menu(false);
+                }
+                if menu.is_none() && *marca == Marca::Menu {
+                    menu = Some(t);
+                }
+            }
+            Ev::Sale { nuestro: true } => return Veredicto::Menu(false),
+            _ => {}
+        }
+    }
+    if cierra {
+        Veredicto::Menu(false)
+    } else {
+        vence(menu)
+    }
+}
+
+/// Alimenta la sonda con los eventos (con pausa de tiempo, sin esperar de verdad).
+fn sonda(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Result<Veredicto, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let r = rt.block_on(async {
+        let (tx, mut rx) = tokio::sync::broadcast::channel(64);
+        let alimenta = async move {
+            for (d, ev) in evs {
+                tokio::time::sleep(Duration::from_millis(*d)).await;
+                let e = match ev {
+                    Ev::Log { nuestro, linea, .. } => Event::GameLog {
+                        game_id: if *nuestro { JUEGO } else { JUEGO + 1 },
+                        stream: crate::events::LogStream::Stdout,
+                        line: linea.clone(),
+                    },
+                    Ev::Sale { nuestro } => Event::GameExited {
+                        game_id: if *nuestro { JUEGO } else { JUEGO + 1 },
+                        instance_id: String::new(),
+                        code: Some(1),
+                        seconds_played: 0,
+                    },
+                    Ev::Otro => Event::GameCrashed {
+                        game_id: JUEGO,
+                        instance_id: String::new(),
+                        crash_report: None,
+                    },
+                };
+                let _ = tx.send(e);
+            }
+            // Si no se cierra, el emisor sigue vivo hasta que acabe la sonda.
+            (!cierra).then_some(tx)
+        };
+        let (r, _tx) = tokio::join!(
+            watch_probe(&mut rx, JUEGO, Duration::from_millis(timeout_ms)),
+            alimenta
+        );
+        r
+    });
+    match r {
+        Ok(b) => Ok(Veredicto::Menu(b)),
+        Err(Error::InvalidInput(_)) => Ok(Veredicto::Tarda),
+        Err(e) => Err(format!("{e:?}")),
+    }
+}
+
+proptest! {
+    #![proptest_config(config(200))]
+
+    /// B061 y B062: la sonda sigue al modelo para cualquier orden de líneas
+    /// (ruido, menú y errores de carga con mayúsculas variadas, de nuestro
+    /// juego y de otros), salidas, canal cerrado y límite de tiempo.
+    #[test]
+    fn la_sonda_sigue_al_modelo(
+        evs in prop::collection::vec(((0..=12u64).prop_map(|a| a * 1000 + 7), evento()), 0..14),
+        timeout_s in 1..60u64,
+        cierra in any::<bool>(),
+    ) {
+        let timeout_ms = timeout_s * 1000 + 500;
+        prop_assert_eq!(sonda(&evs, timeout_ms, cierra), Ok(modelo(&evs, timeout_ms, cierra)));
+    }
+}
+
+// --- instancia con una bisección a medias (B039, B063, B064, B071) -------------------------
+
+/// Lo que se ve de la instancia desde fuera: `mods/`, `config/` y `options*.txt`
+/// (ruta relativa a `game/` y contenido; las carpetas acaban en `/`).
+type Foto = BTreeMap<String, Vec<u8>>;
+
+fn foto(game: &Path) -> Foto {
+    fn rec(base: &Path, dir: &Path, out: &mut Foto) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            let rel = p
+                .strip_prefix(base)
+                .unwrap()
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            if p.is_dir() {
+                out.insert(format!("{rel}/"), Vec::new());
+                rec(base, &p, out);
+            } else {
+                out.insert(rel, std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut out = Foto::new();
+    for d in ["mods", "config"] {
+        if game.join(d).is_dir() {
+            out.insert(format!("{d}/"), Vec::new());
+            rec(game, &game.join(d), &mut out);
+        }
+    }
+    for e in std::fs::read_dir(game).unwrap() {
+        let p = e.unwrap().path();
+        let n = p.file_name().unwrap().to_string_lossy().into_owned();
+        if n.starts_with("options") && p.is_file() {
+            out.insert(n, std::fs::read(&p).unwrap());
+        }
+    }
+    out
+}
+
+/// `antes` con los mods y `despues` con `options*.txt` y `config/`: lo que
+/// queda al reactivar solo los mods de una instantánea vieja.
+fn solo_mods(antes: &Foto, despues: &Foto) -> Foto {
+    let mut out: Foto = despues
+        .iter()
+        .filter(|(k, _)| !k.starts_with("mods/"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    out.extend(
+        antes
+            .iter()
+            .filter(|(k, _)| k.starts_with("mods/"))
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
+    out
+}
+
+#[derive(Debug, Clone, Default)]
+struct Ajustes {
+    options: [Option<Vec<u8>>; 3],
+    config: BTreeMap<String, Vec<u8>>,
+}
+
+static RUTAS_CONFIG: [&str; 6] = [
+    "a.json",
+    "b.toml",
+    "sub/c.cfg",
+    "sub/hondo/d.json",
+    "otra/e.txt",
+    "f con espacio.json",
+];
+
+fn bytes() -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(any::<u8>(), 0..12)
+}
+
+fn ajustes() -> impl Strategy<Value = Ajustes> {
+    (
+        prop::array::uniform3(prop::option::of(bytes())),
+        prop::collection::btree_map(prop::sample::select(&RUTAS_CONFIG[..]), bytes(), 0..5),
+    )
+        .prop_map(|(options, config)| Ajustes {
+            options,
+            config: config.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        })
+}
+
+fn escribe_ajustes(game: &Path, a: &Ajustes) {
+    let _ = std::fs::remove_dir_all(game.join("config"));
+    std::fs::create_dir_all(game.join("config")).unwrap();
+    for (f, c) in SNAPSHOT_FILES.iter().zip(&a.options) {
+        let _ = std::fs::remove_file(game.join(f));
+        if let Some(c) = c {
+            std::fs::write(game.join(f), c).unwrap();
+        }
+    }
+    for (r, c) in &a.config {
+        let p = game.join("config").join(r);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, c).unwrap();
+    }
+}
+
+/// Una instancia con mods (`activo`, y si la bisección los dejó apagados) y
+/// ajustes antes y después de la instantánea.
+#[derive(Debug, Clone)]
+struct Plantilla {
+    mods: Vec<(bool, bool)>,
+    antes: Ajustes,
+    despues: Ajustes,
+}
+
+fn plantilla(max_mods: usize) -> impl Strategy<Value = Plantilla> {
+    (
+        prop::collection::vec((any::<bool>(), any::<bool>()), 0..max_mods),
+        ajustes(),
+        ajustes(),
+    )
+        .prop_map(|(mods, antes, mut despues)| {
+            // Lo que no existía al guardar y aparece después no se borra al
+            // restaurar (el juego lo habría creado igual): no es parte de la propiedad.
+            for (a, d) in antes.options.iter().zip(despues.options.iter_mut()) {
+                if a.is_none() {
+                    *d = None;
+                }
+            }
+            Plantilla {
+                mods,
+                antes,
+                despues,
+            }
+        })
+}
+
+fn nombre(i: usize) -> String {
+    format!("m{i:02}.jar")
+}
+
+/// Deja la instancia como estaba antes de empezar la bisección.
+fn prepara(game: &Path, p: &Plantilla) {
+    let _ = std::fs::remove_dir_all(game.join("mods"));
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    for (i, (activo, _)) in p.mods.iter().enumerate() {
+        let f = if *activo {
+            nombre(i)
+        } else {
+            format!("{}.disabled", nombre(i))
+        };
+        std::fs::write(game.join("mods").join(f), format!("jar{i}")).unwrap();
+    }
+    escribe_ajustes(game, &p.antes);
+}
+
+/// Guarda la instantánea y simula lo que hace la bisección después: apaga
+/// mods y el juego reescribe ajustes y `config/`. Devuelve la foto de antes y
+/// la de después.
+async fn simula(core: &Core, id: &str, game: &Path, p: &Plantilla) -> (Foto, Foto) {
+    let enabled: Vec<String> = (0..p.mods.len())
+        .filter(|i| p.mods[*i].0)
+        .map(nombre)
+        .collect();
+    core.take_bisect_snapshot(id, &enabled).await.unwrap();
+    let antes = foto(game);
+    for (i, (activo, apagado)) in p.mods.iter().enumerate() {
+        if *activo && *apagado {
+            let on = game.join("mods").join(nombre(i));
+            std::fs::rename(&on, format!("{}.disabled", on.display())).unwrap();
+        }
+    }
+    escribe_ajustes(game, &p.despues);
+    (antes, foto(game))
+}
+
+/// Cambia el `state.json` de la instantánea.
+fn edita_estado(core: &Core, id: &str, f: impl FnOnce(&mut serde_json::Value)) {
+    let path = core.bisect_dir(id).unwrap().join("state.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    f(&mut v);
+    std::fs::write(&path, v.to_string()).unwrap();
+}
+
+fn hay_instantanea(core: &Core, id: &str) -> bool {
+    core.bisect_dir(id).unwrap().join("state.json").exists()
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// B039: jugar con una bisección a medias (aunque el arranque falle
+    /// después, aquí sin Java ni cuenta) deja mods, `options*.txt` y `config/`
+    /// como estaban al guardar la instantánea; sin instantánea no toca nada.
+    #[test]
+    fn jugar_deshace_la_biseccion_a_medias(
+        p in plantilla(30),
+        muerto in any::<bool>(),
+        edad in 0..3000i64,
+    ) {
+        rt().block_on(async {
+            let (_tmp, core, id, game) = setup().await;
+            prepara(&game, &p);
+            let limpia = foto(&game);
+            let _ = core.launch(&id, LaunchOptions::default()).await;
+            prop_assert_eq!(foto(&game), limpia, "sin instantánea, jugar no toca nada");
+
+            let (antes, _) = simula(&core, &id, &game, &p).await;
+            as_if_owner_died(&core, &id);
+            let creada = crate::fsutil::now_secs() - edad;
+            edita_estado(&core, &id, |v| {
+                v["created_at"] = creada.into();
+                if !muerto {
+                    v["pid"] = serde_json::Value::Null;
+                }
+            });
+            let _ = core.launch(&id, LaunchOptions::default()).await;
+            prop_assert_eq!(foto(&game), antes);
+            prop_assert!(!hay_instantanea(&core, &id));
+            Ok::<(), TestCaseError>(())
+        })?;
+    }
+}
+
+/// Edades (s) de la instantánea: futuras, recientes, alrededor de
+/// `STALE_AFTER` (con margen para que un segundo de más no cambie el lado) y
+/// de hace meses.
+fn edad() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        -3600..=0i64,
+        0..3590i64,
+        3590..=3597i64,
+        3603..=3610i64,
+        3610..400 * 24 * 3600i64,
+    ]
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// B071: sin instantánea no pasa nada; con ella, hasta `STALE_AFTER`
+    /// vuelve todo (mods, ajustes y `config/`) y más allá solo los mods, con
+    /// `options*.txt` y `config/` tal como los dejó el usuario. Después la
+    /// instantánea ya no está y repetir no cambia nada.
+    #[test]
+    fn la_instantanea_vieja_solo_reactiva_los_mods_siempre(
+        p in plantilla(12),
+        edad in edad(),
+    ) {
+        rt().block_on(async {
+            let (_tmp, core, id, game) = setup().await;
+            prepara(&game, &p);
+            let limpia = foto(&game);
+            prop_assert_eq!(core.restore_pending_bisect(&id).await.unwrap(), PendingBisect::None);
+            prop_assert_eq!(foto(&game), limpia);
+
+            let (antes, despues) = simula(&core, &id, &game, &p).await;
+            as_if_owner_died(&core, &id);
+            let creada = crate::fsutil::now_secs() - edad;
+            edita_estado(&core, &id, |v| v["created_at"] = creada.into());
+            let (esperado, quedo) = if edad <= STALE_AFTER.as_secs() as i64 {
+                (antes, PendingBisect::Restored)
+            } else {
+                (solo_mods(&antes, &despues), PendingBisect::ModsOnly)
+            };
+            prop_assert_eq!(core.restore_pending_bisect(&id).await.unwrap(), quedo, "edad {}", edad);
+            prop_assert_eq!(foto(&game), esperado.clone());
+            prop_assert!(!core.bisect_dir(&id).unwrap().exists());
+            prop_assert_eq!(core.restore_pending_bisect(&id).await.unwrap(), PendingBisect::None);
+            prop_assert_eq!(foto(&game), esperado);
+            Ok::<(), TestCaseError>(())
+        })?;
+    }
+}
+
+// --- candado (B064) --------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dueno {
+    /// Instantánea sin pid (de una versión anterior).
+    SinPid,
+    /// Su proceso ya no existe.
+    Muerto,
+    /// Su proceso vive y arrancó antes que la instantánea.
+    Vivo,
+    /// El pid es de un proceso vivo, pero arrancó después: se reutilizó.
+    PidReusado,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Llamada {
+    Restaurar,
+    Diagnosticar,
+    Jugar,
+    Biseccionar,
+    /// Lo que hace quien guardó la instantánea (no mira el candado).
+    Abortar,
+}
+
+/// Cuándo arrancó este proceso (s desde 1970), como lo ve `owner_alive`.
+fn inicio_propio() -> i64 {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let pid = Pid::from_u32(std::process::id());
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    sys.process(pid).unwrap().start_time() as i64
+}
+
+proptest! {
+    #![proptest_config(config(30))]
+
+    /// B064: con el dueño vivo (y arrancado antes), ni restaurar, ni
+    /// `diagnose`, ni jugar, ni otra bisección tocan `mods/`, `config/`,
+    /// `options*.txt` ni la instantánea, y las que pueden fallan con
+    /// `InvalidInput`; el dueño sí restaura. Sin dueño vivo se restaura todo
+    /// (solo los mods si es de hace más de `STALE_AFTER`) y repetir no cambia nada.
+    #[test]
+    fn el_candado_protege_la_biseccion_en_curso(
+        p in plantilla(10),
+        dueno in prop::sample::select(&[Dueno::SinPid, Dueno::Muerto, Dueno::Vivo, Dueno::PidReusado][..]),
+        llamada in prop::sample::select(
+            &[Llamada::Restaurar, Llamada::Diagnosticar, Llamada::Jugar, Llamada::Biseccionar, Llamada::Abortar][..]
+        ),
+        edad in prop_oneof![0..3000i64, 4200..7200i64],
+    ) {
+        rt().block_on(async {
+            let (_tmp, core, id, game) = setup().await;
+            prepara(&game, &p);
+            let (antes, despues) = simula(&core, &id, &game, &p).await;
+            let ahora = crate::fsutil::now_secs();
+            let inicio = inicio_propio();
+            let creada = match dueno {
+                Dueno::Vivo => (ahora - edad).max(inicio),
+                Dueno::PidReusado => inicio - 1,
+                _ => ahora - edad,
+            };
+            if dueno == Dueno::Muerto {
+                as_if_owner_died(&core, &id);
+            }
+            edita_estado(&core, &id, |v| {
+                v["created_at"] = creada.into();
+                match dueno {
+                    Dueno::SinPid => v["pid"] = serde_json::Value::Null,
+                    Dueno::Vivo | Dueno::PidReusado => v["pid"] = std::process::id().into(),
+                    Dueno::Muerto => {}
+                }
+            });
+            let vivo = dueno == Dueno::Vivo;
+            let reciente = ahora - creada <= STALE_AFTER.as_secs() as i64;
+            let esperado = match llamada {
+                Llamada::Abortar => antes.clone(),
+                _ if vivo => despues.clone(),
+                _ if reciente => antes.clone(),
+                _ => solo_mods(&antes, &despues),
+            };
+            let tocable = llamada == Llamada::Abortar || !vivo;
+
+            let mut sondeos = 0;
+            let r = match llamada {
+                Llamada::Restaurar => core.restore_pending_bisect(&id).await.map(|r| {
+                    assert_eq!(r, if reciente { PendingBisect::Restored } else { PendingBisect::ModsOnly });
+                }),
+                Llamada::Diagnosticar => core.diagnose(&id).await.map(|_| ()),
+                Llamada::Jugar => core.launch(&id, LaunchOptions::default()).await.map(|_| ()),
+                Llamada::Biseccionar => core
+                    .bisect_with(&id, async |_: &BTreeSet<String>| {
+                        sondeos += 1;
+                        Ok(true)
+                    })
+                    .await
+                    .map(|_| ()),
+                Llamada::Abortar => core.abort_bisect(&id).await.map(|r| assert!(r)),
+            };
+            if vivo && !matches!(llamada, Llamada::Diagnosticar | Llamada::Abortar) {
+                prop_assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+                prop_assert_eq!(sondeos, 0);
+            }
+            if matches!(llamada, Llamada::Restaurar | Llamada::Abortar) {
+                prop_assert!(r.is_ok() != (vivo && llamada == Llamada::Restaurar), "{r:?}");
+            }
+            prop_assert_eq!(foto(&game), esperado.clone());
+            prop_assert_eq!(hay_instantanea(&core, &id), !tocable);
+            if tocable {
+                prop_assert_eq!(core.restore_pending_bisect(&id).await.unwrap(), PendingBisect::None);
+                prop_assert_eq!(foto(&game), esperado);
+            }
+            Ok::<(), TestCaseError>(())
+        })?;
+    }
+}
+
+// --- choques de nombres (B063) ---------------------------------------------------------
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// B063: si algún mod activo tiene también su copia `.disabled`, la
+    /// bisección se niega con `InvalidInput` que nombra todos esos archivos,
+    /// sin llamar a la sonda y sin tocar `mods/`; si no hay choques acaba y
+    /// `mods/` queda igual que al empezar, sea cual sea el mod que falla.
+    #[test]
+    fn la_biseccion_se_niega_si_hay_copias_desactivadas(
+        mods in prop::collection::vec(any::<bool>(), 1..8),
+        inactivos in 0..4usize,
+        malo in prop::option::of(0..8usize),
+    ) {
+        rt().block_on(async {
+            let (_tmp, core, id, game) = setup().await;
+            let mods_dir = game.join("mods");
+            std::fs::remove_dir_all(&mods_dir).unwrap();
+            std::fs::create_dir_all(&mods_dir).unwrap();
+            for (i, choca) in mods.iter().enumerate() {
+                std::fs::write(mods_dir.join(nombre(i)), format!("jar{i}")).unwrap();
+                if *choca {
+                    std::fs::write(mods_dir.join(format!("{}.disabled", nombre(i))), format!("viejo{i}")).unwrap();
+                }
+            }
+            for i in 0..inactivos {
+                std::fs::write(mods_dir.join(format!("z{i}.jar.disabled")), "off").unwrap();
+            }
+            let malo = malo.filter(|m| *m < mods.len()).map(nombre);
+            let antes = foto(&game);
+            let mut sondeos = 0;
+            let r = core
+                .bisect_with(&id, async |set: &BTreeSet<String>| {
+                    sondeos += 1;
+                    Ok(!malo.as_ref().is_some_and(|m| set.contains(m)))
+                })
+                .await;
+            if mods.iter().any(|c| *c) {
+                let Err(Error::InvalidInput(msg)) = r else {
+                    return Err(TestCaseError::fail(format!("tenía que negarse: {r:?}")));
+                };
+                for (i, _) in mods.iter().enumerate().filter(|(_, c)| **c) {
+                    prop_assert!(msg.contains(&nombre(i)), "falta {} en {msg}", nombre(i));
+                }
+                prop_assert_eq!(sondeos, 0);
+            } else {
+                let report = r.unwrap();
+                prop_assert_eq!(
+                    report.outcome,
+                    match malo {
+                        Some(m) => BisectOutcome::Culprits { files: vec![m] },
+                        None => BisectOutcome::NotReproduced,
+                    }
+                );
+            }
+            prop_assert_eq!(foto(&game), antes);
+            prop_assert!(!core.bisect_dir(&id).unwrap().exists());
+            Ok::<(), TestCaseError>(())
+        })?;
+    }
+}
+
+// --- enlaces simbólicos de config/ (B065) ----------------------------------------------
+
+#[cfg(unix)]
+mod enlaces {
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Nodo {
+        Dir,
+        Archivo(Vec<u8>),
+        Enlace(PathBuf),
+    }
+
+    #[derive(Debug, Clone)]
+    enum Destino {
+        Roto,
+        Relativo(&'static str),
+        Fuera,
+        FueraArchivo,
+        Origen,
+    }
+
+    #[derive(Debug, Clone)]
+    enum Entrada {
+        Dir,
+        Archivo(Vec<u8>),
+        Enlace(Destino),
+    }
+
+    static RELATIVOS: [&str; 7] = ["e0", "..", ".", "../e1", "sub/../x", "nada", "../../fuera"];
+    static PREFIJOS: [&str; 4] = ["e", "con espacio ", "ñu", ".oculto"];
+
+    fn entrada() -> impl Strategy<Value = (usize, usize, Entrada)> {
+        let destino = prop_oneof![
+            2 => Just(Destino::Roto),
+            3 => prop::sample::select(&RELATIVOS[..]).prop_map(Destino::Relativo),
+            1 => Just(Destino::Fuera),
+            1 => Just(Destino::FueraArchivo),
+            1 => Just(Destino::Origen),
+        ];
+        (
+            any::<usize>(),
+            0..PREFIJOS.len(),
+            prop_oneof![
+                3 => Just(Entrada::Dir),
+                4 => bytes().prop_map(Entrada::Archivo),
+                4 => destino.prop_map(Entrada::Enlace),
+            ],
+        )
+    }
+
+    fn arbol(dir: &Path) -> BTreeMap<PathBuf, Nodo> {
+        fn rec(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Nodo>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                let rel = p.strip_prefix(base).unwrap().to_path_buf();
+                let t = std::fs::symlink_metadata(&p).unwrap().file_type();
+                if t.is_symlink() {
+                    out.insert(rel, Nodo::Enlace(std::fs::read_link(&p).unwrap()));
+                } else if t.is_dir() {
+                    out.insert(rel, Nodo::Dir);
+                    rec(base, &p, out);
+                } else {
+                    out.insert(rel, Nodo::Archivo(std::fs::read(&p).unwrap()));
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        rec(dir, dir, &mut out);
+        out
+    }
+
+    proptest! {
+        #![proptest_config(config(60))]
+
+        /// B065: copiar un árbol y volver a copiarlo lo deja idéntico: mismos
+        /// nombres, contenidos y destinos de enlace (sin seguirlos ni copiar
+        /// lo que hay fuera, aunque estén rotos o apunten al propio árbol).
+        #[test]
+        fn copiar_el_arbol_conserva_los_enlaces(
+            entradas in prop::collection::vec(entrada(), 0..30),
+        ) {
+            let tmp = tempfile::tempdir().unwrap();
+            let (origen, fuera) = (tmp.path().join("origen"), tmp.path().join("fuera"));
+            std::fs::create_dir_all(&origen).unwrap();
+            std::fs::create_dir_all(&fuera).unwrap();
+            std::fs::write(fuera.join("secreto.txt"), "no se copia").unwrap();
+            let mut dirs = vec![origen.clone()];
+            for (i, (padre, pre, e)) in entradas.into_iter().enumerate() {
+                let ruta = dirs[padre % dirs.len()].join(format!("{}{i}", PREFIJOS[pre]));
+                match e {
+                    Entrada::Dir => {
+                        std::fs::create_dir(&ruta).unwrap();
+                        dirs.push(ruta);
+                    }
+                    Entrada::Archivo(b) => std::fs::write(&ruta, b).unwrap(),
+                    Entrada::Enlace(d) => {
+                        let destino = match d {
+                            Destino::Roto => PathBuf::from("no-existe"),
+                            Destino::Relativo(r) => PathBuf::from(r),
+                            Destino::Fuera => fuera.clone(),
+                            Destino::FueraArchivo => fuera.join("secreto.txt"),
+                            Destino::Origen => origen.clone(),
+                        };
+                        std::os::unix::fs::symlink(destino, &ruta).unwrap();
+                    }
+                }
+            }
+            let (copia, vuelta) = (tmp.path().join("copia"), tmp.path().join("vuelta"));
+            copy_dir_sync(&origen, &copia).unwrap();
+            copy_dir_sync(&copia, &vuelta).unwrap();
+            let esperado = arbol(&origen);
+            prop_assert_eq!(arbol(&copia), esperado.clone());
+            prop_assert_eq!(arbol(&vuelta), esperado);
+            prop_assert_eq!(arbol(&fuera).len(), 1);
+        }
+    }
+}
