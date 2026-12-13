@@ -443,7 +443,10 @@ mod tests {
 mod props {
     use proptest::prelude::*;
 
+    use std::path::Path;
+
     use super::*;
+    use crate::paths::is_plain_relative;
     use crate::proptest_util::{config, tricky_path};
 
     /// Rutas hechas de los trozos que Doctor sí acepta y de los que no.
@@ -465,6 +468,33 @@ mod props {
             .prop_map(|(prefijo, trozos)| format!("{prefijo}{}", trozos.join("/")))
     }
 
+    /// Rutas casi buenas: un archivo que Doctor sí puede borrar con un detalle
+    /// que la deja igual de válida (`./`, `//`, un `.` suelto) o la invalida
+    /// (`C:`, `..`, vacío, `\`). Así la rama «aceptada» se ejercita de verdad.
+    fn ruta_casi_valida() -> impl Strategy<Value = String> {
+        let detalle = prop_oneof![
+            3 => Just(".".to_owned()),
+            3 => Just("C:".to_owned()),
+            1 => Just("c:..".to_owned()),
+            1 => Just("..".to_owned()),
+            1 => Just(String::new()),
+            1 => Just("a\\b".to_owned()),
+        ];
+        (
+            ruta_valida(),
+            prop::option::of((0usize..5, detalle)),
+            prop::sample::select(&["", "./", ".//"][..]),
+            prop::sample::select(&["/", "//", "/./"][..]),
+        )
+            .prop_map(|(mut comps, extra, prefijo, sep)| {
+                if let Some((donde, d)) = extra {
+                    let donde = donde.min(comps.len());
+                    comps.insert(donde, d);
+                }
+                format!("{prefijo}{}", comps.join(sep))
+            })
+    }
+
     /// Un archivo que Doctor sí puede borrar, como lista de componentes.
     fn ruta_valida() -> impl Strategy<Value = Vec<String>> {
         prop_oneof![
@@ -484,7 +514,12 @@ mod props {
         /// (`..`, la raíz, `\`): si se descartara, la ruta apuntaría a otro archivo.
         #[test]
         fn solo_acepta_la_ruta_pedida(
-            s in prop_oneof![ruta_rara(), tricky_path(), "\\PC{0,30}"],
+            s in prop_oneof![
+                2 => ruta_rara(),
+                1 => tricky_path(),
+                1 => "\\PC{0,30}",
+                4 => ruta_casi_valida(),
+            ],
         ) {
             if let Ok(comps) = allowed_instance_file(&s) {
                 prop_assert!(!s.contains('\\'), "{s:?}");
@@ -492,8 +527,20 @@ mod props {
                 let pedido: Vec<&str> =
                     s.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
                 prop_assert_eq!(&comps, &pedido);
-                for c in &comps {
-                    prop_assert!(single_segment(c).is_ok(), "{c:?}");
+                // Lo que hace `apply_fix` después: `safe_join` con esos
+                // componentes. Un `C:` en medio (nombre normal en Linux, unidad
+                // en Windows) lo rechaza ahí; lo demás queda dentro de la base.
+                let base = Path::new("base");
+                let planos = comps.iter().all(|c| is_plain_relative(Path::new(c)));
+                match safe_join(base, &comps.join("/")) {
+                    Ok(out) => {
+                        prop_assert!(planos, "{comps:?}");
+                        let cola = out.strip_prefix(base).expect("dentro de la base");
+                        let cola: Vec<_> = cola.components().collect();
+                        prop_assert_eq!(cola.len(), comps.len());
+                        prop_assert!(cola.iter().all(|c| matches!(c, Component::Normal(_))));
+                    }
+                    Err(_) => prop_assert!(!planos, "{comps:?}"),
                 }
                 match comps.as_slice() {
                     [uno] => prop_assert!(REGENERABLE_FILES.contains(&uno.as_str())),

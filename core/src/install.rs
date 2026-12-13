@@ -879,7 +879,6 @@ mod tests {
             /// `&hash[..2]` no entra en pánico y son dos nombres normales.
             #[test]
             fn hash_aceptado_es_una_ruta_de_objects(h in hash_cualquiera()) {
-                prop_assert_eq!(is_object_hash(&h), hex_valido(&h));
                 if is_object_hash(&h) {
                     let objects = Path::new("objects");
                     let src = objects.join(&h[..2]).join(&h);
@@ -887,6 +886,17 @@ mod tests {
                     prop_assert_eq!(tail.len(), 2);
                     prop_assert!(tail.iter().all(|c| matches!(c, std::path::Component::Normal(_))));
                 }
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config(512))]
+
+            /// Lo corto o lo que no es hex nunca se acepta (un validador más
+            /// estricto, p. ej. exactamente 40 hex, también cumple esto).
+            #[test]
+            fn hash_raro_se_rechaza(h in hash_raro()) {
+                prop_assert!(!is_object_hash(&h), "{h:?}");
             }
         }
 
@@ -1010,36 +1020,78 @@ mod tests {
             }
         }
 
-        /// Nombres con una unidad de Windows (`a/C:/x`, `C:x`): fuera del
-        /// destino solo en Windows; en el resto son nombres normales.
-        fn con_unidad() -> impl Strategy<Value = String> {
-            prop_oneof![
-                "[a-z]{1,3}/(C|c|D):/[a-z]{1,4}",
-                "(C|c):[a-z]{1,4}",
-                "[a-z]{1,3}/(C|c):\\.\\./[a-z]{1,4}",
-            ]
+        /// Carpetas (sin el nombre final) con una unidad de Windows en medio
+        /// (`a/C:/x`, `a/c:../x`): en Windows, zip 9.0 las deja como `C:x`, que
+        /// `dest.join` resuelve contra la unidad; en el resto son nombres normales.
+        fn carpeta_con_unidad() -> impl Strategy<Value = String> {
+            prop_oneof!["[a-z]{1,3}/(C|c|D):", "[a-z]{1,3}/(C|c):\\.\\."]
         }
 
-        /// Nombres que `extract_zip` debe ignorar sin error en esta plataforma.
-        fn entrada_a_ignorar() -> BoxedStrategy<String> {
-            let punto_punto = prop_oneof![
-                "(\\.\\./){1,3}[a-z]{1,4}",
-                "[a-z]{1,3}/(\\.\\./){2,4}[a-z]{1,4}",
-            ];
+        /// Carpetas (sin el nombre final) que `extract_zip` debe ignorar sin
+        /// error en esta plataforma. Un `C:abc` suelto, al principio, no cuenta:
+        /// zip se salta el prefijo y queda `abc`, dentro del destino.
+        fn carpeta_a_ignorar() -> BoxedStrategy<String> {
+            let punto_punto = prop_oneof!["\\.\\.(/\\.\\.){0,2}", "[a-z]{1,3}(/\\.\\.){2,4}"];
             #[cfg(windows)]
-            return prop_oneof![punto_punto, con_unidad()].boxed();
+            return prop_oneof![punto_punto, carpeta_con_unidad()].boxed();
             #[cfg(not(windows))]
             return punto_punto.boxed();
         }
 
         /// Todo lo que puede pedir un zip hostil, ignorado o no: tras extraer,
         /// nada queda fuera del destino.
-        fn entrada_insegura() -> impl Strategy<Value = String> {
+        fn carpeta_insegura() -> impl Strategy<Value = String> {
             prop_oneof![
-                entrada_a_ignorar(),
-                con_unidad(),
+                carpeta_a_ignorar(),
+                carpeta_con_unidad(),
                 "/[a-z]{1,4}(/[a-z]{1,4}){0,2}",
+                "(C|c):",
             ]
+        }
+
+        /// Pone a cada carpeta un nombre final único (`<marca><i>`) para poder
+        /// buscar después ese archivo concreto fuera del destino.
+        fn con_nombre_unico(carpetas: Vec<String>, marca: &str) -> Vec<String> {
+            carpetas
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| format!("{c}/{marca}{i}"))
+                .collect()
+        }
+
+        /// La marca de nombres únicos de un test: derivada de su carpeta temporal.
+        fn marca(tmp: &Path) -> String {
+            format!(
+                "m{}-",
+                tmp.file_name().unwrap().to_string_lossy().replace('.', "_")
+            )
+        }
+
+        /// En Windows, `C:x` es relativo al directorio actual de la unidad C:, y
+        /// fuera del tempdir: comprueba que ningún nombre llegó ahí (en `C:`, `c:`,
+        /// `D:`, `d:`, también un nivel arriba) y borra lo que encuentre. En el
+        /// resto de plataformas `C:` es un nombre normal y no hay nada que mirar.
+        fn escapes_a_unidades(entradas: &[String]) -> Vec<PathBuf> {
+            if !cfg!(windows) {
+                return Vec::new();
+            }
+            let nombres: Vec<&str> = entradas
+                .iter()
+                .map(|e| e.rsplit('/').next().unwrap())
+                .collect();
+            let mut fuera = Vec::new();
+            for unidad in ["C:", "c:", "D:", "d:"] {
+                for subida in ["", "../"] {
+                    for n in &nombres {
+                        let p = PathBuf::from(format!("{unidad}{subida}{n}"));
+                        if p.exists() {
+                            let _ = std::fs::remove_file(&p);
+                            fuera.push(p);
+                        }
+                    }
+                }
+            }
+            fuera
         }
 
         fn zip_con(entradas: &[(String, Vec<u8>)]) -> Vec<u8> {
@@ -1063,17 +1115,25 @@ mod tests {
             #![proptest_config(config(128))]
 
             /// `extract_zip` (natives) con cualquier nombre de entrada no crea
-            /// nada fuera del destino, aunque falle por otra cosa.
+            /// nada fuera del destino, aunque falle por otra cosa. En Windows,
+            /// mira además la unidad (ver `escapes_a_unidades`), porque `a/C:/x`
+            /// acabaría en `C:x`, fuera del tempdir.
             #[test]
             fn extract_zip_no_sale_del_destino(
                 nombres in prop::collection::btree_set(
-                    prop_oneof![tricky_path(), "\\PC{0,20}", entrada_insegura()],
-                    1..8,
+                    prop_oneof![tricky_path(), "\\PC{0,20}"],
+                    1..5,
                 ),
+                carpetas in prop::collection::vec(carpeta_insegura(), 1..5),
             ) {
                 let tmp = tempfile::tempdir().unwrap();
                 let archive = tmp.path().join("natives.jar");
-                let entradas: Vec<_> = nombres.into_iter().map(|n| (n, b"x".to_vec())).collect();
+                let unicos = con_nombre_unico(carpetas, &marca(tmp.path()));
+                let entradas: Vec<_> = nombres
+                    .into_iter()
+                    .chain(unicos.iter().cloned())
+                    .map(|n| (n, b"x".to_vec()))
+                    .collect();
                 write(&archive, &zip_con(&entradas));
                 let dest = tmp.path().join("natives");
                 std::fs::create_dir_all(&dest).unwrap();
@@ -1085,15 +1145,16 @@ mod tests {
                 for p in todo {
                     prop_assert!(p == archive || p.starts_with(&dest), "fuera: {}", p.display());
                 }
+                prop_assert_eq!(escapes_a_unidades(&unicos), Vec::<PathBuf>::new());
             }
 
             /// Las entradas seguras se extraen todas con su contenido aunque
             /// vengan mezcladas con inseguras, y las inseguras se ignoran sin
-            /// error ni rastro.
+            /// error ni rastro (ni dentro del tempdir ni, en Windows, en la unidad).
             #[test]
             fn extract_zip_ignora_las_inseguras_y_extrae_las_demas(
                 seguras in prop::collection::vec("[a-z]{1,4}(/[a-z]{1,4}){0,2}", 0..4),
-                inseguras in prop::collection::btree_set(entrada_a_ignorar(), 1..5),
+                carpetas in prop::collection::vec(carpeta_a_ignorar(), 1..5),
             ) {
                 let tmp = tempfile::tempdir().unwrap();
                 let archive = tmp.path().join("natives.jar");
@@ -1103,8 +1164,9 @@ mod tests {
                     .enumerate()
                     .map(|(i, n)| (format!("ok{i}/{n}"), format!("dato{i}").into_bytes()))
                     .collect();
+                let inseguras = con_nombre_unico(carpetas, &marca(tmp.path()));
                 let mut entradas = seguras.clone();
-                entradas.extend(inseguras.into_iter().map(|n| (n, b"malo".to_vec())));
+                entradas.extend(inseguras.iter().map(|n| (n.clone(), b"malo".to_vec())));
                 write(&archive, &zip_con(&entradas));
                 let dest = tmp.path().join("natives");
                 std::fs::create_dir_all(&dest).unwrap();
@@ -1117,6 +1179,7 @@ mod tests {
                 let mut todo = Vec::new();
                 archivos(tmp.path(), &mut todo);
                 prop_assert_eq!(todo.len(), seguras.len() + 1, "{:?}", todo);
+                prop_assert_eq!(escapes_a_unidades(&inseguras), Vec::<PathBuf>::new());
             }
         }
     }
