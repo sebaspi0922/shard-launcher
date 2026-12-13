@@ -327,10 +327,15 @@ fn curseforge_sin_clave() {
     a.keys.state(false);
     settle();
     a.rec.take();
+    // Sin clave, CurseForge sale «Pronto» y no se puede elegir.
+    assert_eq!(by_label(&a.ui, "Pronto").len(), 1);
     click(&by_label(&a.ui, "CurseForge")[0]);
+    assert_eq!(a.content.filters().source, "modrinth");
     assert!(searches(&a.rec).is_empty(), "sin clave no se busca");
-    assert!(a.ui.global::<ContentState>().get_needs_key());
-    click(&by_id(&a.ui, "empty-action")[0]);
+    assert!(!a.ui.global::<ContentState>().get_needs_key());
+    // La clave del usuario se guarda desde Ajustes › Integraciones.
+    a.ui.global::<CurseforgeKey>().invoke_open_dialog();
+    settle();
     assert!(a.ui.global::<CurseforgeKey>().get_dialog_open());
     type_text(&a.ui, "  abc123  ");
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
@@ -339,7 +344,11 @@ fn curseforge_sin_clave() {
     a.keys.saved(Ok(()));
     settle();
     assert_eq!(toast(&a.ui), "Clave guardada");
-    // Con clave, CurseForge busca.
+    // Con clave, CurseForge se puede elegir y busca.
+    assert!(by_label(&a.ui, "Pronto").is_empty());
+    a.rec.take();
+    click(&by_label(&a.ui, "CurseForge")[0]);
+    assert_eq!(a.content.filters().source, "curseforge");
     assert_eq!(searches(&a.rec).len(), 1);
     assert!(!a.ui.global::<ContentState>().get_needs_key());
     a.keys.saved(Err(fail()));

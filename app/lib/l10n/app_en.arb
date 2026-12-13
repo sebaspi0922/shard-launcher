@@ -240,6 +240,7 @@
   "filterVersion": "Version",
   "filterLoader": "Loader",
   "sourceUnknown": "Unknown",
+  "sourceSoon": "Soon",
   "byAuthor": "by {author}",
   "errCurseforgeKey": "The CurseForge API key is missing. Add it in Settings › Integrations.",
   "errSecrets": "The system keyring could not be used.",

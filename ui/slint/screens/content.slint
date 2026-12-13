@@ -356,12 +356,16 @@ component ProjectCard inherits ListCell {
 }
 
 // Modrinth | CurseForge (SegmentedButton compacto, sin marca): segmentos
-// iguales, el elegido con el contenedor del acento.
+// iguales, el elegido con el contenedor del acento. `soon` es el valor de un
+// segmento que aún no se puede usar: sale apagado, con la etiqueta
+// `soon-label` encima, y no se elige.
 component Segments inherits Rectangle {
     property <int> destination: -1;
     in property <[{ value: string, label: string, icon: string }]> options;
     in property <string> selected;
     in property <bool> enabled: true;
+    in property <string> soon;
+    in property <string> soon-label;
     callback changed(string);
     property <length> pad: 12px;
     property <length> seg: max(m0.preferred-width, m1.preferred-width) + 2 * pad + (options[0].icon != "" ? 24px : 0);
@@ -383,17 +387,18 @@ component Segments inherits Rectangle {
             target <=> root.destination;
             inset: 4px;
             selected: o.value == root.selected;
-            available: root.enabled;
+            available: root.enabled && o.value != root.soon;
             clicked => { root.pick(o.value); }
             property <bool> on: self.selected;
             x: i * root.seg;
             width: root.seg;
-            background: on ? Palette.accent-container : seg-ta.has-hover && root.enabled ? Palette.surface2 : Palette.surface1;
+            background: on ? Palette.accent-container : seg-ta.has-hover && self.available ? Palette.surface2 : Palette.surface1;
             animate background { duration: Theme.fast; }
             accessible-role: button;
             accessible-label: o.label;
             accessible-checkable: true;
             accessible-checked: on;
+            accessible-enabled: self.available;
             accessible-id: "segment";
             accessible-action-default => { root.pick(o.value); }
             if i > 0: Rectangle { x: 0; width: 1px; background: Palette.border; }
@@ -404,14 +409,34 @@ component Segments inherits Rectangle {
                 Txt {
                     text: o.label;
                     style: on ? Type.title-small : Type.label-medium;
-                    color: on ? Palette.on-accent-container : Palette.text-secondary;
+                    color: on ? Palette.on-accent-container : o.value == root.soon ? Palette.text-muted : Palette.text-secondary;
                     y: (parent.height - self.height) / 2;
                 }
             }
-            seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { parent.press(); } }
+            seg-ta := TouchArea { enabled: parent.available; mouse-cursor: pointer; clicked => { parent.press(); } }
+        }
+    }
+    // Etiqueta «Pronto» sobre el borde del segmento apagado (fuera de `box`,
+    // que recorta, y sin cambiar el ancho de los segmentos).
+    if root.soon != "": Rectangle {
+        x: (root.options[0].value == root.soon ? 1 : 2) * root.seg - self.width - 6px;
+        y: -4px;
+        width: soon-txt.preferred-width + 12px;
+        height: 16px;
+        border-radius: self.height / 2;
+        background: Palette.surface2;
+        border-width: 1px;
+        border-color: Palette.border;
+        soon-txt := Txt {
+            text: root.soon-label;
+            style: Type.label-small;
+            color: Palette.text-secondary;
         }
     }
     function pick(v: string) {
+        if v == root.soon {
+            return;
+        }
         if root.selected != v {
             root.changed(v);
         }
@@ -523,6 +548,10 @@ export component ContentPage inherits Rectangle {
             Segments {
                 options: [{ value: "modrinth", label: "Modrinth" }, { value: "curseforge", label: "CurseForge" }];
                 selected: ContentState.source;
+                // Sin clave guardada, CurseForge queda «Pronto» (la clave de
+                // Shard está pedida); con la del usuario se puede elegir.
+                soon: CurseforgeKey.has-key ? "" : "curseforge";
+                soon-label: @tr("sourceSoon");
                 accessible-id: "source";
                 changed(v) => { ContentState.source-changed(v); }
             }

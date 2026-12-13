@@ -438,6 +438,7 @@
   "filterVersion": "Versión",
   "filterLoader": "Loader",
   "sourceUnknown": "Desconocido",
+  "sourceSoon": "Pronto",
   "byAuthor": "de {author}",
   "@byAuthor": {
     "placeholders": {
