@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
+use sha1::Digest;
 
 use super::*;
 use crate::doctor::metadata::{MetaFormat, Rule};
@@ -126,18 +127,26 @@ fn edad() -> impl Strategy<Value = i64> {
 }
 
 fn con_edad(path: &std::path::Path, edad: i64) {
+    poner_fecha(path, edad).unwrap();
+}
+
+/// Cambia la fecha de un archivo o de una carpeta. En Windows no se puede abrir una carpeta
+/// con `File::open`: ahí falla y la carpeta se queda con la fecha de ahora.
+fn poner_fecha(path: &std::path::Path, edad: i64) -> std::io::Result<()> {
     let ahora = SystemTime::now();
     let t = if edad >= 0 {
         ahora - Duration::from_secs(edad as u64)
     } else {
         ahora + Duration::from_secs(edad.unsigned_abs())
     };
-    std::fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(t)
-        .unwrap();
+    if path.is_dir() {
+        std::fs::File::open(path)?.set_modified(t)
+    } else {
+        std::fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(t)
+    }
 }
 
 fn listar(dir: &std::path::Path) -> BTreeSet<String> {
@@ -147,6 +156,13 @@ fn listar(dir: &std::path::Path) -> BTreeSet<String> {
         .collect()
 }
 
+/// Un `fabric.mod.json` mínimo en un zip, el jar de la dependencia que se descarga.
+fn jar_de(id: &str) -> Vec<u8> {
+    crate::doctor::metadata::tests::fabric_jar(serde_json::json!({
+        "schemaVersion": 1, "id": id, "version": "1.0.0"
+    }))
+}
+
 #[test]
 fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -154,8 +170,33 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
         .build()
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let content = rt.block_on(async {
-        Core::open(Options {
+    let jar = jar_de("libprueba");
+    let jar_sha1 = hex::encode(sha1::Sha1::digest(&jar));
+    let (server, content) = rt.block_on(async {
+        // Modrinth simulado: una versión de la dependencia y su archivo.
+        let server = wiremock::MockServer::start().await;
+        let version = serde_json::json!({
+            "id": "v1", "project_id": "PL", "name": "1.0.0", "version_number": "1.0.0",
+            "game_versions": ["1.21.1"], "loaders": ["fabric"], "version_type": "release",
+            "date_published": "2026-01-01T00:00:00Z",
+            "files": [{
+                "hashes": {"sha1": jar_sha1, "sha512": "x"},
+                "url": format!("{}/files/libprueba.jar", server.uri()),
+                "filename": "libprueba.jar", "primary": true, "size": jar.len(),
+            }],
+            "dependencies": [],
+        });
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/v2/project/libprueba/version"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(vec![version]))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/files/libprueba.jar"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(jar.clone()))
+            .mount(&server)
+            .await;
+        let content = Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
             secrets: Some(Arc::new(MemoryStore::default())),
             ..Options::default()
@@ -163,6 +204,12 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
         .await
         .unwrap()
         .content()
+        .with_endpoints(crate::content::ContentEndpoints {
+            modrinth: format!("{}/v2", server.uri()),
+            curseforge: format!("{}/cf/v1", server.uri()),
+        })
+        .with_extra_download_hosts(vec!["127.0.0.1".into()]);
+        (server, content)
     });
     let inst = rt.block_on(async {
         let inst = content
@@ -185,17 +232,20 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
         std::fs::create_dir_all(mods).unwrap();
         inst
     });
-    // Resolver un arreglo (aunque no haga nada) poda las candidatas.
+    // Resolver instalar una dependencia: descarga su candidata y poda las viejas.
     let resolver = || {
-        rt.block_on(content.resolve_content_fix(
-            &inst.id,
-            &FixAction::DisableMod {
-                file_name: "x.jar".into(),
-            },
-        ))
-        .unwrap();
+        let plan = rt
+            .block_on(content.resolve_content_fix(
+                &inst.id,
+                &FixAction::InstallDependency {
+                    mod_id: "libprueba".into(),
+                },
+            ))
+            .unwrap();
+        assert_eq!(plan.len(), 1, "{plan:?}");
     };
     let candidatas = content.candidates_dir();
+    let descargada = format!("{jar_sha1}.jar");
     let ajeno = dir.path().join("cache").join("doctor-identity.json");
     let casos = (
         prop::collection::btree_map("[a-z0-9]{1,8}\\.(jar|tmp|bin)", edad(), 0..10),
@@ -213,6 +263,7 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
             // Una carpeta (no se puede borrar con `remove_file`) y un archivo de la
             // caché vecina, los dos muy viejos: no se tocan.
             std::fs::create_dir(candidatas.join("subcarpeta")).unwrap();
+            let _ = poner_fecha(&candidatas.join("subcarpeta"), 30 * 24 * 3600);
             std::fs::write(&ajeno, b"{}").unwrap();
             con_edad(&ajeno, edad_ajeno.abs() + 30 * 24 * 3600);
 
@@ -223,6 +274,8 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
                 .map(|(n, _)| n.clone())
                 .collect();
             esperadas.insert("subcarpeta".into());
+            // La candidata que se acaba de descargar es nueva: se queda.
+            esperadas.insert(descargada.clone());
 
             resolver();
             prop_assert_eq!(listar(&candidatas), esperadas.clone());
@@ -233,4 +286,5 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
             Ok(())
         })
         .unwrap();
+    drop(server);
 }

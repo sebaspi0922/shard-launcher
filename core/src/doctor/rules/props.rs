@@ -76,17 +76,22 @@ proptest! {
     #![proptest_config(config(256))]
 
     /// Con los metadatos de los jars, el culpable es el archivo cuyo id es el
-    /// sospechoso, esté donde esté en la lista y comparta el prefijo que comparta.
+    /// sospechoso, esté donde esté en la lista y comparta el prefijo que comparta. Si ese
+    /// archivo está desactivado no se culpa a nadie: ni a él ni a otro por el prefijo.
     #[test]
     fn suspected_mods_con_metadatos_culpa_al_del_id((ids, k) in ids_con_prefijo()) {
         let (id, activo) = ids[k].clone();
-        prop_assume!(activo);
         let files: Vec<ModFile> = ids.iter().map(|(i, e)| mod_file(&archivo(i), *e)).collect();
         let jars = ids.iter().map(|(i, _)| meta(&archivo(i), i)).collect();
         let input = loader_input(files, Some(jars), crash_sospechoso(&id));
-        let d = mod_code_crash(&input).expect("el id sospechoso está instalado");
         let esperado = archivo(&id);
-        prop_assert_eq!(d.params["mod_file"].as_str(), esperado.as_str());
+        if activo {
+            let d = mod_code_crash(&input).expect("el id sospechoso está instalado");
+            prop_assert_eq!(d.params["mod_file"].as_str(), esperado.as_str());
+        } else {
+            let culpable = mod_code_crash(&input).map(|d| d.params["mod_file"].clone());
+            prop_assert_eq!(culpable, None, "se culpa a un archivo desactivado o a otro");
+        }
     }
 
     /// Sin metadatos solo se culpa si exactamente un archivo activo empieza por el
@@ -173,14 +178,20 @@ proptest! {
     #![proptest_config(config(256))]
 
     /// Ninguna clase de un paquete de la plataforma tiene dueño, con `.` o con `/`,
-    /// se lean los jars o no.
+    /// se lean los jars o no; y una clase de un mod propio sí lo tiene con las dos
+    /// formas (así `/` se normaliza de verdad y no es «nunca tiene dueño»).
     #[test]
     fn una_clase_de_la_plataforma_no_tiene_dueno(
         prefijo in prop::sample::select(&PAQUETES[..]),
         sufijo in sufijo_de_clase(),
+        nombre in "[a-z]{5,9}",
         con_jars in any::<bool>(),
     ) {
-        let (files, jars) = jar_de_la_biblioteca(prefijo);
+        let (mut files, mut jars) = jar_de_la_biblioteca(prefijo);
+        let nombre = format!("mod{nombre}");
+        let propio = format!("{nombre}-1.5.0.jar");
+        files.push(mod_file(&propio, true));
+        jars.push(meta(&propio, &nombre));
         let input = DoctorInput {
             mods: files,
             jars: con_jars.then_some(jars),
@@ -189,6 +200,12 @@ proptest! {
         let clase = format!("{prefijo}{sufijo}");
         prop_assert!(class_owner(&input, &clase).is_none(), "{clase}");
         prop_assert!(class_owner(&input, &clase.replace('.', "/")).is_none(), "{clase}");
+
+        let suya = format!("com.example.{nombre}.Main");
+        for c in [suya.clone(), suya.replace('.', "/")] {
+            let dueno = class_owner(&input, &c).map(|m| m.file_name.as_str());
+            prop_assert_eq!(dueno, Some(propio.as_str()), "{}", c);
+        }
     }
 
     /// Con marcos de la plataforma delante, el culpable es el mod de la traza, vengan

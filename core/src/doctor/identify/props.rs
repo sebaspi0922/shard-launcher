@@ -1,5 +1,7 @@
 //! Propiedades de la identificación por hash: leer por trozos da lo mismo que leer de una
 //! vez, sea cual sea el tamaño del archivo, sus espacios y cómo entreguen los bytes.
+//! Cubren que el streaming sea correcto, no la memoria: que no se cargue el archivo entero
+//! lo comprueba `core/tests/identify_memoria.rs`.
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 

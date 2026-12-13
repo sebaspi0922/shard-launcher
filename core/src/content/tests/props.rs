@@ -50,8 +50,9 @@ fn cache(env: &Env) -> Option<Vec<u8>> {
 }
 
 /// Con cualquier secuencia de escribir, borrar archivos, borrar instancias e identificar:
-/// la caché solo guarda archivos que existen y hashes en uso, lo identificado es el contenido
-/// real de los archivos y volver a identificar no cambia nada.
+/// la caché solo guarda archivos que existen y hashes en uso, pero no pierde lo vivo (cada
+/// archivo ya identificado y sin tocar conserva su hash y lo que se sabe de él), lo
+/// identificado es el contenido real de los archivos y volver a identificar no cambia nada.
 #[test]
 fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -75,6 +76,8 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                 .collect();
             // Contenido de cada archivo que existe, por (instancia, archivo).
             let mut modelo: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
+            // Los que ya se identificaron y no se han tocado desde entonces: la caché los conserva.
+            let mut identificados: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
             let mut reloj = 0u64;
             let identificar =
                 |i: usize,
@@ -114,12 +117,14 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                             .unwrap()
                             .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000 + reloj))
                             .unwrap();
+                        identificados.remove(&(inst, archivo));
                         modelo.insert((inst, archivo), datos);
                     }
                     Op::Borrar { inst, archivo } => {
                         let Some(i) = &insts[inst] else { continue };
                         let (dir, nombre) = ARCHIVOS[archivo];
                         let _ = std::fs::remove_file(game_dir(&env, i).join(dir).join(nombre));
+                        identificados.remove(&(inst, archivo));
                         modelo.remove(&(inst, archivo));
                     }
                     Op::BorrarInstancia(inst) => {
@@ -128,6 +133,7 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                         };
                         rt.block_on(env.core.delete_instance(&i.id)).unwrap();
                         modelo.retain(|(j, _), _| *j != inst);
+                        identificados.retain(|(j, _), _| *j != inst);
                     }
                     Op::Identificar(inst) => {
                         if insts[inst].is_none() {
@@ -153,6 +159,29 @@ fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
                             .collect();
                         for k in known.keys() {
                             prop_assert!(usados.contains(k.as_str()), "conocido sin archivo: {k}");
+                        }
+                        // Lo vivo se queda: cada archivo identificado y sin tocar sigue con su
+                        // hash y con lo que se sabe de él (una caché que lo olvida todo, no).
+                        for (j, a) in modelo.keys().filter(|(j, _)| *j == inst) {
+                            identificados.insert((*j, *a), modelo[&(*j, *a)].clone());
+                        }
+                        for ((j, a), datos) in &identificados {
+                            let (dir, nombre) = ARCHIVOS[*a];
+                            let ruta = game_dir(&env, insts[*j].as_ref().unwrap())
+                                .join(dir)
+                                .join(nombre);
+                            let clave = ruta.to_string_lossy().into_owned();
+                            let sha1 = sha1_hex(datos);
+                            prop_assert_eq!(
+                                hashes.get(&clave).map(|h| h["sha1"].as_str().unwrap()),
+                                Some(sha1.as_str()),
+                                "la caché perdió el hash de {}",
+                                clave
+                            );
+                            prop_assert!(
+                                known.contains_key(&sha1),
+                                "la caché perdió lo conocido de {sha1}"
+                            );
                         }
                         // Identificar otra vez no cambia nada.
                         prop_assert!(identificar(inst, &insts, &modelo));
