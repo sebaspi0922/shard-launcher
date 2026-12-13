@@ -1,0 +1,169 @@
+//! Propiedades de la caché de identidad del doctor (`cache/doctor-identity.json`).
+
+use std::collections::BTreeMap;
+use std::time::UNIX_EPOCH;
+
+use proptest::prelude::*;
+use proptest::test_runner::TestRunner;
+
+use super::*;
+use crate::proptest_util::config;
+
+/// Dónde puede haber un archivo en cada instancia: dos mods y un resource pack.
+const ARCHIVOS: [(&str, &str); 3] = [
+    ("mods", "m0.jar"),
+    ("mods", "m1.jar"),
+    ("resourcepacks", "p0.zip"),
+];
+const INSTANCIAS: usize = 2;
+
+#[derive(Debug, Clone)]
+enum Op {
+    Escribir {
+        inst: usize,
+        archivo: usize,
+        datos: Vec<u8>,
+    },
+    Borrar {
+        inst: usize,
+        archivo: usize,
+    },
+    BorrarInstancia(usize),
+    Identificar(usize),
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    // Pocos bytes distintos: así hay archivos con el mismo contenido (mismo SHA-1).
+    let datos = prop::collection::vec(0u8..3, 0..3);
+    prop_oneof![
+        6 => (0..INSTANCIAS, 0..ARCHIVOS.len(), datos)
+            .prop_map(|(inst, archivo, datos)| Op::Escribir { inst, archivo, datos }),
+        2 => (0..INSTANCIAS, 0..ARCHIVOS.len())
+            .prop_map(|(inst, archivo)| Op::Borrar { inst, archivo }),
+        1 => (0..INSTANCIAS).prop_map(Op::BorrarInstancia),
+        5 => (0..INSTANCIAS).prop_map(Op::Identificar),
+    ]
+}
+
+fn cache(env: &Env) -> Option<Vec<u8>> {
+    std::fs::read(env.dir.path().join("cache/doctor-identity.json")).ok()
+}
+
+/// Con cualquier secuencia de escribir, borrar archivos, borrar instancias e identificar:
+/// la caché solo guarda archivos que existen y hashes en uso, lo identificado es el contenido
+/// real de los archivos y volver a identificar no cambia nada.
+#[test]
+fn la_cache_de_identidad_solo_guarda_lo_que_existe() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let env = rt.block_on(async {
+        let env = env().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&env.server)
+            .await;
+        env
+    });
+    TestRunner::new(config(96))
+        .run(&prop::collection::vec(op(), 4..24), |ops| {
+            let _ = std::fs::remove_file(env.dir.path().join("cache/doctor-identity.json"));
+            let mut insts: Vec<Option<Instance>> = (0..INSTANCIAS)
+                .map(|_| Some(rt.block_on(instance(&env, "1.21.1", LoaderKind::Fabric))))
+                .collect();
+            // Contenido de cada archivo que existe, por (instancia, archivo).
+            let mut modelo: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
+            let mut reloj = 0u64;
+            let identificar =
+                |i: usize,
+                 insts: &[Option<Instance>],
+                 modelo: &BTreeMap<(usize, usize), Vec<u8>>| {
+                    let id = &insts[i].as_ref().unwrap().id;
+                    rt.block_on(env.content.identify_files(id, true))
+                        .unwrap()
+                        .files
+                        .into_iter()
+                        .map(|f| (f.file, f.sha1))
+                        .collect::<BTreeMap<_, _>>()
+                        .eq(&modelo
+                            .iter()
+                            .filter(|((j, _), _)| *j == i)
+                            .map(|((_, a), d)| (ARCHIVOS[*a].1.to_owned(), sha1_hex(d)))
+                            .collect::<BTreeMap<_, _>>())
+                };
+            for o in ops {
+                match o {
+                    Op::Escribir {
+                        inst,
+                        archivo,
+                        datos,
+                    } => {
+                        let Some(i) = &insts[inst] else { continue };
+                        let (dir, nombre) = ARCHIVOS[archivo];
+                        let dir = game_dir(&env, i).join(dir);
+                        std::fs::create_dir_all(&dir).unwrap();
+                        let p = dir.join(nombre);
+                        std::fs::write(&p, &datos).unwrap();
+                        // Una fecha distinta en cada escritura: la caché se fía de tamaño y fecha.
+                        reloj += 1;
+                        std::fs::File::options()
+                            .write(true)
+                            .open(&p)
+                            .unwrap()
+                            .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000 + reloj))
+                            .unwrap();
+                        modelo.insert((inst, archivo), datos);
+                    }
+                    Op::Borrar { inst, archivo } => {
+                        let Some(i) = &insts[inst] else { continue };
+                        let (dir, nombre) = ARCHIVOS[archivo];
+                        let _ = std::fs::remove_file(game_dir(&env, i).join(dir).join(nombre));
+                        modelo.remove(&(inst, archivo));
+                    }
+                    Op::BorrarInstancia(inst) => {
+                        let Some(i) = insts[inst].take() else {
+                            continue;
+                        };
+                        rt.block_on(env.core.delete_instance(&i.id)).unwrap();
+                        modelo.retain(|(j, _), _| *j != inst);
+                    }
+                    Op::Identificar(inst) => {
+                        if insts[inst].is_none() {
+                            continue;
+                        }
+                        prop_assert!(
+                            identificar(inst, &insts, &modelo),
+                            "lo identificado no es el contenido real"
+                        );
+                        let primera = cache(&env).expect("se guardó la caché");
+                        let c: Value = serde_json::from_slice(&primera).unwrap();
+                        let hashes = c["hashes"].as_object().unwrap();
+                        let known = c["known"].as_object().unwrap();
+                        for k in hashes.keys() {
+                            prop_assert!(
+                                std::path::Path::new(k).exists(),
+                                "hash de un archivo que no existe: {k}"
+                            );
+                        }
+                        let usados: std::collections::HashSet<&str> = hashes
+                            .values()
+                            .map(|h| h["sha1"].as_str().unwrap())
+                            .collect();
+                        for k in known.keys() {
+                            prop_assert!(usados.contains(k.as_str()), "conocido sin archivo: {k}");
+                        }
+                        // Identificar otra vez no cambia nada.
+                        prop_assert!(identificar(inst, &insts, &modelo));
+                        prop_assert_eq!(cache(&env).unwrap(), primera);
+                    }
+                }
+            }
+            for i in insts.into_iter().flatten() {
+                rt.block_on(env.core.delete_instance(&i.id)).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+}
