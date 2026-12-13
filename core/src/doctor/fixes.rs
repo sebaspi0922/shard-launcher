@@ -672,9 +672,10 @@ mod props {
                 Just(Hoja::EnlaceFuera),
                 Just(Hoja::Carpeta)
             ];
+            // Más peso a `config/…`: ahí las carpetas del camino sí cuentan.
             let comps = prop_oneof![
-                prop::sample::select(&REGENERABLE_FILES[..]).prop_map(|f| vec![f.to_owned()]),
-                (
+                1 => prop::sample::select(&REGENERABLE_FILES[..]).prop_map(|f| vec![f.to_owned()]),
+                3 => (
                     prop::collection::vec("[a-z]{1,4}", 0..3),
                     "[a-z]{1,4}\\.toml"
                 )
@@ -689,7 +690,7 @@ mod props {
         }
 
         proptest! {
-            #![proptest_config(config(48))]
+            #![proptest_config(config(80))]
 
             #[test]
             fn no_toca_nada_fuera_de_la_instancia(
@@ -703,10 +704,16 @@ mod props {
                     .build()
                     .unwrap();
                 let relativa = comps.join("/");
+                // Decide el último enlace del camino: un `Fuera` seguido de un
+                // `Dentro` vuelve a la instancia.
                 let sale = comps.len() > 1
-                    && carpetas[..comps.len() - 1]
-                        .iter()
-                        .any(|c| matches!(c, Carpeta::Fuera));
+                    && matches!(
+                        carpetas[..comps.len() - 1]
+                            .iter()
+                            .rev()
+                            .find(|c| !matches!(c, Carpeta::Real)),
+                        Some(Carpeta::Fuera)
+                    );
 
                 let (res, antes, despues, game) = rt.block_on(async {
                     let core = Core::open(Options {

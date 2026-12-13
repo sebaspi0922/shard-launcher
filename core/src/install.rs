@@ -1094,6 +1094,24 @@ mod tests {
             fuera
         }
 
+        /// Una salida de dos o más `..` cae por encima del tempdir: busca el
+        /// nombre final único de cada entrada en los ancestros del tempdir y
+        /// borra lo que encuentre, para no dejar archivos sueltos en TMPDIR si el
+        /// test falla.
+        fn escapes_por_arriba(tmp: &Path, entradas: &[String]) -> Vec<PathBuf> {
+            let mut fuera = Vec::new();
+            for ancestro in tmp.ancestors().skip(1) {
+                for n in entradas.iter().map(|e| e.rsplit('/').next().unwrap()) {
+                    let p = ancestro.join(n);
+                    if p.exists() {
+                        let _ = std::fs::remove_file(&p);
+                        fuera.push(p);
+                    }
+                }
+            }
+            fuera
+        }
+
         fn zip_con(entradas: &[(String, Vec<u8>)]) -> Vec<u8> {
             let mut buf = std::io::Cursor::new(Vec::new());
             {
@@ -1115,9 +1133,9 @@ mod tests {
             #![proptest_config(config(128))]
 
             /// `extract_zip` (natives) con cualquier nombre de entrada no crea
-            /// nada fuera del destino, aunque falle por otra cosa. En Windows,
-            /// mira además la unidad (ver `escapes_a_unidades`), porque `a/C:/x`
-            /// acabaría en `C:x`, fuera del tempdir.
+            /// nada fuera del destino, aunque falle por otra cosa. Mira también
+            /// por encima del tempdir (`escapes_por_arriba`) y, en Windows, la
+            /// unidad (`escapes_a_unidades`), porque `a/C:/x` acabaría en `C:x`.
             #[test]
             fn extract_zip_no_sale_del_destino(
                 nombres in prop::collection::btree_set(
@@ -1140,12 +1158,16 @@ mod tests {
 
                 let _ = extract_zip(&archive, &dest, &[]);
 
+                // Primero lo de fuera (borra lo que encuentre), por si falla algo.
+                let unidades = escapes_a_unidades(&unicos);
+                let arriba = escapes_por_arriba(tmp.path(), &unicos);
                 let mut todo = Vec::new();
                 archivos(tmp.path(), &mut todo);
                 for p in todo {
                     prop_assert!(p == archive || p.starts_with(&dest), "fuera: {}", p.display());
                 }
-                prop_assert_eq!(escapes_a_unidades(&unicos), Vec::<PathBuf>::new());
+                prop_assert_eq!(unidades, Vec::<PathBuf>::new());
+                prop_assert_eq!(arriba, Vec::<PathBuf>::new());
             }
 
             /// Las entradas seguras se extraen todas con su contenido aunque
@@ -1176,10 +1198,13 @@ mod tests {
                 for (nombre, datos) in &seguras {
                     prop_assert_eq!(&std::fs::read(dest.join(nombre)).unwrap(), datos);
                 }
+                let unidades = escapes_a_unidades(&inseguras);
+                let arriba = escapes_por_arriba(tmp.path(), &inseguras);
                 let mut todo = Vec::new();
                 archivos(tmp.path(), &mut todo);
                 prop_assert_eq!(todo.len(), seguras.len() + 1, "{:?}", todo);
-                prop_assert_eq!(escapes_a_unidades(&inseguras), Vec::<PathBuf>::new());
+                prop_assert_eq!(unidades, Vec::<PathBuf>::new());
+                prop_assert_eq!(arriba, Vec::<PathBuf>::new());
             }
         }
     }
