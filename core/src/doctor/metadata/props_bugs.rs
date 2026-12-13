@@ -369,27 +369,97 @@ fn maven_range() -> impl Strategy<Value = String> {
     ]
 }
 
+const LOADERS: [LoaderKind; 4] = [
+    LoaderKind::Fabric,
+    LoaderKind::Quilt,
+    LoaderKind::Forge,
+    LoaderKind::NeoForge,
+];
+const MCS: [&str; 7] = [
+    "1.19.2", "1.20", "1.20.1", "1.20.4", "1.21", "1.21.1", "1.21.2",
+];
+const PLAT_IDS: [&str; 4] = ["minecraft", "forge", "neoforge", "otro"];
+
 fn loader() -> impl Strategy<Value = LoaderKind> {
-    prop::sample::select(
-        &[
-            LoaderKind::Fabric,
-            LoaderKind::Quilt,
-            LoaderKind::Forge,
-            LoaderKind::NeoForge,
-        ][..],
-    )
+    prop::sample::select(&LOADERS[..])
 }
 
-/// Casi siempre una combinación de la tabla; si no, cualquier otra.
+/// Las de la tabla y, sobre todo, sus vecinas: la de una fila con otro loader, otro
+/// Minecraft u otro id (donde se equivoca quien amplía la tabla a más casos).
 fn combination() -> impl Strategy<Value = (LoaderKind, &'static str, &'static str)> {
     prop_oneof![
-        3 => prop::sample::select(&FML[..]).prop_map(|(l, m, i, _)| (l, m, i)),
-        1 => (
+        2 => prop::sample::select(&FML[..]).prop_map(|(l, m, i, _)| (l, m, i)),
+        6 => (
+            prop::sample::select(&FML[..]),
             loader(),
-            prop::sample::select(&["1.19.2", "1.20.1", "1.20.4", "1.21", "1.21.1", "1.21.2"][..]),
-            prop::sample::select(&["minecraft", "forge", "neoforge", "otro"][..]),
-        ),
+            prop::sample::select(&MCS[..]),
+            prop::sample::select(&PLAT_IDS[..]),
+            0u8..3,
+        )
+            .prop_map(|((l, m, i, _), l2, m2, i2, which)| match which {
+                0 => (l2, m, i),
+                1 => (l, m2, i),
+                _ => (l, m, i2),
+            }),
+        1 => (loader(), prop::sample::select(&MCS[..]), prop::sample::select(&PLAT_IDS[..])),
     ]
+}
+
+/// La tabla de FML ensancha solo en sus cinco combinaciones y nunca estrecha.
+fn comprobar_tabla(
+    (loader, mc, id): (LoaderKind, &str, &str),
+    dep: &Rule,
+    have: &str,
+) -> Result<(), TestCaseError> {
+    let t = Target {
+        mc,
+        loader,
+        loader_version: None,
+    };
+    let plain = dep.matches(have);
+    let got = platform_matches(dep, have, &t);
+    // Nunca estrecha.
+    if plain == Some(true) {
+        prop_assert_eq!(got, Some(true));
+    }
+    let extra = FML
+        .iter()
+        .find(|(l, m, i, _)| *l == loader && *m == mc && *i == id)
+        .map(|(.., v)| *v);
+    match extra {
+        Some(extra) if dep.maven => {
+            let accepted = plain == Some(true) || dep.matches(extra) == Some(true);
+            prop_assert_eq!(got, Some(accepted));
+        }
+        _ => prop_assert_eq!(got, plain),
+    }
+    Ok(())
+}
+
+/// #67: sobre todas las combinaciones loader, Minecraft e id, y todos los rangos
+/// `[x]` con todas las versiones, la tabla solo ensancha en sus cinco filas. Es
+/// exhaustivo porque el espacio es pequeño y la fila que sobra o el loader de más
+/// (`(_, "1.21.1", "minecraft")`) se escapa a un muestreo aleatorio.
+#[test]
+fn la_tabla_de_fml_no_ensancha_fuera_de_sus_filas() {
+    for loader in LOADERS {
+        for mc in MCS {
+            for id in PLAT_IDS {
+                for x in VERSIONS {
+                    let dep = Rule {
+                        id: id.into(),
+                        versions: vec![format!("[{x}]")],
+                        maven: true,
+                    };
+                    for have in VERSIONS {
+                        comprobar_tabla((loader, mc, id), &dep, have).unwrap_or_else(|e| {
+                            panic!("{loader:?} {mc} {id}: [{x}] con {have}: {e}")
+                        });
+                    }
+                }
+            }
+        }
+    }
 }
 
 proptest! {
@@ -399,35 +469,18 @@ proptest! {
     /// sus cinco combinaciones; en cualquier otro sitio es el rango a secas.
     #[test]
     fn la_tabla_de_fml_solo_ensancha_en_sus_casos(
-        (loader, mc, id) in combination(),
+        combo in combination(),
         range in maven_range(),
         maven in any::<bool>(),
         fabric_pred in prop::sample::select(&["*", ">=1.21", "1.21", "<1.20"][..]),
         have in prop::sample::select(&VERSIONS[..]),
     ) {
-        let t = Target { mc, loader, loader_version: None };
         let dep = if maven {
-            Rule { id: id.into(), versions: vec![range], maven: true }
+            Rule { id: combo.2.into(), versions: vec![range], maven: true }
         } else {
-            rule(id, &[fabric_pred])
+            rule(combo.2, &[fabric_pred])
         };
-        let plain = dep.matches(have);
-        let got = platform_matches(&dep, have, &t);
-        // Nunca estrecha.
-        if plain == Some(true) {
-            prop_assert_eq!(got, Some(true));
-        }
-        let extra = FML
-            .iter()
-            .find(|(l, m, i, _)| *l == loader && *m == mc && *i == id)
-            .map(|(.., v)| *v);
-        match extra {
-            Some(extra) if maven => {
-                let accepted = plain == Some(true) || dep.matches(extra) == Some(true);
-                prop_assert_eq!(got, Some(accepted));
-            }
-            _ => prop_assert_eq!(got, plain),
-        }
+        comprobar_tabla(combo, &dep, have)?;
     }
 
     /// #67: de extremo a extremo, `check` avisa de «mod para otra versión» justo

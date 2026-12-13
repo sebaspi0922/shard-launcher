@@ -315,6 +315,30 @@ mod props {
             .unwrap_or(Ordering::Equal)
     }
 
+    /// Una versión cercana a `t` (siete de cada ocho veces): igual, con un componente
+    /// una unidad arriba o abajo, con ceros de relleno o con el mismo prefijo y otra cola.
+    fn near(t: &Numeric, other: &Numeric, mode: u8, at: usize) -> Numeric {
+        let mut v = t.clone();
+        let i = at % v.0.len();
+        match mode {
+            0 | 1 => {}
+            2 => v.0[i] += 1,
+            3 => v.0[i] = v.0[i].saturating_sub(1),
+            4 => {
+                v.0.push(0);
+                v.1.push(false);
+            }
+            5 | 6 => {
+                v.0.truncate(i);
+                v.1.truncate(i);
+                v.0.extend(&other.0);
+                v.1.extend(&other.1);
+            }
+            _ => return other.clone(),
+        }
+        v
+    }
+
     proptest! {
         #![proptest_config(config(256))]
 
@@ -352,12 +376,21 @@ mod props {
         /// #32: `^` es «mismo mayor» y `~` «mismo mayor y menor» también en 0.x
         /// (Fabric Loader, no npm); ambos incluyen `>=` el objetivo.
         #[test]
-        fn caret_y_tilde_de_fabric(t in numeric(), v in numeric(), t_zero in any::<bool>()) {
+        fn caret_y_tilde_de_fabric(
+            t in numeric(),
+            other in numeric(),
+            mode in 0u8..8,
+            at in 0usize..4,
+            t_zero in any::<bool>(),
+        ) {
             // Mucho 0.x: es donde npm y Fabric discrepan.
             let mut t = t;
             if t_zero {
                 t.0[0] = 0;
             }
+            // `v` nace de `t` (igual, un componente arriba o abajo, mismo prefijo con otra
+            // cola): si fuera independiente casi nunca compartiría mayor y menor con `t`.
+            let v = near(&t, &other, mode, at);
             let (ts, vs) = (t.render(), v.render());
             let (ge, major, minor) = (
                 cmp_padded(&v.0, &t.0) != Ordering::Less,
@@ -366,8 +399,9 @@ mod props {
             );
             prop_assert_eq!(fabric_matches(&format!("^{ts}"), &vs), Some(ge && major), "^{} con {}", ts, vs);
             prop_assert_eq!(fabric_matches(&format!("~{ts}"), &vs), Some(ge && major && minor), "~{} con {}", ts, vs);
-            // El propio objetivo y lo que lo supera dentro del mismo mayor casan.
+            // El propio objetivo casa con ambos.
             prop_assert_eq!(fabric_matches(&format!("^{ts}"), &ts), Some(true));
+            prop_assert_eq!(fabric_matches(&format!("~{ts}"), &ts), Some(true));
         }
 
         /// #32: `1.2.x`, `>=a <b` y `||` equivalen a su forma booleana.
