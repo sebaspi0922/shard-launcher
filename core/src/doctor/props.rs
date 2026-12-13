@@ -88,19 +88,39 @@ fn parejas() -> impl Strategy<Value = Vec<Pareja>> {
     })
 }
 
+/// Qué cuenta el log del loader sobre las parejas.
+#[derive(Debug, Clone, Copy)]
+enum Registro {
+    /// No hay log de errores de mods.
+    Sin,
+    /// Solo la cabecera «Incompatible mods found!», sin línea por pareja.
+    Cabecera,
+    /// La línea de Fabric de la primera pareja, con o sin cabecera.
+    Linea { con_cabecera: bool },
+}
+
+/// Un hallazgo del log sin relación con ningún `breaks` (y sin culpable).
+const AJENO: &str = "java.lang.OutOfMemoryError: Java heap space\n";
+
 proptest! {
     #![proptest_config(config(64))]
 
-    /// Cada pareja que se rompe sale una sola vez: con el log de Fabric (que
+    /// Cada pareja que se rompe sale una sola vez. Con la línea de Fabric (que
     /// solo nombra la primera) la causa llega por el log y no se repite desde
-    /// los metadatos; sin log, solo desde los metadatos. El culpable es siempre
-    /// quien declara el `breaks`, y añadir o quitar el log no cambia cuántos
-    /// diagnósticos hay, solo de dónde sale el de la primera pareja.
+    /// los metadatos; sin log, solo desde los metadatos. Con la cabecera sola
+    /// el log ya dice que el conjunto es incompatible y los metadatos no
+    /// añaden nada encima. Un hallazgo del log que no tiene que ver (falta de
+    /// memoria) sale aparte y no oculta ningún `breaks`.
     #[test]
     fn el_mismo_breaks_no_sale_dos_veces(
         parejas in parejas(),
-        con_log in any::<bool>(),
-        con_cabecera in any::<bool>(),
+        registro in prop_oneof![
+            Just(Registro::Sin),
+            Just(Registro::Cabecera),
+            Just(Registro::Linea { con_cabecera: false }),
+            Just(Registro::Linea { con_cabecera: true }),
+        ],
+        ajeno in any::<bool>(),
         suelto in prop::option::of("[a-z][a-z0-9_]{1,8}"),
     ) {
         let mut input = DoctorInput {
@@ -118,30 +138,54 @@ proptest! {
             ));
         }
         input.jars = Some(jars);
-        if con_log {
-            let mut texto = String::new();
-            if con_cabecera {
-                texto.push_str("[main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n");
+        let mut texto = String::new();
+        let cabecera = "[main/ERROR]: Incompatible mods found!\nnet.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!\n";
+        match registro {
+            Registro::Sin => {}
+            Registro::Cabecera => texto.push_str(cabecera),
+            Registro::Linea { con_cabecera } => {
+                if con_cabecera {
+                    texto.push_str(cabecera);
+                }
+                texto.push_str(&parejas[0].linea_del_log());
             }
-            texto.push_str(&parejas[0].linea_del_log());
+        }
+        if ajeno {
+            texto.push_str(AJENO);
+        }
+        if !texto.is_empty() {
             input.crash_text = Some(texto);
         }
 
         let ds = analyze(&input);
         let kinds: Vec<&str> = ds.iter().map(|d| d.kind.as_str()).collect();
-        prop_assert_eq!(ds.len(), parejas.len(), "{:?}", kinds);
+        let de_mods: Vec<&Diagnosis> = ds.iter().filter(|d| d.kind != "out_of_memory").collect();
+        // El hallazgo ajeno sale siempre, y una sola vez.
+        prop_assert_eq!(ds.len() - de_mods.len(), usize::from(ajeno), "{:?}", kinds);
 
-        let mut culpables: Vec<&str> = ds.iter().filter_map(|d| d.culprit.as_deref()).collect();
+        if let Registro::Cabecera = registro {
+            // Una sola causa genérica: ninguna pareja se repite debajo.
+            let kinds_de_mods: Vec<&str> = de_mods.iter().map(|d| d.kind.as_str()).collect();
+            prop_assert_eq!(kinds_de_mods, vec!["incompatible_mod_set_fabric"]);
+            return Ok(());
+        }
+        prop_assert_eq!(de_mods.len(), parejas.len(), "{:?}", kinds);
+
+        let mut culpables: Vec<&str> = de_mods.iter().filter_map(|d| d.culprit.as_deref()).collect();
         culpables.sort();
         let mut declarantes: Vec<&str> = parejas.iter().map(|p| p.a.as_str()).collect();
         declarantes.sort();
         prop_assert_eq!(culpables, declarantes);
 
-        let de_la_primera = ds.iter().find(|d| d.culprit.as_deref() == Some(parejas[0].a.as_str())).unwrap();
-        let esperado = if con_log { "dependency_version_mismatch" } else { "incompatible_mods" };
+        let de_la_primera = de_mods.iter().find(|d| d.culprit.as_deref() == Some(parejas[0].a.as_str())).unwrap();
+        let esperado = if matches!(registro, Registro::Linea { .. }) {
+            "dependency_version_mismatch"
+        } else {
+            "incompatible_mods"
+        };
         prop_assert_eq!(de_la_primera.kind.as_str(), esperado);
         for p in &parejas[1..] {
-            let d = ds.iter().find(|d| d.culprit.as_deref() == Some(p.a.as_str())).unwrap();
+            let d = de_mods.iter().find(|d| d.culprit.as_deref() == Some(p.a.as_str())).unwrap();
             prop_assert_eq!(d.kind.as_str(), "incompatible_mods");
         }
     }

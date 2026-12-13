@@ -1,16 +1,42 @@
 //! Propiedades de los topes al leer jars: los anidados repetidos se abren una
-//! sola vez, se abren como mucho `MAX_NESTED_JARS` por jar, el trabajo no
+//! sola vez, se abren como mucho 256 por jar, el trabajo no
 //! depende de cuántas veces se repita un nombre (#46) y un archivo de
-//! metadatos que pasa de `MAX_ENTRY_BYTES` descomprimido se ignora (#46).
+//! metadatos que pasa de 1 MiB descomprimido se ignora (#46).
 
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 
 use proptest::prelude::*;
 use serde_json::json;
 
-use super::tests::{fabric_jar, jar};
+use super::tests::jar;
 use super::*;
 use crate::proptest_util::config;
+
+/// Un zip sin comprimir: los jars anidados no necesitan compresión y así
+/// construir cientos de ellos por caso no domina el tiempo del test.
+fn jar_sin_comprimir(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in entries {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+fn fabric_jar(meta: serde_json::Value) -> Vec<u8> {
+    jar_sin_comprimir(&[("fabric.mod.json", meta.to_string().as_bytes())])
+}
+
+// Los topes se fijan aquí con su valor: si el producto los cambia, estos
+// tests tienen que decirlo (es una decisión de producto, no un detalle).
+/// Niveles de jars dentro de jars que se leen por debajo del principal.
+const NIVELES: usize = 3;
+/// Jars anidados que se abren como mucho por jar.
+const ANIDADOS: usize = 256;
+/// Bytes sin comprimir que se leen como mucho de un archivo de metadatos.
+const ENTRADA: u64 = 1 << 20;
 
 fn leer(file: &str, bytes: Vec<u8>) -> JarMeta {
     read_archive(Cursor::new(bytes), file, true)
@@ -40,7 +66,7 @@ fn con_anidados(id: &str, rutas: &[String], extra: &[(String, Vec<u8>)]) -> Vec<
     .to_string();
     let mut entries: Vec<(&str, &[u8])> = vec![("fabric.mod.json", meta.as_bytes())];
     entries.extend(extra.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
-    jar(&entries)
+    jar_sin_comprimir(&entries)
 }
 
 /// Qué hay detrás de un nombre de jar anidado.
@@ -95,7 +121,7 @@ proptest! {
                     ("META-INF/jarjar/metadata.json", meta.as_bytes()),
                 ];
                 entries.extend(extra.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
-                jar(&entries)
+                jar_sin_comprimir(&entries)
             } else {
                 con_anidados("fuera", &rutas, &extra)
             }
@@ -118,7 +144,7 @@ proptest! {
 
     /// Un jar hostil que lista el mismo anidado cientos de veces en cada nivel
     /// se lee en poco tiempo y cubre cada nivel una sola vez, hasta
-    /// `MAX_NESTING` niveles.
+    /// 3 niveles.
     #[test]
     fn una_cadena_con_repeticiones_termina(
         repeticiones in prop::collection::vec(1usize..400, 1..6),
@@ -135,10 +161,10 @@ proptest! {
             ids.push(id);
         }
         // `ids` va de abajo arriba: el último es el principal; le quedan
-        // `MAX_NESTING` niveles de anidados por debajo.
+        // `NIVELES` niveles de anidados por debajo.
         ids.pop();
         ids.reverse();
-        ids.truncate(MAX_NESTING as usize);
+        ids.truncate(NIVELES);
         let mut esperado: Vec<(String, String)> = ids
             .into_iter()
             .map(|id| {
@@ -156,7 +182,7 @@ proptest! {
         prop_assert_eq!(cubre(&j), esperado);
     }
 
-    /// Por jar se abren como mucho `MAX_NESTED_JARS` anidados, cuenten como
+    /// Por jar se abren como mucho 256 anidados, cuenten como
     /// cuenten los niveles: `a` hojas distintas más un jar intermedio con `b`
     /// hojas propias.
     #[test]
@@ -173,7 +199,7 @@ proptest! {
         let j = leer("fuera.jar", con_anidados("fuera", &rutas, &extra));
 
         let provistos = mods_de(&j)[0].provides.len();
-        prop_assert_eq!(provistos, (a + 1 + b).min(MAX_NESTED_JARS as usize));
+        prop_assert_eq!(provistos, (a + 1 + b).min(ANIDADOS));
     }
 }
 
@@ -200,14 +226,14 @@ fn archivo() -> impl Strategy<Value = Archivo> {
 
 /// Tamaños sin descomprimir: los bordes del tope y cualquiera hasta 4 MiB.
 fn tamano() -> impl Strategy<Value = u64> {
-    let tope = MAX_ENTRY_BYTES;
+    let tope = ENTRADA;
     prop_oneof![Just(tope - 1), Just(tope), Just(tope + 1), 0..4 * tope,]
 }
 
 proptest! {
     #![proptest_config(config(24))]
 
-    /// Los metadatos se leen si descomprimidos caben en `MAX_ENTRY_BYTES` y se
+    /// Los metadatos se leen si descomprimidos caben en 1 MiB y se
     /// ignoran si no, sea cual sea el archivo (incluido el manifiesto) y lo
     /// muy comprimida que esté la entrada (relleno de espacios: un zip bomb).
     #[test]
@@ -224,7 +250,7 @@ proptest! {
         let relleno = " ".repeat(tam - base.len());
         let grande = format!("{base}{relleno}");
         prop_assert_eq!(grande.len(), tam);
-        let cabe = tam as u64 <= MAX_ENTRY_BYTES;
+        let cabe = tam as u64 <= ENTRADA;
 
         let toml_manifiesto = "[[mods]]\nmodId=\"gordo\"\nversion=\"${file.jarVersion}\"\n";
         let j = if matches!(archivo, Archivo::Manifiesto) {
