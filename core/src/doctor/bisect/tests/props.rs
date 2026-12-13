@@ -53,8 +53,13 @@ fn ruido() -> impl Strategy<Value = String> {
     "[A-Za-z0-9 \\[\\]/:._-]{0,20}"
 }
 
-/// Una línea de log con los marcadores (si toca) en mayúsculas y minúsculas
-/// mezcladas y con texto alrededor.
+/// Lo que escribe el juego de verdad (no las constantes de producción, para
+/// que una errata o un marcador que falte en ellas no pase inadvertido).
+const LINEAS_MENU: [&str; 2] = ["Sound engine started", "OpenAL initialized"];
+const LINEAS_ERROR: [&str; 2] = ["LoadingErrorScreen", "Failed to complete lifecycle event"];
+
+/// Una línea de log con los marcadores (si toca) tal cual salen en el log o en
+/// mayúsculas y minúsculas mezcladas, y con texto alrededor.
 fn linea() -> impl Strategy<Value = (String, Marca)> {
     (
         ruido(),
@@ -68,31 +73,38 @@ fn linea() -> impl Strategy<Value = (String, Marca)> {
         0..2usize,
         0..2usize,
         any::<bool>(),
+        prop::bool::weighted(0.4),
         prop::collection::vec(any::<bool>(), 40),
     )
-        .prop_map(|(pre, suf, marca, m, e, error_primero, mascara)| {
-            let menu = MENU_MARKERS[m];
-            let error = LOAD_ERROR_MARKERS[e];
-            let marcadores = match (marca, error_primero) {
-                (Marca::Ninguna, _) => String::new(),
-                (Marca::Menu, _) => menu.to_owned(),
-                (Marca::Error, _) => error.to_owned(),
-                (Marca::Ambas, false) => format!("{menu} {error}"),
-                (Marca::Ambas, true) => format!("{error} {menu}"),
-            };
-            let mezclado: String = marcadores
-                .chars()
-                .enumerate()
-                .map(|(i, c)| {
-                    if mascara[i % mascara.len()] {
-                        c.to_ascii_uppercase()
-                    } else {
-                        c
-                    }
-                })
-                .collect();
-            (format!("{pre}{mezclado}{suf}"), marca)
-        })
+        .prop_map(
+            |(pre, suf, marca, m, e, error_primero, tal_cual, mascara)| {
+                let menu = LINEAS_MENU[m];
+                let error = LINEAS_ERROR[e];
+                let marcadores = match (marca, error_primero) {
+                    (Marca::Ninguna, _) => String::new(),
+                    (Marca::Menu, _) => menu.to_owned(),
+                    (Marca::Error, _) => error.to_owned(),
+                    (Marca::Ambas, false) => format!("{menu} {error}"),
+                    (Marca::Ambas, true) => format!("{error} {menu}"),
+                };
+                let mezclado: String = if tal_cual {
+                    marcadores
+                } else {
+                    marcadores
+                        .chars()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            if mascara[i % mascara.len()] {
+                                c.to_ascii_uppercase()
+                            } else {
+                                c.to_ascii_lowercase()
+                            }
+                        })
+                        .collect()
+                };
+                (format!("{pre}{mezclado}{suf}"), marca)
+            },
+        )
 }
 
 fn evento() -> impl Strategy<Value = Ev> {
@@ -202,13 +214,18 @@ proptest! {
     #[test]
     fn la_sonda_sigue_al_modelo(
         evs in prop::collection::vec(((0..=12u64).prop_map(|a| a * 1000 + 7), evento()), 0..14),
-        timeout_s in 1..60u64,
+        timeout_s in 1..20u64,
         cierra in any::<bool>(),
     ) {
         let timeout_ms = timeout_s * 1000 + 500;
         prop_assert_eq!(sonda(&evs, timeout_ms, cierra), Ok(modelo(&evs, timeout_ms, cierra)));
     }
 }
+
+/// Un pid que no existe en ningún sistema (en Windows son múltiplos de 4 y en
+/// Linux y macOS pasa de `pid_max`), a diferencia del de un proceso que acaba
+/// de terminar, que el sistema puede reutilizar enseguida.
+const PID_MUERTO: u32 = u32::MAX - 1;
 
 // --- instancia con una bisección a medias (B039, B063, B064, B071) -------------------------
 
@@ -418,13 +435,14 @@ proptest! {
             prop_assert_eq!(foto(&game), limpia, "sin instantánea, jugar no toca nada");
 
             let (antes, _) = simula(&core, &id, &game, &p).await;
-            as_if_owner_died(&core, &id);
             let creada = crate::fsutil::now_secs() - edad;
             edita_estado(&core, &id, |v| {
                 v["created_at"] = creada.into();
-                if !muerto {
-                    v["pid"] = serde_json::Value::Null;
-                }
+                v["pid"] = if muerto {
+                    PID_MUERTO.into()
+                } else {
+                    serde_json::Value::Null
+                };
             });
             let _ = core.launch(&id, LaunchOptions::default()).await;
             prop_assert_eq!(foto(&game), antes);
@@ -467,9 +485,11 @@ proptest! {
             prop_assert_eq!(foto(&game), limpia);
 
             let (antes, despues) = simula(&core, &id, &game, &p).await;
-            as_if_owner_died(&core, &id);
             let creada = crate::fsutil::now_secs() - edad;
-            edita_estado(&core, &id, |v| v["created_at"] = creada.into());
+            edita_estado(&core, &id, |v| {
+                v["created_at"] = creada.into();
+                v["pid"] = PID_MUERTO.into();
+            });
             let (esperado, quedo) = if edad <= STALE_AFTER.as_secs() as i64 {
                 (antes, PendingBisect::Restored)
             } else {
@@ -522,83 +542,129 @@ fn inicio_propio() -> i64 {
     sys.process(pid).unwrap().start_time() as i64
 }
 
+const DUENOS: [Dueno; 4] = [Dueno::SinPid, Dueno::Muerto, Dueno::Vivo, Dueno::PidReusado];
+const LLAMADAS: [Llamada; 5] = [
+    Llamada::Restaurar,
+    Llamada::Diagnosticar,
+    Llamada::Jugar,
+    Llamada::Biseccionar,
+    Llamada::Abortar,
+];
+
+/// Una instantánea de ese dueño y esa edad (s), una llamada, y lo que queda en
+/// disco.
+async fn prueba_candado(
+    (core, id, game): &(Core, String, PathBuf),
+    p: &Plantilla,
+    dueno: Dueno,
+    llamada: Llamada,
+    edad: i64,
+) -> Result<(), TestCaseError> {
+    let mut p = p.clone();
+    if llamada == Llamada::Biseccionar && !p.mods.iter().any(|m| m.0) {
+        // Sin mods activos la bisección falla por eso y no por el candado.
+        p.mods.push((true, false));
+    }
+    let ctx = format!("{dueno:?} + {llamada:?}, edad {edad}");
+    // La instancia se reutiliza: se quita la instantánea del caso anterior.
+    let _ = std::fs::remove_dir_all(core.bisect_dir(id).unwrap());
+    prepara(game, &p);
+    let (antes, despues) = simula(core, id, game, &p).await;
+    let ahora = crate::fsutil::now_secs();
+    let inicio = inicio_propio();
+    let creada = match dueno {
+        Dueno::Vivo => (ahora - edad).max(inicio),
+        Dueno::PidReusado => inicio - 1,
+        _ => ahora - edad,
+    };
+    edita_estado(core, id, |v| {
+        v["created_at"] = creada.into();
+        match dueno {
+            Dueno::SinPid => v["pid"] = serde_json::Value::Null,
+            Dueno::Muerto => v["pid"] = PID_MUERTO.into(),
+            Dueno::Vivo | Dueno::PidReusado => v["pid"] = std::process::id().into(),
+        }
+    });
+    let vivo = dueno == Dueno::Vivo;
+    let reciente = ahora - creada <= STALE_AFTER.as_secs() as i64;
+    let esperado = match llamada {
+        Llamada::Abortar => antes.clone(),
+        _ if vivo => despues.clone(),
+        _ if reciente => antes.clone(),
+        _ => solo_mods(&antes, &despues),
+    };
+    let tocable = llamada == Llamada::Abortar || !vivo;
+
+    let mut sondeos = 0;
+    let r = match llamada {
+        Llamada::Restaurar => core.restore_pending_bisect(id).await.map(|r| {
+            assert_eq!(
+                r,
+                if reciente {
+                    PendingBisect::Restored
+                } else {
+                    PendingBisect::ModsOnly
+                }
+            );
+        }),
+        Llamada::Diagnosticar => core.diagnose(id).await.map(|_| ()),
+        Llamada::Jugar => core.launch(id, LaunchOptions::default()).await.map(|_| ()),
+        Llamada::Biseccionar => core
+            .bisect_with(id, async |_: &BTreeSet<String>| {
+                sondeos += 1;
+                Ok(true)
+            })
+            .await
+            .map(|_| ()),
+        Llamada::Abortar => core.abort_bisect(id).await.map(|r| assert!(r)),
+    };
+    if vivo && !matches!(llamada, Llamada::Diagnosticar | Llamada::Abortar) {
+        prop_assert!(matches!(r, Err(Error::InvalidInput(_))), "{ctx}: {r:?}");
+        prop_assert_eq!(sondeos, 0, "{}", ctx);
+    }
+    if matches!(llamada, Llamada::Restaurar | Llamada::Abortar) {
+        prop_assert!(
+            r.is_ok() != (vivo && llamada == Llamada::Restaurar),
+            "{ctx}: {r:?}"
+        );
+    }
+    prop_assert_eq!(foto(game), esperado.clone(), "{}", ctx);
+    prop_assert_eq!(hay_instantanea(core, id), !tocable, "{}", ctx);
+    if tocable {
+        prop_assert_eq!(
+            core.restore_pending_bisect(id).await.unwrap(),
+            PendingBisect::None
+        );
+        prop_assert_eq!(foto(game), esperado, "{}", ctx);
+    }
+    Ok(())
+}
+
 proptest! {
-    #![proptest_config(config(30))]
+    #![proptest_config(config(12))]
 
     /// B064: con el dueño vivo (y arrancado antes), ni restaurar, ni
     /// `diagnose`, ni jugar, ni otra bisección tocan `mods/`, `config/`,
     /// `options*.txt` ni la instantánea, y las que pueden fallan con
     /// `InvalidInput`; el dueño sí restaura. Sin dueño vivo se restaura todo
-    /// (solo los mods si es de hace más de `STALE_AFTER`) y repetir no cambia nada.
+    /// (solo los mods si es de hace más de `STALE_AFTER`) y repetir no cambia
+    /// nada. Cada caso recorre todas las combinaciones de dueño y llamada, con
+    /// una instantánea reciente y otra vieja.
     #[test]
     fn el_candado_protege_la_biseccion_en_curso(
         p in plantilla(10),
-        dueno in prop::sample::select(&[Dueno::SinPid, Dueno::Muerto, Dueno::Vivo, Dueno::PidReusado][..]),
-        llamada in prop::sample::select(
-            &[Llamada::Restaurar, Llamada::Diagnosticar, Llamada::Jugar, Llamada::Biseccionar, Llamada::Abortar][..]
-        ),
-        edad in prop_oneof![0..3000i64, 4200..7200i64],
+        reciente in 0..3000i64,
+        vieja in 4200..7200i64,
     ) {
         rt().block_on(async {
             let (_tmp, core, id, game) = setup().await;
-            prepara(&game, &p);
-            let (antes, despues) = simula(&core, &id, &game, &p).await;
-            let ahora = crate::fsutil::now_secs();
-            let inicio = inicio_propio();
-            let creada = match dueno {
-                Dueno::Vivo => (ahora - edad).max(inicio),
-                Dueno::PidReusado => inicio - 1,
-                _ => ahora - edad,
-            };
-            if dueno == Dueno::Muerto {
-                as_if_owner_died(&core, &id);
-            }
-            edita_estado(&core, &id, |v| {
-                v["created_at"] = creada.into();
-                match dueno {
-                    Dueno::SinPid => v["pid"] = serde_json::Value::Null,
-                    Dueno::Vivo | Dueno::PidReusado => v["pid"] = std::process::id().into(),
-                    Dueno::Muerto => {}
+            let inst = (core, id, game);
+            for edad in [reciente, vieja] {
+                for dueno in DUENOS {
+                    for llamada in LLAMADAS {
+                        prueba_candado(&inst, &p, dueno, llamada, edad).await?;
+                    }
                 }
-            });
-            let vivo = dueno == Dueno::Vivo;
-            let reciente = ahora - creada <= STALE_AFTER.as_secs() as i64;
-            let esperado = match llamada {
-                Llamada::Abortar => antes.clone(),
-                _ if vivo => despues.clone(),
-                _ if reciente => antes.clone(),
-                _ => solo_mods(&antes, &despues),
-            };
-            let tocable = llamada == Llamada::Abortar || !vivo;
-
-            let mut sondeos = 0;
-            let r = match llamada {
-                Llamada::Restaurar => core.restore_pending_bisect(&id).await.map(|r| {
-                    assert_eq!(r, if reciente { PendingBisect::Restored } else { PendingBisect::ModsOnly });
-                }),
-                Llamada::Diagnosticar => core.diagnose(&id).await.map(|_| ()),
-                Llamada::Jugar => core.launch(&id, LaunchOptions::default()).await.map(|_| ()),
-                Llamada::Biseccionar => core
-                    .bisect_with(&id, async |_: &BTreeSet<String>| {
-                        sondeos += 1;
-                        Ok(true)
-                    })
-                    .await
-                    .map(|_| ()),
-                Llamada::Abortar => core.abort_bisect(&id).await.map(|r| assert!(r)),
-            };
-            if vivo && !matches!(llamada, Llamada::Diagnosticar | Llamada::Abortar) {
-                prop_assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
-                prop_assert_eq!(sondeos, 0);
-            }
-            if matches!(llamada, Llamada::Restaurar | Llamada::Abortar) {
-                prop_assert!(r.is_ok() != (vivo && llamada == Llamada::Restaurar), "{r:?}");
-            }
-            prop_assert_eq!(foto(&game), esperado.clone());
-            prop_assert_eq!(hay_instantanea(&core, &id), !tocable);
-            if tocable {
-                prop_assert_eq!(core.restore_pending_bisect(&id).await.unwrap(), PendingBisect::None);
-                prop_assert_eq!(foto(&game), esperado);
             }
             Ok::<(), TestCaseError>(())
         })?;
