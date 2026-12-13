@@ -72,6 +72,8 @@ i-slint-backend-testing = { version = "=1.19.0", features = ["renderer-software"
 # Leer el foco en los tests de teclado (`WindowInner::focus_item`). Misma
 # versión que slint.
 i-slint-core = "=1.19.0"
+# Tests de propiedades (misma versión que lcore).
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 
 [build-dependencies]
