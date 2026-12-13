@@ -119,6 +119,25 @@ impl VersionInfo {
         self.java_version.as_ref().map_or(8, |j| j.major_version)
     }
 
+    /// Comprueba que `id` y `assetIndex.id` sirven de nombre de carpeta o
+    /// archivo: se usan para formar rutas dentro de la carpeta de datos.
+    pub fn check_path_names(&self) -> crate::Result<()> {
+        let names = std::iter::once(("id", self.id.as_str())).chain(
+            self.asset_index
+                .iter()
+                .map(|a| ("assetIndex.id", a.id.as_str())),
+        );
+        for (field, name) in names {
+            crate::paths::single_segment(name).map_err(|_| {
+                crate::Error::InvalidPath(format!(
+                    "el JSON de versión {:?} trae un {field} no válido: {name:?}",
+                    self.id
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
     /// Fusiona este perfil (hijo) sobre `parent` (`inheritsFrom`).
     ///
     /// El hijo manda en id, clase principal y tipo. Las librerías del hijo van
