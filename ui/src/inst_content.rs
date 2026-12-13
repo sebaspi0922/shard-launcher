@@ -430,6 +430,7 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
+        crate::stamp!("listed", "tab=contenido n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 *self.items.borrow_mut() = list;
@@ -456,6 +457,7 @@ impl InstContent {
                 self.actions.icon_image(url);
             }
         }
+        crate::stamp!("loaded", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
     }

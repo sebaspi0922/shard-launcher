@@ -1,24 +1,73 @@
-//! Driver de la medición de renderers. `preparar.sh` lo copia como
+//! Driver de la medición de la UI. `preparar.sh` lo copia como
 //! `ui/src/bench1b.rs` en la copia instrumentada; no se compila en el
-//! build normal. Repite lo que hacía xdotool en la medición de Bash, pero
-//! con eventos de Slint, porque en un compositor headless no hay xdotool.
-//! Con `SHARD_BENCH_MAX=1` maximiza la ventana. Clic en la barra lateral (36,135) =
-//! Instancias y (36,100) = Inicio, rueda de 60 px lógicos por paso (lo mismo
-//! que winit da por una línea), pausas iguales.
+//! build normal. Repite lo que hacía xdotool, pero con eventos de Slint,
+//! porque en un compositor headless no hay xdotool.
+//!
+//! `SHARD_BENCH` elige el guion:
+//!   1 (o cualquier otro valor distinto de los de abajo, como antes)
+//!             renderers: scroll en Instancias y 12 cambios Inicio↔Instancias.
+//!   arranque  espera a `SHARD_READY` y deja asentar 1,5 s.
+//!   instancia abre la instancia `SHARD_BENCH_INSTANCIA` (por defecto
+//!             `pesada`, la de `tools/medir/fixtures.py`), recorre sus seis
+//!             pestañas y la cierra; dos veces (primera apertura y reapertura).
+//!   contenido va a Contenido y busca las 20 palabras de `CONSULTAS`
+//!             escribiendo en el campo (teclas de Slint).
+//!   skins     va a Skins y arrastra el visor 120 pasos cada 8 ms.
+//!   memoria   escenario fijo de uso con `SHARD_MEM` en cada punto.
+//! Los guiones nuevos esperan hitos con los sellos de `shard_ui::timing`, así
+//! que exigen `SHARD_TIMING=1`. Con `SHARD_BENCH_MAX=1` maximiza la ventana.
+//! Posiciones en la ventana de 1120×640 por defecto: raíl a 76 px, elementos
+//! de 54 px desde y=80 (Inicio 107, Instancias 161, Contenido 215, Skins 323).
+//! Salida: `SHARD_PHASE <nombre> <unix_us>`, `SHARD_MEM …` y `SHARD_BENCH_END …`;
+//! si un hito no llega, `SHARD_BENCH_TIMEOUT <hito>`.
 
+use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, Timer};
+use shard_ui::timing;
+use shard_ui::{ContentState, InstanceState, InstanceTab, MainWindow, SkinsState};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, SharedString, Timer};
 
-#[derive(Clone, Copy)]
+/// Palabras que escribe el guion `contenido`. `tools/medir/fixtures.py
+/// precarga` las lee de aquí para dejar su respuesta en la caché.
+const CONSULTAS: [&str; 20] = [
+    "sodium", "lithium", "iris", "create", "journeymap", "jei", "rei", "fabric", "xaero", "farmers", "waystones",
+    "terralith", "biomes", "mekanism", "botania", "sophisticated", "ftb", "architectury", "cloth", "modmenu",
+];
+
+const RAIL_INICIO: (f32, f32) = (36.0, 107.0);
+const RAIL_INSTANCIAS: (f32, f32) = (36.0, 161.0);
+const RAIL_CONTENIDO: (f32, f32) = (36.0, 215.0);
+const RAIL_SKINS: (f32, f32) = (36.0, 323.0);
+/// Campo de búsqueda de Contenido (sin instancia destino).
+const BUSCADOR: (f32, f32) = (228.0, 143.0);
+
+#[derive(Clone)]
 enum Step {
     Wait(u64),
     Move(f32, f32),
     Click(f32, f32),
+    Press(f32, f32),
+    Release(f32, f32),
     Wheel(f32, f32, f32),
-    Stamp(&'static str),
+    Stamp(String),
+    /// `SHARD_MEM nombre pss_kb rss_kb hwm_kb`.
+    Mem(String),
+    /// Recuerda cuántos sellos hay: `Until` solo mira los posteriores.
+    Mark,
+    /// Espera a un sello cuya línea contenga el texto (máximo, en ms).
+    Until(&'static str, u64),
+    /// Como `Until`, pero si no llega se salta lo que queda hasta `Quit`.
+    UntilViewer(u64),
+    Open(String),
+    Close,
+    Tab(InstanceTab),
+    LoadMore,
+    /// Texto con una pulsación por carácter; `Key::Backspace` entra por `Key`.
+    Type(String),
+    SelectAll,
     Quit,
 }
 
@@ -26,7 +75,11 @@ fn unix_us() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros()
 }
 
-fn script() -> Vec<Step> {
+fn click(p: (f32, f32)) -> Step {
+    Step::Click(p.0, p.1)
+}
+
+fn script_legacy() -> Vec<Step> {
     use Step::*;
     let (sx, sy) = (710.0, 425.0);
     let mut s = vec![Wait(1000), Click(36.0, 135.0), Wait(600), Move(sx, sy)];
@@ -40,37 +93,191 @@ fn script() -> Vec<Step> {
     s.push(Wait(400));
     wheel(&mut s, 10, 60.0);
     s.push(Wait(400));
-    s.push(Stamp("scroll_start"));
+    s.push(Stamp("scroll_start".into()));
     for _ in 0..4 {
         wheel(&mut s, 12, -60.0);
         wheel(&mut s, 12, 60.0);
     }
-    s.push(Stamp("scroll_end"));
+    s.push(Stamp("scroll_end".into()));
     s.push(Wait(400));
-    s.push(Stamp("pages_start"));
+    s.push(Stamp("pages_start".into()));
     for _ in 0..12 {
         s.extend([Click(36.0, 100.0), Wait(250), Click(36.0, 135.0), Wait(250)]);
     }
-    s.push(Stamp("pages_end"));
+    s.push(Stamp("pages_end".into()));
     s.push(Quit);
     s
 }
 
-pub fn start<C: ComponentHandle + 'static>(ui: &C) {
+fn script_arranque() -> Vec<Step> {
+    use Step::*;
+    vec![Until("ready", 30_000), Stamp("listo".into()), Wait(1500), Quit]
+}
+
+/// Qué esperar tras abrir cada pestaña: sellos de `listed`/`loaded`.
+fn esperas_de(tab: InstanceTab) -> Vec<Step> {
+    use Step::*;
+    match tab {
+        InstanceTab::Content => vec![Until("listed tab=contenido", 30_000), Until("loaded tab=contenido", 8_000)],
+        InstanceTab::Worlds => vec![Until("listed tab=mundos", 30_000)],
+        InstanceTab::Screenshots => vec![Until("listed tab=capturas", 30_000), Until("loaded tab=capturas", 60_000)],
+        InstanceTab::Backups => vec![Until("listed tab=copias", 30_000)],
+        // Registros y Ajustes no esperan a ningún núcleo: solo se pinta.
+        InstanceTab::Logs | InstanceTab::Settings => vec![],
+    }
+}
+
+const PESTANAS: [(InstanceTab, &str); 6] = [
+    (InstanceTab::Content, "contenido"),
+    (InstanceTab::Worlds, "mundos"),
+    (InstanceTab::Screenshots, "capturas"),
+    (InstanceTab::Backups, "copias"),
+    (InstanceTab::Logs, "registros"),
+    (InstanceTab::Settings, "ajustes"),
+];
+
+fn recorrido_instancia(s: &mut Vec<Step>, id: &str, vuelta: &str) {
+    use Step::*;
+    s.extend([Mark, Stamp(format!("{vuelta}_abre")), Open(id.into()), Until("instancia_cargada", 30_000), Wait(300)]);
+    for (tab, nombre) in PESTANAS {
+        s.extend([Mark, Stamp(format!("{vuelta}_tab_{nombre}")), Tab(tab)]);
+        s.extend(esperas_de(tab));
+        s.push(Wait(300));
+    }
+    s.extend([Stamp(format!("{vuelta}_cierra")), Close, Wait(400)]);
+}
+
+fn script_instancia() -> Vec<Step> {
+    use Step::*;
+    let id = std::env::var("SHARD_BENCH_INSTANCIA").unwrap_or_else(|_| "pesada".into());
+    let mut s = vec![Until("ready", 30_000), Wait(500)];
+    recorrido_instancia(&mut s, &id, "primera");
+    recorrido_instancia(&mut s, &id, "reapertura");
+    s.push(Quit);
+    s
+}
+
+fn script_contenido() -> Vec<Step> {
+    use Step::*;
+    let mut s = vec![Until("ready", 30_000), Wait(500), Mark, Stamp("contenido_clic".into()), click(RAIL_CONTENIDO)];
+    s.extend([Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(500), click(BUSCADOR), Wait(200)]);
+    for (i, q) in CONSULTAS.iter().enumerate() {
+        s.extend([Mark, Stamp(format!("consulta_{i:02}_{q}")), SelectAll, Type((*q).into())]);
+        s.extend([Stamp("last_key".into()), Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(300)]);
+    }
+    s.push(Quit);
+    s
+}
+
+fn script_skins() -> Vec<Step> {
+    use Step::*;
+    let (x0, y) = (200.0, 380.0);
+    let mut s = vec![Until("ready", 30_000), Wait(500), click(RAIL_SKINS), UntilViewer(10_000), Wait(500)];
+    s.extend([Move(x0, y), Press(x0, y), Stamp("arrastre_inicio".into())]);
+    for n in 1..=120 {
+        s.extend([Move(x0 + 2.0 * n as f32, y + (n % 7) as f32), Wait(8)]);
+    }
+    s.extend([Release(x0 + 240.0, y), Stamp("arrastre_fin".into()), Wait(500), Quit]);
+    s
+}
+
+fn script_memoria() -> Vec<Step> {
+    use Step::*;
+    let id = std::env::var("SHARD_BENCH_INSTANCIA").unwrap_or_else(|_| "pesada".into());
+    let mem = |n: &str| Mem(n.into());
+    let mut s = vec![Until("ready", 30_000), Wait(10_000), mem("inicio_10s"), click(RAIL_INSTANCIAS), Wait(2000), mem("instancias")];
+    s.extend([Mark, click(RAIL_CONTENIDO), Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(500), mem("contenido_p1")]);
+    for p in 2..=10 {
+        s.extend([Mark, LoadMore, Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(300), mem(&format!("contenido_p{p}"))]);
+    }
+    s.extend([Mark, Open(id), Until("instancia_cargada", 30_000), Mark, Tab(InstanceTab::Screenshots)]);
+    s.extend([Until("listed tab=capturas", 30_000), Until("loaded tab=capturas", 60_000), Wait(1000), mem("capturas")]);
+    s.extend([Mark, Tab(InstanceTab::Worlds), Until("listed tab=mundos", 30_000), Wait(1000), mem("mundos")]);
+    s.extend([click(RAIL_INICIO), Wait(30_000), mem("final"), Quit]);
+    s
+}
+
+fn script_de(nombre: &str) -> Option<Vec<Step>> {
+    Some(match nombre {
+        "arranque" => script_arranque(),
+        "instancia" => script_instancia(),
+        "contenido" => script_contenido(),
+        "skins" => script_skins(),
+        "memoria" => script_memoria(),
+        "1" => script_legacy(),
+        _ => return None,
+    })
+}
+
+pub fn start(ui: &MainWindow) {
+    let nombre = std::env::var("SHARD_BENCH").unwrap_or_default();
+    let Some(steps) = script_de(&nombre) else {
+        eprintln!("SHARD_BENCH={nombre:?} no es un guion (1, arranque, instancia, contenido, skins, memoria)");
+        let _ = slint::quit_event_loop();
+        return;
+    };
+    if nombre != "1" && !timing::enabled() {
+        eprintln!("el guion {nombre} espera hitos de SHARD_TIMING: falta SHARD_TIMING=1");
+        let _ = slint::quit_event_loop();
+        return;
+    }
     if std::env::var_os("SHARD_BENCH_MAX").is_some() {
         ui.window().set_maximized(true);
     }
-    run(ui.as_weak(), Rc::new(script()), 0);
+    run(ui.as_weak(), Rc::new(steps), 0, Rc::new(Cell::new(0)));
 }
 
-fn run<C: ComponentHandle + 'static>(w: slint::Weak<C>, steps: Rc<Vec<Step>>, mut i: usize) {
+fn mem_line(name: &str) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
+    let kb = |text: &str, key: &str| {
+        text.lines().find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)).unwrap_or("0").to_owned()
+    };
+    eprintln!(
+        "SHARD_MEM {name} unix_us={} pss_kb={} rss_kb={} hwm_kb={}",
+        unix_us(),
+        kb(&rollup, "Pss:"),
+        kb(&rollup, "Rss:"),
+        kb(&status, "VmHWM")
+    );
+}
+
+fn key_event(win: &slint::Window, text: SharedString) {
+    win.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    win.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// Sondea cada 10 ms hasta que `hecho()` o vence el plazo.
+fn esperar(
+    w: slint::Weak<MainWindow>,
+    steps: Rc<Vec<Step>>,
+    i: usize,
+    base: Rc<Cell<usize>>,
+    hecho: Rc<dyn Fn(&MainWindow) -> bool>,
+    limite: Instant,
+    nombre: &'static str,
+) {
+    let Some(ui) = w.upgrade() else { return };
+    if hecho(&ui) {
+        return run(w, steps, i, base);
+    }
+    if Instant::now() >= limite {
+        eprintln!("SHARD_BENCH_TIMEOUT {nombre}");
+        // Sin el visor no hay nada que arrastrar: se salta hasta `Quit`.
+        let i = if nombre == "viewer" { steps.len() - 1 } else { i };
+        return run(w, steps, i, base);
+    }
+    Timer::single_shot(Duration::from_millis(10), move || esperar(w, steps, i, base, hecho, limite, nombre));
+}
+
+fn run(w: slint::Weak<MainWindow>, steps: Rc<Vec<Step>>, mut i: usize, base: Rc<Cell<usize>>) {
     let Some(ui) = w.upgrade() else { return };
     let win = ui.window();
-    while let Some(&step) = steps.get(i) {
+    while let Some(step) = steps.get(i).cloned() {
         i += 1;
         match step {
             Step::Wait(ms) => {
-                Timer::single_shot(Duration::from_millis(ms), move || run(w, steps, i));
+                Timer::single_shot(Duration::from_millis(ms), move || run(w, steps, i, base));
                 return;
             }
             Step::Move(x, y) => win.dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) }),
@@ -80,10 +287,46 @@ fn run<C: ComponentHandle + 'static>(w: slint::Weak<C>, steps: Rc<Vec<Step>>, mu
                 win.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
                 win.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
             }
+            Step::Press(x, y) => {
+                let position = LogicalPosition::new(x, y);
+                win.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+            }
+            Step::Release(x, y) => {
+                let position = LogicalPosition::new(x, y);
+                win.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+            }
             Step::Wheel(x, y, dy) => {
                 win.dispatch_event(WindowEvent::PointerScrolled { position: LogicalPosition::new(x, y), delta_x: 0.0, delta_y: dy })
             }
             Step::Stamp(name) => eprintln!("SHARD_PHASE {name} {}", unix_us()),
+            Step::Mem(name) => mem_line(&name),
+            Step::Mark => base.set(timing::mark()),
+            Step::Until(needle, max_ms) => {
+                let (b, limite) = (base.get(), Instant::now() + Duration::from_millis(max_ms));
+                let hecho: Rc<dyn Fn(&MainWindow) -> bool> = Rc::new(move |_| timing::seen_since(b, needle));
+                return esperar(w, steps, i, base, hecho, limite, needle);
+            }
+            Step::UntilViewer(max_ms) => {
+                let limite = Instant::now() + Duration::from_millis(max_ms);
+                let hecho: Rc<dyn Fn(&MainWindow) -> bool> = Rc::new(|ui| ui.global::<SkinsState>().get_has_texture());
+                return esperar(w, steps, i, base, hecho, limite, "viewer");
+            }
+            // Lo mismo que hace la tarjeta: `InstanceDetail::open` (sin buscar
+            // a ojo la tarjeta en la cuadrícula).
+            Step::Open(id) => shard_ui::instance::with(|d| d.open(&id, None)),
+            Step::Close => ui.global::<InstanceState>().invoke_close(),
+            Step::Tab(tab) => ui.global::<InstanceState>().invoke_select_tab(tab),
+            Step::LoadMore => ui.global::<ContentState>().invoke_load_more(),
+            Step::Type(text) => {
+                for c in text.chars() {
+                    key_event(win, c.to_string().into());
+                }
+            }
+            Step::SelectAll => {
+                win.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+                key_event(win, "a".into());
+                win.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+            }
             Step::Quit => {
                 let size = win.size();
                 let hwm = std::fs::read_to_string("/proc/self/status")

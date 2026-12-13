@@ -760,6 +760,7 @@ impl Content {
 
     fn fetch(&self, generation: u64, offset: u32) {
         let f = self.search.borrow().filters.clone();
+        crate::stamp!("search_fetch", "gen={generation} offset={offset} q={}", f.text.chars().count());
         self.actions.search(&f, offset, generation);
     }
 
@@ -777,6 +778,7 @@ impl Content {
         }
         let generation = self.search.borrow_mut().set_filters(f);
         let Some(g) = generation else { return };
+        crate::stamp!("search_filters", "gen={g} debounce={}", u8::from(debounce));
         if let Some(ui) = self.ui() {
             let st = ui.global::<ContentState>();
             st.set_scroll_serial(st.get_scroll_serial() + 1);
@@ -823,8 +825,19 @@ impl Content {
 
     /// Respuesta de [`ContentActions::search`].
     pub fn page(&self, generation: u64, result: Result<Page, Failure>) {
+        crate::stamp!(
+            "search_page",
+            "gen={generation} vigente={} ok={} n={}",
+            u8::from(self.search.borrow().generation() == generation),
+            u8::from(result.is_ok()),
+            result.as_ref().map_or(0, |p| p.items.len())
+        );
         if self.search.borrow_mut().page(generation, result) {
             self.request_icons();
+            // Todos los iconos ya estaban en memoria: no hay nada que esperar.
+            if crate::timing::enabled() && self.icons_pending() == 0 {
+                crate::stamp!("search_icons_done", "cache=1");
+            }
             self.refresh();
         }
     }
@@ -1217,6 +1230,11 @@ impl Content {
 
     // --- Iconos ---
 
+    /// Iconos pedidos que aún no llegaron (solo para los sellos de `timing`).
+    fn icons_pending(&self) -> usize {
+        self.icons.borrow().values().filter(|i| i.as_ref().is_some_and(|i| i.source.is_none())).count()
+    }
+
     fn request_icons(&self) {
         let mut urls: Vec<String> = self.search.borrow().items.iter().filter_map(|p| p.icon_url.clone()).collect();
         if let Some(s) = self.sheet.borrow().as_ref()
@@ -1236,6 +1254,9 @@ impl Content {
     /// Resultado de [`ContentActions::load_icon`] (`None` = sin icono).
     pub fn icon_loaded(&self, url: &str, icon: Option<Rgba>) {
         self.icons.borrow_mut().insert(url.into(), icon.map(|i| Icon { source: Some(i), scaled: HashMap::new() }));
+        if crate::timing::enabled() && self.icons_pending() == 0 {
+            crate::stamp!("search_icons_done", "cache=0 n={}", self.icons.borrow().len());
+        }
         self.refresh();
     }
 

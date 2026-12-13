@@ -257,6 +257,7 @@ impl Worlds {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<WorldsState>();
         st.set_loading(false);
+        crate::stamp!("listed", "tab=mundos n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 st.set_error("".into());

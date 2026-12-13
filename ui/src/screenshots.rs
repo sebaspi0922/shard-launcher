@@ -239,6 +239,7 @@ impl Screenshots {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ScreenshotsState>();
         st.set_loading(false);
+        crate::stamp!("listed", "tab=capturas n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 st.set_error("".into());
@@ -308,6 +309,10 @@ impl Screenshots {
             }
             self.thumbs.borrow_mut().insert(path.to_owned(), img);
             self.refresh();
+            // `loaded`: la última miniatura pendiente ya está en pantalla.
+            if crate::timing::enabled() && self.pending.borrow().is_empty() {
+                crate::stamp!("loaded", "tab=capturas n={}", self.thumbs.borrow().len());
+            }
         } else if self.viewing.borrow().as_deref() == Some(path)
             && let Some(ui) = self.ui.upgrade()
         {

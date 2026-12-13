@@ -495,8 +495,10 @@ impl Controller {
     }
 
     pub fn set_instances(&self, list: Vec<Record>) {
+        let n = list.len();
         self.model.borrow_mut().set_all(list);
         self.refresh();
+        crate::timing::ready(n);
         // El nombre de la instancia del aviso puede haber llegado ahora.
         self.refresh_notices();
     }

@@ -358,6 +358,7 @@ impl Backups {
             return;
         }
         self.loading.set(false);
+        crate::stamp!("listed", "tab=copias n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 *self.list.borrow_mut() = list;
