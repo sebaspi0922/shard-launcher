@@ -453,7 +453,7 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
         if exclude.iter().any(|ex| name.starts_with(ex.as_str())) {
             continue;
         }
-        let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+        let Some(rel) = entry.enclosed_name() else {
             tracing::warn!(%name, "entrada insegura ignorada");
             continue;
         };
