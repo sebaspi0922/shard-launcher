@@ -3,7 +3,7 @@
 //! (`CurseforgeKey` en `components/curseforge_key.slint`) y borrarla. La
 //! clave va al llavero del sistema por el núcleo y nunca vuelve a la UI.
 //!
-//! Lo usan Contenido (estado vacío de CurseForge) y Ajustes → Integraciones.
+//! Lo usan Contenido (CurseForge solo sale con clave) y Ajustes → Integraciones.
 //! Quien necesite saber si hay clave se apunta con [`Keys::on_change`].
 
 use std::cell::{Cell, RefCell};

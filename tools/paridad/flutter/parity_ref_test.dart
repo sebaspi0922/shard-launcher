@@ -866,15 +866,6 @@ void main() {
         _contentBoxes(tester, title: contentEs.title, subtitle: contentEs.subtitle, results: '6 resultados'));
   });
 
-  testWidgets('content_curseforge_en', (tester) async {
-    final c = await pumpApp(tester, location: '/content', bridge: FakeBridge(language: 'en'));
-    final n = c.read(contentSearchProvider.notifier);
-    n.setFilters(c.read(contentSearchProvider).filters.copyWith(source: 'curseforge'));
-    await settle(tester);
-    await _capture(tester, 'content_curseforge_en',
-        _contentBoxes(tester, title: 'Content', subtitle: 'Mods, resource packs, shaders, datapacks and modpacks.'));
-  });
-
   testWidgets('project_sheet_es', (tester) async {
     final bridge = FakeBridge();
     await pumpApp(tester, location: '/content?instance=survival-amigos&kind=mod', bridge: bridge);

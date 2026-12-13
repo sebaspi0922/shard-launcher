@@ -1,7 +1,7 @@
 // Contenido (content_page.dart, project_sheet.dart, modpack_dialog.dart):
-// buscador de Modrinth y CurseForge con filtros y scroll infinito, destino
-// al entrar desde una instancia, ficha lateral con versiones e instalación,
-// e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
+// buscador de Modrinth (y de CurseForge si hay clave guardada) con filtros
+// y scroll infinito, destino al entrar desde una instancia, ficha lateral
+// con versiones e instalación, e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
 // de verdad: aquí solo hay vista.
 
 import { GroupItem } from "../components/group.slint";
@@ -71,8 +71,6 @@ export global ContentState {
     in property <[SelectOption]> mc-options;
     in property <[SelectOption]> loader-options;
     in property <[SelectOption]> sort-options;
-    // CurseForge sin clave.
-    in property <bool> needs-key;
     in property <bool> started;
     in property <bool> loading;
     in property <bool> has-error;
@@ -152,7 +150,6 @@ export global ContentState {
     callback import-modpack();
     callback back-to-instance();
     callback clear-target();
-    callback add-key();
     callback sheet-close();
     callback sheet-pick-instance(string);
     callback sheet-pick-world(string);
@@ -518,16 +515,19 @@ export component ContentPage inherits Rectangle {
         y: root.top + root.header-h - 48px;
         width: self.preferred-width;
         height: 48px;
-        VerticalLayout {
-            alignment: end;
-            Segments {
-                options: [{ value: "modrinth", label: "Modrinth" }, { value: "curseforge", label: "CurseForge" }];
-                selected: ContentState.source;
-                accessible-id: "source";
-                changed(v) => { ContentState.source-changed(v); }
+        // Sin clave de CurseForge solo se busca en Modrinth: no hay selector.
+        if CurseforgeKey.has-key: HorizontalLayout {
+            VerticalLayout {
+                alignment: end;
+                Segments {
+                    options: [{ value: "modrinth", label: "Modrinth" }, { value: "curseforge", label: "CurseForge" }];
+                    selected: ContentState.source;
+                    accessible-id: "source";
+                    changed(v) => { ContentState.source-changed(v); }
+                }
             }
+            Rectangle { width: 12px; }
         }
-        Rectangle { width: 12px; }
         OutlinedButton {
             text: @tr("modpackImport");
             icon: Icons.upload-file;
@@ -603,7 +603,7 @@ export component ContentPage inherits Rectangle {
         selected: ContentState.kind;
         changed(v) => { ContentState.kind-changed(v); }
     }
-    if ContentState.started && !ContentState.has-error && !ContentState.needs-key: Txt {
+    if ContentState.started && !ContentState.has-error: Txt {
         x: root.width - root.pad - self.width;
         y: root.pills-y + (36px - self.height) / 2;
         width: self.preferred-width;
@@ -619,17 +619,7 @@ export component ContentPage inherits Rectangle {
         y: root.body-y;
         width: root.avail;
         height: root.height - root.body-y;
-        if ContentState.needs-key: EmptyState {
-            icon: Icons.key;
-            title: @tr("cfKeyNeededTitle");
-            body: @tr("cfKeyNeededBody");
-            action: @tr("cfKeyAdd");
-            action-icon: Icons.key;
-            action-icon-size: 18px;
-            accessible-id: "empty";
-            act => { ContentState.add-key(); }
-        }
-        if !ContentState.needs-key && ContentState.items.length == 0 && ContentState.has-error: HorizontalLayout {
+        if ContentState.items.length == 0 && ContentState.has-error: HorizontalLayout {
             alignment: center;
             VerticalLayout {
                 alignment: center;
@@ -647,16 +637,16 @@ export component ContentPage inherits Rectangle {
                 }
             }
         }
-        if !ContentState.needs-key && ContentState.items.length == 0 && !ContentState.has-error && (ContentState.loading || !ContentState.started): Spinner {
+        if ContentState.items.length == 0 && !ContentState.has-error && (ContentState.loading || !ContentState.started): Spinner {
             accessible-id: "loading";
         }
-        if !ContentState.needs-key && ContentState.items.length == 0 && !ContentState.has-error && ContentState.started && !ContentState.loading: EmptyState {
+        if ContentState.items.length == 0 && !ContentState.has-error && ContentState.started && !ContentState.loading: EmptyState {
             icon: Icons.search-off;
             title: @tr("contentNoResultsTitle");
             body: @tr("contentNoResultsBody");
             accessible-id: "empty";
         }
-        if !ContentState.needs-key && ContentState.items.length > 0: list := Flickable {
+        if ContentState.items.length > 0: list := Flickable {
             property <length> grid-h: root.rows * (148px + 12px) - 12px;
             property <int> serial: ContentState.scroll-serial;
             changed serial => { self.content-y = 0; }
