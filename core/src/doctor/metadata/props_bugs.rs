@@ -369,6 +369,16 @@ fn maven_range() -> impl Strategy<Value = String> {
     ]
 }
 
+/// Un rango con un grupo bueno y una cola ilegible (`[1.21],[a`): su veredicto depende de
+/// la versión (`Some` si un grupo anterior la acepta, `None` si llega a la cola).
+fn maven_range_roto() -> impl Strategy<Value = String> {
+    (
+        maven_range(),
+        prop::sample::select(&[",[a", ",[1.20", ",[a,b)x"][..]),
+    )
+        .prop_map(|(r, tail)| format!("{r}{tail}"))
+}
+
 const LOADERS: [LoaderKind; 4] = [
     LoaderKind::Fabric,
     LoaderKind::Quilt,
@@ -427,9 +437,10 @@ fn comprobar_tabla(
         .find(|(l, m, i, _)| *l == loader && *m == mc && *i == id)
         .map(|(.., v)| *v);
     match extra {
+        // Solo ensancha un rechazo seguro: un rango ilegible (`None`) sigue sin decidirse.
         Some(extra) if dep.maven => {
-            let accepted = plain == Some(true) || dep.matches(extra) == Some(true);
-            prop_assert_eq!(got, Some(accepted));
+            let widened = plain == Some(false) && dep.matches(extra) == Some(true);
+            prop_assert_eq!(got, if widened { Some(true) } else { plain });
         }
         _ => prop_assert_eq!(got, plain),
     }
@@ -437,24 +448,29 @@ fn comprobar_tabla(
 }
 
 /// #67: sobre todas las combinaciones loader, Minecraft e id, y todos los rangos
-/// `[x]` con todas las versiones, la tabla solo ensancha en sus cinco filas. Es
-/// exhaustivo porque el espacio es pequeño y la fila que sobra o el loader de más
-/// (`(_, "1.21.1", "minecraft")`) se escapa a un muestreo aleatorio.
+/// `[x]` (y `[x],[a`, con cola ilegible) con todas las versiones, la tabla solo
+/// ensancha en sus cinco filas. Es exhaustivo porque el espacio es pequeño y la fila que sobra o el loader de más
+/// (`(_, "1.21.1", "minecraft")`) se escapa a un muestreo aleatorio. Llama a
+/// `platform_matches` (privada) porque `check` no deja elegir la versión de la plataforma;
+/// de punta a punta lo cubre `check_acepta_el_minecraft_equivalente_de_fml`.
 #[test]
 fn la_tabla_de_fml_no_ensancha_fuera_de_sus_filas() {
     for loader in LOADERS {
         for mc in MCS {
             for id in PLAT_IDS {
                 for x in VERSIONS {
-                    let dep = Rule {
-                        id: id.into(),
-                        versions: vec![format!("[{x}]")],
-                        maven: true,
-                    };
-                    for have in VERSIONS {
-                        comprobar_tabla((loader, mc, id), &dep, have).unwrap_or_else(|e| {
-                            panic!("{loader:?} {mc} {id}: [{x}] con {have}: {e}")
-                        });
+                    // Y el mismo rango con una cola ilegible: la tabla no lo rescata.
+                    for range in [format!("[{x}]"), format!("[{x}],[a")] {
+                        let dep = Rule {
+                            id: id.into(),
+                            versions: vec![range.clone()],
+                            maven: true,
+                        };
+                        for have in VERSIONS {
+                            comprobar_tabla((loader, mc, id), &dep, have).unwrap_or_else(|e| {
+                                panic!("{loader:?} {mc} {id}: {range} con {have}: {e}")
+                            });
+                        }
                     }
                 }
             }
@@ -470,7 +486,7 @@ proptest! {
     #[test]
     fn la_tabla_de_fml_solo_ensancha_en_sus_casos(
         combo in combination(),
-        range in maven_range(),
+        range in prop_oneof![5 => maven_range(), 1 => maven_range_roto()],
         maven in any::<bool>(),
         fabric_pred in prop::sample::select(&["*", ">=1.21", "1.21", "<1.20"][..]),
         have in prop::sample::select(&VERSIONS[..]),

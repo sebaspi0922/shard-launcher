@@ -295,7 +295,9 @@ mod props {
     }
 
     fn numeric() -> impl Strategy<Value = Numeric> {
-        prop::collection::vec((0u64..30, any::<bool>()), 1..5).prop_map(|c| {
+        // Componentes pequeños (a menudo 0): ahí `0.0.x` y `0.x` se distinguen de npm.
+        let component = prop_oneof![3 => 0u64..3, 1 => 0u64..30];
+        prop::collection::vec((component, any::<bool>()), 1..5).prop_map(|c| {
             Numeric(
                 c.iter().map(|x| x.0).collect(),
                 c.iter().map(|x| x.1).collect(),
@@ -382,11 +384,15 @@ mod props {
             mode in 0u8..8,
             at in 0usize..4,
             t_zero in any::<bool>(),
+            minor_zero in any::<bool>(),
         ) {
-            // Mucho 0.x: es donde npm y Fabric discrepan.
+            // Mucho 0.x y 0.0.x: es donde npm y Fabric discrepan.
             let mut t = t;
             if t_zero {
                 t.0[0] = 0;
+            }
+            if minor_zero && t.0.len() > 1 {
+                t.0[1] = 0;
             }
             // `v` nace de `t` (igual, un componente arriba o abajo, mismo prefijo con otra
             // cola): si fuera independiente casi nunca compartiría mayor y menor con `t`.
