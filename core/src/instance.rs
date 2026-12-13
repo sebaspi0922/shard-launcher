@@ -310,15 +310,7 @@ impl Core {
         if name.is_empty() {
             return Err(Error::InvalidInput("el nombre no puede estar vacío".into()));
         }
-        if new.game.loader == LoaderKind::Horizon {
-            // Una instancia Horizon apunta siempre a una build instalada.
-            let tag = new.game.loader_version.as_deref().ok_or_else(|| {
-                Error::InvalidInput(
-                    "una instancia Horizon necesita la build: usa `shard horizon create`".into(),
-                )
-            })?;
-            self.horizon_build(tag).await?;
-        }
+        self.validate_game(&new.game).await?;
         let id = self.reserve_instance_id(name).await?;
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
@@ -350,7 +342,8 @@ impl Core {
         .await
     }
 
-    /// Lee, modifica y guarda una instancia.
+    /// Lee, modifica y guarda una instancia. Si cambia el juego, el loader tiene que ser
+    /// compatible con la versión de Minecraft (`loader::check_game`); si no, no se guarda nada.
     pub async fn update_instance(
         &self,
         id: &str,
@@ -358,7 +351,21 @@ impl Core {
     ) -> Result<Instance> {
         let _guard = self.inner.instances_lock.lock().await;
         let mut instance = self.get_instance(id).await?;
+        let before = instance.game.clone();
         f(&mut instance);
+        let game = &mut instance.game;
+        // Las versiones de Forge y NeoForge son de una versión de Minecraft: si cambia y no
+        // se elige otra, se suelta y al lanzar se usa la más reciente (como en la UI).
+        if game.mc != before.mc
+            && game.loader_version == before.loader_version
+            && matches!(game.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+        {
+            game.loader_version = None;
+        }
+        // Solo lo que cambia: una instancia ya guardada puede seguir editándose.
+        if instance.game != before {
+            self.validate_game(&instance.game).await?;
+        }
         instance.id = id.to_owned();
         instance.schema = INSTANCE_SCHEMA;
         self.save_instance(&instance).await?;

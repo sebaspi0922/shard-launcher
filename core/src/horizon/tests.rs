@@ -286,6 +286,79 @@ async fn instancia_horizon_sin_build_instalada_se_rechaza() {
     assert_eq!(err.kind(), "version_not_found");
 }
 
+/// Importa la build falsa (Minecraft 26.3) y crea una instancia Horizon con ella.
+async fn instancia_horizon(core: &Core, dir: &Path) -> (InstalledBuild, Instance) {
+    let local = dir.join("nightly-x");
+    fake_build(&local);
+    let build = core
+        .import_horizon_build(&local, None, false)
+        .await
+        .unwrap();
+    let (instance, _) = core
+        .create_horizon_instance("H", &build.tag, false)
+        .await
+        .unwrap();
+    (build, instance.unwrap())
+}
+
+#[tokio::test]
+async fn instancia_horizon_siempre_con_la_mc_de_su_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let (build, instance) = instancia_horizon(&core, dir.path()).await;
+    assert_eq!(build.info.minecraft, "26.3");
+
+    // Crear con otra mc: se rechaza (la build manda).
+    let nueva = |mc: &str| NewInstance {
+        name: "otra".into(),
+        game: GameVersion {
+            mc: mc.into(),
+            loader: LoaderKind::Horizon,
+            loader_version: Some(build.tag.clone()),
+        },
+    };
+    let err = core.create_instance(nueva("1.8.9")).await.unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    core.create_instance(nueva("26.3")).await.unwrap();
+
+    // Cambiar mc a mano, apuntar a una build que no está o pasar a Horizon sin build.
+    let err = core
+        .update_instance(&instance.id, |i| i.game.mc = "1.8.9".into())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    let err = core
+        .update_instance(&instance.id, |i| {
+            i.game.loader_version = Some("nightly-no-existe".into());
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "version_not_found");
+    let fabric = core
+        .update_instance(&instance.id, |i| {
+            i.game.loader = LoaderKind::Fabric;
+            i.game.loader_version = None;
+        })
+        .await
+        .unwrap();
+    let err = core
+        .update_instance(&fabric.id, |i| i.game.loader = LoaderKind::Horizon)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+
+    // Nada de eso se guardó, y la actualización de build (que cambia las dos a la vez) sigue valiendo.
+    let guardada = core.get_instance(&instance.id).await.unwrap();
+    assert_eq!(guardada.game.loader, LoaderKind::Fabric);
+    core.update_instance(&instance.id, |i| {
+        i.game.loader = LoaderKind::Horizon;
+        i.game.loader_version = Some(build.tag.clone());
+        i.game.mc = build.info.minecraft.clone();
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn progreso_y_error_de_horizon_prepare() {
     let dir = tempfile::tempdir().unwrap();

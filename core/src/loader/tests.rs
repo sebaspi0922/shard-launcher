@@ -1,0 +1,248 @@
+//! Invariante: toda instancia guardada tiene un loader compatible con su versión
+//! de Minecraft. Se prueba por fuera (`create_instance` y `update_instance`, como
+//! los usan la CLI, MCP y la UI) con secuencias de cambios generadas.
+
+use std::sync::Arc;
+
+use proptest::prelude::*;
+
+use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::launcher::Core;
+use crate::proptest_util::config;
+use crate::secrets::MemoryStore;
+use crate::{Error, Options};
+
+/// Prefijo que NeoForge da a las compilaciones de `mc` (`1.21.1` → `21.1.`,
+/// `26.2` → `26.2.0.`). Escrito aparte de `neoforge_prefix` a propósito.
+fn prefijo(mc: &str) -> String {
+    let p: Vec<&str> = mc.split('.').collect();
+    let cola = p.get(2).copied().unwrap_or("0");
+    if p[0] == "1" {
+        format!("{}.{cola}.", p[1])
+    } else {
+        format!("{}.{}.{cola}.", p[0], p[1])
+    }
+}
+
+/// Lo que debe cumplir toda instancia guardada (la parte que no necesita red).
+fn coherente(g: &GameVersion) -> Result<(), String> {
+    match g.loader {
+        LoaderKind::Vanilla if g.loader_version.is_some() => {
+            Err("vanilla con loader_version".into())
+        }
+        // 1.20.1 usa el artefacto `forge` de NeoForge, con otra numeración.
+        LoaderKind::NeoForge if g.mc != "1.20.1" => match &g.loader_version {
+            Some(v) if !v.starts_with(&prefijo(&g.mc)) => {
+                Err(format!("neoforge {v} no es de {}", g.mc))
+            }
+            _ => Ok(()),
+        },
+        // Sin build instalada una instancia Horizon no puede existir.
+        LoaderKind::Horizon => Err("horizon sin build".into()),
+        _ => Ok(()),
+    }
+}
+
+const MCS: &[&str] = &["1.20.1", "1.21", "1.21.1", "1.21.4", "26.1", "26.2.1"];
+const VERSIONES: &[&str] = &[
+    "21.0.5", "21.1.77", "21.4.9", "26.1.0.3", "26.2.1.5", "47.1.106", "0.19.3",
+];
+
+fn mc() -> impl Strategy<Value = String> {
+    prop_oneof![
+        proptest::sample::select(MCS).prop_map(str::to_owned),
+        "1\\.(1[6-9]|2[0-1])(\\.[0-9])?",
+        "2[5-7]\\.[1-4](\\.[0-9])?",
+    ]
+}
+
+fn loader_version() -> impl Strategy<Value = Option<String>> {
+    prop_oneof![
+        Just(None),
+        proptest::sample::select(VERSIONES).prop_map(|v| Some(v.to_owned())),
+        "[0-9]{2}\\.[0-9]\\.[0-9]{1,3}".prop_map(Some),
+    ]
+}
+
+fn loader() -> impl Strategy<Value = LoaderKind> {
+    proptest::sample::select(vec![
+        LoaderKind::Vanilla,
+        LoaderKind::Fabric,
+        LoaderKind::Quilt,
+        LoaderKind::Forge,
+        LoaderKind::NeoForge,
+        LoaderKind::Horizon,
+    ])
+}
+
+fn game() -> impl Strategy<Value = GameVersion> {
+    (mc(), loader(), loader_version()).prop_map(|(mc, loader, loader_version)| GameVersion {
+        mc,
+        loader,
+        loader_version,
+    })
+}
+
+/// Los tres cambios de `shard instance set` sobre el juego de la instancia.
+#[derive(Debug, Clone)]
+enum Cambio {
+    Mc(String),
+    Loader(LoaderKind),
+    LoaderVersion(Option<String>),
+}
+
+fn cambio() -> impl Strategy<Value = Cambio> {
+    prop_oneof![
+        mc().prop_map(Cambio::Mc),
+        loader().prop_map(Cambio::Loader),
+        loader_version().prop_map(Cambio::LoaderVersion),
+    ]
+}
+
+async fn abrir(dir: &std::path::Path) -> Core {
+    Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap()
+}
+
+async fn aplicar(core: &Core, id: &str, c: Cambio) -> Result<Instance, Error> {
+    core.update_instance(id, move |i| match c {
+        Cambio::Mc(v) => i.game.mc = v,
+        Cambio::Loader(l) => {
+            i.game.loader = l;
+            i.game.loader_version = None;
+        }
+        Cambio::LoaderVersion(v) => i.game.loader_version = v,
+    })
+    .await
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+proptest! {
+    #![proptest_config(config(48))]
+
+    /// Crear y luego cambiar mc, loader y versión en cualquier orden: lo guardado
+    /// siempre es coherente; si el cambio se rechaza, la instancia queda como estaba.
+    #[test]
+    fn lo_guardado_siempre_es_coherente(
+        inicial in game(),
+        cambios in proptest::collection::vec(cambio(), 1..8),
+    ) {
+        let rt = runtime();
+        rt.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let core = abrir(dir.path()).await;
+            let creada = core
+                .create_instance(NewInstance { name: "x".into(), game: inicial.clone() })
+                .await;
+            let Ok(creada) = creada else { return Ok(()) };
+            let guardada = core.get_instance(&creada.id).await.unwrap();
+            prop_assert_eq!(coherente(&guardada.game), Ok(()), "crear {:?}", inicial);
+            for c in cambios {
+                let antes = core.get_instance(&creada.id).await.unwrap();
+                let r = aplicar(&core, &creada.id, c.clone()).await;
+                let despues = core.get_instance(&creada.id).await.unwrap();
+                prop_assert_eq!(
+                    coherente(&despues.game),
+                    Ok(()),
+                    "{:?} sobre {:?} dejó {:?}",
+                    c,
+                    antes.game,
+                    despues.game
+                );
+                if r.is_err() {
+                    prop_assert_eq!(&despues.game, &antes.game, "un cambio rechazado no guarda nada");
+                }
+            }
+            Ok(())
+        })?;
+    }
+}
+
+fn neoforge(mc: &str, v: &str) -> GameVersion {
+    GameVersion {
+        mc: mc.into(),
+        loader: LoaderKind::NeoForge,
+        loader_version: Some(v.into()),
+    }
+}
+
+#[tokio::test]
+async fn cambiar_mc_en_neoforge_suelta_la_version_del_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let i = core
+        .create_instance(NewInstance {
+            name: "pack".into(),
+            game: neoforge("1.21.1", "21.1.77"),
+        })
+        .await
+        .unwrap();
+    let i = aplicar(&core, &i.id, Cambio::Mc("1.21.4".into()))
+        .await
+        .unwrap();
+    assert_eq!(i.game.mc, "1.21.4");
+    assert_eq!(i.game.loader_version, None);
+    // Y queda guardado así.
+    assert_eq!(core.get_instance(&i.id).await.unwrap().game, i.game);
+}
+
+#[tokio::test]
+async fn crear_con_version_de_otro_minecraft_se_rechaza() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let err = core
+        .create_instance(NewInstance {
+            name: "pack".into(),
+            game: neoforge("1.21.4", "21.1.77"),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    let err = core
+        .create_instance(NewInstance {
+            name: "pack".into(),
+            game: GameVersion {
+                mc: "1.21.1".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: Some("21.1.77".into()),
+            },
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(core.list_instances().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn editar_otra_cosa_no_depende_del_estado_del_juego() {
+    // Una instancia ya incoherente (guardada por una versión anterior) sigue
+    // pudiendo jugarse y editarse: solo se valida lo que cambia en el juego.
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let i = core
+        .create_instance(NewInstance {
+            name: "vieja".into(),
+            game: neoforge("1.21.1", "21.1.77"),
+        })
+        .await
+        .unwrap();
+    let mut rota = i.clone();
+    rota.game.mc = "1.21.4".into();
+    core.save_instance(&rota).await.unwrap();
+    let i = core.record_play_session(&i.id, 60).await.unwrap();
+    assert_eq!(i.playtime_seconds, 60);
+    assert_eq!(i.game.mc, "1.21.4");
+    assert_eq!(i.game.loader_version.as_deref(), Some("21.1.77"));
+}

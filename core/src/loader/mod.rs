@@ -4,6 +4,9 @@
 pub mod fabric;
 pub mod forge;
 
+#[cfg(test)]
+mod tests;
+
 use serde::Serialize;
 
 use crate::instance::{GameVersion, LoaderKind};
@@ -74,6 +77,59 @@ impl Core {
             // Horizon no usa la cadena de versiones de Java (`Core::prepare_launch`).
             other => Err(unsupported(other)),
         }
+    }
+}
+
+/// Reglas de coherencia entre la versión de Minecraft y el loader que no necesitan red.
+///
+/// - Vanilla no tiene versión de loader.
+/// - Las compilaciones de NeoForge llevan la versión de Minecraft en el número
+///   (`21.1.x` es de 1.21.1); en 1.20.1 NeoForge usa otra numeración y no se comprueba.
+/// - Una instancia Horizon nombra su build (`Core::validate_game` mira que exista).
+///
+/// Forge no se puede comprobar sin la lista de versiones (red): ahí vale que al cambiar
+/// de Minecraft se suelte la versión (`Core::update_instance`).
+pub fn check_game(game: &GameVersion) -> Result<()> {
+    let bad = |msg: String| Err(Error::InvalidInput(msg));
+    match (game.loader, game.loader_version.as_deref()) {
+        (LoaderKind::Vanilla, Some(v)) => bad(format!(
+            "una instancia vanilla no tiene versión de loader (se pidió «{v}»)"
+        )),
+        (LoaderKind::NeoForge, Some(v)) if game.mc != "1.20.1" => {
+            match forge::neoforge_prefix(&game.mc) {
+                Some(prefix) if v.starts_with(&prefix) => Ok(()),
+                other => bad(format!(
+                    "NeoForge {v} no es de Minecraft {}: sus versiones empiezan por «{}»",
+                    game.mc,
+                    other.unwrap_or_else(|| "?".into())
+                )),
+            }
+        }
+        (LoaderKind::Horizon, None) => {
+            bad("una instancia Horizon necesita la build: usa `shard horizon create`".into())
+        }
+        _ => Ok(()),
+    }
+}
+
+impl Core {
+    /// `check_game` más lo que se sabe en disco: la build de Horizon existe y es de la
+    /// misma versión de Minecraft que dice la instancia.
+    pub(crate) async fn validate_game(&self, game: &GameVersion) -> Result<()> {
+        check_game(game)?;
+        if game.loader == LoaderKind::Horizon
+            && let Some(tag) = game.loader_version.as_deref()
+        {
+            let build = self.horizon_build(tag).await?;
+            if build.info.minecraft != game.mc {
+                return Err(Error::InvalidInput(format!(
+                    "la build de Horizon {tag} es de Minecraft {}, no de {}: la versión sale \
+                     de la build (`shard horizon update`)",
+                    build.info.minecraft, game.mc
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
