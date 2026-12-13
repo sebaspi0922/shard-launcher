@@ -6282,6 +6282,7 @@ dependencies = [
  "material-colors",
  "open",
  "png",
+ "proptest",
  "rfd",
  "serde_json",
  "slint",

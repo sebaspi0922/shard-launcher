@@ -95,3 +95,84 @@ pub(super) fn description(lang: &str, a: &PlannedAction) -> String {
         .collect::<Vec<_>>()
         .join(" · ")
 }
+
+#[cfg(test)]
+mod propiedades {
+    use std::collections::BTreeMap;
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed};
+
+    use super::render;
+
+    fn config(cases: u32) -> Config {
+        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    }
+
+    /// Un trozo de plantilla: texto sin `{` (puede llevar `}`) o un marcador.
+    #[derive(Clone, Debug)]
+    enum Trozo {
+        Texto(String),
+        Marca(&'static str),
+    }
+
+    fn plantilla() -> impl Strategy<Value = Vec<Trozo>> {
+        let trozo = prop_oneof![
+            "[^{]{0,6}".prop_map(Trozo::Texto),
+            prop::sample::select(vec!["a", "b", "c", "z"]).prop_map(Trozo::Marca),
+        ];
+        prop::collection::vec(trozo, 0..6)
+    }
+
+    /// Valores con llaves y con marcadores de la plantilla: no se reinterpretan.
+    fn valor() -> impl Strategy<Value = String> {
+        prop_oneof![
+            "\\PC{0,8}",
+            "[{}ab ]{0,8}",
+            Just("{b}".to_owned()),
+            Just("{a}{b}{c}".to_owned()),
+            Just("{".to_owned()),
+            Just("}".to_owned()),
+        ]
+    }
+
+    fn valores() -> impl Strategy<Value = BTreeMap<String, String>> {
+        prop::collection::btree_map(prop::sample::select(vec!["a", "b", "c"]).prop_map(str::to_owned), valor(), 3)
+    }
+
+    proptest! {
+        #![proptest_config(config(512))]
+
+        /// Cada marcador se sustituye una sola vez por su valor tal cual; si
+        /// hay uno sin valor, no hay texto (el llamador cae al del núcleo).
+        #[test]
+        fn render_pone_cada_valor_una_vez_y_sin_reinterpretarlo(trozos in plantilla(), vals in valores()) {
+            let texto: String = trozos
+                .iter()
+                .map(|t| match t {
+                    Trozo::Texto(s) => s.clone(),
+                    Trozo::Marca(n) => format!("{{{n}}}"),
+                })
+                .collect();
+            let esperado = trozos
+                .iter()
+                .map(|t| match t {
+                    Trozo::Texto(s) => Some(s.as_str()),
+                    Trozo::Marca(n) => vals.get(*n).map(String::as_str),
+                })
+                .collect::<Option<String>>();
+            prop_assert_eq!(render(&texto, |n| vals.get(n).cloned()), esperado);
+        }
+
+        /// Una llave que no se cierra no se interpola: ni texto a medias ni pánico.
+        #[test]
+        fn render_con_una_llave_sin_cerrar_no_da_texto(
+            antes in "[^{]{0,6}",
+            nombre in "[^{}]{0,6}",
+            vals in valores(),
+        ) {
+            let texto = format!("{antes}{{{nombre}");
+            prop_assert_eq!(render(&texto, |n| vals.get(n).cloned()), None);
+        }
+    }
+}
