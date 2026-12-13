@@ -916,9 +916,10 @@ mod tests {
                 .block_on(f)
         }
 
-        /// Nombres que chocan al pasar a id: mayúsculas, signos y números.
+        /// Nombres que chocan al pasar a id: mayúsculas, signos y números. Con
+        /// frecuencia salen tres que son el mismo nombre (`mismo`, `MISMO`, `Mismo`).
         fn nombre() -> impl Strategy<Value = String> {
-            (
+            let variado = (
                 prop::sample::select(vec!["mismo", "mi pack", "otro", "ñandú", "mi"]),
                 0usize..6,
             )
@@ -933,7 +934,22 @@ mod tests {
                         let primera = c.next().unwrap();
                         format!("{}{}", primera.to_uppercase(), c.as_str())
                     }
-                })
+                });
+            let triple =
+                prop::sample::select(vec!["mismo", "MISMO", "Mismo"]).prop_map(String::from);
+            prop_oneof![3 => variado, 2 => triple]
+        }
+
+        /// Nombres nuevos para renombrar: algunos son justo el comienzo del id de otra
+        /// instancia (`mi` frente a `mi-pack`), para que el nombre y el prefijo choquen.
+        fn renombres() -> impl Strategy<Value = Vec<(usize, &'static str)>> {
+            prop::collection::vec(
+                (
+                    0usize..8,
+                    prop::sample::select(vec!["mi", "mis", "ot", "mi-pa", "nan", "Otro", "pack"]),
+                ),
+                0..3,
+            )
         }
 
         /// Alterna mayúsculas según la máscara (se repite si es corta).
@@ -1017,6 +1033,8 @@ mod tests {
             Id(usize),
             Nombre(usize, Vec<bool>),
             Prefijo(usize, usize),
+            /// Un trozo del medio del id (no empieza en el principio).
+            Medio(usize, usize, usize),
             Texto(&'static str),
         }
 
@@ -1026,9 +1044,11 @@ mod tests {
                 ((0usize..8), prop::collection::vec(any::<bool>(), 1..8))
                     .prop_map(|(i, m)| Consulta::Nombre(i, m)),
                 ((0usize..8), 1usize..8).prop_map(|(i, n)| Consulta::Prefijo(i, n)),
+                ((0usize..8), 1usize..6, 1usize..5).prop_map(|(i, a, n)| Consulta::Medio(i, a, n)),
                 prop::sample::select(vec![
                     "nada", "zzz", "mi", "m", "mismo", "Mismo", "MISMO", "otro", "../x", "a/b",
-                    "mi pack", "Mi-Pack",
+                    "mi pack", "Mi-Pack", "pack", "ro-2", "ismo", "mis", "ot", "mi-pa", "nan",
+                    "Otro",
                 ])
                 .prop_map(Consulta::Texto),
             ]
@@ -1044,6 +1064,14 @@ mod tests {
                 Consulta::Prefijo(i, n) => {
                     elige(i).map_or("nada".into(), |(id, _)| id.chars().take(*n).collect())
                 }
+                Consulta::Medio(i, a, n) => elige(i).map_or("nada".into(), |(id, _)| {
+                    let trozo: String = id.chars().skip(*a).take(*n).collect();
+                    if trozo.is_empty() {
+                        "nada".into()
+                    } else {
+                        trozo
+                    }
+                }),
                 Consulta::Texto(t) => (*t).to_owned(),
             }
         }
@@ -1051,17 +1079,28 @@ mod tests {
         proptest! {
             #![proptest_config(config(48))]
 
-            /// B027: con cualquier mezcla de nombres repetidos, `find_instance` nunca
-            /// dice «no existe» si algo encaja, y si encaja más de una lista todas.
+            /// B027: con cualquier mezcla de nombres repetidos (y de instancias
+            /// renombradas), `find_instance` nunca dice «no existe» si algo encaja, y si
+            /// encaja más de una lista todas. El nombre gana al prefijo de id.
             #[test]
             fn resolver_instancias_ambiguas(
-                nombres in prop::collection::vec(nombre(), 0..6),
+                nombres in prop::collection::vec(nombre(), 0..8),
+                renombrar in renombres(),
                 q in consulta(),
             ) {
                 let (todas, q, real) = run(async {
                     let dir = tempfile::tempdir().unwrap();
                     let core = core(dir.path()).await;
-                    let todas = crear_todas(&core, &nombres).await;
+                    let mut todas = crear_todas(&core, &nombres).await;
+                    if !todas.is_empty() {
+                        for (k, nuevo) in &renombrar {
+                            let k = k % todas.len();
+                            core.update_instance(&todas[k].0, |i| i.name = (*nuevo).to_owned())
+                                .await
+                                .unwrap();
+                            todas[k].1 = (*nuevo).to_owned();
+                        }
+                    }
                     let q = texto(&q, &todas);
                     let real = observada(core.find_instance(&q).await);
                     (todas, q, real)
@@ -1185,13 +1224,17 @@ mod tests {
             ]
         }
 
-        /// Edad en segundos: reciente, en el límite de 30 días, caducada o con fecha futura.
+        /// Edad en segundos: reciente, cerca del límite de 30 días (hasta 1 día antes,
+        /// con 60 s de holgura para el reloj), caducada o con fecha futura (hasta 90 días).
         fn edad() -> impl Strategy<Value = i64> {
+            const R: i64 = TRASH_RETENTION_SECS;
             prop_oneof![
-                0..TRASH_RETENTION_SECS - 10,
-                Just(TRASH_RETENTION_SECS),
-                TRASH_RETENTION_SECS..3 * TRASH_RETENTION_SECS,
-                -86_400i64..0,
+                2 => 0..R - 86_400,
+                3 => R - 86_400..R - 60,
+                1 => prop::sample::select(vec![R - 86_400, R - 3_600, R - 60]),
+                1 => Just(R),
+                2 => R..3 * R,
+                2 => -3 * R..0,
             ]
         }
 
