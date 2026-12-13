@@ -130,7 +130,9 @@ impl Core {
     /// Paso 1 del login SISU: devuelve el código y deja el sondeo en una tarea
     /// cancelable al soltar `DeviceCode`.
     pub async fn begin_msa_login(&self) -> Result<DeviceCode> {
-        msa::begin_login(self.http().client()?.clone()).await
+        msa::begin_login(self.http().client()?.clone())
+            .await
+            .map_err(|e| self.http().offline_error(e))
     }
 
     /// Paso 2: espera al usuario, completa la cadena y guarda la cuenta.
@@ -199,7 +201,10 @@ impl Core {
     /// Usa el refresco perezoso del crate y persiste cualquier token renovado.
     async fn stored_msa_launch(&self, account: &Account) -> Result<JavaLaunchSession> {
         let manager = self.load_sisu_manager(account).await?;
-        let launch = manager.launch_session().await.map_err(msa::map_error)?;
+        let launch = manager
+            .launch_session()
+            .await
+            .map_err(|e| self.http().offline_error(msa::map_error(e)))?;
         ensure_expected_account(&launch, Some(&account.id))?;
         self.store_sisu_session(&account.id, &manager).await?;
         Ok(launch)

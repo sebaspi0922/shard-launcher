@@ -72,7 +72,7 @@ impl Http {
     /// petición (y se vuelve a probar, por si se arregló).
     pub fn new(cache_dir: PathBuf, offline: bool) -> Self {
         let client = OnceLock::new();
-        match build_client() {
+        match build_client(offline) {
             Ok(c) => {
                 let _ = client.set(c);
             }
@@ -100,12 +100,14 @@ impl Http {
         self
     }
 
-    /// El cliente HTTP; si aún no existe, se intenta crear otra vez.
+    /// El cliente HTTP; si aún no existe, se intenta crear otra vez. Con
+    /// `offline` es un cliente que no puede conectar con nada: también sirve
+    /// para el código de otros crates (SISU) que hace sus propias peticiones.
     pub fn client(&self) -> Result<&reqwest::Client> {
         if let Some(c) = self.client.get() {
             return Ok(c);
         }
-        let c = build_client()?;
+        let c = build_client(self.offline)?;
         Ok(self.client.get_or_init(|| c))
     }
 
@@ -113,14 +115,32 @@ impl Http {
         self.offline
     }
 
+    /// Un error de red cuando se trabaja sin red es, en realidad, `Offline`.
+    pub(crate) fn offline_error(&self, e: Error) -> Error {
+        match e {
+            Error::Network(ref n) if self.offline => Error::Offline {
+                url: n.url().map(ToString::to_string).unwrap_or_default(),
+            },
+            e => e,
+        }
+    }
+
     /// Envía la petición que construye `build`, reintentando errores de
     /// conexión, 429 y 5xx (no los de TLS ni certificados). Devuelve la última
-    /// respuesta sea cual sea su estado.
+    /// respuesta sea cual sea su estado. Con `offline` no sale nada: falla con
+    /// `Error::Offline`.
     pub async fn send(
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
     ) -> Result<Response> {
         let client = self.client()?;
+        if self.offline {
+            let url = build(client)
+                .build()
+                .map(|r| r.url().to_string())
+                .unwrap_or_default();
+            return Err(Error::Offline { url });
+        }
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -257,12 +277,25 @@ impl Http {
     }
 }
 
-fn build_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(60))
-        .build()
+        .read_timeout(Duration::from_secs(60));
+    if offline {
+        // Ni DNS ni proxy: ningún nombre se resuelve, así que nada conecta.
+        return builder.dns_resolver(SinRed).no_proxy().build();
+    }
+    builder.build()
+}
+
+/// Resolutor de nombres que siempre falla (modo `--offline`).
+struct SinRed;
+
+impl reqwest::dns::Resolve for SinRed {
+    fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async { Err("sin red (--offline)".into()) })
+    }
 }
 
 /// Errores que fallarían igual al repetir: TLS, certificados o el propio
@@ -510,6 +543,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(v, vec![7]);
+    }
+
+    #[tokio::test]
+    async fn offline_no_envia_nada_ni_con_el_cliente_a_pelo() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let offline = Http::new(dir.path().into(), true);
+
+        let url = format!("{}/x", server.uri().replace("127.0.0.1", "localhost"));
+        let err = offline.send(|c| c.get(&url)).await.unwrap_err();
+        assert!(
+            matches!(&err, Error::Offline { url: u } if *u == url),
+            "{err:?}"
+        );
+
+        // El cliente que se entrega a otros crates tampoco conecta.
+        let err = offline
+            .client()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
+        assert!(matches!(
+            offline.offline_error(err.into()),
+            Error::Offline { .. }
+        ));
+
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
