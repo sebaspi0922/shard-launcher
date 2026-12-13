@@ -1,0 +1,248 @@
+//! Propiedades de los topes al leer jars: los anidados repetidos se abren una
+//! sola vez, se abren como mucho `MAX_NESTED_JARS` por jar, el trabajo no
+//! depende de cuántas veces se repita un nombre (#46) y un archivo de
+//! metadatos que pasa de `MAX_ENTRY_BYTES` descomprimido se ignora (#46).
+
+use std::io::Cursor;
+
+use proptest::prelude::*;
+use serde_json::json;
+
+use super::tests::{fabric_jar, jar};
+use super::*;
+use crate::proptest_util::config;
+
+fn leer(file: &str, bytes: Vec<u8>) -> JarMeta {
+    read_archive(Cursor::new(bytes), file, true)
+}
+
+/// Los mods de un jar leído, o fallo si no era un zip.
+fn mods_de(j: &JarMeta) -> &[ModMeta] {
+    match j {
+        JarMeta::Mods { mods, .. } => mods,
+        JarMeta::Corrupt { error, .. } => panic!("jar roto: {error}"),
+    }
+}
+
+/// Lo que el mod principal del jar dice que cubre, ordenado.
+fn cubre(j: &JarMeta) -> Vec<(String, String)> {
+    let mut v = mods_de(j)[0].provides.clone();
+    v.sort();
+    v
+}
+
+/// Un jar fabric con el mismo id y la lista de jars anidados dada.
+fn con_anidados(id: &str, rutas: &[String], extra: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let meta = json!({
+        "id": id, "version": "1",
+        "jars": rutas.iter().map(|r| json!({"file": r})).collect::<Vec<_>>(),
+    })
+    .to_string();
+    let mut entries: Vec<(&str, &[u8])> = vec![("fabric.mod.json", meta.as_bytes())];
+    entries.extend(extra.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+    jar(&entries)
+}
+
+/// Qué hay detrás de un nombre de jar anidado.
+#[derive(Debug, Clone, Copy)]
+enum Anidado {
+    Valido,
+    NoEsZip,
+    NoExiste,
+}
+
+proptest! {
+    #![proptest_config(config(48))]
+
+    /// Un nombre repetido (y en cualquier orden) cuenta como uno: lo que cubre
+    /// el jar no tiene duplicados y solo depende de qué nombres hay, no de
+    /// cuántas veces ni en qué orden. Los anidados que no existen o no son
+    /// zip se saltan sin más. Vale con la lista de Fabric y con la de JarJar.
+    #[test]
+    fn los_anidados_repetidos_se_abren_una_vez(
+        pool in prop::collection::vec(
+            prop_oneof![
+                3 => Just(Anidado::Valido),
+                1 => Just(Anidado::NoEsZip),
+                1 => Just(Anidado::NoExiste),
+            ],
+            1..6,
+        ),
+        lista in prop::collection::vec(0usize..6, 1..400),
+        jarjar in any::<bool>(),
+    ) {
+        let ruta = |i: usize| format!("META-INF/jars/p{i}.jar");
+        let lista: Vec<usize> = lista.into_iter().map(|i| i % pool.len()).collect();
+        let mut extra: Vec<(String, Vec<u8>)> = Vec::new();
+        for (i, a) in pool.iter().enumerate() {
+            match a {
+                Anidado::Valido => extra.push((
+                    ruta(i),
+                    fabric_jar(json!({"id": format!("hoja{i}"), "version": "1.0"})),
+                )),
+                Anidado::NoEsZip => extra.push((ruta(i), b"no soy un zip".to_vec())),
+                Anidado::NoExiste => {}
+            }
+        }
+        let construir = |lista: &[usize]| {
+            let rutas: Vec<String> = lista.iter().map(|&i| ruta(i)).collect();
+            if jarjar {
+                let toml = "[[mods]]\nmodId=\"fuera\"\nversion=\"1\"\n";
+                let meta = json!({"jars": rutas.iter().map(|r| json!({"path": r})).collect::<Vec<_>>()})
+                    .to_string();
+                let mut entries: Vec<(&str, &[u8])> = vec![
+                    ("META-INF/mods.toml", toml.as_bytes()),
+                    ("META-INF/jarjar/metadata.json", meta.as_bytes()),
+                ];
+                entries.extend(extra.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+                jar(&entries)
+            } else {
+                con_anidados("fuera", &rutas, &extra)
+            }
+        };
+        let con_repetidos = cubre(&leer("fuera.jar", construir(&lista)));
+
+        let mut distintos = lista.clone();
+        distintos.sort();
+        distintos.dedup();
+        let una_vez = cubre(&leer("fuera.jar", construir(&distintos)));
+        prop_assert_eq!(&con_repetidos, &una_vez);
+
+        let esperado: Vec<(String, String)> = distintos
+            .iter()
+            .filter(|&&i| matches!(pool[i], Anidado::Valido))
+            .map(|i| (format!("hoja{i}"), "1.0".to_owned()))
+            .collect();
+        prop_assert_eq!(con_repetidos, esperado);
+    }
+
+    /// Un jar hostil que lista el mismo anidado cientos de veces en cada nivel
+    /// se lee en poco tiempo y cubre cada nivel una sola vez, hasta
+    /// `MAX_NESTING` niveles.
+    #[test]
+    fn una_cadena_con_repeticiones_termina(
+        repeticiones in prop::collection::vec(1usize..400, 1..6),
+    ) {
+        let mut nivel = fabric_jar(json!({"id": "hoja", "version": "1.0"}));
+        let mut ids = vec!["hoja".to_owned()];
+        for (i, &r) in repeticiones.iter().enumerate() {
+            let id = format!("nivel{i}");
+            nivel = con_anidados(
+                &id,
+                &vec!["META-INF/jars/x.jar".to_owned(); r],
+                &[("META-INF/jars/x.jar".to_owned(), nivel)],
+            );
+            ids.push(id);
+        }
+        // `ids` va de abajo arriba: el último es el principal; le quedan
+        // `MAX_NESTING` niveles de anidados por debajo.
+        ids.pop();
+        ids.reverse();
+        ids.truncate(MAX_NESTING as usize);
+        let mut esperado: Vec<(String, String)> = ids
+            .into_iter()
+            .map(|id| {
+                let version = if id == "hoja" { "1.0" } else { "1" };
+                (id, version.to_owned())
+            })
+            .collect();
+        esperado.sort();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(leer("hostil.jar", nivel)).unwrap());
+        let j = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("read_archive no terminó en 10 s");
+        prop_assert_eq!(cubre(&j), esperado);
+    }
+
+    /// Por jar se abren como mucho `MAX_NESTED_JARS` anidados, cuenten como
+    /// cuenten los niveles: `a` hojas distintas más un jar intermedio con `b`
+    /// hojas propias.
+    #[test]
+    fn se_abren_como_mucho_max_nested_jars(a in 0usize..400, b in 0usize..400) {
+        let hoja = |i: usize| (format!("META-INF/jars/h{i:04}.jar"), fabric_jar(json!({"id": format!("h{i}"), "version": "1"})));
+        let hojas_b: Vec<(String, Vec<u8>)> = (0..b).map(hoja).collect();
+        let rutas_b: Vec<String> = hojas_b.iter().map(|(n, _)| n.clone()).collect();
+        let intermedio = con_anidados("medio", &rutas_b, &hojas_b);
+
+        let mut extra: Vec<(String, Vec<u8>)> = (0..a).map(hoja).collect();
+        // El intermedio se abre el último (los nombres se ordenan).
+        extra.push(("META-INF/jars/zz.jar".to_owned(), intermedio));
+        let rutas: Vec<String> = extra.iter().map(|(n, _)| n.clone()).collect();
+        let j = leer("fuera.jar", con_anidados("fuera", &rutas, &extra));
+
+        let provistos = mods_de(&j)[0].provides.len();
+        prop_assert_eq!(provistos, (a + 1 + b).min(MAX_NESTED_JARS as usize));
+    }
+}
+
+/// Qué archivo de metadatos se llena hasta pasar el tope.
+#[derive(Debug, Clone, Copy)]
+enum Archivo {
+    Fabric,
+    Quilt,
+    Forge,
+    NeoForge,
+    /// El manifiesto da la versión de un mod de Forge (`${file.jarVersion}`).
+    Manifiesto,
+}
+
+fn archivo() -> impl Strategy<Value = Archivo> {
+    prop_oneof![
+        Just(Archivo::Fabric),
+        Just(Archivo::Quilt),
+        Just(Archivo::Forge),
+        Just(Archivo::NeoForge),
+        Just(Archivo::Manifiesto),
+    ]
+}
+
+/// Tamaños sin descomprimir: los bordes del tope y cualquiera hasta 4 MiB.
+fn tamano() -> impl Strategy<Value = u64> {
+    let tope = MAX_ENTRY_BYTES;
+    prop_oneof![Just(tope - 1), Just(tope), Just(tope + 1), 0..4 * tope,]
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// Los metadatos se leen si descomprimidos caben en `MAX_ENTRY_BYTES` y se
+    /// ignoran si no, sea cual sea el archivo (incluido el manifiesto) y lo
+    /// muy comprimida que esté la entrada (relleno de espacios: un zip bomb).
+    #[test]
+    fn un_metadato_solo_se_lee_si_cabe_en_el_tope(archivo in archivo(), tam in tamano()) {
+        let (nombre, base) = match archivo {
+            Archivo::Fabric => ("fabric.mod.json", json!({"id": "gordo", "version": "1.0"}).to_string()),
+            Archivo::Quilt => ("quilt.mod.json", json!({"quilt_loader": {"id": "gordo", "version": "1.0"}}).to_string()),
+            Archivo::Forge => ("META-INF/mods.toml", "[[mods]]\nmodId=\"gordo\"\nversion=\"1.0\"\n".to_owned()),
+            Archivo::NeoForge => ("META-INF/neoforge.mods.toml", "[[mods]]\nmodId=\"gordo\"\nversion=\"1.0\"\n".to_owned()),
+            Archivo::Manifiesto => ("META-INF/MANIFEST.MF", "Implementation-Version: 3.4.5\n".to_owned()),
+        };
+        // Un tamaño menor que el contenido mínimo no se puede construir.
+        let tam = tam.max(base.len() as u64) as usize;
+        let relleno = " ".repeat(tam - base.len());
+        let grande = format!("{base}{relleno}");
+        prop_assert_eq!(grande.len(), tam);
+        let cabe = tam as u64 <= MAX_ENTRY_BYTES;
+
+        let toml_manifiesto = "[[mods]]\nmodId=\"gordo\"\nversion=\"${file.jarVersion}\"\n";
+        let j = if matches!(archivo, Archivo::Manifiesto) {
+            leer("gordo.jar", jar(&[
+                ("META-INF/mods.toml", toml_manifiesto.as_bytes()),
+                (nombre, grande.as_bytes()),
+            ]))
+        } else {
+            leer("gordo.jar", jar(&[(nombre, grande.as_bytes())]))
+        };
+        let mods = mods_de(&j);
+        match archivo {
+            // Sin manifiesto legible el mod sigue ahí, sin versión.
+            Archivo::Manifiesto => {
+                prop_assert_eq!(mods.len(), 1);
+                prop_assert_eq!(mods[0].version.as_str(), if cabe { "3.4.5" } else { "" });
+            }
+            _ => prop_assert_eq!(mods.len(), usize::from(cabe)),
+        }
+    }
+}
