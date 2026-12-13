@@ -183,10 +183,14 @@ impl Core {
         while let Some(child) = chain.pop() {
             merged = child.merge_onto(merged);
         }
-        // El id y el del índice de assets acaban en rutas (`natives/<id>`,
-        // `versions/<id>/<id>.jar`, `assets/indexes/<id>.json`, `virtual/<id>`) y
-        // vienen de JSONs ajenos (perfiles `Custom` importados de `.minecraft`).
-        merged.check_path_names()?;
+        // El id sale de la carpeta pedida (ya validada por `version_json_path`), no
+        // del JSON: un `id` ajeno, aunque sea un nombre válido, apuntaría a la
+        // carpeta de otra versión (`versions/<id>`, `natives/<id>`). También es el
+        // `${version_name}` y el nombre del jar (`-DignoreList` de Forge 1.17+).
+        merged.id = id.to_owned();
+        // `assetIndex.id` acaba en rutas (`assets/indexes/<id>.json`, `virtual/<id>`)
+        // y viene de JSONs ajenos (perfiles `Custom` importados de `.minecraft`).
+        merged.check_asset_index_name()?;
         Ok(merged)
     }
 }

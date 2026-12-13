@@ -119,19 +119,14 @@ impl VersionInfo {
         self.java_version.as_ref().map_or(8, |j| j.major_version)
     }
 
-    /// Comprueba que `id` y `assetIndex.id` sirven de nombre de carpeta o
-    /// archivo: se usan para formar rutas dentro de la carpeta de datos.
-    pub fn check_path_names(&self) -> crate::Result<()> {
-        let names = std::iter::once(("id", self.id.as_str())).chain(
-            self.asset_index
-                .iter()
-                .map(|a| ("assetIndex.id", a.id.as_str())),
-        );
-        for (field, name) in names {
-            crate::paths::single_segment(name).map_err(|_| {
+    /// Comprueba que `assetIndex.id` sirve de nombre de archivo o carpeta
+    /// (`assets/indexes/<id>.json`, `virtual/<id>`).
+    pub fn check_asset_index_name(&self) -> crate::Result<()> {
+        if let Some(a) = &self.asset_index {
+            crate::paths::single_segment(&a.id).map_err(|_| {
                 crate::Error::InvalidPath(format!(
-                    "el JSON de versión {:?} trae un {field} no válido: {name:?}",
-                    self.id
+                    "el JSON de versión {:?} trae un assetIndex.id no válido: {:?}",
+                    self.id, a.id
                 ))
             })?;
         }
