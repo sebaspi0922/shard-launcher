@@ -928,3 +928,6 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod props;
+
+#[cfg(test)]
+mod props_bugs;
