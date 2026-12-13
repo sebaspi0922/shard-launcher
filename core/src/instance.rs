@@ -204,7 +204,16 @@ impl Core {
         while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
             let path = entry.path().join("instance.json");
             match read_json::<Instance>(&path).await {
-                Ok(Some(i)) => out.push(i),
+                Ok(Some(mut i)) => {
+                    // El id es el nombre de la carpeta, diga lo que diga el JSON
+                    // (una carpeta copiada a mano trae el id de la original).
+                    let Ok(folder) = entry.file_name().into_string() else {
+                        tracing::warn!(path = %path.display(), "carpeta con nombre no UTF-8; se omite");
+                        continue;
+                    };
+                    i.id = folder;
+                    out.push(i);
+                }
                 Ok(None) => {}
                 Err(e) => tracing::warn!(error = %e, "instancia ilegible"),
             }
@@ -217,10 +226,18 @@ impl Core {
         Ok(out)
     }
 
+    /// El id de la instancia es el de su carpeta (`id`), no el que diga su `instance.json`.
     pub async fn get_instance(&self, id: &str) -> Result<Instance> {
-        read_json(&self.instance_dir(id)?.join("instance.json"))
+        let mut i: Instance = read_json(&self.instance_dir(id)?.join("instance.json"))
             .await?
-            .ok_or_else(|| Error::InstanceNotFound(id.to_owned()))
+            .ok_or_else(|| Error::InstanceNotFound(id.to_owned()))?;
+        // En discos que no distinguen mayúsculas, `Mismo` abre la carpeta `mismo`:
+        // el id guardado es entonces el nombre real y se conserva (`find_instance`
+        // lo usa para no aceptar `Mismo` como id).
+        if !i.id.eq_ignore_ascii_case(id) {
+            i.id = id.to_owned();
+        }
+        Ok(i)
     }
 
     /// Busca por id exacto, nombre (sin distinguir mayúsculas) o prefijo único de id.
@@ -897,5 +914,192 @@ mod tests {
         assert!(reciente.join("game/mundo.dat").exists());
         assert!(sin_fecha.join("game/mundo.dat").exists());
         assert!(viejo_sin_fecha.join("game/mundo.dat").exists());
+    }
+
+    // --- Invariante: el id de cada instancia es el nombre de su carpeta y no se repite ---
+
+    fn copiar_carpeta(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let dest = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copiar_carpeta(&e.path(), &dest);
+            } else {
+                std::fs::copy(e.path(), dest).unwrap();
+            }
+        }
+    }
+
+    /// Nombres de las carpetas de `instances/` que tienen `instance.json`.
+    fn carpetas(core: &Core) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(core.paths().instances_dir())
+            .map(|rd| {
+                rd.map(|e| e.unwrap())
+                    .filter(|e| e.path().join("instance.json").is_file())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    /// El id de cada instancia listada es el de su carpeta, sin repetidos
+    /// (ni por mayúsculas), `get_instance` devuelve la misma y es un id válido.
+    async fn comprobar_ids(core: &Core) {
+        let listadas = core.list_instances().await.unwrap();
+        let mut ids: Vec<String> = listadas.iter().map(|i| i.id.clone()).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            carpetas(core),
+            "ids listados distintos de las carpetas"
+        );
+        let mut minusculas: Vec<String> = ids.iter().map(|i| i.to_lowercase()).collect();
+        minusculas.sort();
+        minusculas.dedup();
+        assert_eq!(minusculas.len(), ids.len(), "ids repetidos: {ids:?}");
+        for i in &listadas {
+            assert!(single_segment(&i.id).is_ok());
+            assert_eq!(i.id, slugify(&i.id), "id que no es un slug");
+            let otra = core.get_instance(&i.id).await.unwrap();
+            assert_eq!(otra.id, i.id);
+            assert_eq!(otra.name, i.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn carpeta_copiada_a_mano_tiene_su_propio_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = core
+            .create_instance(NewInstance {
+                name: "Survival".into(),
+                game: fabric(),
+            })
+            .await
+            .unwrap();
+        let instances = core.paths().instances_dir();
+        copiar_carpeta(&instances.join(&a.id), &instances.join("survival-copia"));
+
+        comprobar_ids(&core).await;
+        let copia = core.get_instance("survival-copia").await.unwrap();
+        assert_eq!(copia.id, "survival-copia");
+        assert_eq!(copia.name, "Survival");
+        // Borrar la copia no toca la original.
+        core.delete_instance("survival-copia").await.unwrap();
+        assert!(instances.join("survival/instance.json").is_file());
+        assert!(!instances.join("survival-copia").exists());
+        comprobar_ids(&core).await;
+    }
+
+    /// Un fallo al mover los backups deja la carpeta ya restaurada con otro id:
+    /// el id sigue siendo el de la carpeta.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restauracion_a_medias_conserva_el_id_de_la_carpeta() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let make = |name: &str| NewInstance {
+            name: name.into(),
+            game: fabric(),
+        };
+        let a = core.create_instance(make("Mundo")).await.unwrap();
+        let backups = core.paths().backups_dir();
+        std::fs::create_dir_all(backups.join(&a.id)).unwrap();
+        std::fs::write(backups.join(&a.id).join("b.zip"), "zip").unwrap();
+        let t = core.delete_instance(&a.id).await.unwrap();
+        // El id original se ocupa: al restaurar toca `mundo-2` y hay que mover los backups.
+        core.create_instance(make("Mundo")).await.unwrap();
+        std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let r = core.restore_instance(&t.trash_id).await;
+        std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if r.is_ok() {
+            return; // Con root los permisos no frenan el rename.
+        }
+        comprobar_ids(&core).await;
+        assert_eq!(core.get_instance("mundo-2").await.unwrap().id, "mundo-2");
+    }
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Crear(String),
+        CopiarCarpeta(usize),
+        Borrar(usize),
+        Restaurar(usize),
+    }
+
+    fn op() -> impl proptest::strategy::Strategy<Value = Op> {
+        use proptest::prelude::*;
+        prop_oneof![
+            3 => crate::proptest_util::weird_string().prop_map(Op::Crear),
+            2 => any::<usize>().prop_map(Op::CopiarCarpeta),
+            2 => any::<usize>().prop_map(Op::Borrar),
+            2 => any::<usize>().prop_map(Op::Restaurar),
+        ]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(24))]
+
+        /// Con cualquier secuencia de crear, copiar la carpeta a mano, borrar y restaurar,
+        /// el id de cada instancia es el nombre de su carpeta y no se repite.
+        #[test]
+        fn ids_siguen_a_las_carpetas(ops in proptest::collection::vec(op(), 1..10)) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core(dir.path()).await;
+                let instances = core.paths().instances_dir();
+                let mut copias = 0;
+                for op in ops {
+                    match op {
+                        Op::Crear(nombre) => {
+                            if let Ok(i) = core.create_instance(NewInstance { name: nombre, game: fabric() }).await {
+                                assert_eq!(i.id, i.id.to_lowercase());
+                            }
+                        }
+                        Op::CopiarCarpeta(n) => {
+                            let todas = carpetas(&core);
+                            if todas.is_empty() { continue; }
+                            copias += 1;
+                            let origen = &todas[n % todas.len()];
+                            copiar_carpeta(&instances.join(origen), &instances.join(format!("copia-{copias}")));
+                        }
+                        Op::Borrar(n) => {
+                            let todas = core.list_instances().await.unwrap();
+                            if todas.is_empty() { continue; }
+                            let id = todas[n % todas.len()].id.clone();
+                            let antes = carpetas(&core);
+                            core.delete_instance(&id).await.unwrap();
+                            // Solo desaparece la carpeta de ese id.
+                            let esperadas: Vec<_> = antes.into_iter().filter(|c| *c != id).collect();
+                            assert_eq!(carpetas(&core), esperadas);
+                        }
+                        Op::Restaurar(n) => {
+                            let papelera = core.list_trash().await.unwrap();
+                            if papelera.is_empty() { continue; }
+                            let t = &papelera[n % papelera.len()];
+                            let i = core.restore_instance(&t.trash_id).await.unwrap();
+                            assert!(carpetas(&core).contains(&i.id));
+                        }
+                    }
+                    comprobar_ids(&core).await;
+                }
+            });
+        }
+
+        /// `slugify` da siempre un id válido, estable y corto.
+        #[test]
+        fn slugify_da_ids_validos(nombre in crate::proptest_util::weird_string()) {
+            let s = slugify(&nombre);
+            proptest::prop_assert!(single_segment(&s).is_ok());
+            proptest::prop_assert_eq!(slugify(&s), s.clone());
+            proptest::prop_assert!(s.len() <= 48);
+            proptest::prop_assert!(s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+            proptest::prop_assert!(!s.starts_with('-') && !s.ends_with('-'));
+        }
     }
 }
