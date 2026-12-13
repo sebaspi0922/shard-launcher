@@ -321,36 +321,40 @@ fn destino_desde_una_instancia() {
     assert!(by_id(&a.ui, "target").is_empty());
 }
 
-fn curseforge_sin_clave() {
+fn curseforge_solo_con_clave() {
     let a = app("es");
     open_content(&a);
-    a.keys.state(false);
-    settle();
+    // `app()` arranca con clave: hay selector y CurseForge busca.
+    assert_eq!(by_id(&a.ui, "source").len(), 1);
     a.rec.take();
-    // Sin clave, CurseForge sale «Pronto» y no se puede elegir.
-    assert_eq!(by_label(&a.ui, "Pronto").len(), 1);
     click(&by_label(&a.ui, "CurseForge")[0]);
+    assert_eq!(searches(&a.rec), ["search curseforge mod «» 0 g2"]);
+    // Se quita la clave: no queda nada de CurseForge y se busca en Modrinth.
+    a.keys.cleared(Ok(()));
+    settle();
+    assert!(by_label(&a.ui, "CurseForge").is_empty());
+    assert!(by_id(&a.ui, "source").is_empty());
     assert_eq!(a.content.filters().source, "modrinth");
-    assert!(searches(&a.rec).is_empty(), "sin clave no se busca");
-    assert!(!a.ui.global::<ContentState>().get_needs_key());
-    // La clave del usuario se guarda desde Ajustes › Integraciones.
+    assert_eq!(searches(&a.rec), ["search modrinth mod «» 0 g3"]);
+    answer(&a);
+    // Sin clave, ni pidiéndolo por código se busca en CurseForge.
+    a.content.set_filters(Filters { source: "curseforge".into(), ..a.content.filters() }, false);
+    assert_eq!(a.content.filters().source, "modrinth");
+    assert!(searches(&a.rec).is_empty());
+    // La clave se guarda desde Ajustes › Integraciones; sin reiniciar,
+    // aparece el selector y CurseForge busca.
     a.ui.global::<CurseforgeKey>().invoke_open_dialog();
     settle();
-    assert!(a.ui.global::<CurseforgeKey>().get_dialog_open());
     type_text(&a.ui, "  abc123  ");
     click(&by_id(&a.ui, "filled").last().unwrap().clone());
     assert_eq!(a.rec.take(), ["set-key (6 caracteres)"]);
-    assert!(!a.ui.global::<CurseforgeKey>().get_dialog_open());
     a.keys.saved(Ok(()));
     settle();
     assert_eq!(toast(&a.ui), "Clave guardada");
-    // Con clave, CurseForge se puede elegir y busca.
-    assert!(by_label(&a.ui, "Pronto").is_empty());
-    a.rec.take();
+    assert_eq!(by_id(&a.ui, "source").len(), 1);
     click(&by_label(&a.ui, "CurseForge")[0]);
     assert_eq!(a.content.filters().source, "curseforge");
     assert_eq!(searches(&a.rec).len(), 1);
-    assert!(!a.ui.global::<ContentState>().get_needs_key());
     a.keys.saved(Err(fail()));
     assert!(a.ui.get_toast_error());
 }
@@ -552,7 +556,7 @@ fn contenido_y_servidores() {
     ficha_e_instalacion();
     ficha_con_la_instancia_de_inicio_y_respuesta_en_camino();
     destino_desde_una_instancia();
-    curseforge_sin_clave();
+    curseforge_solo_con_clave();
     modpacks();
     servidores_lista_y_entrar();
     servidores_dialogo();

@@ -1,7 +1,7 @@
 // Contenido (content_page.dart, project_sheet.dart, modpack_dialog.dart):
-// buscador de Modrinth y CurseForge con filtros y scroll infinito, destino
-// al entrar desde una instancia, ficha lateral con versiones e instalación,
-// e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
+// buscador de Modrinth (y de CurseForge si hay clave guardada) con filtros
+// y scroll infinito, destino al entrar desde una instancia, ficha lateral
+// con versiones e instalación, e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
 // de verdad: aquí solo hay vista.
 
 import { GroupItem } from "../components/group.slint";
@@ -71,8 +71,6 @@ export global ContentState {
     in property <[SelectOption]> mc-options;
     in property <[SelectOption]> loader-options;
     in property <[SelectOption]> sort-options;
-    // CurseForge sin clave.
-    in property <bool> needs-key;
     in property <bool> started;
     in property <bool> loading;
     in property <bool> has-error;
@@ -152,7 +150,6 @@ export global ContentState {
     callback import-modpack();
     callback back-to-instance();
     callback clear-target();
-    callback add-key();
     callback sheet-close();
     callback sheet-pick-instance(string);
     callback sheet-pick-world(string);
@@ -356,16 +353,12 @@ component ProjectCard inherits ListCell {
 }
 
 // Modrinth | CurseForge (SegmentedButton compacto, sin marca): segmentos
-// iguales, el elegido con el contenedor del acento. `soon` es el valor de un
-// segmento que aún no se puede usar: sale apagado, con la etiqueta
-// `soon-label` encima, y no se elige.
+// iguales, el elegido con el contenedor del acento.
 component Segments inherits Rectangle {
     property <int> destination: -1;
     in property <[{ value: string, label: string, icon: string }]> options;
     in property <string> selected;
     in property <bool> enabled: true;
-    in property <string> soon;
-    in property <string> soon-label;
     callback changed(string);
     property <length> pad: 12px;
     property <length> seg: max(m0.preferred-width, m1.preferred-width) + 2 * pad + (options[0].icon != "" ? 24px : 0);
@@ -387,18 +380,17 @@ component Segments inherits Rectangle {
             target <=> root.destination;
             inset: 4px;
             selected: o.value == root.selected;
-            available: root.enabled && o.value != root.soon;
+            available: root.enabled;
             clicked => { root.pick(o.value); }
             property <bool> on: self.selected;
             x: i * root.seg;
             width: root.seg;
-            background: on ? Palette.accent-container : seg-ta.has-hover && self.available ? Palette.surface2 : Palette.surface1;
+            background: on ? Palette.accent-container : seg-ta.has-hover && root.enabled ? Palette.surface2 : Palette.surface1;
             animate background { duration: Theme.fast; }
             accessible-role: button;
             accessible-label: o.label;
             accessible-checkable: true;
             accessible-checked: on;
-            accessible-enabled: self.available;
             accessible-id: "segment";
             accessible-action-default => { root.pick(o.value); }
             if i > 0: Rectangle { x: 0; width: 1px; background: Palette.border; }
@@ -409,34 +401,14 @@ component Segments inherits Rectangle {
                 Txt {
                     text: o.label;
                     style: on ? Type.title-small : Type.label-medium;
-                    color: on ? Palette.on-accent-container : o.value == root.soon ? Palette.text-muted : Palette.text-secondary;
+                    color: on ? Palette.on-accent-container : Palette.text-secondary;
                     y: (parent.height - self.height) / 2;
                 }
             }
-            seg-ta := TouchArea { enabled: parent.available; mouse-cursor: pointer; clicked => { parent.press(); } }
-        }
-    }
-    // Etiqueta «Pronto» sobre el borde del segmento apagado (fuera de `box`,
-    // que recorta, y sin cambiar el ancho de los segmentos).
-    if root.soon != "": Rectangle {
-        x: (root.options[0].value == root.soon ? 1 : 2) * root.seg - self.width - 6px;
-        y: -4px;
-        width: soon-txt.preferred-width + 12px;
-        height: 16px;
-        border-radius: self.height / 2;
-        background: Palette.surface2;
-        border-width: 1px;
-        border-color: Palette.border;
-        soon-txt := Txt {
-            text: root.soon-label;
-            style: Type.label-small;
-            color: Palette.text-secondary;
+            seg-ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { parent.press(); } }
         }
     }
     function pick(v: string) {
-        if v == root.soon {
-            return;
-        }
         if root.selected != v {
             root.changed(v);
         }
@@ -543,20 +515,19 @@ export component ContentPage inherits Rectangle {
         y: root.top + root.header-h - 48px;
         width: self.preferred-width;
         height: 48px;
-        VerticalLayout {
-            alignment: end;
-            Segments {
-                options: [{ value: "modrinth", label: "Modrinth" }, { value: "curseforge", label: "CurseForge" }];
-                selected: ContentState.source;
-                // Sin clave guardada, CurseForge queda «Pronto» (la clave de
-                // Shard está pedida); con la del usuario se puede elegir.
-                soon: CurseforgeKey.has-key ? "" : "curseforge";
-                soon-label: @tr("sourceSoon");
-                accessible-id: "source";
-                changed(v) => { ContentState.source-changed(v); }
+        // Sin clave de CurseForge solo se busca en Modrinth: no hay selector.
+        if CurseforgeKey.has-key: HorizontalLayout {
+            VerticalLayout {
+                alignment: end;
+                Segments {
+                    options: [{ value: "modrinth", label: "Modrinth" }, { value: "curseforge", label: "CurseForge" }];
+                    selected: ContentState.source;
+                    accessible-id: "source";
+                    changed(v) => { ContentState.source-changed(v); }
+                }
             }
+            Rectangle { width: 12px; }
         }
-        Rectangle { width: 12px; }
         OutlinedButton {
             text: @tr("modpackImport");
             icon: Icons.upload-file;
@@ -632,7 +603,7 @@ export component ContentPage inherits Rectangle {
         selected: ContentState.kind;
         changed(v) => { ContentState.kind-changed(v); }
     }
-    if ContentState.started && !ContentState.has-error && !ContentState.needs-key: Txt {
+    if ContentState.started && !ContentState.has-error: Txt {
         x: root.width - root.pad - self.width;
         y: root.pills-y + (36px - self.height) / 2;
         width: self.preferred-width;
@@ -648,17 +619,7 @@ export component ContentPage inherits Rectangle {
         y: root.body-y;
         width: root.avail;
         height: root.height - root.body-y;
-        if ContentState.needs-key: EmptyState {
-            icon: Icons.key;
-            title: @tr("cfKeyNeededTitle");
-            body: @tr("cfKeyNeededBody");
-            action: @tr("cfKeyAdd");
-            action-icon: Icons.key;
-            action-icon-size: 18px;
-            accessible-id: "empty";
-            act => { ContentState.add-key(); }
-        }
-        if !ContentState.needs-key && ContentState.items.length == 0 && ContentState.has-error: HorizontalLayout {
+        if ContentState.items.length == 0 && ContentState.has-error: HorizontalLayout {
             alignment: center;
             VerticalLayout {
                 alignment: center;
@@ -676,16 +637,16 @@ export component ContentPage inherits Rectangle {
                 }
             }
         }
-        if !ContentState.needs-key && ContentState.items.length == 0 && !ContentState.has-error && (ContentState.loading || !ContentState.started): Spinner {
+        if ContentState.items.length == 0 && !ContentState.has-error && (ContentState.loading || !ContentState.started): Spinner {
             accessible-id: "loading";
         }
-        if !ContentState.needs-key && ContentState.items.length == 0 && !ContentState.has-error && ContentState.started && !ContentState.loading: EmptyState {
+        if ContentState.items.length == 0 && !ContentState.has-error && ContentState.started && !ContentState.loading: EmptyState {
             icon: Icons.search-off;
             title: @tr("contentNoResultsTitle");
             body: @tr("contentNoResultsBody");
             accessible-id: "empty";
         }
-        if !ContentState.needs-key && ContentState.items.length > 0: list := Flickable {
+        if ContentState.items.length > 0: list := Flickable {
             property <length> grid-h: root.rows * (148px + 12px) - 12px;
             property <int> serial: ContentState.scroll-serial;
             changed serial => { self.content-y = 0; }

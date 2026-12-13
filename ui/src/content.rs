@@ -1,7 +1,7 @@
-//! Contenido (content/*.dart): buscador de Modrinth y CurseForge con filtros
-//! y scroll infinito, ficha del proyecto con sus versiones, instalación en
-//! una instancia (con destino fijo al entrar desde una instancia), modpacks
-//! con progreso y la clave de API de CurseForge.
+//! Contenido (content/*.dart): buscador de Modrinth (y de CurseForge si hay
+//! clave guardada) con filtros y scroll infinito, ficha del proyecto con sus
+//! versiones, instalación en una instancia (con destino fijo al entrar desde
+//! una instancia), modpacks con progreso y la clave de API de CurseForge.
 //!
 //! La lógica pura (filtros, búsqueda por generaciones, formatos) va arriba y
 //! tiene tests; `Content` corre en el hilo de la UI, copia el estado a
@@ -718,11 +718,6 @@ impl Content {
         on!(st, on_import_modpack, |c| c.open_modpack(None, ""));
         on!(st, on_back_to_instance, |c| c.back_to_instance());
         on!(st, on_clear_target, |c| c.clear_target());
-        on!(st, on_add_key, |c| {
-            if let Some(ui) = c.ui() {
-                ui.global::<crate::CurseforgeKey>().invoke_open_dialog();
-            }
-        });
         on!(st, on_sheet_close, |c| c.close_sheet());
         on!(st, on_sheet_pick_instance, |c, id| c.sheet_instance(&id));
         on!(st, on_sheet_pick_world, |c, w| c.sheet_world(&w));
@@ -765,11 +760,6 @@ impl Content {
 
     fn fetch(&self, generation: u64, offset: u32) {
         let f = self.search.borrow().filters.clone();
-        if f.source == "curseforge" && self.has_key.get() == Some(false) {
-            // Sin clave no se busca: se ve el aviso (la respuesta sería un error).
-            self.search.borrow_mut().page(generation, Ok(Page { items: vec![], total: 0 }));
-            return;
-        }
         self.actions.search(&f, offset, generation);
     }
 
@@ -780,7 +770,11 @@ impl Content {
         self.set_filters(f, debounce);
     }
 
-    pub fn set_filters(&self, f: Filters, debounce: bool) {
+    pub fn set_filters(&self, mut f: Filters, debounce: bool) {
+        // Sin clave de CurseForge solo se busca en Modrinth.
+        if f.source == "curseforge" && self.has_key.get() != Some(true) {
+            f.source = "modrinth".into();
+        }
         let generation = self.search.borrow_mut().set_filters(f);
         let Some(g) = generation else { return };
         if let Some(ui) = self.ui() {
@@ -1211,13 +1205,12 @@ impl Content {
 
     // --- Clave de CurseForge ---
 
-    /// Se supo si hay clave (`curseforge::Keys::on_change`). Con CurseForge
-    /// elegido, la búsqueda vuelve a empezar.
+    /// Se supo si hay clave (`curseforge::Keys::on_change`). Si se quitó con
+    /// CurseForge elegido, la búsqueda pasa a Modrinth.
     pub fn key_state(&self, has: bool) {
-        let was = self.has_key.replace(Some(has));
-        let retry = was != Some(has) && self.search.borrow().filters.source == "curseforge" && self.search.borrow().started;
-        if retry {
-            self.retry();
+        self.has_key.set(Some(has));
+        if !has && self.search.borrow().filters.source == "curseforge" {
+            self.set_filters(self.filters(), false);
         }
         self.refresh();
     }
@@ -1315,8 +1308,6 @@ impl Content {
         let sort_opts: Vec<SelectOption> = SORTS.iter().map(|x| plain_option(x, &t(sort_key(x)))).collect();
         st.set_sort_options(ModelRc::from(Rc::new(VecModel::from(sort_opts))));
 
-        let needs_key = f.source == "curseforge" && self.has_key.get() != Some(true);
-        st.set_needs_key(needs_key);
         st.set_started(s.started);
         st.set_loading(s.loading);
         st.set_has_error(s.error.is_some());

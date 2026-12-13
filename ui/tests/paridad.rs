@@ -122,8 +122,16 @@ fn styled(c: &Controller, ui: &MainWindow, style: Style) {
     home(c, ui);
 }
 
+/// Contenido con clave de CurseForge guardada: la app Flutter siempre enseña
+/// el selector Modrinth | CurseForge; Slint, solo con clave.
+fn with_key(c: &Ctx) {
+    c.ui.global::<shard_ui::CurseforgeKey>().set_has_key(true);
+    c.content.key_state(true);
+}
+
 /// Contenido con la búsqueda respondida (FakeBridge) y los iconos cargados.
 fn content_ready(c: &Ctx) {
+    with_key(c);
     c.ui.set_route(Route::Content);
     c.content.shown();
     answer_search(c);
@@ -142,6 +150,7 @@ fn answer_search(c: &Ctx) {
 /// `/content?instance=survival-amigos&kind=mod`: como en Flutter, el destino
 /// se configura antes de que lleguen las instancias (filtros sin versión).
 fn content_target(c: &Ctx) {
+    with_key(c);
     c.content.open_for("survival-amigos", Some("mod"), None);
     c.ctl.set_instances(fixtures::sample_instances());
     c.content.installed_loaded("survival-amigos", fixtures::sample_installed());
@@ -424,16 +433,6 @@ const SCENES: &[Scene] = &[
     // Fase 4: contenido y servidores.
     Scene { name: "content_search_es", lang: "es", language: Some("es"), setup: content_ready },
     Scene { name: "content_target_es", lang: "es", language: Some("es"), setup: content_target },
-    Scene {
-        name: "content_curseforge_en",
-        lang: "en", language: Some("en"),
-        setup: |c| {
-            c.content.key_state(false);
-            content_ready(c);
-            let f = shard_ui::content::Filters { source: "curseforge".into(), ..c.content.filters() };
-            c.content.set_filters(f, false);
-        },
-    },
     Scene {
         name: "project_sheet_es",
         lang: "es", language: Some("es"),
