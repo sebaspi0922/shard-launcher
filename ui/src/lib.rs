@@ -41,6 +41,7 @@ mod slot;
 pub mod servers;
 pub mod skins;
 pub mod theme;
+pub mod timing;
 pub mod window;
 
 // Fase 3: detalle de instancia, sus pestañas y los diálogos de instancias.

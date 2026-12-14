@@ -20,7 +20,7 @@ use super::metadata::{JarMeta, ModMeta};
 use super::resolve::read_mods_dir;
 use super::{Category, Diagnosis, FixAction, Severity, list_mods};
 use crate::events::Event;
-use crate::fsutil::{blocking, read_json, write_json};
+use crate::fsutil::{blocking, read_json, write_atomic, write_json};
 use crate::launch::LaunchOptions;
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -328,6 +328,15 @@ fn owner_alive(snap: &Snapshot) -> bool {
         .is_some_and(|p| p.start_time() as i64 <= snap.created_at)
 }
 
+/// Copia `from` sobre `to` sin dejar `to` a medias: lo escribe en un temporal y
+/// lo renombra (como el resto de ajustes que el juego lee al arrancar).
+async fn copy_atomic(from: &Path, to: &Path) -> Result<()> {
+    let bytes = tokio::fs::read(from)
+        .await
+        .map_err(|e| Error::io(from, e))?;
+    write_atomic(to, &bytes).await
+}
+
 async fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     let (from, to) = (from.to_path_buf(), to.to_path_buf());
     blocking(move || copy_dir_sync(&from, &to)).await
@@ -457,9 +466,7 @@ impl Core {
         for f in SNAPSHOT_FILES {
             let saved = dir.join(f);
             if tokio::fs::try_exists(&saved).await.unwrap_or(false) {
-                tokio::fs::copy(&saved, game_dir.join(f))
-                    .await
-                    .map_err(|e| Error::io(&saved, e))?;
+                copy_atomic(&saved, &game_dir.join(f)).await?;
             }
         }
         let saved_config = dir.join("config");
@@ -567,9 +574,7 @@ impl Core {
             for f in SNAPSHOT_FILES {
                 let saved = snap_dir.join(f);
                 if tokio::fs::try_exists(&saved).await.unwrap_or(false) {
-                    tokio::fs::copy(&saved, game_dir.join(f))
-                        .await
-                        .map_err(|e| Error::io(&saved, e))?;
+                    copy_atomic(&saved, &game_dir.join(f)).await?;
                 }
             }
             set_enabled(&mods_dir, &enabled, set).await?;
