@@ -757,3 +757,155 @@ mod tests {
         assert!(b.take().is_empty());
     }
 }
+
+/// Propiedades: la consola no pierde, inventa ni reordena líneas.
+#[cfg(test)]
+mod propiedades {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed, TestCaseError};
+
+    use super::*;
+
+    fn config(cases: u32) -> Config {
+        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    }
+
+    /// Qué le llega al agrupador: una ráfaga de líneas de una partida (a
+    /// veces más de un lote) o el vaciado.
+    #[derive(Clone, Debug)]
+    enum Op {
+        Rafaga { game: u64, n: usize, stderr: bool },
+        Take,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        let n = prop_oneof![6 => 1usize..5, 2 => 150usize..260, 1 => Just(BATCH), 1 => Just(2 * BATCH + 1)];
+        prop_oneof![
+            4 => (0u64..3, n, any::<bool>()).prop_map(|(game, n, stderr)| Op::Rafaga { game, n, stderr }),
+            1 => Just(Op::Take),
+        ]
+    }
+
+    /// Apunta lo entregado por partida; devuelve cuántas líneas eran.
+    fn entregar(batches: Vec<Batch>, recibido: &mut HashMap<u64, Vec<RawLine>>) -> Result<usize, TestCaseError> {
+        let mut n = 0;
+        for (game, lines) in batches {
+            prop_assert!(!lines.is_empty(), "lote vacío de la partida {}", game);
+            prop_assert!(lines.len() <= BATCH, "lote de {} líneas", lines.len());
+            n += lines.len();
+            recibido.entry(game).or_default().extend(lines);
+        }
+        Ok(n)
+    }
+
+    /// Textos que fuerzan niveles distintos, continuaciones incluidas.
+    fn texto() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("[10:00:00] [main/ERROR]: fallo".to_owned()),
+            Just("[10:00:00] [main/WARN]: aviso".to_owned()),
+            Just("[10:00:00] [main/INFO]: dato".to_owned()),
+            Just("[10:00:00] [main/DEBUG]: traza".to_owned()),
+            Just("\tat net.minecraft.Foo(Foo.java:1)".to_owned()),
+            Just("Caused by: java.lang.Boom".to_owned()),
+            Just("... 12 more".to_owned()),
+            Just("java.io.IOException: disco".to_owned()),
+            Just("salida suelta".to_owned()),
+            "[ -~]{0,12}",
+        ]
+    }
+
+    fn lineas() -> impl Strategy<Value = Vec<RawLine>> {
+        prop::collection::vec((texto(), any::<bool>()).prop_map(|(t, e)| RawLine::new(t, e)), 0..12)
+    }
+
+    /// Qué le llega al búfer.
+    #[derive(Clone, Debug)]
+    enum OpBufer {
+        Push(Vec<RawLine>),
+        Clear,
+    }
+
+    proptest! {
+        #![proptest_config(config(64))]
+
+        /// Con varias partidas a la vez y vaciados en cualquier momento, lo
+        /// entregado de cada partida son sus líneas, enteras y en orden, y
+        /// hay plazo de vaciado justo mientras quede algo pendiente.
+        #[test]
+        fn el_agrupador_entrega_cada_partida_entera_y_en_orden(ops in prop::collection::vec(op(), 0..24)) {
+            let t0 = Instant::now();
+            let mut b = Batcher::default();
+            let mut recibido: HashMap<u64, Vec<RawLine>> = HashMap::new();
+            let mut esperado: HashMap<u64, Vec<RawLine>> = HashMap::new();
+            let mut pendientes = 0usize;
+            let mut numero = 0u64;
+            for op in &ops {
+                match op {
+                    Op::Rafaga { game, n, stderr } => {
+                        for _ in 0..*n {
+                            numero += 1;
+                            let line = RawLine::new(format!("línea {numero}"), *stderr);
+                            esperado.entry(*game).or_default().push(line.clone());
+                            pendientes += 1;
+                            let stream = if *stderr { LogStream::Stderr } else { LogStream::Stdout };
+                            if let Some(batch) = b.push(*game, stream, line.text, t0 + Duration::from_millis(numero)) {
+                                pendientes -= entregar(vec![batch], &mut recibido)?;
+                            }
+                            prop_assert_eq!(b.deadline().is_some(), pendientes > 0, "plazo de vaciado tras la línea {}", numero);
+                        }
+                    }
+                    Op::Take => {
+                        pendientes -= entregar(b.take(), &mut recibido)?;
+                        prop_assert_eq!(b.deadline(), None, "plazo de vaciado tras vaciar");
+                    }
+                }
+            }
+            pendientes -= entregar(b.take(), &mut recibido)?;
+            prop_assert_eq!(pendientes, 0);
+            prop_assert_eq!(recibido, esperado);
+        }
+
+        /// Tras cualquier secuencia de altas y vaciados: nunca pasa de su
+        /// tope, se queda con las últimas líneas en orden, lo descartado es
+        /// justo lo que sobra, los niveles son los de leer el flujo entero y
+        /// los contadores son los de recontar lo que hay.
+        #[test]
+        fn el_bufer_conserva_las_ultimas_y_sus_cuentas(
+            capacidad in 1usize..40,
+            ops in prop::collection::vec(prop_oneof![5 => lineas().prop_map(OpBufer::Push), 1 => Just(OpBufer::Clear)], 0..40),
+        ) {
+            let mut b = Buffer::new(capacidad);
+            // Lo que debería haber desde el último vaciado, con su nivel.
+            let mut flujo: Vec<(String, Level)> = Vec::new();
+            for op in ops {
+                match op {
+                    OpBufer::Clear => {
+                        b.clear();
+                        flujo.clear();
+                    }
+                    OpBufer::Push(nuevas) => {
+                        let mut previo = flujo.last().map(|(_, l)| *l);
+                        for l in &nuevas {
+                            let nivel = parse_level(&l.text, previo, l.stderr);
+                            previo = Some(nivel);
+                            flujo.push((l.text.clone(), nivel));
+                        }
+                        let descartadas = b.push(nuevas);
+                        let sobran = flujo.len().saturating_sub(capacidad);
+                        prop_assert_eq!(descartadas, sobran, "descartadas de más o de menos");
+                        flujo.drain(..sobran);
+                    }
+                }
+                prop_assert!(b.len() <= capacidad, "{} líneas con tope {}", b.len(), capacidad);
+                let hay: Vec<(String, Level)> = b.iter().map(|e| (e.text.clone(), e.level)).collect();
+                prop_assert_eq!(&hay, &flujo);
+                let mut cuentas = [0usize; 4];
+                for e in b.iter() {
+                    cuentas[e.level.group() as usize] += 1;
+                }
+                prop_assert_eq!(b.counts(), cuentas);
+                prop_assert_eq!(b.counts().iter().sum::<usize>(), b.len());
+            }
+        }
+    }
+}

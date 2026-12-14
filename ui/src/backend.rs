@@ -278,6 +278,25 @@ async fn ping(addresses: Vec<String>) {
     post(move |c| c.set_statuses(st));
 }
 
+/// Cuenta con la que se lanza: la pedida, si no la activa y si no la primera,
+/// sin contar las de Shard (el lanzador aún no las usa). Es la que la UI
+/// marca como activa (`accounts::active`).
+pub async fn launch_account(core: &Core, wanted: Option<&str>) -> lcore::Result<lcore::auth::Account> {
+    let file = core.accounts().await?;
+    let supported = || file.accounts.iter().filter(|a| a.kind != lcore::auth::AccountKind::Shard);
+    let find = |id: &str| supported().find(|a| a.id == id);
+    let account = wanted.and_then(find)
+        .or_else(|| file.active.as_deref().and_then(find))
+        .or_else(|| supported().next())
+        .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
+    // El núcleo busca por nombre antes que por ID.
+    let resolved = core.find_account(&account.id).await?;
+    if resolved.id != account.id || resolved.kind != account.kind {
+        return Err(lcore::Error::AccountNotFound(account.id.clone()));
+    }
+    Ok(resolved)
+}
+
 /// Acciones de la UI contra el núcleo.
 pub struct CoreActions(pub Backend);
 
@@ -287,19 +306,7 @@ impl CoreActions {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let result = async {
-                let file = core.accounts().await?;
-                let supported = || file.accounts.iter()
-                    .filter(|a| a.kind != lcore::auth::AccountKind::Shard);
-                let find = |id: &str| supported().find(|a| a.id == id);
-                let account = opts.account.as_deref().and_then(find)
-                    .or_else(|| file.active.as_deref().and_then(find))
-                    .or_else(|| supported().next())
-                    .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
-                // El núcleo busca por nombre antes que por ID.
-                let resolved = core.find_account(&account.id).await?;
-                if resolved.id != account.id || resolved.kind != account.kind {
-                    return Err(lcore::Error::AccountNotFound(account.id.clone()));
-                }
+                let account = launch_account(&core, opts.account.as_deref()).await?;
                 opts.account = Some(account.id.clone());
                 core.launch(&id, opts).await
             }.await;
