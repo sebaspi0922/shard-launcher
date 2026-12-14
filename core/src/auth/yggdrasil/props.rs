@@ -17,6 +17,10 @@ use crate::proptest_util::config;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Frase {
     Credenciales,
+    /// «credential» suelto, sin «invalid credentials» entero.
+    Credencial,
+    /// «credentials» en otra frase.
+    Desajuste,
     UsuarioOClave,
     Token,
     Otra,
@@ -61,6 +65,8 @@ const ID: &str = "11111111-2222-3333-4444-555555555555";
 fn frase() -> impl Strategy<Value = Frase> {
     prop_oneof![
         Just(Frase::Credenciales),
+        Just(Frase::Credencial),
+        Just(Frase::Desajuste),
         Just(Frase::UsuarioOClave),
         Just(Frase::Token),
         Just(Frase::Otra),
@@ -117,6 +123,12 @@ fn texto(frase: Frase, caja: Caja) -> &'static str {
         (Frase::Credenciales, Caja::Minusculas) => "invalid credentials",
         (Frase::Credenciales, Caja::Mayusculas) => "INVALID CREDENTIALS",
         (Frase::Credenciales, Caja::Titulo) => "Invalid Credentials",
+        (Frase::Credencial, Caja::Minusculas) => "bad credential",
+        (Frase::Credencial, Caja::Mayusculas) => "BAD CREDENTIAL",
+        (Frase::Credencial, Caja::Titulo) => "Bad Credential",
+        (Frase::Desajuste, Caja::Minusculas) => "credentials mismatch",
+        (Frase::Desajuste, Caja::Mayusculas) => "CREDENTIALS MISMATCH",
+        (Frase::Desajuste, Caja::Titulo) => "Credentials Mismatch",
         (Frase::UsuarioOClave, Caja::Minusculas) => "invalid username or password",
         (Frase::UsuarioOClave, Caja::Mayusculas) => "INVALID USERNAME OR PASSWORD",
         (Frase::UsuarioOClave, Caja::Titulo) => "Invalid Username Or Password",
@@ -171,7 +183,15 @@ impl Cuerpo {
             self,
             Cuerpo::Error {
                 error: Some("ForbiddenOperationException"),
-                mensaje: Some((_, Frase::Credenciales | Frase::UsuarioOClave, _, _)),
+                mensaje: Some((
+                    _,
+                    Frase::Credenciales
+                        | Frase::Credencial
+                        | Frase::Desajuste
+                        | Frase::UsuarioOClave,
+                    _,
+                    _
+                )),
             }
         )
     }
@@ -187,6 +207,7 @@ fn estado() -> impl Strategy<Value = u16> {
         3 => Just(401u16),
         6 => Just(403u16),
         1 => 201u16..=299,
+        1 => 300u16..=399,
         1 => 400u16..=499,
         1 => 500u16..=599,
     ]
@@ -258,5 +279,20 @@ proptest! {
             "{estado} {cuerpo:?}: {:?}",
             resultado.as_ref().map(|_| ())
         );
+    }
+
+    /// Con una sesión completa pero un estado que no es 2xx (3xx, 4xx o 5xx,
+    /// 401 y 403 incluidos) nunca sale sesión ni «credenciales no válidas»:
+    /// el cuerpo bueno no salva a una respuesta que no es un éxito.
+    #[test]
+    fn un_estado_que_no_es_2xx_nunca_da_sesion(estado in 300u16..=599) {
+        let resultado = iniciar(estado, &Cuerpo::Sesion { roto: None });
+        match resultado {
+            Ok(_) => prop_assert!(false, "salió una sesión de un {estado}"),
+            Err(Error::Auth(AuthError::InvalidCredentials)) => {
+                prop_assert!(false, "un {estado} sin mensaje no son credenciales malas")
+            }
+            Err(_) => {}
+        }
     }
 }

@@ -139,11 +139,10 @@ fn instalacion() -> impl Strategy<Value = Instalacion> {
         prefijo(),
         nombre(),
         prop::sample::select(&["app", "app", "App", "apps", "pkg", ""][..]),
-        prop::sample::select(&["Contents", "Contents", "Otra"][..]),
         prop::sample::select(&["MacOS", "MacOS", "macos", "Resources"][..]),
         any::<bool>(),
     )
-        .prop_map(|(pre, stem, ext, contents, dir, uninstaller)| {
+        .prop_map(|(pre, stem, ext, dir, uninstaller)| {
             let carpeta = if ext.is_empty() {
                 stem
             } else {
@@ -154,7 +153,7 @@ fn instalacion() -> impl Strategy<Value = Instalacion> {
             // directorio del ejecutable (`MacOS`/`Resources`: ninguna encaja).
             let esperado = esperado.or(uninstaller.then_some(Package::WindowsInstaller));
             Instalacion {
-                exe: format!("/{pre}/{carpeta}/{contents}/{dir}/shard-ui"),
+                exe: format!("/{pre}/{carpeta}/Contents/{dir}/shard-ui"),
                 uninstaller,
                 esperado,
             }

@@ -59,6 +59,24 @@ fn paquete() -> impl Strategy<Value = Package> {
     ])
 }
 
+/// La clave que `tools/shard-release` escribe en el manifiesto para este
+/// paquete en el sistema donde corre la prueba, calculada aquí a mano y no con
+/// `artifact_key`, para que una clave equivocada no pase desapercibida.
+fn clave_del_manifiesto(package: &Package) -> Option<String> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let tipo = match package {
+        Package::AppImage { .. } => "appimage",
+        Package::Flatpak => "flatpak",
+        Package::Arch => "arch",
+        Package::WindowsInstaller => "nsis",
+        Package::Archive if os == "windows" => "zip",
+        Package::Archive => "tar",
+        Package::MacApp => return Some("macos-universal-dmg".to_owned()),
+        Package::Unpackaged => return None,
+    };
+    Some(format!("{os}-{arch}-{tipo}"))
+}
+
 proptest! {
     #![proptest_config(config(48))]
 
@@ -79,7 +97,7 @@ proptest! {
             .await
             .unwrap();
             let mut files = serde_json::Map::new();
-            if let Some(clave) = package.artifact_key() {
+            if let Some(clave) = clave_del_manifiesto(&package) {
                 files.insert(
                     clave,
                     serde_json::json!({"url": url, "size": 1, "sha256": "00", "signature": "x"}),
