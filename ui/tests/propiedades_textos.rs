@@ -130,7 +130,8 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// sacada de `errors::key`: así cambiar la clave de un kind (o juntar dos que
 /// deben decir cosas distintas) hace fallar el test. Los agrupados a
 /// propósito comparten clave: `auth_msa`/`auth_unexpected`/
-/// `auth_offline_account`, `network`/`http_status`, `io`/`invalid_path` y
+/// `auth_offline_account`/`auth_invalid_credentials`, `network`/`http_status`,
+/// `io`/`invalid_path`, `invalid_input`/`json`/`ambiguous_instance` y
 /// `auth_session_expired`/`auth_refresh_token_missing`.
 const CLAVE_DE_KIND: [(&str, &str); 36] = [
     ("auth_missing_client_id", "errAuthMissingClientId"),
