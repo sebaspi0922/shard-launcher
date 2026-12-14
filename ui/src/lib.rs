@@ -37,9 +37,11 @@ pub mod settings;
 pub mod settings_backend;
 pub mod skin;
 pub mod skin_mesh;
+mod slot;
 pub mod servers;
 pub mod skins;
 pub mod theme;
+pub mod timing;
 pub mod window;
 
 // Fase 3: detalle de instancia, sus pestañas y los diálogos de instancias.

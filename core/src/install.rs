@@ -472,6 +472,9 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
 }
 
 #[cfg(test)]
+mod props_reparar;
+
+#[cfg(test)]
 mod tests {
     use std::io::Write;
     use std::sync::Arc;

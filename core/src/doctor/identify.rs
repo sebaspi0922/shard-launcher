@@ -6,14 +6,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
 use crate::content::curseforge::fingerprint_reader;
 use crate::content::{Content, ContentKind, ContentVersion, InstalledContent, Source, disk_path};
-use crate::fsutil::{read_json, write_json};
+use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
 use crate::{Error, Result};
 
 const CACHE_SCHEMA: u32 = 1;
@@ -105,17 +105,10 @@ struct KnownEntry {
     checked_at: u64,
 }
 
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// SHA-1 del archivo y, si se pide, su huella de CurseForge.
 async fn hash_file(path: &Path, want_fingerprint: bool) -> Result<(String, Option<u32>)> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let io = |e| Error::io(&path, e);
         let mut f = std::fs::File::open(&path).map_err(io)?;
         let mut sha1 = Sha1::new();
@@ -137,15 +130,6 @@ async fn hash_file(path: &Path, want_fingerprint: bool) -> Result<(String, Optio
         Ok((hex::encode(sha1.finalize()), fp))
     })
     .await
-    .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
-}
-
-fn mtime_secs(meta: &std::fs::Metadata) -> u64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 fn is_identifiable(item: &InstalledContent) -> bool {
@@ -189,7 +173,7 @@ impl Content {
                 .await
                 .map_err(|e| Error::io(&path, e))?;
             let key = path.to_string_lossy().into_owned();
-            let (size, mtime) = (meta.len(), mtime_secs(&meta));
+            let (size, mtime) = (meta.len(), mtime_secs(&meta).unwrap_or(0) as u64);
             let reuse = cache.hashes.get(&key).filter(|h| {
                 h.size == size && h.mtime == mtime && (!use_cf || h.fingerprint.is_some())
             });
@@ -213,7 +197,7 @@ impl Content {
         }
 
         // 2. Lo que falta por saber (o lo desconocido que ya caducó).
-        let now = now_secs();
+        let now = now_secs() as u64;
         let pending = |cache: &Cache, sha1: &str| match cache.known.get(sha1) {
             None => true,
             Some(k) => {
@@ -395,3 +379,6 @@ fn tracked_origin(item: &InstalledContent, sha1: &str) -> Option<Origin> {
         loaders: Vec::new(),
     })
 }
+
+#[cfg(test)]
+mod props;

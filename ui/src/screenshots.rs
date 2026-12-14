@@ -17,6 +17,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffe
 
 use crate::backend::Backend;
 use crate::errors::Failure;
+use crate::i18n;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
 use crate::{InstanceTab, MainWindow, ScreenshotsState, ShotItem};
@@ -29,32 +30,16 @@ pub const FULL_WIDTH: u32 = 0;
 /// Píxeles de una imagen decodificada (cruza de tokio al hilo de la UI).
 pub type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
-/// (año, mes 1–12, día) del día `days` contado desde 1970-01-01
-/// (algoritmo `civil_from_days` de H. Hinnant).
-pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-
 /// `formatDateTime` (`DateFormat.yMMMd().add_Hm()`) de segundos Unix ya en
 /// hora local: «11 oct 2026 13:30», «6 oct 2026 0:30» / «Oct 11, 2026 13:30».
 pub fn format_datetime(lang: &str, local_secs: i64) -> String {
-    const ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
-    const EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let (y, m, d) = civil_from_days(local_secs.div_euclid(86_400));
+    let (y, m, d) = i18n::civil_from_days(local_secs.div_euclid(86_400));
     let s = local_secs.rem_euclid(86_400);
     let (hh, mm) = (s / 3600, s % 3600 / 60);
     if lang == "es" {
-        format!("{d} {} {y} {hh}:{mm:02}", ES[m as usize - 1])
+        format!("{d} {} {y} {hh}:{mm:02}", i18n::MONTHS_ES[m as usize - 1])
     } else {
-        format!("{} {d}, {y} {hh:02}:{mm:02}", EN[m as usize - 1])
+        format!("{} {d}, {y} {hh:02}:{mm:02}", i18n::MONTHS_EN[m as usize - 1])
     }
 }
 
@@ -83,16 +68,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Capturas.
 pub fn post(f: impl FnOnce(&Screenshots) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        SHOTS.with(|c| {
-            if let Some(s) = c.borrow().as_ref() {
-                f(s);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SHOTS, move |x| f(x));
 }
 
 pub struct Screenshots {
@@ -239,6 +215,7 @@ impl Screenshots {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ScreenshotsState>();
         st.set_loading(false);
+        crate::stamp!("listed", "tab=capturas n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 st.set_error("".into());
@@ -252,6 +229,8 @@ impl Screenshots {
             }
             Err(f) => self.detail.controller().toast(&f.message, true),
         }
+        // Sin capturas (o sin nada nuevo que pedir) no llegará ninguna miniatura.
+        self.stamp_loaded();
     }
 
     /// Copia la lista a la UI y pide las miniaturas que falten.
@@ -300,7 +279,13 @@ impl Screenshots {
     /// se queda el paisaje).
     pub fn image_loaded(&self, path: &Path, max_width: u32, pixels: Option<Pixels>) {
         self.pending.borrow_mut().remove(&(path.to_owned(), max_width));
-        let Some(px) = pixels else { return };
+        let Some(px) = pixels else {
+            // Una miniatura que falla también deja de estar pendiente.
+            if max_width == THUMB_WIDTH {
+                self.stamp_loaded();
+            }
+            return;
+        };
         let img = Image::from_rgba8(px);
         if max_width == THUMB_WIDTH {
             if !self.list.borrow().iter().any(|s| s.path == path) {
@@ -308,10 +293,19 @@ impl Screenshots {
             }
             self.thumbs.borrow_mut().insert(path.to_owned(), img);
             self.refresh();
+            self.stamp_loaded();
         } else if self.viewing.borrow().as_deref() == Some(path)
             && let Some(ui) = self.ui.upgrade()
         {
             ui.global::<ScreenshotsState>().set_viewer_image(img);
+        }
+    }
+
+    /// Sello `loaded`: no queda ninguna miniatura por responder (la última ya
+    /// está en pantalla, falló, o no había ninguna que pedir).
+    fn stamp_loaded(&self) {
+        if crate::timing::enabled() && self.pending.borrow().is_empty() {
+            crate::stamp!("loaded", "tab=capturas n={}", self.thumbs.borrow().len());
         }
     }
 

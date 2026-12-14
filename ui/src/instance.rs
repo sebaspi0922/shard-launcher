@@ -60,19 +60,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador del detalle.
 pub fn post(f: impl FnOnce(&InstanceDetail) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&DETAIL, move |x| f(x));
 }
 
 /// `f` con el controlador del detalle, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&InstanceDetail)) {
-    DETAIL.with(|c| {
-        if let Some(d) = c.borrow().as_ref() {
-            f(d);
-        }
-    })
+    crate::slot::with_slot(&DETAIL, |x| f(x));
 }
 
 type Listener = Box<dyn Fn(&DetailEvent)>;
@@ -217,6 +210,7 @@ impl InstanceDetail {
     /// como `parseTab`).
     pub fn open(&self, id: &str, tab: Option<InstanceTab>) {
         let Some(ui) = self.ui.upgrade() else { return };
+        crate::stamp!("instancia_abre", "id={id} tab={}", tab_name(tab.unwrap_or(InstanceTab::Settings)));
         let same = self.current.borrow().as_deref() == Some(id);
         if !same {
             *self.current.borrow_mut() = Some(id.to_owned());
@@ -242,6 +236,7 @@ impl InstanceDetail {
 
     pub fn select_tab(&self, tab: InstanceTab) {
         let Some(id) = self.id() else { return };
+        crate::stamp!("pestana", "tab={}", tab_name(tab));
         self.tab.set(tab);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstanceState>().set_tab(tab);
@@ -276,6 +271,7 @@ impl InstanceDetail {
         }
         match result {
             Ok(d) => {
+                crate::stamp!("instancia_cargada", "id={id}");
                 if let Some(ui) = self.ui.upgrade() {
                     let v = d.instance.game.loader_version.clone().unwrap_or_default();
                     ui.global::<InstanceState>().set_loader_version(v.into());
@@ -328,6 +324,18 @@ impl InstanceDetail {
         {
             ui.global::<InstanceState>().set_art(self.ctl.landscape(&id, 16.0, w, h));
         }
+    }
+}
+
+/// Nombre de la pestaña en los sellos de `timing`.
+pub fn tab_name(tab: InstanceTab) -> &'static str {
+    match tab {
+        InstanceTab::Content => "contenido",
+        InstanceTab::Worlds => "mundos",
+        InstanceTab::Screenshots => "capturas",
+        InstanceTab::Backups => "copias",
+        InstanceTab::Logs => "registros",
+        InstanceTab::Settings => "ajustes",
     }
 }
 

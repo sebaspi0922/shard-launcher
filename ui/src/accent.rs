@@ -16,9 +16,6 @@ mod wu;
 
 type IndexMap<K, V> = indexmap::IndexMap<K, V, std::hash::BuildHasherDefault<ahash::AHasher>>;
 
-/// Presets propios del acento (`kAccentPresets`).
-pub const PRESETS: [u32; 8] = [0xFF35D69B, 0xFF4FA8FF, 0xFF9B7BFF, 0xFFFF6F91, 0xFFFFA94D, 0xFF3CC8E0, 0xFFE5C04A, 0xFFE879C6];
-
 /// `accentFromPixels`: color dominante «bonito» de unos píxeles ARGB. `None`
 /// si la imagen no tiene color útil. El alfa importa: Wu solo cuenta los
 /// opacos y k-means separa colores iguales con distinto alfa.
