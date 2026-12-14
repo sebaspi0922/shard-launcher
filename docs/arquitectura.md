@@ -166,6 +166,7 @@ Raíz `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows
   accounts.json            cuentas: uuid, nombre, tipo (msa|offline), skin en caché, cuenta activa. Sin tokens
   servers.json             servidores rápidos
   cache/http/              respuestas JSON con metadatos de caché
+  cache/java-probe.json    versión de cada Java ya sondeada, con la huella de sus archivos
   versions/<id>/<id>.json  JSON de versión tal cual (Mojang, perfiles de loaders, instaladores)
   versions/<id>/<id>.jar   cliente
   libraries/               layout Maven (compatible con el de Roxy y Mojang)
