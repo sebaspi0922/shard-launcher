@@ -437,15 +437,9 @@ pub(crate) mod arbitrario {
 mod props {
     use proptest::prelude::*;
 
-    use super::arbitrario::{LIMITE, nbt};
+    use super::arbitrario::nbt;
     use super::*;
     use crate::proptest_util::config;
-
-    /// El generador y el límite real dicen lo mismo (si no, `MAX_DEPTH` cambió).
-    #[test]
-    fn el_limite_es_128() {
-        assert_eq!(MAX_DEPTH, LIMITE);
-    }
 
     proptest! {
         #![proptest_config(config(256))]

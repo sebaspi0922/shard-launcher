@@ -314,7 +314,14 @@ proptest! {
             &plataforma(&os_version),
             &Features::new(),
         );
-        if regex::Regex::new(&version).is_err() {
+        // Con un tope de 1 MiB, no el de 10 de `Regex::new`: compilar hasta el
+        // tope es lo que cuesta aquí, y a más tope, más cuesta. Lo que no cabe en
+        // 1 MiB tampoco cabe en el de la librería, que es menor.
+        let compila = regex::RegexBuilder::new(&version)
+            .size_limit(1 << 20)
+            .build()
+            .is_ok();
+        if !compila {
             prop_assert!(!allowed);
         }
     }
