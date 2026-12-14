@@ -9,6 +9,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+use crate::fsutil::blocking;
 use crate::net::{Http, check_status};
 use crate::{Error, Result};
 
@@ -60,7 +61,7 @@ pub async fn is_valid(task: &DownloadTask, verify: Verify) -> bool {
 
 pub async fn sha1_file(path: &Path) -> Result<String> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let mut file = std::fs::File::open(&path).map_err(|e| Error::io(&path, e))?;
         let mut hasher = Sha1::new();
         let mut buf = vec![0u8; 64 * 1024];
@@ -74,7 +75,6 @@ pub async fn sha1_file(path: &Path) -> Result<String> {
         Ok(hex::encode(hasher.finalize()))
     })
     .await
-    .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
 }
 
 /// Descarga un archivo verificando el hash al vuelo.
