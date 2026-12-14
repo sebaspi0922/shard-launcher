@@ -65,10 +65,10 @@ enum Op {
 
 fn ops() -> impl Strategy<Value = Vec<Op>> {
     let actions = prop_oneof![
-        4 => (0..3u8).prop_map(Op::Open),
-        2 => Just(Op::Close),
-        2 => (0..5u8).prop_map(Op::Pick),
-        3 => any::<bool>().prop_map(Op::Instances),
+        5 => (0..3u8).prop_map(Op::Open),
+        1 => Just(Op::Close),
+        1 => (0..5u8).prop_map(Op::Pick),
+        4 => any::<bool>().prop_map(Op::Instances),
     ];
     let answers = (any::<u8>(), prop_oneof![4 => Just(true), 1 => Just(false)])
         .prop_map(|(i, ok)| Op::Deliver(i, ok));

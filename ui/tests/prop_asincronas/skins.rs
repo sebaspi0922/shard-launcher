@@ -46,15 +46,18 @@ enum Op {
     Deliver(u8, bool),
 }
 
-fn op() -> impl Strategy<Value = Op> {
-    prop_oneof![
+/// Por rondas (unas acciones y después respuestas): así llegan tarde.
+fn ops() -> impl Strategy<Value = Vec<Op>> {
+    let actions = prop_oneof![
         2 => (0..3u8).prop_map(Op::Switch),
-        1 => Just(Op::Retry),
+        4 => Just(Op::Retry),
         2 => Just(Op::Apply),
         1 => Just(Op::Reset),
-        2 => (0..3u8).prop_map(Op::Cape),
-        10 => (any::<u8>(), prop_oneof![4 => Just(true), 1 => Just(false)]).prop_map(|(i, ok)| Op::Deliver(i, ok)),
-    ]
+        5 => (0..3u8).prop_map(Op::Cape),
+    ];
+    let answers = (any::<u8>(), prop_oneof![6 => Just(true), 1 => Just(false)])
+        .prop_map(|(i, ok)| Op::Deliver(i, ok));
+    comun::rounds(actions, answers)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,7 +91,7 @@ enum Pending {
 ///   operación en vuelo.
 pub fn respuestas_viejas() {
     let ids = ["a1", "a2", "a3"];
-    comun::run(48, prop::collection::vec(op(), 1..45), |ops| {
+    comun::run(300, ops(), |ops| {
         let a = comun::app(&ids);
         let st = a.ui.global::<SkinsState>();
         let (mut active, mut visit, mut clock) = (0usize, 0u64, 1u64);

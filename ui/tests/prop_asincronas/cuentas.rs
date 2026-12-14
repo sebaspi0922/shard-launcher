@@ -168,44 +168,73 @@ fn model_kind(s: &Shown) -> &'static str {
 /// medias: caducar el código solo cambia lo que se ve (nunca llama a
 /// `cancel_login`: el núcleo puede estar terminando con Xbox), un login
 /// terminado del intento vigente se acepta también caducado y deja la cuenta
-/// guardada, y las respuestas de otros intentos no cambian nada.
+/// guardada, y las respuestas de otros intentos no cambian nada. El intento
+/// vigente es el que la UI manda en `begin_login`; tras cancelar no hay
+/// ninguno, así que cualquier respuesta (también la del último intento) es vieja.
 pub fn login_caducar_no_aborta() {
     comun::run(32, prop::collection::vec(login_op(), 1..40), |ops| {
         let a: App = comun::app(&["a1"]);
         a.rec.take();
-        let (mut attempt, mut now, mut shown) = (0u64, 0u64, Shown::Closed);
-        let pick = |attempt: u64, sel: u8| match sel {
-            0 => attempt,
-            1 if attempt > 0 => attempt - 1,
+        let (mut now, mut shown) = (0u64, Shown::Closed);
+        // Último intento que la UI mandó con `begin_login` (hasta el primer
+        // alta no hay ninguno que contestar) y si sigue vigente (no se canceló).
+        let (mut last, mut live) = (None::<u64>, false);
+        // Intento al que contesta la respuesta `sel`: 0 el último conocido,
+        // 1 uno anterior, otro inexistente. Solo el primero puede ser el vigente.
+        let pick = |last: u64, sel: u8| match sel {
+            0 => last,
+            1 if last > 0 => last - 1,
             1 => 1000,
-            _ => attempt + 7,
+            _ => last + 7,
         };
         let st = a.ui.global::<AccountsState>();
         for op in ops {
+            let mut asked = Vec::new();
             match op {
-                LoginOp::Start => {
-                    st.invoke_add_microsoft();
-                    attempt += 1;
-                    shown = Shown::Requesting;
-                }
-                LoginOp::Retry => {
-                    st.invoke_login_retry();
-                    attempt += 1;
+                LoginOp::Start | LoginOp::Retry => {
+                    if matches!(op, LoginOp::Start) {
+                        st.invoke_add_microsoft();
+                    } else {
+                        st.invoke_login_retry();
+                    }
+                    asked = a.rec.take();
+                    let begun: Vec<u64> = asked
+                        .iter()
+                        .filter_map(|r| match r {
+                            Req::BeginLogin { attempt } => Some(*attempt),
+                            _ => None,
+                        })
+                        .collect();
+                    let [attempt] = begun[..] else {
+                        return Err(TestCaseError::fail(format!(
+                            "se esperaba un intento nuevo, no {asked:?}"
+                        )));
+                    };
+                    prop_assert!(
+                        last.is_none_or(|l| attempt != l),
+                        "el intento nuevo repite el anterior"
+                    );
+                    (last, live) = (Some(attempt), true);
                     shown = Shown::Requesting;
                 }
                 LoginOp::Cancel => {
                     st.invoke_login_cancel();
-                    attempt += 1;
+                    live = false;
                     shown = Shown::Closed;
                 }
+                // Sin intento conocido no hay a quién contestar.
+                LoginOp::Code(..) | LoginOp::Done(_) | LoginOp::Failed(..) if last.is_none() => {
+                    continue;
+                }
                 LoginOp::Code(sel, life) => {
+                    let (sent, current) = (pick(last.unwrap(), sel), live && sel == 0);
                     let code = DeviceCode {
                         user_code: "K7QF-M2XP".into(),
                         verification_uri: "https://www.microsoft.com/link".into(),
                         expires_in: life as u64,
                     };
-                    a.acc.login_code(pick(attempt, sel), code);
-                    if pick(attempt, sel) == attempt {
+                    a.acc.login_code(sent, code);
+                    if current {
                         shown = Shown::Code {
                             started: now,
                             life: life as u64,
@@ -228,15 +257,16 @@ pub fn login_caducar_no_aborta() {
                     }
                 }
                 LoginOp::Done(sel) => {
-                    a.acc.login_done(pick(attempt, sel), "NadiaK");
-                    if pick(attempt, sel) == attempt {
+                    a.acc.login_done(pick(last.unwrap(), sel), "NadiaK");
+                    if live && sel == 0 {
                         shown = Shown::Closed;
                     }
                 }
                 LoginOp::Failed(sel, k) => {
                     let why = ["network", "cancelled", "auth_device_code_expired"][k as usize];
-                    a.acc.login_failed(pick(attempt, sel), comun::failure(why));
-                    if pick(attempt, sel) == attempt && why != "cancelled" {
+                    a.acc
+                        .login_failed(pick(last.unwrap(), sel), comun::failure(why));
+                    if live && sel == 0 && why != "cancelled" {
                         shown = if why == "auth_device_code_expired" {
                             Shown::Expired
                         } else {
@@ -245,7 +275,7 @@ pub fn login_caducar_no_aborta() {
                     }
                 }
             }
-            let asked = a.rec.take();
+            asked.extend(a.rec.take());
             prop_assert_eq!(
                 asked.iter().filter(|r| **r == Req::CancelLogin).count(),
                 if matches!(op, LoginOp::Cancel) { 1 } else { 0 },
@@ -256,7 +286,7 @@ pub fn login_caducar_no_aborta() {
             let shown_loads = asked.iter().filter(|r| **r == Req::LoadAccounts).count();
             prop_assert_eq!(
                 shown_loads,
-                if matches!(op, LoginOp::Done(s) if pick(attempt, s) == attempt) {
+                if matches!(op, LoginOp::Done(0)) && live {
                     1
                 } else {
                     0

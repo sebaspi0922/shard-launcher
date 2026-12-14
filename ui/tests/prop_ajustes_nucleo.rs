@@ -1,10 +1,9 @@
 //! Guardado de Ajustes contra el núcleo real (`lcore` en una carpeta temporal,
-//! sin red): varios guardados lanzados sin esperar nunca dejan en disco un
-//! valor anterior al último pedido (la escritura vieja no termina después de
-//! la nueva).
+//! sin red): varios guardados lanzados sin esperar nunca dejan en
+//! `settings.json` un valor anterior al último pedido (la escritura vieja no
+//! termina después de la nueva).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use lcore::{Core, Options};
 use proptest::prelude::*;
@@ -103,6 +102,8 @@ fn el_ultimo_guardado_es_el_que_queda() {
             ..Default::default()
         }))
         .unwrap();
+    // Tareas vivas sin ningún guardado en marcha.
+    let idle = rt.metrics().num_alive_tasks();
     let settings = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
 
     let mut runner = TestRunner::new(config(12));
@@ -111,27 +112,23 @@ fn el_ultimo_guardado_es_el_que_queda() {
         for (n, v) in list.iter().enumerate() {
             settings.save(v, n as u64 + 1);
         }
-        let want = expected(list.last().unwrap());
-        // Espera a que lleguen a lo esperado y vigila un rato que no se
-        // aparte (una escritura vieja que terminara después lo cambiaría).
-        let read = || Values {
-            msa_set: false,
-            ..Values::from_core(&rt.block_on(core.settings()))
-        };
+        // Espera a que el runtime no tenga tareas vivas (ya terminaron todas
+        // las escrituras, también las viejas) y lee `settings.json` del disco.
+        // Sin plazo para la aserción: solo se corta si el runtime se cuelga.
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while rt.metrics().num_alive_tasks() > idle {
+            assert!(std::time::Instant::now() < limit, "el runtime no termina");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         let want = Values {
             msa_set: false,
-            ..want
+            ..expected(list.last().unwrap())
         };
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while read() != want && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let settled = Instant::now() + Duration::from_millis(200);
-        let mut got = read();
-        while got == want && Instant::now() < settled {
-            std::thread::sleep(Duration::from_millis(5));
-            got = read();
-        }
+        let on_disk = std::fs::read(core.paths().settings_file()).expect("settings.json");
+        let got = Values {
+            msa_set: false,
+            ..Values::from_core(&serde_json::from_slice(&on_disk).expect("settings.json válido"))
+        };
         prop_assert_eq!(got, want, "tras {} guardados seguidos", list.len());
         Ok(())
     });

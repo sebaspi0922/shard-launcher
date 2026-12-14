@@ -266,15 +266,13 @@ fn view(v: u8) -> UpdateView {
     }
 }
 
-/// Lo que hace `Controller::update_installed` al terminar la instalación.
+/// Termina la instalación (`Controller::update_installed` hace esto mismo).
 fn install_done(u: &mut Update, ok: bool) {
-    if ok {
-        u.status = UpdateStatus::Ready;
-        u.path = Some("/tmp/Shard.AppImage".into());
+    u.installed(if ok {
+        Ok("/tmp/Shard.AppImage".into())
     } else {
-        u.status = UpdateStatus::Failed;
-        u.error = Some(("falló".into(), "detalle".into()));
-    }
+        Err(("falló".into(), "detalle".into()))
+    });
 }
 
 proptest! {
@@ -324,6 +322,14 @@ proptest! {
                         continue;
                     }
                     install_done(&mut u, *ok);
+                    // La instalación deja «listo» con la ruta, o «fallado» con su error.
+                    if *ok {
+                        prop_assert_eq!(u.status, UpdateStatus::Ready);
+                        prop_assert!(u.path.is_some());
+                    } else {
+                        prop_assert_eq!(u.status, UpdateStatus::Failed);
+                        prop_assert!(u.error.is_some());
+                    }
                 }
                 Op::Dismiss => u.dismissed = true,
             }

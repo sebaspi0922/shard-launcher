@@ -52,8 +52,8 @@ enum Op {
     Open,
     /// Mueve el deslizador de memoria (se guarda tras una espera).
     Memory(u8),
-    /// Cambia «varias partidas» (se guarda al momento).
-    Multiple(bool),
+    /// Invierte «varias partidas» (se guarda al momento).
+    Toggle,
     /// Pasa el tiempo de la espera de guardado.
     Wait,
     /// Contesta una lectura (módulo las pendientes) con memoria y casilla dadas.
@@ -64,9 +64,9 @@ enum Op {
 
 fn ops() -> impl Strategy<Value = Vec<Op>> {
     let actions = prop_oneof![
-        6 => Just(Op::Open),
+        4 => Just(Op::Open),
         2 => (0..8u8).prop_map(Op::Memory),
-        2 => any::<bool>().prop_map(Op::Multiple),
+        4 => Just(Op::Toggle),
         2 => Just(Op::Wait),
     ];
     let answers = prop_oneof![
@@ -91,7 +91,7 @@ fn values(memory: u8, multiple: bool) -> Values {
 ///   pidió y no hay un guardado pendiente o en camino;
 /// - el aviso de «no se pudo guardar» solo sale para el último guardado.
 pub fn lecturas_y_guardados_viejos() {
-    comun::run(60, ops(), caso);
+    comun::run(40, ops(), caso);
 }
 
 fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
@@ -178,15 +178,13 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                     st.invoke_memory_changed(new as i32);
                 }
             }
-            Op::Multiple(b) => {
+            Op::Toggle => {
                 if let Some((_, multi)) = shown.as_mut() {
-                    if *multi != b {
-                        *multi = b;
-                        edits += 1;
-                        // Guarda al momento, con lo que hubiera de la memoria.
-                        waiting_edit = false;
-                    }
-                    st.invoke_multiple_changed(b);
+                    *multi = !*multi;
+                    edits += 1;
+                    // Guarda al momento, con lo que hubiera de la memoria.
+                    waiting_edit = false;
+                    st.invoke_multiple_changed(*multi);
                 }
             }
             Op::Wait => {
