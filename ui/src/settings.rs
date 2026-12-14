@@ -54,17 +54,113 @@ impl Values {
         }
     }
 
-    /// Copia en `s` lo editable, con los mismos límites que `save_settings`
-    /// del bridge.
-    pub fn apply(&self, s: &mut lcore::settings::Settings) {
-        s.language = self.language.clone();
-        s.close_behavior = self.close;
-        s.allow_multiple_games = self.multiple;
-        s.default_memory_mb = self.memory_mb.max(512);
-        s.default_jvm_args = self.jvm_args.clone();
-        s.max_concurrent_downloads = self.concurrency.clamp(1, 64) as usize;
-        s.discord_rpc = self.discord;
-        s.check_updates = self.check_updates;
+    /// Campos que difieren entre `self` y `other`.
+    pub fn diff(&self, other: &Self) -> Fields {
+        let mut f = Fields::NONE;
+        let mut set = |changed: bool, bit: Fields| {
+            if changed {
+                f = f.union(bit);
+            }
+        };
+        set(self.language != other.language, Fields::LANGUAGE);
+        set(self.close != other.close, Fields::CLOSE);
+        set(self.multiple != other.multiple, Fields::MULTIPLE);
+        set(self.memory_mb != other.memory_mb, Fields::MEMORY);
+        set(self.jvm_args != other.jvm_args, Fields::JVM_ARGS);
+        set(self.concurrency != other.concurrency, Fields::CONCURRENCY);
+        set(self.discord != other.discord, Fields::DISCORD);
+        set(self.check_updates != other.check_updates, Fields::CHECK_UPDATES);
+        f
+    }
+
+    /// Copia en `s` solo los campos `fields`, con los mismos límites que
+    /// `save_settings` del bridge. Los demás se quedan como estén en `s`
+    /// (lo que otro proceso haya guardado).
+    pub fn apply(&self, s: &mut lcore::settings::Settings, fields: Fields) {
+        if fields.has(Fields::LANGUAGE) {
+            s.language = self.language.clone();
+        }
+        if fields.has(Fields::CLOSE) {
+            s.close_behavior = self.close;
+        }
+        if fields.has(Fields::MULTIPLE) {
+            s.allow_multiple_games = self.multiple;
+        }
+        if fields.has(Fields::MEMORY) {
+            s.default_memory_mb = self.memory_mb.max(512);
+        }
+        if fields.has(Fields::JVM_ARGS) {
+            s.default_jvm_args = self.jvm_args.clone();
+        }
+        if fields.has(Fields::CONCURRENCY) {
+            s.max_concurrent_downloads = self.concurrency.clamp(1, 64) as usize;
+        }
+        if fields.has(Fields::DISCORD) {
+            s.discord_rpc = self.discord;
+        }
+        if fields.has(Fields::CHECK_UPDATES) {
+            s.check_updates = self.check_updates;
+        }
+    }
+
+    /// Toma de `disk` todos los campos menos `keep` (los que se están
+    /// editando aquí y aún no se han guardado).
+    fn adopt(&mut self, disk: &Self, keep: Fields) {
+        if !keep.has(Fields::LANGUAGE) {
+            self.language = disk.language.clone();
+        }
+        if !keep.has(Fields::CLOSE) {
+            self.close = disk.close;
+        }
+        if !keep.has(Fields::MULTIPLE) {
+            self.multiple = disk.multiple;
+        }
+        if !keep.has(Fields::MEMORY) {
+            self.memory_mb = disk.memory_mb;
+        }
+        if !keep.has(Fields::JVM_ARGS) {
+            self.jvm_args = disk.jvm_args.clone();
+        }
+        if !keep.has(Fields::CONCURRENCY) {
+            self.concurrency = disk.concurrency;
+        }
+        if !keep.has(Fields::DISCORD) {
+            self.discord = disk.discord;
+        }
+        if !keep.has(Fields::CHECK_UPDATES) {
+            self.check_updates = disk.check_updates;
+        }
+        self.msa_set = disk.msa_set;
+    }
+}
+
+/// Campos de [`Values`] (los que escribe `Values::apply`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fields(u16);
+
+impl Fields {
+    pub const NONE: Self = Self(0);
+    pub const LANGUAGE: Self = Self(1);
+    pub const CLOSE: Self = Self(1 << 1);
+    pub const MULTIPLE: Self = Self(1 << 2);
+    pub const MEMORY: Self = Self(1 << 3);
+    pub const JVM_ARGS: Self = Self(1 << 4);
+    pub const CONCURRENCY: Self = Self(1 << 5);
+    pub const DISCORD: Self = Self(1 << 6);
+    pub const CHECK_UPDATES: Self = Self(1 << 7);
+    pub const ALL: Self = Self(0xFF);
+
+    pub fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// ¿Incluye todos los campos de `other`?
+    pub fn has(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
     }
 }
 
@@ -128,8 +224,10 @@ pub fn format_bytes(lang: &str, bytes: u64) -> String {
 pub trait SettingsActions {
     /// Ajustes del núcleo → [`Settings::loaded`] con el mismo `req`.
     fn load(&self, req: u64);
-    /// Guarda → [`Settings::saved`] con el mismo `seq`.
-    fn save(&self, values: &Values, seq: u64);
+    /// Guarda en el núcleo solo `fields` (los editados aquí; el resto lo
+    /// conserva lo que haya en disco) → [`Settings::saved`] con el mismo
+    /// `seq`.
+    fn save(&self, values: &Values, fields: Fields, seq: u64);
     /// → [`Settings::java_listed`].
     fn list_java(&self);
     /// → [`Settings::java_installed`].
@@ -194,6 +292,10 @@ pub struct Settings {
     rev: Cell<u64>,
     load_req: Cell<u64>,
     load_rev: Cell<u64>,
+    /// Campos editados aquí que el núcleo aún no ha confirmado, y los
+    /// editados desde el último guardado pedido.
+    dirty: Cell<Fields>,
+    since_flush: Cell<Fields>,
     save_timer: slint::Timer,
     prefs_timer: slint::Timer,
     java: RefCell<Option<Result<Vec<Java>, Failure>>>,
@@ -233,6 +335,8 @@ impl Settings {
             rev: Cell::new(0),
             load_req: Cell::new(0),
             load_rev: Cell::new(0),
+            dirty: Cell::new(Fields::NONE),
+            since_flush: Cell::new(Fields::NONE),
             save_timer: slint::Timer::default(),
             prefs_timer: slint::Timer::default(),
             java: RefCell::default(),
@@ -368,6 +472,9 @@ impl Settings {
             Ok(v) => {
                 let jvm = v.jvm_args.join(" ");
                 *self.values.borrow_mut() = Some(v);
+                // Lo mostrado es lo del disco: no queda nada por reenviar.
+                self.dirty.set(Fields::NONE);
+                self.since_flush.set(Fields::NONE);
                 self.set_state(|st| st.set_jvm_args(jvm.into()));
                 self.refresh_values();
             }
@@ -393,18 +500,13 @@ impl Settings {
             if *v == before {
                 return;
             }
+            let changed = v.diff(&before);
+            self.dirty.set(self.dirty.get().union(changed));
+            self.since_flush.set(self.since_flush.get().union(changed));
             v.clone()
         };
         self.rev.set(self.rev.get() + 1);
-        // El idioma se ve al momento.
-        let lang = i18n::resolve(next.language.as_deref(), i18n::system_locale().as_deref());
-        if lang != self.shell.lang() {
-            self.shell.set_language(lang);
-            self.refresh_prefs();
-        }
-        for l in self.close_listeners.borrow().iter() {
-            l(next.close);
-        }
+        self.sync_outside(&next);
         self.refresh_values();
         if debounce {
             let weak = Rc::downgrade(self);
@@ -419,24 +521,84 @@ impl Settings {
         }
     }
 
+    /// Lo de fuera de esta pantalla que sigue a los valores: el idioma se ve
+    /// al momento y la ventana aplica «al cerrar».
+    fn sync_outside(&self, next: &Values) {
+        let lang = i18n::resolve(next.language.as_deref(), i18n::system_locale().as_deref());
+        if lang != self.shell.lang() {
+            self.shell.set_language(lang);
+            self.refresh_prefs();
+        }
+        for l in self.close_listeners.borrow().iter() {
+            l(next.close);
+        }
+    }
+
     /// Guarda ya lo pendiente.
     pub fn flush(&self) {
         let Some(v) = self.values.borrow().clone() else { return };
         self.save_timer.stop();
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
-        self.actions.save(&v, seq);
+        self.since_flush.set(Fields::NONE);
+        self.actions.save(&v, self.dirty.get(), seq);
     }
 
     /// Resultado de guardar.
     pub fn saved(&self, seq: u64, r: Result<Values, Failure>) {
         self.saved_seq.set(self.saved_seq.get().max(seq));
-        if let Err(f) = r {
-            tracing::warn!(error = %f.detail, "no se pudieron guardar los ajustes");
-            if seq == self.seq.get() {
-                self.toast(&i18n::text(&self.shell.lang(), "settingsSaveFailed"), true);
+        match r {
+            Ok(disk) => {
+                // El último guardado confirma lo editado hasta entonces; lo
+                // editado después sigue pendiente.
+                if seq >= self.seq.get() {
+                    self.dirty.set(self.since_flush.get());
+                }
+                self.adopt(&disk);
+            }
+            Err(f) => {
+                tracing::warn!(error = %f.detail, "no se pudieron guardar los ajustes");
+                if seq == self.seq.get() {
+                    self.toast(&i18n::text(&self.shell.lang(), "settingsSaveFailed"), true);
+                }
             }
         }
+    }
+
+    /// Lo que hay en el disco pasa a la pantalla en todo lo que no se está
+    /// editando aquí (cambios de la CLI, del MCP o del diálogo de cierre).
+    fn adopt(&self, disk: &Values) {
+        let (before, after) = {
+            let mut cur = self.values.borrow_mut();
+            let Some(v) = cur.as_mut() else { return };
+            let before = v.clone();
+            v.adopt(disk, self.dirty.get());
+            (before, v.clone())
+        };
+        if before == after {
+            return;
+        }
+        if before.jvm_args != after.jvm_args {
+            let jvm = after.jvm_args.join(" ");
+            self.set_state(|st| st.set_jvm_args(jvm.into()));
+        }
+        self.sync_outside(&after);
+        self.refresh_values();
+    }
+
+    /// El diálogo de cierre guardó «al cerrar la ventana» sin pasar por aquí.
+    pub fn close_saved_elsewhere(&self, close: CloseBehavior) {
+        let after = {
+            let mut cur = self.values.borrow_mut();
+            let Some(v) = cur.as_mut() else { return };
+            if self.dirty.get().has(Fields::CLOSE) || v.close == close {
+                return;
+            }
+            v.close = close;
+            v.clone()
+        };
+        self.sync_outside(&after);
+        self.refresh_values();
     }
 
     fn refresh_values(&self) {
@@ -794,7 +956,7 @@ mod tests {
         v.memory_mb = 100;
         v.concurrency = 500;
         v.language = Some("en".into());
-        v.apply(&mut core);
+        v.apply(&mut core, Fields::ALL);
         assert_eq!(core.default_memory_mb, 512);
         assert_eq!(core.max_concurrent_downloads, 64);
         assert_eq!(core.language.as_deref(), Some("en"));

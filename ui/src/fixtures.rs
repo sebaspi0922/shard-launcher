@@ -458,7 +458,7 @@ impl crate::controller::Actions for Recorder {
 }
 // --- Ajustes (fase 5) ------------------------------------------------------
 
-use crate::settings::{Java, SettingsActions, Values};
+use crate::settings::{Fields, Java, SettingsActions, Values};
 
 /// RAM del equipo de ejemplo (`systemMemoryMb`).
 pub const TOTAL_MB: u64 = 16384;
@@ -513,8 +513,8 @@ impl SettingsActions for Recorder {
     fn load(&self, _: u64) {
         self.push("settings".into());
     }
-    fn save(&self, v: &Values, _: u64) {
-        self.push(format!("save {v:?}"));
+    fn save(&self, v: &Values, fields: Fields, _: u64) {
+        self.push(format!("save {v:?} {fields:?}"));
     }
     fn list_java(&self) {
         self.push("java".into());

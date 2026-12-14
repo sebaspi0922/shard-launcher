@@ -130,6 +130,8 @@ impl Shell {
         if remember {
             let behavior = if quit_app { CloseBehavior::Quit } else { CloseBehavior::Tray };
             self.close.set(behavior);
+            // Ajustes enseña lo mismo y no lo pisa al guardar otra cosa.
+            crate::settings::with(|s| s.close_saved_elsewhere(behavior));
             if let Some(b) = &self.backend {
                 let core = b.core.clone();
                 b.rt.spawn(async move {

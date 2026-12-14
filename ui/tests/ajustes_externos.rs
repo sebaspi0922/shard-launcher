@@ -1,0 +1,359 @@
+//! Guardar desde Ajustes no pisa lo que otro cambió en `settings.json` (la
+//! CLI, el MCP, el diálogo de cierre, otra ventana): solo se escriben los
+//! campos que se editaron en la pantalla, y lo que se ve termina siendo lo
+//! que hay en el disco.
+//!
+//! El «núcleo» es un `settings.json` en memoria: `save` lo aplica como lo
+//! haría `CoreSettings` y los resultados se entregan después, en orden, como
+//! los entrega el backend. Un solo `#[test]`: el backend de pruebas de Slint
+//! se inicia una vez por proceso.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use lcore::settings::{CloseBehavior, Settings as Disco};
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
+use shard_ui::controller::{Actions, Controller};
+use shard_ui::fixtures;
+use shard_ui::settings::{Fields, Settings, SettingsActions, Values};
+use shard_ui::{MainWindow, SettingsState};
+use slint::ComponentHandle;
+
+struct NoActions;
+
+impl Actions for NoActions {
+    fn open_instance(&self, _: &str) {}
+    fn play(&self, _: &str) {}
+    fn new_instance(&self) {}
+    fn show_trash(&self) {}
+}
+
+/// Lo que el backend entregaría a la UI.
+enum Entrega {
+    Cargado(u64, Values),
+    Guardado(u64, Values),
+}
+
+/// `settings.json` en memoria y la cola de resultados pendientes.
+#[derive(Clone, Default)]
+struct Nucleo {
+    disco: Rc<RefCell<Disco>>,
+    cola: Rc<RefCell<VecDeque<Entrega>>>,
+    /// Cambios externos hechos hasta ahora y los que ya tenía el último
+    /// guardado cuando se aplicó.
+    externos: Rc<RefCell<(u32, Option<u32>)>>,
+}
+
+impl SettingsActions for Nucleo {
+    fn load(&self, req: u64) {
+        let v = Values::from_core(&self.disco.borrow());
+        self.cola.borrow_mut().push_back(Entrega::Cargado(req, v));
+    }
+    fn save(&self, values: &Values, fields: Fields, seq: u64) {
+        values.apply(&mut self.disco.borrow_mut(), fields);
+        let mut e = self.externos.borrow_mut();
+        e.1 = Some(e.0);
+        let v = Values::from_core(&self.disco.borrow());
+        self.cola.borrow_mut().push_back(Entrega::Guardado(seq, v));
+    }
+    fn list_java(&self) {}
+    fn install_java(&self, _: u32) {}
+    fn load_autostart(&self) {}
+    fn set_autostart(&self, _: bool) {}
+    fn save_prefs(&self, _: &shard_ui::prefs::UiPrefs) {}
+    fn pick_background(&self) {}
+    fn image_accent(&self, _: &std::path::Path) {}
+    fn copy_text(&self, _: &str) -> bool {
+        true
+    }
+    fn check_update(&self) {}
+}
+
+struct App {
+    ui: MainWindow,
+    settings: Rc<Settings>,
+    nucleo: Nucleo,
+    // Mantiene vivo el controlador.
+    _ctl: Rc<Controller>,
+}
+
+fn app() -> App {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let nucleo = Nucleo::default();
+    let settings = Settings::new(&ui, ctl.clone(), Box::new(nucleo.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
+    let a = App { ui, settings, nucleo, _ctl: ctl };
+    a.abrir();
+    a.entregar();
+    a
+}
+
+impl App {
+    fn st(&self) -> SettingsState<'_> {
+        self.ui.global::<SettingsState>()
+    }
+
+    fn abrir(&self) {
+        self.settings.open();
+    }
+
+    /// Entrega todo lo pendiente, en orden.
+    fn entregar(&self) {
+        loop {
+            let Some(e) = self.nucleo.cola.borrow_mut().pop_front() else { break };
+            match e {
+                Entrega::Cargado(req, v) => self.settings.loaded(req, Ok(v)),
+                Entrega::Guardado(seq, v) => self.settings.saved(seq, Ok(v)),
+            }
+        }
+    }
+
+    /// Pasa el tiempo: vence la espera de los deslizadores.
+    fn esperar(&self) {
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(600);
+    }
+
+    /// Lo que se ve, como `Values` (sin Azure, que Ajustes no edita).
+    fn visto(&self) -> Values {
+        let st = self.st();
+        Values {
+            language: match st.get_language() {
+                1 => Some("es".into()),
+                2 => Some("en".into()),
+                _ => None,
+            },
+            close: match st.get_close_behavior() {
+                1 => CloseBehavior::Tray,
+                2 => CloseBehavior::Quit,
+                _ => CloseBehavior::Ask,
+            },
+            multiple: st.get_multiple_games(),
+            memory_mb: st.get_memory_mb() as u32,
+            jvm_args: shard_ui::settings::split_args(&st.get_jvm_args()),
+            concurrency: st.get_concurrency() as u32,
+            discord: st.get_discord(),
+            check_updates: st.get_auto_updates(),
+            msa_set: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Campo {
+    Idioma,
+    Cierre,
+    Varias,
+    Memoria,
+    Args,
+    Concurrencia,
+    Discord,
+    Actualizaciones,
+}
+
+impl Campo {
+    /// Los que se guardan tras una espera (deslizadores y texto).
+    fn con_espera(self) -> bool {
+        matches!(self, Campo::Memoria | Campo::Args | Campo::Concurrencia)
+    }
+}
+
+/// Escribe en el disco el valor `n` del campo (lo que hace otro proceso, y lo
+/// que tiene que quedar si lo edita la UI).
+fn escribe(s: &mut Disco, campo: Campo, n: u8) {
+    match campo {
+        Campo::Idioma => s.language = [None, Some("es".to_owned()), Some("en".to_owned())][n as usize % 3].clone(),
+        Campo::Cierre => s.close_behavior = [CloseBehavior::Ask, CloseBehavior::Tray, CloseBehavior::Quit][n as usize % 3],
+        Campo::Varias => s.allow_multiple_games = n % 2 == 1,
+        Campo::Memoria => s.default_memory_mb = 1024 + 512 * (n as u32 % 40),
+        Campo::Args => s.default_jvm_args = [vec![], vec!["-Xss1M".to_owned()], vec!["-Xss1M".to_owned(), "-XX:+UseG1GC".to_owned()]][n as usize % 3].clone(),
+        Campo::Concurrencia => s.max_concurrent_downloads = 1 + (n as usize % 32),
+        Campo::Discord => s.discord_rpc = n % 2 == 1,
+        Campo::Actualizaciones => s.check_updates = n % 2 == 1,
+    }
+}
+
+impl App {
+    /// Lo mismo, pero como lo edita la persona en la pantalla.
+    fn edita(&self, campo: Campo, n: u8) {
+        let mut destino = Disco::default();
+        escribe(&mut destino, campo, n);
+        let v = Values::from_core(&destino);
+        let st = self.st();
+        match campo {
+            Campo::Idioma => st.invoke_language_changed(n as i32 % 3),
+            Campo::Cierre => st.invoke_close_changed(n as i32 % 3),
+            Campo::Varias => st.invoke_multiple_changed(v.multiple),
+            Campo::Memoria => st.invoke_memory_changed(v.memory_mb as i32),
+            Campo::Args => {
+                // El texto lo escribe la persona; el callback lo avisa.
+                let texto: slint::SharedString = v.jvm_args.join(" ").into();
+                st.set_jvm_args(texto.clone());
+                st.invoke_jvm_changed(texto);
+            }
+            Campo::Concurrencia => st.invoke_concurrency_changed(v.concurrency as i32),
+            Campo::Discord => st.invoke_discord_changed(v.discord),
+            Campo::Actualizaciones => st.invoke_auto_updates_changed(v.check_updates),
+        }
+    }
+
+    /// ¿Ya se ve el valor `n` del campo? (la persona no «cambia» a lo que ya ve).
+    fn ya_se_ve(&self, campo: Campo, n: u8) -> bool {
+        let mut destino = Disco::default();
+        escribe(&mut destino, campo, n);
+        let (nuevo, visto) = (Values::from_core(&destino), self.visto());
+        match campo {
+            Campo::Idioma => nuevo.language == visto.language,
+            Campo::Cierre => nuevo.close == visto.close,
+            Campo::Varias => nuevo.multiple == visto.multiple,
+            Campo::Memoria => nuevo.memory_mb == visto.memory_mb,
+            Campo::Args => nuevo.jvm_args == visto.jvm_args,
+            Campo::Concurrencia => nuevo.concurrency == visto.concurrency,
+            Campo::Discord => nuevo.discord == visto.discord,
+            Campo::Actualizaciones => nuevo.check_updates == visto.check_updates,
+        }
+    }
+
+    fn externo(&self, campo: Campo, n: u8) {
+        escribe(&mut self.nucleo.disco.borrow_mut(), campo, n);
+        self.nucleo.externos.borrow_mut().0 += 1;
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Paso {
+    /// La persona cambia un campo en Ajustes.
+    Edita(Campo, u8),
+    /// Otro proceso cambia un campo del archivo.
+    Externo(Campo, u8),
+    /// Pasa la espera de los deslizadores.
+    Espera,
+    /// Llegan los resultados pendientes.
+    Entrega,
+    /// Vuelve a entrar en Ajustes.
+    Abre,
+}
+
+fn campo() -> impl Strategy<Value = Campo> {
+    prop::sample::select(vec![
+        Campo::Idioma,
+        Campo::Cierre,
+        Campo::Varias,
+        Campo::Memoria,
+        Campo::Args,
+        Campo::Concurrencia,
+        Campo::Discord,
+        Campo::Actualizaciones,
+    ])
+}
+
+fn paso() -> impl Strategy<Value = Paso> {
+    prop_oneof![
+        4 => (campo(), any::<u8>()).prop_map(|(c, n)| Paso::Edita(c, n)),
+        4 => (campo(), any::<u8>()).prop_map(|(c, n)| Paso::Externo(c, n)),
+        1 => Just(Paso::Espera),
+        2 => Just(Paso::Entrega),
+        1 => Just(Paso::Abre),
+    ]
+}
+
+fn config(cases: u32) -> Config {
+    Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+}
+
+/// Reproduce los pasos y comprueba lo que queda en el disco y en pantalla.
+fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
+    let a = app();
+    // Lo que tiene que haber en el disco: cada cambio externo al momento y
+    // cada edición de la persona cuando se guarda.
+    let mut esperado = Disco::default();
+    let mut pendiente: Vec<(Campo, u8)> = Vec::new();
+    let guardar = |esperado: &mut Disco, pendiente: &mut Vec<(Campo, u8)>| {
+        for (c, n) in pendiente.drain(..) {
+            escribe(esperado, c, n);
+        }
+    };
+    for p in pasos {
+        match *p {
+            Paso::Edita(c, n) => {
+                if a.ya_se_ve(c, n) {
+                    continue;
+                }
+                a.edita(c, n);
+                pendiente.push((c, n));
+                // Sin espera se guarda al momento, con todo lo pendiente.
+                if !c.con_espera() {
+                    guardar(&mut esperado, &mut pendiente);
+                }
+            }
+            Paso::Externo(c, n) => {
+                a.externo(c, n);
+                escribe(&mut esperado, c, n);
+            }
+            Paso::Espera => {
+                a.esperar();
+                guardar(&mut esperado, &mut pendiente);
+            }
+            Paso::Entrega => a.entregar(),
+            Paso::Abre => a.abrir(),
+        }
+        prop_assert_eq!(&*a.nucleo.disco.borrow(), &esperado, "disco tras {:?}", p);
+    }
+    a.esperar();
+    guardar(&mut esperado, &mut pendiente);
+    a.entregar();
+    prop_assert_eq!(&*a.nucleo.disco.borrow(), &esperado, "disco al final");
+    // Si el último guardado ya traía lo último que cambió fuera, la pantalla
+    // enseña lo que hay en el disco.
+    let (externos, vistos) = *a.nucleo.externos.borrow();
+    if vistos == Some(externos) || externos == 0 {
+        let mut visto = a.visto();
+        let mut disco = Values::from_core(&a.nucleo.disco.borrow());
+        // Ajustes no edita ni enseña el cliente de Azure.
+        visto.msa_set = false;
+        disco.msa_set = false;
+        prop_assert_eq!(visto, disco, "pantalla al final");
+    }
+    Ok(())
+}
+
+/// El diálogo de cierre con «Recordar» escribe `close_behavior` sin pasar
+/// por Ajustes; después se mueve el deslizador de memoria.
+fn cierre_recordado_y_memoria() {
+    let a = app();
+    a.externo(Campo::Cierre, 1);
+    a.st().invoke_memory_changed(8192);
+    a.esperar();
+    a.entregar();
+    let disco = a.nucleo.disco.borrow().clone();
+    assert_eq!(disco.default_memory_mb, 8192);
+    assert_eq!(disco.close_behavior, CloseBehavior::Tray, "la elección recordada se pierde");
+    assert_eq!(a.st().get_close_behavior(), 1, "el selector sigue en «Preguntar»");
+}
+
+/// Lo mismo, pero la ventana avisa a Ajustes: el selector cambia al momento.
+fn cierre_recordado_se_ve() {
+    let a = app();
+    a.externo(Campo::Cierre, 2);
+    a.settings.close_saved_elsewhere(CloseBehavior::Quit);
+    assert_eq!(a.st().get_close_behavior(), 2);
+    // Si se está editando ahí mismo, manda lo de la persona.
+    a.st().invoke_close_changed(1);
+    a.settings.close_saved_elsewhere(CloseBehavior::Quit);
+    assert_eq!(a.st().get_close_behavior(), 1);
+}
+
+#[test]
+fn ajustes_externos() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
+    )))
+    .expect("plataforma");
+    let mut runner = TestRunner::new(config(48));
+    runner
+        .run(&prop::collection::vec(paso(), 1..16), |pasos| comprobar(&pasos))
+        .unwrap_or_else(|e| panic!("{e}"));
+    cierre_recordado_y_memoria();
+    cierre_recordado_se_ve();
+}

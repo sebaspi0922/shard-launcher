@@ -467,7 +467,7 @@ impl shard_ui::settings::SettingsActions for NoCoreSettings {
         let f = self.0.clone();
         shard_ui::settings::post(move |s| s.loaded(req, Err(f)));
     }
-    fn save(&self, _: &shard_ui::settings::Values, _: u64) {}
+    fn save(&self, _: &shard_ui::settings::Values, _: shard_ui::settings::Fields, _: u64) {}
     fn list_java(&self) {}
     fn install_java(&self, _: u32) {}
     fn load_autostart(&self) {}
