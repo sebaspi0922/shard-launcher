@@ -145,16 +145,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
 pub fn post(f: impl FnOnce(&InstSettings) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        SETTINGS.with(|c| {
-            if let Some(s) = c.borrow().as_ref() {
-                f(s);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SETTINGS, move |x| f(x));
 }
 
 /// Instancia completa abierta en el detalle, si ya llegó.

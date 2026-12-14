@@ -149,18 +149,11 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el asistente.
 pub fn post(f: impl FnOnce(&FirstRun) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&FIRST_RUN, move |x| f(x));
 }
 
 pub fn with(f: impl FnOnce(&FirstRun)) {
-    FIRST_RUN.with(|c| {
-        if let Some(s) = c.borrow().as_ref() {
-            f(s);
-        }
-    })
+    crate::slot::with_slot(&FIRST_RUN, |x| f(x));
 }
 
 pub struct FirstRun {
