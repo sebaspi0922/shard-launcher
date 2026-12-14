@@ -813,7 +813,8 @@ impl BackupActions for CoreBackups {
                     let id = id.clone();
                     post(move |b| b.restore_step(&id, Step::Restore));
                 }
-                core.restore_backup(&id, &backup, mode).await.map(|_| ())
+                // La copia previa es la de arriba (o el usuario renunció a ella).
+                core.restore_backup_without_safety_copy(&id, &backup, mode).await.map(|_| ())
             }
             .await;
             watch.abort();
