@@ -161,19 +161,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Ajustes.
 pub fn post(f: impl FnOnce(&Rc<Settings>) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SETTINGS, f);
 }
 
 /// `f` con el controlador, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&Rc<Settings>)) {
-    SETTINGS.with(|c| {
-        if let Some(s) = c.borrow().as_ref() {
-            f(s);
-        }
-    })
+    crate::slot::with_slot(&SETTINGS, f);
 }
 
 /// Aviso de cambio de `close_behavior` (la ventana lo aplica).

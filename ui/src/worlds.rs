@@ -96,16 +96,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Mundos.
 pub fn post(f: impl FnOnce(&Worlds) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        WORLDS.with(|c| {
-            if let Some(w) = c.borrow().as_ref() {
-                f(w);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&WORLDS, move |x| f(x));
 }
 
 pub struct Worlds {

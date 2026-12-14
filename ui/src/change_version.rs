@@ -91,19 +91,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador del diálogo.
 pub fn post(f: impl FnOnce(&ChangeVersion) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CHANGE, move |x| f(x));
 }
 
 /// `f` con el controlador del diálogo, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&ChangeVersion)) {
-    CHANGE.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&CHANGE, |x| f(x));
 }
 
 struct Session {

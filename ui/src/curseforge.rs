@@ -31,16 +31,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de la clave.
 pub fn post(f: impl FnOnce(&Keys) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        KEYS.with(|k| {
-            if let Some(k) = k.borrow().as_ref() {
-                f(k);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&KEYS, move |x| f(x));
 }
 
 type Listener = Box<dyn Fn(bool)>;

@@ -75,19 +75,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de la papelera.
 pub fn post(f: impl FnOnce(&Trash) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&TRASH, move |x| f(x));
 }
 
 /// `f` con el controlador de la papelera, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&Trash)) {
-    TRASH.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&TRASH, |x| f(x));
 }
 
 /// Lista: cargando, lista o error.
