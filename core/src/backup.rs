@@ -190,7 +190,7 @@ impl Core {
                     .max_count
                     .unwrap_or(DEFAULT_MAX_AUTOMATIC)
                     .max(1);
-                apply_retention(&dir, &mut entries, max as usize).await;
+                apply_retention(&dir, &mut entries, max as usize, &entry.id).await;
             }
             self.save_entries(&instance.id, entries).await?;
         }
@@ -381,7 +381,9 @@ impl Core {
             let newest = match self.list_backups(&instance.id).await {
                 Ok(list) => list
                     .iter()
-                    .filter(|b| b.automatic)
+                    // Una fecha futura (reloj adelantado, índice importado) no cuenta:
+                    // bloquearía las copias hasta que el reloj la alcance.
+                    .filter(|b| b.automatic && b.created_at <= now)
                     .map(|b| b.created_at)
                     .max(),
                 Err(e) => {
@@ -550,12 +552,19 @@ fn unique_epoch(dir: &Path) -> i64 {
 }
 
 /// Deja como mucho `max` automáticos sin fijar (los más nuevos). Manuales y
-/// fijados no se tocan jamás.
-async fn apply_retention(dir: &Path, entries: &mut Vec<BackupEntry>, max: usize) {
+/// fijados no se tocan jamás, ni tampoco `keep` (la copia recién hecha): una
+/// fecha futura en el índice (reloj adelantado, `createdAt` de Roxy) no puede
+/// hacerla pasar por la más vieja.
+async fn apply_retention(dir: &Path, entries: &mut Vec<BackupEntry>, max: usize, keep: &str) {
     let mut candidates: Vec<&BackupEntry> = entries
         .iter()
-        .filter(|e| e.automatic && !e.pinned)
+        .filter(|e| e.automatic && !e.pinned && e.id != keep)
         .collect();
+    // Si `keep` cuenta como automático sin fijar, ocupa uno de los `max` sitios.
+    let keep_cuenta = entries
+        .iter()
+        .any(|e| e.id == keep && e.automatic && !e.pinned);
+    let max = max.saturating_sub(usize::from(keep_cuenta));
     if candidates.len() <= max {
         return;
     }
@@ -2046,7 +2055,7 @@ mod tests {
         for e in &entries {
             fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
         }
-        apply_retention(tmp.path(), &mut entries, 1).await;
+        apply_retention(tmp.path(), &mut entries, 1, "").await;
         assert_eq!(ids(&entries), ["backup-1700000003"]);
         assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1700000003.zip"]);
     }
@@ -2061,7 +2070,7 @@ mod tests {
         ];
         // Solo queda en disco el más nuevo: los otros dos dan NotFound al borrarlos.
         fs::write(tmp.path().join("backup-3.zip"), "").unwrap();
-        apply_retention(tmp.path(), &mut entries, 1).await;
+        apply_retention(tmp.path(), &mut entries, 1, "").await;
         assert_eq!(ids(&entries), ["backup-3"]);
         assert!(tmp.path().join("backup-3.zip").exists());
     }
@@ -2079,15 +2088,15 @@ mod tests {
             fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
         }
         let mut entries = base.clone();
-        apply_retention(tmp.path(), &mut entries, 1).await;
+        apply_retention(tmp.path(), &mut entries, 1, "").await;
         assert_eq!(ids(&entries), ["backup-1", "backup-2", "backup-4"]);
         assert!(!tmp.path().join("backup-3.zip").exists());
-        apply_retention(tmp.path(), &mut entries, 0).await;
+        apply_retention(tmp.path(), &mut entries, 0, "").await;
         assert_eq!(ids(&entries), ["backup-1", "backup-2"]);
         assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1.zip", "backup-2.zip"]);
         // Con sitio de sobra no se toca nada.
         let mut entries = base.clone();
-        apply_retention(tmp.path(), &mut entries, 5).await;
+        apply_retention(tmp.path(), &mut entries, 5, "").await;
         assert_eq!(entries, base);
     }
 }

@@ -1,0 +1,215 @@
+//! La retención solo borra backups automáticos sin fijar, nunca el que se acaba
+//! de crear, y deja los `max` más nuevos. Una fecha futura en el índice (reloj
+//! adelantado, `createdAt` importado de Roxy) no puede cambiar eso ni frenar
+//! para siempre a los automáticos.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lcore::backup::{BACKUP_SCHEMA, BackupEntry, BackupIndex, BackupRequest};
+use lcore::instance::{BackupSettings, GameVersion, LoaderKind, NewInstance};
+use lcore::secrets::MemoryStore;
+use lcore::{Core, Options};
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed};
+
+fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
+}
+
+async fn abrir(dir: &Path, max_count: Option<u32>) -> (Core, String) {
+    let core = Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    let id = core
+        .create_instance(NewInstance {
+            name: "Pruebas".into(),
+            game: GameVersion {
+                mc: "1.21".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+            },
+        })
+        .await
+        .unwrap()
+        .id;
+    core.update_backup_settings(
+        &id,
+        BackupSettings {
+            auto: true,
+            interval_hours: Some(1),
+            max_count,
+        },
+    )
+    .await
+    .unwrap();
+    (core, id)
+}
+
+fn entrada(n: usize, created_at: i64, automatic: bool, pinned: bool) -> BackupEntry {
+    BackupEntry {
+        // Ancho fijo: el orden por texto es el numérico y siempre es menor que el id nuevo.
+        id: format!("backup-{n:010}"),
+        created_at,
+        size_bytes: 0,
+        pinned,
+        label: None,
+        automatic,
+    }
+}
+
+/// Deja `backups.json` y un zip por entrada, como si ya hubiera copias.
+fn sembrar(core: &Core, id: &str, entradas: &[BackupEntry]) -> PathBuf {
+    let dir = core.paths().backups_dir().join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in entradas {
+        std::fs::write(dir.join(format!("{}.zip", e.id)), b"zip").unwrap();
+    }
+    let indice = BackupIndex {
+        schema: BACKUP_SCHEMA,
+        entries: entradas.to_vec(),
+    };
+    std::fs::write(
+        dir.join("backups.json"),
+        serde_json::to_vec(&indice).unwrap(),
+    )
+    .unwrap();
+    dir
+}
+
+fn auto() -> BackupRequest {
+    BackupRequest {
+        automatic: true,
+        ..BackupRequest::default()
+    }
+}
+
+/// El caso de la ficha: una copia automática con fecha del año 2100.
+#[tokio::test]
+async fn una_fecha_futura_no_borra_la_copia_recien_hecha() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path(), Some(1)).await;
+    let dir = sembrar(&core, &id, &[entrada(1, 4_102_444_800, true, false)]);
+
+    let nueva = core.create_backup(&id, auto()).await.unwrap();
+
+    let ids: Vec<String> = core
+        .list_backups(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert!(ids.contains(&nueva.id), "la copia nueva se borró: {ids:?}");
+    assert!(dir.join(format!("{}.zip", nueva.id)).exists());
+    assert_eq!(ids.len(), 1, "con max=1 solo queda una: {ids:?}");
+}
+
+/// Una copia automática con fecha futura no frena al planificador para siempre.
+#[tokio::test]
+async fn una_fecha_futura_no_frena_al_planificador() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path(), Some(3)).await;
+    sembrar(&core, &id, &[entrada(1, 4_102_444_800, true, false)]);
+
+    let hechas = core.run_backup_scheduler_once().await;
+    assert_eq!(hechas.len(), 1, "el planificador no hizo copia");
+    assert!(hechas[0].1.is_ok());
+
+    // Y la siguiente pasada sí respeta el intervalo con la copia recién hecha.
+    assert!(core.run_backup_scheduler_once().await.is_empty());
+}
+
+fn entradas() -> impl Strategy<Value = Vec<(i64, bool, bool)>> {
+    // Fechas pasadas, de ahora y futuras (hasta el año ~2128).
+    prop::collection::vec(
+        (
+            -1_000_000_000i64..5_000_000_000i64,
+            any::<bool>(),
+            any::<bool>(),
+        ),
+        0..8,
+    )
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// Tras una copia automática: solo desaparecen automáticas sin fijar, la
+    /// nueva sigue, y quedan exactamente `min(max, n)` automáticas sin fijar,
+    /// las más nuevas.
+    #[test]
+    fn la_retencion_solo_borra_automaticas_sin_fijar_y_deja_las_mas_nuevas(
+        previas in entradas(),
+        max in 1u32..5,
+    ) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let (core, id) = abrir(tmp.path(), Some(max)).await;
+            let sembradas: Vec<BackupEntry> = previas
+                .iter()
+                .enumerate()
+                .map(|(n, (t, automatica, fijada))| entrada(n + 1, *t, *automatica, *fijada))
+                .collect();
+            let dir = sembrar(&core, &id, &sembradas);
+
+            let nueva = core.create_backup(&id, auto()).await.unwrap();
+
+            let despues = core.list_backups(&id).await.unwrap();
+            let quedan: Vec<&str> = despues.iter().map(|e| e.id.as_str()).collect();
+            // Lo que no es automático sin fijar sigue entero, con su zip.
+            for e in sembradas.iter().filter(|e| !e.automatic || e.pinned) {
+                prop_assert!(quedan.contains(&e.id.as_str()), "se borró {e:?}");
+            }
+            // El índice y el disco cuentan lo mismo.
+            for e in &despues {
+                let zip = dir.join(format!("{}.zip", e.id));
+                prop_assert!(zip.exists(), "falta el zip de {}", e.id);
+            }
+            prop_assert!(quedan.contains(&nueva.id.as_str()), "se borró la nueva: {quedan:?}");
+            // Lo borrado era automático y sin fijar.
+            for e in &sembradas {
+                if !quedan.contains(&e.id.as_str()) {
+                    prop_assert!(e.automatic && !e.pinned, "se borró {e:?}");
+                    let zip = dir.join(format!("{}.zip", e.id));
+                    prop_assert!(!zip.exists(), "quedó el zip de {}", e.id);
+                }
+            }
+            // Quedan los `max` más nuevos (la nueva cuenta como la más nueva).
+            let mut viejas: Vec<&BackupEntry> = sembradas
+                .iter()
+                .filter(|e| e.automatic && !e.pinned)
+                .collect();
+            viejas.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+            let esperadas: Vec<&str> = viejas
+                .iter()
+                .take(max as usize - 1)
+                .map(|e| e.id.as_str())
+                .collect();
+            let mut reales: Vec<&str> = despues
+                .iter()
+                .filter(|e| e.automatic && !e.pinned && e.id != nueva.id)
+                .map(|e| e.id.as_str())
+                .collect();
+            reales.sort_unstable();
+            let mut esperadas = esperadas;
+            esperadas.sort_unstable();
+            prop_assert_eq!(reales, esperadas);
+            Ok(())
+        })?;
+    }
+}
