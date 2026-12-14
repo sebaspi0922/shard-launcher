@@ -395,20 +395,29 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
     }
 }
 
-/// `21.1.77` -> `1.21.1`; `20.2.3` -> `1.20.2`; `21.0.5` -> `1.21`. Solo para
-/// la numeración 20.x/21.x de NeoForge; otras (sin `inheritsFrom`) quedan sin mc.
+/// Minecraft de una versión de NeoForge, al revés que `neoforge_prefix`:
+/// `21.1.77` -> `1.21.1`; `20.2.3` -> `1.20.2`; `21.0.5` -> `1.21`; y por año
+/// (`<mc>.<compilación>`) `26.2.0.5` -> `26.2`; `26.2.1.5` -> `26.2.1`. Otras
+/// numeraciones (sin `inheritsFrom`) quedan sin mc.
 fn neoforge_mc(version: &str) -> Option<String> {
     let mut parts = version.split('.');
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
-    if !(19..=21).contains(&major) {
-        return None;
+    match major {
+        19..=21 if minor == 0 => Some(format!("1.{major}")),
+        19..=21 => Some(format!("1.{major}.{minor}")),
+        // Hasta el 46: el 47 es el NeoForge de 1.20.1, que sigue la numeración de Forge.
+        26..=46 => {
+            let patch: u32 = parts.next()?.parse().ok()?;
+            parts.next()?;
+            Some(if patch == 0 {
+                format!("{major}.{minor}")
+            } else {
+                format!("{major}.{minor}.{patch}")
+            })
+        }
+        _ => None,
     }
-    Some(if minor == 0 {
-        format!("1.{major}")
-    } else {
-        format!("1.{major}.{minor}")
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -881,6 +890,40 @@ mod no_pisa {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neoforge_sin_inherits_from() {
+        for (id, mc) in [
+            ("neoforge-21.1.77", Some("1.21.1")),
+            ("neoforge-21.0.5", Some("1.21")),
+            ("neoforge-20.2.3", Some("1.20.2")),
+            // Esquema por año: `<mc>.<compilación>`, con parche 0 implícito.
+            ("neoforge-26.2.0.5", Some("26.2")),
+            ("neoforge-26.2.1.5", Some("26.2.1")),
+            ("neoforge-26.1.0.0-beta", Some("26.1")),
+            // Sin mc deducible (numeración de Forge o a medias): Custom.
+            ("neoforge-47.1.106", None),
+            ("neoforge-26.2", None),
+            ("neoforge-26.2.0", None),
+        ] {
+            let g = infer_game(id, None);
+            match mc {
+                Some(mc) => {
+                    assert_eq!(
+                        (g.loader, g.mc.as_str()),
+                        (LoaderKind::NeoForge, mc),
+                        "{id}"
+                    );
+                }
+                None => assert_eq!(g.loader, LoaderKind::Custom, "{id}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod props {
     use proptest::prelude::*;
 
@@ -897,6 +940,28 @@ mod props {
                 prop_assert!(g.mc == *p || g.loader == LoaderKind::Custom);
             }
             let _ = neoforge_mc(&id);
+        }
+
+        /// `neoforge_mc` deshace `neoforge_prefix`: de la versión de Minecraft que
+        /// el instalador usa para elegir el loader se vuelve a la misma al importar
+        /// un perfil `neoforge-<versión>` sin `inheritsFrom`, sea cual sea el esquema.
+        #[test]
+        fn neoforge_ida_y_vuelta(
+            mc in prop_oneof![
+                "1\\.(19|20|21)",
+                "1\\.(19|20|21)\\.[1-9]",
+                "2[6-9]\\.[1-4]",
+                "2[6-9]\\.[1-4]\\.[1-9]",
+            ],
+            build in "[0-9]{1,3}(-(alpha|beta)[.0-9]{0,3})?",
+        ) {
+            let prefix = crate::loader::forge::neoforge_prefix(&mc).expect("tiene prefijo");
+            let version = format!("{prefix}{build}");
+            prop_assert_eq!(neoforge_mc(&version), Some(mc.clone()), "{}", version);
+            // Y el perfil se reconoce como NeoForge de esa mc, no como Custom.
+            let g = infer_game(&format!("neoforge-{version}"), None);
+            prop_assert_eq!(g.loader, LoaderKind::NeoForge);
+            prop_assert_eq!(g.mc, mc);
         }
 
         /// `fabric-loader-<loader>-<mc>` se entiende siempre igual.

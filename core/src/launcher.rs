@@ -67,7 +67,7 @@ impl Core {
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
         }
-        let core = Self {
+        Ok(Self {
             inner: Arc::new(Inner {
                 paths,
                 settings: RwLock::new(settings),
@@ -80,8 +80,7 @@ impl Core {
                 games: Mutex::new(HashMap::new()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
             }),
-        };
-        Ok(core)
+        })
     }
 
     pub fn paths(&self) -> &Paths {
