@@ -238,6 +238,9 @@ async fn ensure_injector(http: &Http, jar: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
