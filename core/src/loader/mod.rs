@@ -39,7 +39,34 @@ impl Core {
     }
 
     /// Instala (si hace falta) el perfil del loader y devuelve el id de versión a lanzar.
+    ///
+    /// Si el perfil hereda de otra Minecraft que la de la instancia (una instancia guardada
+    /// antes de que el núcleo validara el juego), avisa en el log y lanza igual: así se sigue
+    /// pudiendo jugar y editar.
     pub async fn prepare_loader(&self, game: &GameVersion) -> Result<String> {
+        let id = self.prepare_loader_id(game).await?;
+        if let Some(aviso) = self.aviso_de_herencia(game, &id).await {
+            tracing::warn!("{aviso}");
+        }
+        Ok(id)
+    }
+
+    /// Aviso si el perfil instalado `id` hereda de una Minecraft distinta a `game.mc`.
+    pub(crate) async fn aviso_de_herencia(&self, game: &GameVersion, id: &str) -> Option<String> {
+        if matches!(game.loader, LoaderKind::Vanilla | LoaderKind::Custom) {
+            return None;
+        }
+        let base = self.installed_version_json(id).await.ok()??.inherits_from?;
+        (base != game.mc).then(|| {
+            format!(
+                "la instancia dice Minecraft {} pero el perfil {id} del loader es de {base}: \
+                 se lanza {base}; cambia la versión de Minecraft o del loader para corregirla",
+                game.mc
+            )
+        })
+    }
+
+    async fn prepare_loader_id(&self, game: &GameVersion) -> Result<String> {
         match game.loader {
             LoaderKind::Vanilla => Ok(game.mc.clone()),
             LoaderKind::Fabric | LoaderKind::Quilt => {
@@ -111,11 +138,13 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
             };
             match prefix {
                 Some(prefix) if v.starts_with(&prefix) => Ok(()),
-                other => bad(format!(
-                    "NeoForge {v} no es de Minecraft {}: sus versiones empiezan por «{}»",
-                    game.mc,
-                    other.unwrap_or_else(|| "?".into())
+                Some(prefix) => bad(format!(
+                    "NeoForge {v} no es de Minecraft {}: sus versiones empiezan por «{prefix}»",
+                    game.mc
                 )),
+                // Snapshots y pre-releases: no hay prefijo contra el que comparar, y quien
+                // pide la versión a mano sabrá lo que hace (es lo que pasaba antes).
+                None => Ok(()),
             }
         }
         (LoaderKind::Horizon, None) => {

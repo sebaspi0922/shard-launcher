@@ -47,15 +47,18 @@ fn coherente(g: &GameVersion) -> Result<(), String> {
     }
 }
 
-const MCS: &[&str] = &["1.20.1", "1.21", "1.21.1", "1.21.4", "26.1", "26.2.1"];
+const MCS: &[&str] = &[
+    "1.20.1", "1.21", "1.21.1", "1.21.4", "1.21.10", "26.1", "26.2.1",
+];
 const VERSIONES: &[&str] = &[
-    "21.0.5", "21.1.77", "21.4.9", "26.1.0.3", "26.2.1.5", "47.1.106", "0.19.3",
+    "21.0.5", "21.1.77", "21.1.5", "21.10.5", "21.4.9", "26.1.0.3", "26.2.1.5", "47.1.106",
+    "0.19.3",
 ];
 
 fn mc() -> impl Strategy<Value = String> {
     prop_oneof![
         proptest::sample::select(MCS).prop_map(str::to_owned),
-        "1\\.(1[6-9]|2[0-1])(\\.[0-9])?",
+        "1\\.(1[6-9]|2[0-1])(\\.[0-9]{1,2})?",
         "2[5-7]\\.[1-4](\\.[0-9])?",
     ]
 }
@@ -64,7 +67,7 @@ fn loader_version() -> impl Strategy<Value = Option<String>> {
     prop_oneof![
         Just(None),
         proptest::sample::select(VERSIONES).prop_map(|v| Some(v.to_owned())),
-        "[0-9]{2}\\.[0-9]\\.[0-9]{1,3}".prop_map(Some),
+        "[0-9]{2}\\.[0-9]{1,2}\\.[0-9]{1,3}".prop_map(Some),
     ]
 }
 
@@ -79,12 +82,30 @@ fn loader() -> impl Strategy<Value = LoaderKind> {
     ])
 }
 
+/// Pares de Minecraft cuyos prefijos de NeoForge se parecen (`21.1.` frente a `21.10.`): ahí
+/// es donde se equivoca una comparación floja, y una cadena aleatoria casi nunca los junta.
+const PARECIDAS: &[(&str, &str)] = &[
+    ("1.21.1", "1.21.10"),
+    ("1.21.10", "1.21.1"),
+    ("26.1", "26.10"),
+    ("26.10", "26.1"),
+];
+
 fn game() -> impl Strategy<Value = GameVersion> {
-    (mc(), loader(), loader_version()).prop_map(|(mc, loader, loader_version)| GameVersion {
-        mc,
-        loader,
-        loader_version,
-    })
+    let libre =
+        (mc(), loader(), loader_version()).prop_map(|(mc, loader, loader_version)| GameVersion {
+            mc,
+            loader,
+            loader_version,
+        });
+    // NeoForge con la compilación de una Minecraft de prefijo parecido.
+    let parecida =
+        (proptest::sample::select(PARECIDAS), 0u16..300).prop_map(|((a, b), n)| GameVersion {
+            mc: a.into(),
+            loader: LoaderKind::NeoForge,
+            loader_version: Some(format!("{}{n}", prefijo(b))),
+        });
+    prop_oneof![3 => libre, 1 => parecida]
 }
 
 /// Los cambios que hacen la CLI (`shard instance set mc|loader|loader-version`) y la UI
@@ -317,4 +338,67 @@ async fn neoforge_1_20_1_exige_compilaciones_47() {
     assert!(core.list_instances().await.unwrap().is_empty());
     let i = core.create_instance(nueva("47.1.106")).await.unwrap();
     assert_eq!(i.game.loader_version.as_deref(), Some("47.1.106"));
+}
+
+#[test]
+fn el_prefijo_de_neoforge_no_confunde_un_minor_de_dos_cifras() {
+    // 21.10.x es de 1.21.10, no de 1.21.1 (y 21.1.x no es de 1.21.10).
+    let ok = |mc: &str, v: &str| super::check_game(&neoforge(mc, v));
+    assert!(ok("1.21.1", "21.10.5").is_err());
+    assert!(ok("1.21.10", "21.10.5").is_ok());
+    assert!(ok("1.21.1", "21.1.5").is_ok());
+    assert!(ok("1.21.10", "21.1.5").is_err());
+    assert!(ok("1.21", "21.0.5").is_ok());
+    assert!(ok("1.21", "21.01.5").is_err());
+}
+
+#[test]
+fn neoforge_con_un_snapshot_no_se_rechaza() {
+    // Sin prefijo contra el que comparar (snapshots, pre-releases) se deja pasar: es lo
+    // que pasaba antes y un pack así puede seguir creándose.
+    for mc in ["24w14a", "1.21.5-pre1", "25w01a"] {
+        assert!(
+            super::check_game(&neoforge(mc, "21.5.0-beta")).is_ok(),
+            "{mc}"
+        );
+    }
+}
+
+#[test]
+fn el_mensaje_de_neoforge_nombra_el_prefijo_esperado() {
+    let err = super::check_game(&neoforge("1.21.4", "21.1.77")).unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(err.to_string().contains("«21.4.»"), "{err}");
+}
+
+#[tokio::test]
+async fn un_perfil_que_hereda_de_otra_mc_da_aviso_al_lanzar() {
+    // Instancia guardada antes de la validación: {1.21.4, Fabric 0.16.1} con un perfil que
+    // hereda de 1.21.1. Se lanza igual, pero se avisa de que la mc no es la que dice.
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let game = juego("1.21.4", LoaderKind::Fabric, "0.16.1");
+    let id = "fabric-loader-0.16.1-1.21.4";
+    let guardar = |base: &str| {
+        let raw = serde_json::to_vec(&serde_json::json!({"id": id, "inheritsFrom": base}));
+        let core = &core;
+        async move { core.save_version_json(&raw.unwrap()).await }
+    };
+    guardar("1.21.1").await.unwrap();
+    assert_eq!(core.prepare_loader(&game).await.unwrap(), id);
+    let aviso = core.aviso_de_herencia(&game, id).await.unwrap();
+    assert!(
+        aviso.contains("1.21.4") && aviso.contains("1.21.1"),
+        "{aviso}"
+    );
+    // Coherente: sin aviso.
+    guardar("1.21.4").await.unwrap();
+    assert_eq!(core.aviso_de_herencia(&game, id).await, None);
+    // Vanilla y Custom no heredan de un loader.
+    let vanilla = GameVersion {
+        mc: "1.21.4".into(),
+        loader: LoaderKind::Vanilla,
+        loader_version: None,
+    };
+    assert_eq!(core.aviso_de_herencia(&vanilla, id).await, None);
 }
