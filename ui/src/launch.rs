@@ -3,7 +3,7 @@
 //! Lógica pura: `backend` le pasa los eventos del núcleo y el resultado de
 //! `Core::launch`, y ejecuta los temporizadores que pide.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lcore::events::Event;
 
@@ -78,6 +78,8 @@ pub struct Launches {
     /// Tarea de progreso → instancia que la reclamó.
     task_owner: HashMap<u64, String>,
     games: HashMap<u64, String>,
+    /// Instancias que están «En juego» por una partida de otro proceso (sin evento de fin).
+    external: HashSet<String>,
 }
 
 impl Launches {
@@ -111,6 +113,31 @@ impl Launches {
     pub fn restore(&mut self, id: &str, game_id: u64) {
         self.games.insert(game_id, id.to_owned());
         self.set(id, State { phase: Phase::Running, game_id: Some(game_id), failure: None });
+    }
+
+    /// Partidas vivas que no lanzó esta sesión (otro proceso o una sesión anterior
+    /// de la app), según el núcleo. Las pasa a «En juego» y, cuando una deja de
+    /// estar viva, la devuelve a inactiva: de las que viven en otro proceso no
+    /// llega ningún `GameExited`. Lo que esta sesión lanza o prepara no se toca.
+    /// Devuelve `true` si cambió alguna fase (si no, no hay nada que repintar).
+    pub fn sync_external(&mut self, running: &[String]) -> bool {
+        let mut changed = false;
+        for id in running {
+            if matches!(self.phase(id), Phase::Idle | Phase::Error) {
+                self.set(id, State { phase: Phase::Running, game_id: None, failure: None });
+                self.external.insert(id.clone());
+                changed = true;
+            }
+        }
+        let gone: Vec<String> = self.external.iter().filter(|id| !running.contains(id)).cloned().collect();
+        for id in gone {
+            self.external.remove(&id);
+            if self.state(&id).phase == Phase::Running && self.state(&id).game_id.is_none() {
+                self.set(&id, State::default());
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Pide lanzar. `false` si ya está en marcha o preparándose.
@@ -269,6 +296,33 @@ impl Launches {
     }
 }
 
+/// Qué cerrar en el registro de las partidas de otros procesos, sondeo a sondeo.
+///
+/// Cuando muere una partida, la CLI que la vigila (`shard launch X` sin `--detach`)
+/// cierra su registro y suma el tiempo milisegundos después. Si el sondeo la
+/// reconciliara en el mismo ciclo en que la ve morir, los dos sumarían. Por eso
+/// se espera un ciclo: solo se reconcilian las que ya estaban muertas en el
+/// sondeo anterior y siguen sin estar vivas.
+#[derive(Debug, Default)]
+pub struct Vigilante {
+    vivas: Vec<String>,
+    muertas: Vec<String>,
+}
+
+impl Vigilante {
+    /// Con las partidas vivas de este sondeo, devuelve las instancias que toca
+    /// reconciliar ahora.
+    pub fn sondeo(&mut self, ahora: &[String]) -> Vec<String> {
+        let toca: Vec<String> = std::mem::take(&mut self.muertas)
+            .into_iter()
+            .filter(|id| !ahora.contains(id))
+            .collect();
+        self.muertas = self.vivas.iter().filter(|id| !ahora.contains(id)).cloned().collect();
+        self.vivas = ahora.to_vec();
+        toca
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,5 +450,74 @@ mod tests {
         let mut l = Launches::default();
         l.restore("a", 1);
         assert_eq!(l.active(["a", "b"]), Some(("a", Phase::Running)));
+    }
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn partida_de_otro_proceso_en_juego_hasta_que_muere() {
+        let mut l = Launches::default();
+        assert!(l.sync_external(&ids(&["a"])));
+        assert_eq!(l.phase("a"), Phase::Running);
+        assert!(!l.begin("a"), "no se puede jugar encima");
+        assert!(!l.sync_external(&ids(&["a"])), "sin cambios no hay nada que repintar");
+        assert_eq!(l.phase("a"), Phase::Running);
+        assert!(l.sync_external(&[]));
+        assert_eq!(l.phase("a"), Phase::Idle);
+        assert!(!l.sync_external(&[]));
+        assert!(l.begin("a"));
+    }
+
+    #[test]
+    fn la_sincronizacion_no_toca_lo_que_lanza_esta_sesion() {
+        let mut l = Launches::default();
+        // Preparándose y jugando desde aquí: ni la pisa ni la cierra.
+        l.begin("a");
+        l.restore("b", 9);
+        assert!(!l.sync_external(&ids(&["a"])));
+        assert_eq!(l.phase("a"), Phase::Preparing);
+        assert!(!l.sync_external(&[]));
+        assert_eq!(l.phase("a"), Phase::Preparing);
+        assert_eq!(l.phase("b"), Phase::Running);
+        // Una partida de otro proceso que esta sesión relevó con la suya sigue en pie.
+        assert!(l.sync_external(&ids(&["c"])));
+        l.on_event(&Event::GameExited { game_id: 1, instance_id: "c".into(), code: Some(0), seconds_played: 1 });
+        l.sync_external(&ids(&["c"]));
+        assert_eq!(l.phase("c"), Phase::Running);
+        l.force("c", Phase::Error, None);
+        assert!(!l.sync_external(&[]));
+        assert_eq!(l.phase("c"), Phase::Error, "un error de esta sesión no lo cierra la sincronización");
+    }
+
+    #[test]
+    fn el_vigilante_espera_un_ciclo_tras_ver_morir_una_partida() {
+        let mut v = Vigilante::default();
+        assert!(v.sondeo(&ids(&["a", "b"])).is_empty());
+        // `a` muere: este ciclo la CLI vigilante la está cerrando, no se toca.
+        assert!(v.sondeo(&ids(&["b"])).is_empty());
+        // Ya llevaba un ciclo muerta: ahora sí.
+        assert_eq!(v.sondeo(&ids(&["b"])), ids(&["a"]));
+        // Y no se repite.
+        assert!(v.sondeo(&ids(&["b"])).is_empty());
+        assert!(v.sondeo(&[]).is_empty());
+        assert_eq!(v.sondeo(&[]), ids(&["b"]));
+    }
+
+    #[test]
+    fn el_vigilante_no_reconcilia_lo_que_revive_ni_lo_que_nunca_vio_vivo() {
+        let mut v = Vigilante::default();
+        v.sondeo(&ids(&["a"]));
+        v.sondeo(&[]);
+        // Se vuelve a abrir antes del siguiente sondeo: sigue viva, no se cierra.
+        assert!(v.sondeo(&ids(&["a"])).is_empty());
+        assert!(v.sondeo(&ids(&["a"])).is_empty());
+        // Una muerta que no vio vivo (de antes de abrir la app) la cierra `launch`.
+        assert!(v.sondeo(&ids(&["a", "z"])).is_empty());
+        // Dos muertes en ciclos distintos se reconcilian cada una un ciclo después.
+        assert!(v.sondeo(&ids(&["z"])).is_empty());
+        assert_eq!(v.sondeo(&[]), ids(&["a"]));
+        assert_eq!(v.sondeo(&[]), ids(&["z"]));
     }
 }

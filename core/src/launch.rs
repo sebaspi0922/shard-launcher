@@ -435,6 +435,10 @@ impl Core {
     /// Lanza la instancia. Devuelve al arrancar el proceso; el fin de la
     /// partida llega como `Event::GameExited`.
     pub async fn launch(&self, instance_id: &str, opts: LaunchOptions) -> Result<GameInfo> {
+        // Si la instancia ya tiene una partida viva (p. ej. el juego de prueba de una
+        // bisección cuyo dueño murió), restaurar mods y `options.txt` bajo ese juego
+        // vivo es peor que negarse: se comprueba antes de tocar nada.
+        self.check_instance_free(instance_id).await?;
         // Una bisección interrumpida deja mods desactivados: jugar así un mundo
         // le quita sus bloques. Primero se deshace.
         crate::doctor::bisect::warn_restored(
@@ -444,20 +448,49 @@ impl Core {
         self.launch_now(instance_id, opts).await
     }
 
+    /// Ni otra partida si «varias partidas» está desactivado, ni dos sobre la misma
+    /// instancia: dos juegos sobre la misma carpeta `game/` se pisan `options.txt`,
+    /// `config/` y los registros, aunque se permitan varias partidas o la abriera
+    /// otro proceso (`--detach`, otra CLI, una sesión anterior de la app).
+    async fn check_instance_free(&self, instance_id: &str) -> Result<()> {
+        let allow_multiple = self.settings().await.allow_multiple_games;
+        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
+            return Err(Error::GameAlreadyRunning);
+        }
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
+        Ok(())
+    }
+
     /// `launch` sin tocar la instantánea de la bisección (la usa la propia bisección).
     pub(crate) async fn launch_now(
         &self,
         instance_id: &str,
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
-        let allow_multiple = self.settings().await.allow_multiple_games;
-        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
-            return Err(Error::GameAlreadyRunning);
-        }
+        self.check_instance_free(instance_id).await?;
         if let Err(e) = self.reconcile_sessions().await {
             tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
         }
         let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
+        // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
+        // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
+        // de abrir el juego, así la ventana pasa de minutos a milisegundos. Entre esta
+        // comprobación y el `.last_launch.json` de más abajo queda una ventana entre
+        // procesos (dos lanzamientos que lleguen aquí a la vez); cerrarla del todo
+        // pide un candado de archivo por instancia.
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
+        // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
+        // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
+        // sumaría nada. No basta el `reconcile_sessions` de arriba, que se rinde
+        // entero si otra instancia tiene el registro ilegible. Va antes de abrir
+        // el juego: su `latest.log` nuevo falsearía el final estimado.
+        if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
+            tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
+        }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");
@@ -539,6 +572,7 @@ impl Core {
 
         let core = self.clone();
         let pid = info.pid;
+        let started_at = info.started_at;
         let secret = cmd.secret.clone();
         let instance_id = instance.id.clone();
         tokio::spawn(async move {
@@ -566,12 +600,7 @@ impl Core {
             let code = child.wait().await.ok().and_then(|s| s.code());
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
-            if let Err(e) = core.finish_launch_record(&instance_id, pid).await {
-                tracing::warn!(error = %e, "no se pudo cerrar el registro de la partida");
-            }
-            if let Err(e) = core.record_play_session(&instance_id, seconds).await {
-                tracing::warn!(error = %e, "no se pudo guardar el tiempo de juego");
-            }
+            core.end_watched_session(&instance_id, pid, started_at, seconds).await;
             core.inner.games.lock().await.remove(&game_id);
             if crash_report.is_some() || code.is_some_and(|c| c != 0) {
                 core.inner.events.emit(Event::GameCrashed {
