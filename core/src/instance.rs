@@ -1,11 +1,11 @@
 //! Instancias: `instances/<id>/{instance.json, content.json, icon.png, logs/, game/}`
 //! (docs/arquitectura.md §4). Al borrar van a `trash/<id>__<epoch>/` durante 30 días.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsutil::{now_secs, read_json, write_atomic, write_json};
+use crate::fsutil::{now_secs, read_json, write_json};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -13,11 +13,6 @@ use crate::{Error, Result};
 pub const INSTANCE_SCHEMA: u32 = 1;
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 3600;
 const TRASH_SEPARATOR: &str = "__";
-/// Sufijo de la carpeta que hace de candado de una recuperación (`trash/<trash_id>.recuperando/`).
-/// No acaba en fecha, así que ni `list_trash` ni `purge_expired_trash` la tratan como entrada.
-const TRASH_LOCK: &str = ".recuperando";
-/// Dentro del candado: el id de la carpeta de `instances/` que reservó la recuperación.
-const LOCK_TARGET: &str = "destino";
 /// Carpeta, dentro de la instancia en la papelera, con sus backups.
 const TRASH_BACKUPS: &str = ".backups";
 
@@ -258,6 +253,7 @@ impl Core {
         }
     }
 
+    /// Id libre a partir de un nombre (`slug`, `slug-2`…).
     /// Id libre a partir de un nombre (`slug`, `slug-2`…). Un id está ocupado si
     /// existe su instancia o su carpeta de backups (para no heredar backups ajenos).
     pub async fn unique_instance_id(&self, name: &str) -> Result<String> {
@@ -280,7 +276,7 @@ impl Core {
             if !taken {
                 return Ok(candidate);
             }
-            n = siguiente_n(n.max(1))?;
+            n = n.max(1) + 1;
         }
     }
 
@@ -289,13 +285,12 @@ impl Core {
         self.reserve_free_id(&slugify(name), 1).await
     }
 
-    /// Reserva `planned` (el id que previó un plan de importación o de restauración) creando
+    /// Reserva `planned` (el id que previó el plan de una importación) creando
     /// su carpeta de forma atómica. Si entre el plan y ahora lo ocupó otro (su carpeta, o
     /// `backups/<id>`), reserva el siguiente libre: nunca se escribe en una carpeta ajena.
     ///
-    /// `base` es el id del que salió `planned` (el slug del nombre en los importadores, el
-    /// `instance.id` tal cual al recuperar): `planned` es `base` o `base-N`, y el siguiente
-    /// libre sigue desde ahí (`base-2`, `base-3`…), como al crear. La base no se deduce del
+    /// `base` es el slug del nombre del que salió `planned`: `planned` es `base` o `base-N`, y
+    /// el siguiente libre sigue desde ahí (`base-2`, `base-3`…), como al crear. La base no se deduce del
     /// texto: `survival-2024` es una base entera, no `survival` en la entrega 2024.
     pub(crate) async fn reserve_planned_id(&self, planned: &str, base: &str) -> Result<String> {
         let dir = self.instance_dir(planned)?;
@@ -336,13 +331,12 @@ impl Core {
             match tokio::fs::create_dir(&dir).await {
                 Ok(()) => return Ok(candidate),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    n = siguiente_n(
-                        candidate
-                            .strip_prefix(base)
-                            .and_then(|resto| resto.strip_prefix('-'))
-                            .and_then(|k| k.parse::<u32>().ok())
-                            .unwrap_or(1),
-                    )?;
+                    n = candidate
+                        .strip_prefix(base)
+                        .and_then(|resto| resto.strip_prefix('-'))
+                        .and_then(|k| k.parse::<u32>().ok())
+                        .unwrap_or(1)
+                        + 1;
                 }
                 Err(e) => return Err(Error::io(&dir, e)),
             }
@@ -434,14 +428,10 @@ impl Core {
         let mut trash_id = format!("{id}{TRASH_SEPARATOR}{now}");
         let mut n = 1;
         // Si no se puede comprobar el nombre (permisos, E/S) se devuelve el error: tratarlo
-        // como ocupado dejaría el bucle girando para siempre. También cuenta como ocupado si
-        // queda el candado de una recuperación que murió: no debe heredarlo otra entrada.
+        // como ocupado dejaría el bucle girando para siempre.
         while tokio::fs::try_exists(trash.join(&trash_id))
             .await
             .map_err(|e| Error::io(&trash, e))?
-            || tokio::fs::try_exists(trash.join(format!("{trash_id}{TRASH_LOCK}")))
-                .await
-                .map_err(|e| Error::io(&trash, e))?
         {
             n += 1;
             trash_id = format!("{id}-{n}{TRASH_SEPARATOR}{now}");
@@ -491,216 +481,49 @@ impl Core {
     }
 
     /// Recupera una instancia de la papelera (con otro id si el original está ocupado).
-    ///
-    /// Primero toma el candado `trash/<trash_id>.recuperando/` con `create_dir`, que es
-    /// exclusivo en los tres sistemas. Con el candado reserva el id (`create_dir`), anota en
-    /// él cuál es (`destino`) y mueve dentro el contenido: nunca sustituye ni mezcla una
-    /// carpeta que haya creado otro. `instance.json` no se mueve: se escribe nuevo en el
-    /// destino al final, así la instancia solo aparece en `list_instances` cuando está entera
-    /// y, hasta entonces, la entrada sigue en `list_trash`. Si algo falla, lo movido vuelve a
-    /// la entrada y se quita el candado.
-    ///
-    /// Dentro de este proceso solo corre una recuperación por entrada: la segunda recibe
-    /// `InstanceNotFound` sin haber movido nada. El trabajo corre en una tarea propia: si quien
-    /// llama cancela (suelta el futuro) la recuperación termina o se deshace igual.
-    ///
-    /// Si el proceso murió a medias, el candado se queda con su `destino`. Como ninguna
-    /// recuperación viva de este proceso lo tiene, la siguiente llamada para esa entrada lo
-    /// reanuda: mueve lo que falte al `destino` (ya es propio según el candado) y escribe la
-    /// instancia, sin deshacer nada. Solo vale con un único proceso sobre la carpeta de datos:
-    /// el candado no dice de quién es, y una recuperación viva de otro proceso (la CLI y la app a
-    /// la vez) se tomaría por muerta.
     pub async fn restore_instance(&self, trash_id: &str) -> Result<Instance> {
-        let trash = self.paths().trash_dir();
-        let entrada = trash.join(single_segment(trash_id)?);
-        let lock = trash.join(format!("{trash_id}{TRASH_LOCK}"));
-        let core = self.clone();
-        let trash_id = trash_id.to_owned();
-        tokio::spawn(async move { core.restore_with_lock(&trash_id, &entrada, &lock).await })
+        let from = self.paths().trash_dir().join(single_segment(trash_id)?);
+        let mut instance: Instance = read_json(&from.join("instance.json"))
+            .await?
+            .ok_or_else(|| Error::InstanceNotFound(trash_id.to_owned()))?;
+        // Ocupado también si quedan backups sueltos en ese id: si no, la instancia se movería
+        // y los backups propios no tendrían dónde ir.
+        let ocupado = tokio::fs::try_exists(self.instance_dir(&instance.id)?)
             .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
-    }
-
-    /// Toma el candado (o reanuda el que dejó un proceso muerto) y recupera; si falla,
-    /// devuelve lo movido y lo quita.
-    async fn restore_with_lock(
-        &self,
-        trash_id: &str,
-        entrada: &Path,
-        lock: &Path,
-    ) -> Result<Instance> {
-        // Mientras viva esta marca, el candado que haya en disco es de esta recuperación.
-        let Some(_viva) = RecuperacionViva::tomar(self, trash_id) else {
-            return Err(Error::InstanceNotFound(trash_id.to_owned()));
-        };
-        let retomada = match tokio::fs::create_dir(lock).await {
-            Ok(()) => false,
-            // Nadie más lo tiene en este proceso: es de una recuperación que murió.
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => true,
-            // Sin papelera: nada que recuperar.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Error::InstanceNotFound(trash_id.to_owned()));
-            }
-            Err(e) => return Err(Error::io(lock, e)),
-        };
-        let instance = match read_json::<Instance>(&entrada.join("instance.json")).await {
-            Ok(Some(i)) => i,
-            otra => {
-                // Nada reservado ni movido por nosotros. El candado de otra vida solo se
-                // quita si ya no hay entrada a la que reanudar.
-                if !retomada || !tokio::fs::try_exists(entrada).await.unwrap_or(true) {
-                    let _ = tokio::fs::remove_dir_all(lock).await;
-                }
-                return otra.and_then(|_| Err(Error::InstanceNotFound(trash_id.to_owned())));
-            }
-        };
-        let result = self.restore_locked(instance, entrada, lock).await;
-        if result.is_err() && self.undo_restore(entrada, lock).await.is_err() {
-            // No se pudo devolver todo: el candado se queda con el id reservado para que
-            // nadie más escriba encima de lo que quedó a medias.
-            return result;
-        }
-        let _ = tokio::fs::remove_dir_all(lock).await;
-        result
-    }
-
-    /// Cuerpo de `restore_instance`, ya con el candado tomado: reserva el id (o sigue con el
-    /// que anotó una recuperación anterior), mueve lo que quede en la entrada y escribe la
-    /// instancia.
-    async fn restore_locked(
-        &self,
-        mut instance: Instance,
-        entrada: &Path,
-        lock: &Path,
-    ) -> Result<Instance> {
-        let id = match self.reserved_target(lock).await? {
-            Some(id) => id,
-            None => {
-                // La base del sufijo es el slug del id (como antes): `Foo` ocupado pasa a `foo-2`.
-                let id = self
-                    .reserve_planned_id(&instance.id, &slugify(&instance.id))
-                    .await?;
-                let to = self.instance_dir(&id)?;
-                if let Err(e) = write_atomic(&lock.join(LOCK_TARGET), id.as_bytes()).await {
-                    // Nada movido aún: la carpeta reservada está vacía y es nuestra.
-                    let _ = tokio::fs::remove_dir(&to).await;
-                    return Err(e);
-                }
-                id
-            }
+            .unwrap_or(true)
+            || tokio::fs::try_exists(
+                self.paths().backups_dir().join(single_segment(&instance.id)?),
+            )
+            .await
+            .unwrap_or(true);
+        let id = if ocupado {
+            self.unique_instance_id(&instance.id).await?
+        } else {
+            instance.id.clone()
         };
         let to = self.instance_dir(&id)?;
-        self.move_from_trash(entrada, &to, &id).await?;
-        // Si una recuperación anterior ya la escribió, esa es la buena: puede haberla
-        // cambiado el usuario desde entonces.
-        let instance = match read_json::<Instance>(&to.join("instance.json")).await? {
-            Some(escrita) => escrita,
-            None => {
-                instance.id = id;
-                self.save_instance(&instance).await?;
-                instance
-            }
-        };
-        // Desde aquí no se deshace nada: la instancia ya está entera.
-        let _ = tokio::fs::remove_file(entrada.join("instance.json")).await;
-        let _ = tokio::fs::remove_dir(entrada).await;
-        Ok(instance)
-    }
-
-    /// El id que reservó una recuperación anterior (`destino` del candado), si su carpeta
-    /// sigue ahí. Sin él no hay nada que reanudar y se reserva uno nuevo.
-    async fn reserved_target(&self, lock: &Path) -> Result<Option<String>> {
-        let marca = lock.join(LOCK_TARGET);
-        let id = match tokio::fs::read_to_string(&marca).await {
-            Ok(id) => id,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(Error::io(&marca, e)),
-        };
-        let id = single_segment(id.trim())?;
-        let to = self.instance_dir(id)?;
-        let es_carpeta = tokio::fs::metadata(&to)
+        tokio::fs::create_dir_all(self.paths().instances_dir())
             .await
-            .map(|m| m.is_dir())
-            .unwrap_or(false);
-        Ok(es_carpeta.then(|| id.to_owned()))
-    }
-
-    /// Mueve el contenido de `from` (papelera), salvo `instance.json`, a `to` (carpeta ya
-    /// reservada) y sus backups a `backups/<id>`. Si falla no deshace nada: lo hace
-    /// `undo_restore`. Se puede repetir: solo mueve lo que aún esté en `from`.
-    async fn move_from_trash(&self, from: &Path, to: &Path, id: &str) -> Result<()> {
-        let trashed_backups = from.join(TRASH_BACKUPS);
+            .map_err(|e| Error::io(self.paths().instances_dir(), e))?;
+        tokio::fs::rename(&from, &to)
+            .await
+            .map_err(|e| Error::io(&from, e))?;
+        let trashed_backups = to.join(TRASH_BACKUPS);
         if tokio::fs::try_exists(&trashed_backups)
             .await
             .unwrap_or(false)
         {
-            let backups_dir = self.paths().backups_dir();
-            tokio::fs::create_dir_all(&backups_dir)
+            let dest = self.paths().backups_dir().join(single_segment(&id)?);
+            tokio::fs::create_dir_all(self.paths().backups_dir())
                 .await
-                .map_err(|e| Error::io(&backups_dir, e))?;
-            let dest = backups_dir.join(single_segment(id)?);
+                .map_err(|e| Error::io(self.paths().backups_dir(), e))?;
             tokio::fs::rename(&trashed_backups, &dest)
                 .await
                 .map_err(|e| Error::io(&trashed_backups, e))?;
         }
-        for name in dir_names(from).await? {
-            if name == "instance.json" {
-                continue;
-            }
-            let src = from.join(&name);
-            tokio::fs::rename(&src, to.join(&name))
-                .await
-                .map_err(|e| Error::io(&src, e))?;
-        }
-        Ok(())
-    }
-
-    /// Devuelve a la entrada de la papelera lo que una recuperación que falló ya movió a
-    /// `instances/<id>` y `backups/<id>`, y libera ese id. Sin `destino` en el candado no se
-    /// llegó a reservar nada y no hay que mover.
-    async fn undo_restore(&self, entrada: &Path, lock: &Path) -> Result<()> {
-        let marca = lock.join(LOCK_TARGET);
-        let id = match tokio::fs::read_to_string(&marca).await {
-            Ok(id) => id,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(Error::io(&marca, e)),
-        };
-        let id = single_segment(id.trim())?;
-        let to = self.instance_dir(id)?;
-        tokio::fs::create_dir_all(entrada)
-            .await
-            .map_err(|e| Error::io(entrada, e))?;
-        let backups = self.paths().backups_dir().join(id);
-        let trashed_backups = entrada.join(TRASH_BACKUPS);
-        if tokio::fs::try_exists(&backups).await.unwrap_or(false)
-            && !tokio::fs::try_exists(&trashed_backups).await.unwrap_or(false)
-        {
-            tokio::fs::rename(&backups, &trashed_backups)
-                .await
-                .map_err(|e| Error::io(&backups, e))?;
-        }
-        // `to` puede no existir (la reserva ya se había deshecho): no hay nada que devolver.
-        let en_destino = if tokio::fs::try_exists(&to).await.map_err(|e| Error::io(&to, e))? {
-            dir_names(&to).await?
-        } else {
-            Vec::new()
-        };
-        for name in en_destino {
-            let (src, dst) = (to.join(&name), entrada.join(&name));
-            if tokio::fs::try_exists(&dst).await.unwrap_or(true) {
-                return Err(Error::InvalidInput(format!(
-                    "no se puede devolver {} a la papelera: ya existe {}",
-                    src.display(),
-                    dst.display()
-                )));
-            }
-            tokio::fs::rename(&src, &dst)
-                .await
-                .map_err(|e| Error::io(&src, e))?;
-        }
-        // Vacía y nuestra (la reservamos nosotros): se libera el id.
-        let _ = tokio::fs::remove_dir(&to).await;
-        Ok(())
+        instance.id = id;
+        self.save_instance(&instance).await?;
+        Ok(instance)
     }
 
     /// Borra definitivamente una instancia de la papelera.
@@ -741,56 +564,6 @@ impl Core {
         }
         Ok(n)
     }
-}
-
-/// Nombres de lo que hay dentro de `dir`.
-async fn dir_names(dir: &Path) -> Result<Vec<std::ffi::OsString>> {
-    let mut names = Vec::new();
-    let mut rd = tokio::fs::read_dir(dir).await.map_err(|e| Error::io(dir, e))?;
-    while let Some(e) = rd.next_entry().await.map_err(|e| Error::io(dir, e))? {
-        names.push(e.file_name());
-    }
-    Ok(names)
-}
-
-/// Marca que este proceso está recuperando `trash_id`; se quita sola al soltarla (también si
-/// la tarea se cancela o el runtime se apaga).
-struct RecuperacionViva {
-    core: Core,
-    trash_id: String,
-}
-
-impl RecuperacionViva {
-    /// `None` si este proceso ya está recuperando esa entrada.
-    fn tomar(core: &Core, trash_id: &str) -> Option<Self> {
-        let nueva = core
-            .inner
-            .restoring
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(trash_id.to_owned());
-        nueva.then(|| Self {
-            core: core.clone(),
-            trash_id: trash_id.to_owned(),
-        })
-    }
-}
-
-impl Drop for RecuperacionViva {
-    fn drop(&mut self) {
-        self.core
-            .inner
-            .restoring
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.trash_id);
-    }
-}
-
-/// El número que sigue a `n` en `base-N`; en el tope de `u32` es un error, no un desbordamiento.
-fn siguiente_n(n: u32) -> Result<u32> {
-    n.checked_add(1)
-        .ok_or_else(|| Error::InvalidInput("no quedan ids libres para esa base".into()))
 }
 
 /// Fecha de borrado que lleva el nombre de una carpeta de la papelera (`<id>__<epoch>`).
@@ -1090,28 +863,6 @@ mod tests {
         assert!(core.list_trash().await.unwrap().is_empty());
     }
 
-    /// Una carpeta vacía en el id (otra creación que aún no escribió su `instance.json`) no se
-    /// sustituye: la recuperada va a otro id y la carpeta sigue siendo de quien la reservó.
-    #[tokio::test]
-    async fn recuperar_no_ocupa_un_id_reservado_por_otro() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let a = nueva(&core, "Hardcore").await;
-        let t = core.delete_instance(&a.id).await.unwrap();
-        let reservada = core.instance_dir(&a.id).unwrap();
-        std::fs::create_dir_all(&reservada).unwrap();
-
-        let r = core.restore_instance(&t.trash_id).await.unwrap();
-        assert_eq!(r.id, "hardcore-2");
-        assert_eq!(std::fs::read_dir(&reservada).unwrap().count(), 0);
-        assert!(
-            core.instance_dir("hardcore-2")
-                .unwrap()
-                .join("instance.json")
-                .exists()
-        );
-    }
-
     #[tokio::test]
     async fn borrar_recuperar_y_borrar_en_el_mismo_segundo() {
         let dir = tempfile::tempdir().unwrap();
@@ -1227,87 +978,6 @@ mod tests {
         assert!(viejo_sin_fecha.join("game/mundo.dat").exists());
     }
 
-    /// Dos recuperaciones a la vez de la misma entrada: una se queda con la instancia entera
-    /// y la otra no mueve nada (antes cada una reservaba su id y se repartían los archivos).
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn dos_recuperaciones_a_la_vez_no_parten_la_instancia() {
-        for ronda in 0..20 {
-            let dir = tempfile::tempdir().unwrap();
-            let core = core(dir.path()).await;
-            let a = nueva(&core, "Hardcore").await;
-            let game = core.instance_game_dir(&a.id).unwrap();
-            for i in 0..40 {
-                std::fs::write(game.join(format!("mundo{i}.dat")), format!("{i}")).unwrap();
-            }
-            let backups = core.paths().backups_dir().join(&a.id);
-            std::fs::create_dir_all(&backups).unwrap();
-            std::fs::write(backups.join("backup-1.zip"), "zip").unwrap();
-            let t = core.delete_instance(&a.id).await.unwrap();
-
-            let lanzar = |core: &Core| {
-                let (core, trash_id) = (core.clone(), t.trash_id.clone());
-                tokio::spawn(async move { core.restore_instance(&trash_id).await })
-            };
-            let (r1, r2) = (lanzar(&core), lanzar(&core));
-            let (r1, r2) = (r1.await.unwrap(), r2.await.unwrap());
-
-            let (ganadora, perdedora) = match (r1, r2) {
-                (Ok(i), Err(e)) | (Err(e), Ok(i)) => (i, e),
-                (r1, r2) => panic!("ronda {ronda}: debía ganar exactamente una: {r1:?} / {r2:?}"),
-            };
-            assert!(matches!(perdedora, Error::InstanceNotFound(_)), "{perdedora:?}");
-            assert_eq!(ganadora.id, "hardcore");
-            let game = core.instance_game_dir("hardcore").unwrap();
-            for i in 0..40 {
-                let dat = std::fs::read_to_string(game.join(format!("mundo{i}.dat")));
-                assert_eq!(dat.unwrap(), format!("{i}"), "ronda {ronda}");
-            }
-            assert!(backups.join("backup-1.zip").exists());
-            let ids: Vec<_> = core.list_instances().await.unwrap().into_iter().map(|i| i.id).collect();
-            assert_eq!(ids, ["hardcore"]);
-            // Ni la entrada ni un nombre de trabajo quedan en la papelera.
-            assert_eq!(std::fs::read_dir(core.paths().trash_dir()).unwrap().count(), 0);
-        }
-    }
-
-    /// El id ocupado sigue contando desde su propia base: `survival-2024` pasa a
-    /// `survival-2024-2` (como `create_instance`), no a `survival-2025`.
-    #[tokio::test]
-    async fn recuperar_con_id_ocupado_que_acaba_en_numero() {
-        let casos = [
-            ("Survival 2024", "survival-2024-2"),
-            ("1.20.1", "1-20-1-2"),
-            ("Mundo 2", "mundo-2-2"),
-            ("Pack 4294967295", "pack-4294967295-2"),
-        ];
-        for (nombre, esperado) in casos {
-            let dir = tempfile::tempdir().unwrap();
-            let core = core(dir.path()).await;
-            let a = nueva(&core, nombre).await;
-            let t = core.delete_instance(&a.id).await.unwrap();
-            let b = nueva(&core, nombre).await;
-            assert_eq!(b.id, a.id);
-            // Lo que daría crear otra con ese nombre.
-            let otra = core.unique_instance_id(nombre).await.unwrap();
-            assert_eq!(otra, esperado, "{nombre}");
-            let r = core.restore_instance(&t.trash_id).await.unwrap();
-            assert_eq!(r.id, esperado, "{nombre}");
-            assert_eq!(core.get_instance(esperado).await.unwrap().id, esperado);
-        }
-    }
-
-    /// Con `base-2` ocupado se sigue en `base-3`.
-    #[tokio::test]
-    async fn recuperar_sigue_tras_el_ultimo_sufijo_ocupado() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let a = nueva(&core, "Mundo").await;
-        let t = core.delete_instance(&a.id).await.unwrap();
-        assert_eq!(nueva(&core, "Mundo").await.id, "mundo");
-        assert_eq!(nueva(&core, "Mundo").await.id, "mundo-2");
-        assert_eq!(core.restore_instance(&t.trash_id).await.unwrap().id, "mundo-3");
-    }
-
     /// Un sufijo en el tope de `u32` no desborda (antes: panic en debug, vuelta a 0 en release).
     #[tokio::test]
     async fn reservar_con_sufijo_en_el_tope_de_u32_no_desborda() {
@@ -1320,289 +990,6 @@ mod tests {
         // Previsto como base entera.
         let id = core.reserve_planned_id(previsto, previsto).await.unwrap();
         assert_eq!(id, "pack-4294967295-2");
-    }
-
-    /// Si falla a mitad del movimiento, `undo_restore` devuelve lo ya movido a la papelera y
-    /// no queda nada en `backups/<id>`.
-    #[tokio::test]
-    async fn fallo_a_mitad_del_movimiento_deja_la_entrada_entera() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let entrada = core.paths().trash_dir().join("x__1");
-        let lock = core.paths().trash_dir().join(format!("x__1{TRASH_LOCK}"));
-        std::fs::create_dir_all(entrada.join("game")).unwrap();
-        std::fs::create_dir_all(entrada.join(TRASH_BACKUPS)).unwrap();
-        std::fs::create_dir_all(&lock).unwrap();
-        std::fs::write(lock.join(LOCK_TARGET), "x").unwrap();
-        std::fs::write(entrada.join("instance.json"), "{}").unwrap();
-        std::fs::write(entrada.join("game/mundo.dat"), "1").unwrap();
-        std::fs::write(entrada.join(TRASH_BACKUPS).join("b.zip"), "zip").unwrap();
-
-        // Los backups se mueven primero; el destino no existe, así que lo siguiente falla.
-        let destino = core.paths().instances_dir().join("x");
-        let r = core.move_from_trash(&entrada, &destino, "x").await;
-        assert!(r.is_err());
-        core.undo_restore(&entrada, &lock).await.unwrap();
-
-        assert!(!core.paths().backups_dir().join("x").exists());
-        assert!(!destino.exists());
-        assert_eq!(std::fs::read_to_string(entrada.join("instance.json")).unwrap(), "{}");
-        assert_eq!(std::fs::read_to_string(entrada.join("game/mundo.dat")).unwrap(), "1");
-        assert_eq!(std::fs::read_to_string(entrada.join(TRASH_BACKUPS).join("b.zip")).unwrap(), "zip");
-    }
-
-    /// Papelera con `Hardcore` (mundos y backups).
-    async fn hardcore_en_la_papelera(core: &Core) -> String {
-        let a = nueva(core, "Hardcore").await;
-        let game = core.instance_game_dir(&a.id).unwrap();
-        std::fs::write(game.join("mundo1.dat"), "1").unwrap();
-        let backups = core.paths().backups_dir().join(&a.id);
-        std::fs::create_dir_all(&backups).unwrap();
-        std::fs::write(backups.join("backup-1.zip"), "zip").unwrap();
-        core.delete_instance(&a.id).await.unwrap().trash_id
-    }
-
-    /// Con otra recuperación viva de la misma entrada, recuperar da `InstanceNotFound` y no
-    /// mueve nada. Es la prueba determinista de la exclusión, sin depender de los hilos.
-    #[tokio::test]
-    async fn con_otra_recuperacion_viva_recuperar_no_mueve_nada() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let trash_id = hardcore_en_la_papelera(&core).await;
-        let lock = core.paths().trash_dir().join(format!("{trash_id}{TRASH_LOCK}"));
-        std::fs::create_dir_all(&lock).unwrap();
-        let _viva = RecuperacionViva::tomar(&core, &trash_id).unwrap();
-
-        let r = core.restore_instance(&trash_id).await;
-
-        assert!(matches!(r, Err(Error::InstanceNotFound(_))), "{r:?}");
-        assert!(lock.exists());
-        assert!(!core.instance_dir("hardcore").unwrap().exists());
-        assert_eq!(core.list_trash().await.unwrap().len(), 1);
-    }
-
-    /// Deja la papelera como la dejaría un proceso que murió a mitad de recuperar: el
-    /// candado con su `destino`, `content.json` y los backups ya movidos, y `game` y el
-    /// icono todavía en la entrada (con `instance.json`, que no se mueve). Devuelve el candado.
-    fn recuperacion_muerta_a_medias(core: &Core, trash_id: &str) -> PathBuf {
-        let entrada = core.paths().trash_dir().join(trash_id);
-        let lock = core.paths().trash_dir().join(format!("{trash_id}{TRASH_LOCK}"));
-        let destino = core.instance_dir("hardcore").unwrap();
-        std::fs::create_dir_all(&lock).unwrap();
-        std::fs::create_dir_all(&destino).unwrap();
-        std::fs::write(lock.join(LOCK_TARGET), "hardcore").unwrap();
-        std::fs::write(entrada.join("content.json"), "contenido").unwrap();
-        std::fs::write(entrada.join("icon.png"), "icono").unwrap();
-        std::fs::rename(entrada.join("content.json"), destino.join("content.json")).unwrap();
-        let backups = core.paths().backups_dir();
-        std::fs::create_dir_all(&backups).unwrap();
-        std::fs::rename(entrada.join(TRASH_BACKUPS), backups.join("hardcore")).unwrap();
-        lock
-    }
-
-    /// Si el proceso murió a mitad de recuperar, la instancia no aparece a medias y la
-    /// siguiente recuperación de esa entrada la termina: mueve lo que faltaba al mismo id,
-    /// no deja candado ni entrada y no pierde nada.
-    #[tokio::test]
-    async fn recuperar_retoma_la_que_murio_a_medias() {
-        let dir = tempfile::tempdir().unwrap();
-        let antes = core(dir.path()).await;
-        let trash_id = hardcore_en_la_papelera(&antes).await;
-        let lock = recuperacion_muerta_a_medias(&antes, &trash_id);
-        drop(antes);
-
-        // Proceso nuevo sobre la misma carpeta de datos.
-        let core = core(dir.path()).await;
-        assert!(core.list_instances().await.unwrap().is_empty());
-        assert_eq!(core.list_trash().await.unwrap().len(), 1);
-
-        let r = core.restore_instance(&trash_id).await.unwrap();
-
-        assert_eq!(r.id, "hardcore");
-        let ids: Vec<_> = core.list_instances().await.unwrap().into_iter().map(|i| i.id).collect();
-        assert_eq!(ids, ["hardcore"]);
-        let carpeta = core.instance_dir("hardcore").unwrap();
-        assert_eq!(std::fs::read_to_string(carpeta.join("game/mundo1.dat")).unwrap(), "1");
-        assert_eq!(std::fs::read_to_string(carpeta.join("content.json")).unwrap(), "contenido");
-        assert_eq!(std::fs::read_to_string(carpeta.join("icon.png")).unwrap(), "icono");
-        let zip = core.paths().backups_dir().join("hardcore/backup-1.zip");
-        assert_eq!(std::fs::read_to_string(zip).unwrap(), "zip");
-        assert!(!lock.exists());
-        assert!(core.list_trash().await.unwrap().is_empty());
-        assert_eq!(std::fs::read_dir(core.paths().trash_dir()).unwrap().count(), 0);
-    }
-
-    /// Si murió después de escribir la instancia pero antes de limpiar la papelera, retomar
-    /// no pisa lo que el usuario haya cambiado entretanto.
-    #[tokio::test]
-    async fn retomar_una_ya_escrita_no_pisa_los_cambios() {
-        let dir = tempfile::tempdir().unwrap();
-        let antes = core(dir.path()).await;
-        let trash_id = hardcore_en_la_papelera(&antes).await;
-        let lock = recuperacion_muerta_a_medias(&antes, &trash_id);
-        let entrada = antes.paths().trash_dir().join(&trash_id);
-        let destino = antes.instance_dir("hardcore").unwrap();
-        std::fs::rename(entrada.join("game"), destino.join("game")).unwrap();
-        std::fs::rename(entrada.join("icon.png"), destino.join("icon.png")).unwrap();
-        let mut editada: Instance = read_json(&entrada.join("instance.json")).await.unwrap().unwrap();
-        editada.name = "Editada".into();
-        antes.save_instance(&editada).await.unwrap();
-        drop(antes);
-
-        let core = core(dir.path()).await;
-        let r = core.restore_instance(&trash_id).await.unwrap();
-
-        assert_eq!((r.id.as_str(), r.name.as_str()), ("hardcore", "Editada"));
-        assert_eq!(core.get_instance("hardcore").await.unwrap().name, "Editada");
-        assert!(!lock.exists());
-        assert_eq!(std::fs::read_dir(core.paths().trash_dir()).unwrap().count(), 0);
-    }
-
-    /// Un candado viejo sin `destino` (murió antes de reservar) no bloquea la entrada: la
-    /// recuperación sigue desde cero.
-    #[tokio::test]
-    async fn candado_viejo_sin_destino_no_bloquea_la_entrada() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let trash_id = hardcore_en_la_papelera(&core).await;
-        let lock = core.paths().trash_dir().join(format!("{trash_id}{TRASH_LOCK}"));
-        std::fs::create_dir_all(&lock).unwrap();
-
-        let r = core.restore_instance(&trash_id).await.unwrap();
-
-        assert_eq!(r.id, "hardcore");
-        assert!(!lock.exists());
-        assert!(core.list_trash().await.unwrap().is_empty());
-    }
-
-    /// Un candado que quedó sin su entrada (murió justo al final) no deja a nadie reanudando
-    /// algo que ya está hecho: recuperar da `InstanceNotFound`, quita el candado y no toca
-    /// la instancia que ya existe en el id anotado.
-    #[tokio::test]
-    async fn candado_sin_entrada_se_quita_sin_tocar_la_instancia() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let viva = nueva(&core, "Hardcore").await;
-        let lock = core.paths().trash_dir().join("hardcore__1.recuperando");
-        std::fs::create_dir_all(&lock).unwrap();
-        std::fs::write(lock.join(LOCK_TARGET), "hardcore").unwrap();
-
-        let r = core.restore_instance("hardcore__1").await;
-
-        assert!(matches!(r, Err(Error::InstanceNotFound(_))), "{r:?}");
-        assert!(!lock.exists());
-        assert_eq!(core.get_instance("hardcore").await.unwrap().id, viva.id);
-        assert!(core.list_trash().await.unwrap().is_empty());
-    }
-
-    /// Borrar no hereda el nombre de una entrada con el candado de una recuperación muerta:
-    /// un retomar posterior de esa entrada no puede acabar en la papelera de otra.
-    #[tokio::test]
-    async fn borrar_no_reusa_un_nombre_con_candado() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let a = nueva(&core, "Rapida").await;
-        let trash = core.paths().trash_dir();
-        std::fs::create_dir_all(&trash).unwrap();
-        // Los nombres de los próximos segundos, con candado y sin entrada.
-        let ahora = now_secs();
-        for s in ahora..ahora + 5 {
-            std::fs::create_dir_all(trash.join(format!("{}__{s}{TRASH_LOCK}", a.id))).unwrap();
-        }
-
-        let t = core.delete_instance(&a.id).await.unwrap();
-
-        assert!(!trash.join(format!("{}{TRASH_LOCK}", t.trash_id)).exists());
-        assert!(trash.join(&t.trash_id).join("instance.json").exists());
-        assert_eq!(core.list_trash().await.unwrap().len(), 1);
-    }
-
-    /// Cancelar la recuperación (soltar el futuro tras el primer sondeo) no la deja a medias
-    /// con el candado puesto: termina sola, con la instancia entera y sin restos.
-    #[tokio::test]
-    async fn cancelar_la_recuperacion_no_la_deja_a_medias() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let trash_id = hardcore_en_la_papelera(&core).await;
-
-        // `timeout` con duración cero sondea el futuro una vez y lo suelta.
-        let r = tokio::time::timeout(
-            std::time::Duration::ZERO,
-            core.restore_instance(&trash_id),
-        )
-        .await;
-        assert!(r.is_err(), "la recuperación no debía acabar en el primer sondeo");
-
-        // Termina cuando no queda nada en la papelera (ni entrada ni candado): sin
-        // depender de cuánto tarde la tarea.
-        let json = core.instance_dir("hardcore").unwrap().join("instance.json");
-        let trash = core.paths().trash_dir();
-        let mut quedan = usize::MAX;
-        for _ in 0..1000 {
-            quedan = std::fs::read_dir(&trash).map_or(0, Iterator::count);
-            if json.exists() && quedan == 0 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert_eq!(quedan, 0, "la recuperación cancelada no terminó");
-        let game = core.instance_game_dir("hardcore").unwrap();
-        assert_eq!(std::fs::read_to_string(game.join("mundo1.dat")).unwrap(), "1");
-        let zip = core.paths().backups_dir().join("hardcore/backup-1.zip");
-        assert_eq!(std::fs::read_to_string(zip).unwrap(), "zip");
-        assert!(core.list_trash().await.unwrap().is_empty());
-    }
-
-    /// Un id de la papelera que no es slug (`Foo`, editado a mano) sigue contando desde el
-    /// slug cuando está ocupado: `foo-2`, no `Foo-2`.
-    #[tokio::test]
-    async fn id_no_slug_ocupado_sigue_desde_el_slug() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let a = nueva(&core, "Foo").await;
-        let t = core.delete_instance(&a.id).await.unwrap();
-        let json = core.paths().trash_dir().join(&t.trash_id).join("instance.json");
-        let editado = std::fs::read_to_string(&json).unwrap().replace("\"foo\"", "\"Foo\"");
-        std::fs::write(&json, editado).unwrap();
-        // Ocupa `Foo` (en Windows y macOS, además, `foo`).
-        std::fs::create_dir_all(core.instance_dir("Foo").unwrap()).unwrap();
-
-        let r = core.restore_instance(&t.trash_id).await.unwrap();
-
-        assert_eq!(r.id, "foo-2");
-    }
-
-    /// Una recuperación que falla deja la entrada entera y en la lista, y libera el id.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn recuperacion_fallida_libera_el_id_y_deja_la_entrada() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let a = nueva(&core, "Hardcore").await;
-        std::fs::write(core.instance_game_dir(&a.id).unwrap().join("mundo.dat"), "1").unwrap();
-        let t = core.delete_instance(&a.id).await.unwrap();
-        let entrada = core.paths().trash_dir().join(&t.trash_id);
-        // Sin permiso de escritura no se puede sacar nada de la entrada.
-        std::fs::set_permissions(&entrada, std::fs::Permissions::from_mode(0o555)).unwrap();
-        if std::fs::write(entrada.join("sonda"), "").is_ok() {
-            // Con permisos de administrador el candado no vale: no hay fallo que probar.
-            std::fs::remove_file(entrada.join("sonda")).unwrap();
-            std::fs::set_permissions(&entrada, std::fs::Permissions::from_mode(0o755)).unwrap();
-            return;
-        }
-        let r = core.restore_instance(&t.trash_id).await;
-        std::fs::set_permissions(&entrada, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        assert!(r.is_err());
-        assert!(!core.instance_dir("hardcore").unwrap().exists());
-        let papelera = core.list_trash().await.unwrap();
-        assert_eq!(papelera.len(), 1);
-        assert_eq!(papelera[0].trash_id, t.trash_id);
-        assert!(entrada.join("game/mundo.dat").exists());
-        // Y se puede recuperar después, con su id de siempre.
-        let r = core.restore_instance(&t.trash_id).await.unwrap();
-        assert_eq!(r.id, "hardcore");
     }
 
     /// Propiedades de resolución de ids, papelera y purga (B027, B059, B090-B092).

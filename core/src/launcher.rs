@@ -48,8 +48,6 @@ pub(crate) struct Inner {
     pub games: Mutex<HashMap<u64, GameInfo>>,
     /// Instancias con una bisección en marcha en este proceso.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
-    /// Entradas de la papelera que este proceso está recuperando ahora mismo.
-    pub restoring: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Core {
@@ -81,7 +79,6 @@ impl Core {
                 instances_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
-                restoring: std::sync::Mutex::new(HashSet::new()),
             }),
         })
     }
