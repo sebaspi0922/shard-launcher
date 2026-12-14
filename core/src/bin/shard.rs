@@ -3507,4 +3507,62 @@ mod tests {
         assert_eq!(fmt_bytes(1536), "1.5 KB");
         assert_eq!(fmt_bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
     }
+
+    /// `newer_than` compara versiones numéricas como tuplas y nunca da `true`
+    /// si alguna no es un número de versión (snapshots como `24w10a`).
+    mod newer_than_propiedades {
+        use super::super::newer_than;
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        fn config() -> ProptestConfig {
+            Config {
+                cases: 256,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
+        }
+
+        fn texto(t: &(u32, u32, Option<u32>)) -> String {
+            match t.2 {
+                Some(p) => format!("{}.{}.{p}", t.0, t.1),
+                None => format!("{}.{}", t.0, t.1),
+            }
+        }
+
+        fn tupla(t: &(u32, u32, Option<u32>)) -> (u32, u32, u32) {
+            (t.0, t.1, t.2.unwrap_or(0))
+        }
+
+        fn numerica() -> impl Strategy<Value = (u32, u32, Option<u32>)> {
+            (0u32..3, 0u32..30, prop::option::of(0u32..10))
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn compara_como_tuplas(a in numerica(), b in numerica()) {
+                let (ta, tb) = (texto(&a), texto(&b));
+                prop_assert_eq!(newer_than(&ta, &tb), tupla(&a) > tupla(&b), "{} vs {}", ta, tb);
+                // Antisimétrica, y una versión no es posterior a sí misma.
+                prop_assert!(!(newer_than(&ta, &tb) && newer_than(&tb, &ta)));
+                prop_assert!(!newer_than(&ta, &ta));
+            }
+
+            #[test]
+            fn lo_que_no_es_numero_nunca_es_posterior(
+                a in numerica(),
+                snapshot in "[0-9]{2}w[0-9]{2}[a-e]",
+                palabra in "[a-z]{1,8}",
+            ) {
+                let t = texto(&a);
+                for raro in [&snapshot, &palabra] {
+                    prop_assert!(!newer_than(raro, &t), "{} vs {}", raro, t);
+                    prop_assert!(!newer_than(&t, raro), "{} vs {}", t, raro);
+                }
+            }
+        }
+    }
 }

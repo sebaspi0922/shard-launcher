@@ -4,8 +4,21 @@
 use std::path::Path;
 use std::process::Command;
 
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+/// Cada caso lanza procesos: semilla fija (CI determinista) y pocos casos.
+fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        max_shrink_iters: 256,
+        ..Config::default()
+    }
+}
 
 struct Run {
     code: i32,
@@ -260,4 +273,226 @@ fn horizon_sin_builds_ni_red() {
     );
     assert_eq!(create.code, 3, "{}", create.stderr);
     assert_eq!(create.json["error"], "version_not_found");
+}
+
+// --- Propiedades ---------------------------------------------------------------------------
+
+const SKILL_MD: &str = include_str!("../../skills/shard/SKILL.md");
+
+/// Cómo está `<dest>/shard/SKILL.md` antes de instalar.
+#[derive(Debug, Clone)]
+enum Previa {
+    Nada,
+    Igual,
+    /// Un archivo con otro contenido (editado a mano, CRLF, binario…).
+    Editada(Vec<u8>),
+    /// Un enlace a un archivo de fuera con otro contenido (solo Unix).
+    Enlace(Vec<u8>),
+    /// Un enlace que no lleva a ningún sitio (solo Unix).
+    EnlaceRoto,
+}
+
+fn distinto_de_la_skill(b: &[u8]) -> bool {
+    b != SKILL_MD.as_bytes()
+}
+
+fn previas() -> BoxedStrategy<Previa> {
+    let contenido = prop_oneof![
+        prop::collection::vec(any::<u8>(), 0..64),
+        "\\PC{0,40}".prop_map(String::into_bytes),
+        Just(format!("{SKILL_MD}\n# mi nota\n").into_bytes()),
+        Just(SKILL_MD.replace('\n', "\r\n").into_bytes()),
+    ]
+    .prop_filter("igual a la skill", |b| distinto_de_la_skill(b));
+    let base = prop_oneof![
+        Just(Previa::Nada),
+        Just(Previa::Igual),
+        contenido.clone().prop_map(Previa::Editada),
+    ]
+    .boxed();
+    #[cfg(unix)]
+    let base = prop_oneof![
+        base,
+        contenido.prop_map(Previa::Enlace),
+        Just(Previa::EnlaceRoto),
+    ]
+    .boxed();
+    base
+}
+
+proptest! {
+    #![proptest_config(config(16))]
+
+    /// Sea cual sea la SKILL.md que había (nada, la misma, editada, un enlace
+    /// vivo o roto, con o sin un .bak viejo): queda la skill como archivo
+    /// normal, lo anterior se guarda sin tocar el destino de un enlace, y una
+    /// segunda instalación no cambia nada.
+    #[test]
+    fn skill_install_conserva_lo_anterior_y_es_idempotente(
+        previa in previas(),
+        bak_viejo in prop::option::of(prop::collection::vec(any::<u8>(), 0..16)),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let skills = dir.path().join("skills");
+        let dest = skills.to_str().unwrap();
+        let carpeta = skills.join("shard");
+        let file = carpeta.join("SKILL.md");
+        let bak = carpeta.join("SKILL.md.bak");
+        let fuera = dir.path().join("fuera-SKILL.md");
+        std::fs::create_dir_all(&carpeta).unwrap();
+        match &previa {
+            Previa::Nada => {}
+            Previa::Igual => std::fs::write(&file, SKILL_MD).unwrap(),
+            Previa::Editada(b) => std::fs::write(&file, b).unwrap(),
+            #[cfg(unix)]
+            Previa::Enlace(b) => {
+                std::fs::write(&fuera, b).unwrap();
+                std::os::unix::fs::symlink(&fuera, &file).unwrap();
+            }
+            #[cfg(unix)]
+            Previa::EnlaceRoto => {
+                std::os::unix::fs::symlink(dir.path().join("no-existe"), &file).unwrap();
+            }
+            #[cfg(not(unix))]
+            Previa::Enlace(_) | Previa::EnlaceRoto => unreachable!(),
+        }
+        if let Some(b) = &bak_viejo {
+            std::fs::write(&bak, b).unwrap();
+        }
+        let hay_algo = !matches!(previa, Previa::Nada);
+        let cambia = !matches!(previa, Previa::Igual);
+
+        let r = shard(dir.path(), &["skill", "install", dest]);
+        prop_assert_eq!(r.code, 0, "{}", r.stderr);
+        prop_assert_eq!(&r.json["changed"], &json!(cambia));
+        // Siempre queda la skill, como archivo normal (no un enlace).
+        prop_assert_eq!(std::fs::read(&file).unwrap(), SKILL_MD.as_bytes());
+        prop_assert!(!std::fs::symlink_metadata(&file).unwrap().is_symlink());
+
+        if cambia && hay_algo {
+            // Lo anterior se aparta entero y el JSON dice dónde.
+            let Some(dijo) = r.json["backup"].as_str() else {
+                return Err(TestCaseError::fail(format!("sin backup de lo anterior: {}", r.json)));
+            };
+            prop_assert_eq!(Path::new(dijo), bak.as_path());
+            match &previa {
+                Previa::Editada(b) => prop_assert_eq!(&std::fs::read(&bak).unwrap(), b),
+                Previa::Enlace(b) => {
+                    // Es el mismo enlace y el archivo de fuera sigue como estaba.
+                    prop_assert!(std::fs::symlink_metadata(&bak).unwrap().is_symlink());
+                    prop_assert_eq!(&std::fs::read(&bak).unwrap(), b);
+                    prop_assert_eq!(&std::fs::read(&fuera).unwrap(), b);
+                }
+                Previa::EnlaceRoto => {
+                    prop_assert!(std::fs::symlink_metadata(&bak).unwrap().is_symlink());
+                }
+                _ => unreachable!(),
+            }
+        } else {
+            prop_assert_eq!(&r.json["backup"], &Value::Null);
+            // Sin nada que apartar, el .bak de antes se queda como estaba.
+            prop_assert_eq!(std::fs::read(&bak).ok(), bak_viejo.clone());
+        }
+
+        // Segunda vez: nada que cambiar, ni copia nueva.
+        let bak_tras_1 = std::fs::read(&bak).ok();
+        let otra = shard(dir.path(), &["skill", "install", dest]);
+        prop_assert_eq!(otra.code, 0, "{}", otra.stderr);
+        prop_assert_eq!(&otra.json["changed"], &json!(false));
+        prop_assert_eq!(&otra.json["backup"], &Value::Null);
+        prop_assert_eq!(std::fs::read(&bak).ok(), bak_tras_1);
+        prop_assert_eq!(std::fs::read(&file).unwrap(), SKILL_MD.as_bytes());
+    }
+}
+
+/// Versión de Minecraft numérica: `1.m` o `1.m.p`.
+fn mc_num(t: (u32, u32, u32)) -> String {
+    if t.2 == 0 {
+        format!("{}.{}", t.0, t.1)
+    } else {
+        format!("{}.{}.{}", t.0, t.1, t.2)
+    }
+}
+
+/// Deja en la caché el manifiesto con estas versiones (la última es `latest`).
+fn seed_manifest_con(data: &Path, ids: &[String], latest: &str) {
+    let url = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+    let versions: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"id": id, "type": "release", "url": format!("https://example.invalid/{id}.json")}))
+        .collect();
+    let body = json!({"latest": {"release": latest, "snapshot": latest}, "versions": versions});
+    let entry = json!({
+        "url": url, "etag": null, "last_modified": null,
+        "fetched_at": 0, "body": body.to_string(),
+    });
+    let hash = hex::encode(Sha256::digest(url.as_bytes()));
+    let dir = data.join("cache").join("http");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
+}
+
+/// Lo que se pide con `--mc`: una versión numérica (de las del manifiesto o no)
+/// o algo que no es un número de versión (un snapshot, una palabra).
+#[derive(Debug, Clone)]
+enum Pedida {
+    Numerica((u32, u32, u32)),
+    Otra(String),
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// Sin red, con el manifiesto de la caché: una versión que está sale sin
+    /// aviso; una que no está y es posterior a la última conocida se crea con
+    /// aviso (puede haber salido después de guardar la caché); cualquier otra
+    /// (anterior, snapshot, texto) no existe.
+    #[test]
+    fn instance_create_sin_red_segun_el_manifiesto_guardado(
+        en_manifiesto in prop::collection::btree_set((Just(1u32), 0u32..30, 0u32..6), 1..6),
+        pedida in prop_oneof![
+            (Just(1u32), 0u32..40, 0u32..8).prop_map(Pedida::Numerica),
+            (0u32..4, 0u32..40, 0u32..8).prop_map(Pedida::Numerica),
+            "[0-9]{2}w[0-9]{2}[a-e]".prop_map(Pedida::Otra),
+            "[a-z]{3,8}".prop_map(Pedida::Otra),
+        ],
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let ids: Vec<String> = en_manifiesto.iter().copied().map(mc_num).collect();
+        let ultima = *en_manifiesto.iter().max().unwrap();
+        seed_manifest_con(data, &ids, &mc_num(ultima));
+        let (mc, esperado) = match &pedida {
+            Pedida::Numerica(t) => {
+                let mc = mc_num(*t);
+                let esperado = if ids.contains(&mc) {
+                    "esta"
+                } else if *t > ultima {
+                    "posterior"
+                } else {
+                    "no existe"
+                };
+                (mc, esperado)
+            }
+            Pedida::Otra(s) => (s.clone(), if ids.contains(s) { "esta" } else { "no existe" }),
+        };
+
+        let r = shard(data, &["instance", "create", "Prueba", "--mc", &mc]);
+        match esperado {
+            "esta" => {
+                prop_assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+                prop_assert!(r.json.get("warnings").is_none(), "{}", r.json);
+            }
+            "posterior" => {
+                prop_assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+                let w = r.json["warnings"].as_array().expect("warnings");
+                prop_assert!(w[0].as_str().unwrap().contains(&mc), "{w:?}");
+            }
+            _ => {
+                prop_assert_eq!(r.code, 3, "{} {}", r.json, r.stderr);
+                prop_assert_eq!(&r.json["error"], &json!("version_not_found"));
+                prop_assert_eq!(&shard(data, &["instance", "list"]).json, &json!([]));
+            }
+        }
+    }
 }
