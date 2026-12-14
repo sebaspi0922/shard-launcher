@@ -132,6 +132,71 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
     }
 }
 
+/// (kind, clave sin causa) escrita a mano para cada `Error::kind()`, y no
+/// sacada de `errors::key`: así cambiar la clave de un kind (o juntar dos que
+/// deben decir cosas distintas) hace fallar el test. Los agrupados a
+/// propósito comparten clave: `auth_msa`/`auth_unexpected`/
+/// `auth_offline_account`, `network`/`http_status`, `io`/`invalid_path` y
+/// `auth_session_expired`/`auth_refresh_token_missing`.
+const CLAVE_DE_KIND: [(&str, &str); 36] = [
+    ("auth_missing_client_id", "errAuthMissingClientId"),
+    ("auth_app_not_approved", "errAuthAppNotApproved"),
+    ("auth_not_entitled", "errAuthNotEntitled"),
+    ("auth_no_profile", "errAuthNoProfile"),
+    ("auth_xbox", "errAuthXbox"),
+    ("auth_declined", "errAuthDeclined"),
+    ("auth_device_code_expired", "errAuthExpired"),
+    ("auth_session_expired", "errAuthSessionExpired"),
+    ("auth_refresh_token_missing", "errAuthSessionExpired"),
+    ("auth_invalid_offline_name", "offlineNameInvalid"),
+    ("auth_msa", "errAuthGeneric"),
+    ("auth_unexpected", "errAuthGeneric"),
+    ("auth_offline_account", "errAuthGeneric"),
+    ("auth_invalid_credentials", "errGeneric"),
+    ("network", "errNetwork"),
+    ("http_status", "errNetwork"),
+    ("offline", "errOffline"),
+    ("java_required", "errJavaRequired"),
+    ("game_already_running", "errGameAlreadyRunning"),
+    ("instance_running", "closeGameFirst"),
+    ("instance_not_found", "errInstanceNotFound"),
+    ("ambiguous_instance", "errGeneric"),
+    ("account_not_found", "errAccountNotFound"),
+    ("version_not_found", "errVersionNotFound"),
+    ("hash_mismatch", "errHashMismatch"),
+    ("io", "errIo"),
+    ("invalid_path", "errIo"),
+    ("invalid_input", "errInvalidInput"),
+    ("json", "errGeneric"),
+    ("curseforge_key_missing", "errCurseforgeKey"),
+    ("secrets", "errSecrets"),
+    ("update_rejected", "errUpdateRejected"),
+    ("signature_invalid", "errSignatureInvalid"),
+    ("horizon_incompatible", "errHorizonIncompatible"),
+    ("horizon_prepare_failed", "errHorizonPrepareFailed"),
+    ("microsoft_required", "errMicrosoftRequired"),
+];
+
+/// Cada kind del núcleo da la clave de la tabla y cada kind de la tabla
+/// existe: un kind nuevo obliga a decidir su texto aquí.
+#[test]
+fn cada_kind_del_nucleo_da_la_clave_escrita_a_mano() {
+    let del_nucleo = kinds();
+    for kind in &del_nucleo {
+        let Some((_, esperada)) = CLAVE_DE_KIND.iter().find(|(k, _)| k == kind) else {
+            panic!("kind nuevo del núcleo sin clave en CLAVE_DE_KIND: {kind}");
+        };
+        assert_eq!(errors::key(kind, None), *esperada, "clave de {kind}");
+        // Y sin causa, el mensaje que ve la persona es el de esa clave.
+        for lang in i18n::LANGS {
+            assert!(existe(lang, esperada), "{lang}: {kind} → {esperada}");
+        }
+    }
+    for (kind, _) in CLAVE_DE_KIND {
+        assert!(del_nucleo.iter().any(|k| k == kind), "CLAVE_DE_KIND tiene {kind}, que el núcleo ya no da");
+    }
+}
+
 /// Clave que debe salir para (kind, causa) según `PROPIAS`.
 fn esperada_de(kind: &str, causa: &str) -> &'static str {
     PROPIAS.iter().find(|(k, c, _)| *k == kind && *c == causa).map_or_else(|| errors::key(kind, None), |p| p.2)
@@ -297,8 +362,9 @@ fn abrir_la_carpeta_de_datos_con_un_archivo_en_medio_dice_el_error_real() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let mut runner = proptest::test_runner::TestRunner::new(config(12));
     runner
-        // Sin espacio al final: Windows lo recorta del nombre del archivo.
-        .run(&("[a-z ñ{}]{0,7}[a-zñ{}]", lang()), |(nombre, lang)| {
+        // Empieza por una letra fija: «con», «nul»… son nombres de dispositivo en
+        // Windows; y no acaba en espacio, que Windows recorta.
+        .run(&("f[a-z ñ{}]{0,7}[a-zñ{}]", lang()), |(nombre, lang)| {
             let dir = tempfile::tempdir().unwrap();
             let archivo = dir.path().join(&nombre);
             std::fs::write(&archivo, b"x").unwrap();
@@ -325,8 +391,10 @@ proptest! {
     /// `invalid_input`; nunca un fallo de disco disfrazado de dato no válido.
     #[test]
     fn copiar_el_fondo_distingue_disco_de_formato(
-        // Sin espacio al final: Windows lo recorta del nombre del archivo.
-        stem in "[a-z ñ{}]{0,7}[a-zñ{}]",
+        // Empieza por una letra fija: «con», «nul»… son nombres de dispositivo
+        // en Windows (también con extensión); y no acaba en espacio, que
+        // Windows recorta.
+        stem in "f[a-z ñ{}]{0,7}[a-zñ{}]",
         ext in prop::sample::select(vec!["png", "PNG", "jpg", "JPeG", "webp", "gif", "txt", "pngx", ""]),
         origen in 0u8..4,
         bytes in prop::collection::vec(any::<u8>(), 0..64),
@@ -703,7 +771,11 @@ fn los_valores_dificiles_salen_enteros_en_cada_arreglo() {
 /// Variantes del catálogo (`diag<Variante>Title`), en snake_case: el `kind`
 /// con el que el Doctor busca sus claves.
 fn variantes() -> Vec<String> {
-    let mut claves: Vec<&str> = i18n::keys("es").collect();
+    let mut claves: Vec<String> = arb::parse_arb(include_str!("../../app/lib/l10n/app_es.arb"))
+        .unwrap()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
     claves.sort_unstable();
     let mut out = Vec::new();
     for key in claves {
