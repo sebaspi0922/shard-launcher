@@ -366,10 +366,7 @@ fn main() {
 struct NoCore;
 
 impl shard_ui::controller::Actions for NoCore {
-    fn open_instance(&self, _: &str) {}
     fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
 }
 
 impl shard_ui::accounts::AccountActions for NoCore {

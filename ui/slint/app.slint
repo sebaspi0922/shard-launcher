@@ -132,7 +132,6 @@ export component MainWindow inherits Window {
     callback close-requested;
     // quit = salir; si no, segundo plano. remember = guardar la elección.
     callback close-chosen(bool, bool);
-    callback account-clicked;
     callback activity-clicked(string);
     callback route-changed(Route);
     // Tamaño lógico nuevo (escala de UI, fondos pintados en Rust).
@@ -193,7 +192,6 @@ export component MainWindow inherits Window {
         }
         account-clicked => {
             AccountsState.panel-open = true;
-            root.account-clicked();
         }
         toggle-max => { root.toggle-max(); }
     }
