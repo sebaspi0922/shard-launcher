@@ -3551,6 +3551,23 @@ mod tests {
                 prop_assert!(!newer_than(&ta, &ta));
             }
 
+            /// `1.21-pre1` y `1.21.2-rc1` son ids reales de Mojang: van antes que
+            /// su versión y después de todo lo anterior a ella.
+            #[test]
+            fn una_prerrelease_va_antes_que_su_version(
+                a in numerica(),
+                b in numerica(),
+                tipo in prop::sample::select(&["pre", "rc"][..]),
+                n in 1u32..10,
+            ) {
+                let (ta, tb) = (texto(&a), texto(&b));
+                let previa = format!("{ta}-{tipo}{n}");
+                prop_assert!(!newer_than(&previa, &ta), "{} vs {}", previa, ta);
+                prop_assert!(newer_than(&ta, &previa), "{} vs {}", ta, previa);
+                prop_assert_eq!(newer_than(&previa, &tb), tupla(&a) > tupla(&b), "{} vs {}", previa, tb);
+                prop_assert_eq!(newer_than(&tb, &previa), tupla(&b) >= tupla(&a), "{} vs {}", tb, previa);
+            }
+
             #[test]
             fn lo_que_no_es_numero_nunca_es_posterior(
                 a in numerica(),

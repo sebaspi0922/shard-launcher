@@ -331,6 +331,46 @@ fn seed_http(data: &std::path::Path, url: &str, body: &Value) {
     std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
 }
 
+/// Los tres mods de prueba: (slug, id de proyecto, archivo).
+const MODS_DE_PRUEBA: [(&str, &str, &str); 3] = [
+    ("sodium", "AANobbMI", "sodium.jar"),
+    ("lithium", "gvQqBUqZ", "lithium.jar"),
+    ("iris", "YL57xq9U", "iris.jar"),
+];
+
+/// El jar de un mod de prueba.
+fn jar_de(slug: &str) -> Vec<u8> {
+    format!("jar de {slug}").into_bytes()
+}
+
+/// Deja en la caché el proyecto de Modrinth (por slug y por id) y su única
+/// versión para Minecraft 1.21.1 con Fabric. La descarga del jar no está en
+/// ninguna caché: sin red solo sirve si el jar ya está en disco.
+fn sembrar_mod(data: &std::path::Path, (slug, id, archivo): (&str, &str, &str)) {
+    use sha1::{Digest, Sha1};
+    let api = "https://api.modrinth.com/v2";
+    let jar = jar_de(slug);
+    let proyecto = json!({"id": id, "slug": slug, "project_type": "mod", "title": slug});
+    seed_http(data, &format!("{api}/project/{slug}"), &proyecto);
+    seed_http(data, &format!("{api}/project/{id}"), &proyecto);
+    seed_http(
+        data,
+        &format!(
+            "{api}/project/{id}/version?include_changelog=false\
+             &loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D"
+        ),
+        &json!([{
+            "id": format!("v-{slug}"), "project_id": id, "name": slug,
+            "version_number": "1.0.0", "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+            "files": [{"hashes": {"sha1": hex::encode(Sha1::digest(&jar))},
+                       "url": format!("https://cdn.modrinth.com/{archivo}"),
+                       "filename": archivo, "primary": true, "size": jar.len()}],
+            "dependencies": [],
+        }]),
+    );
+}
+
 /// Con el mod ya en disco, idéntico, `install_content` lo registra de verdad
 /// (sin backup): no devuelve el plan de prueba como si se hubiera pedido.
 #[test]
@@ -541,6 +581,8 @@ proptest! {
     /// a cambiar algo: archivo que no existe, ya en el estado pedido, backup
     /// que no existe, arreglo que no existe o instalación que falla (sin red)
     /// no dejan zips (los manuales no rotan). Y el que se hace se devuelve.
+    /// Sin `worlds_only` en `restore_backup`: sobre un backup sin `saves/` deja
+    /// un zip y falla después (#155); al arreglarlo, añadirlo aquí.
     #[test]
     fn el_backup_solo_se_hace_si_algo_va_a_cambiar(secuencia in ops()) {
         let dir = tempfile::tempdir().unwrap();
@@ -731,6 +773,65 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(config(16))]
+
+    /// Lo mismo cuando falla la instalación: sin red no se puede bajar lo que
+    /// falta, así que `install_content` falla tras el backup y el error trae
+    /// ese backup, que está en la lista y es el único nuevo. Si todo lo pedido
+    /// ya está en disco no hay descarga: ni error ni backup. (Corre en todos
+    /// los sistemas, a diferencia del fallo de escritura.)
+    #[test]
+    fn el_install_que_falla_tras_el_backup_trae_su_id(
+        previos in 0usize..3,
+        en_disco in prop::collection::vec(any::<bool>(), 3),
+        pedidos in prop::collection::vec((0usize..3, any::<bool>()), 1..4),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
+        std::fs::write(mods.join("a.jar"), b"jar").unwrap();
+        for (i, mod_) in MODS_DE_PRUEBA.iter().enumerate() {
+            if en_disco[i] {
+                std::fs::write(mods.join(mod_.2), jar_de(mod_.0)).unwrap();
+            }
+            sembrar_mod(data, *mod_);
+        }
+        for i in 0..previos {
+            let (err, b) = s.herramienta(
+                "set_content_enabled",
+                json!({"instance": "humo", "file": "a.jar", "enabled": i % 2 == 1}),
+            );
+            prop_assert!(!err, "{}", b);
+        }
+        let ids = s.backups();
+        let proyectos: Vec<&str> = pedidos
+            .iter()
+            .map(|(i, por_id)| {
+                let (slug, id, _) = MODS_DE_PRUEBA[*i];
+                if *por_id { id } else { slug }
+            })
+            .collect();
+        let falta = pedidos.iter().any(|(i, _)| !en_disco[*i]);
+
+        let (err, body) = s.herramienta(
+            "install_content",
+            json!({"instance": "humo", "projects": proyectos, "dry_run": false}),
+        );
+        let despues = s.backups();
+        let nuevos: Vec<String> = despues.iter().filter(|b| !ids.contains(b)).cloned().collect();
+        prop_assert_eq!(err, falta, "{}", body);
+        if falta {
+            let backup = body["backup"]["id"].as_str().expect("el error trae el backup");
+            prop_assert_eq!(nuevos, vec![backup.to_owned()], "{}", body);
+            let zip = dir.path().join(format!("backups/humo/{backup}.zip"));
+            prop_assert!(zip.is_file());
+        } else {
+            prop_assert!(nuevos.is_empty(), "{:?} {}", nuevos, body);
+        }
+    }
+}
+
 /// Hash de cada archivo bajo `dir` (ruta relativa con `/`); las carpetas, vacías.
 fn arbol(dir: &std::path::Path) -> std::collections::BTreeMap<String, String> {
     use sha2::{Digest, Sha256};
@@ -844,10 +945,28 @@ fn con_backup_real(v: &Value, id: &str) -> Value {
 
 /// Una instancia con un mod apagado, una bisección a medias, un backup y un
 /// ajuste cambiado a mano: casi cualquier herramienta tiene algo que tocar.
+/// Es de Fabric, con `content.json` ya escrito, la caché de Modrinth con
+/// sodium (su jar ya en disco), lithium (sin jar) e iris (sin jar) y las
+/// peticiones sin red: instalar sodium registra en el `content.json` de antes
+/// y instalar lithium o iris hace el backup y falla al descargar.
 fn instancia_sembrada(data: &std::path::Path) -> (Servidor, String) {
-    let (mut s, mods) = Servidor::con_humo(data);
+    let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
     std::fs::write(mods.join("a.jar"), b"jar a").unwrap();
     std::fs::write(mods.join("b.jar.disabled"), b"jar b").unwrap();
+    std::fs::write(mods.join("sodium.jar"), jar_de("sodium")).unwrap();
+    for mod_ in MODS_DE_PRUEBA {
+        sembrar_mod(data, mod_);
+    }
+    std::fs::write(
+        data.join("instances/humo/content.json"),
+        json!({"schema": 1, "files": [{
+            "type": "mod", "file": "a.jar", "enabled": true, "source": "unknown",
+            "project_id": null, "project_name": null, "version_number": null,
+            "sha1": null, "url": null, "category": null,
+        }]})
+        .to_string(),
+    )
+    .unwrap();
     let (err, b) = s.herramienta(
         "set_content_enabled",
         json!({"instance": "humo", "file": "a.jar", "enabled": false}),
@@ -876,11 +995,47 @@ fn instancia_sembrada(data: &std::path::Path) -> (Servidor, String) {
     (s, id)
 }
 
+/// Prueba una herramienta con estos argumentos sobre una instancia sembrada y
+/// comprueba que lo que anuncia es cierto: si cambia algo en disco no es de
+/// solo lectura, y si pisa algo de una instancia que ya existía es destructiva.
+/// Devuelve `(cambia, pisa)`.
+fn comprobar_anotaciones(
+    nombre: &str,
+    solo_lectura: bool,
+    destructiva: bool,
+    args: &Value,
+) -> Result<(bool, bool), TestCaseError> {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, backup) = instancia_sembrada(dir.path());
+    let args = con_backup_real(args, &backup);
+    let antes = arbol(dir.path());
+    let (_, body) = s.herramienta(nombre, args.clone());
+    let despues = arbol(dir.path());
+    let cambia = antes != despues;
+    let pisa = antes
+        .iter()
+        .any(|(p, h)| p.starts_with("instances/humo/") && despues.get(p) != Some(h));
+    prop_assert!(
+        !(cambia && solo_lectura),
+        "{nombre} {args} se anuncia de solo lectura y cambia el disco: {body}"
+    );
+    prop_assert!(
+        !(pisa && !destructiva),
+        "{nombre} {args} pisa archivos de una instancia y no es destructiva: {body}"
+    );
+    Ok((cambia, pisa))
+}
+
 /// Lo que dice una herramienta de sí misma tiene que ser cierto: si cambia
 /// algo en disco no es de solo lectura, y si pisa o borra algo de una
 /// instancia que ya existía está marcada como destructiva. Se prueba cada
 /// herramienta de `tools/list` (también las que se añadan) con argumentos
-/// plausibles y no sobre una instancia con cosas que tocar.
+/// plausibles sobre una instancia con cosas que tocar. Además,
+/// `install_content` (que con argumentos al azar casi siempre falla antes de
+/// escribir) se prueba con instalaciones que sí cambian el disco, y se exige
+/// que alguna lo cambie y alguna pise el `content.json`: si no, la propiedad
+/// no probaría nada para ella. `update_content` no puede cambiar nada aquí:
+/// buscar actualizaciones es un POST a Modrinth y sin red falla antes.
 #[test]
 fn las_anotaciones_de_cada_herramienta_son_ciertas() {
     let previo = tempfile::tempdir().unwrap();
@@ -894,40 +1049,34 @@ fn las_anotaciones_de_cada_herramienta_son_ciertas() {
         let nombre = h["name"].as_str().unwrap().to_owned();
         let solo_lectura = h["annotations"]["readOnlyHint"] == json!(true);
         let destructiva = h["annotations"]["destructiveHint"] == json!(true);
-        let mut runner = TestRunner::new(config(6));
+        let mut runner = TestRunner::new(config(4));
         let r = runner.run(&args_de(&h["inputSchema"]), |args| {
-            let dir = tempfile::tempdir().unwrap();
-            let (mut s, backup) = instancia_sembrada(dir.path());
-            let args = con_backup_real(&args, &backup);
-            let antes = arbol(dir.path());
-            let (_, body) = s.herramienta(&nombre, args.clone());
-            let despues = arbol(dir.path());
-            let cambia = antes != despues;
-            let pisa = antes
-                .iter()
-                .any(|(p, h)| p.starts_with("instances/humo/") && despues.get(p) != Some(h));
-            prop_assert!(
-                !(cambia && solo_lectura),
-                "{nombre} {args} se anuncia de solo lectura y cambia el disco: {body}"
-            );
-            prop_assert!(
-                !(pisa && !destructiva),
-                "{nombre} {args} pisa archivos de una instancia y no es destructiva: {body}"
-            );
-            Ok::<(), TestCaseError>(())
+            comprobar_anotaciones(&nombre, solo_lectura, destructiva, &args).map(|_| ())
         });
         if let Err(e) = r {
             panic!("{nombre}: {e}");
         }
+
+        if nombre == "install_content" {
+            let (mut cambia, mut pisa) = (false, false);
+            // Registra sodium (ya en disco), o hace el backup y falla (lithium, iris).
+            for proyectos in [vec!["sodium"], vec!["lithium"], vec!["sodium", "iris"]] {
+                let args = json!({"instance": "humo", "projects": proyectos, "dry_run": false});
+                let (c, p) = comprobar_anotaciones(&nombre, solo_lectura, destructiva, &args)
+                    .unwrap_or_else(|e| panic!("{nombre}: {e}"));
+                (cambia, pisa) = (cambia || c, pisa || p);
+            }
+            assert!(
+                cambia,
+                "install_content nunca cambia el disco: la propiedad no prueba nada"
+            );
+            assert!(
+                pisa,
+                "install_content nunca pisa un archivo de la instancia"
+            );
+        }
     }
 }
-
-/// Los tres mods de prueba: (slug, id de proyecto, archivo).
-const MODS_YA_EN_DISCO: [(&str, &str, &str); 3] = [
-    ("sodium", "AANobbMI", "sodium.jar"),
-    ("lithium", "gvQqBUqZ", "lithium.jar"),
-    ("iris", "YL57xq9U", "iris.jar"),
-];
 
 proptest! {
     #![proptest_config(config(20))]
@@ -942,38 +1091,17 @@ proptest! {
         pedidos in prop::collection::vec((0usize..3, any::<bool>()), 1..5),
         dry_run in any::<bool>(),
     ) {
-        use sha1::{Digest, Sha1};
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
-        let api = "https://api.modrinth.com/v2";
-        for (slug, id, archivo) in MODS_YA_EN_DISCO {
-            let jar = format!("jar de {slug}").into_bytes();
-            std::fs::write(mods.join(archivo), &jar).unwrap();
-            let proyecto = json!({"id": id, "slug": slug, "project_type": "mod", "title": slug});
-            seed_http(data, &format!("{api}/project/{slug}"), &proyecto);
-            seed_http(data, &format!("{api}/project/{id}"), &proyecto);
-            seed_http(
-                data,
-                &format!(
-                    "{api}/project/{id}/version?include_changelog=false\
-                     &loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D"
-                ),
-                &json!([{
-                    "id": format!("v-{slug}"), "project_id": id, "name": slug,
-                    "version_number": "1.0.0", "game_versions": ["1.21.1"], "loaders": ["fabric"],
-                    "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
-                    "files": [{"hashes": {"sha1": hex::encode(Sha1::digest(&jar))},
-                               "url": format!("https://cdn.modrinth.com/{archivo}"),
-                               "filename": archivo, "primary": true, "size": jar.len()}],
-                    "dependencies": [],
-                }]),
-            );
+        for mod_ in MODS_DE_PRUEBA {
+            std::fs::write(mods.join(mod_.2), jar_de(mod_.0)).unwrap();
+            sembrar_mod(data, mod_);
         }
         let proyectos: Vec<&str> = pedidos
             .iter()
             .map(|(i, por_id)| {
-                let (slug, id, _) = MODS_YA_EN_DISCO[*i];
+                let (slug, id, _) = MODS_DE_PRUEBA[*i];
                 if *por_id { id } else { slug }
             })
             .collect();
@@ -988,7 +1116,7 @@ proptest! {
 
         let registro = std::fs::read_to_string(data.join("instances/humo/content.json"))
             .unwrap_or_default();
-        for (i, (_, _, archivo)) in MODS_YA_EN_DISCO.iter().enumerate() {
+        for (i, (_, _, archivo)) in MODS_DE_PRUEBA.iter().enumerate() {
             let pedido = pedidos.iter().any(|(p, _)| *p == i);
             prop_assert_eq!(
                 registro.contains(archivo),

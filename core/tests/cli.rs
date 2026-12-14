@@ -433,26 +433,33 @@ fn seed_manifest_con(data: &Path, ids: &[String], latest: &str) {
 }
 
 /// Lo que se pide con `--mc`: una versión numérica (de las del manifiesto o no)
-/// o algo que no es un número de versión (un snapshot, una palabra).
+/// una prerrelease o candidata (`1.21-pre1`, `1.21.2-rc1`: ids reales de Mojang,
+/// que van antes que su versión) o algo que no es un número de versión (un
+/// snapshot, una palabra).
 #[derive(Debug, Clone)]
 enum Pedida {
     Numerica((u32, u32, u32)),
+    /// Versión base, `pre` o `rc` y su número.
+    Pre((u32, u32, u32), &'static str, u32),
     Otra(String),
 }
 
 proptest! {
-    #![proptest_config(config(24))]
+    #![proptest_config(config(32))]
 
     /// Sin red, con el manifiesto de la caché: una versión que está sale sin
     /// aviso; una que no está y es posterior a la última conocida se crea con
     /// aviso (puede haber salido después de guardar la caché); cualquier otra
-    /// (anterior, snapshot, texto) no existe.
+    /// (anterior, snapshot, texto) no existe. Una prerrelease va antes que su
+    /// versión: `1.21-pre1` solo es posterior a la última si `1.21` lo es.
     #[test]
     fn instance_create_sin_red_segun_el_manifiesto_guardado(
         en_manifiesto in prop::collection::btree_set((Just(1u32), 0u32..30, 0u32..6), 1..6),
         pedida in prop_oneof![
             (Just(1u32), 0u32..40, 0u32..8).prop_map(Pedida::Numerica),
             (0u32..4, 0u32..40, 0u32..8).prop_map(Pedida::Numerica),
+            ((Just(1u32), 0u32..40, 0u32..8), prop::sample::select(&["pre", "rc"][..]), 1u32..10)
+                .prop_map(|(t, tipo, n)| Pedida::Pre(t, tipo, n)),
             "[0-9]{2}w[0-9]{2}[a-e]".prop_map(Pedida::Otra),
             "[a-z]{3,8}".prop_map(Pedida::Otra),
         ],
@@ -473,6 +480,10 @@ proptest! {
                     "no existe"
                 };
                 (mc, esperado)
+            }
+            Pedida::Pre(t, tipo, n) => {
+                let mc = format!("{}-{tipo}{n}", mc_num(*t));
+                (mc, if *t > ultima { "posterior" } else { "no existe" })
             }
             Pedida::Otra(s) => (s.clone(), if ids.contains(s) { "esta" } else { "no existe" }),
         };
