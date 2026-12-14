@@ -249,8 +249,10 @@ de otro loader y jars dañados. Dos tipos de arreglo usan la red:
   mods que la fijan con `=`, esos mods también se cambian en bloque. Puede
   elegir una versión más vieja que la instalada.
 
-`--fix` con estos dos tipos hace antes un backup («antes del doctor») y el
-mensaje dice su id para `shard backup restore`.
+`--fix` con estos dos tipos, con `disable_mod`, `delete_instance_file`,
+`select_resource_pack` y `set_shader_pack` (los que tocan `mods/`, `config/` u
+`options.txt`) hace antes un backup («antes del doctor») y el mensaje dice su
+id para `shard backup restore`. Con el juego abierto falla sin tocar nada.
 
 ### Evidencia
 

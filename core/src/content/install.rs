@@ -686,15 +686,44 @@ impl Content {
     }
 
     /// Actualiza un archivo; `None` si ya está al día o no es de Modrinth.
+    /// Hace antes un backup (solo si hay algo que actualizar) y falla sin tocar
+    /// nada si no se puede, p. ej. con el juego abierto.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
+        self.update_with_backup(instance, file, &mut None).await
+    }
+
+    /// Como `update`, para varias llamadas seguidas con un solo backup: lo crea
+    /// la primera que tenga algo que actualizar y las demás reutilizan `backup`.
+    pub async fn update_with_backup(
+        &self,
+        instance: &str,
+        file: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let updates = self.updates_for(&inst, vec![item]).await?;
-        match updates.first() {
-            Some(u) => Ok(Some(self.apply_update(&inst.id, u).await?)),
-            None => Ok(None),
+        let Some(u) = updates.first() else {
+            return Ok(None);
+        };
+        if backup.is_none() {
+            *backup = Some(self.backup_before_updates(&inst.id).await?);
         }
+        Ok(Some(self.apply_update(&inst.id, u).await?))
+    }
+
+    async fn backup_before_updates(&self, instance_id: &str) -> Result<BackupEntry> {
+        self.core
+            .create_backup(
+                instance_id,
+                BackupRequest {
+                    label: Some("antes de actualizar contenido".into()),
+                    pinned: false,
+                    automatic: false,
+                },
+            )
+            .await
     }
 
     /// Aplica todas las actualizaciones de la instancia con un backup antes
@@ -719,18 +748,7 @@ impl Content {
         if dry_run || report.updates.is_empty() {
             return Ok(report);
         }
-        let made = backup.insert(
-            self.core
-                .create_backup(
-                    &inst.id,
-                    BackupRequest {
-                        label: Some("antes de actualizar contenido".into()),
-                        pinned: false,
-                        automatic: false,
-                    },
-                )
-                .await?,
-        );
+        let made = backup.insert(self.backup_before_updates(&inst.id).await?);
         report.backup = Some(made.clone());
         for u in &report.updates {
             report.applied.push(self.apply_update(&inst.id, u).await?);

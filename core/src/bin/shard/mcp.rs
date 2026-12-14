@@ -559,7 +559,7 @@ impl Shard {
                 .await?;
             let message = self
                 .core
-                .apply_fix(&id, &fix)
+                .apply_fix_after_backup(&id, &fix)
                 .await
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {

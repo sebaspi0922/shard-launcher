@@ -2378,6 +2378,8 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
     assert!(plan.backup.is_some());
     assert!(plan.results.iter().all(|r| r.ok), "{:?}", plan.results);
+    // Un solo backup para todo el plan, no uno por arreglo.
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
     assert!(mods.join("fabric-api.jar").exists());
     assert!(mods.join("lithium-0.15.jar.disabled").exists());
     assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_some());
@@ -2389,4 +2391,160 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     assert!(!mods.join("fabric-api.jar").exists());
     assert!(mods.join("lithium-0.15.jar").exists());
     assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_none());
+}
+
+// ---- Invariante: hay respaldo antes de tocar mods, config u options.txt ----
+
+/// Instancia con los mods `a-1.jar` y `b-1.jar` de Modrinth, ambos con una
+/// versión nueva disponible, y `config/` y `options.txt` sembrados.
+async fn instancia_con_dos_actualizaciones(env: &Env) -> Instance {
+    let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
+    let mut respuesta = serde_json::Map::new();
+    for (p, viejo, nuevo) in [("A", "a-1.jar", "a-2.jar"), ("B", "b-1.jar", "b-2.jar")] {
+        mount_simple(&env.server, p, "mod", viejo, viejo.as_bytes()).await;
+        env.content
+            .install(&inst.id, Source::Modrinth, p, None, None)
+            .await
+            .unwrap();
+        let id = format!("{p}2");
+        let mut v = Ver::new(&id, p, nuevo, nuevo.as_bytes());
+        v.number = "2.0.0";
+        respuesta.insert(sha1_hex(viejo.as_bytes()), v.json(&env.server));
+        mount_file(&env.server, nuevo, nuevo.as_bytes()).await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(Value::Object(respuesta)))
+        .mount(&env.server)
+        .await;
+    let game = game_dir(env, &inst);
+    std::fs::create_dir_all(game.join("config")).unwrap();
+    std::fs::write(game.join("config/a.toml"), "a = 1\n").unwrap();
+    std::fs::write(game.join("options.txt"), "fov:70\n").unwrap();
+    inst
+}
+
+fn nombres_del_zip(env: &Env, inst: &Instance, backup: &str) -> Vec<String> {
+    let zip = std::fs::File::open(
+        env.dir
+            .path()
+            .join("backups")
+            .join(&inst.id)
+            .join(format!("{backup}.zip")),
+    )
+    .unwrap();
+    zip::ZipArchive::new(zip)
+        .unwrap()
+        .file_names()
+        .filter_map(|n| n.ok().map(|n| n.into_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn actualizar_un_archivo_deja_un_backup_con_lo_anterior() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    env.content
+        .update(&inst.id, "a-1.jar")
+        .await
+        .unwrap()
+        .expect("había actualización");
+
+    assert!(game.join("mods/a-2.jar").is_file() && !game.join("mods/a-1.jar").exists());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "falta el backup previo");
+    let nombres = nombres_del_zip(&env, &inst, &backups[0].id);
+    for rel in [
+        "mods/a-1.jar",
+        "mods/b-1.jar",
+        "config/a.toml",
+        "options.txt",
+    ] {
+        assert!(
+            nombres.iter().any(|n| n.ends_with(rel)),
+            "{rel} en {nombres:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sin_actualizacion_no_hace_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    // Ya está al día: el servidor devuelve la misma versión.
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    assert!(
+        env.content
+            .update(&inst.id, "a-1.jar")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actualizar_con_el_juego_abierto_falla_sin_tocar_nada() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    env.core.inner.games.lock().await.insert(
+        1,
+        crate::launch::GameInfo {
+            game_id: 1,
+            instance_id: inst.id.clone(),
+            pid: None,
+            started_at: 0,
+        },
+    );
+
+    let e = env.content.update(&inst.id, "a-1.jar").await.unwrap_err();
+
+    assert_eq!(e.kind(), "instance_running", "{e}");
+    assert_eq!(
+        std::fs::read(game.join("mods/a-1.jar")).unwrap(),
+        b"a-1.jar"
+    );
+    assert!(!game.join("mods/a-2.jar").exists());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actualizar_varios_archivos_comparte_un_solo_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+
+    let mut backup = None;
+    for f in ["a-1.jar", "b-1.jar"] {
+        env.content
+            .update_with_backup(&inst.id, f, &mut backup)
+            .await
+            .unwrap()
+            .expect("había actualización");
+    }
+
+    assert!(game.join("mods/a-2.jar").is_file() && game.join("mods/b-2.jar").is_file());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(
+        backups.len(),
+        1,
+        "un backup por actualización llena el disco"
+    );
+    // Es el de antes de la primera: trae los dos jars viejos.
+    let nombres = nombres_del_zip(&env, &inst, &backups[0].id);
+    for rel in ["mods/a-1.jar", "mods/b-1.jar"] {
+        assert!(
+            nombres.iter().any(|n| n.ends_with(rel)),
+            "{rel} en {nombres:?}"
+        );
+    }
 }

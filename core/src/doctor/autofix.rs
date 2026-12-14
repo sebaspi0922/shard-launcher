@@ -161,7 +161,7 @@ impl Content {
                 FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
                     self.apply_content_fix(&inst.id, &a.fix).await
                 }
-                other => self.core.apply_fix(&inst.id, other).await,
+                other => self.core.apply_fix_after_backup(&inst.id, other).await,
             };
             plan.results.push(match result {
                 Ok(message) => ActionResult {

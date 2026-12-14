@@ -156,9 +156,59 @@ async fn inside_game_dir(
     Ok(parent.join(name))
 }
 
+impl FixAction {
+    /// `true` si el arreglo renombra, sustituye o borra archivos de `mods/`,
+    /// `config/` u `options.txt` (o de otros del directorio del juego).
+    fn touches_game_files(&self) -> bool {
+        match self {
+            FixAction::DisableMod { .. }
+            | FixAction::DeleteInstanceFile { .. }
+            | FixAction::SelectResourcePack { .. }
+            | FixAction::SetShaderPack { .. }
+            | FixAction::InstallDependency { .. }
+            | FixAction::UpdateMod { .. } => true,
+            FixAction::SetMemory { .. }
+            | FixAction::InstallJava { .. }
+            | FixAction::RemoveJvmArg { .. }
+            | FixAction::ClearJvmArgs
+            | FixAction::ReinstallLoader
+            | FixAction::ClearWorldLocks => false,
+        }
+    }
+}
+
 impl Core {
-    /// Aplica un arreglo y devuelve un mensaje para el usuario.
+    /// Aplica un arreglo y devuelve un mensaje para el usuario. Si toca archivos
+    /// del juego, hace antes un backup («antes del doctor») y falla sin tocar
+    /// nada si no se puede, p. ej. con el juego abierto; el mensaje dice su id.
     pub async fn apply_fix(&self, instance_id: &str, fix: &FixAction) -> Result<String> {
+        if !fix.touches_game_files() {
+            return self.apply_fix_after_backup(instance_id, fix).await;
+        }
+        let backup = self
+            .create_backup(
+                instance_id,
+                crate::backup::BackupRequest {
+                    label: Some("antes del doctor".into()),
+                    pinned: false,
+                    automatic: false,
+                },
+            )
+            .await?;
+        let msg = self.apply_fix_after_backup(instance_id, fix).await?;
+        Ok(format!(
+            "{msg} Copia previa: {} (shard backup restore).",
+            backup.id
+        ))
+    }
+
+    /// Aplica el arreglo sin hacer backup: para quien ya lo hizo (el autofix y
+    /// el MCP, que lo devuelven al usuario). Los demás llaman a `apply_fix`.
+    pub async fn apply_fix_after_backup(
+        &self,
+        instance_id: &str,
+        fix: &FixAction,
+    ) -> Result<String> {
         let instance = self.get_instance(instance_id).await?;
         let game_dir = self.instance_game_dir(instance_id)?;
         match fix {
@@ -367,21 +417,7 @@ impl Core {
                 Ok(format!("Shader {name} elegido en {}.", changed.join(" y ")))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
-                let backup = self
-                    .create_backup(
-                        instance_id,
-                        crate::backup::BackupRequest {
-                            label: Some("antes del doctor".into()),
-                            pinned: false,
-                            automatic: false,
-                        },
-                    )
-                    .await?;
-                let msg = self.content().apply_content_fix(instance_id, fix).await?;
-                Ok(format!(
-                    "{msg} Copia previa: {} (shard backup restore).",
-                    backup.id
-                ))
+                self.content().apply_content_fix(instance_id, fix).await
             }
             FixAction::ReinstallLoader => {
                 let removed = match self.installed_loader_id(&instance.game).await {

@@ -804,8 +804,10 @@ impl ContentActions for CoreContent {
         let (core, id, keys) = (self.0.core.clone(), id.to_owned(), keys.to_vec());
         self.0.rt.spawn(async move {
             let (mut ok, mut failed) = (0, 0);
+            // Un solo backup para todas, el de antes de la primera que cambie.
+            let mut backup = None;
             for k in &keys {
-                match core.update_content(&id, k).await {
+                match core.update_content_with_backup(&id, k, &mut backup).await {
                     Ok(_) => ok += 1,
                     Err(e) => {
                         tracing::warn!(file = %k, error = %e, "no se pudo actualizar");
