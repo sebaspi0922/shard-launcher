@@ -486,28 +486,48 @@ impl Core {
         let mut instance: Instance = read_json(&from.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(trash_id.to_owned()))?;
-        // Ocupado también si quedan backups sueltos en ese id: si no, la instancia se movería
-        // y los backups propios no tendrían dónde ir.
-        let ocupado = tokio::fs::try_exists(self.instance_dir(&instance.id)?)
-            .await
-            .unwrap_or(true)
-            || tokio::fs::try_exists(
-                self.paths().backups_dir().join(single_segment(&instance.id)?),
-            )
-            .await
-            .unwrap_or(true);
-        let id = if ocupado {
-            self.unique_instance_id(&instance.id).await?
-        } else {
-            instance.id.clone()
+        // El destino se reserva con `create_dir` exclusivo (el mismo bucle que crear e
+        // importar, que también cuenta como ocupado un id con backups sueltos): nadie más puede
+        // tener esa carpeta. Mirar si existe y luego `rename` no bastaba, porque en Linux y
+        // macOS `rename` sustituye una carpeta vacía, y esa podía ser la que otro acababa de
+        // reservar.
+        let mut desde = 1;
+        let id = loop {
+            let id = self.reserve_free_id(&instance.id, desde).await?;
+            let to = self.instance_dir(&id)?;
+            // En Windows `rename` no pisa una carpeta, ni vacía: se quita la propia justo antes.
+            // Si en ese hueco otro la reserva, el `rename` falla y se prueba el siguiente id.
+            #[cfg(windows)]
+            {
+                tokio::fs::remove_dir(&to).await.map_err(|e| Error::io(&to, e))?;
+            }
+            match tokio::fs::rename(&from, &to).await {
+                Ok(()) => break id,
+                Err(e) => {
+                    // Dos recuperaciones de la misma entrada (`NotFound`) o cualquier otro
+                    // fallo: se suelta la reserva propia (vacía) para no dejar una carpeta
+                    // sin instancia. En Windows ya se quitó arriba y ahora puede ser de otro.
+                    #[cfg(not(windows))]
+                    let _ = tokio::fs::remove_dir(&to).await;
+                    let otro_id = cfg!(windows)
+                        && matches!(
+                            e.kind(),
+                            std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied
+                        )
+                        && tokio::fs::try_exists(&from).await.unwrap_or(false);
+                    if !otro_id {
+                        return Err(Error::io(&from, e));
+                    }
+                    desde = id
+                        .strip_prefix(instance.id.as_str())
+                        .and_then(|resto| resto.strip_prefix('-'))
+                        .and_then(|k| k.parse::<u32>().ok())
+                        .unwrap_or(1)
+                        .saturating_add(1);
+                }
+            }
         };
         let to = self.instance_dir(&id)?;
-        tokio::fs::create_dir_all(self.paths().instances_dir())
-            .await
-            .map_err(|e| Error::io(self.paths().instances_dir(), e))?;
-        tokio::fs::rename(&from, &to)
-            .await
-            .map_err(|e| Error::io(&from, e))?;
         let trashed_backups = to.join(TRASH_BACKUPS);
         if tokio::fs::try_exists(&trashed_backups)
             .await
@@ -861,6 +881,77 @@ mod tests {
         assert!(!backups.join("hardcore/propio.zip").exists());
         assert!(!core.instance_dir("hardcore").unwrap().exists());
         assert!(core.list_trash().await.unwrap().is_empty());
+    }
+
+    /// Recuperar y reservar el mismo id a la vez (como una importación o una creación): cada
+    /// una se queda con una carpeta distinta y la reservada sigue vacía. Antes `restore_instance`
+    /// miraba el id y hacía `rename`, que en Linux y macOS sustituye una carpeta vacía ya
+    /// reservada por otro. Sin reloj: el `Barrier` junta los dos lados en cada ronda.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn recuperar_y_reservar_a_la_vez_no_comparten_carpeta() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Arc::new(core(dir.path()).await);
+        for ronda in 0..200 {
+            let nombre = format!("Ronda {ronda}");
+            let a = nueva(&core, &nombre).await;
+            let t = core.delete_instance(&a.id).await.unwrap();
+            let barrera = Arc::new(tokio::sync::Barrier::new(2));
+            let recuperar = {
+                let (core, barrera, trash_id) = (core.clone(), barrera.clone(), t.trash_id.clone());
+                tokio::spawn(async move {
+                    barrera.wait().await;
+                    core.restore_instance(&trash_id).await.unwrap()
+                })
+            };
+            let reservar = {
+                let (core, barrera, id) = (core.clone(), barrera.clone(), a.id.clone());
+                tokio::spawn(async move {
+                    barrera.wait().await;
+                    core.reserve_planned_id(&id, &id).await.unwrap()
+                })
+            };
+            let recuperada = recuperar.await.unwrap();
+            let reservada = reservar.await.unwrap();
+            assert_ne!(recuperada.id, reservada, "ronda {ronda}: se quedaron el mismo id");
+            assert_eq!(core.get_instance(&recuperada.id).await.unwrap().name, nombre);
+            assert!(
+                core.instance_game_dir(&recuperada.id).unwrap().is_dir(),
+                "ronda {ronda}: falta la carpeta recuperada"
+            );
+            let ajena = core.instance_dir(&reservada).unwrap();
+            assert_eq!(
+                std::fs::read_dir(&ajena).unwrap().count(),
+                0,
+                "ronda {ronda}: la recuperación escribió en la carpeta reservada"
+            );
+        }
+    }
+
+    /// Dos recuperaciones de la misma entrada: una gana y la otra falla sin dejar una carpeta
+    /// vacía reservada.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn recuperar_dos_veces_lo_mismo_no_deja_reservas() {
+        for ronda in 0..50 {
+            let dir = tempfile::tempdir().unwrap();
+            let core = Arc::new(core(dir.path()).await);
+            let a = nueva(&core, "Doble").await;
+            let t = core.delete_instance(&a.id).await.unwrap();
+            let barrera = Arc::new(tokio::sync::Barrier::new(2));
+            let lanzar = || {
+                let (core, barrera, trash_id) = (core.clone(), barrera.clone(), t.trash_id.clone());
+                tokio::spawn(async move {
+                    barrera.wait().await;
+                    core.restore_instance(&trash_id).await
+                })
+            };
+            let (x, y) = (lanzar(), lanzar());
+            let resultados = [x.await.unwrap(), y.await.unwrap()];
+            let bien: Vec<_> = resultados.iter().filter_map(|r| r.as_ref().ok()).collect();
+            assert_eq!(bien.len(), 1, "ronda {ronda}: {resultados:?}");
+            let carpetas = std::fs::read_dir(core.paths().instances_dir()).unwrap().count();
+            assert_eq!(carpetas, 1, "ronda {ronda}: sobra una carpeta reservada");
+            assert!(core.instance_game_dir(&bien[0].id).unwrap().is_dir());
+        }
     }
 
     #[tokio::test]
