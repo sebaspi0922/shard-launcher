@@ -95,20 +95,33 @@ proptest! {
     }
 
     /// Sin metadatos solo se culpa si exactamente un archivo activo empieza por el
-    /// id; con dos candidatos no se adivina, y nunca sale un archivo de otro id.
+    /// id; con dos candidatos no se adivina, y nunca sale un archivo de otro id. Entre los
+    /// archivos hay ajenos: uno con el id en medio del nombre (`extra-<id>-addon`) o sin
+    /// relación, que no empiezan por el id y nunca son culpables.
     #[test]
-    fn suspected_mods_sin_metadatos_solo_con_un_candidato((ids, k) in ids_con_prefijo()) {
+    fn suspected_mods_sin_metadatos_solo_con_un_candidato(
+        (ids, k) in ids_con_prefijo(),
+        ajenos in prop::collection::vec((any::<prop::sample::Index>(), any::<bool>()), 0..4),
+    ) {
         let id = ids[k].0.clone();
         let normalizado = |s: &str| -> String {
             s.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
         };
         let n = normalizado(&id);
-        let candidatos: Vec<String> = ids
+        let mut files: Vec<ModFile> = ids.iter().map(|(i, e)| mod_file(&archivo(i), *e)).collect();
+        for (n_ajeno, (cual, con_id)) in ajenos.iter().enumerate() {
+            let nombre = if *con_id {
+                format!("extra-{}-addon-fabric-1.0.jar", ids[cual.index(ids.len())].0)
+            } else {
+                format!("otromod{n_ajeno}-fabric-1.0.jar")
+            };
+            files.push(mod_file(&nombre, true));
+        }
+        let candidatos: Vec<String> = files
             .iter()
-            .filter(|(i, e)| *e && normalizado(&archivo(i)).starts_with(&n))
-            .map(|(i, _)| archivo(i))
+            .filter(|f| f.enabled && normalizado(&f.file_name).starts_with(&n))
+            .map(|f| f.file_name.clone())
             .collect();
-        let files: Vec<ModFile> = ids.iter().map(|(i, e)| mod_file(&archivo(i), *e)).collect();
         let input = loader_input(files, None, crash_sospechoso(&id));
         match (mod_code_crash(&input), candidatos.as_slice()) {
             (Some(d), [uno]) => prop_assert_eq!(&d.params["mod_file"], uno),
@@ -179,12 +192,15 @@ proptest! {
 
     /// Ninguna clase de un paquete de la plataforma tiene dueño, con `.` o con `/`,
     /// se lean los jars o no; y una clase de un mod propio sí lo tiene con las dos
-    /// formas (así `/` se normaliza de verdad y no es «nunca tiene dueño»).
+    /// formas (así `/` se normaliza de verdad y no es «nunca tiene dueño»), también
+    /// la de un mod cuyo primer paquete empieza como uno de la plataforma
+    /// (`kotlinx.`, `javaxtra.`) sin serlo.
     #[test]
     fn una_clase_de_la_plataforma_no_tiene_dueno(
         prefijo in prop::sample::select(&PAQUETES[..]),
         sufijo in sufijo_de_clase(),
         nombre in "[a-z]{5,9}",
+        extra in "[a-z]{1,3}",
         con_jars in any::<bool>(),
     ) {
         let (mut files, mut jars) = jar_de_la_biblioteca(prefijo);
@@ -203,6 +219,15 @@ proptest! {
 
         let suya = format!("com.example.{nombre}.Main");
         for c in [suya.clone(), suya.replace('.', "/")] {
+            let dueno = class_owner(&input, &c).map(|m| m.file_name.as_str());
+            prop_assert_eq!(dueno, Some(propio.as_str()), "{}", c);
+        }
+
+        // Un paquete que solo empieza igual que uno de la plataforma no es de la plataforma.
+        let parecido = format!("{}{extra}.{nombre}.Main", prefijo.trim_end_matches('.'));
+        // `java` + `x` ya es un paquete de la plataforma (`javax.`): ese caso no cuenta.
+        prop_assume!(!PAQUETES.iter().any(|p| parecido.starts_with(p)));
+        for c in [parecido.clone(), parecido.replace('.', "/")] {
             let dueno = class_owner(&input, &c).map(|m| m.file_name.as_str());
             prop_assert_eq!(dueno, Some(propio.as_str()), "{}", c);
         }

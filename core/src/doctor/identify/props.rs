@@ -1,7 +1,8 @@
 //! Propiedades de la identificación por hash: leer por trozos da lo mismo que leer de una
 //! vez, sea cual sea el tamaño del archivo, sus espacios y cómo entreguen los bytes.
-//! Cubren que el streaming sea correcto, no la memoria: que no se cargue el archivo entero
-//! lo comprueba `core/tests/identify_memoria.rs`.
+//! También que se lea siempre por trozos: un lector sonda anota lo mayor que se le pide de
+//! una vez, y un archivo de ~300 KiB nunca se pide entero (el pico real de memoria lo mide,
+//! con un asignador que cuenta, `core/tests/identify_memoria.rs`).
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
@@ -84,8 +85,69 @@ impl Seek for Caprichoso {
     }
 }
 
+/// Un lector sonda: entrega lo que se le pida (como un archivo) y anota lo mayor que le
+/// pidieron de una vez y el total entregado.
+struct Sonda {
+    inner: Cursor<Vec<u8>>,
+    mayor_peticion: usize,
+    entregado: usize,
+}
+
+impl Read for Sonda {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.mayor_peticion = self.mayor_peticion.max(buf.len());
+        let n = self.inner.read(buf)?;
+        self.entregado += n;
+        Ok(n)
+    }
+}
+
+impl Seek for Sonda {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
+/// Contenido de 150 a 300 KiB: mucho más grande que un trozo, con espacios mezclados.
+fn contenido_grande() -> impl Strategy<Value = Vec<u8>> {
+    (
+        prop::collection::vec(any::<u8>(), 0..256),
+        any::<u8>(),
+        150_000usize..300_000,
+    )
+        .prop_map(|(cabeza, relleno, n)| {
+            let mut v = cabeza;
+            v.extend((0..n).map(|i| if i % 7 == 0 { b' ' } else { relleno }));
+            v
+        })
+}
+
 proptest! {
     #![proptest_config(config(48))]
+
+    /// Con un archivo de cientos de KiB, SHA-1 y huella se piden en trozos de 64 KiB como
+    /// mucho (nunca el contenido entero ni un buffer que crece), se lee todo, y el
+    /// resultado es el mismo.
+    #[test]
+    fn hash_reader_lee_por_trozos_de_64_kib(
+        datos in contenido_grande(),
+        con_huella in any::<bool>(),
+        saltar in 0usize..200,
+    ) {
+        let saltar = saltar.min(datos.len());
+        let util = datos.len() - saltar;
+        let mut r = Sonda { inner: Cursor::new(datos.clone()), mayor_peticion: 0, entregado: 0 };
+        r.inner.set_position(saltar as u64);
+        let (sha1, fp) = hash_reader(&mut r, con_huella).unwrap();
+        prop_assert!(
+            r.mayor_peticion <= 64 * 1024,
+            "se pidió un buffer de {} bytes de una vez (archivo de {})", r.mayor_peticion, datos.len()
+        );
+        // Todo se leyó: una pasada para el SHA-1 y dos para la huella.
+        prop_assert_eq!(r.entregado, util * if con_huella { 3 } else { 1 });
+        prop_assert_eq!(sha1, hex::encode(Sha1::digest(&datos[saltar..])));
+        prop_assert_eq!(fp, con_huella.then(|| referencia(&datos[saltar..])));
+    }
 
     /// La huella por trozos es la de la referencia en memoria, con lecturas cortas,
     /// interrupciones y un lector que no empieza en el principio.
