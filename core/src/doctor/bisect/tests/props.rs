@@ -632,7 +632,12 @@ enum Dueno {
     /// Como `Vivo`, pero con la edad que se pida: el proceso más antiguo del
     /// equipo, si arrancó antes de la instantánea.
     Veterano,
-    /// El pid es de un proceso vivo, pero arrancó después: se reutilizó.
+    /// Su proceso es el padre de este (vivo, ajeno y arrancado antes). Corre
+    /// siempre, en cualquier equipo, sea cual sea el tiempo que lleve
+    /// encendido: es el dueño ajeno y vivo que no depende de un veterano.
+    Padre,
+    /// El pid es el del padre de este proceso (vivo y ajeno), pero la
+    /// instantánea es de antes de que arrancara: el pid se reutilizó.
     PidReusado,
     /// La guardó este mismo proceso, pero su bisección ya no existe (acabó sin
     /// poder restaurar, por ejemplo con un jar bloqueado): la app, que sigue
@@ -665,6 +670,28 @@ fn inicio_propio() -> i64 {
             ProcessRefreshKind::nothing(),
         );
         sys.process(pid).unwrap().start_time() as i64
+    })
+}
+
+/// El proceso padre de este: su pid y cuándo arrancó (s desde 1970). Es el
+/// dueño ajeno y vivo de `Padre` y `PidReusado`. `None` si no se ve (el padre
+/// ya terminó); entonces esos dueños se saltan con un aviso. Se consulta una
+/// vez: en Windows y macOS preguntar a `sysinfo` es lento.
+fn padre() -> Option<(u32, i64)> {
+    use std::sync::OnceLock;
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    static PADRE: OnceLock<Option<(u32, i64)>> = OnceLock::new();
+    *PADRE.get_or_init(|| {
+        let yo = Pid::from_u32(std::process::id());
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        let padre = sys.process(yo)?.parent()?;
+        let inicio = sys.process(padre)?.start_time() as i64;
+        Some((padre.as_u32(), inicio))
     })
 }
 
@@ -705,10 +732,11 @@ fn hay_veterano(edad: i64) -> bool {
     hay
 }
 
-const DUENOS: [Dueno; 6] = [
+const DUENOS: [Dueno; 7] = [
     Dueno::SinPid,
     Dueno::Muerto,
     Dueno::Vivo,
+    Dueno::Padre,
     Dueno::Veterano,
     Dueno::PidReusado,
     Dueno::PropioSinBiseccion,
@@ -744,7 +772,8 @@ async fn prueba_candado(
     let inicio = inicio_propio();
     let creada = match dueno {
         Dueno::Vivo | Dueno::PropioSinBiseccion => (ahora - edad).max(inicio),
-        Dueno::PidReusado => inicio - 1,
+        Dueno::Padre => (ahora - edad).max(padre().unwrap().1),
+        Dueno::PidReusado => padre().unwrap().1 - 1,
         _ => ahora - edad,
     };
     edita_estado(core, id, |v| {
@@ -752,13 +781,12 @@ async fn prueba_candado(
         match dueno {
             Dueno::SinPid => v["pid"] = serde_json::Value::Null,
             Dueno::Muerto => v["pid"] = PID_MUERTO.into(),
-            Dueno::Vivo | Dueno::PidReusado | Dueno::PropioSinBiseccion => {
-                v["pid"] = std::process::id().into()
-            }
+            Dueno::Vivo | Dueno::PropioSinBiseccion => v["pid"] = std::process::id().into(),
+            Dueno::Padre | Dueno::PidReusado => v["pid"] = padre().unwrap().0.into(),
             Dueno::Veterano => v["pid"] = veterano().unwrap().0.into(),
         }
     });
-    let vivo = matches!(dueno, Dueno::Vivo | Dueno::Veterano);
+    let vivo = matches!(dueno, Dueno::Vivo | Dueno::Padre | Dueno::Veterano);
     // Un dueño que es este proceso solo está vivo mientras dure su bisección.
     let _activa = (dueno == Dueno::Vivo).then(|| Activa::marcar(core, id).unwrap());
     let reciente = ahora - creada <= STALE_AFTER.as_secs() as i64;
@@ -771,17 +799,13 @@ async fn prueba_candado(
     let tocable = llamada == Llamada::Abortar || !vivo;
 
     let mut sondeos = 0;
+    let mut restaurado = None;
+    let mut abortado = None;
     let r = match llamada {
-        Llamada::Restaurar => core.restore_pending_bisect(id).await.map(|r| {
-            assert_eq!(
-                r,
-                if reciente {
-                    PendingBisect::Restored
-                } else {
-                    PendingBisect::ModsOnly
-                }
-            );
-        }),
+        Llamada::Restaurar => core
+            .restore_pending_bisect(id)
+            .await
+            .map(|r| restaurado = Some(r)),
         Llamada::Diagnosticar => core.diagnose(id).await.map(|_| ()),
         Llamada::Jugar => core.launch(id, LaunchOptions::default()).await.map(|_| ()),
         Llamada::Biseccionar => core
@@ -791,8 +815,19 @@ async fn prueba_candado(
             })
             .await
             .map(|_| ()),
-        Llamada::Abortar => core.abort_bisect(id).await.map(|r| assert!(r)),
+        Llamada::Abortar => core.abort_bisect(id).await.map(|r| abortado = Some(r)),
     };
+    if let Some(r) = restaurado {
+        let esperado = if reciente {
+            PendingBisect::Restored
+        } else {
+            PendingBisect::ModsOnly
+        };
+        prop_assert_eq!(r, esperado, "{}", ctx);
+    }
+    if let Some(r) = abortado {
+        prop_assert!(r, "{ctx}: abort_bisect no encontró la instantánea");
+    }
     if vivo && !matches!(llamada, Llamada::Diagnosticar | Llamada::Abortar) {
         prop_assert!(matches!(r, Err(Error::InvalidInput(_))), "{ctx}: {r:?}");
         prop_assert_eq!(sondeos, 0, "{}", ctx);
@@ -808,7 +843,9 @@ async fn prueba_candado(
     if tocable {
         prop_assert_eq!(
             core.restore_pending_bisect(id).await.unwrap(),
-            PendingBisect::None
+            PendingBisect::None,
+            "{}",
+            ctx
         );
         prop_assert_eq!(foto(game), esperado, "{}", ctx);
     }
@@ -828,7 +865,9 @@ proptest! {
     /// una instantánea reciente y otra vieja. Con el dueño `Vivo` la vieja
     /// queda en realidad reciente (este proceso arrancó hace poco); la de más
     /// de `STALE_AFTER` con dueño vivo la cubre `Veterano`, que se salta (con un
-    /// aviso) si ningún proceso lleva tanto tiempo vivo.
+    /// aviso) si ningún proceso lleva tanto tiempo vivo. `Padre`, el proceso
+    /// padre de este, corre siempre: es el dueño ajeno y vivo que no depende
+    /// del tiempo que lleve encendido el equipo.
     #[test]
     fn el_candado_protege_la_biseccion_en_curso(
         p in plantilla(10),
@@ -841,6 +880,12 @@ proptest! {
             for edad in [reciente, vieja] {
                 for dueno in DUENOS {
                     if dueno == Dueno::Veterano && !hay_veterano(edad) {
+                        continue;
+                    }
+                    // Sin padre visible (ya terminó) no hay dueño ajeno vivo
+                    // que no sea el veterano.
+                    if matches!(dueno, Dueno::Padre | Dueno::PidReusado) && padre().is_none() {
+                        eprintln!("candado: no se ve el proceso padre; se salta {dueno:?}");
                         continue;
                     }
                     for llamada in LLAMADAS {
