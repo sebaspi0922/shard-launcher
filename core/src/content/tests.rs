@@ -949,6 +949,49 @@ async fn si_una_actualizacion_falla_devuelve_el_backup_previo() {
     assert_eq!(backups[0].id, backup.id);
 }
 
+/// Una actualización que no se puede aplicar (aquí, un tipo de archivo que no
+/// se admite) se detecta antes del backup: no queda un zip de la instancia
+/// entera ni se cambia nada, ni siquiera lo que sí se podía actualizar.
+#[tokio::test]
+async fn actualizacion_invalida_falla_antes_del_backup_y_sin_tocar_nada() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo-a").await;
+    mount_simple(&env.server, "B", "mod", "b-1.jar", b"viejo-b").await;
+    for p in ["A", "B"] {
+        env.content
+            .install(&inst.id, Source::Modrinth, p, None, None)
+            .await
+            .unwrap();
+    }
+    let a = Ver::new("va2", "A", "a-2.jar", b"nuevo-a");
+    let b = Ver::new("vb2", "B", "b-2.exe", b"nuevo-b");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            sha1_hex(b"viejo-a"): a.json(&env.server),
+            sha1_hex(b"viejo-b"): b.json(&env.server),
+        })))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.jar", b"nuevo-a").await;
+    mount_file(&env.server, "b-2.exe", b"nuevo-b").await;
+    assert_eq!(env.content.check_updates(&inst.id).await.unwrap().len(), 2);
+
+    let mut backup = None;
+    let err = env
+        .content
+        .apply_updates(&inst.id, false, &mut backup)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidPath(_)), "{err:?}");
+    assert!(backup.is_none(), "backup antes de validar");
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(mods.join("a-1.jar").is_file() && mods.join("b-1.jar").is_file());
+    assert!(!mods.join("a-2.jar").exists());
+}
+
 #[tokio::test]
 async fn sin_actualizaciones_cuando_ya_es_la_ultima() {
     let env = env().await;
@@ -2285,6 +2328,117 @@ async fn doctor_instala_la_dependencia_que_falta_por_su_slug() {
     assert_eq!(plan.len(), 1);
     assert_eq!(plan[0].replaces, None);
     assert_eq!(plan[0].version_id, "fa-1");
+}
+
+/// Instancia con un mod al que le falta `libx`, y el arreglo para instalarlo.
+/// Con `proyecto`, Modrinth tiene `libx`; con `version`, también sirve
+/// `GET /version/{id}`, que el arreglo pide al aplicarse.
+async fn falta_libx(
+    env: &Env,
+    proyecto: bool,
+    version: bool,
+) -> (Instance, crate::doctor::FixAction) {
+    let inst = instance(env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("usa-libx.jar"),
+        fabric_mod("usa-libx", "1.0.0", json!({"depends": {"libx": "*"}})),
+    )
+    .unwrap();
+    let libx = Cand {
+        id: "lx-1",
+        project: "PLIBX",
+        file: "libx.jar",
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: fabric_mod("libx", "1.0.0", json!({})),
+    };
+    if proyecto {
+        mount_project(&env.server, "PLIBX", "mod").await;
+        Mock::given(method("GET"))
+            .and(path("/v2/project/libx/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([libx.json(&env.server)])))
+            .mount(&env.server)
+            .await;
+        mount_file(&env.server, libx.file, &libx.jar).await;
+    }
+    if version {
+        Mock::given(method("GET"))
+            .and(path("/v2/version/lx-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(libx.json(&env.server)))
+            .mount(&env.server)
+            .await;
+    }
+    let fix = crate::doctor::FixAction::InstallDependency {
+        mod_id: "libx".into(),
+    };
+    (inst, fix)
+}
+
+#[tokio::test]
+async fn arreglo_de_contenido_hace_un_solo_backup_y_lo_devuelve() {
+    let env = env().await;
+    let (inst, fix) = falta_libx(&env, true, true).await;
+    let mut backup = None;
+    let msg = env
+        .content
+        .apply_content_fix_with_backup(&inst.id, &fix, &mut backup)
+        .await
+        .unwrap();
+    assert!(msg.contains("libx.jar"), "{msg}");
+    assert!(game_dir(&env, &inst).join("mods/libx.jar").is_file());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backup.expect("backup").id, backups[0].id);
+}
+
+/// Sin una versión que instalar no hay nada que respaldar.
+#[tokio::test]
+async fn arreglo_de_contenido_sin_version_que_instalar_no_hace_backup() {
+    let env = env().await;
+    let (inst, fix) = falta_libx(&env, false, false).await;
+    let mut backup = None;
+    env.content
+        .apply_content_fix_with_backup(&inst.id, &fix, &mut backup)
+        .await
+        .unwrap_err();
+    assert!(backup.is_none());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+/// Si falla al aplicar, ya con el backup hecho, este queda en `backup`.
+#[tokio::test]
+async fn arreglo_de_contenido_que_falla_despues_del_backup_lo_deja_en_backup() {
+    let env = env().await;
+    let (inst, fix) = falta_libx(&env, true, false).await;
+    let mut backup = None;
+    env.content
+        .apply_content_fix_with_backup(&inst.id, &fix, &mut backup)
+        .await
+        .unwrap_err();
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backup.expect("backup").id, backups[0].id);
+}
+
+/// Con un backup ya hecho (el de quien llama), no se hace otro.
+#[tokio::test]
+async fn arreglo_de_contenido_con_backup_ya_hecho_no_hace_otro() {
+    let env = env().await;
+    let (inst, fix) = falta_libx(&env, true, true).await;
+    let previo = env
+        .core
+        .create_backup(&inst.id, crate::backup::BackupRequest::default())
+        .await
+        .unwrap();
+    let mut backup = Some(previo.clone());
+    env.content
+        .apply_content_fix_with_backup(&inst.id, &fix, &mut backup)
+        .await
+        .unwrap();
+    assert_eq!(backup.unwrap().id, previo.id);
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
