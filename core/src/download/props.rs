@@ -1,0 +1,346 @@
+//! Propiedades de las descargas: nunca queda un `.part`, el modo sin conexión
+//! no toca la red ni el disco y la carpeta de destino se crea sola.
+
+use std::path::Path;
+use std::time::Duration;
+
+use proptest::prelude::*;
+
+use super::*;
+use crate::net::RetryPolicy;
+use crate::net::servidor::{servidor, servidor_esperando};
+use crate::proptest_util::{config, weird_string};
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Sin reintentos de `Http`: los de `download_one` ya cuentan.
+fn http(dir: &Path, offline: bool) -> Http {
+    Http::new(dir.join("cache"), offline).with_retry(RetryPolicy {
+        max_attempts: 1,
+        base_delay: Duration::ZERO,
+        max_delay: Duration::ZERO,
+    })
+}
+
+fn cuerpo(n: usize) -> Vec<u8> {
+    format!("cuerpo del archivo {n}").into_bytes()
+}
+
+fn sha1_de(data: &[u8]) -> String {
+    hex::encode(Sha1::digest(data))
+}
+
+/// Todos los archivos bajo `dir`, recursivamente.
+fn archivos(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            archivos(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+fn partes(dir: &Path) -> Vec<PathBuf> {
+    let mut todos = Vec::new();
+    archivos(dir, &mut todos);
+    todos
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "part"))
+        .collect()
+}
+
+/// Qué responde el servidor a cada tarea.
+#[derive(Debug, Clone, Copy)]
+enum Resp {
+    Bien,
+    /// Cuerpo entero pero en dos tiempos (da ocasión a abortarla a medias).
+    Pausa,
+    HashMalo,
+    NoExiste,
+    Roto,
+    /// Conexión cortada a mitad del cuerpo.
+    Corta,
+}
+
+impl Resp {
+    fn falla(self) -> bool {
+        !matches!(self, Resp::Bien | Resp::Pausa)
+    }
+}
+
+fn resp() -> impl Strategy<Value = Resp> {
+    prop_oneof![
+        3 => Just(Resp::Bien),
+        2 => Just(Resp::Pausa),
+        1 => Just(Resp::HashMalo),
+        1 => Just(Resp::NoExiste),
+        1 => Just(Resp::Roto),
+        1 => Just(Resp::Corta),
+    ]
+}
+
+/// Un nombre de carpeta o archivo sin nada que cambie entre sistemas.
+fn nombre() -> impl Strategy<Value = String> {
+    "[a-z0-9ñ]{1,3}( [a-z0-9ñ]{1,3})?"
+}
+
+proptest! {
+    #![proptest_config(config(256))]
+
+    /// Solo se reintenta lo transitorio: 5xx y hashes que no coinciden. Los
+    /// demás estados, los errores permanentes (el cliente que no se pudo
+    /// preparar, TLS), el disco y lo demás, no.
+    #[test]
+    fn solo_se_reintenta_lo_transitorio(
+        status in any::<u16>(),
+        url in weird_string(),
+        ruta in "[a-z/]{0,8}",
+    ) {
+        prop_assert_eq!(
+            is_retryable(&Error::HttpStatus { status, url: url.clone() }),
+            status >= 500
+        );
+        let hash = Error::HashMismatch { url: url.clone(), expected: "a".into(), actual: "b".into() };
+        prop_assert!(is_retryable(&hash));
+        static CLIENTE: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        let builder = CLIENTE
+            .get_or_init(reqwest::Client::new)
+            .get("no es una url")
+            .build()
+            .unwrap_err();
+        prop_assert!(builder.is_builder());
+        let red = Error::Network(builder);
+        prop_assert!(!is_retryable(&red));
+        let sin_conexion = Error::Offline { url };
+        prop_assert!(!is_retryable(&sin_conexion));
+        let disco = Error::io(ruta, std::io::Error::other("x"));
+        prop_assert!(!is_retryable(&disco));
+    }
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// Pase lo que pase con cada archivo (hash malo, 404, 500, corte), al
+    /// volver `download_all` no queda ningún `.part` y todo destino que
+    /// exista es válido. Si algo falla va de una en una: el aborto de las
+    /// demás lo cubre `abortar_las_colgadas_no_deja_part`.
+    #[test]
+    fn download_all_no_deja_part(
+        resps in prop::collection::vec(resp(), 1..7),
+        concurrencia in 1usize..5,
+    ) {
+        let concurrencia = if resps.iter().any(|r| r.falla()) { 1 } else { concurrencia };
+        let (res, dir, tasks) = rt().block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let srv = servidor().await;
+            let tasks: Vec<DownloadTask> = resps
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let c = cuerpo(i);
+                    let h = hex::encode(&c);
+                    let url = match r {
+                        Resp::Bien => srv.url(&format!("/hex/{h}")),
+                        Resp::Pausa => srv.url(&format!("/pausa/{h}")),
+                        Resp::HashMalo => srv.url("/malo"),
+                        Resp::NoExiste => srv.url("/404"),
+                        Resp::Roto => srv.url("/500"),
+                        Resp::Corta => srv.url(&format!("/corta/{h}")),
+                    };
+                    DownloadTask {
+                        url,
+                        dest: dir.path().join(format!("out/c{i}/f{i}.jar")),
+                        sha1: Some(sha1_de(&c)),
+                        size: Some(c.len() as u64),
+                    }
+                })
+                .collect();
+            let res = download_all(&http(dir.path(), false), tasks.clone(), concurrencia, Verify::Full, |_, _| {})
+                .await;
+            (res, dir, tasks)
+        });
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        let hay_fallo = resps.iter().any(|r| r.falla());
+        prop_assert_eq!(res.is_err(), hay_fallo, "{:?}", res);
+        let validos = rt().block_on(async {
+            let mut v = Vec::new();
+            for t in &tasks {
+                v.push((t.dest.exists(), is_valid(t, Verify::Full).await));
+            }
+            v
+        });
+        for (existe, valido) in validos {
+            prop_assert!(!existe || valido);
+        }
+        if !hay_fallo {
+            prop_assert_eq!(res.unwrap(), resps.len());
+        }
+    }
+
+    /// Con 1 a 4 descargas colgadas a medias (ya escribiendo su `.part`),
+    /// cuando otra falla (404, 500, hash malo, corte) `download_all` las
+    /// aborta y no queda ningún `.part`.
+    #[test]
+    fn abortar_las_colgadas_no_deja_part(
+        colgadas in 1usize..5,
+        fallo in prop::sample::select(&[Resp::HashMalo, Resp::NoExiste, Resp::Roto, Resp::Corta][..]),
+        puesto in 0usize..5,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let res = rt().block_on(async {
+            // Falla cuando las colgadas ya tienen su `.part`.
+            let srv = servidor_esperando(dir.path(), colgadas).await;
+            let c = cuerpo(0);
+            let mut urls = vec![srv.url("/lento"); colgadas];
+            urls.insert(
+                puesto.min(colgadas),
+                match fallo {
+                    Resp::HashMalo => srv.url("/malo"),
+                    Resp::NoExiste => srv.url("/404"),
+                    Resp::Roto => srv.url("/500"),
+                    _ => srv.url(&format!("/corta/{}", hex::encode(&c))),
+                },
+            );
+            let n = urls.len();
+            let tasks: Vec<DownloadTask> = urls
+                .into_iter()
+                .enumerate()
+                .map(|(i, url)| DownloadTask {
+                    url,
+                    dest: dir.path().join(format!("out/c{i}/f{i}.jar")),
+                    sha1: Some(sha1_de(&c)),
+                    size: None,
+                })
+                .collect();
+            download_all(&http(dir.path(), false), tasks, n, Verify::Size, |_, _| {}).await
+        });
+        prop_assert!(res.is_err(), "{:?}", res);
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        let mut todos = Vec::new();
+        archivos(dir.path(), &mut todos);
+        prop_assert_eq!(todos, Vec::<PathBuf>::new());
+    }
+
+    /// Cancelar la descarga (timeout en un instante cualquiera) tampoco deja
+    /// un `.part`; si el destino llegó a existir, es el archivo entero.
+    #[test]
+    fn descarga_cancelada_no_deja_part(
+        con_sha256 in any::<bool>(),
+        lenta in any::<bool>(),
+        ms in 60u64..150,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a/b/f.bin");
+        let c = cuerpo(7);
+        rt().block_on(async {
+            let srv = servidor().await;
+            let url = if lenta {
+                srv.url("/lento")
+            } else {
+                srv.url(&format!("/pausa/{}", hex::encode(&c)))
+            };
+            let http = http(dir.path(), false);
+            let sha256 = hex::encode(sha2::Sha256::digest(&c));
+            let sha1 = sha1_de(&c);
+            let fut = async {
+                if con_sha256 {
+                    let file = Sha256File { url: &url, sha256: &sha256, size: None };
+                    download_sha256(&http, &file, &dest, |_, _| {}).await
+                } else {
+                    let task = DownloadTask { url: url.clone(), dest: dest.clone(), sha1: Some(sha1), size: None };
+                    download_one(&http, &task).await
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_millis(ms), fut).await;
+        });
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        if dest.exists() {
+            prop_assert_eq!(std::fs::read(&dest).unwrap(), c);
+        }
+    }
+
+    /// Sin conexión, `download_one` y `download_sha256` devuelven `Offline`
+    /// con la URL pedida, sin abrir una conexión ni crear carpeta, destino
+    /// ni `.part`.
+    #[test]
+    fn sin_conexion_no_pide_ni_escribe(
+        url in prop_oneof![weird_string().prop_map(Some), Just(None)],
+        niveles in prop::collection::vec(nombre(), 0..4),
+        sha in weird_string(),
+        size in prop::option::of(any::<u64>()),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dest = dir.path().join("out");
+        for n in &niveles {
+            dest.push(n);
+        }
+        dest.push("f.bin");
+        let (e1, e2, url, pedidas) = rt().block_on(async {
+            let srv = servidor().await;
+            let url = url.unwrap_or_else(|| srv.url("/hex/61"));
+            let http = http(dir.path(), true);
+            let task = DownloadTask { url: url.clone(), dest: dest.clone(), sha1: None, size };
+            let e1 = download_one(&http, &task).await;
+            let file = Sha256File { url: &url, sha256: &sha, size };
+            let e2 = download_sha256(&http, &file, &dest, |_, _| {}).await;
+            (e1, e2, url, srv.peticiones())
+        });
+        for e in [e1, e2] {
+            match e {
+                Err(Error::Offline { url: u }) => prop_assert_eq!(&u, &url),
+                otro => prop_assert!(false, "{otro:?}"),
+            }
+        }
+        prop_assert_eq!(pedidas, 0);
+        prop_assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// El destino puede estar en carpetas que aún no existen (0 a 4 niveles)
+    /// y se descarga igual que si ya existieran: archivo entero en su sitio y
+    /// ningún `.part`.
+    #[test]
+    fn crea_las_carpetas_del_destino(
+        niveles in prop::collection::vec(nombre(), 0..5),
+        datos in prop::collection::vec(any::<u8>(), 0..2048),
+        con_sha256 in any::<bool>(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dest = dir.path().join("out");
+        for n in &niveles {
+            dest.push(n);
+        }
+        dest.push("f.bin");
+        let res = rt().block_on(async {
+            let srv = servidor().await;
+            let url = srv.url(&format!("/hex/{}", hex::encode(&datos)));
+            let http = http(dir.path(), false);
+            if con_sha256 {
+                let sha256 = hex::encode(sha2::Sha256::digest(&datos));
+                let file = Sha256File { url: &url, sha256: &sha256, size: Some(datos.len() as u64) };
+                download_sha256(&http, &file, &dest, |_, _| {}).await
+            } else {
+                let task = DownloadTask {
+                    url,
+                    dest: dest.clone(),
+                    sha1: Some(sha1_de(&datos)),
+                    size: Some(datos.len() as u64),
+                };
+                download_one(&http, &task).await
+            }
+        });
+        prop_assert!(res.is_ok(), "{:?}", res);
+        prop_assert_eq!(std::fs::read(&dest).unwrap(), datos);
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+    }
+}
