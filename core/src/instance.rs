@@ -490,13 +490,7 @@ impl Core {
             return Err(Error::io(&trashed_backups, e));
         }
         instance.id = id;
-        if let Err(e) = self.save_instance(&instance).await {
-            if con_backups {
-                let _ = tokio::fs::rename(&dest, &trashed_backups).await;
-            }
-            let _ = tokio::fs::rename(&to, &from).await;
-            return Err(e);
-        }
+        self.save_instance(&instance).await?;
         Ok(instance)
     }
 

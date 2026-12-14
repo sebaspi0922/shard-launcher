@@ -1,7 +1,7 @@
 //! La retención solo borra backups automáticos sin fijar, nunca el que se acaba
 //! de crear, y deja los `max` más nuevos. Una fecha futura en el índice (reloj
 //! adelantado, `createdAt` importado de Roxy) no puede cambiar eso ni frenar
-//! para siempre a los automáticos.
+//! para siempre a los automáticos ni ocupar uno de los `max` sitios.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -115,6 +115,50 @@ async fn una_fecha_futura_no_borra_la_copia_recien_hecha() {
     assert_eq!(ids.len(), 1, "con max=1 solo queda una: {ids:?}");
 }
 
+/// Con `max` = 2, una copia con fecha futura no le quita un sitio al usuario:
+/// se va antes que las copias reales, aunque estas sean más viejas.
+#[tokio::test]
+async fn una_fecha_futura_no_ocupa_un_sitio_de_max() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path(), Some(2)).await;
+    sembrar(
+        &core,
+        &id,
+        &[
+            entrada(1, 4_102_444_800, true, false),
+            entrada(2, 1_700_000_000, true, false),
+            entrada(3, 1_700_003_600, true, false),
+        ],
+    );
+    let ids = |core: &Core, id: &str| {
+        let core = core.clone();
+        let id = id.to_owned();
+        async move {
+            let mut v: Vec<String> = core
+                .list_backups(&id)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|e| e.id)
+                .collect();
+            v.sort_unstable();
+            v
+        }
+    };
+
+    let primera = core.create_backup(&id, auto()).await.unwrap();
+    assert_eq!(
+        ids(&core, &id).await,
+        ["backup-0000000003", primera.id.as_str()],
+        "la futura debía irse antes que la real más vieja"
+    );
+
+    let segunda = core.create_backup(&id, auto()).await.unwrap();
+    let mut esperadas = [primera.id, segunda.id];
+    esperadas.sort_unstable();
+    assert_eq!(ids(&core, &id).await, esperadas);
+}
+
 /// Una copia automática con fecha futura no frena al planificador para siempre.
 #[tokio::test]
 async fn una_fecha_futura_no_frena_al_planificador() {
@@ -194,7 +238,11 @@ proptest! {
                 .iter()
                 .filter(|e| e.automatic && !e.pinned)
                 .collect();
-            viejas.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+            // Una fecha posterior a la de la copia nueva no es fiable: cuenta como la más vieja.
+            let edad = |e: &BackupEntry| {
+                if e.created_at > nueva.created_at { i64::MIN } else { e.created_at }
+            };
+            viejas.sort_by(|a, b| (edad(b), &b.id).cmp(&(edad(a), &a.id)));
             let esperadas: Vec<&str> = viejas
                 .iter()
                 .take(max as usize - 1)

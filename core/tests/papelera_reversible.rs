@@ -205,6 +205,46 @@ async fn restaurar_que_falla_deja_todo_en_la_papelera() {
     assert_eq!(leer_marca(&core, &r.id).as_deref(), Some("mundo"));
 }
 
+/// Si los backups no se pueden mover cuando la instancia ya volvió a `instances/`,
+/// la instancia regresa a la papelera con todo: no se queda partida. Solo Unix:
+/// una carpeta `backups/` sin permiso de escritura hace fallar ese último paso.
+#[cfg(unix)]
+#[tokio::test]
+async fn restaurar_que_falla_al_mover_los_backups_lo_deshace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    let id = crear(&core, "Alfa").await;
+    poner_marca(&core, &id, "mundo");
+    let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
+    poner_backups(&core, &id, &suyos);
+    let t = core.delete_instance(&id).await.unwrap();
+    let backups = core.paths().backups_dir();
+    let permisos = |modo| std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(modo));
+    permisos(0o555).unwrap();
+    // Con root (o un sistema que ignore los permisos) el fallo no se puede forzar.
+    if std::fs::write(backups.join("prueba"), "x").is_ok() {
+        permisos(0o755).unwrap();
+        return;
+    }
+    let antes = foto(&core);
+
+    let r = core.restore_instance(&t.trash_id).await;
+    permisos(0o755).unwrap();
+
+    assert!(r.is_err(), "la restauración debía fallar");
+    assert_eq!(foto(&core), antes, "el fallo dejó el disco cambiado");
+    assert_eq!(core.list_trash().await.unwrap().len(), 1);
+    assert!(core.get_instance(&id).await.is_err());
+
+    // Con permisos otra vez, el reintento recupera todo.
+    let r = core.restore_instance(&t.trash_id).await.unwrap();
+    assert_eq!(r.id, id);
+    assert_eq!(leer_backups(&core, &r.id), suyos);
+    assert_eq!(leer_marca(&core, &r.id).as_deref(), Some("mundo"));
+}
+
 #[derive(Debug, Clone)]
 enum Op {
     Crear(usize),
