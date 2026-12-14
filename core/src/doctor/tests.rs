@@ -1918,6 +1918,32 @@ async fn aplicar_dos_veces_un_arreglo_deja_solo_el_backup_del_primero() {
     assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
 }
 
+/// Elegir un pack o un shader que ya está elegido (un diagnóstico viejo) no
+/// cambia nada: no suma otro backup completo al del primero.
+#[tokio::test]
+async fn elegir_dos_veces_un_pack_o_un_shader_no_suma_otro_backup() {
+    for fix in [
+        FixAction::SelectResourcePack {
+            file: "Pack.zip".into(),
+        },
+        FixAction::SetShaderPack {
+            file: "Sombras.zip".into(),
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+
+        core.apply_fix(&id, &fix).await.unwrap();
+        let despues = tree(&game);
+        core.apply_fix(&id, &fix).await.unwrap();
+
+        assert_eq!(tree(&game), despues, "{fix:?}");
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1, "{fix:?}");
+    }
+}
+
 /// Árbol de archivos (ruta relativa → contenido).
 fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     fn walk(

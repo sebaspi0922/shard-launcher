@@ -3087,7 +3087,88 @@ async fn set_enabled_con_backup_comparte_el_que_ya_hay() {
     assert_eq!(backup.unwrap().id, backups[0].id);
 }
 
+/// Un pack o un shader no vive en `mods/`, `config/` ni `options.txt`:
+/// activarlo o desactivarlo (la acción más frecuente) no copia la instancia.
+#[tokio::test]
+async fn activar_y_desactivar_un_pack_o_un_shader_no_deja_backup() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    for (dir, f) in [("resourcepacks", "p.zip"), ("shaderpacks", "s.zip")] {
+        std::fs::create_dir_all(game.join(dir)).unwrap();
+        std::fs::write(game.join(dir).join(f), b"zip").unwrap();
+    }
+
+    for (clave, ruta) in [
+        ("resourcepack/p.zip", "resourcepacks/p.zip"),
+        ("shader/s.zip", "shaderpacks/s.zip"),
+    ] {
+        env.content
+            .set_enabled(&inst.id, clave, false)
+            .await
+            .unwrap();
+        assert!(game.join(format!("{ruta}.disabled")).is_file(), "{ruta}");
+        env.content
+            .set_enabled(&inst.id, &format!("{clave}.disabled"), true)
+            .await
+            .unwrap();
+        assert!(game.join(ruta).is_file(), "{ruta}");
+    }
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actualizar_un_archivo_invalido_falla_antes_del_backup() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo-a").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let a = Ver::new("va2", "A", "a-2.exe", b"nuevo-a");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ sha1_hex(b"viejo-a"): a.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.exe", b"nuevo-a").await;
+
+    let mut backup = None;
+    let err = env
+        .content
+        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::InvalidPath(_)), "{err:?}");
+    assert!(backup.is_none(), "backup antes de validar");
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    assert!(game_dir(&env, &inst).join("mods/a-1.jar").is_file());
+}
+
 // ---- Un arreglo que falla antes de tocar algo no deja backup ----
+
+/// Por `Core` (CLI, MCP): si el arreglo falla ya hecho el backup, `backup` lo
+/// lleva, y el aviso de la copia no se pierde.
+#[tokio::test]
+async fn el_arreglo_del_doctor_que_falla_tras_el_backup_lo_deja_en_backup() {
+    let env = env().await;
+    let (inst, fix) = falta_libx(&env, true, false).await;
+
+    let mut backup = None;
+    env.core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut backup)
+        .await
+        .unwrap_err();
+
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backup.expect("backup").id, backups[0].id);
+}
 
 #[tokio::test]
 async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
