@@ -898,4 +898,487 @@ mod tests {
         assert!(sin_fecha.join("game/mundo.dat").exists());
         assert!(viejo_sin_fecha.join("game/mundo.dat").exists());
     }
+
+    /// Propiedades de resolución de ids, papelera y purga (B027, B059, B090-B092).
+    mod props {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::proptest_util::config;
+
+        fn run<F: std::future::Future>(f: F) -> F::Output {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(f)
+        }
+
+        /// Nombres que chocan al pasar a id: mayúsculas, signos y números. Con
+        /// frecuencia salen tres que son el mismo nombre (`mismo`, `MISMO`, `Mismo`).
+        fn nombre() -> impl Strategy<Value = String> {
+            let variado = (
+                prop::sample::select(vec!["mismo", "mi pack", "otro", "ñandú", "mi"]),
+                0usize..6,
+            )
+                .prop_map(|(base, forma)| match forma {
+                    0 => base.to_owned(),
+                    1 => base.to_uppercase(),
+                    2 => base.replace(' ', "-"),
+                    3 => format!("{base} 2"),
+                    4 => format!("{base}!"),
+                    _ => {
+                        let mut c = base.chars();
+                        let primera = c.next().unwrap();
+                        format!("{}{}", primera.to_uppercase(), c.as_str())
+                    }
+                });
+            let triple =
+                prop::sample::select(vec!["mismo", "MISMO", "Mismo"]).prop_map(String::from);
+            prop_oneof![3 => variado, 2 => triple]
+        }
+
+        /// Nombres nuevos para renombrar: algunos son justo el comienzo del id de otra
+        /// instancia (`mi` frente a `mi-pack`), para que el nombre y el prefijo choquen.
+        fn renombres() -> impl Strategy<Value = Vec<(usize, &'static str)>> {
+            prop::collection::vec(
+                (
+                    0usize..8,
+                    prop::sample::select(vec!["mi", "mis", "ot", "mi-pa", "nan", "Otro", "pack"]),
+                ),
+                0..3,
+            )
+        }
+
+        /// Alterna mayúsculas según la máscara (se repite si es corta).
+        fn con_mascara(s: &str, mascara: &[bool]) -> String {
+            s.chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    if mascara[i % mascara.len()] {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        }
+
+        async fn crear_todas(core: &Core, nombres: &[String]) -> Vec<(String, String)> {
+            let mut out = Vec::new();
+            for n in nombres {
+                let i = nueva(core, n).await;
+                out.push((i.id, i.name));
+            }
+            out
+        }
+
+        #[derive(Debug, PartialEq)]
+        enum Salida {
+            Una(String),
+            Ambigua(BTreeSet<String>),
+            Nada,
+        }
+
+        fn observada(r: Result<Instance>) -> Salida {
+            match r {
+                Ok(i) => Salida::Una(i.id),
+                Err(Error::AmbiguousInstance { candidates, .. }) => {
+                    Salida::Ambigua(candidates.into_iter().collect())
+                }
+                Err(Error::InstanceNotFound(_)) => Salida::Nada,
+                Err(e) => panic!("error inesperado: {e:?}"),
+            }
+        }
+
+        fn por_nombre(todas: &[(String, String)], q: &str) -> Vec<String> {
+            todas
+                .iter()
+                .filter(|(_, n)| n.eq_ignore_ascii_case(q))
+                .map(|(id, _)| id.clone())
+                .collect()
+        }
+
+        fn de_lista(mut c: Vec<String>) -> Salida {
+            match c.len() {
+                0 => Salida::Nada,
+                1 => Salida::Una(c.remove(0)),
+                _ => Salida::Ambigua(c.into_iter().collect()),
+            }
+        }
+
+        /// Lo que debe devolver `find_instance`: el id exacto gana; si no, el nombre
+        /// (sin distinguir mayúsculas); si ningún nombre encaja, el prefijo de id.
+        fn esperada(todas: &[(String, String)], q: &str) -> Salida {
+            if todas.iter().any(|(id, _)| id == q) {
+                return Salida::Una(q.to_owned());
+            }
+            let nombres = por_nombre(todas, q);
+            if !nombres.is_empty() {
+                return de_lista(nombres);
+            }
+            de_lista(
+                todas
+                    .iter()
+                    .filter(|(id, _)| id.starts_with(q))
+                    .map(|(id, _)| id.clone())
+                    .collect(),
+            )
+        }
+
+        #[derive(Debug, Clone)]
+        enum Consulta {
+            Id(usize),
+            Nombre(usize, Vec<bool>),
+            Prefijo(usize, usize),
+            /// Un trozo del medio del id (no empieza en el principio).
+            Medio(usize, usize, usize),
+            Texto(&'static str),
+        }
+
+        fn consulta() -> impl Strategy<Value = Consulta> {
+            prop_oneof![
+                (0usize..8).prop_map(Consulta::Id),
+                ((0usize..8), prop::collection::vec(any::<bool>(), 1..8))
+                    .prop_map(|(i, m)| Consulta::Nombre(i, m)),
+                ((0usize..8), 1usize..8).prop_map(|(i, n)| Consulta::Prefijo(i, n)),
+                ((0usize..8), 1usize..6, 1usize..5).prop_map(|(i, a, n)| Consulta::Medio(i, a, n)),
+                prop::sample::select(vec![
+                    "nada", "zzz", "mi", "m", "mismo", "Mismo", "MISMO", "otro", "../x", "a/b",
+                    "mi pack", "Mi-Pack", "pack", "ro-2", "ismo", "mis", "ot", "mi-pa", "nan",
+                    "Otro",
+                ])
+                .prop_map(Consulta::Texto),
+            ]
+        }
+
+        fn texto(c: &Consulta, todas: &[(String, String)]) -> String {
+            let elige = |i: &usize| (!todas.is_empty()).then(|| &todas[i % todas.len()]);
+            match c {
+                Consulta::Id(i) => elige(i).map_or("nada".into(), |(id, _)| id.clone()),
+                Consulta::Nombre(i, m) => {
+                    elige(i).map_or("nada".into(), |(_, n)| con_mascara(n, m))
+                }
+                Consulta::Prefijo(i, n) => {
+                    elige(i).map_or("nada".into(), |(id, _)| id.chars().take(*n).collect())
+                }
+                Consulta::Medio(i, a, n) => elige(i).map_or("nada".into(), |(id, _)| {
+                    let trozo: String = id.chars().skip(*a).take(*n).collect();
+                    if trozo.is_empty() {
+                        "nada".into()
+                    } else {
+                        trozo
+                    }
+                }),
+                Consulta::Texto(t) => (*t).to_owned(),
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config(48))]
+
+            /// B027: con cualquier mezcla de nombres repetidos (y de instancias
+            /// renombradas), `find_instance` nunca dice «no existe» si algo encaja, y si
+            /// encaja más de una lista todas. El nombre gana al prefijo de id.
+            #[test]
+            fn resolver_instancias_ambiguas(
+                nombres in prop::collection::vec(nombre(), 0..8),
+                renombrar in renombres(),
+                q in consulta(),
+            ) {
+                let (todas, q, real) = run(async {
+                    let dir = tempfile::tempdir().unwrap();
+                    let core = core(dir.path()).await;
+                    let mut todas = crear_todas(&core, &nombres).await;
+                    if !todas.is_empty() {
+                        for (k, nuevo) in &renombrar {
+                            let k = k % todas.len();
+                            core.update_instance(&todas[k].0, |i| i.name = (*nuevo).to_owned())
+                                .await
+                                .unwrap();
+                            todas[k].1 = (*nuevo).to_owned();
+                        }
+                    }
+                    let q = texto(&q, &todas);
+                    let real = observada(core.find_instance(&q).await);
+                    (todas, q, real)
+                });
+                prop_assert_eq!(real, esperada(&todas, &q), "consulta {:?} entre {:?}", q, todas);
+            }
+
+            /// B059: en un disco que no distingue mayúsculas, `Mismo` abre la carpeta de
+            /// `mismo`, pero un id solo cuenta si coincide tal cual. En Linux se simula con
+            /// un enlace `instances/Mismo -> mismo` (en Windows y macOS es el disco real).
+            #[test]
+            fn id_con_otras_mayusculas_no_es_el_id(
+                nombres in prop::collection::vec(nombre(), 1..6),
+                k in 0usize..6,
+                mascara in prop::collection::vec(any::<bool>(), 1..8),
+            ) {
+                let (todas, q, real) = run(async {
+                    let dir = tempfile::tempdir().unwrap();
+                    let core = core(dir.path()).await;
+                    let todas = crear_todas(&core, &nombres).await;
+                    let (id_x, _) = &todas[k % todas.len()];
+                    // Mayúscula en la primera letra: nunca es un id (siempre en minúsculas).
+                    let mut q = con_mascara(id_x, &mascara);
+                    let primera = q.find(|c: char| c.is_ascii_alphabetic()).unwrap();
+                    q[primera..=primera].make_ascii_uppercase();
+                    // Si solo encaja el nombre de X, abrir su carpeta da lo mismo: no prueba nada.
+                    if por_nombre(&todas, &q) != [id_x.clone()] {
+                        #[cfg(unix)]
+                        let _ = std::os::unix::fs::symlink(id_x, core.paths().instances_dir().join(&q));
+                    }
+                    let real = observada(core.find_instance(&q).await);
+                    (todas, q, real)
+                });
+                prop_assert_eq!(real, esperada(&todas, &q), "consulta {:?} entre {:?}", q, todas);
+            }
+
+            /// B090: borrar y recrear el mismo id muchas veces (con nombres de la papelera
+            /// ya ocupados) nunca falla, no pisa nada y cada entrada guarda sus datos.
+            #[test]
+            fn borrar_el_mismo_id_varias_veces(
+                ciclos in 1usize..7,
+                ocupadas in prop::collection::btree_set((1u32..4, 0i64..4), 0..8),
+                nombre in prop::sample::select(vec!["Doble", "Pack raro 2"]),
+                cual in 0usize..7,
+            ) {
+                run(async {
+                    let dir = tempfile::tempdir().unwrap();
+                    let core = core(dir.path()).await;
+                    let trash = core.paths().trash_dir();
+                    let id = slugify(nombre);
+                    // Nombres que `delete_instance` podría querer usar en los próximos segundos.
+                    let ahora = now_secs();
+                    let mut ocupadas_ids = BTreeSet::new();
+                    for (n, s) in &ocupadas {
+                        let base = if *n == 1 { id.clone() } else { format!("{id}-{n}") };
+                        let d = format!("{base}__{}", ahora + s);
+                        std::fs::create_dir_all(trash.join(&d)).unwrap();
+                        std::fs::write(trash.join(&d).join("ocupada"), "x").unwrap();
+                        ocupadas_ids.insert(d);
+                    }
+                    let mut por_marca = BTreeMap::new();
+                    for c in 0..ciclos {
+                        let i = nueva(&core, nombre).await;
+                        prop_assert_eq!(&i.id, &id);
+                        let marca = format!("ciclo-{c}");
+                        std::fs::write(core.instance_game_dir(&id).unwrap().join("marca"), &marca).unwrap();
+                        let t = core
+                            .delete_instance(&id)
+                            .await
+                            .map_err(|e| TestCaseError::fail(format!("borrar falló: {e}")))?;
+                        prop_assert!(!ocupadas_ids.contains(&t.trash_id), "pisó {}", t.trash_id);
+                        prop_assert_eq!(trash_deleted_at(&t.trash_id), Some(t.deleted_at));
+                        prop_assert!(por_marca.insert(t.trash_id.clone(), marca).is_none(), "id repetido");
+                    }
+                    for (t, marca) in &por_marca {
+                        let dato = std::fs::read_to_string(trash.join(t).join("game/marca")).unwrap();
+                        prop_assert_eq!(&dato, marca);
+                    }
+                    for d in &ocupadas_ids {
+                        prop_assert!(trash.join(d).join("ocupada").exists(), "se perdió {}", d);
+                    }
+                    let listadas = core.list_trash().await.unwrap();
+                    prop_assert_eq!(listadas.len(), ciclos);
+                    // Recuperar una cualquiera devuelve el id real (el original está libre).
+                    let (t, marca) = por_marca.iter().nth(cual % ciclos).unwrap();
+                    let r = core.restore_instance(t).await.unwrap();
+                    prop_assert_eq!(&r.id, &id);
+                    let dato = std::fs::read_to_string(core.instance_game_dir(&id).unwrap().join("marca")).unwrap();
+                    prop_assert_eq!(&dato, marca);
+                    Ok::<(), TestCaseError>(())
+                })?;
+            }
+        }
+
+        #[derive(Debug, Clone)]
+        enum Forma {
+            /// `<id>__<epoch>`
+            Id,
+            /// `<id>-N__<epoch>`
+            Numerada(u32),
+            /// Sin fecha en el nombre.
+            Sin(&'static str),
+        }
+
+        #[derive(Debug, Clone, Copy)]
+        enum Json {
+            Valido,
+            Ausente,
+            Roto,
+            Vacio,
+        }
+
+        fn forma() -> impl Strategy<Value = Forma> {
+            prop_oneof![
+                3 => Just(Forma::Id),
+                2 => (2u32..5).prop_map(Forma::Numerada),
+                2 => prop::sample::select(vec![
+                    "algo-del-usuario", "otra__no-es-fecha", "x__", "x_1_2", "sin-fecha",
+                ])
+                .prop_map(Forma::Sin),
+            ]
+        }
+
+        /// Edad en segundos: reciente, cerca del límite de 30 días (hasta 1 día antes,
+        /// con 60 s de holgura para el reloj), caducada o con fecha futura (hasta 90 días).
+        fn edad() -> impl Strategy<Value = i64> {
+            const R: i64 = TRASH_RETENTION_SECS;
+            prop_oneof![
+                2 => 0..R - 86_400,
+                3 => R - 86_400..R - 60,
+                1 => prop::sample::select(vec![R - 86_400, R - 3_600, R - 60]),
+                1 => Just(R),
+                2 => R..3 * R,
+                2 => -3 * R..0,
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(config(48))]
+
+            /// B091: la purga mira el nombre, no el `instance.json`: borra exactamente las
+            /// carpetas con fecha de 30 días o más (legibles o no) y no toca nada más.
+            #[test]
+            fn purgar_solo_lo_caducado(
+                entradas in prop::collection::vec(
+                    (forma(), edad(), prop::sample::select(vec![Json::Valido, Json::Ausente, Json::Roto, Json::Vacio]), 0u8..8),
+                    0..10,
+                ),
+            ) {
+                run(async {
+                    let dir = tempfile::tempdir().unwrap();
+                    let core = core(dir.path()).await;
+                    let trash = core.paths().trash_dir();
+                    std::fs::create_dir_all(&trash).unwrap();
+                    let ahora = now_secs();
+                    // (ruta, ¿debe purgarse?)
+                    let mut modelo = Vec::new();
+                    for (i, (forma, edad, json, suelto)) in entradas.iter().enumerate() {
+                        let epoch = ahora - edad;
+                        let nombre = match forma {
+                            Forma::Id => format!("e{i}__{epoch}"),
+                            Forma::Numerada(n) => format!("e{i}-{n}__{epoch}"),
+                            Forma::Sin(s) => format!("e{i}-{s}"),
+                        };
+                        let con_fecha = !matches!(forma, Forma::Sin(_));
+                        let ruta = trash.join(&nombre);
+                        // Uno de cada ocho es un archivo suelto con ese nombre, no una carpeta.
+                        let es_dir = *suelto != 0;
+                        if es_dir {
+                            std::fs::create_dir_all(ruta.join("game")).unwrap();
+                            std::fs::write(ruta.join("game/mundo.dat"), "datos").unwrap();
+                            let contenido = match json {
+                                Json::Valido => Some(serde_json::to_string(&instancia(&format!("e{i}"), "E")).unwrap()),
+                                Json::Roto => Some("{ no es json".to_owned()),
+                                Json::Vacio => Some(String::new()),
+                                Json::Ausente => None,
+                            };
+                            if let Some(c) = contenido {
+                                std::fs::write(ruta.join("instance.json"), c).unwrap();
+                            }
+                        } else {
+                            std::fs::write(&ruta, "suelto").unwrap();
+                        }
+                        let caduca = es_dir && con_fecha && *edad >= TRASH_RETENTION_SECS;
+                        modelo.push((ruta, es_dir, caduca));
+                    }
+                    let esperadas = modelo.iter().filter(|m| m.2).count();
+                    prop_assert_eq!(core.purge_expired_trash().await.unwrap(), esperadas);
+                    for (ruta, es_dir, caduca) in &modelo {
+                        prop_assert_eq!(!ruta.exists(), *caduca, "{}", ruta.display());
+                        if !caduca {
+                            let dato = if *es_dir { ruta.join("game/mundo.dat") } else { ruta.clone() };
+                            prop_assert!(dato.exists(), "se tocó {}", ruta.display());
+                        }
+                    }
+                    prop_assert_eq!(core.purge_expired_trash().await.unwrap(), 0);
+                    Ok::<(), TestCaseError>(())
+                })?;
+            }
+        }
+
+        fn instancia(id: &str, name: &str) -> Instance {
+            Instance {
+                schema: INSTANCE_SCHEMA,
+                id: id.into(),
+                name: name.into(),
+                game: fabric(),
+                created_at: 0,
+                last_played: None,
+                playtime_seconds: 0,
+                java: JavaSettings::default(),
+                window: WindowSettings::default(),
+                backups: BackupSettings::default(),
+                dev_console: false,
+                imported_from: None,
+            }
+        }
+
+        #[cfg(unix)]
+        mod sin_permiso {
+            use std::os::unix::fs::PermissionsExt;
+            use std::path::Path;
+            use std::time::Duration;
+
+            use super::*;
+
+            /// Devuelve los permisos a la carpeta al salir, aunque el test falle.
+            struct Restaura<'a>(&'a Path);
+            impl Drop for Restaura<'_> {
+                fn drop(&mut self) {
+                    let _ =
+                        std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+                }
+            }
+
+            proptest! {
+                #![proptest_config(config(12))]
+
+                /// B092: si no se puede mirar `trash/`, `instances/` o `backups/`, buscar un
+                /// nombre libre o borrar termina (con error) en vez de probar `-2`, `-3`… sin fin.
+                #[test]
+                fn carpeta_sin_permiso_no_cuelga(
+                    cual in 0usize..3,
+                    modo in prop::sample::select(vec![0o000u32, 0o400, 0o600]),
+                    nombre in prop::sample::select(vec!["Bloqueada", "Pack raro 2"]),
+                ) {
+                    run(async {
+                        let dir = tempfile::tempdir().unwrap();
+                        let core = core(dir.path()).await;
+                        let i = nueva(&core, nombre).await;
+                        let paths = core.paths();
+                        let tocada = [paths.trash_dir(), paths.instances_dir(), paths.backups_dir()][cual].clone();
+                        std::fs::create_dir_all(&tocada).unwrap();
+                        let _restaura = Restaura(&tocada);
+                        std::fs::set_permissions(&tocada, std::fs::Permissions::from_mode(modo)).unwrap();
+                        // Con root (o si el sistema no lo aplica) no hay nada que probar.
+                        let efecto = std::fs::metadata(tocada.join("x"))
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+                        if !efecto {
+                            return Ok(());
+                        }
+                        let limite = Duration::from_secs(5);
+                        let libre = tokio::time::timeout(limite, core.unique_instance_id(nombre)).await;
+                        let libre = libre.map_err(|_| TestCaseError::fail("unique_instance_id se colgó"))?;
+                        // `trash/` no interviene al buscar un id; las otras dos sí.
+                        prop_assert_eq!(libre.is_err(), cual != 0, "{:?}", libre);
+                        let borrado = tokio::time::timeout(limite, core.delete_instance(&i.id)).await;
+                        let borrado = borrado.map_err(|_| TestCaseError::fail("delete_instance se colgó"))?;
+                        // Con `backups/` cerrado solo se queda sin mover sus backups: puede ir bien.
+                        prop_assert!(cual == 2 || borrado.is_err(), "borró con la carpeta cerrada");
+                        if borrado.is_err() {
+                            std::fs::set_permissions(&tocada, std::fs::Permissions::from_mode(0o755)).unwrap();
+                            prop_assert_eq!(core.get_instance(&i.id).await.unwrap().id, i.id);
+                        }
+                        Ok::<(), TestCaseError>(())
+                    })?;
+                }
+            }
+        }
+    }
 }
