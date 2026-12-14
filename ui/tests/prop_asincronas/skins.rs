@@ -44,6 +44,9 @@ enum Op {
     Cape(u8),
     /// Contesta una petición en vuelo (módulo las que hay); `true` = bien.
     Deliver(u8, bool),
+    /// Contesta la última escritura pedida (la lectura que sigue en vuelo
+    /// llega después); `true` = bien.
+    Write(bool),
 }
 
 /// Por rondas (unas acciones y después respuestas): así llegan tarde.
@@ -51,12 +54,15 @@ fn ops() -> impl Strategy<Value = Vec<Op>> {
     let actions = prop_oneof![
         2 => (0..3u8).prop_map(Op::Switch),
         4 => Just(Op::Retry),
-        2 => Just(Op::Apply),
+        4 => Just(Op::Apply),
         1 => Just(Op::Reset),
         5 => (0..3u8).prop_map(Op::Cape),
     ];
-    let answers = (any::<u8>(), prop_oneof![6 => Just(true), 1 => Just(false)])
-        .prop_map(|(i, ok)| Op::Deliver(i, ok));
+    let answers = prop_oneof![
+        3 => (any::<u8>(), prop_oneof![6 => Just(true), 1 => Just(false)])
+            .prop_map(|(i, ok)| Op::Deliver(i, ok)),
+        3 => any::<bool>().prop_map(Op::Write),
+    ];
     comun::rounds(actions, answers)
 }
 
@@ -193,11 +199,23 @@ pub fn respuestas_viejas() {
                         format!("c{c}").into()
                     }),
                 Op::Apply | Op::Reset | Op::Cape(_) => {}
-                Op::Deliver(i, ok) => {
-                    if pending.is_empty() {
-                        continue;
-                    }
-                    let item = pending.remove(i as usize % pending.len());
+                Op::Deliver(..) | Op::Write(_) => {
+                    let (at, ok) = match op {
+                        Op::Deliver(i, ok) if !pending.is_empty() => {
+                            (i as usize % pending.len(), ok)
+                        }
+                        Op::Write(ok) => {
+                            match pending
+                                .iter()
+                                .rposition(|p| matches!(p, Pending::Write { .. }))
+                            {
+                                Some(at) => (at, ok),
+                                None => continue,
+                            }
+                        }
+                        _ => continue,
+                    };
+                    let item = pending.remove(at);
                     tags += 1;
                     let tag = format!("p{tags}");
                     let result = if ok {

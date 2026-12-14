@@ -619,7 +619,19 @@ impl Controller {
     }
 
     pub fn update_installed(&self, result: Result<std::path::PathBuf, (String, String)>) {
-        self.update.borrow_mut().installed(result);
+        {
+            let mut u = self.update.borrow_mut();
+            match result {
+                Ok(p) => {
+                    u.status = UpdateStatus::Ready;
+                    u.path = Some(p);
+                }
+                Err(e) => {
+                    u.status = UpdateStatus::Failed;
+                    u.error = Some(e);
+                }
+            }
+        }
         self.refresh_notices();
     }
 

@@ -103,20 +103,6 @@ impl Update {
         self.error = None;
         true
     }
-
-    /// Terminó la instalación: paquete listo (su ruta) o fallo (texto, detalle).
-    pub fn installed(&mut self, result: Result<std::path::PathBuf, (String, String)>) {
-        match result {
-            Ok(p) => {
-                self.status = UpdateStatus::Ready;
-                self.path = Some(p);
-            }
-            Err(e) => {
-                self.status = UpdateStatus::Failed;
-                self.error = Some(e);
-            }
-        }
-    }
 }
 
 /// `CrashNotice`.
