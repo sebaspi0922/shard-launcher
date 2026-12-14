@@ -6,9 +6,14 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+# Sin benches de libtest: así `cargo bench -- --quick` solo corre los de criterion.
+[lib]
+bench = false
+
 [[bin]]
 name = "shard-ui"
 path = "src/main.rs"
+bench = false
 
 [dependencies]
 lcore = { path = "../core", default-features = false }

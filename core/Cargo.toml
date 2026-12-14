@@ -10,10 +10,15 @@ license.workspace = true
 default = ["cli"]
 cli = ["dep:clap", "dep:tracing-subscriber", "dep:rmcp"]
 
+# Sin benches de libtest: así `cargo bench -- --quick` solo corre los de criterion.
+[lib]
+bench = false
+
 [[bin]]
 name = "shard"
 path = "src/bin/shard.rs"
 required-features = ["cli"]
+bench = false
 
 [dependencies]
 base64 = "0.22.1"
