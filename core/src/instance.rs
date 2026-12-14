@@ -429,8 +429,16 @@ impl Core {
         // si difiere (un borrado normal deja el archivo tal cual, byte a byte) y se cambia
         // solo el campo `id`, sin pasar por `Instance`, para no perder campos que esta
         // versión no conoce. Se escribe antes de mover: si falla, no se movió nada.
+        // Si la carpeta es un enlace, el JSON es el de la carpeta a la que apunta (otra
+        // instancia): no se toca, y a la papelera solo va el enlace.
         let json = from.join("instance.json");
-        if let Some(mut crudo) = read_json::<serde_json::Value>(&json).await?
+        let es_enlace = tokio::fs::symlink_metadata(&from)
+            .await
+            .map_err(|e| Error::io(&from, e))?
+            .file_type()
+            .is_symlink();
+        if !es_enlace
+            && let Some(mut crudo) = read_json::<serde_json::Value>(&json).await?
             && crudo.get("id").and_then(|v| v.as_str()) != Some(instance.id.as_str())
             && let Some(obj) = crudo.as_object_mut()
         {
@@ -1191,7 +1199,9 @@ mod tests {
 
     /// En discos que no distinguen mayúsculas (Windows, macOS) `update_instance("SURVIVAL")`
     /// abre la carpeta `survival`: lo guardado y lo devuelto llevan el id de la carpeta.
-    /// En Linux `SURVIVAL` no existe y no hay nada que comprobar.
+    /// En Linux `SURVIVAL` no existe y el cuerpo no se ejecuta: esa limitación es de la
+    /// prueba, no del arreglo. La misma línea (`instance.id = id_carpeta`) sí se ejecuta
+    /// en cualquier sistema con `actualizar_ignora_el_id_que_pone_el_cierre`.
     #[tokio::test]
     async fn actualizar_con_otras_mayusculas_conserva_el_id_de_la_carpeta() {
         let dir = tempfile::tempdir().unwrap();
@@ -1211,6 +1221,99 @@ mod tests {
         assert_eq!(p.playtime_seconds, 5);
         assert_eq!(carpetas(&core), ["survival"]);
         assert_eq!(core.get_instance("survival").await.unwrap().name, "Otro");
+        comprobar_ids(&core).await;
+    }
+
+    /// El cierre de `update_instance` no puede cambiar el id: se guarda en la carpeta
+    /// por la que se abrió y no aparece ninguna carpeta nueva. Corre en todos los sistemas.
+    #[tokio::test]
+    async fn actualizar_ignora_el_id_que_pone_el_cierre() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        nueva(&core, "Survival").await;
+        let u = core
+            .update_instance("survival", |i| {
+                i.id = "otro".into();
+                i.name = "Otro".into();
+            })
+            .await
+            .unwrap();
+        assert_eq!(u.id, "survival");
+        assert_eq!(carpetas(&core), ["survival"]);
+        let g = core.get_instance("survival").await.unwrap();
+        assert_eq!((g.id.as_str(), g.name.as_str()), ("survival", "Otro"));
+        assert!(core.get_instance("otro").await.is_err());
+        comprobar_ids(&core).await;
+    }
+
+    /// Actualizar una copia a mano (su JSON trae el id de la original) solo toca su
+    /// carpeta: la original queda igual y, como se guarda con el id de la carpeta, el
+    /// JSON de la copia deja de llevar el ajeno.
+    #[tokio::test]
+    async fn actualizar_una_copia_a_mano_solo_toca_su_carpeta() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        copiar_carpeta(&instances.join(&a.id), &instances.join("survival-copia"));
+        let u = core
+            .update_instance("survival-copia", |i| i.name = "Copia".into())
+            .await
+            .unwrap();
+        assert_eq!((u.id.as_str(), u.name.as_str()), ("survival-copia", "Copia"));
+        assert_eq!(core.get_instance("survival").await.unwrap().name, "Survival");
+        let json = std::fs::read_to_string(instances.join("survival-copia/instance.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(json["id"], "survival-copia");
+        comprobar_ids(&core).await;
+    }
+
+    /// Un enlace a una carpeta de instancia cuenta como otra instancia, con el id de su
+    /// nombre, sobre los mismos datos: no se repite ningún id y cada uno se abre por el suyo.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn un_enlace_a_una_carpeta_es_otra_instancia_con_su_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        std::os::unix::fs::symlink("survival", instances.join("alias")).unwrap();
+        let mut ids: Vec<String> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["alias", "survival"]);
+        assert_eq!(core.get_instance("alias").await.unwrap().id, "alias");
+        assert_eq!(core.get_instance("survival").await.unwrap().id, "survival");
+        comprobar_ids(&core).await;
+    }
+
+    /// Borrar un enlace a otra instancia no reescribe el `instance.json` de la original
+    /// a través de él: el JSON de `survival` sigue con `"id": "survival"` (una versión
+    /// anterior de Shard lo vería roto) y la instancia sigue ahí, intacta.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn borrar_un_enlace_no_toca_el_json_de_la_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        let json = instances.join("survival/instance.json");
+        let antes = std::fs::read_to_string(&json).unwrap();
+        std::os::unix::fs::symlink("survival", instances.join("alias")).unwrap();
+        core.delete_instance("alias").await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&json).unwrap(),
+            antes,
+            "se reescribió el JSON de la original"
+        );
+        assert!(std::fs::symlink_metadata(instances.join("alias")).is_err());
+        assert_eq!(carpetas(&core), ["survival"]);
+        assert_eq!(core.get_instance("survival").await.unwrap().id, "survival");
         comprobar_ids(&core).await;
     }
 
