@@ -28,7 +28,7 @@ Cargo.toml              workspace: core, app/rust (y server/ cuando exista)
 core/                   crate `lcore` (biblioteca) + binario CLI `shard`
   src/lib.rs            fachada pública (`Core`) y re-exports
   src/bin/shard.rs      CLI (clap); feature `cli`, activa por defecto
-  tests/                integración (wiremock, fixtures, golden)
+  tests/                integración (wiremock, fixtures)
   tests/fixtures/       JSON reales de Mojang, Fabric, Forge, logs y crash reports
 app/                    proyecto Flutter
   rust/                 crate puente `shard_bridge` (flutter_rust_bridge); solo adapta tipos
