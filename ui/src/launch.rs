@@ -296,6 +296,33 @@ impl Launches {
     }
 }
 
+/// Qué cerrar en el registro de las partidas de otros procesos, sondeo a sondeo.
+///
+/// Cuando muere una partida, la CLI que la vigila (`shard launch X` sin `--detach`)
+/// cierra su registro y suma el tiempo milisegundos después. Si el sondeo la
+/// reconciliara en el mismo ciclo en que la ve morir, los dos sumarían. Por eso
+/// se espera un ciclo: solo se reconcilian las que ya estaban muertas en el
+/// sondeo anterior y siguen sin estar vivas.
+#[derive(Debug, Default)]
+pub struct Vigilante {
+    vivas: Vec<String>,
+    muertas: Vec<String>,
+}
+
+impl Vigilante {
+    /// Con las partidas vivas de este sondeo, devuelve las instancias que toca
+    /// reconciliar ahora.
+    pub fn sondeo(&mut self, ahora: &[String]) -> Vec<String> {
+        let toca: Vec<String> = std::mem::take(&mut self.muertas)
+            .into_iter()
+            .filter(|id| !ahora.contains(id))
+            .collect();
+        self.muertas = self.vivas.iter().filter(|id| !ahora.contains(id)).cloned().collect();
+        self.vivas = ahora.to_vec();
+        toca
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +489,35 @@ mod tests {
         l.force("c", Phase::Error, None);
         assert!(!l.sync_external(&[]));
         assert_eq!(l.phase("c"), Phase::Error, "un error de esta sesión no lo cierra la sincronización");
+    }
+
+    #[test]
+    fn el_vigilante_espera_un_ciclo_tras_ver_morir_una_partida() {
+        let mut v = Vigilante::default();
+        assert!(v.sondeo(&ids(&["a", "b"])).is_empty());
+        // `a` muere: este ciclo la CLI vigilante la está cerrando, no se toca.
+        assert!(v.sondeo(&ids(&["b"])).is_empty());
+        // Ya llevaba un ciclo muerta: ahora sí.
+        assert_eq!(v.sondeo(&ids(&["b"])), ids(&["a"]));
+        // Y no se repite.
+        assert!(v.sondeo(&ids(&["b"])).is_empty());
+        assert!(v.sondeo(&[]).is_empty());
+        assert_eq!(v.sondeo(&[]), ids(&["b"]));
+    }
+
+    #[test]
+    fn el_vigilante_no_reconcilia_lo_que_revive_ni_lo_que_nunca_vio_vivo() {
+        let mut v = Vigilante::default();
+        v.sondeo(&ids(&["a"]));
+        v.sondeo(&[]);
+        // Se vuelve a abrir antes del siguiente sondeo: sigue viva, no se cierra.
+        assert!(v.sondeo(&ids(&["a"])).is_empty());
+        assert!(v.sondeo(&ids(&["a"])).is_empty());
+        // Una muerta que no vio vivo (de antes de abrir la app) la cierra `launch`.
+        assert!(v.sondeo(&ids(&["a", "z"])).is_empty());
+        // Dos muertes en ciclos distintos se reconcilian cada una un ciclo después.
+        assert!(v.sondeo(&ids(&["z"])).is_empty());
+        assert_eq!(v.sondeo(&[]), ids(&["a"]));
+        assert_eq!(v.sondeo(&[]), ids(&["z"]));
     }
 }

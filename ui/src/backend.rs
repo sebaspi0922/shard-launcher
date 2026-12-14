@@ -129,20 +129,21 @@ impl Backend {
         let core = self.core.clone();
         let reloader = self.clone();
         self.rt.spawn(async move {
-            let mut antes: Vec<String> = Vec::new();
+            let mut vigilante = crate::launch::Vigilante::default();
             loop {
                 match core.external_running_instances().await {
                     Ok(ids) => {
                         // Murió una partida de otro proceso: nadie suma aquí su tiempo
-                        // ni avisa con un evento, así que se cierra su registro y se
-                        // recarga para que la lista muestre el tiempo y la última partida.
-                        if antes.iter().any(|id| !ids.contains(id)) {
-                            if let Err(e) = core.reconcile_sessions().await {
+                        // ni avisa con un evento. Se cierra su registro un sondeo después
+                        // (ver `Vigilante`) y se recarga para que la lista muestre el
+                        // tiempo y la última partida.
+                        let toca = vigilante.sondeo(&ids);
+                        if !toca.is_empty() {
+                            if let Err(e) = core.reconcile_instances(&toca).await {
                                 tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
                             }
                             reloader.load();
                         }
-                        antes.clone_from(&ids);
                         post(move |c| c.sync_external_games(&ids));
                     }
                     Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),

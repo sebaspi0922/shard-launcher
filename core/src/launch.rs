@@ -435,6 +435,10 @@ impl Core {
     /// Lanza la instancia. Devuelve al arrancar el proceso; el fin de la
     /// partida llega como `Event::GameExited`.
     pub async fn launch(&self, instance_id: &str, opts: LaunchOptions) -> Result<GameInfo> {
+        // Si la instancia ya tiene una partida viva (p. ej. el juego de prueba de una
+        // bisección cuyo dueño murió), restaurar mods y `options.txt` bajo ese juego
+        // vivo es peor que negarse: se comprueba antes de tocar nada.
+        self.check_instance_free(instance_id).await?;
         // Una bisección interrumpida deja mods desactivados: jugar así un mundo
         // le quita sus bloques. Primero se deshace.
         crate::doctor::bisect::warn_restored(
@@ -444,22 +448,28 @@ impl Core {
         self.launch_now(instance_id, opts).await
     }
 
+    /// Ni otra partida si «varias partidas» está desactivado, ni dos sobre la misma
+    /// instancia: dos juegos sobre la misma carpeta `game/` se pisan `options.txt`,
+    /// `config/` y los registros, aunque se permitan varias partidas o la abriera
+    /// otro proceso (`--detach`, otra CLI, una sesión anterior de la app).
+    async fn check_instance_free(&self, instance_id: &str) -> Result<()> {
+        let allow_multiple = self.settings().await.allow_multiple_games;
+        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
+            return Err(Error::GameAlreadyRunning);
+        }
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
+        Ok(())
+    }
+
     /// `launch` sin tocar la instantánea de la bisección (la usa la propia bisección).
     pub(crate) async fn launch_now(
         &self,
         instance_id: &str,
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
-        let allow_multiple = self.settings().await.allow_multiple_games;
-        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
-            return Err(Error::GameAlreadyRunning);
-        }
-        // Dos juegos sobre la misma carpeta `game/` se pisan `options.txt`, `config/` y
-        // los registros: ni con varias partidas permitidas ni si la abrió otro proceso
-        // (`--detach`, otra CLI, una sesión anterior de la app).
-        if self.is_instance_running(instance_id).await {
-            return Err(Error::InstanceRunning(instance_id.to_owned()));
-        }
+        self.check_instance_free(instance_id).await?;
         if let Err(e) = self.reconcile_sessions().await {
             tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
         }

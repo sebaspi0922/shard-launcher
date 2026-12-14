@@ -131,8 +131,23 @@ impl Core {
     /// proceso ya no existe. El final se estima con la última escritura del log
     /// del juego. Devuelve cuántas se cerraron.
     pub async fn reconcile_sessions(&self) -> Result<usize> {
+        self.reconcile(None).await
+    }
+
+    /// Como `reconcile_sessions`, pero solo de las instancias dadas. Lo usa el
+    /// sondeo de la UI para no tocar una partida que acaba de morir: su CLI
+    /// vigilante la está cerrando (`end_watched_session`) y sumar a la vez
+    /// contaría el tiempo dos veces.
+    pub async fn reconcile_instances(&self, ids: &[String]) -> Result<usize> {
+        self.reconcile(Some(ids)).await
+    }
+
+    async fn reconcile(&self, only: Option<&[String]>) -> Result<usize> {
         let mut closed = 0;
         for instance in self.list_instances().await? {
+            if only.is_some_and(|ids| !ids.contains(&instance.id)) {
+                continue;
+            }
             let Some(mut record) = self.last_launch(&instance.id).await? else {
                 continue;
             };
@@ -392,6 +407,27 @@ mod tests {
         assert_eq!(after.playtime_seconds, 1300);
         assert_eq!(after.last_played, Some(later));
         assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ended_at, Some(started + 300));
+    }
+
+    #[tokio::test]
+    async fn reconcilia_solo_las_instancias_pedidas() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let a = nueva_instancia(&core, "A").await;
+        let b = nueva_instancia(&core, "B").await;
+        let started = now_secs() - 1000;
+        for id in [&a, &b] {
+            core.write_launch_record(id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+            log_con_mtime(&core, id, started + 100);
+        }
+
+        assert_eq!(core.reconcile_instances(std::slice::from_ref(&a)).await.unwrap(), 1);
+        assert_eq!(core.get_instance(&a).await.unwrap().playtime_seconds, 100);
+        assert_eq!(core.get_instance(&b).await.unwrap().playtime_seconds, 0);
+        assert!(core.last_launch(&b).await.unwrap().unwrap().running, "B queda para su turno");
+        assert_eq!(core.reconcile_instances(&[]).await.unwrap(), 0);
+        assert_eq!(core.reconcile_instances(&[a, b.clone()]).await.unwrap(), 1);
+        assert_eq!(core.get_instance(&b).await.unwrap().playtime_seconds, 100);
     }
 
     #[tokio::test]
