@@ -599,7 +599,7 @@ impl Shard {
                 .await?;
             let result = self
                 .core
-                .restore_backup(&id, &a.backup_id, mode)
+                .restore_backup_without_safety_copy(&id, &a.backup_id, mode)
                 .await
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {

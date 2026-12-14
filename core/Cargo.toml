@@ -38,7 +38,7 @@ regex = "1.13.1"
 ring = "0.17.14"
 # Servidor MCP de `shard mcp` (sin chrono: RUSTSEC-2026-0543).
 rmcp = { version = "3.12.1", default-features = false, features = ["base64", "macros", "server", "transport-io"], optional = true }
-reqwest = { version = "0.13.5", features = ["json", "form", "stream", "gzip", "multipart"] }
+reqwest = { version = "0.13.5", features = ["json", "gzip", "multipart"] }
 # Solo para reconocer sus errores (certificados); ya llega con reqwest.
 rustls = { version = "0.23.45", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -62,7 +62,6 @@ libc = "0.2.190"
 [dev-dependencies]
 # Benches de CPU pura (`cargo bench -p lcore`); sin gráficos ni rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
-insta = "1.49.0"
 # Tests de propiedades de los parsers (sin fork ni timeout).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"

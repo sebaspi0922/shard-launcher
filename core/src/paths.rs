@@ -81,10 +81,6 @@ impl Paths {
         self.root.join("cache").join("http")
     }
 
-    pub fn meta_dir(&self) -> PathBuf {
-        self.root.join("meta")
-    }
-
     pub fn versions_dir(&self) -> PathBuf {
         self.root.join("versions")
     }
