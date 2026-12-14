@@ -168,7 +168,7 @@ mod propiedades {
         #[test]
         fn render_con_una_llave_sin_cerrar_no_da_texto(
             antes in "[^{]{0,6}",
-            nombre in "[^{}]{0,6}",
+            nombre in prop_oneof![prop::sample::select(vec!["a", "b", "c", "z"]).prop_map(str::to_owned), "[^{}]{0,6}"],
             vals in valores(),
         ) {
             let texto = format!("{antes}{{{nombre}");

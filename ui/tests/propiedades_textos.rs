@@ -30,6 +30,9 @@ fn weird() -> impl Strategy<Value = String> {
     prop_oneof![
         Just(String::new()),
         Just("{value}".to_owned()),
+        Just("a{value}".to_owned()),
+        Just("{value}x".to_owned()),
+        Just("{value}{value}".to_owned()),
         Just("{file}".to_owned()),
         Just("{".to_owned()),
         Just("}".to_owned()),
@@ -58,8 +61,10 @@ fn existe(lang: &str, key: &str) -> bool {
 
 // --- Errores del núcleo (B105, B106) -----------------------------------------
 
-/// Los `=> "kind"` de la función `kind` que empieza en `src[desde..]`.
+/// Los `=> "kind"` de la función `kind` que empieza en `src[desde..]`. En
+/// Windows el checkout puede traer finales de línea CRLF.
 fn kinds_de(src: &str, desde: &str) -> Vec<String> {
+    let src = src.replace("\r\n", "\n");
     let body = src.split_once(desde).expect("fn kind").1.split_once("\n    }\n").expect("fin de fn kind").0;
     body.lines().filter_map(|l| l.split_once("=> \"")).map(|(_, r)| r.split('"').next().unwrap().to_owned()).collect()
 }
@@ -80,9 +85,10 @@ fn kinds() -> Vec<String> {
 const SIN_TEXTO_PROPIO: [&str; 3] = ["json", "ambiguous_instance", "auth_invalid_credentials"];
 
 /// Todas las causas que da `Error::cause` (red, HTTP y disco).
-const CAUSAS: [&str; 15] = [
+const CAUSAS: [&str; 17] = [
     "no_ca_certs", "tls_cert_time", "tls_cert_untrusted", "tls", "dns", "timeout", "connect", "interrupted",
     "server_error", "rate_limited", "forbidden", "not_found", "disk_full", "quota", "permission_denied",
+    "read_only", "file_too_large",
 ];
 
 /// (kind, causa) → clave propia; el resto de pares, la del kind.
@@ -117,23 +123,51 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
     }
 }
 
+/// Clave que debe salir para (kind, causa) según `PROPIAS`.
+fn esperada_de(kind: &str, causa: &str) -> &'static str {
+    PROPIAS.iter().find(|(k, c, _)| *k == kind && *c == causa).map_or_else(|| errors::key(kind, None), |p| p.2)
+}
+
+/// Todos los pares, sin azar: cada causa propia da su clave (certificados,
+/// DNS, tiempo agotado…) y la misma causa en cualquier otro kind da la del
+/// kind. `Failure` no puede construir un `Error::Network`, así que esta es la
+/// única defensa de esas filas.
+#[test]
+fn cada_causa_propia_da_su_clave_y_en_otro_kind_la_del_kind() {
+    let kinds = kinds();
+    for (kind, causa, clave) in PROPIAS {
+        assert!(kinds.iter().any(|k| k == kind), "el kind {kind} ya no existe en el núcleo");
+        assert!(CAUSAS.contains(&causa), "{causa} falta en CAUSAS");
+        assert_eq!(errors::key(kind, Some(causa)), clave, "{kind}/{causa}");
+        assert_ne!(clave, errors::key(kind, None), "{kind}/{causa} no afina nada");
+    }
+    for kind in &kinds {
+        let base = errors::key(kind, None);
+        for causa in CAUSAS {
+            let key = errors::key(kind, Some(causa));
+            assert_eq!(key, esperada_de(kind, causa), "{kind}/{causa}");
+            if !PROPIAS.iter().any(|(k, c, _)| k == kind && *c == causa) {
+                assert_eq!(key, base, "{causa} no es de {kind}");
+            }
+            for lang in i18n::LANGS {
+                assert!(existe(lang, key), "{lang}: {kind}/{causa} → {key} no existe");
+            }
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Para todo par (kind, causa) —con causas reales, de otro kind o
-    /// inventadas— sale una clave que existe; la causa solo cuenta si
-    /// es de ese kind.
+    /// Con causas inventadas o raras, o de otro kind, sale una clave que
+    /// existe; la causa solo cuenta si es de ese kind.
     #[test]
     fn la_causa_solo_afina_el_kind_al_que_pertenece(
         kind in prop::sample::select(kinds()),
         causa in prop_oneof![prop::sample::select(&CAUSAS[..]).prop_map(str::to_owned), "[a-z_]{0,12}", weird()],
     ) {
         let key = errors::key(&kind, Some(&causa));
-        let esperada = PROPIAS
-            .iter()
-            .find(|(k, c, _)| *k == kind && *c == causa)
-            .map_or_else(|| errors::key(&kind, None), |p| p.2);
-        prop_assert_eq!(key, esperada, "{}/{}", kind, causa);
+        prop_assert_eq!(key, esperada_de(&kind, &causa), "{}/{}", kind, causa);
         for lang in i18n::LANGS {
             prop_assert!(existe(lang, key), "{}: falta {}", lang, key);
         }
@@ -269,7 +303,8 @@ proptest! {
     /// `invalid_input`; nunca un fallo de disco disfrazado de dato no válido.
     #[test]
     fn copiar_el_fondo_distingue_disco_de_formato(
-        stem in "[a-z ñ{}]{1,8}",
+        // Sin espacio al final: Windows lo recorta del nombre del archivo.
+        stem in "[a-z ñ{}]{0,7}[a-zñ{}]",
         ext in prop::sample::select(vec!["png", "PNG", "jpg", "JPeG", "webp", "gif", "txt", "pngx", ""]),
         origen in 0u8..4,
         bytes in prop::collection::vec(any::<u8>(), 0..64),
@@ -287,7 +322,7 @@ proptest! {
         #[cfg(unix)]
         if origen == 3 {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0)).unwrap();
+            std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o000)).unwrap();
         }
         let dir = t.path().join("fondos");
         if destino_roto {
@@ -470,9 +505,10 @@ proptest! {
 /// Variantes del catálogo (`diag<Variante>Title`), en snake_case: el `kind`
 /// con el que el Doctor busca sus claves.
 fn variantes() -> Vec<String> {
-    let es = arb::parse_arb(include_str!("../../app/lib/l10n/app_es.arb")).unwrap();
+    let mut claves: Vec<&str> = i18n::keys("es").collect();
+    claves.sort_unstable();
     let mut out = Vec::new();
-    for (key, _) in es {
+    for key in claves {
         let Some(name) = key.strip_prefix("diag").and_then(|k| k.strip_suffix("Title")) else { continue };
         let mut snake = String::new();
         for (i, c) in name.chars().enumerate() {
@@ -526,16 +562,76 @@ fn valor_de(names: Vec<String>) -> impl Strategy<Value = String> {
     let trozo = prop_oneof![prop::sample::select(marcadores), "[a-zñ ]{0,4}", Just("{{".to_owned())];
     prop_oneof![weird(), prop::collection::vec(trozo, 0..4).prop_map(|v| v.concat())]
 }
+/// Variantes que el Doctor elige a partir del `kind` y de los datos del
+/// diagnóstico: (variante, kind del núcleo, datos extra que la seleccionan o
+/// que no deben hacerla saltar a otra, sin aparecer en su texto). El resto de
+/// variantes son su propio kind.
+type Compuesta = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
 
+const COMPUESTAS: [Compuesta; 15] = [
+    ("java_version_mismatch_mod", "java_version_mismatch", &[]),
+    ("java_version_mismatch_tool", "java_version_mismatch", &[("class_file_major", "61")]),
+    ("java_version_mismatch_flag", "java_version_mismatch", &[]),
+    ("java_version_mismatch_required", "java_version_mismatch", &[]),
+    ("out_of_memory", "out_of_memory", &[("scope", "heap")]),
+    ("out_of_memory_native", "out_of_memory", &[("scope", "native")]),
+    ("bad_jvm_flag", "bad_jvm_flag", &[("flag", "-XmX2G")]),
+    ("bad_jvm_flag_arg", "bad_jvm_flag", &[]),
+    ("missing_dependency_list", "missing_dependency", &[]),
+    ("missing_dependency_by", "missing_dependency", &[]),
+    ("dependency_version_mismatch_class", "dependency_version_mismatch", &[]),
+    ("dependency_version_mismatch_exact", "dependency_version_mismatch", &[]),
+    ("duplicate_mods_files", "duplicate_mods", &[]),
+    ("corrupted_archive_mod", "corrupted_archive", &[]),
+    ("bisect_culprit_pair", "bisect_culprit", &[]),
+];
 
-/// Diagnóstico de la variante con esos parámetros. `world_tick_crash_known`
-/// lleva la entidad en `culprit` y no en los parámetros (como el núcleo).
+fn compuesta(variante: &str) -> Option<&'static Compuesta> {
+    COMPUESTAS.iter().find(|c| c.0 == variante)
+}
+
+/// Deja en `params` lo que el Doctor necesita para elegir justo esta
+/// variante cuando depende del valor y no solo de que el dato exista.
+fn ajustar(variante: &str, params: &mut BTreeMap<String, String>) {
+    match variante {
+        // Con «, » es la pareja; sin él, un solo culpable.
+        "bisect_culprit_pair" => {
+            if let Some(v) = params.get_mut("files") {
+                *v = format!("a, {v}");
+            }
+        }
+        "bisect_culprit" => {
+            if let Some(v) = params.get_mut("files") {
+                *v = v.replace(", ", " ");
+            }
+        }
+        // Un argumento que no es «-Xmx» (da igual la mayúscula) tiene su variante.
+        "bad_jvm_flag_arg" => {
+            if let Some(v) = params.get_mut("flag") {
+                *v = format!("-Dx{v}");
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Diagnóstico con el `kind` real del núcleo y los datos que seleccionan la
+/// variante. `world_tick_crash_known` y `bad_jvm_flag` llevan su dato en
+/// `culprit` y no en los parámetros (como el núcleo).
 fn diagnostico(variante: &str, params: &BTreeMap<String, String>) -> lcore::doctor::Diagnosis {
     let mut params = params.clone();
-    let culprit = if variante == "world_tick_crash_known" { params.remove("entity") } else { None };
+    let (kind, extras) = compuesta(variante).map_or((variante, &[][..]), |c| (c.1, c.2));
+    for (k, v) in extras {
+        params.insert((*k).to_owned(), (*v).to_owned());
+    }
+    let culprit = match kind {
+        "world_tick_crash_known" => params.remove("entity"),
+        "bad_jvm_flag" => params.remove("flag"),
+        _ => None,
+    };
     lcore::doctor::Diagnosis {
         id: variante.into(),
-        kind: variante.into(),
+        kind: kind.into(),
         category: lcore::doctor::Category::Unknown,
         severity: lcore::doctor::Severity::Warning,
         title: "Título del núcleo".into(),
@@ -570,7 +666,9 @@ proptest! {
         if let Some(v) = params.get_mut("expected") {
             *v = v.replace('|', "!").replace('*', "+");
         }
-        if let Some(q) = quitar.and_then(|i| nombres.get(i)) {
+        ajustar(&variante, &mut params);
+        // En las variantes que se eligen por sus datos, quitar uno elige otra.
+        if let Some(q) = quitar.and_then(|i| nombres.get(i)).filter(|_| compuesta(&variante).is_none_or(|c| c.0 == c.1)) {
             params.remove(q);
         }
         let d = diagnostico(&variante, &params);
@@ -596,7 +694,8 @@ proptest! {
             (Just(v), valores)
         }),
     ) {
-        let params: BTreeMap<String, String> = parametros(&variante).into_iter().zip(valores).collect();
+        let mut params: BTreeMap<String, String> = parametros(&variante).into_iter().zip(valores).collect();
+        ajustar(&variante, &mut params);
         let d = diagnostico(&variante, &params);
         let r = DoctorReport { healthy: false, diagnoses: vec![d], ..report_vacio() };
         let (es, en) = (&Report::localized(&r, "es").diagnoses[0], &Report::localized(&r, "en").diagnoses[0]);
