@@ -2548,3 +2548,264 @@ async fn actualizar_varios_archivos_comparte_un_solo_backup() {
         );
     }
 }
+
+// ---- Lo mismo para los arreglos del doctor que bajan archivos ----
+
+/// Bytes del archivo `rel` dentro del zip del backup.
+fn bytes_del_zip(env: &Env, inst: &Instance, backup: &str, rel: &str) -> Vec<u8> {
+    use std::io::Read;
+    let zip = std::fs::File::open(
+        env.dir
+            .path()
+            .join("backups")
+            .join(&inst.id)
+            .join(format!("{backup}.zip")),
+    )
+    .unwrap();
+    let mut zip = zip::ZipArchive::new(zip).unwrap();
+    let nombre = zip
+        .file_names()
+        .filter_map(|n| n.ok().map(|n| n.into_owned()))
+        .find(|n| n.ends_with(rel))
+        .unwrap_or_else(|| panic!("{rel} no está en el backup"));
+    let mut bytes = Vec::new();
+    zip.by_name(&nombre)
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    bytes
+}
+
+/// Los archivos de `mods/` con su contenido.
+fn mods_con_bytes(env: &Env, inst: &Instance) -> std::collections::BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(game_dir(env, inst).join("mods"))
+        .unwrap()
+        .map(|e| {
+            let p = e.unwrap().path();
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read(&p).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn con_el_juego_abierto(env: &Env, inst: &Instance) {
+    env.core.inner.games.try_lock().unwrap().insert(
+        1,
+        crate::launch::GameInfo {
+            game_id: 1,
+            instance_id: inst.id.clone(),
+            pid: None,
+            started_at: 0,
+        },
+    );
+}
+
+/// `modmenu.jar` pide `fabric-screen-api-v1` y Fabric API está en el servidor.
+async fn instancia_con_dependencia_por_instalar(
+    env: &Env,
+) -> (Instance, crate::doctor::FixAction, Vec<u8>) {
+    let inst = instance(env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let modmenu = fabric_mod(
+        "modmenu",
+        "17.0.0",
+        json!({"depends": {"fabric-screen-api-v1": "*"}}),
+    );
+    std::fs::write(mods.join("modmenu.jar"), &modmenu).unwrap();
+    std::fs::create_dir_all(game_dir(env, &inst).join("config")).unwrap();
+    std::fs::write(game_dir(env, &inst).join("config/a.toml"), "a = 1\n").unwrap();
+    std::fs::write(game_dir(env, &inst).join("options.txt"), "fov:70\n").unwrap();
+    let api = Cand {
+        id: "fa-1",
+        project: "P7dR8mSH",
+        file: "fabric-api.jar",
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: fabric_mod(
+            "fabric-api",
+            "0.140.0",
+            json!({"provides": ["fabric-screen-api-v1"]}),
+        ),
+    };
+    Mock::given(method("GET"))
+        .and(path("/v2/project/fabric-api/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([api.json(&env.server)])))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/fa-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(api.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_project(&env.server, "P7dR8mSH", "mod").await;
+    mount_file(&env.server, api.file, &api.jar).await;
+    let fix = crate::doctor::FixAction::InstallDependency {
+        mod_id: "fabric-screen-api-v1".into(),
+    };
+    (inst, fix, modmenu)
+}
+
+/// Sodium beta 2 rompe Iris: el arreglo lo baja a la beta 3.
+async fn instancia_con_mod_por_bajar(env: &Env) -> (Instance, crate::doctor::FixAction, Vec<u8>) {
+    let inst = instance(env, "26.3", LoaderKind::Fabric).await;
+    let game = game_dir(env, &inst);
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::create_dir_all(game.join("config")).unwrap();
+    std::fs::write(game.join("config/a.toml"), "a = 1\n").unwrap();
+    std::fs::write(game.join("options.txt"), "fov:70\n").unwrap();
+    let sodium_now = fabric_mod(
+        "sodium",
+        "0.9.4-beta.2+mc26.3",
+        json!({"breaks": {"iris": "<=1.12.0"}}),
+    );
+    let iris = fabric_mod(
+        "iris",
+        "1.11.7+mc26.3",
+        json!({"depends": {"sodium": ">=0.9.3-beta.3"}}),
+    );
+    std::fs::write(game.join("mods/sodium-now.jar"), &sodium_now).unwrap();
+    std::fs::write(game.join("mods/iris.jar"), &iris).unwrap();
+    let sodium = [
+        Cand {
+            id: "s-b2",
+            project: "PS",
+            file: "sodium-now.jar",
+            date: "2026-11-20T00:00:00Z",
+            beta: true,
+            jar: sodium_now.clone(),
+        },
+        Cand {
+            id: "s-b3",
+            project: "PS",
+            file: "sodium-0.9.3-beta.3.jar",
+            date: "2026-11-01T00:00:00Z",
+            beta: true,
+            jar: fabric_mod("sodium", "0.9.3-beta.3", json!({})),
+        },
+    ];
+    let iris_v = Cand {
+        id: "i-1",
+        project: "PI",
+        file: "iris.jar",
+        date: "2026-10-01T00:00:00Z",
+        beta: false,
+        jar: iris,
+    };
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            sha1_hex(&sodium_now): sodium[0].json(&env.server),
+            sha1_hex(&iris_v.jar): iris_v.json(&env.server),
+        })))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&env.server)
+        .await;
+    let body: Vec<Value> = sodium.iter().map(|c| c.json(&env.server)).collect();
+    Mock::given(method("GET"))
+        .and(path("/v2/project/PS/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&env.server)
+        .await;
+    for c in &sodium {
+        mount_file(&env.server, c.file, &c.jar).await;
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/version/{}", c.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(c.json(&env.server)))
+            .mount(&env.server)
+            .await;
+    }
+    let fix = crate::doctor::FixAction::UpdateMod {
+        mod_id: "sodium".into(),
+        file_name: Some("sodium-now.jar".into()),
+    };
+    (inst, fix, sodium_now)
+}
+
+#[tokio::test]
+async fn el_arreglo_que_instala_una_dependencia_deja_un_backup_con_lo_anterior() {
+    let env = env().await;
+    let (inst, fix, modmenu) = instancia_con_dependencia_por_instalar(&env).await;
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    let msg = env.core.apply_fix_with(&env.content, &inst.id, &fix).await;
+
+    let msg = msg.unwrap();
+    assert!(game_dir(&env, &inst).join("mods/fabric-api.jar").is_file());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "falta el backup previo");
+    assert!(msg.contains(&backups[0].id), "{msg}");
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "mods/modmenu.jar"),
+        modmenu
+    );
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "options.txt"),
+        b"fov:70\n"
+    );
+    // El backup es de antes: no trae el mod nuevo.
+    assert!(
+        !nombres_del_zip(&env, &inst, &backups[0].id)
+            .iter()
+            .any(|n| n.ends_with("fabric-api.jar"))
+    );
+}
+
+#[tokio::test]
+async fn el_arreglo_que_actualiza_un_mod_deja_un_backup_con_el_jar_viejo() {
+    let env = env().await;
+    let (inst, fix, viejo) = instancia_con_mod_por_bajar(&env).await;
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    let msg = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix)
+        .await
+        .unwrap();
+
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(
+        mods.join("sodium-0.9.3-beta.3.jar").is_file() && !mods.join("sodium-now.jar").exists()
+    );
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "falta el backup previo");
+    assert!(msg.contains(&backups[0].id), "{msg}");
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "mods/sodium-now.jar"),
+        viejo
+    );
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "config/a.toml"),
+        b"a = 1\n"
+    );
+}
+
+#[tokio::test]
+async fn con_el_juego_abierto_los_arreglos_que_bajan_archivos_no_tocan_nada() {
+    for con_dependencia in [true, false] {
+        let env = env().await;
+        let (inst, fix, _) = if con_dependencia {
+            instancia_con_dependencia_por_instalar(&env).await
+        } else {
+            instancia_con_mod_por_bajar(&env).await
+        };
+        con_el_juego_abierto(&env, &inst);
+        let antes = mods_con_bytes(&env, &inst);
+
+        let e = env
+            .core
+            .apply_fix_with(&env.content, &inst.id, &fix)
+            .await
+            .unwrap_err();
+
+        assert_eq!(e.kind(), "instance_running", "{fix:?}: {e}");
+        assert_eq!(mods_con_bytes(&env, &inst), antes, "{fix:?}: tocó mods/");
+        assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    }
+}

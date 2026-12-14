@@ -297,7 +297,10 @@ impl Content {
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
 
-    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`).
+    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`). Es una acción
+    /// explícita del usuario: no hace backup ni exige el juego cerrado, igual
+    /// que `add_local` y `remove` (la invariante «backup antes de tocar mods»
+    /// vale para actualizar y para los arreglos del doctor, no para estas).
     pub async fn set_enabled(
         &self,
         instance: &str,

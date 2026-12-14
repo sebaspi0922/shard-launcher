@@ -4,6 +4,7 @@ use std::path::Component;
 
 use serde::{Deserialize, Serialize};
 
+use crate::content::Content;
 use crate::launcher::Core;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -182,8 +183,21 @@ impl Core {
     /// del juego, hace antes un backup («antes del doctor») y falla sin tocar
     /// nada si no se puede, p. ej. con el juego abierto; el mensaje dice su id.
     pub async fn apply_fix(&self, instance_id: &str, fix: &FixAction) -> Result<String> {
+        self.apply_fix_with(&self.content(), instance_id, fix).await
+    }
+
+    /// `apply_fix` con el `Content` que baja los archivos (los tests lo apuntan
+    /// a un servidor simulado).
+    pub(crate) async fn apply_fix_with(
+        &self,
+        content: &Content,
+        instance_id: &str,
+        fix: &FixAction,
+    ) -> Result<String> {
         if !fix.touches_game_files() {
-            return self.apply_fix_after_backup(instance_id, fix).await;
+            return self
+                .apply_fix_after_backup_with(content, instance_id, fix)
+                .await;
         }
         let backup = self
             .create_backup(
@@ -195,7 +209,9 @@ impl Core {
                 },
             )
             .await?;
-        let msg = self.apply_fix_after_backup(instance_id, fix).await?;
+        let msg = self
+            .apply_fix_after_backup_with(content, instance_id, fix)
+            .await?;
         Ok(format!(
             "{msg} Copia previa: {} (shard backup restore).",
             backup.id
@@ -206,6 +222,16 @@ impl Core {
     /// el MCP, que lo devuelven al usuario). Los demás llaman a `apply_fix`.
     pub async fn apply_fix_after_backup(
         &self,
+        instance_id: &str,
+        fix: &FixAction,
+    ) -> Result<String> {
+        self.apply_fix_after_backup_with(&self.content(), instance_id, fix)
+            .await
+    }
+
+    async fn apply_fix_after_backup_with(
+        &self,
+        content: &Content,
         instance_id: &str,
         fix: &FixAction,
     ) -> Result<String> {
@@ -417,7 +443,7 @@ impl Core {
                 Ok(format!("Shader {name} elegido en {}.", changed.join(" y ")))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
-                self.content().apply_content_fix(instance_id, fix).await
+                content.apply_content_fix(instance_id, fix).await
             }
             FixAction::ReinstallLoader => {
                 let removed = match self.installed_loader_id(&instance.game).await {
