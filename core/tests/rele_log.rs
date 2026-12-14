@@ -6,9 +6,15 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use lcore::launch::{LOG_RELAY_ARG, LOG_RELAY_SECRET_ENV};
+use lcore::launch::LOG_RELAY_ARG;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
+
+/// Variable de entorno por la que el relé recibe el token: es el valor de
+/// `LOG_RELAY_SECRET_ENV` en `core/src/launch.rs` (privada a propósito). Si
+/// alguien la renombra, este test falla («el token está en el log») en vez de
+/// quedar en verde con un relé sin secreto.
+const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
 
 fn config(cases: u32) -> Config {
     Config {

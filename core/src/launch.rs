@@ -23,10 +23,8 @@ pub const LAUNCHER_NAME: &str = "shard";
 /// Primer argumento con el que el ejecutable actual hace de relé del log en
 /// las partidas desacopladas; quien lo reciba debe llamar a [`run_log_relay`].
 pub const LOG_RELAY_ARG: &str = "__mask-log";
-/// El token llega al relé por el entorno, no por la línea de comandos. Pública
-/// para que las pruebas del relé no copien el nombre.
-#[doc(hidden)]
-pub const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
+/// El token llega al relé por el entorno, no por la línea de comandos.
+const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
 const MIN_HEAP_MB: u32 = 512;
 const KEPT_LOGS: usize = 10;
 
@@ -1223,6 +1221,9 @@ mod props {
         /// `launch-<stamp>[-<n>].log` que ya existían (también los del mismo
         /// segundo, `now`) más varios lanzamientos seguidos: ningún log anterior
         /// se pierde mientras no se rote (menos de `KEPT_LOGS`).
+        /// Los nombres usan el reloj real (`now_secs`): si el segundo cambia a
+        /// mitad del caso la propiedad se sigue cumpliendo, pero ese caso no
+        /// ejercita las colisiones creadas de antemano.
         #[test]
         fn los_lanzamientos_seguidos_no_pierden_logs(
             had_latest in any::<bool>(),
@@ -1268,7 +1269,7 @@ mod props {
         #[test]
         fn la_rotacion_borra_los_mas_antiguos(
             // (segundo, sufijo): 0 = sin sufijo. Sufijos de una cifra: con dos
-            // la rotación ordena `-10` antes que `-2` (conocido; va en el PR).
+            // la rotación ordena `-10` antes que `-2` (conocido: issue #159).
             old in prop::collection::btree_set((0u32..8, 0u32..10), 0..30),
         ) {
             let tmp = tempfile::tempdir().unwrap();
