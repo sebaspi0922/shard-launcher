@@ -483,6 +483,14 @@ impl Core {
         if self.is_instance_running(instance_id).await {
             return Err(Error::InstanceRunning(instance_id.to_owned()));
         }
+        // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
+        // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
+        // sumaría nada. No basta el `reconcile_sessions` de arriba, que se rinde
+        // entero si otra instancia tiene el registro ilegible. Va antes de abrir
+        // el juego: su `latest.log` nuevo falsearía el final estimado.
+        if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
+            tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
+        }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");
