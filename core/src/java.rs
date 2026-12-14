@@ -636,7 +636,7 @@ async fn fetch_package(
 // ---------------------------------------------------------------------------
 
 /// Descomprime un `.zip` o `.tar.gz` en `dest` (que debe existir).
-fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     let name = archive
         .file_name()
         .and_then(|n| n.to_str())
@@ -773,8 +773,20 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
                 .and_then(|t| t.to_str().map(str::to_owned))
                 .ok_or_else(|| Error::InvalidPath(format!("enlace sin destino: {rel:?}")))?;
             let src = safe_join(root, &target)?;
-            let _ = std::fs::remove_file(&out);
-            std::fs::hard_link(&src, &out).map_err(|e| Error::io(&out, e))?;
+            if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_symlink()) {
+                // Un enlace duro a un enlace simbólico sería el mismo enlace
+                // en otra carpeta, y su destino relativo apuntaría a otro
+                // sitio (quizá fuera de `root`). Se crea como enlace nuevo,
+                // validado desde su propia carpeta.
+                let link = std::fs::read_link(&src).map_err(|e| Error::io(&src, e))?;
+                let link = link
+                    .to_str()
+                    .ok_or_else(|| Error::InvalidPath(format!("enlace sin destino: {rel:?}")))?;
+                make_symlink(root, &out, link)?;
+            } else {
+                let _ = std::fs::remove_file(&out);
+                std::fs::hard_link(&src, &out).map_err(|e| Error::io(&out, e))?;
+            }
         } else if kind.is_file() {
             entry.unpack(&out).map_err(|e| Error::io(&out, e))?;
         }
@@ -1839,3 +1851,6 @@ mod props {
         }
     }
 }
+
+#[cfg(test)]
+mod props_extraccion;
