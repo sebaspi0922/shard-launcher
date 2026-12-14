@@ -29,7 +29,7 @@ use cache::ProbeCache;
 
 /// API de Adoptium (Eclipse Temurin).
 const ADOPTIUM_API: &str = "https://api.adoptium.net";
-const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Profundidad máxima al buscar `bin/java` dentro de una Java gestionada
 /// (en macOS vive en `Contents/Home/bin/java`).
 const BIN_SEARCH_DEPTH: u32 = 3;

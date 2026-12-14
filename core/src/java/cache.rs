@@ -442,17 +442,68 @@ mod tests {
         }
     }
 
-    /// Sondea con la caché reintentando si el kernel responde ETXTBSY.
-    async fn probar(cache: &ProbeCache, bin: &Path) -> Result<JavaInstall> {
-        for _ in 0..40 {
-            match cache.probe(bin).await {
-                Err(crate::Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+    /// Cuánto se insiste con ETXTBSY: más que un sondeo entero, para que una
+    /// máquina lenta no deje a un lado del test sin respuesta.
+    fn plazo_etxtbsy() -> Duration {
+        crate::java::PROBE_TIMEOUT * 3
+    }
+
+    /// Repite `f` mientras el kernel responda ETXTBSY (un hilo vecino acaba de
+    /// lanzar otro proceso con el archivo abierto), hasta `plazo`. Los dos
+    /// lados de una comparación usan este mismo criterio.
+    async fn sin_etxtbsy<T, F, Fut>(plazo: Duration, mut f: F) -> Result<T>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<T>>,
+    {
+        let limite = tokio::time::Instant::now() + plazo;
+        loop {
+            match f().await {
+                Err(crate::Error::Io { source, .. })
+                    if source.raw_os_error() == Some(26)
+                        && tokio::time::Instant::now() < limite =>
+                {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }
                 otro => return otro,
             }
         }
-        cache.probe(bin).await
+    }
+
+    /// Sondea con la caché reintentando si el kernel responde ETXTBSY.
+    async fn probar(cache: &ProbeCache, bin: &Path) -> Result<JavaInstall> {
+        sin_etxtbsy(plazo_etxtbsy(), || cache.probe(bin)).await
+    }
+
+    /// Sondea sin caché, con el mismo criterio de reintento que `probar`.
+    async fn sondear_real(bin: &Path) -> Result<JavaInstall> {
+        sin_etxtbsy(plazo_etxtbsy(), || crate::java::probe(bin)).await
+    }
+
+    fn etxtbsy() -> crate::Error {
+        crate::Error::Io {
+            path: PathBuf::from("java"),
+            source: std::io::Error::from_raw_os_error(26),
+        }
+    }
+
+    // Con la hora parada: cientos de vueltas de 25 ms sin esperar de verdad.
+    #[tokio::test(start_paused = true)]
+    async fn etxtbsy_se_reintenta_mas_de_un_segundo() {
+        let mut quedan = 200;
+        let r = sin_etxtbsy(plazo_etxtbsy(), || {
+            quedan -= 1;
+            let fallo = quedan > 0;
+            async move { if fallo { Err(etxtbsy()) } else { Ok(7) } }
+        })
+        .await;
+        assert_eq!(r.unwrap(), 7);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn etxtbsy_sin_fin_acaba_devolviendo_el_error() {
+        let r: Result<()> = sin_etxtbsy(Duration::from_secs(1), || async { Err(etxtbsy()) }).await;
+        assert!(matches!(r, Err(crate::Error::Io { .. })), "{r:?}");
     }
 
     async fn caché(dir: &Path) -> ProbeCache {
@@ -737,10 +788,12 @@ mod tests {
         for _ in 0..3 {
             // Cada lanzamiento abre el núcleo de nuevo, como el proceso `shard`.
             let core = abrir().await;
-            for _ in 0..40 {
+            // Se insiste hasta el plazo: un ETXTBSY suelto no es "sin Java".
+            let limite = tokio::time::Instant::now() + plazo_etxtbsy();
+            while tokio::time::Instant::now() < limite {
                 match core.find_java_with(21, &busqueda).await {
-                    Ok(found) if found.is_some() => {
-                        vistas.push(found.unwrap());
+                    Ok(Some(found)) => {
+                        vistas.push(found);
                         break;
                     }
                     _ => tokio::time::sleep(Duration::from_millis(25)).await,
@@ -849,16 +902,7 @@ mod tests {
                             c = caché(dir.path()).await;
                         }
                         Paso::Sondear => {
-                            let real = loop {
-                                match crate::java::probe(&java.bin).await {
-                                    Err(crate::Error::Io { source, .. })
-                                        if source.raw_os_error() == Some(26) =>
-                                    {
-                                        tokio::time::sleep(Duration::from_millis(25)).await;
-                                    }
-                                    otro => break otro.ok(),
-                                }
-                            };
+                            let real = sondear_real(&java.bin).await.ok();
                             let con_cache = probar(&c, &java.bin).await.ok();
                             // Mismo resultado, también cuando la Java ya no se puede ejecutar.
                             prop_assert_eq!(con_cache, real);
