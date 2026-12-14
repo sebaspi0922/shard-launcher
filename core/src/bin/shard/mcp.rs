@@ -500,17 +500,30 @@ impl Shard {
     async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
         let r = async {
             let id = self.id(&a.instance).await?;
-            // El núcleo hace el backup solo si algo cambia y justo antes de tocarlo.
-            let mut backup = None;
-            match self
-                .core
-                .content()
-                .set_enabled_with_backup(&id, &a.file, a.enabled, &mut backup)
-                .await
-            {
-                Ok(result) => Ok(WithBackup { backup, result }),
-                Err(error) => Err(Failed { error, backup }),
+            // El núcleo no hace backup al activar o desactivar (la UI y la CLI
+            // lo hacen a cada clic); aquí sí, porque lo pide un agente. Antes
+            // del backup: un archivo que no existe o que ya está así no cambia
+            // nada.
+            let current = self.core.find_content(&id, &a.file).await?;
+            if current.enabled == a.enabled {
+                return Ok(WithBackup {
+                    backup: None,
+                    result: current,
+                });
             }
+            let what = if a.enabled { "activar" } else { "desactivar" };
+            let backup = self
+                .backup(&id, &format!("antes de {what} {}", a.file))
+                .await?;
+            let result = self
+                .core
+                .set_content_enabled(&id, &a.file, a.enabled)
+                .await
+                .map_err(Failed::after(&backup))?;
+            Ok(WithBackup {
+                backup: Some(backup),
+                result,
+            })
         }
         .await;
         done_after(r)
