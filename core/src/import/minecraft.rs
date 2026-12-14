@@ -19,7 +19,7 @@ use super::common::{
 use crate::fsutil::{blocking, mtime_secs, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings,
+    WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::paths::single_segment;
@@ -471,6 +471,8 @@ pub struct DotMinecraftReport {
 }
 
 struct Work {
+    /// Slug del nombre, del que salió `plan.new_id` (`base` o `base-N`).
+    base: String,
     tree: Tree,
     version_dir: Option<(PathBuf, Tree)>,
 }
@@ -503,7 +505,9 @@ impl Core {
         mut report: DotMinecraftReport,
         work: Work,
     ) -> Result<DotMinecraftReport> {
-        report.plan.new_id = self.reserve_planned_id(&report.plan.new_id).await?;
+        report.plan.new_id = self
+            .reserve_planned_id(&report.plan.new_id, &work.base)
+            .await?;
         let total = work.tree.files + work.version_dir.as_ref().map_or(0, |(_, t)| t.files);
         let progress = std::sync::Arc::new(Progress::new(self.inner.events.clone(), total));
         let inst_dir = self.paths().instance_dir(&report.plan.new_id)?;
@@ -638,7 +642,8 @@ fn plan(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .map_or_else(|| format!("Minecraft {}", game.mc), str::to_owned);
-    let new_id = alloc_id(paths, &name, &mut HashSet::new())?;
+    let base = slugify(&name);
+    let new_id = alloc_id(paths, &base, &mut HashSet::new())?;
 
     let plan = DotMinecraftPlan {
         source,
@@ -651,7 +656,14 @@ fn plan(
         copies_version_dir: version_dir.is_some(),
         warnings,
     };
-    Ok((plan, Work { tree, version_dir }))
+    Ok((
+        plan,
+        Work {
+            base,
+            tree,
+            version_dir,
+        },
+    ))
 }
 
 /// Versión de la instancia: la pedida o, por defecto, la del perfil usado
@@ -818,6 +830,53 @@ mod no_pisa {
     #[tokio::test]
     async fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
         caso(true).await;
+    }
+
+    /// Un nombre que acaba en número sigue desde su propio id: `survival-2024` ocupado da
+    /// `survival-2024-2` (como al crear), no `survival-2025`.
+    #[tokio::test]
+    async fn nombre_acabado_en_numero_sigue_desde_su_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        escribir(
+            &src.join("versions/1.20.1/1.20.1.json"),
+            r#"{"id":"1.20.1","type":"release"}"#,
+        );
+        escribir(&src.join("options.txt"), "fov:70");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let mut opts = DotMinecraftImport::new(&src);
+        opts.name = Some("Survival 2024".into());
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert_eq!(plan.new_id, "survival-2024");
+
+        let suya = core
+            .create_instance(NewInstance {
+                name: "Survival 2024".into(),
+                game: GameVersion {
+                    mc: "1.21".into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(suya.id, "survival-2024");
+
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        let r = core.run_planned_dot_minecraft(report, work).await.unwrap();
+        assert_eq!(r.imported.as_deref(), Some("survival-2024-2"));
     }
 }
 

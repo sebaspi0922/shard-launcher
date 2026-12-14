@@ -19,7 +19,7 @@ use super::common::{
 use crate::fsutil::{blocking, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings,
+    WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -323,6 +323,8 @@ pub struct PrismReport {
 struct InstWork {
     info: PrismInstanceInfo,
     new_id: String,
+    /// Slug del nombre, del que salió `new_id` (`base` o `base-N`).
+    base: String,
     original_id: String,
     tree: Tree,
 }
@@ -382,7 +384,7 @@ impl Core {
         iw: &InstWork,
         progress: &Arc<Progress>,
     ) -> Result<(String, u64)> {
-        let id = self.reserve_planned_id(&iw.new_id).await?;
+        let id = self.reserve_planned_id(&iw.new_id, &iw.base).await?;
         let inst_dir = self.paths().instance_dir(&id)?;
         let result = self
             .import_prism_instance_inner(iw, &id, progress, &inst_dir)
@@ -542,6 +544,7 @@ fn plan(
         planned.bytes = tree.bytes;
         work.push(InstWork {
             new_id: planned.new_id.clone(),
+            base: slugify(&inst.name),
             original_id,
             info: inst,
             tree,

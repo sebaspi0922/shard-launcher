@@ -25,7 +25,7 @@ pub use crate::content::{ContentFile, ContentIndex};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings,
+    WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::paths::{Paths, safe_join, single_segment};
@@ -224,7 +224,7 @@ impl Core {
     ) -> Result<(String, Done)> {
         // `reserve_planned_id` también exige que `backups/<id>` no exista: lo que haya ahí
         // tras reservar es de esta importación.
-        let id = self.reserve_planned_id(&iw.new_id).await?;
+        let id = self.reserve_planned_id(&iw.new_id, &iw.base).await?;
         let inst_dir = self.paths().instance_dir(&id)?;
         let backups_dst = self.paths().backups_dir().join(single_segment(&id)?);
         let result = self
@@ -638,6 +638,8 @@ struct InstWork {
     raw: RoxyInstance,
     original_id: String,
     new_id: String,
+    /// Slug del que salió `new_id` (`base` o `base-N`).
+    base: String,
     entries: Vec<Entry>,
     backups: Vec<BackupFile>,
     icon_src: Option<PathBuf>,
@@ -829,7 +831,8 @@ fn scan_instance(
         return Ok(());
     }
 
-    let new_id = alloc_id(paths, strip_epoch(&original_id), reserved)?;
+    let base = slugify(strip_epoch(&original_id));
+    let new_id = alloc_id(paths, &base, reserved)?;
     let filter = instance_filter(opts.skip_logs);
     let entries = walk_tree(dir, &filter, Links::KeepInside, &mut plan.warnings)
         .map_err(|e| Error::io(dir, e))?;
@@ -851,6 +854,7 @@ fn scan_instance(
         raw,
         original_id,
         new_id,
+        base,
         entries,
         backups,
         icon_src,
