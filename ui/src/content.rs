@@ -244,14 +244,6 @@ impl Search {
     }
 }
 
-/// `NumberFormat.compact` (es/en) para cualquier número.
-pub fn compact(lang: &str, n: u64) -> String {
-    crate::home::compact(lang, n)
-}
-
-const MONTHS_ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
-const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /// `formatDate` (DateFormat.yMMMd) de una fecha ISO: «7 oct 2026» o
 /// «Oct 7, 2026». Solo mira la fecha (como `DateTime.tryParse`, sin pasar a
 /// hora local). `None` si no se entiende.
@@ -262,26 +254,7 @@ pub fn format_date(lang: &str, iso: &str) -> Option<String> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }
-    Some(if lang == "es" { format!("{day} {} {y}", MONTHS_ES[m - 1]) } else { format!("{} {day}, {y}", MONTHS_EN[m - 1]) })
-}
-
-/// `formatBytes`: «512 B», «12 KB», «1,1 MB», «2 GB».
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    let b = bytes as f64;
-    let one = |v: f64| {
-        let s = format!("{:.1}", (v * 10.0).round() / 10.0);
-        let s = s.strip_suffix(".0").unwrap_or(&s).to_owned();
-        if lang == "es" { s.replace('.', ",") } else { s }
-    };
-    if b < 1024.0 {
-        format!("{bytes} B")
-    } else if b < 1024.0 * 1024.0 {
-        format!("{} KB", (b / 1024.0).round())
-    } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{} MB", one(b / (1024.0 * 1024.0)))
-    } else {
-        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
-    }
+    Some(if lang == "es" { format!("{day} {} {y}", i18n::MONTHS_ES[m - 1]) } else { format!("{} {day}, {y}", i18n::MONTHS_EN[m - 1]) })
 }
 
 /// `loaderName` (format.dart).
@@ -329,7 +302,7 @@ pub fn version_meta(lang: &str, v: &Version) -> String {
         parts.push(d);
     }
     if v.file_size > 0 {
-        parts.push(format_bytes(lang, v.file_size));
+        parts.push(i18n::format_bytes(lang, v.file_size));
     }
     parts.join("  ·  ")
 }
@@ -569,10 +542,6 @@ pub struct Content {
     versions: Rc<VecModel<SheetVersion>>,
 }
 
-fn color(c: art::Rgba) -> slint::Color {
-    slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
-}
-
 /// Icono de instancia (iniciales y degradado) para la UI.
 pub fn instance_badge(r: &Record) -> InstanceItem {
     let (from, to) = art::icon_colors(&r.id);
@@ -582,8 +551,8 @@ pub fn instance_badge(r: &Record) -> InstanceItem {
         mc: r.mc.as_str().into(),
         loader: r.loader.as_str().into(),
         initials: art::initials(&r.name).into(),
-        icon_from: color(from),
-        icon_to: color(to),
+        icon_from: from.into(),
+        icon_to: to.into(),
         launch: LaunchState::default(),
         ..Default::default()
     }
@@ -597,8 +566,8 @@ pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
         label: r.name.as_str().into(),
         subtitle: version_line(lang, &r.mc, &r.loader).into(),
         lead_initials: art::initials(&r.name).into(),
-        lead_from: color(from),
-        lead_to: color(to),
+        lead_from: from.into(),
+        lead_to: to.into(),
         ..Default::default()
     }
 }
@@ -753,6 +722,7 @@ impl Content {
 
     fn fetch(&self, generation: u64, offset: u32) {
         let f = self.search.borrow().filters.clone();
+        crate::stamp!("search_fetch", "gen={generation} offset={offset} q={}", f.text.chars().count());
         self.actions.search(&f, offset, generation);
     }
 
@@ -770,6 +740,7 @@ impl Content {
         }
         let generation = self.search.borrow_mut().set_filters(f);
         let Some(g) = generation else { return };
+        crate::stamp!("search_filters", "gen={g} debounce={}", u8::from(debounce));
         if let Some(ui) = self.ui() {
             let st = ui.global::<ContentState>();
             st.set_scroll_serial(st.get_scroll_serial() + 1);
@@ -816,8 +787,19 @@ impl Content {
 
     /// Respuesta de [`ContentActions::search`].
     pub fn page(&self, generation: u64, result: Result<Page, Failure>) {
+        crate::stamp!(
+            "search_page",
+            "gen={generation} vigente={} ok={} n={}",
+            u8::from(self.search.borrow().generation() == generation),
+            u8::from(result.is_ok()),
+            result.as_ref().map_or(0, |p| p.items.len())
+        );
         if self.search.borrow_mut().page(generation, result) {
             self.request_icons();
+            // Todos los iconos ya estaban en memoria: no hay nada que esperar.
+            if crate::timing::enabled() && self.icons_pending() == 0 {
+                crate::stamp!("search_icons_done", "cache=1");
+            }
             self.refresh();
         }
     }
@@ -1210,6 +1192,11 @@ impl Content {
 
     // --- Iconos ---
 
+    /// Iconos pedidos que aún no llegaron (solo para los sellos de `timing`).
+    fn icons_pending(&self) -> usize {
+        self.icons.borrow().values().filter(|i| i.as_ref().is_some_and(|i| i.source.is_none())).count()
+    }
+
     fn request_icons(&self) {
         let mut urls: Vec<String> = self.search.borrow().items.iter().filter_map(|p| p.icon_url.clone()).collect();
         if let Some(s) = self.sheet.borrow().as_ref()
@@ -1229,6 +1216,9 @@ impl Content {
     /// Resultado de [`ContentActions::load_icon`] (`None` = sin icono).
     pub fn icon_loaded(&self, url: &str, icon: Option<Rgba>) {
         self.icons.borrow_mut().insert(url.into(), icon.map(|i| Icon { source: Some(i), scaled: HashMap::new() }));
+        if crate::timing::enabled() && self.icons_pending() == 0 {
+            crate::stamp!("search_icons_done", "cache=0 n={}", self.icons.borrow().len());
+        }
         self.refresh();
     }
 
@@ -1255,15 +1245,15 @@ impl Content {
             title: p.title.as_str().into(),
             author: p.author.as_deref().map(|a| message(lang, "byAuthor", &[("author", a)])).unwrap_or_default().into(),
             description: p.description.as_str().into(),
-            downloads: compact(lang, p.downloads).into(),
-            follows: compact(lang, p.follows).into(),
+            downloads: crate::home::compact(lang, p.downloads).into(),
+            follows: crate::home::compact(lang, p.follows).into(),
             cat1: p.categories.first().cloned().unwrap_or_default().into(),
             cat2: p.categories.get(1).cloned().unwrap_or_default().into(),
             has_icon: icon.is_some(),
             icon: icon.unwrap_or_default(),
             initials: art::initials(&p.title).into(),
-            icon_from: color(from),
-            icon_to: color(to),
+            icon_from: from.into(),
+            icon_to: to.into(),
             installed: installed.contains(&p.id),
             busy: self.busy.borrow().contains(&p.id),
             pack: p.kind() == "modpack",
@@ -1541,19 +1531,11 @@ mod tests {
     }
 
     #[test]
-    fn fechas_y_tamanos_como_intl() {
+    fn fechas_como_intl() {
         assert_eq!(format_date("es", "2026-10-07T00:00:00.000").as_deref(), Some("7 oct 2026"));
         assert_eq!(format_date("es", "2026-09-15T00:00:00Z").as_deref(), Some("15 sept 2026"));
         assert_eq!(format_date("en", "2026-08-31").as_deref(), Some("Aug 31, 2026"));
         assert_eq!(format_date("es", "mañana"), None);
-        assert_eq!(format_bytes("es", 1_200_000), "1,1 MB");
-        assert_eq!(format_bytes("es", 1_080_000), "1 MB");
-        assert_eq!(format_bytes("en", 1_200_000), "1.1 MB");
-        assert_eq!(format_bytes("es", 500), "500 B");
-        assert_eq!(format_bytes("es", 12_400), "12 KB");
-        assert_eq!(compact("es", 98_400_000), "98,4\u{a0}M");
-        assert_eq!(compact("es", 1_093_333), "1,09\u{a0}M");
-        assert_eq!(compact("es", 568_888), "569\u{a0}mil");
     }
 
     #[test]
