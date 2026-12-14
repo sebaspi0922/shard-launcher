@@ -491,8 +491,10 @@ impl Controller {
     }
 
     pub fn set_instances(&self, list: Vec<Record>) {
+        let n = list.len();
         self.model.borrow_mut().set_all(list);
         self.refresh();
+        crate::timing::ready(n);
         // El nombre de la instancia del aviso puede haber llegado ahora.
         self.refresh_notices();
     }
@@ -518,6 +520,14 @@ impl Controller {
     pub fn restore_game(&self, id: &str, game_id: u64) {
         self.model.borrow_mut().launches.restore(id, game_id);
         self.refresh();
+    }
+
+    /// Instancias con una partida viva de otro proceso (ver `Launches::sync_external`).
+    /// Solo repinta si cambió algo: se llama cada pocos segundos para siempre.
+    pub fn sync_external_games(&self, running: &[String]) {
+        if self.model.borrow_mut().launches.sync_external(running) {
+            self.refresh();
+        }
     }
 
     /// Aviso breve abajo (SnackBar), 4 s.

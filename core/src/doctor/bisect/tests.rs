@@ -257,6 +257,141 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
     );
 }
 
+/// Si el dueño de la bisección murió pero el juego de prueba sigue vivo (la app
+/// cayó y el juego quedó suelto), `launch` se niega sin tocar nada: restaurar
+/// mods y `options.txt` bajo un juego vivo lo corrompería.
+#[cfg(unix)]
+#[tokio::test]
+async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
+    let (_tmp, core, id, game) = setup().await;
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    as_if_owner_died(&core, &id);
+    std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+    std::fs::write(game.join("options.txt"), "de la prueba\n").unwrap();
+    // El juego de prueba, vivo y con su `game_dir` en la línea de comandos
+    // (`; :` evita que el shell haga exec de sleep y la pierda).
+    struct Vivo(std::process::Child);
+    impl Drop for Vivo {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let juego = Vivo(
+        std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :"])
+            .arg(&game)
+            .spawn()
+            .unwrap(),
+    );
+    let registro = crate::sessions::LaunchRecord {
+        started_at: crate::fsutil::now_secs(),
+        pid: Some(juego.0.id()),
+        running: true,
+        ended_at: None,
+    };
+    core.write_launch_record(&id, &registro).await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !core.is_instance_running(&id).await && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let err = core
+        .launch(&id, LaunchOptions::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InstanceRunning(_)), "{err:?}");
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar.disabled", "apagado.jar.disabled", "b.jar", "malo.jar"],
+        "no se reactivó nada"
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "de la prueba\n"
+    );
+    assert!(
+        core.bisect_dir(&id).unwrap().exists(),
+        "la instantánea sigue ahí"
+    );
+}
+
+/// Enlace duro al archivo actual: si luego se escribe encima, el enlace cambia
+/// con él; si se reemplaza por otro, conserva el contenido de antes. `None` si
+/// el sistema de archivos no admite enlaces duros.
+fn enlazar(path: &Path) -> Option<PathBuf> {
+    let link = path.with_extension("enlace");
+    std::fs::hard_link(path, &link).ok().map(|()| link)
+}
+
+#[tokio::test]
+async fn restaurar_los_ajustes_no_corta_el_archivo_que_habia() {
+    let (_tmp, core, id, game) = setup().await;
+    std::fs::write(game.join("optionsshaders.txt"), "shaderPack=a.zip\n").unwrap();
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    // El juego dejó ajustes rotos (como archivos nuevos) y el proceso murió.
+    let mut enlaces = Vec::new();
+    for f in ["options.txt", "optionsshaders.txt"] {
+        std::fs::remove_file(game.join(f)).unwrap();
+        std::fs::write(game.join(f), "roto\n").unwrap();
+        enlaces.extend(enlazar(&game.join(f)));
+    }
+    as_if_owner_died(&core, &id);
+
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::Restored
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "keys:modded\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("optionsshaders.txt")).unwrap(),
+        "shaderPack=a.zip\n"
+    );
+    // Lo de antes se reemplazó entero, no se pisó a medias.
+    for l in enlaces {
+        assert_eq!(std::fs::read_to_string(l).unwrap(), "roto\n");
+    }
+    assert!(!listing(&game).iter().any(|n| n.contains(".tmp")));
+}
+
+#[tokio::test]
+async fn cada_prueba_reemplaza_los_ajustes_sin_pisar_el_archivo() {
+    let (_tmp, core, id, game) = setup().await;
+    let mut enlace = None;
+    let mut pruebas = 0;
+    core.bisect_with(&id, async |_: &BTreeSet<String>| {
+        pruebas += 1;
+        if pruebas == 1 {
+            // El juego reescribe options.txt al arrancar.
+            std::fs::write(game.join("options.txt"), "keys:perdidas\n").unwrap();
+            enlace = enlazar(&game.join("options.txt"));
+        } else {
+            // La prueba siguiente parte de los ajustes de siempre...
+            assert_eq!(
+                std::fs::read_to_string(game.join("options.txt")).unwrap(),
+                "keys:modded\n"
+            );
+            // ...y lo que dejó la anterior sigue entero donde estuviera.
+            if let Some(l) = &enlace {
+                assert_eq!(std::fs::read_to_string(l).unwrap(), "keys:perdidas\n");
+            }
+        }
+        Ok(!game.join("mods/malo.jar").exists())
+    })
+    .await
+    .unwrap();
+    assert!(pruebas >= 2);
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "keys:modded\n"
+    );
+}
+
 // --- sonda -----------------------------------------------------------------------------
 
 fn log(tx: &tokio::sync::broadcast::Sender<Event>, game_id: u64, line: &str) {
