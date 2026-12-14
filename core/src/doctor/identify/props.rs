@@ -1,12 +1,13 @@
-//! Propiedades de la identificación por hash: leer por trozos da lo mismo que leer de una
-//! vez, sea cual sea el tamaño del archivo, sus espacios y cómo entreguen los bytes.
-//! También que se lea siempre por trozos: un lector sonda anota lo mayor que se le pide de
-//! una vez, y un archivo de ~300 KiB nunca se pide entero (el pico real de memoria lo mide,
-//! con un asignador que cuenta, `core/tests/identify_memoria.rs`).
+//! Propiedades de la identificación por hash: la huella de CurseForge leída por trozos da lo
+//! mismo que leerla de una vez, sea cual sea el tamaño del archivo, sus espacios y cómo
+//! entreguen los bytes; y `hash_file` da el SHA-1 y la huella del contenido.
+//! También que `fingerprint_reader` lea siempre por trozos: un lector sonda anota lo mayor
+//! que se le pide de una vez, y un archivo de ~300 KiB nunca se pide entero.
 //!
-//! Límite: `hash_file` solo abre el archivo y llama a `hash_reader`, que es lo que se prueba
-//! aquí. Que `hash_file` no vuelva a leer el archivo entero sin pasar por `hash_reader` lo
-//! vigila solo `identify_memoria` (un test de integración que ya existía), no estas propiedades.
+//! Límite: que `hash_file` no cargue el archivo entero (el SHA-1 en trozos de 64 KiB) lo mide
+//! solo `core/tests/identify_memoria.rs`, con un asignador que cuenta el pico real. Un archivo
+//! no puede devolver `Interrupted`, así que el reintento del SHA-1 no se prueba aquí: solo el
+//! de `fingerprint_reader`, con un lector que sí lo hace.
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
@@ -129,28 +130,26 @@ fn contenido_grande() -> impl Strategy<Value = Vec<u8>> {
 proptest! {
     #![proptest_config(config(48))]
 
-    /// Con un archivo de cientos de KiB, SHA-1 y huella se piden en trozos de 64 KiB como
-    /// mucho (nunca el contenido entero ni un buffer que crece), se lee todo, y el
-    /// resultado es el mismo.
+    /// Con un archivo de cientos de KiB, la huella se pide en trozos de 64 KiB como mucho
+    /// (nunca el contenido entero ni un buffer que crece), se lee todo, y el resultado es el
+    /// de la referencia, también si el lector no empieza en el principio.
     #[test]
-    fn hash_reader_lee_por_trozos_de_64_kib(
+    fn la_huella_se_lee_por_trozos_de_64_kib(
         datos in contenido_grande(),
-        con_huella in any::<bool>(),
         saltar in 0usize..200,
     ) {
         let saltar = saltar.min(datos.len());
         let util = datos.len() - saltar;
         let mut r = Sonda { inner: Cursor::new(datos.clone()), mayor_peticion: 0, entregado: 0 };
         r.inner.set_position(saltar as u64);
-        let (sha1, fp) = hash_reader(&mut r, con_huella).unwrap();
+        let fp = fingerprint_reader(&mut r).unwrap();
         prop_assert!(
             r.mayor_peticion <= 64 * 1024,
             "se pidió un buffer de {} bytes de una vez (archivo de {})", r.mayor_peticion, datos.len()
         );
         // Todo se leyó (cuántas pasadas haga, da igual: solo importa el tamaño de cada petición).
         prop_assert!(r.entregado >= util, "se entregaron {} de {util} bytes", r.entregado);
-        prop_assert_eq!(sha1, hex::encode(Sha1::digest(&datos[saltar..])));
-        prop_assert_eq!(fp, con_huella.then(|| referencia(&datos[saltar..])));
+        prop_assert_eq!(fp, referencia(&datos[saltar..]));
     }
 
     /// La huella por trozos es la de la referencia en memoria, con lecturas cortas,

@@ -79,10 +79,17 @@ proptest! {
     /// sospechoso, esté donde esté en la lista y comparta el prefijo que comparta. Si ese
     /// archivo está desactivado no se culpa a nadie: ni a él ni a otro por el prefijo.
     #[test]
-    fn suspected_mods_con_metadatos_culpa_al_del_id((ids, k) in ids_con_prefijo()) {
+    fn suspected_mods_con_metadatos_culpa_al_del_id(
+        (ids, k) in ids_con_prefijo(),
+        // El id del jar puede venir con mayúsculas; el del crash report va en minúsculas.
+        mayusculas in any::<bool>(),
+    ) {
         let (id, activo) = ids[k].clone();
         let files: Vec<ModFile> = ids.iter().map(|(i, e)| mod_file(&archivo(i), *e)).collect();
-        let jars = ids.iter().map(|(i, _)| meta(&archivo(i), i)).collect();
+        let jars = ids
+            .iter()
+            .map(|(i, _)| meta(&archivo(i), &if mayusculas { i.to_uppercase() } else { i.clone() }))
+            .collect();
         let input = loader_input(files, Some(jars), crash_sospechoso(&id));
         let esperado = archivo(&id);
         if activo {
@@ -185,6 +192,59 @@ fn jar_de_la_biblioteca(prefijo: &str) -> (Vec<ModFile>, Vec<JarMeta>) {
         });
     }
     (files, jars)
+}
+
+/// Casos fijos (no dependen del azar): un paquete que solo empieza como uno de la plataforma
+/// tiene dueño, y `javax.` es de la plataforma aunque `java.` sea otro prefijo.
+#[test]
+fn paquetes_parecidos_a_los_de_la_plataforma() {
+    let nombre = "modejemplo";
+    let propio = format!("{nombre}-1.5.0.jar");
+    for con_jars in [false, true] {
+        for raiz in ["kotlinx", "javaa", "javaxtra", "jdkx", "sunx", "orgx.lwjgl"] {
+            let (mut files, mut jars) = (Vec::new(), Vec::new());
+            // Una biblioteca de la plataforma delante, como en una traza real.
+            let (f, j) = jar_de_la_biblioteca("kotlin.");
+            files.extend(f);
+            jars.extend(j);
+            files.push(mod_file(&propio, true));
+            jars.push(meta(&propio, nombre));
+            let clase = format!("{raiz}.{nombre}.Main");
+            let input = DoctorInput {
+                mods: files.clone(),
+                jars: con_jars.then(|| jars.clone()),
+                ..Default::default()
+            };
+            for c in [clase.clone(), clase.replace('.', "/")] {
+                let dueno = class_owner(&input, &c).map(|m| m.file_name.as_str());
+                assert_eq!(dueno, Some(propio.as_str()), "{c} (con_jars = {con_jars})");
+            }
+            let crash = format!(
+                "---- Minecraft Crash Report ----\nDescription: Ticking\n\njava.lang.NullPointerException: boom\n\tat kotlin.collections.A.check(X.java:1)\n\tat {clase}.tick(Main.java:9)\n"
+            );
+            let d = mod_code_crash(&loader_input(files, con_jars.then_some(jars), crash))
+                .expect("hay un mod en la traza");
+            assert_eq!(d.params["mod_file"].as_str(), propio.as_str(), "{raiz}");
+        }
+        // `javax.` y `java.` son prefijos distintos y los dos son de la plataforma.
+        let (f, j) = jar_de_la_biblioteca("javax.");
+        let input = DoctorInput {
+            mods: f,
+            jars: con_jars.then_some(j),
+            ..Default::default()
+        };
+        for c in [
+            "javax.swing.JFrame",
+            "java.lang.String",
+            "javax/swing/JFrame",
+            "java/lang/String",
+        ] {
+            assert!(
+                class_owner(&input, c).is_none(),
+                "{c} (con_jars = {con_jars})"
+            );
+        }
+    }
 }
 
 proptest! {

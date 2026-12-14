@@ -254,20 +254,24 @@ proptest! {
     }
 
     /// «Duplicate mandatory mod ids» (Quilt): se nombra el id y se propone desactivar una de
-    /// las copias, fueran dos, tres o cuatro.
+    /// las copias, fueran dos, tres o cuatro. Una copia que ya está desactivada (y que el
+    /// log también nombra, y que por nombre sería la primera) no es candidata: ni se
+    /// propone desactivarla ni se cuenta entre las copias.
     #[test]
     fn quilt_ids_duplicados(
         id in "du[a-z]{3,8}",
         versiones in prop::collection::btree_set("[0-9]\\.[0-9]\\.[0-9]", 2..5),
     ) {
         let archivos: Vec<String> = versiones.iter().map(|v| format!("{id}-fabric-mc1.20.1-{v}.jar")).collect();
+        let apagado = format!("{id}-aaa-copia-fabric-mc1.20.1-0.0.1.jar");
         let mut texto = format!("-- Error 1 --\n\nDuplicate mandatory mod ids [{id}]\n");
-        for f in &archivos {
+        for f in archivos.iter().chain(std::iter::once(&apagado)) {
             texto.push_str(&format!("- <mods>/{f}\n"));
         }
         let ids: Vec<&str> = vec![];
         let mut input = entrada(texto, &ids);
         input.mods = archivos.iter().map(|f| ModFile { file_name: f.clone(), enabled: true }).collect();
+        input.mods.push(ModFile { file_name: apagado.clone(), enabled: false });
         let ds = analyze(&input);
         let d = ds.iter().find(|d| d.kind == "duplicate_mods").expect("se detecta");
         prop_assert_eq!(d.category, Category::ModConflict);
@@ -275,8 +279,9 @@ proptest! {
         let Some(FixAction::DisableMod { file_name }) = &d.fix else {
             return Err(TestCaseError::fail(format!("sin arreglo: {d:?}")));
         };
-        prop_assert!(archivos.contains(file_name));
+        prop_assert!(archivos.contains(file_name), "se propone {file_name}");
         let listados = d.params.get("files").cloned().unwrap_or_default();
+        prop_assert!(!listados.contains(apagado.as_str()), "se lista la desactivada: {}", listados);
         for f in &archivos {
             prop_assert!(listados.contains(f.as_str()), "falta {} en {}", f, listados);
         }

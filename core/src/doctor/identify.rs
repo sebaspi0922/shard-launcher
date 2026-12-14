@@ -111,35 +111,25 @@ async fn hash_file(path: &Path, want_fingerprint: bool) -> Result<(String, Optio
     blocking(move || {
         let io = |e| Error::io(&path, e);
         let mut f = std::fs::File::open(&path).map_err(io)?;
-        hash_reader(&mut f, want_fingerprint).map_err(io)
+        let mut sha1 = Sha1::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match f.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => sha1.update(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(io(e)),
+            }
+        }
+        let fp = if want_fingerprint {
+            f.rewind().map_err(io)?;
+            Some(fingerprint_reader(&mut f).map_err(io)?)
+        } else {
+            None
+        };
+        Ok((hex::encode(sha1.finalize()), fp))
     })
     .await
-}
-
-/// SHA-1 de lo que queda por leer y, si se pide, su huella de CurseForge, siempre
-/// en trozos de 64 KiB (nunca el contenido entero en memoria).
-fn hash_reader<R: Read + Seek>(
-    r: &mut R,
-    want_fingerprint: bool,
-) -> std::io::Result<(String, Option<u32>)> {
-    let start = r.stream_position()?;
-    let mut sha1 = Sha1::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        match r.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => sha1.update(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    let fp = if want_fingerprint {
-        r.seek(std::io::SeekFrom::Start(start))?;
-        Some(fingerprint_reader(r)?)
-    } else {
-        None
-    };
-    Ok((hex::encode(sha1.finalize()), fp))
 }
 
 fn is_identifiable(item: &InstalledContent) -> bool {
