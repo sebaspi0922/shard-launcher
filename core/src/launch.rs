@@ -23,8 +23,10 @@ pub const LAUNCHER_NAME: &str = "shard";
 /// Primer argumento con el que el ejecutable actual hace de relé del log en
 /// las partidas desacopladas; quien lo reciba debe llamar a [`run_log_relay`].
 pub const LOG_RELAY_ARG: &str = "__mask-log";
-/// El token llega al relé por el entorno, no por la línea de comandos.
-const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
+/// El token llega al relé por el entorno, no por la línea de comandos. Pública
+/// para que las pruebas del relé no copien el nombre.
+#[doc(hidden)]
+pub const LOG_RELAY_SECRET_ENV: &str = "SHARD_LOG_SECRET";
 const MIN_HEAP_MB: u32 = 512;
 const KEPT_LOGS: usize = 10;
 
@@ -1109,6 +1111,17 @@ mod props {
         }
     }
 
+    /// Tokens: hexadecimales cortos (con repeticiones fáciles de pegar entre
+    /// sí), de alfabeto JWT (base64url y `.`) y a veces tan largos como un
+    /// JWT de verdad, que ninguna ventana ni arrastre de tamaño fijo cubre.
+    fn token() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => "[0-9a-f]{6,40}",
+            3 => "[A-Za-z0-9._-]{6,40}",
+            1 => "[A-Za-z0-9._-]{300,1500}",
+        ]
+    }
+
     fn armar(pieces: &[Pieza], secret: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         for p in pieces {
@@ -1194,7 +1207,7 @@ mod props {
         /// del token y ruido con sus mismos caracteres (`aaab123` con `aab123`).
         #[test]
         fn el_rele_solo_cambia_el_token(
-            secret in "[0-9a-f]{6,40}",
+            secret in token(),
             pieces in prop::collection::vec(any::<Pieza>(), 0..24),
             cap in 1usize..9,
             read_sizes in prop::collection::vec(1usize..9, 1..6),

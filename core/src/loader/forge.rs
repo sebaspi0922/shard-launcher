@@ -1356,6 +1356,12 @@ mod props {
             let data: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect();
             check_entry(limit, &data, stored)?;
         }
+    }
+
+    proptest! {
+        // Pocos casos: cada uno comprime y lee MiB, y el fallo no depende del
+        // límite ni del tamaño exactos.
+        #![proptest_config(config(24))]
 
         /// Y una bomba: unos KiB comprimidos, MiB descomprimidos.
         #[test]

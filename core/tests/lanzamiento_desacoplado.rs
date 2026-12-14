@@ -35,6 +35,9 @@ fn main() {
         juego_falso(&args);
         return;
     }
+    if !args_piden_la_prueba(&args[1..]) {
+        return;
+    }
     for token in [
         "MC_TOKEN_1",
         "aab123aab12",
@@ -46,15 +49,63 @@ fn main() {
             .build()
             .unwrap();
         rt.block_on(la_salida_del_juego_llega_al_log_sin_el_token(token));
-        println!(
-            "test la_salida_del_juego_llega_al_log_sin_el_token ({token}) ... ok ({:?})",
-            ini.elapsed()
-        );
+        println!("test {PRUEBA} ({token}) ... ok ({:?})", ini.elapsed());
     }
 }
 
-/// Lo que haría el juego: cada argumento por stdout y por stderr, y el último
-/// (el token, véase `minecraftArguments`) otra vez en stdout sin salto final.
+const PRUEBA: &str = "la_salida_del_juego_llega_al_log_sin_el_token";
+
+/// Sin el arnés de libtest este binario no entiende `--list` ni los filtros:
+/// se encarga aquí. Devuelve si hay que correr la prueba (con `--list` solo
+/// la nombra, y con un filtro que no la alcanza, o `--ignored`, no la corre).
+fn args_piden_la_prueba(args: &[String]) -> bool {
+    // Opciones de libtest que llevan su valor en el argumento siguiente.
+    const CON_VALOR: [&str; 6] = [
+        "--test-threads",
+        "--format",
+        "--color",
+        "--logfile",
+        "--shuffle-seed",
+        "-Z",
+    ];
+    let (mut listar, mut exacto, mut ignoradas) = (false, false, false);
+    let (mut filtros, mut saltar) = (Vec::new(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--list" => listar = true,
+            "--exact" => exacto = true,
+            "--ignored" => ignoradas = true,
+            "--skip" => saltar.extend(it.next()),
+            a if CON_VALOR.contains(&a) => {
+                it.next();
+            }
+            a if a.starts_with('-') => {}
+            filtro => filtros.push(filtro),
+        }
+    }
+    let coincide = |f: &&str| {
+        if exacto {
+            *f == PRUEBA
+        } else {
+            PRUEBA.contains(f)
+        }
+    };
+    let elegida = !ignoradas
+        && (filtros.is_empty() || filtros.iter().any(coincide))
+        && !saltar.iter().any(|f| PRUEBA.contains(f.as_str()));
+    if listar {
+        if elegida {
+            println!("{PRUEBA}: test");
+        }
+        return false;
+    }
+    elegida
+}
+
+/// Lo que haría el juego: cada argumento por stdout y por stderr, y el token
+/// (lo que sigue a `--accessToken`, véase `minecraftArguments`) otra vez en
+/// stdout sin salto final. Si hay más argumentos detrás, da igual.
 fn juego_falso(args: &[String]) {
     use std::io::Write;
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
@@ -62,7 +113,12 @@ fn juego_falso(args: &[String]) {
         out.write_all(format!("out: {a}\n").as_bytes()).unwrap();
         err.write_all(format!("err: {a}\n").as_bytes()).unwrap();
     }
-    write!(out, "{SIN_SALTO}{}", args.last().unwrap()).unwrap();
+    let token = args
+        .iter()
+        .position(|a| a == "--accessToken")
+        .and_then(|i| args.get(i + 1))
+        .expect("el lanzamiento no pasó --accessToken <token>");
+    write!(out, "{SIN_SALTO}{token}").unwrap();
     out.flush().unwrap();
 }
 

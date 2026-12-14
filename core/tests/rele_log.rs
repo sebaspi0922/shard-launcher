@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use lcore::launch::LOG_RELAY_ARG;
+use lcore::launch::{LOG_RELAY_ARG, LOG_RELAY_SECRET_ENV};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
@@ -35,6 +35,16 @@ fn pieza() -> impl Strategy<Value = Pieza> {
         3 => any::<prop::sample::Index>().prop_map(Pieza::Prefijo),
         3 => prop::collection::vec(any::<prop::sample::Index>(), 0..8).prop_map(Pieza::DelToken),
         2 => prop::collection::vec(any::<u8>(), 0..24).prop_map(Pieza::Bytes),
+    ]
+}
+
+/// Tokens como los de verdad (JWT: base64url y `.`), cortos o de cientos de
+/// caracteres; también hexadecimales, con más repeticiones entre sí.
+fn token() -> impl Strategy<Value = String> {
+    prop_oneof![
+        3 => "[0-9a-f]{6,40}",
+        3 => "[A-Za-z0-9._-]{6,40}",
+        1 => "[A-Za-z0-9._-]{300,1500}",
     ]
 }
 
@@ -75,7 +85,7 @@ proptest! {
     /// con `***` donde estaba el token.
     #[test]
     fn el_rele_no_deja_pasar_el_token(
-        secret in "[0-9a-f]{6,40}",
+        secret in token(),
         pieces in prop::collection::vec(pieza(), 0..16),
         chunk in 1usize..40,
     ) {
@@ -90,7 +100,7 @@ proptest! {
         let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
             .arg(LOG_RELAY_ARG)
             .arg(&log)
-            .env("SHARD_LOG_SECRET", &secret)
+            .env(LOG_RELAY_SECRET_ENV, &secret)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
