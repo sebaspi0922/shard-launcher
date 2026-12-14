@@ -144,27 +144,6 @@ pub fn unknown(items: &[Item]) -> usize {
     listed(items).filter(|c| c.source == "unknown").count()
 }
 
-/// `formatBytes` (format.dart): «512 B», «760 KB», «2,2 MB», «1,5 GB».
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    const K: f64 = 1024.0;
-    let b = bytes as f64;
-    // NumberFormat('0.#'): una cifra decimal como mucho, el medio hacia
-    // arriba.
-    let one = |x: f64| {
-        let t = (x * 10.0).round() as u64;
-        if t.is_multiple_of(10) { format!("{}", t / 10) } else { format!("{}{}{}", t / 10, i18n::decimal(lang), t % 10) }
-    };
-    if b < K {
-        format!("{bytes} B")
-    } else if b < K * K {
-        format!("{} KB", (b / K).round() as u64)
-    } else if b < K * K * K {
-        format!("{} MB", one(b / (K * K)))
-    } else {
-        format!("{} GB", one(b / (K * K * K)))
-    }
-}
-
 /// Segunda línea de la fila: archivo (si hay nombre de proyecto), versión y
 /// tamaño (si no es carpeta).
 pub fn details(lang: &str, c: &Item) -> String {
@@ -176,7 +155,7 @@ pub fn details(lang: &str, c: &Item) -> String {
         parts.push(v.clone());
     }
     if !c.is_dir {
-        parts.push(format_bytes(lang, c.size));
+        parts.push(i18n::format_bytes(lang, c.size));
     }
     parts.join("  ·  ")
 }
@@ -867,18 +846,6 @@ mod tests {
             size: 0,
             is_dir: false,
         }
-    }
-
-    #[test]
-    fn tamanos_como_format_bytes() {
-        assert_eq!(format_bytes("es", 512), "512 B");
-        assert_eq!(format_bytes("es", 760 * 1024), "760 KB");
-        assert_eq!(format_bytes("es", 2210 * 1024), "2,2 MB");
-        assert_eq!(format_bytes("en", 2210 * 1024), "2.2 MB");
-        assert_eq!(format_bytes("es", 6020 * 1024), "5,9 MB");
-        // '0.#': sin decimal si es redondo.
-        assert_eq!(format_bytes("es", 2 * 1024 * 1024), "2 MB");
-        assert_eq!(format_bytes("es", 3 * 1024 * 1024 * 1024 / 2), "1,5 GB");
     }
 
     #[test]

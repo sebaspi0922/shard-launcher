@@ -300,7 +300,6 @@ impl Trash {
 
 fn item(t: &Trashed, now: i64, busy: Option<&Busy>) -> TrashItem {
     let (from, to) = art::icon_colors(&t.id);
-    let color = |c: art::Rgba| slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8);
     TrashItem {
         trash_id: t.trash_id.as_str().into(),
         name: t.name.as_str().into(),
@@ -310,8 +309,8 @@ fn item(t: &Trashed, now: i64, busy: Option<&Busy>) -> TrashItem {
         ago: (now - t.deleted_at).clamp(0, i32::MAX as i64) as i32,
         days_left: days_left(t.deleted_at, now) as i32,
         initials: art::initials(&t.name).into(),
-        icon_from: color(from),
-        icon_to: color(to),
+        icon_from: from.into(),
+        icon_to: to.into(),
         busy: matches!(busy, Some(Busy::All)) || busy == Some(&Busy::One(t.trash_id.clone())),
     }
 }
