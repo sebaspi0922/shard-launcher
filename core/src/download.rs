@@ -54,7 +54,7 @@ pub async fn is_valid(task: &DownloadTask, verify: Verify) -> bool {
     match (verify, &task.sha1) {
         (Verify::Full, Some(expected)) => sha1_file(&task.dest)
             .await
-            .is_ok_and(|h| h.eq_ignore_ascii_case(expected)),
+            .is_ok_and(|h| h.eq_ignore_ascii_case(expected.trim())),
         _ => true,
     }
 }
@@ -110,7 +110,7 @@ where
             Ok(()) => return Ok(()),
             Err(e) => {
                 let retry = is_retryable(&e);
-                tracing::debug!(url, attempt = n, error = %e, "descarga fallida");
+                tracing::debug!(url = %url, attempt = n, error = %e, "descarga fallida");
                 last_err = Some(e);
                 if !retry {
                     break;
@@ -601,6 +601,26 @@ mod tests {
         };
         assert!(!is_valid(&otro_tamano, Verify::Size).await);
         assert!(!is_valid(&otro_tamano, Verify::Full).await);
+    }
+
+    #[tokio::test]
+    async fn sha1_con_espacios_baja_y_cuenta_como_valido() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("datos"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
+        let mut task = tarea(&server, dir.path().join("a.jar"), Some(b"datos"));
+        task.sha1 = Some(format!("  {}\n", sha1_hex(b"datos")));
+        download_one(&http, &task).await.unwrap();
+        assert!(is_valid(&task, Verify::Full).await);
+        let n = download_all(&http, vec![task], 1, Verify::Full, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(n, 0, "no debe volver a bajarlo en cada reparación");
     }
 
     #[tokio::test]
