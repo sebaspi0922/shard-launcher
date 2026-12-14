@@ -332,7 +332,7 @@ impl Accounts {
             Ok(()) => self.actions.load(),
             Err(f) => {
                 tracing::warn!(detail = %f.detail, "no se pudo cambiar de cuenta");
-                self.toast("errGeneric", true);
+                self.shell.toast(&f.message, true);
             }
         }
     }
@@ -345,7 +345,7 @@ impl Accounts {
             }
             Err(f) => {
                 tracing::warn!(detail = %f.detail, "no se pudo quitar la cuenta");
-                self.toast("errGeneric", true);
+                self.shell.toast(&f.message, true);
             }
         }
     }
