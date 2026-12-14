@@ -281,25 +281,32 @@ proptest! {
         );
     }
 
-    /// Un 403 `ForbiddenOperationException` es «credenciales no válidas» si y
-    /// solo si el mensaje habla de credenciales o de usuario y contraseña
-    /// (da igual la caja ni lo que lo rodee). Fija estado y error para que
-    /// cada frase, «invalid username or password» incluida, salga en muchos casos.
+    /// Un 403 es «credenciales no válidas» si y solo si el error es exactamente
+    /// `ForbiddenOperationException` y el mensaje habla de credenciales o de
+    /// usuario y contraseña (da igual la caja ni lo que lo rodee). Fija el
+    /// estado y varía el tipo de error para que cada frase, «invalid username
+    /// or password» incluida, salga con cada tipo, y que un `IllegalArgumentException`
+    /// con «invalid credentials» no se tome por credenciales malas.
     #[test]
-    fn un_403_de_forbidden_reconoce_toda_frase_de_credenciales(
+    fn un_403_reconoce_toda_frase_de_credenciales_solo_con_forbidden(
+        error in prop_oneof![
+            4 => Just(Some("ForbiddenOperationException")),
+            1 => Just(Some("forbiddenoperationexception")),
+            2 => Just(Some("IllegalArgumentException")),
+            1 => Just(Some("")),
+            1 => Just(None),
+        ],
         antes in "[0-9 .:,!]{0,10}",
         frase in frase(),
         caja in prop::sample::select(&[Caja::Minusculas, Caja::Mayusculas, Caja::Titulo][..]),
         despues in "[0-9 .:,!]{0,10}",
     ) {
-        let cuerpo = Cuerpo::Error {
-            error: Some("ForbiddenOperationException"),
-            mensaje: Some((antes, frase, caja, despues)),
-        };
-        let esperado = matches!(
-            frase,
-            Frase::Credenciales | Frase::Credencial | Frase::Desajuste | Frase::UsuarioOClave
-        );
+        let cuerpo = Cuerpo::Error { error, mensaje: Some((antes, frase, caja, despues)) };
+        let esperado = error == Some("ForbiddenOperationException")
+            && matches!(
+                frase,
+                Frase::Credenciales | Frase::Credencial | Frase::Desajuste | Frase::UsuarioOClave
+            );
         let resultado = iniciar(403, &cuerpo);
         prop_assert!(
             matches!(resultado, Err(Error::Auth(AuthError::InvalidCredentials))) == esperado,

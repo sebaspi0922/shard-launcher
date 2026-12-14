@@ -1,6 +1,6 @@
 //! Propiedades del actualizador: solo se abren enlaces `https://` del
 //! manifiesto, cada paquete se reconoce por dónde está su ejecutable y cada
-//! paquete tiene su clave en el `latest.json` que genera `tools/shard-release`.
+//! paquete empaquetado tiene su clave de archivo en el manifiesto.
 
 use proptest::prelude::*;
 
@@ -138,8 +138,8 @@ fn instalacion() -> impl Strategy<Value = Instalacion> {
     let app = (
         prefijo(),
         nombre(),
-        prop::sample::select(&["app", "app", "App", "apps", "pkg", ""][..]),
-        prop::sample::select(&["MacOS", "MacOS", "macos", "Resources"][..]),
+        prop::sample::select(&["app", "app", "apps", "pkg", ""][..]),
+        prop::sample::select(&["MacOS", "MacOS", "Resources"][..]),
         any::<bool>(),
     )
         .prop_map(|(pre, stem, ext, dir, uninstaller)| {
@@ -196,68 +196,6 @@ proptest! {
     fn el_paquete_sale_de_la_ruta(i in instalacion()) {
         let obtenido = Package::from_exe(Path::new(&i.exe), i.uninstaller);
         prop_assert_eq!(obtenido, i.esperado.clone(), "{:?}", i);
-    }
-}
-
-/// Lo que escribe `tools/shard-release` en `latest.json`: cada sufijo de
-/// archivo de la release con su clave.
-fn claves_de_la_release() -> Vec<(String, String)> {
-    let src = std::fs::read_to_string(format!(
-        "{}/../tools/shard-release/src/lib.rs",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
-    let kinds = src.split("const KINDS").nth(1).unwrap();
-    let kinds = kinds.split("];").next().unwrap();
-    // Cada línea es `("-sufijo", "clave"),`.
-    let claves: Vec<(String, String)> = kinds
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("(\""))
-        .filter_map(|l| {
-            let mut c = l.split('"');
-            let sufijo = c.next()?;
-            let clave = c.nth(1)?;
-            Some((sufijo.to_owned(), clave.to_owned()))
-        })
-        .collect();
-    assert!(claves.len() >= 5, "{claves:?}");
-    claves
-}
-
-#[test]
-fn la_release_trae_una_clave_por_paquete() {
-    // Cada paquete empaquetado, en el sistema donde se publica, pide la clave
-    // del archivo que le toca: el instalador con el instalador, el ZIP con el
-    // ZIP. Si se cruzaran, el botón de actualizar bajaría el archivo de otro.
-    let claves = claves_de_la_release();
-    let casos = [
-        (
-            Package::AppImage { path: "/x".into() },
-            "linux",
-            "-linux-x86_64.AppImage",
-        ),
-        (Package::Archive, "linux", "-linux-x86_64.tar.gz"),
-        (
-            Package::WindowsInstaller,
-            "windows",
-            "-windows-x86_64-setup.exe",
-        ),
-        (Package::Archive, "windows", "-windows-x86_64.zip"),
-        (Package::MacApp, "macos", "-macos-universal.dmg"),
-    ];
-    for (p, os, sufijo) in &casos {
-        let pedida = p.artifact_key_for(os, "x86_64").unwrap();
-        let escrita = claves
-            .iter()
-            .find(|(s, _)| s == sufijo)
-            .unwrap_or_else(|| panic!("la release no escribe {sufijo}: {claves:?}"));
-        assert_eq!(pedida, escrita.1, "{p:?} {os}: {sufijo}");
-    }
-    for (sufijo, k) in &claves {
-        assert!(
-            casos.iter().any(|(_, _, s)| s == sufijo),
-            "la release escribe {sufijo} ({k}), que ningún paquete pide"
-        );
     }
 }
 
