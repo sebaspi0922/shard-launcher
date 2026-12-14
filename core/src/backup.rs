@@ -272,6 +272,12 @@ impl Core {
 
     /// Restaura un backup (formato nuevo o heredado de Roxy). Falla si el juego
     /// de la instancia está en marcha.
+    ///
+    /// Antes guarda el estado actual en otro backup («antes de restaurar <id>»,
+    /// manual y sin fijar), para que restaurar siempre se pueda deshacer; su id
+    /// va en las notas del informe. Cuesta una copia más de `game/`: quien ya
+    /// guardó la suya, o el usuario que renuncia a ella, usa
+    /// [`Core::restore_backup_without_safety_copy`].
     pub async fn restore_backup(
         &self,
         instance_id: &str,
@@ -280,10 +286,39 @@ impl Core {
     ) -> Result<RestoreReport> {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
-        let zip = backup_zip(&self.backups_dir_of(&instance.id)?, backup_id)?;
-        if !tokio::fs::try_exists(&zip).await.unwrap_or(false) {
-            return Err(no_backup(backup_id));
-        }
+        self.existing_backup_zip(&instance.id, backup_id).await?;
+        let safety = self
+            .create_backup(
+                &instance.id,
+                BackupRequest {
+                    label: Some(format!("antes de restaurar {backup_id}")),
+                    pinned: false,
+                    automatic: false,
+                },
+            )
+            .await?;
+        let mut report = self
+            .restore_backup_without_safety_copy(&instance.id, backup_id, mode)
+            .await?;
+        report.notes.push(format!(
+            "el estado anterior quedó guardado en el backup {}",
+            safety.id
+        ));
+        Ok(report)
+    }
+
+    /// Como [`Core::restore_backup`], pero sin guardar antes el estado actual:
+    /// lo que haya ahora en `game/` (o en `saves/`) se pierde. Solo para quien
+    /// ya lo guardó por su cuenta o porque el usuario lo pidió.
+    pub async fn restore_backup_without_safety_copy(
+        &self,
+        instance_id: &str,
+        backup_id: &str,
+        mode: RestoreMode,
+    ) -> Result<RestoreReport> {
+        let instance = self.get_instance(instance_id).await?;
+        self.ensure_instance_stopped(&instance.id).await?;
+        let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         let job = RestoreJob {
             backup_id: backup_id.to_owned(),
             archive: zip.clone(),
@@ -308,6 +343,16 @@ impl Core {
             message: report.as_ref().err().map(|e| e.to_string()),
         });
         report
+    }
+
+    /// El zip de un backup, o `no_backup` si no está en disco.
+    async fn existing_backup_zip(&self, instance_id: &str, backup_id: &str) -> Result<PathBuf> {
+        let zip = backup_zip(&self.backups_dir_of(instance_id)?, backup_id)?;
+        if tokio::fs::try_exists(&zip).await.unwrap_or(false) {
+            Ok(zip)
+        } else {
+            Err(no_backup(backup_id))
+        }
     }
 
     /// Una pasada del planificador: crea un backup automático en cada instancia
