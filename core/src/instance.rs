@@ -267,25 +267,31 @@ impl Core {
             } else {
                 format!("{base}-{n}")
             };
-            if !self.id_taken(&candidate).await? {
+            if !self.id_taken(&candidate, true).await? {
                 return Ok(candidate);
             }
             n = n.max(1) + 1;
         }
     }
 
-    /// Un id está ocupado si existe su instancia o su carpeta de backups.
-    /// Un error al mirar (permisos, E/S) se devuelve: contarlo como «ocupado»
-    /// hacía que el bucle de `free_id` no terminara nunca.
-    async fn id_taken(&self, id: &str) -> Result<bool> {
+    /// Un id está ocupado si existe su instancia o, con `backups_cuentan`, su
+    /// carpeta de backups. Un error al mirar (permisos, E/S) se devuelve:
+    /// contarlo como «ocupado» hacía que el bucle de `free_id` no terminara nunca.
+    async fn id_taken(&self, id: &str, backups_cuentan: bool) -> Result<bool> {
         let dir = self.instance_dir(id)?;
-        let backups = self.paths().backups_dir().join(single_segment(id)?);
-        Ok(tokio::fs::try_exists(&dir)
+        if tokio::fs::try_exists(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?
-            || tokio::fs::try_exists(&backups)
-                .await
-                .map_err(|e| Error::io(&backups, e))?)
+        {
+            return Ok(true);
+        }
+        if !backups_cuentan {
+            return Ok(false);
+        }
+        let backups = self.paths().backups_dir().join(single_segment(id)?);
+        tokio::fs::try_exists(&backups)
+            .await
+            .map_err(|e| Error::io(&backups, e))
     }
 
     /// Reserva un id creando su carpeta (atómico: dos creaciones a la vez no comparten carpeta).
@@ -407,13 +413,16 @@ impl Core {
             trash_id = format!("{id}-{n}{TRASH_SEPARATOR}{now}");
         }
         let to = trash.join(&trash_id);
+        // Se mira antes de mover nada: si no se puede comprobar, el error se devuelve
+        // con la instancia en su sitio (tratarlo como «sin backups» los dejaría sueltos).
+        let backups = self.paths().backups_dir().join(single_segment(id)?);
+        let con_backups = tokio::fs::try_exists(&backups)
+            .await
+            .map_err(|e| Error::io(&backups, e))?;
         tokio::fs::rename(&from, &to)
             .await
             .map_err(|e| Error::io(&from, e))?;
-        let backups = self.paths().backups_dir().join(single_segment(id)?);
-        if tokio::fs::try_exists(&backups).await.unwrap_or(false)
-            && let Err(e) = tokio::fs::rename(&backups, to.join(TRASH_BACKUPS)).await
-        {
+        if con_backups && let Err(e) = tokio::fs::rename(&backups, to.join(TRASH_BACKUPS)).await {
             // Sin los backups la instancia no se queda en la papelera: iría partida.
             let _ = tokio::fs::rename(&to, &from).await;
             return Err(Error::io(&backups, e));
@@ -458,9 +467,17 @@ impl Core {
         let mut instance: Instance = read_json(&from.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(trash_id.to_owned()))?;
-        // El id original solo se reutiliza si no lo ocupa nada: ni otra instancia ni
-        // restos en `backups/<id>`, que los backups de la papelera no deben pisar.
-        let id = if self.id_taken(&instance.id).await? {
+        // Un error al mirar se devuelve, con todo en la papelera: tratarlo como «sin
+        // backups» dejaría `.backups` dentro de `instances/<id>`.
+        let trashed_backups_dir = from.join(TRASH_BACKUPS);
+        let con_backups = tokio::fs::try_exists(&trashed_backups_dir)
+            .await
+            .map_err(|e| Error::io(&trashed_backups_dir, e))?;
+        // El id original solo se reutiliza si no lo ocupa otra instancia ni, cuando
+        // la papelera trae backups, restos en `backups/<id>` que no deben pisar.
+        // Sin backups en la papelera los de `backups/<id>` son de esta instancia
+        // (un borrado antiguo que falló a medias) y se reconectan solos.
+        let id = if self.id_taken(&instance.id, con_backups).await? {
             self.unique_instance_id(&instance.id).await?
         } else {
             instance.id.clone()
@@ -470,9 +487,6 @@ impl Core {
         tokio::fs::create_dir_all(&instances)
             .await
             .map_err(|e| Error::io(&instances, e))?;
-        let con_backups = tokio::fs::try_exists(from.join(TRASH_BACKUPS))
-            .await
-            .unwrap_or(false);
         let dest = self.paths().backups_dir().join(single_segment(&id)?);
         if con_backups {
             let backups = self.paths().backups_dir();
@@ -489,6 +503,8 @@ impl Core {
             let _ = tokio::fs::rename(&to, &from).await;
             return Err(Error::io(&trashed_backups, e));
         }
+        // Pendiente (igual que en `main`): si este guardado falla con un id nuevo,
+        // queda `instances/<id>` con un `instance.json` que aún dice el id viejo.
         instance.id = id;
         self.save_instance(&instance).await?;
         Ok(instance)

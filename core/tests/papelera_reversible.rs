@@ -57,13 +57,16 @@ fn foto(core: &Core) -> BTreeMap<String, String> {
             return;
         };
         for e in rd {
-            let p = e.unwrap().path();
+            let e = e.unwrap();
+            let p = e.path();
             let rel = p
                 .strip_prefix(base)
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            if p.is_dir() {
+            if e.file_type().unwrap().is_symlink() {
+                out.insert(rel, "enlace".to_owned());
+            } else if p.is_dir() {
                 out.insert(format!("{rel}/"), String::new());
                 ir(base, &p, out);
             } else {
@@ -174,10 +177,11 @@ async fn borrar_que_falla_no_deja_la_instancia_partida() {
     assert!(core.list_trash().await.unwrap().is_empty());
 }
 
-/// Si al restaurar no se puede preparar `backups/`, la instancia sigue entera
-/// en la papelera y se puede reintentar.
+/// Si al restaurar no se puede mirar `backups/<id>` (aquí `backups` es un
+/// fichero y `try_exists` da ENOTDIR en Unix), no se mueve nada: la instancia
+/// sigue entera en la papelera y se puede reintentar.
 #[tokio::test]
-async fn restaurar_que_falla_deja_todo_en_la_papelera() {
+async fn restaurar_que_no_puede_mirar_backups_deja_todo_en_la_papelera() {
     let tmp = tempfile::tempdir().unwrap();
     let core = abrir(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
@@ -245,24 +249,141 @@ async fn restaurar_que_falla_al_mover_los_backups_lo_deshace() {
     assert_eq!(leer_marca(&core, &r.id).as_deref(), Some("mundo"));
 }
 
+/// Datos de versiones anteriores: un borrado antiguo que falló al mover los
+/// backups dejó la instancia en la papelera (sin `.backups`) y los backups
+/// propios en `backups/<id>`. Restaurar usa el id original y los reconecta.
+#[tokio::test]
+async fn restaurar_sin_backups_en_la_papelera_reconecta_los_de_backups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    let id = crear(&core, "Alfa").await;
+    poner_marca(&core, &id, "mundo");
+    let t = core.delete_instance(&id).await.unwrap();
+    assert!(
+        !core
+            .paths()
+            .trash_dir()
+            .join(&t.trash_id)
+            .join(".backups")
+            .exists()
+    );
+    let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
+    poner_backups(&core, &id, &suyos);
+
+    let r = core.restore_instance(&t.trash_id).await.unwrap();
+
+    assert_eq!(r.id, id, "debía volver con su id");
+    assert_eq!(
+        leer_backups(&core, &r.id),
+        suyos,
+        "los backups quedaron huérfanos"
+    );
+    assert_eq!(leer_marca(&core, &r.id).as_deref(), Some("mundo"));
+    assert!(core.list_trash().await.unwrap().is_empty());
+}
+
+/// Si no se puede comprobar si hay backups que mover, borrar no manda la
+/// instancia a la papelera sin ellos (se quedarían sueltos en `backups/`).
+/// Solo Unix: el enlace que apunta a sí mismo da ELOOP al mirarlo.
+#[cfg(unix)]
+#[tokio::test]
+async fn borrar_sin_poder_mirar_los_backups_no_deja_la_instancia_partida() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    let id = crear(&core, "Alfa").await;
+    poner_marca(&core, &id, "mundo");
+    std::fs::create_dir_all(core.paths().backups_dir()).unwrap();
+    std::os::unix::fs::symlink(&id, core.paths().backups_dir().join(&id)).unwrap();
+    let antes = foto(&core);
+
+    let r = core.delete_instance(&id).await;
+
+    assert!(r.is_err(), "el borrado debía fallar");
+    assert_eq!(foto(&core), antes, "el fallo dejó el disco cambiado");
+    assert_eq!(leer_marca(&core, &id).as_deref(), Some("mundo"));
+    assert!(core.list_trash().await.unwrap().is_empty());
+}
+
+/// Lo mismo al restaurar: si no se puede comprobar `.backups` en la papelera,
+/// la instancia no vuelve con `.backups` dentro de `instances/<id>`.
+#[cfg(unix)]
+#[tokio::test]
+async fn restaurar_sin_poder_mirar_los_backups_deja_todo_en_la_papelera() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    let id = crear(&core, "Alfa").await;
+    poner_marca(&core, &id, "mundo");
+    let t = core.delete_instance(&id).await.unwrap();
+    let enlace = core.paths().trash_dir().join(&t.trash_id).join(".backups");
+    std::os::unix::fs::symlink(".backups", &enlace).unwrap();
+    let antes = foto(&core);
+
+    let r = core.restore_instance(&t.trash_id).await;
+
+    assert!(r.is_err(), "la restauración debía fallar");
+    assert_eq!(foto(&core), antes, "el fallo dejó el disco cambiado");
+    assert_eq!(core.list_trash().await.unwrap().len(), 1);
+    assert!(core.get_instance(&id).await.is_err());
+}
+
+/// Si al restaurar no se puede crear `backups/` (paso previo a mover nada), la
+/// instancia sigue entera en la papelera. Solo Unix: con la carpeta de datos
+/// sin permiso de escritura `create_dir_all(backups)` falla; con root se salta.
+#[cfg(unix)]
+#[tokio::test]
+async fn restaurar_que_no_puede_crear_backups_deja_todo_en_la_papelera() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    let id = crear(&core, "Alfa").await;
+    poner_marca(&core, &id, "mundo");
+    let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
+    poner_backups(&core, &id, &suyos);
+    let t = core.delete_instance(&id).await.unwrap();
+    let backups = core.paths().backups_dir();
+    std::fs::remove_dir_all(&backups).unwrap();
+    let raiz = backups.parent().unwrap().to_path_buf();
+    let permisos = |modo| std::fs::set_permissions(&raiz, std::fs::Permissions::from_mode(modo));
+    permisos(0o555).unwrap();
+    if std::fs::create_dir(raiz.join("prueba")).is_ok() {
+        std::fs::remove_dir(raiz.join("prueba")).unwrap();
+        permisos(0o755).unwrap();
+        return;
+    }
+    let antes = foto(&core);
+
+    let r = core.restore_instance(&t.trash_id).await;
+    permisos(0o755).unwrap();
+
+    assert!(r.is_err(), "la restauración debía fallar");
+    assert_eq!(foto(&core), antes, "el fallo dejó el disco cambiado");
+    assert_eq!(core.list_trash().await.unwrap().len(), 1);
+
+    let r = core.restore_instance(&t.trash_id).await.unwrap();
+    assert_eq!(r.id, id);
+    assert_eq!(leer_backups(&core, &r.id), suyos);
+}
+
 #[derive(Debug, Clone)]
 enum Op {
-    Crear(usize),
+    /// Nombre y si la instancia tiene backups propios.
+    Crear(usize, bool),
     Borrar(usize),
     Restaurar(usize),
     Purgar(usize),
-    /// Restos en `backups/<id>` de una instancia que no existe.
+    /// Restos en `backups/<id>` de una instancia que no existe (o está en la papelera).
     Restos(usize),
 }
 
 fn ops() -> impl Strategy<Value = Vec<Op>> {
     prop::collection::vec(
         prop_oneof![
-            3 => (0..NOMBRES.len()).prop_map(Op::Crear),
+            3 => (0..NOMBRES.len(), prop::bool::weighted(0.5)).prop_map(|(k, b)| Op::Crear(k, b)),
             3 => (0..8usize).prop_map(Op::Borrar),
             3 => (0..8usize).prop_map(Op::Restaurar),
             1 => (0..8usize).prop_map(Op::Purgar),
-            2 => (0..3usize).prop_map(Op::Restos),
+            3 => (0..8usize).prop_map(Op::Restos),
         ],
         1..14,
     )
@@ -346,7 +467,7 @@ async fn comprobar(core: &Core, m: &Modelo) -> Result<(), TestCaseError> {
 }
 
 proptest! {
-    #![proptest_config(config(24))]
+    #![proptest_config(config(64))]
 
     /// Secuencias de crear, borrar, restaurar, purgar y restos ajenos en
     /// `backups/`: tras cada paso el disco coincide con el modelo.
@@ -363,16 +484,18 @@ proptest! {
             for op in &ops {
                 let antes = foto(&core);
                 match op {
-                    Op::Crear(k) => {
+                    Op::Crear(k, con_backups) => {
                         let id = crear(&core, NOMBRES[*k]).await;
                         prop_assert!(!m.instancias.iter().any(|i| i.id == id), "id repetido {id}");
                         prop_assert!(!m.restos.contains_key(&id), "heredó restos de {id}");
                         m.n += 1;
                         let marca = format!("marca-{}", m.n);
                         poner_marca(&core, &id, &marca);
-                        let backups: BTreeMap<String, String> =
-                            [(format!("backup-{}.zip", m.n), format!("zip-{}", m.n))].into();
-                        poner_backups(&core, &id, &backups);
+                        let mut backups = BTreeMap::new();
+                        if *con_backups {
+                            backups.insert(format!("backup-{}.zip", m.n), format!("zip-{}", m.n));
+                            poner_backups(&core, &id, &backups);
+                        }
                         m.instancias.push(Inst { id, marca, backups });
                     }
                     Op::Borrar(k) => {
@@ -393,11 +516,20 @@ proptest! {
                             antes.keys().collect::<Vec<_>>()
                         );
                         let r = r.unwrap();
-                        let libre = !m.instancias.iter().any(|x| x.id == i.id)
-                            && !m.restos.contains_key(&i.id);
+                        // Con backups propios no se pisan restos ajenos (otro id); sin
+                        // ellos, los de `backups/<id>` son suyos y se reconectan.
+                        let resto = m.restos.contains_key(&i.id) && !i.backups.is_empty();
+                        let libre = !m.instancias.iter().any(|x| x.id == i.id) && !resto;
                         prop_assert_eq!(r.id == i.id, libre, "id {} -> {}", i.id, r.id);
                         prop_assert!(!m.instancias.iter().any(|x| x.id == r.id));
-                        prop_assert!(!m.restos.contains_key(&r.id), "pisó restos de {}", r.id);
+                        let mut i = i;
+                        if r.id == i.id && i.backups.is_empty() {
+                            if let Some(suyos) = m.restos.remove(&i.id) {
+                                i.backups = suyos;
+                            }
+                        } else {
+                            prop_assert!(!m.restos.contains_key(&r.id), "pisó restos de {}", r.id);
+                        }
                         m.instancias.push(Inst { id: r.id, ..i });
                     }
                     Op::Purgar(k) => {
@@ -406,7 +538,12 @@ proptest! {
                         core.purge_instance(&trash_id).await.unwrap();
                     }
                     Op::Restos(k) => {
-                        let id = ["alfa", "beta", "alfa-2"][*k].to_owned();
+                        // Los ids de lo que hay en la papelera (para que los restos
+                        // choquen con una restauración) y alguno suelto.
+                        let mut ids: Vec<String> =
+                            m.papelera.iter().map(|(_, i)| i.id.clone()).collect();
+                        ids.extend(["alfa", "beta", "alfa-2"].map(String::from));
+                        let id = ids[*k % ids.len()].clone();
                         let ocupado = m.instancias.iter().any(|i| i.id == id)
                             || m.restos.contains_key(&id);
                         if ocupado { continue; }

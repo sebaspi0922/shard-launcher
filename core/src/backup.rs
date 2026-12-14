@@ -391,8 +391,8 @@ impl Core {
                     continue;
                 }
             };
-            // `now` se toma después de listar: una copia que otro proceso (CLI,
-            // UI) acaba de crear ya cuenta y no se duplica.
+            // `now` se toma después de listar: así el filtro `created_at <= now` no
+            // descarta como «futura» una copia que ya estaba en la lista.
             let now = now_secs();
             let newest = list
                 .iter()
