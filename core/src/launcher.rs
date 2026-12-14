@@ -93,8 +93,9 @@ impl Core {
     }
 
     /// Ajustes actuales: lo que hay en `settings.json`, que también escriben
-    /// la CLI, el MCP y otras ventanas. La copia en memoria solo vale si el
-    /// archivo no se puede leer.
+    /// la CLI, el MCP y otras ventanas. Si el archivo no se puede leer, se
+    /// devuelve la copia en memoria, que es la de la apertura o la del último
+    /// guardado de este `Core` y puede estar vieja.
     pub async fn settings(&self) -> Settings {
         // Con el cerrojo de lectura no se lee a medias un `update_settings`.
         let cached = self.inner.settings.read().await;
@@ -105,15 +106,14 @@ impl Core {
     }
 
     /// Modifica los ajustes y los guarda. Parte de lo que hay en disco ahora
-    /// y no de lo leído al abrir: un cambio de otro proceso no se pierde.
+    /// y no de lo leído al abrir: un cambio de otro proceso no se pierde. Si
+    /// el archivo existe y no se puede leer (permisos, un bloqueo pasajero,
+    /// JSON roto) devuelve el error y no escribe: la copia en memoria puede
+    /// ser vieja y pisaría lo que guardó otro proceso.
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
         let path = self.inner.paths.settings_file();
-        let mut next = match read_json::<Settings>(&path).await {
-            Ok(disk) => disk.unwrap_or_default(),
-            // Archivo ilegible: se sigue con la copia en memoria y se reescribe.
-            Err(_) => guard.clone(),
-        };
+        let mut next = read_json::<Settings>(&path).await?.unwrap_or_default();
         f(&mut next);
         write_json(&path, &next).await?;
         *guard = next.clone();
@@ -224,6 +224,50 @@ mod tests {
             let visto = app.settings().await;
             assert_eq!(visto.default_memory_mb, 8192);
             assert_eq!(visto.java_overrides.len(), 1);
+        });
+    }
+
+    #[test]
+    fn archivo_con_json_roto_no_se_reescribe() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let app = abrir(dir.path()).await;
+            let archivo = dir.path().join("settings.json");
+            std::fs::write(&archivo, b"{ esto no es json").unwrap();
+            let r = app.update_settings(|s| s.discord_rpc = false).await;
+            assert!(r.is_err(), "debe avisar y no escribir encima");
+            assert_eq!(std::fs::read(&archivo).unwrap(), b"{ esto no es json");
+            // Lo último que se sabía sigue a la vista.
+            assert_eq!(app.settings().await, Settings::default());
+        });
+    }
+
+    /// Un archivo que existe pero no se puede leer no se pisa con la copia
+    /// en memoria, que puede ser vieja.
+    #[cfg(unix)]
+    #[test]
+    fn archivo_ilegible_no_se_pisa_con_la_copia_vieja() {
+        use std::os::unix::fs::PermissionsExt;
+
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let app = abrir(dir.path()).await;
+            let cli = abrir(dir.path()).await;
+            cli.update_settings(|s| s.default_memory_mb = 8192)
+                .await
+                .unwrap();
+            let archivo = dir.path().join("settings.json");
+            let antes = std::fs::read(&archivo).unwrap();
+            std::fs::set_permissions(&archivo, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // Como `root` el archivo se lee igual y no hay nada que probar.
+            if std::fs::read(&archivo).is_ok() {
+                return;
+            }
+            let r = app.update_settings(|s| s.discord_rpc = false).await;
+            std::fs::set_permissions(&archivo, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(r.is_err(), "debe avisar y no escribir encima");
+            assert_eq!(std::fs::read(&archivo).unwrap(), antes);
+            assert_eq!(en_disco(dir.path()).default_memory_mb, 8192);
         });
     }
 

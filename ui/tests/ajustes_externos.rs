@@ -8,7 +8,7 @@
 //! los entrega el backend. Un solo `#[test]`: el backend de pruebas de Slint
 //! se inicia una vez por proceso.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -16,6 +16,7 @@ use lcore::settings::{CloseBehavior, Settings as Disco};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use shard_ui::controller::{Actions, Controller};
+use shard_ui::errors::Failure;
 use shard_ui::fixtures;
 use shard_ui::settings::{Fields, Settings, SettingsActions, Values};
 use shard_ui::{MainWindow, SettingsState};
@@ -34,6 +35,8 @@ impl Actions for NoActions {
 enum Entrega {
     Cargado(u64, Values),
     Guardado(u64, Values),
+    /// El guardado no se pudo escribir (el archivo no cambió).
+    Fallo(u64),
 }
 
 /// `settings.json` en memoria y la cola de resultados pendientes.
@@ -44,6 +47,11 @@ struct Nucleo {
     /// Cambios externos hechos hasta ahora y los que ya tenía el último
     /// guardado cuando se aplicó.
     externos: Rc<RefCell<(u32, Option<u32>)>>,
+    /// El próximo guardado falla.
+    fallar: Rc<Cell<bool>>,
+    /// Guardados pedidos desde la última vez que se vació: `true` si se
+    /// escribieron.
+    guardados: Rc<RefCell<Vec<bool>>>,
 }
 
 impl SettingsActions for Nucleo {
@@ -52,6 +60,12 @@ impl SettingsActions for Nucleo {
         self.cola.borrow_mut().push_back(Entrega::Cargado(req, v));
     }
     fn save(&self, values: &Values, fields: Fields, seq: u64) {
+        if self.fallar.take() {
+            self.guardados.borrow_mut().push(false);
+            self.cola.borrow_mut().push_back(Entrega::Fallo(seq));
+            return;
+        }
+        self.guardados.borrow_mut().push(true);
         values.apply(&mut self.disco.borrow_mut(), fields);
         let mut e = self.externos.borrow_mut();
         e.1 = Some(e.0);
@@ -106,6 +120,10 @@ impl App {
             match e {
                 Entrega::Cargado(req, v) => self.settings.loaded(req, Ok(v)),
                 Entrega::Guardado(seq, v) => self.settings.saved(seq, Ok(v)),
+                Entrega::Fallo(seq) => {
+                    let falla = Failure { kind: "io".into(), cause: Some("permission_denied".into()), message: "sin permiso".into(), detail: "io/permission_denied".into() };
+                    self.settings.saved(seq, Err(falla));
+                }
             }
         }
     }
@@ -233,6 +251,8 @@ enum Paso {
     Entrega,
     /// Vuelve a entrar en Ajustes.
     Abre,
+    /// El próximo guardado no se puede escribir.
+    Falla,
 }
 
 fn campo() -> impl Strategy<Value = Campo> {
@@ -255,6 +275,7 @@ fn paso() -> impl Strategy<Value = Paso> {
         1 => Just(Paso::Espera),
         2 => Just(Paso::Entrega),
         1 => Just(Paso::Abre),
+        1 => Just(Paso::Falla),
     ]
 }
 
@@ -266,12 +287,21 @@ fn config(cases: u32) -> Config {
 fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
     let a = app();
     // Lo que tiene que haber en el disco: cada cambio externo al momento y
-    // cada edición de la persona cuando se guarda.
+    // cada edición de la persona cuando se guarda de verdad. Si un guardado
+    // falla, sus campos siguen pendientes hasta el próximo que se escriba.
     let mut esperado = Disco::default();
     let mut pendiente: Vec<(Campo, u8)> = Vec::new();
-    let guardar = |esperado: &mut Disco, pendiente: &mut Vec<(Campo, u8)>| {
-        for (c, n) in pendiente.drain(..) {
-            escribe(esperado, c, n);
+    // Hay un guardado fallido sin recuperar. Reabrir Ajustes entonces
+    // descarta la edición (la pantalla enseña el disco): se prueba aparte.
+    let fallado = Cell::new(false);
+    let anotar = |a: &App, esperado: &mut Disco, pendiente: &mut Vec<(Campo, u8)>| {
+        for ok in a.nucleo.guardados.take() {
+            fallado.set(!ok);
+            if ok {
+                for (c, n) in pendiente.drain(..) {
+                    escribe(esperado, c, n);
+                }
+            }
         }
     };
     for p in pasos {
@@ -282,26 +312,32 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
                 }
                 a.edita(c, n);
                 pendiente.push((c, n));
-                // Sin espera se guarda al momento, con todo lo pendiente.
-                if !c.con_espera() {
-                    guardar(&mut esperado, &mut pendiente);
-                }
+                // Sin espera se intenta guardar al momento.
+                prop_assert!(c.con_espera() || !a.nucleo.guardados.borrow().is_empty(), "no se guardó {:?}", p);
             }
             Paso::Externo(c, n) => {
                 a.externo(c, n);
                 escribe(&mut esperado, c, n);
             }
-            Paso::Espera => {
-                a.esperar();
-                guardar(&mut esperado, &mut pendiente);
-            }
+            Paso::Espera => a.esperar(),
             Paso::Entrega => a.entregar(),
+            Paso::Abre if fallado.get() => continue,
             Paso::Abre => a.abrir(),
+            Paso::Falla => a.nucleo.fallar.set(true),
         }
+        anotar(&a, &mut esperado, &mut pendiente);
         prop_assert_eq!(&*a.nucleo.disco.borrow(), &esperado, "disco tras {:?}", p);
     }
     a.esperar();
-    guardar(&mut esperado, &mut pendiente);
+    anotar(&a, &mut esperado, &mut pendiente);
+    // Un guardado que sí se escribe lleva también lo que falló antes.
+    a.nucleo.fallar.set(false);
+    a.entregar();
+    let n = if a.visto().discord { 0 } else { 1 };
+    a.edita(Campo::Discord, n);
+    pendiente.push((Campo::Discord, n));
+    prop_assert_eq!(&*a.nucleo.guardados.borrow(), &[true], "el último guardado");
+    anotar(&a, &mut esperado, &mut pendiente);
     a.entregar();
     prop_assert_eq!(&*a.nucleo.disco.borrow(), &esperado, "disco al final");
     // Si el último guardado ya traía lo último que cambió fuera, la pantalla
@@ -344,6 +380,23 @@ fn cierre_recordado_se_ve() {
     assert_eq!(a.st().get_close_behavior(), 1);
 }
 
+/// Si el guardado falla y se reabre Ajustes, la pantalla enseña lo que hay en
+/// el disco y no reenvía la edición perdida.
+fn fallo_y_reabrir() {
+    let a = app();
+    a.nucleo.fallar.set(true);
+    a.edita(Campo::Idioma, 1);
+    a.entregar();
+    assert_eq!(a.nucleo.disco.borrow().language, None, "el guardado fallido no escribe");
+    a.abrir();
+    a.entregar();
+    assert_eq!(a.visto().language, None, "la pantalla no enseña lo que no se guardó");
+    a.edita(Campo::Discord, 0);
+    a.entregar();
+    assert_eq!(a.nucleo.disco.borrow().language, None, "no se reenvía la edición descartada");
+    assert!(!a.nucleo.disco.borrow().discord_rpc);
+}
+
 #[test]
 fn ajustes_externos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -356,4 +409,5 @@ fn ajustes_externos() {
         .unwrap_or_else(|e| panic!("{e}"));
     cierre_recordado_y_memoria();
     cierre_recordado_se_ve();
+    fallo_y_reabrir();
 }
