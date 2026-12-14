@@ -18,6 +18,7 @@ use crate::content::{
     Content, ContentKind, ContentVersion, ReleaseType, Source, UpdateAvailable, types::loader_names,
 };
 use crate::download::{DownloadTask, download_one};
+use crate::fsutil::blocking;
 use crate::instance::Instance;
 use crate::{Error, Result};
 
@@ -147,13 +148,13 @@ fn jar_file(j: &JarMeta) -> &str {
 pub(crate) async fn read_mods_dir(dir: &Path) -> Result<Vec<JarMeta>> {
     let mods = list_mods(dir).await?;
     let dir = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        mods.iter()
+    blocking(move || {
+        Ok(mods
+            .iter()
             .map(|m| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled))
-            .collect()
+            .collect())
     })
     .await
-    .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))
 }
 
 struct Ctx<'a> {
@@ -211,9 +212,7 @@ impl Content {
             .await?;
         }
         let name = f.filename.clone();
-        let meta = tokio::task::spawn_blocking(move || read_jar(&dest, &name, true))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
+        let meta = blocking(move || Ok(read_jar(&dest, &name, true))).await?;
         Ok(Some(meta))
     }
 
