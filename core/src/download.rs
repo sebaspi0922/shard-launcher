@@ -353,6 +353,9 @@ pub async fn download_all(
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use wiremock::matchers::{method, path};
