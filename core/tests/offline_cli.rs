@@ -128,3 +128,41 @@ fn con_offline_ninguna_orden_abre_conexiones() {
         );
     }
 }
+
+/// El ping de servidores es TCP directo, sin proxy: el contador de proxy no lo
+/// vería. Aquí el contador es el propio servidor al que se apunta.
+#[test]
+fn servers_ping_directo_respeta_offline() {
+    let (url, hits) = contador();
+    let direccion = url.trim_start_matches("http://").to_owned();
+    // Un proxy que no cuenta: el ping no debería usarlo, pero si lo hiciera no
+    // llegaría al servidor de este test.
+    let (otro_proxy, _) = contador();
+    let dir = tempfile::tempdir().unwrap();
+
+    // Control: sin `--offline` la conexión directa llega al contador.
+    shard(
+        dir.path(),
+        &otro_proxy,
+        false,
+        &["servers", "ping", &direccion],
+    );
+    assert!(
+        hits.load(Ordering::SeqCst) > 0,
+        "el control no ve el ping directo"
+    );
+
+    let antes = hits.load(Ordering::SeqCst);
+    let salida = shard(
+        dir.path(),
+        &otro_proxy,
+        true,
+        &["servers", "ping", &direccion],
+    );
+    assert!(!salida.status.success(), "el ping con --offline no falla");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        antes,
+        "`shard --offline servers ping` abrió una conexión directa"
+    );
+}

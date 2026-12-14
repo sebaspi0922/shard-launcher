@@ -691,6 +691,13 @@ async fn run_installer(
     installer: &Path,
     java: &Path,
 ) -> Result<()> {
+    // El instalador baja librerías por su cuenta, fuera del cliente HTTP: con
+    // `offline` no se puede ejecutar ni siquiera con todo lo demás en disco.
+    if core.http().is_offline() {
+        return Err(Error::Offline {
+            url: src.installer_url(full),
+        });
+    }
     let paths = core.paths();
     let mc = &src.mc;
 
@@ -1153,6 +1160,49 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// El instalador oficial baja librerías de Maven por su cuenta, fuera del
+    /// cliente HTTP: con `offline` no se lanza nunca, aunque falten las
+    /// librerías generadas y todo lo demás esté en disco.
+    #[tokio::test]
+    async fn offline_no_ejecuta_el_instalador() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = offline_core(dir.path()).await;
+        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
+        let full = src.full_version("47.3.0");
+        let installers = core.paths().installers_dir();
+        std::fs::create_dir_all(&installers).unwrap();
+        std::fs::write(
+            installers.join(src.installer_name(&full)),
+            zip_bytes(&[("version.json", br#"{"id":"1.20.1-forge-47.3.0"}"#)]),
+        )
+        .unwrap();
+        // Minecraft vanilla ya instalado (JSON y jar).
+        let vanilla = core.paths().versions_dir().join("1.20.1");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        std::fs::write(
+            vanilla.join("1.20.1.json"),
+            r#"{"id":"1.20.1","downloads":{"client":{"url":"https://x/client.jar","sha1":"","size":4}}}"#,
+        )
+        .unwrap();
+        std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
+
+        // Java falso: si llegara a ejecutarse, deja un marcador.
+        let marker = dir.path().join("java-lanzado");
+        let java = dir.path().join("java");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&java, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+            std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let err = install(&core, Flavor::Forge, "1.20.1", "47.3.0", &java)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Offline { .. }), "{err:?}");
+        assert!(!marker.exists(), "se ejecutó el instalador con offline");
     }
 
     /// Instalación real con el Java del sistema (Java 21 en el PATH). Descarga
