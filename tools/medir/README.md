@@ -57,10 +57,22 @@ WAYLAND_DISPLAY=shard-bench SHARD_TIMING=1 SHARD_BENCH=arranque taskset -c 4-7 $
 sin visor lo anota y termina) y `memoria`; `1` es el de los renderers. Salida:
 `SHARD_PHASE`, `SHARD_MEM`, `SHARD_FRAME`, `SHARD_BENCH_END`.
 
-### Contenido y memoria: sin red
+Una corrida con `SHARD_BENCH_TIMEOUT` (un hito no llegó) o `SHARD_BENCH_ABORT`
+no vale: `SHARD_BENCH_END` lleva `invalida=1` y el proceso sale con código 3
+(la excepción es `skins` sin visor, que anota el `TIMEOUT viewer` y sale con 0).
+Un `SHARD_BENCH` desconocido, o sin `SHARD_TIMING=1`, sale con código 2 antes de
+abrir la ventana.
+
+### Instancia, contenido y memoria: sin red
 
 `contenido` (y las páginas de Contenido de `memoria`) miden la búsqueda con la
-caché de `precarga`, no la red. El guion no aísla nada: con red, la UI pide
+caché de `precarga`, no la red. `instancia` mide la pestaña Contenido de la
+instancia: al abrirla la UI pide a Modrinth los iconos (`GET /projects` de los
+archivos rastreados y `POST /version_files` con el SHA-1 de los demás) y las
+actualizaciones (`POST /version_files/update`). `precarga` deja en caché los
+dos primeros (los proyectos valen 30 min; los SHA-1 sin proyecto quedan en
+`cache/content-icons.json` como «Modrinth no los conoce»); las actualizaciones
+no tienen caché: sin red fallan (sin aviso) y no entran en ningún sello. El guion no aísla nada: con red, la UI pide
 también `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` (no
 está en la plantilla y queda en `cache/http`) y, pasados 300 s desde `precarga`,
 las búsquedas caducan y van a Modrinth de verdad. Para la corrida de referencia,
@@ -69,11 +81,17 @@ sin red y con `precarga` justo antes:
 ```
 python3 tools/medir/fixtures.py precarga <copia>
 WAYLAND_DISPLAY=shard-bench unshare -rn env SHARD_TIMING=1 SHARD_BENCH=contenido taskset -c 4-7 $B/shard-ui-bench --data-dir <copia>
+WAYLAND_DISPLAY=shard-bench unshare -rn env SHARD_TIMING=1 SHARD_BENCH=instancia SHARD_BENCH_ICONOS=100 taskset -c 4-7 $B/shard-ui-bench --data-dir <copia>
 ```
+
+`SHARD_BENCH_ICONOS=100` (10 con `--ligera`) es el número de iconos que debe
+traer la lista de Contenido de `pesada`: sin `precarga` y sin red
+la lista llega vacía y `loaded` sale igual, y con el límite el guion lo cuenta
+como `SHARD_BENCH_TIMEOUT icons_list…` en vez de medir una pestaña sin iconos.
 
 (`unshare -rn` abre un espacio de red vacío sin ser root; el socket de Wayland
 es un archivo y sigue sirviendo.) Correr con red es otra variante: sus números
-no se comparan con los de referencia. Sin red y sin `precarga` (o con la caché
+no se comparan con los de referencia, y `icons_list` puede tardar lo que tarde Modrinth. Sin red y sin `precarga` (o con la caché
 vencida) la búsqueda falla: el guion lo detecta (`search_page ok=0`), escribe
 `SHARD_BENCH_ABORT busqueda` y termina en vez de medir consultas vacías.
 

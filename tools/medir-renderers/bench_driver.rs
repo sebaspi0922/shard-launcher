@@ -10,6 +10,7 @@
 //!   instancia abre la instancia `SHARD_BENCH_INSTANCIA` (por defecto
 //!             `pesada`, la de `tools/medir/fixtures.py`), recorre sus seis
 //!             pestañas y la cierra; dos veces (primera apertura y reapertura).
+//!             Con `SHARD_BENCH_ICONOS=N` exige que Contenido reciba N iconos.
 //!   contenido va a Contenido y busca las 20 palabras de `CONSULTAS`
 //!             escribiendo en el campo (teclas de Slint).
 //!   skins     va a Skins y arrastra el visor 120 pasos cada 8 ms.
@@ -22,11 +23,16 @@
 //! si un hito no llega, `SHARD_BENCH_TIMEOUT <hito>`; si una búsqueda llega con
 //! error (`search_page ok=0`: sin red y sin `precarga`, o caché vencida), el
 //! guion se corta con `SHARD_BENCH_ABORT busqueda` (los números no valdrían).
-//! `contenido` y `memoria` buscan: se corren sin red (`unshare -rn`, ver
-//! `tools/medir/README.md`) y con `precarga` hecha.
+//! Una corrida con `TIMEOUT` o `ABORT` no vale: `SHARD_BENCH_END` lleva
+//! `invalida=1` y el proceso sale con código 3 (el visor de `skins` es la
+//! excepción: sin cuenta no hay visor y el guion lo anota y termina).
+//! `instancia`, `contenido` y `memoria` tocan Modrinth si falta algo en caché:
+//! se corren sin red (`unshare -rn`, ver `tools/medir/README.md`) y con
+//! `precarga` hecha justo antes.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use shard_ui::timing;
@@ -79,6 +85,9 @@ enum Step {
     Quit,
 }
 
+/// Algún hito no llegó o la búsqueda falló: los números de la corrida no valen.
+static INVALIDA: AtomicBool = AtomicBool::new(false);
+
 fn unix_us() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros()
 }
@@ -127,7 +136,16 @@ fn esperas_de(tab: InstanceTab) -> Vec<Step> {
     use Step::*;
     match tab {
         // `loaded`: la lista de iconos y todas sus imágenes (`icons_list` es solo la lista).
-        InstanceTab::Content => vec![Until("listed tab=contenido", 30_000), Until("loaded tab=contenido", 8_000)],
+        InstanceTab::Content => {
+            let mut v = vec![Until("listed tab=contenido", 30_000)];
+            // Sin `precarga` y sin red la lista de iconos llega vacía y `loaded` sale igual:
+            // con `SHARD_BENCH_ICONOS=N` la corrida exige que lleguen N (si no, `TIMEOUT`).
+            if let Some(n) = std::env::var("SHARD_BENCH_ICONOS").ok().and_then(|n| n.parse::<usize>().ok()) {
+                v.push(Until(Box::leak(format!("icons_list tab=contenido n={n}").into_boxed_str()), 20_000));
+            }
+            v.push(Until("loaded tab=contenido", 20_000));
+            v
+        }
         InstanceTab::Worlds => vec![Until("listed tab=mundos", 30_000)],
         InstanceTab::Screenshots => vec![Until("listed tab=capturas", 30_000), Until("loaded tab=capturas", 60_000)],
         InstanceTab::Backups => vec![Until("listed tab=copias", 30_000)],
@@ -222,13 +240,12 @@ pub fn start(ui: &MainWindow) {
     let nombre = std::env::var("SHARD_BENCH").unwrap_or_default();
     let Some(steps) = script_de(&nombre) else {
         eprintln!("SHARD_BENCH={nombre:?} no es un guion (1, arranque, instancia, contenido, skins, memoria)");
-        let _ = slint::quit_event_loop();
-        return;
+        // `quit_event_loop` antes de `run_event_loop_until_quit` no hace nada: la ventana seguiría abierta.
+        std::process::exit(2);
     };
     if nombre != "1" && !timing::enabled() {
         eprintln!("el guion {nombre} espera hitos de SHARD_TIMING: falta SHARD_TIMING=1");
-        let _ = slint::quit_event_loop();
-        return;
+        std::process::exit(2);
     }
     if std::env::var_os("SHARD_BENCH_MAX").is_some() {
         ui.window().set_maximized(true);
@@ -286,13 +303,17 @@ fn esperar(
         Espera::Listo => return run(w, steps, i, base),
         Espera::Abortar => {
             eprintln!("SHARD_BENCH_ABORT {nombre}");
+            INVALIDA.store(true, Ordering::Relaxed);
             let fin = steps.len() - 1;
             return run(w, steps, fin, base);
         }
     }
     if Instant::now() >= limite {
         eprintln!("SHARD_BENCH_TIMEOUT {nombre}");
-        // Sin el visor no hay nada que arrastrar: se salta hasta `Quit`.
+        // Sin el visor no hay nada que arrastrar: se salta hasta `Quit` (y no invalida nada).
+        if nombre != "viewer" {
+            INVALIDA.store(true, Ordering::Relaxed);
+        }
         let i = if nombre == "viewer" { steps.len() - 1 } else { i };
         return run(w, steps, i, base);
     }
@@ -371,7 +392,17 @@ fn run(w: slint::Weak<MainWindow>, steps: Rc<Vec<Step>>, mut i: usize, base: Rc<
                     .ok()
                     .and_then(|s| s.lines().find(|l| l.starts_with("VmHWM")).map(|l| l.split_whitespace().nth(1).unwrap_or("0").to_owned()))
                     .unwrap_or_default();
-                eprintln!("SHARD_BENCH_END size={}x{} scale={} vmhwm_kb={hwm}", size.width, size.height, win.scale_factor());
+                let invalida = INVALIDA.load(Ordering::Relaxed);
+                eprintln!(
+                    "SHARD_BENCH_END size={}x{} scale={} vmhwm_kb={hwm} invalida={}",
+                    size.width,
+                    size.height,
+                    win.scale_factor(),
+                    u8::from(invalida)
+                );
+                if invalida {
+                    std::process::exit(3);
+                }
                 let _ = slint::quit_event_loop();
                 return;
             }

@@ -459,18 +459,23 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
+        let timing = crate::timing::enabled();
         for (_, url) in &icons {
             if !self.images.borrow().contains_key(url) {
                 self.images.borrow_mut().insert(url.clone(), None);
-                self.inflight.borrow_mut().insert(url.clone());
+                if timing {
+                    self.inflight.borrow_mut().insert(url.clone());
+                }
                 self.actions.icon_image(url);
             }
         }
         crate::stamp!("icons_list", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
-        self.loaded_due.set(true);
-        self.stamp_loaded();
+        if timing {
+            self.loaded_due.set(true);
+            self.stamp_loaded();
+        }
     }
 
     /// Sello `loaded`: la lista de iconos ya llegó y no queda ninguna imagen
@@ -485,9 +490,11 @@ impl InstContent {
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         self.images.borrow_mut().insert(url.to_owned(), px.map(Image::from_rgba8));
-        self.inflight.borrow_mut().remove(url);
         self.refresh();
-        self.stamp_loaded();
+        if crate::timing::enabled() {
+            self.inflight.borrow_mut().remove(url);
+            self.stamp_loaded();
+        }
     }
 
     /// Resultado de [`ContentActions::check_updates`] (un error = sin avisos).

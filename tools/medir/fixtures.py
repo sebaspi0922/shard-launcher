@@ -4,12 +4,14 @@
   fixtures.py instancias ORIGEN DESTINO N     ORIGEN (de `shard-ui --seed`) copiado a DESTINO con N instancias
   fixtures.py pesada DESTINO [--base DIR] [--ligera]
                                               una instancia con muchos mods, mundos, capturas y copias
-  fixtures.py precarga DATOS [--paginas P]    caché de Modrinth e iconos para buscar sin red
+  fixtures.py precarga DATOS [--paginas P]    caché de Modrinth e iconos para buscar y abrir instancias sin red
 
 `instancias` y `pesada` son deterministas: misma semilla y mismo reloj fijo
 (`AHORA`, o `pesada --ahora`) dan los mismos bytes, jars y zips incluidos.
 `precarga` no: `fetched_at` es la hora real, porque la caché solo vale
 `TTL_BUSQUEDA` s. Solo usa la biblioteca estándar de Python 3.9 o posterior.
+Los archivos se escriben en binario (UTF-8, `\\n`) y los zips fijan
+`create_system`: los mismos bytes en Linux, macOS y Windows.
 """
 import argparse
 import gzip
@@ -30,24 +32,27 @@ AQUI = Path(__file__).resolve().parent
 BASE_MODRINTH = "https://api.modrinth.com/v2"
 PAGINA = 20  # content::PAGE
 TTL_BUSQUEDA = 300  # s, TTL_SEARCH de core/src/content/modrinth.rs
+TTL_PROYECTOS = 30 * 60  # s, TTL_PROJECT de core/src/content/modrinth.rs
+PROYECTOS_POR_PETICION = 50  # PROJECTS_CHUNK de core/src/content/icons.rs
 AHORA = 1797120000  # s, reloj fijo de `pesada` (13 dic 2026): fechas de mundos, capturas y copias
 FECHA_ZIP = (2026, 12, 13, 0, 0, 0)  # `ZipInfo.date_time` de los jars y zips (por defecto, la hora actual)
 
 
 def escribir_json(ruta: Path, valor) -> None:
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_text(json.dumps(valor, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    # En binario: `write_text` en Windows cambiaría `\n` por `\r\n`.
+    ruta.write_bytes((json.dumps(valor, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
 
 
 def ajustes_sin_red(datos: Path) -> None:
     """check_updates y discord_rpc apagados: nada de red ni de procesos ajenos."""
     ruta = datos / "settings.json"
-    ajustes = json.loads(ruta.read_text()) if ruta.exists() else {"schema": 1, "language": "es"}
+    ajustes = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {"schema": 1, "language": "es"}
     ajustes.update(check_updates=False, discord_rpc=False)
     escribir_json(ruta, ajustes)
     ui = datos / "ui.json"
     if not ui.exists():
-        ui.write_text('{"firstRunDone":true}')
+        ui.write_bytes(b'{"firstRunDone":true}')
 
 
 # --- instancias ---------------------------------------------------------------
@@ -74,7 +79,7 @@ def cmd_instancias(a) -> None:
     existentes = sorted(p.name for p in carpeta.iterdir() if (p / "instance.json").exists())
     if len(existentes) > a.n:
         sys.exit(f"{origen} ya tiene {len(existentes)} instancias (más que {a.n})")
-    modelo = json.loads((carpeta / existentes[0] / "instance.json").read_text())
+    modelo = json.loads((carpeta / existentes[0] / "instance.json").read_text(encoding="utf-8"))
     for n in range(1, a.n - len(existentes) + 1):
         ident = f"bench-{n:04}"
         if (carpeta / ident).exists():
@@ -132,8 +137,10 @@ def captura(rng: random.Random, ancho=1920, alto=1080, bloque=16) -> bytes:
 
 
 def escribir_zip(z: zipfile.ZipFile, nombre: str, datos) -> None:
-    """`writestr` con fecha fija: sin `ZipInfo` guarda la hora actual y cada corrida da otros bytes."""
-    z.writestr(zipfile.ZipInfo(nombre, FECHA_ZIP), datos, zipfile.ZIP_STORED)
+    """`writestr` con fecha y sistema fijos: sin `ZipInfo` guarda la hora actual y cada corrida da otros bytes."""
+    info = zipfile.ZipInfo(nombre, FECHA_ZIP)
+    info.create_system = 3  # por defecto, 0 en Windows y 3 en el resto: otros bytes según el SO
+    z.writestr(info, datos, zipfile.ZIP_STORED)
 
 
 def jar(rng: random.Random, ruta: Path, n: int, bytes_: int) -> str:
@@ -202,13 +209,13 @@ def cmd_pesada(a) -> None:
     copias.mkdir(parents=True)
     for n in range(n_copias):
         with zipfile.ZipFile(copias / f"backup-{ahora - 86400 * (n + 1)}.zip", "w", zipfile.ZIP_STORED) as z:
-            escribir_zip(z, "instance.json", (dir_inst / "instance.json").read_text())
+            escribir_zip(z, "instance.json", (dir_inst / "instance.json").read_bytes())
             escribir_zip(z, "game/relleno.bin", rng.randbytes(10_000 if a.ligera else mb))
 
     # Registro.
     (juego / "logs").mkdir()
     niveles = ["INFO", "INFO", "INFO", "WARN", "ERROR"]
-    with open(juego / "logs" / "latest.log", "w") as f:
+    with open(juego / "logs" / "latest.log", "w", encoding="utf-8", newline="\n") as f:
         for n in range(n_lineas):
             f.write(f"[12:{n // 3600 % 60:02}:{n // 60 % 60:02}] [Render thread/{niveles[n % 5]}] [net.minecraft.client.Minecraft/]: Línea de prueba {n}\n")
     total = sum(p.stat().st_size for p in dir_inst.rglob("*") if p.is_file()) + sum(p.stat().st_size for p in copias.rglob("*") if p.is_file())
@@ -238,7 +245,7 @@ def fnv64(s: str) -> int:
 
 def consultas_del_driver() -> list:
     """Las palabras de `CONSULTAS` en bench_driver.rs (la única copia de la lista)."""
-    fuente = (AQUI.parent / "medir-renderers" / "bench_driver.rs").read_text()
+    fuente = (AQUI.parent / "medir-renderers" / "bench_driver.rs").read_text(encoding="utf-8")
     m = re.search(r"const CONSULTAS: \[&str; (\d+)\] = \[(.*?)\];", fuente, re.S)
     if not m:
         sys.exit("no encuentro CONSULTAS en bench_driver.rs")
@@ -266,6 +273,59 @@ def pagina(texto: str, offset: int) -> dict:
     return {"hits": hits, "offset": offset, "limit": PAGINA, "total_hits": 10_000}
 
 
+def url_proyectos(ids: list) -> str:
+    """`GET /projects?ids=[…]` (`Modrinth::projects`): el JSON va compacto."""
+    return f"{BASE_MODRINTH}/projects?ids=" + codificar(json.dumps(ids, separators=(",", ":")))
+
+
+def proyecto(pid: str) -> dict:
+    return {"id": pid, "slug": pid.lower(), "project_type": "mod", "title": f"Mod {pid}", "description": f"Proyecto de prueba {pid}.",
+            "icon_url": f"https://cdn.modrinth.com/data/{pid}/icon.png", "downloads": 1000, "followers": 10,
+            "categories": ["utility"], "updated": "2026-11-30T12:00:00Z"}
+
+
+def guardar_http(http: Path, url: str, cuerpo, ahora: int) -> None:
+    entrada = {"url": url, "etag": None, "last_modified": None, "fetched_at": ahora, "body": json.dumps(cuerpo)}
+    (http / (hashlib.sha256(url.encode()).hexdigest()[:32] + ".json")).write_bytes(json.dumps(entrada).encode("utf-8"))
+
+
+def precargar_iconos_de_instancias(datos: Path, ahora: int) -> tuple:
+    """Lo que `Content::icons` (pestaña Contenido) pediría a Modrinth al abrir las instancias de `datos`.
+
+    Los archivos con `project_id` piden `GET /projects`; los demás, su SHA-1 a `POST /version_files`
+    (sin caché HTTP: se evita dejándolos en `cache/content-icons.json` como «Modrinth no lo conoce»).
+    Devuelve (proyectos, hashes, iconos nuevos).
+    """
+    http, iconos = datos / "cache" / "http", datos / "cache" / "icons"
+    proyectos, hashes = set(), {}
+    for indice in sorted((datos / "instances").glob("*/content.json")):
+        archivos = json.loads(indice.read_text(encoding="utf-8")).get("files", [])
+        rastreados = {f["file"] for f in archivos}
+        for f in archivos:
+            if f.get("source") == "modrinth" and f.get("project_id"):
+                proyectos.add(f["project_id"])
+        for jar_ in sorted((indice.parent / "game" / "mods").glob("*.jar")):
+            if jar_.name not in rastreados:
+                hashes[hashlib.sha1(jar_.read_bytes()).hexdigest()] = {"icon": None, "at": ahora}
+    n_iconos = 0
+    ids = sorted(proyectos)
+    for i in range(0, len(ids), PROYECTOS_POR_PETICION):
+        lote = ids[i:i + PROYECTOS_POR_PETICION]
+        cuerpo = [proyecto(pid) for pid in lote]
+        guardar_http(http, url_proyectos(lote), cuerpo, ahora)
+        for p in cuerpo:
+            destino = iconos / f"{fnv64(p['icon_url']):016x}"
+            if not destino.exists():
+                destino.write_bytes(icono(int(hashlib.sha1(p["id"].encode()).hexdigest()[:8], 16)))
+                n_iconos += 1
+    if hashes:
+        ruta = datos / "cache" / "content-icons.json"
+        previa = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+        previa.setdefault("hashes", {}).update(hashes)
+        escribir_json(ruta, previa)
+    return len(ids), len(hashes), n_iconos
+
+
 def cmd_precarga(a) -> None:
     datos = Path(a.datos)
     http, iconos = datos / "cache" / "http", datos / "cache" / "icons"
@@ -277,16 +337,16 @@ def cmd_precarga(a) -> None:
     for texto, offset in peticiones:
         url = url_busqueda(texto, offset)
         cuerpo = pagina(texto, offset)
-        entrada = {"url": url, "etag": None, "last_modified": None, "fetched_at": ahora, "body": json.dumps(cuerpo)}
-        nombre = hashlib.sha256(url.encode()).hexdigest()[:32] + ".json"
-        (http / nombre).write_text(json.dumps(entrada))
+        guardar_http(http, url, cuerpo, ahora)
         for h in cuerpo["hits"]:
             destino = iconos / f"{fnv64(h['icon_url']):016x}"
             if not destino.exists():
                 destino.write_bytes(icono(int(h["project_id"], 16)))
                 n_iconos += 1
+    proyectos, hashes, n_iconos_inst = precargar_iconos_de_instancias(datos, ahora)
     print(f"{datos}: {len(peticiones)} búsquedas en cache/http y {n_iconos} iconos nuevos en cache/icons; "
-          f"las búsquedas valen {TTL_BUSQUEDA} s desde ahora (repetir `precarga` antes de cada corrida)")
+          f"las instancias: {proyectos} proyectos rastreados, {hashes} SHA-1 sin proyecto y {n_iconos_inst} iconos nuevos; "
+          f"las búsquedas valen {TTL_BUSQUEDA} s y los proyectos {TTL_PROYECTOS} s desde ahora (repetir `precarga` antes de cada corrida)")
 
 
 def main() -> None:

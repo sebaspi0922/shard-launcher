@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -61,6 +62,33 @@ class UrlYCache(unittest.TestCase):
             icono = Path(d) / "cache" / "icons" / f"{fixtures.fnv64(cuerpo['hits'][0]['icon_url']):016x}"
             self.assertTrue(icono.read_bytes().startswith(b"\x89PNG"))
 
+    def test_url_de_proyectos_como_la_del_nucleo(self):
+        # `json!(ids).to_string()` va compacto y `build_url` lo codifica como formulario.
+        self.assertEqual(fixtures.url_proyectos(["A1", "B2"]), "https://api.modrinth.com/v2/projects?ids=%5B%22A1%22%2C%22B2%22%5D")
+
+    def test_precarga_deja_lo_que_pide_la_pestana_contenido(self):
+        # Sin esto, abrir la pestaña Contenido va a la red (iconos por proyecto y por SHA-1).
+        with tempfile.TemporaryDirectory() as d:
+            destino = Path(d) / "p"
+            fixtures_main("pesada", str(destino), "--ligera")
+            fixtures_main("precarga", str(destino), "--paginas", "1")
+            indice = json.loads((destino / "instances" / "pesada" / "content.json").read_text())
+            ids = sorted(f["project_id"] for f in indice["files"])
+            url = fixtures.url_proyectos(ids)
+            ruta = destino / "cache" / "http" / (hashlib.sha256(url.encode()).hexdigest()[:32] + ".json")
+            proyectos = json.loads(json.loads(ruta.read_text())["body"])
+            self.assertEqual([p["id"] for p in proyectos], ids)
+            icono = destino / "cache" / "icons" / f"{fixtures.fnv64(proyectos[0]['icon_url']):016x}"
+            self.assertTrue(icono.read_bytes().startswith(b"\x89PNG"))
+            # Los jars sin rastrear (15 - 10) quedan como «Modrinth no los conoce», con SHA-1 en minúsculas.
+            rastreados = {f["file"] for f in indice["files"]}
+            sueltos = {hashlib.sha1(j.read_bytes()).hexdigest() for j in (destino / "instances" / "pesada" / "game" / "mods").glob("*.jar")
+                       if j.name not in rastreados}
+            self.assertEqual(len(sueltos), 5)
+            guardados = json.loads((destino / "cache" / "content-icons.json").read_text())["hashes"]
+            self.assertEqual(set(guardados), sueltos)
+            self.assertTrue(all(c["icon"] is None for c in guardados.values()))
+
 
 class Pesada(unittest.TestCase):
     def test_ligera_tiene_lo_prometido(self):
@@ -86,6 +114,24 @@ class Pesada(unittest.TestCase):
             a, b = huellas(Path(d) / "a"), huellas(Path(d) / "b")
             self.assertGreater(len(a), 200)
             self.assertEqual(a, b)
+
+    def test_zips_iguales_en_windows(self):
+        # `ZipInfo` pone `create_system` según el SO (0 en Windows): se fija a 3.
+        with tempfile.TemporaryDirectory() as d:
+            for nombre, plataforma in (("a", sys.platform), ("b", "win32")):
+                with mock.patch.object(sys, "platform", plataforma):
+                    fixtures_main("pesada", str(Path(d) / nombre), "--ligera")
+            a, b = huellas(Path(d) / "a"), huellas(Path(d) / "b")
+            self.assertEqual(a, b)
+            with zipfile.ZipFile(next((Path(d) / "b" / "backups" / "pesada").glob("*.zip"))) as z:
+                self.assertEqual({i.create_system for i in z.infolist()}, {3})
+
+    def test_sin_retornos_de_carro(self):
+        with tempfile.TemporaryDirectory() as d:
+            fixtures_main("pesada", str(Path(d) / "p"), "--ligera")
+            for ruta in (Path(d) / "p").rglob("*"):
+                if ruta.suffix in (".json", ".log"):
+                    self.assertNotIn(b"\r", ruta.read_bytes(), ruta)
 
     def test_instancias_llega_a_n(self):
         with tempfile.TemporaryDirectory() as d:
