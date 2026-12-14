@@ -268,6 +268,84 @@ async fn importa_una_carpeta_crea_la_instancia_y_prepara_solo_con_microsoft() {
     assert!(report.up_to_date);
 }
 
+/// Con `offline`, aunque Minecraft, Java y el jar del servidor estén en disco,
+/// `horizon-prepare --prepare` (un programa ajeno, que podría abrir conexiones)
+/// no se ejecuta.
+#[tokio::test]
+async fn offline_no_ejecuta_horizon_prepare() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let src = tempfile::tempdir().unwrap();
+    let local = src.path().join("nightly-2026-11-13-9f42064");
+    fake_build(&local);
+    let build = core
+        .import_horizon_build(&local, None, false)
+        .await
+        .unwrap();
+
+    // `--check` no pasa y `--prepare`, si se ejecutara, deja un marcador.
+    let marker = dir.path().join("prepare-lanzado");
+    write_exe(
+        &build.dir.join("horizon-prepare"),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in --prepare) touch '{}' ;; *) exit 1 ;; esac\n",
+            marker.display()
+        ),
+    );
+
+    // Cuenta Microsoft guardada.
+    let account = crate::auth::Account {
+        id: "11111111222233334444555555555555".into(),
+        name: "Jugador".into(),
+        kind: AccountKind::Msa,
+        skin_url: None,
+        added_at: 1,
+        last_used: None,
+    };
+    let file = serde_json::json!({"schema": 1, "active": account.id, "accounts": [account]});
+    std::fs::write(core.paths().accounts_file(), file.to_string()).unwrap();
+
+    // Minecraft 26.3 (JSON y jar), Java 25 y el jar del servidor, ya en disco.
+    let vanilla = core.paths().versions_dir().join("26.3");
+    std::fs::create_dir_all(&vanilla).unwrap();
+    std::fs::write(
+        vanilla.join("26.3.json"),
+        r#"{"id":"26.3","assetIndex":{"id":"x","url":"https://x/i.json"},"downloads":{
+            "client":{"url":"https://x/client.jar","sha1":"","size":4},
+            "server":{"url":"https://x/server.jar","size":4}}}"#,
+    )
+    .unwrap();
+    std::fs::write(vanilla.join("26.3.jar"), b"jar!").unwrap();
+    let indexes = core.paths().assets_dir().join("indexes");
+    std::fs::create_dir_all(&indexes).unwrap();
+    std::fs::write(indexes.join("x.json"), r#"{"objects":{}}"#).unwrap();
+    let server = core.horizon_dir().join("server");
+    std::fs::create_dir_all(&server).unwrap();
+    std::fs::write(server.join("26.3.jar"), b"jar!").unwrap();
+    let java = dir.path().join("java25/bin/java");
+    std::fs::create_dir_all(java.parent().unwrap()).unwrap();
+    std::fs::write(&java, "#!/bin/sh\necho '    java.version = 25.0.1' >&2\n").unwrap();
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    core.update_settings(|s| {
+        s.java_overrides.insert(25, java.clone());
+    })
+    .await
+    .unwrap();
+
+    let err = core
+        .prepare_horizon(&build.tag, None, false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "offline", "{err:?}");
+    assert!(!marker.exists(), "se ejecutó horizon-prepare con offline");
+
+    // Sin ejecutar nada: `--dry-run` sigue funcionando sin red.
+    let report = core.prepare_horizon(&build.tag, None, true).await.unwrap();
+    assert!(report.dry_run && !report.up_to_date);
+    assert!(!marker.exists());
+}
+
 #[tokio::test]
 async fn instancia_horizon_sin_build_instalada_se_rechaza() {
     let dir = tempfile::tempdir().unwrap();

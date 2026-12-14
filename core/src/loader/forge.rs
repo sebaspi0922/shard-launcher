@@ -1188,7 +1188,8 @@ mod tests {
         .unwrap();
         std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
 
-        // Java falso: si llegara a ejecutarse, deja un marcador.
+        // Java falso: si llegara a ejecutarse, deja un marcador. Solo se puede
+        // crear en Unix; en Windows el test comprueba únicamente la variante del error.
         let marker = dir.path().join("java-lanzado");
         let java = dir.path().join("java");
         #[cfg(unix)]

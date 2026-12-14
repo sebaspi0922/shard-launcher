@@ -1,6 +1,8 @@
 //! `shard --offline`: ninguna orden abre una conexión. El binario corre con
 //! las variables de proxy apuntando a un puerto local que solo cuenta las
-//! conexiones que le llegan (y las cierra). Las operaciones de cuenta, que
+//! conexiones que le llegan (y las cierra). Además de contar, se comprueba qué
+//! devuelve cada orden: que llegó al punto de red y se paró ahí (`offline`) y
+//! no que terminó antes sin hacer nada. Las operaciones de cuenta, que
 //! necesitan secretos, se prueban en `offline_sin_red.rs`.
 
 use std::net::TcpListener;
@@ -22,6 +24,19 @@ fn contador() -> (String, Arc<AtomicUsize>) {
         }
     });
     (url, cuenta)
+}
+
+/// Qué devolvió la orden: `ok` o el `error` del JSON de fallo.
+fn resultado(salida: &std::process::Output) -> String {
+    if salida.status.success() {
+        return "ok".into();
+    }
+    let json: serde_json::Value =
+        serde_json::from_slice(&salida.stdout).unwrap_or(serde_json::Value::Null);
+    json["error"]
+        .as_str()
+        .unwrap_or("sin error JSON")
+        .to_owned()
 }
 
 fn shard(data: &Path, proxy: &str, offline: bool, args: &[&str]) -> std::process::Output {
@@ -71,60 +86,99 @@ fn con_offline_ninguna_orden_abre_conexiones() {
         "instance", "create", "f", "--mc", "1.21.1", "--loader", "fabric",
     ]);
     run(&["account", "add-offline", "Steve"]);
+    // Dos mods en `f`: `sodium.jar` con procedencia Modrinth (para buscar
+    // actualizaciones) y `otro.jar` sin procedencia (para identificarlo). Sin
+    // ellos esas órdenes terminan Ok sin llegar nunca a la red.
+    let instancia = data.join("instances").join("f");
+    let mods = instancia.join("game").join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium.jar"), b"PK\x03\x04sodium").unwrap();
+    std::fs::write(mods.join("otro.jar"), b"PK\x03\x04otro").unwrap();
+    std::fs::write(
+        instancia.join("content.json"),
+        r#"{"schema":1,"files":[{"type":"mod","file":"sodium.jar","enabled":true,
+        "source":"modrinth","project_id":"AANobbMI","project_name":"Sodium",
+        "version_number":"1","sha1":null,"url":null,"category":null}]}"#,
+    )
+    .unwrap();
 
-    let ordenes: &[&[&str]] = &[
-        &["version", "list"],
-        &["version", "list", "--all"],
-        &["version", "install", "1.21.1"],
-        &["version", "install", "1.21.1", "--verify"],
-        &["loader", "versions", "fabric", "1.21.1"],
-        &["loader", "versions", "quilt", "1.21.1"],
-        &["loader", "versions", "forge", "1.21.1"],
-        &["loader", "versions", "neoforge", "1.21.1"],
-        &["java", "list"],
-        &["java", "find", "21"],
-        &["java", "install", "21"],
-        &["content", "search", "sodium"],
-        &["content", "search", "sodium", "--source", "curseforge"],
-        &["content", "search", "sodium", "--instance", "f"],
-        &[
-            "content", "versions", "sodium", "--mc", "1.21.1", "--loader", "fabric",
-        ],
-        &["content", "install", "f", "sodium"],
-        &["content", "install", "f", "sodium", "--dry-run"],
-        &["content", "updates", "f"],
-        &["content", "updates", "f", "--apply"],
-        &["content", "identify", "f"],
-        &["modpack", "install", "https://example.invalid/pack.mrpack"],
-        &[
-            "modpack",
-            "install",
-            "https://example.invalid/pack.mrpack",
-            "--dry-run",
-        ],
-        &["doctor", "f"],
-        &["doctor", "f", "--identify"],
-        &["doctor", "f", "--auto", "--dry-run"],
-        &["launch", "p", "--print"],
-        &["launch", "f", "--print", "--account", "Steve"],
-        &["horizon", "builds"],
-        &["horizon", "install"],
-        &["horizon", "install", "--dry-run"],
-        &["horizon", "create", "H"],
-        &["update"],
-        &["update", "--install"],
-        &["account", "login"],
-        &["servers", "ping", "127.0.0.1:1"],
+    // Cada orden con lo que puede devolver. `offline`: llegó a la red y se
+    // paró ahí. `ok`: es local. Lo que depende de la máquina (Java instalada,
+    // clave de CurseForge guardada) admite las dos respuestas, pero nunca `network`.
+    const OFFLINE: &[&str] = &["offline"];
+    const OK: &[&str] = &["ok"];
+    let ordenes: &[(&[&str], &[&str])] = &[
+        (&["version", "list"], OFFLINE),
+        (&["version", "list", "--all"], OFFLINE),
+        (&["version", "install", "1.21.1"], OFFLINE),
+        (&["version", "install", "1.21.1", "--verify"], OFFLINE),
+        (&["loader", "versions", "fabric", "1.21.1"], OFFLINE),
+        (&["loader", "versions", "quilt", "1.21.1"], OFFLINE),
+        (&["loader", "versions", "forge", "1.21.1"], OFFLINE),
+        (&["loader", "versions", "neoforge", "1.21.1"], OFFLINE),
+        (&["java", "list"], OK),
+        (&["java", "find", "21"], &["ok", "java_required"]),
+        (&["java", "install", "21"], OFFLINE),
+        (&["content", "search", "sodium"], OFFLINE),
+        (
+            &["content", "search", "sodium", "--source", "curseforge"],
+            &["offline", "curseforge_key_missing"],
+        ),
+        (&["content", "search", "sodium", "--instance", "f"], OFFLINE),
+        (
+            &[
+                "content", "versions", "sodium", "--mc", "1.21.1", "--loader", "fabric",
+            ],
+            OFFLINE,
+        ),
+        (&["content", "install", "f", "sodium"], OFFLINE),
+        (&["content", "install", "f", "sodium", "--dry-run"], OFFLINE),
+        (&["content", "updates", "f"], OFFLINE),
+        (&["content", "updates", "f", "--apply"], OFFLINE),
+        (&["content", "identify", "f"], OFFLINE),
+        (
+            &["modpack", "install", "https://example.invalid/pack.mrpack"],
+            OFFLINE,
+        ),
+        (
+            &[
+                "modpack",
+                "install",
+                "https://example.invalid/pack.mrpack",
+                "--dry-run",
+            ],
+            OFFLINE,
+        ),
+        (&["doctor", "f"], OK),
+        // Identifica solo con la caché local: no falla, avisa de que no hubo red.
+        (&["doctor", "f", "--identify"], OK),
+        (&["doctor", "f", "--auto", "--dry-run"], OK),
+        (&["launch", "p", "--print"], OFFLINE),
+        (&["launch", "f", "--print", "--account", "Steve"], OFFLINE),
+        (&["horizon", "builds"], OK),
+        (&["horizon", "install"], OFFLINE),
+        (&["horizon", "install", "--dry-run"], OFFLINE),
+        (&["horizon", "create", "H"], OFFLINE),
+        (&["update"], OFFLINE),
+        (&["update", "--install"], OFFLINE),
+        (&["account", "login"], OFFLINE),
+        (&["servers", "ping", "127.0.0.1:1"], &["invalid_input"]),
     ];
-    for args in ordenes {
+    for (args, esperado) in ordenes {
         let antes = hits.load(Ordering::SeqCst);
-        let ahora = run(args);
+        let salida = shard(data, &proxy, true, args);
+        let ahora = hits.load(Ordering::SeqCst);
+        let orden = args.join(" ");
         assert_eq!(
             ahora,
             antes,
-            "`shard --offline {}` abrió {} conexiones",
-            args.join(" "),
+            "`shard --offline {orden}` abrió {} conexiones",
             ahora - antes
+        );
+        let obtenido = resultado(&salida);
+        assert!(
+            esperado.contains(&obtenido.as_str()),
+            "`shard --offline {orden}` devolvió `{obtenido}`, se esperaba {esperado:?}"
         );
     }
 }
