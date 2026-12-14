@@ -200,8 +200,9 @@ proptest! {
     }
 }
 
-/// Las claves de archivo que escribe `tools/shard-release` en `latest.json`.
-fn claves_de_la_release() -> Vec<String> {
+/// Lo que escribe `tools/shard-release` en `latest.json`: cada sufijo de
+/// archivo de la release con su clave.
+fn claves_de_la_release() -> Vec<(String, String)> {
     let src = std::fs::read_to_string(format!(
         "{}/../tools/shard-release/src/lib.rs",
         env!("CARGO_MANIFEST_DIR")
@@ -210,11 +211,15 @@ fn claves_de_la_release() -> Vec<String> {
     let kinds = src.split("const KINDS").nth(1).unwrap();
     let kinds = kinds.split("];").next().unwrap();
     // Cada línea es `("-sufijo", "clave"),`.
-    let claves: Vec<String> = kinds
+    let claves: Vec<(String, String)> = kinds
         .lines()
         .filter_map(|l| l.trim().strip_prefix("(\""))
-        .filter_map(|l| l.split('"').nth(2))
-        .map(str::to_owned)
+        .filter_map(|l| {
+            let mut c = l.split('"');
+            let sufijo = c.next()?;
+            let clave = c.nth(1)?;
+            Some((sufijo.to_owned(), clave.to_owned()))
+        })
         .collect();
     assert!(claves.len() >= 5, "{claves:?}");
     claves
@@ -222,26 +227,37 @@ fn claves_de_la_release() -> Vec<String> {
 
 #[test]
 fn la_release_trae_una_clave_por_paquete() {
-    // Con cada paquete empaquetado, en el sistema donde se publica, hay clave y
-    // el generador de la release la escribe.
+    // Cada paquete empaquetado, en el sistema donde se publica, pide la clave
+    // del archivo que le toca: el instalador con el instalador, el ZIP con el
+    // ZIP. Si se cruzaran, el botón de actualizar bajaría el archivo de otro.
     let claves = claves_de_la_release();
     let casos = [
-        (Package::AppImage { path: "/x".into() }, "linux"),
-        (Package::Archive, "linux"),
-        (Package::WindowsInstaller, "windows"),
-        (Package::Archive, "windows"),
-        (Package::MacApp, "macos"),
+        (
+            Package::AppImage { path: "/x".into() },
+            "linux",
+            "-linux-x86_64.AppImage",
+        ),
+        (Package::Archive, "linux", "-linux-x86_64.tar.gz"),
+        (
+            Package::WindowsInstaller,
+            "windows",
+            "-windows-x86_64-setup.exe",
+        ),
+        (Package::Archive, "windows", "-windows-x86_64.zip"),
+        (Package::MacApp, "macos", "-macos-universal.dmg"),
     ];
-    for (p, os) in &casos {
-        let k = p.artifact_key_for(os, "x86_64").unwrap();
-        assert!(claves.contains(&k), "{p:?} {os}: {k} no está en {claves:?}");
+    for (p, os, sufijo) in &casos {
+        let pedida = p.artifact_key_for(os, "x86_64").unwrap();
+        let escrita = claves
+            .iter()
+            .find(|(s, _)| s == sufijo)
+            .unwrap_or_else(|| panic!("la release no escribe {sufijo}: {claves:?}"));
+        assert_eq!(pedida, escrita.1, "{p:?} {os}: {sufijo}");
     }
-    for k in &claves {
+    for (sufijo, k) in &claves {
         assert!(
-            casos
-                .iter()
-                .any(|(p, os)| p.artifact_key_for(os, "x86_64").as_deref() == Some(k)),
-            "la release escribe {k}, que ningún paquete pide"
+            casos.iter().any(|(_, _, s)| s == sufijo),
+            "la release escribe {sufijo} ({k}), que ningún paquete pide"
         );
     }
 }

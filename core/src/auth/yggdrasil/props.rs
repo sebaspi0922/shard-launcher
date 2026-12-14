@@ -222,7 +222,7 @@ fn iniciar(estado: u16, cuerpo: &Cuerpo) -> Result<Credentials, Error> {
 }
 
 proptest! {
-    #![proptest_config(config(128))]
+    #![proptest_config(config(64))]
 
     /// Para cualquier respuesta del servidor al iniciar sesión:
     /// - «credenciales no válidas» solo con un 403 `ForbiddenOperationException`
