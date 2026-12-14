@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pruebas de las herramientas de medición: `python3 -m unittest discover -s tools/medir`."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -8,11 +10,23 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixtures  # noqa: E402
 
 AQUI = Path(__file__).resolve().parent
+
+
+def fixtures_main(*args: str) -> None:
+    """`fixtures.py <args>` sin que ensucie la salida de las pruebas."""
+    with mock.patch.object(sys, "argv", ["fixtures.py", *args]), contextlib.redirect_stdout(io.StringIO()):
+        fixtures.main()
+
+
+def huellas(carpeta: Path) -> dict:
+    """Ruta relativa -> sha256 de cada archivo."""
+    return {p.relative_to(carpeta).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(carpeta.rglob("*")) if p.is_file()}
 
 
 class UrlYCache(unittest.TestCase):
@@ -37,8 +51,7 @@ class UrlYCache(unittest.TestCase):
 
     def test_precarga_deja_cada_busqueda_en_su_archivo(self):
         with tempfile.TemporaryDirectory() as d:
-            sys.argv = ["fixtures.py", "precarga", d, "--paginas", "2"]
-            fixtures.main()
+            fixtures_main("precarga", d, "--paginas", "2")
             url = fixtures.url_busqueda("", 20)
             ruta = Path(d) / "cache" / "http" / (hashlib.sha256(url.encode()).hexdigest()[:32] + ".json")
             entrada = json.loads(ruta.read_text())
@@ -53,8 +66,7 @@ class Pesada(unittest.TestCase):
     def test_ligera_tiene_lo_prometido(self):
         with tempfile.TemporaryDirectory() as d:
             destino = Path(d) / "p"
-            sys.argv = ["fixtures.py", "pesada", str(destino), "--ligera"]
-            fixtures.main()
+            fixtures_main("pesada", str(destino), "--ligera")
             juego = destino / "instances" / "pesada" / "game"
             self.assertEqual(len(list((juego / "mods").glob("*.jar"))), 15)
             self.assertEqual(len(list((juego / "saves").glob("*/level.dat"))), 3)
@@ -65,12 +77,21 @@ class Pesada(unittest.TestCase):
                 sha1 = hashlib.sha1((juego / "mods" / f["file"]).read_bytes()).hexdigest()
                 self.assertEqual(f["sha1"], sha1)
 
+    def test_ligera_da_los_mismos_bytes_a_otra_hora(self):
+        # Los jars y zips llevaban la hora actual: dos corridas daban otros bytes.
+        with tempfile.TemporaryDirectory() as d:
+            for nombre, reloj in (("a", 1_700_000_000.0), ("b", 1_700_100_000.0)):
+                with mock.patch("time.time", return_value=reloj):
+                    fixtures_main("pesada", str(Path(d) / nombre), "--ligera")
+            a, b = huellas(Path(d) / "a"), huellas(Path(d) / "b")
+            self.assertGreater(len(a), 200)
+            self.assertEqual(a, b)
+
     def test_instancias_llega_a_n(self):
         with tempfile.TemporaryDirectory() as d:
             origen = Path(d) / "o"
             fixtures.escribir_json(origen / "instances" / "uno" / "instance.json", fixtures.instancia("uno", "Uno"))
-            sys.argv = ["fixtures.py", "instancias", str(origen), str(Path(d) / "x"), "7"]
-            fixtures.main()
+            fixtures_main("instancias", str(origen), str(Path(d) / "x"), "7")
             self.assertEqual(len(list((Path(d) / "x" / "instances").glob("*/instance.json"))), 7)
             ajustes = json.loads((Path(d) / "x" / "settings.json").read_text())
             self.assertFalse(ajustes["check_updates"])
@@ -80,12 +101,15 @@ class Pesada(unittest.TestCase):
 @unittest.skipUnless(hasattr(os, "posix_fadvise") and sys.platform.startswith("linux"), "solo Linux")
 class Herramientas(unittest.TestCase):
     def test_frio_suelta_el_archivo_de_la_cache(self):
-        # En tmpfs no hay nada que soltar: hace falta un disco de verdad.
+        if os.environ.get("CI"):
+            self.skipTest("en CI el disco es virtual y la caché de páginas no es fiable")
+        # Solo en sistemas de archivos que sueltan la página al instante: en
+        # tmpfs no hay nada que soltar y overlayfs o btrfs lo hacen a su modo.
         base = Path.home() / ".cache"
         base.mkdir(exist_ok=True)
         tipo = subprocess.run(["stat", "-f", "-c", "%T", str(base)], capture_output=True, text=True).stdout.strip()
-        if tipo in ("tmpfs", "ramfs"):
-            self.skipTest(f"{base} está en {tipo}")
+        if tipo not in ("ext2/ext3", "ext4", "xfs"):
+            self.skipTest(f"{base} está en {tipo or 'un sistema desconocido'}")
         with tempfile.TemporaryDirectory(dir=base) as d:
             f = Path(d) / "datos.bin"
             f.write_bytes(os.urandom(4 << 20))

@@ -334,7 +334,6 @@ impl InstanceDetail {
     }
 }
 
-/// Abre `path` en el gestor de archivos del sistema (`launchUrl(Uri.file)`).
 /// Nombre de la pestaña en los sellos de `timing`.
 pub fn tab_name(tab: InstanceTab) -> &'static str {
     match tab {
@@ -347,6 +346,7 @@ pub fn tab_name(tab: InstanceTab) -> &'static str {
     }
 }
 
+/// Abre `path` en el gestor de archivos del sistema (`launchUrl(Uri.file)`).
 pub fn open_path(path: &Path) {
     #[cfg(target_os = "windows")]
     let r = std::process::Command::new("explorer").arg(path).spawn();

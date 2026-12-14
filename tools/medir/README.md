@@ -15,8 +15,10 @@ SHARD_READY ms=… unix_us=… n=<instancias>          Inicio ya tiene las insta
 Fases del arranque: `tracing args runtime libs select core_open ventana
 reconcile ajustes prefs controladores shell sysinfo ajustes_ui load
 primer_arranque show primer_frame`. Después: `instancia_abre`,
-`instancia_cargada`, `pestana`, `listed`/`loaded` (con `tab=`), `search_filters`,
-`search_fetch`, `search_page`, `search_icons_done`. `SHARD_FIRST_FRAME` sigue
+`instancia_cargada`, `pestana`, `listed`/`loaded` (con `tab=`; en Contenido,
+`icons_list` es la lista de iconos y `loaded` que ya no queda ninguna imagen por
+llegar; en Capturas, `loaded` sale también sin capturas o si fallan), `search_filters`,
+`search_fetch`, `search_page` (`vigente=` y `ok=`), `search_icons_done`. `SHARD_FIRST_FRAME` sigue
 saliendo por stdout. `unix_us` es el reloj de `SHARD_FRAME` y `SHARD_ROUTE`.
 
 ## Compositor propio (nunca `DISPLAY=:1`)
@@ -38,9 +40,11 @@ python3 tools/medir/fixtures.py pesada $F/pesada --base $F/i17      # 150 mods (
 python3 tools/medir/fixtures.py precarga $F/i17                     # caché de búsqueda e iconos (valen 5 min)
 ```
 
-`--ligera` hace la pesada en segundos (para probar los guiones). Cada corrida
-debe empezar con `cp -a` de la plantilla y, para Contenido en caché caliente,
-con `precarga` justo antes.
+`--ligera` hace la pesada en segundos (para probar los guiones). `instancias` y
+`pesada` dan los mismos bytes cada vez (reloj fijo; `pesada --ahora SEGUNDOS`
+lo cambia): se pueden comparar con `sha256sum`. `precarga` no: `fetched_at` es la
+hora real. Cada corrida debe empezar con `cp -a` de la plantilla y, para
+Contenido en caché caliente, con `precarga` justo antes.
 
 ## Guiones (`SHARD_BENCH`)
 
@@ -53,13 +57,34 @@ WAYLAND_DISPLAY=shard-bench SHARD_TIMING=1 SHARD_BENCH=arranque taskset -c 4-7 $
 sin visor lo anota y termina) y `memoria`; `1` es el de los renderers. Salida:
 `SHARD_PHASE`, `SHARD_MEM`, `SHARD_FRAME`, `SHARD_BENCH_END`.
 
+### Contenido y memoria: sin red
+
+`contenido` (y las páginas de Contenido de `memoria`) miden la búsqueda con la
+caché de `precarga`, no la red. El guion no aísla nada: con red, la UI pide
+también `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` (no
+está en la plantilla y queda en `cache/http`) y, pasados 300 s desde `precarga`,
+las búsquedas caducan y van a Modrinth de verdad. Para la corrida de referencia,
+sin red y con `precarga` justo antes:
+
+```
+python3 tools/medir/fixtures.py precarga <copia>
+WAYLAND_DISPLAY=shard-bench unshare -rn env SHARD_TIMING=1 SHARD_BENCH=contenido taskset -c 4-7 $B/shard-ui-bench --data-dir <copia>
+```
+
+(`unshare -rn` abre un espacio de red vacío sin ser root; el socket de Wayland
+es un archivo y sigue sirviendo.) Correr con red es otra variante: sus números
+no se comparan con los de referencia. Sin red y sin `precarga` (o con la caché
+vencida) la búsqueda falla: el guion lo detecta (`search_page ok=0`), escribe
+`SHARD_BENCH_ABORT busqueda` y termina en vez de medir consultas vacías.
+
 ## Frío de disco y memoria
 
 ```
 python3 tools/medir/frio.py $B/shard-ui-bench <copia> /usr/share/fonts   # antes de una corrida en frío
 python3 tools/medir/frio.py --residente <copia>                           # comprobar cuánto sigue en memoria
 python3 tools/medir/muestreo.py --lanzar --csv memoria.csv -- env SHARD_TIMING=1 SHARD_BENCH=memoria $B/shard-ui-bench --data-dir <copia>
-python3 -m unittest discover -s tools/medir                               # pruebas de estas herramientas
+python3 -m unittest discover -s tools/medir                               # pruebas de estas herramientas (también en CI, job de Linux)
 ```
 
 `muestreo.py` mide el proceso que lanza: sin `timeout` ni `taskset` por medio (el PID sería el de ellos; con `taskset` basta `-- taskset … `, que hace `exec`). `frio.py` no puede soltar nada en tmpfs: los datos van en un disco de verdad.
+Su prueba solo corre en ext4/xfs y fuera de CI; en otro sitio se salta.

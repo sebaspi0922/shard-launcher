@@ -6,8 +6,10 @@
                                               una instancia con muchos mods, mundos, capturas y copias
   fixtures.py precarga DATOS [--paginas P]    caché de Modrinth e iconos para buscar sin red
 
-Todo es determinista (semilla fija) salvo `fetched_at` de `precarga`. Solo usa
-la biblioteca estándar de Python 3.9 o posterior.
+`instancias` y `pesada` son deterministas: misma semilla y mismo reloj fijo
+(`AHORA`, o `pesada --ahora`) dan los mismos bytes, jars y zips incluidos.
+`precarga` no: `fetched_at` es la hora real, porque la caché solo vale
+`TTL_BUSQUEDA` s. Solo usa la biblioteca estándar de Python 3.9 o posterior.
 """
 import argparse
 import gzip
@@ -28,6 +30,8 @@ AQUI = Path(__file__).resolve().parent
 BASE_MODRINTH = "https://api.modrinth.com/v2"
 PAGINA = 20  # content::PAGE
 TTL_BUSQUEDA = 300  # s, TTL_SEARCH de core/src/content/modrinth.rs
+AHORA = 1797120000  # s, reloj fijo de `pesada` (13 dic 2026): fechas de mundos, capturas y copias
+FECHA_ZIP = (2026, 12, 13, 0, 0, 0)  # `ZipInfo.date_time` de los jars y zips (por defecto, la hora actual)
 
 
 def escribir_json(ruta: Path, valor) -> None:
@@ -127,12 +131,17 @@ def captura(rng: random.Random, ancho=1920, alto=1080, bloque=16) -> bytes:
     return png(ancho, alto, filas[:alto])
 
 
+def escribir_zip(z: zipfile.ZipFile, nombre: str, datos) -> None:
+    """`writestr` con fecha fija: sin `ZipInfo` guarda la hora actual y cada corrida da otros bytes."""
+    z.writestr(zipfile.ZipInfo(nombre, FECHA_ZIP), datos, zipfile.ZIP_STORED)
+
+
 def jar(rng: random.Random, ruta: Path, n: int, bytes_: int) -> str:
     manifiesto = {"schemaVersion": 1, "id": f"bench_mod_{n:03}", "version": f"1.0.{n}", "name": f"Mod de prueba {n:03}",
                   "environment": "*", "entrypoints": {}}
     with zipfile.ZipFile(ruta, "w", zipfile.ZIP_STORED) as z:
-        z.writestr("fabric.mod.json", json.dumps(manifiesto))
-        z.writestr("relleno.bin", rng.randbytes(bytes_))
+        escribir_zip(z, "fabric.mod.json", json.dumps(manifiesto))
+        escribir_zip(z, "relleno.bin", rng.randbytes(bytes_))
     return hashlib.sha1(ruta.read_bytes()).hexdigest()
 
 
@@ -150,7 +159,7 @@ def cmd_pesada(a) -> None:
     ident = "pesada"
     dir_inst = destino / "instances" / ident
     juego = dir_inst / "game"
-    ahora = int(time.time())
+    ahora = a.ahora
     escribir_json(dir_inst / "instance.json", instancia(ident, "Instancia pesada", cargador="fabric", version_cargador="0.16.10", ahora=ahora - 60))
 
     # Mods: 1–5 MB cada uno (en la versión ligera, 100–300 KB); los primeros n_rastreados en content.json.
@@ -193,8 +202,8 @@ def cmd_pesada(a) -> None:
     copias.mkdir(parents=True)
     for n in range(n_copias):
         with zipfile.ZipFile(copias / f"backup-{ahora - 86400 * (n + 1)}.zip", "w", zipfile.ZIP_STORED) as z:
-            z.writestr("instance.json", (dir_inst / "instance.json").read_text())
-            z.writestr("game/relleno.bin", rng.randbytes(10_000 if a.ligera else mb))
+            escribir_zip(z, "instance.json", (dir_inst / "instance.json").read_text())
+            escribir_zip(z, "game/relleno.bin", rng.randbytes(10_000 if a.ligera else mb))
 
     # Registro.
     (juego / "logs").mkdir()
@@ -291,6 +300,7 @@ def main() -> None:
     s = sub.add_parser("pesada")
     s.add_argument("destino")
     s.add_argument("--base", help="carpeta de datos que se copia antes (p. ej. la de 17 instancias)")
+    s.add_argument("--ahora", type=int, default=AHORA, help="segundos desde epoch que fechan mundos, capturas y copias (por defecto, fijo)")
     s.add_argument("--ligera", action="store_true", help="versión pequeña para probar el guion (segundos, no minutos)")
     s.set_defaults(f=cmd_pesada)
     s = sub.add_parser("precarga")

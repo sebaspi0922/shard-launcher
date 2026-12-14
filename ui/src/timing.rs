@@ -89,6 +89,58 @@ pub fn seen_since(mark: usize, needle: &str) -> bool {
         .is_ok_and(|l| l.iter().skip(mark).any(|s| s.contains(needle)))
 }
 
+/// Cómo va la última búsqueda de Contenido (ver [`busqueda`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busqueda {
+    /// Aún falta su página o sus iconos.
+    Pendiente,
+    /// Su página llegó con error (sin red y sin caché, por ejemplo).
+    Fallida,
+    /// Su página llegó bien y los iconos de esa página ya están.
+    Lista,
+}
+
+/// Estado de la última búsqueda pedida según los sellos posteriores a un
+/// [`mark`]: la última `search_filters`/`search_fetch` fija la generación y
+/// se espera SU `search_page` (con `vigente=1`) y un `search_icons_done`
+/// posterior a ella; las páginas de otras generaciones y los iconos de la
+/// consulta anterior no valen.
+pub fn busqueda(lineas: &[String]) -> Busqueda {
+    fn fase(l: &str) -> Option<&str> {
+        l.split_whitespace().next()
+    }
+    fn campo<'a>(l: &'a str, clave: &str) -> Option<&'a str> {
+        l.split_whitespace().find_map(|p| p.strip_prefix(clave))
+    }
+    let Some(gen_) = lineas
+        .iter()
+        .rev()
+        .find(|l| matches!(fase(l), Some("search_filters" | "search_fetch")))
+        .and_then(|l| campo(l, "gen="))
+    else {
+        return Busqueda::Pendiente;
+    };
+    let Some(i) = lineas
+        .iter()
+        .position(|l| fase(l) == Some("search_page") && campo(l, "gen=") == Some(gen_) && campo(l, "vigente=") == Some("1"))
+    else {
+        return Busqueda::Pendiente;
+    };
+    if campo(&lineas[i], "ok=") == Some("0") {
+        return Busqueda::Fallida;
+    }
+    if lineas[i + 1..].iter().any(|l| fase(l) == Some("search_icons_done")) {
+        Busqueda::Lista
+    } else {
+        Busqueda::Pendiente
+    }
+}
+
+/// Estado de la última búsqueda desde `mark` (ver [`busqueda`]).
+pub fn busqueda_desde(mark: usize) -> Busqueda {
+    LOG.lock().map_or(Busqueda::Pendiente, |l| busqueda(l.get(mark..).unwrap_or_default()))
+}
+
 /// `stamp!("fase")` o `stamp!("fase", "tab={} n={}", tab, n)`.
 #[macro_export]
 macro_rules! stamp {
@@ -107,6 +159,65 @@ macro_rules! stamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stamp_no_evalua_los_argumentos_sin_la_variable() {
+        // Con `SHARD_TIMING` definida en el entorno no hay nada que probar
+        // (la prueba con la variable está en `tests/sellos.rs`).
+        if enabled() {
+            return;
+        }
+        let mut efectos = 0;
+        crate::stamp!("x", "{}", {
+            efectos += 1;
+            efectos
+        });
+        crate::stamp!("y");
+        assert_eq!(efectos, 0);
+        assert_eq!(mark(), 0, "tampoco se apunta nada");
+    }
+
+    fn l(s: &str) -> String {
+        s.to_owned()
+    }
+
+    #[test]
+    fn busqueda_espera_su_pagina_y_sus_iconos() {
+        let mut v = vec![l("search_filters gen=4 debounce=1")];
+        assert_eq!(busqueda(&v), Busqueda::Pendiente);
+        v.push(l("search_fetch gen=4 offset=0 q=6"));
+        v.push(l("search_page gen=4 vigente=1 ok=1 n=20"));
+        assert_eq!(busqueda(&v), Busqueda::Pendiente, "faltan los iconos");
+        v.push(l("search_icons_done cache=0 n=30"));
+        assert_eq!(busqueda(&v), Busqueda::Lista);
+    }
+
+    #[test]
+    fn busqueda_ignora_lo_de_otra_generacion() {
+        // La consulta anterior (gen 3) responde después del `Mark`; la
+        // pedida es la 4.
+        let v = [
+            l("search_page gen=3 vigente=0 ok=1 n=20"),
+            l("search_icons_done cache=0 n=10"),
+            l("search_filters gen=4 debounce=1"),
+            l("search_fetch gen=4 offset=0 q=6"),
+        ];
+        assert_eq!(busqueda(&v), Busqueda::Pendiente);
+        // Su página no vigente tampoco vale, ni unos iconos anteriores a ella.
+        let v = [
+            l("search_filters gen=4 debounce=1"),
+            l("search_icons_done cache=0 n=10"),
+            l("search_page gen=4 vigente=0 ok=1 n=20"),
+            l("search_page gen=4 vigente=1 ok=1 n=20"),
+        ];
+        assert_eq!(busqueda(&v), Busqueda::Pendiente);
+    }
+
+    #[test]
+    fn busqueda_detecta_la_pagina_con_error() {
+        let v = [l("search_fetch gen=1 offset=0 q=0"), l("search_page gen=1 vigente=1 ok=0 n=0"), l("search_icons_done cache=1")];
+        assert_eq!(busqueda(&v), Busqueda::Fallida);
+    }
 
     #[test]
     fn linea_de_fase_con_claves() {

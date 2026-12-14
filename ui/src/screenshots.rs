@@ -253,6 +253,8 @@ impl Screenshots {
             }
             Err(f) => self.detail.controller().toast(&f.message, true),
         }
+        // Sin capturas (o sin nada nuevo que pedir) no llegará ninguna miniatura.
+        self.stamp_loaded();
     }
 
     /// Copia la lista a la UI y pide las miniaturas que falten.
@@ -301,7 +303,13 @@ impl Screenshots {
     /// se queda el paisaje).
     pub fn image_loaded(&self, path: &Path, max_width: u32, pixels: Option<Pixels>) {
         self.pending.borrow_mut().remove(&(path.to_owned(), max_width));
-        let Some(px) = pixels else { return };
+        let Some(px) = pixels else {
+            // Una miniatura que falla también deja de estar pendiente.
+            if max_width == THUMB_WIDTH {
+                self.stamp_loaded();
+            }
+            return;
+        };
         let img = Image::from_rgba8(px);
         if max_width == THUMB_WIDTH {
             if !self.list.borrow().iter().any(|s| s.path == path) {
@@ -309,14 +317,19 @@ impl Screenshots {
             }
             self.thumbs.borrow_mut().insert(path.to_owned(), img);
             self.refresh();
-            // `loaded`: la última miniatura pendiente ya está en pantalla.
-            if crate::timing::enabled() && self.pending.borrow().is_empty() {
-                crate::stamp!("loaded", "tab=capturas n={}", self.thumbs.borrow().len());
-            }
+            self.stamp_loaded();
         } else if self.viewing.borrow().as_deref() == Some(path)
             && let Some(ui) = self.ui.upgrade()
         {
             ui.global::<ScreenshotsState>().set_viewer_image(img);
+        }
+    }
+
+    /// Sello `loaded`: no queda ninguna miniatura por responder (la última ya
+    /// está en pantalla, falló, o no había ninguna que pedir).
+    fn stamp_loaded(&self) {
+        if crate::timing::enabled() && self.pending.borrow().is_empty() {
+            crate::stamp!("loaded", "tab=capturas n={}", self.thumbs.borrow().len());
         }
     }
 

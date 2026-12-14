@@ -19,7 +19,11 @@
 //! Posiciones en la ventana de 1120×640 por defecto: raíl a 76 px, elementos
 //! de 54 px desde y=80 (Inicio 107, Instancias 161, Contenido 215, Skins 323).
 //! Salida: `SHARD_PHASE <nombre> <unix_us>`, `SHARD_MEM …` y `SHARD_BENCH_END …`;
-//! si un hito no llega, `SHARD_BENCH_TIMEOUT <hito>`.
+//! si un hito no llega, `SHARD_BENCH_TIMEOUT <hito>`; si una búsqueda llega con
+//! error (`search_page ok=0`: sin red y sin `precarga`, o caché vencida), el
+//! guion se corta con `SHARD_BENCH_ABORT busqueda` (los números no valdrían).
+//! `contenido` y `memoria` buscan: se corren sin red (`unshare -rn`, ver
+//! `tools/medir/README.md`) y con `precarga` hecha.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -61,6 +65,10 @@ enum Step {
     Until(&'static str, u64),
     /// Como `Until`, pero si no llega se salta lo que queda hasta `Quit`.
     UntilViewer(u64),
+    /// Espera a que la última búsqueda pedida (la de la última tecla o clic)
+    /// tenga su página vigente y sus iconos (`timing::busqueda`). Si su página
+    /// llega con error, aborta el guion.
+    UntilBusqueda(u64),
     Open(String),
     Close,
     Tab(InstanceTab),
@@ -118,6 +126,7 @@ fn script_arranque() -> Vec<Step> {
 fn esperas_de(tab: InstanceTab) -> Vec<Step> {
     use Step::*;
     match tab {
+        // `loaded`: la lista de iconos y todas sus imágenes (`icons_list` es solo la lista).
         InstanceTab::Content => vec![Until("listed tab=contenido", 30_000), Until("loaded tab=contenido", 8_000)],
         InstanceTab::Worlds => vec![Until("listed tab=mundos", 30_000)],
         InstanceTab::Screenshots => vec![Until("listed tab=capturas", 30_000), Until("loaded tab=capturas", 60_000)],
@@ -160,10 +169,10 @@ fn script_instancia() -> Vec<Step> {
 fn script_contenido() -> Vec<Step> {
     use Step::*;
     let mut s = vec![Until("ready", 30_000), Wait(500), Mark, Stamp("contenido_clic".into()), click(RAIL_CONTENIDO)];
-    s.extend([Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(500), click(BUSCADOR), Wait(200)]);
+    s.extend([UntilBusqueda(30_000), Wait(500), click(BUSCADOR), Wait(200)]);
     for (i, q) in CONSULTAS.iter().enumerate() {
         s.extend([Mark, Stamp(format!("consulta_{i:02}_{q}")), SelectAll, Type((*q).into())]);
-        s.extend([Stamp("last_key".into()), Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(300)]);
+        s.extend([Stamp("last_key".into()), UntilBusqueda(30_000), Wait(300)]);
     }
     s.push(Quit);
     s
@@ -186,9 +195,9 @@ fn script_memoria() -> Vec<Step> {
     let id = std::env::var("SHARD_BENCH_INSTANCIA").unwrap_or_else(|_| "pesada".into());
     let mem = |n: &str| Mem(n.into());
     let mut s = vec![Until("ready", 30_000), Wait(10_000), mem("inicio_10s"), click(RAIL_INSTANCIAS), Wait(2000), mem("instancias")];
-    s.extend([Mark, click(RAIL_CONTENIDO), Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(500), mem("contenido_p1")]);
+    s.extend([Mark, click(RAIL_CONTENIDO), UntilBusqueda(30_000), Wait(500), mem("contenido_p1")]);
     for p in 2..=10 {
-        s.extend([Mark, LoadMore, Until("search_page", 30_000), Until("search_icons_done", 30_000), Wait(300), mem(&format!("contenido_p{p}"))]);
+        s.extend([Mark, LoadMore, UntilBusqueda(30_000), Wait(300), mem(&format!("contenido_p{p}"))]);
     }
     s.extend([Mark, Open(id), Until("instancia_cargada", 30_000), Mark, Tab(InstanceTab::Screenshots)]);
     s.extend([Until("listed tab=capturas", 30_000), Until("loaded tab=capturas", 60_000), Wait(1000), mem("capturas")]);
@@ -247,19 +256,39 @@ fn key_event(win: &slint::Window, text: SharedString) {
     win.dispatch_event(WindowEvent::KeyReleased { text });
 }
 
+/// Qué dice una condición de espera.
+enum Espera {
+    Seguir,
+    Listo,
+    /// Se corta el guion (salta hasta `Quit`).
+    Abortar,
+}
+
+impl From<bool> for Espera {
+    fn from(listo: bool) -> Self {
+        if listo { Espera::Listo } else { Espera::Seguir }
+    }
+}
+
 /// Sondea cada 10 ms hasta que `hecho()` o vence el plazo.
 fn esperar(
     w: slint::Weak<MainWindow>,
     steps: Rc<Vec<Step>>,
     i: usize,
     base: Rc<Cell<usize>>,
-    hecho: Rc<dyn Fn(&MainWindow) -> bool>,
+    hecho: Rc<dyn Fn(&MainWindow) -> Espera>,
     limite: Instant,
     nombre: &'static str,
 ) {
     let Some(ui) = w.upgrade() else { return };
-    if hecho(&ui) {
-        return run(w, steps, i, base);
+    match hecho(&ui) {
+        Espera::Seguir => {}
+        Espera::Listo => return run(w, steps, i, base),
+        Espera::Abortar => {
+            eprintln!("SHARD_BENCH_ABORT {nombre}");
+            let fin = steps.len() - 1;
+            return run(w, steps, fin, base);
+        }
     }
     if Instant::now() >= limite {
         eprintln!("SHARD_BENCH_TIMEOUT {nombre}");
@@ -303,13 +332,22 @@ fn run(w: slint::Weak<MainWindow>, steps: Rc<Vec<Step>>, mut i: usize, base: Rc<
             Step::Mark => base.set(timing::mark()),
             Step::Until(needle, max_ms) => {
                 let (b, limite) = (base.get(), Instant::now() + Duration::from_millis(max_ms));
-                let hecho: Rc<dyn Fn(&MainWindow) -> bool> = Rc::new(move |_| timing::seen_since(b, needle));
+                let hecho: Rc<dyn Fn(&MainWindow) -> Espera> = Rc::new(move |_| timing::seen_since(b, needle).into());
                 return esperar(w, steps, i, base, hecho, limite, needle);
             }
             Step::UntilViewer(max_ms) => {
                 let limite = Instant::now() + Duration::from_millis(max_ms);
-                let hecho: Rc<dyn Fn(&MainWindow) -> bool> = Rc::new(|ui| ui.global::<SkinsState>().get_has_texture());
+                let hecho: Rc<dyn Fn(&MainWindow) -> Espera> = Rc::new(|ui| ui.global::<SkinsState>().get_has_texture().into());
                 return esperar(w, steps, i, base, hecho, limite, "viewer");
+            }
+            Step::UntilBusqueda(max_ms) => {
+                let (b, limite) = (base.get(), Instant::now() + Duration::from_millis(max_ms));
+                let hecho: Rc<dyn Fn(&MainWindow) -> Espera> = Rc::new(move |_| match timing::busqueda_desde(b) {
+                    timing::Busqueda::Pendiente => Espera::Seguir,
+                    timing::Busqueda::Lista => Espera::Listo,
+                    timing::Busqueda::Fallida => Espera::Abortar,
+                });
+                return esperar(w, steps, i, base, hecho, limite, "busqueda");
             }
             // Lo mismo que hace la tarjeta: `InstanceDetail::open` (sin buscar
             // a ojo la tarjeta en la cuadrícula).
