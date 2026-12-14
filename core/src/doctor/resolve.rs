@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use super::metadata::{JarMeta, ModMeta, Target, check, read_jar};
 use super::{FixAction, Severity, list_mods};
+use crate::backup::{BackupEntry, BackupRequest};
 use crate::content::{
     Content, ContentKind, ContentVersion, ReleaseType, Source, UpdateAvailable, types::loader_names,
 };
@@ -449,8 +450,43 @@ impl Content {
     pub async fn apply_content_fix(&self, instance: &str, fix: &FixAction) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
         let changes = self.resolve_content_fix(&inst.id, fix).await?;
+        self.apply_changes(&inst.id, &changes).await
+    }
+
+    /// Como `apply_content_fix`, con un backup («antes del doctor») entre
+    /// resolver y aplicar: si no hay versión que instalar o no hay red, falla
+    /// sin dejar un zip de la instancia. Si `backup` ya trae uno, se usa ese; si
+    /// no, el nuevo queda en `backup` aunque aplicar falle después, para que
+    /// quien llama pueda decir cómo volver atrás.
+    pub async fn apply_content_fix_with_backup(
+        &self,
+        instance: &str,
+        fix: &FixAction,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<String> {
+        let inst = self.core.find_instance(instance).await?;
+        let changes = self.resolve_content_fix(&inst.id, fix).await?;
+        if backup.is_none() && !changes.is_empty() {
+            *backup = Some(
+                self.core
+                    .create_backup(
+                        &inst.id,
+                        BackupRequest {
+                            label: Some("antes del doctor".into()),
+                            pinned: false,
+                            automatic: false,
+                        },
+                    )
+                    .await?,
+            );
+        }
+        self.apply_changes(&inst.id, &changes).await
+    }
+
+    async fn apply_changes(&self, instance: &str, changes: &[PlannedChange]) -> Result<String> {
+        let inst = self.core.find_instance(instance).await?;
         let mut done = Vec::new();
-        for c in &changes {
+        for c in changes {
             let version = self.modrinth.version(&c.version_id).await?;
             match &c.replaces {
                 Some(old) => {
