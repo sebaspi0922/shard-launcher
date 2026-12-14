@@ -96,6 +96,10 @@ harness = false
 name = "capturas"
 harness = false
 
+[[bench]]
+name = "contenido"
+harness = false
+
 [build-dependencies]
 slint-build = "=1.19.0"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

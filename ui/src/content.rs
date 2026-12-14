@@ -530,6 +530,8 @@ pub struct Content {
     /// `None` = sin saber aún.
     has_key: Cell<Option<bool>>,
     icons: RefCell<HashMap<String, Option<Icon>>>,
+    /// Veces que se ha copiado todo el estado a la UI (solo para medir).
+    refreshes: Cell<u64>,
     /// Proyectos instalándose desde su tarjeta.
     busy: RefCell<HashSet<String>>,
     sheet: RefCell<Option<Sheet>>,
@@ -638,6 +640,7 @@ impl Content {
             releases_asked: Cell::new(false),
             has_key: Cell::new(None),
             icons: RefCell::default(),
+            refreshes: Cell::new(0),
             busy: RefCell::default(),
             sheet: RefCell::default(),
             sheet_seq: Cell::new(0),
@@ -1222,6 +1225,22 @@ impl Content {
         self.refresh();
     }
 
+    /// Veces que se ha llamado a [`Content::refresh`] (benches y tests).
+    pub fn refresh_count(&self) -> u64 {
+        self.refreshes.get()
+    }
+
+    /// Bytes de píxeles que guarda la caché de iconos (benches y tests).
+    pub fn icons_bytes(&self) -> usize {
+        let px = |w: u32, h: u32| w as usize * h as usize * 4;
+        let icons = self.icons.borrow();
+        icons
+            .values()
+            .flatten()
+            .map(|i| i.source.as_ref().map_or(0, |s| s.pixels.len()) + i.scaled.values().map(|m| px(m.size().width, m.size().height)).sum::<usize>())
+            .sum()
+    }
+
     /// Icono a `size` lógicos (escalado a la escala de la ventana).
     fn icon(&self, url: Option<&str>, size: f32) -> Option<Image> {
         let url = url?;
@@ -1263,6 +1282,7 @@ impl Content {
     /// Copia el estado a la UI.
     pub fn refresh(&self) {
         let Some(ui) = self.ui() else { return };
+        self.refreshes.set(self.refreshes.get() + 1);
         let lang = self.lang();
         let t = |k: &str| i18n::text(&lang, k);
         let st = ui.global::<ContentState>();
