@@ -9,7 +9,7 @@ imprime los sellos `SHARD_T` con `SHARD_TIMING=1`.
 
 ```
 SHARD_T fase=<fase> ms=<desde main> unix_us=<µs desde epoch> [clave=valor …]
-SHARD_READY ms=… unix_us=… n=<instancias>          Inicio ya tiene las instancias
+SHARD_READY ms=… unix_us=… n=<instancias>          el modelo de Inicio ya tiene las instancias
 ```
 
 Fases del arranque: `tracing args runtime libs select core_open ventana
@@ -20,6 +20,14 @@ primer_arranque show primer_frame`. Después: `instancia_abre`,
 llegar; en Capturas, `loaded` sale también sin capturas o si fallan), `search_filters`,
 `search_fetch`, `search_page` (`vigente=` y `ok=`), `search_icons_done`. `SHARD_FIRST_FRAME` sigue
 saliendo por stdout. `unix_us` es el reloj de `SHARD_FRAME` y `SHARD_ROUTE`.
+
+Los sellos marcan cuándo el dato llega al modelo de la UI, no cuándo se ve:
+`SHARD_READY` es `set_instances` (el primer `SHARD_FRAME` posterior, mismo reloj
+`unix_us`, es el pintado real; en una corrida salió 28 ms después), y
+`SHARD_T fase=primer_frame aprox=1` sale justo tras `show`, sin esperar a un
+fotograma. `listed` (Mundos y Copias) sale con la lista ya aplicada al modelo y
+esas pestañas no tienen `loaded`; solo Contenido y Capturas lo tienen. Para
+«tiempo hasta verlo», cruzar el sello con el siguiente `SHARD_FRAME`.
 
 ## Compositor propio (nunca `DISPLAY=:1`)
 
@@ -41,7 +49,7 @@ python3 tools/medir/fixtures.py precarga $F/i17                     # caché de 
 ```
 
 `--ligera` hace la pesada en segundos (para probar los guiones). `instancias` y
-`pesada` dan los mismos bytes cada vez (reloj fijo; `pesada --ahora SEGUNDOS`
+`pesada` dan los mismos bytes cada vez con la misma zlib (los PNG de las capturas dependen de ella; reloj fijo; `pesada --ahora SEGUNDOS`
 lo cambia): se pueden comparar con `sha256sum`. `precarga` no: `fetched_at` es la
 hora real. Cada corrida debe empezar con `cp -a` de la plantilla y, para
 Contenido en caché caliente, con `precarga` justo antes.
@@ -55,12 +63,14 @@ WAYLAND_DISPLAY=shard-bench SHARD_TIMING=1 SHARD_BENCH=arranque taskset -c 4-7 $
 `arranque`, `instancia` (instancia `SHARD_BENCH_INSTANCIA`, por defecto
 `pesada`), `contenido`, `skins` (necesita una cuenta de Microsoft con skin:
 sin visor lo anota y termina) y `memoria`; `1` es el de los renderers. Salida:
-`SHARD_PHASE`, `SHARD_MEM`, `SHARD_FRAME`, `SHARD_BENCH_END`.
+`SHARD_PHASE`, `SHARD_MEM`, `SHARD_FRAME`, `SHARD_BENCH_END` (con `invalida=` y
+`red=`).
 
 Una corrida con `SHARD_BENCH_TIMEOUT` (un hito no llegó) o `SHARD_BENCH_ABORT`
 no vale: `SHARD_BENCH_END` lleva `invalida=1` y el proceso sale con código 3
 (la excepción es `skins` sin visor, que anota el `TIMEOUT viewer` y sale con 0).
-Un `SHARD_BENCH` desconocido, o sin `SHARD_TIMING=1`, sale con código 2 antes de
+Un `SHARD_BENCH` que no sea uno de esos nombres (el guion de los renderers solo
+vale con `1`: `true` no sirve), o sin `SHARD_TIMING=1`, sale con código 2 antes de
 abrir la ventana.
 
 ### Instancia, contenido y memoria: sin red
@@ -90,8 +100,11 @@ la lista llega vacía y `loaded` sale igual, y con el límite el guion lo cuenta
 como `SHARD_BENCH_TIMEOUT icons_list…` en vez de medir una pestaña sin iconos.
 
 (`unshare -rn` abre un espacio de red vacío sin ser root; el socket de Wayland
-es un archivo y sigue sirviendo.) Correr con red es otra variante: sus números
-no se comparan con los de referencia, y `icons_list` puede tardar lo que tarde Modrinth. Sin red y sin `precarga` (o con la caché
+es un archivo y sigue sirviendo.) El driver lo exige: `instancia`, `contenido` y
+`memoria` salen con código 2 si el proceso tiene una ruta por defecto por una
+interfaz que no es `lo`, salvo con `SHARD_BENCH_RED=1`. Correr con red es otra
+variante: sus números no se comparan con los de referencia (`SHARD_BENCH_END`
+lleva `red=1` para distinguirlas) y `icons_list` puede tardar lo que tarde Modrinth. Sin red y sin `precarga` (o con la caché
 vencida) la búsqueda falla: el guion lo detecta (`search_page ok=0`), escribe
 `SHARD_BENCH_ABORT busqueda` y termina en vez de medir consultas vacías.
 

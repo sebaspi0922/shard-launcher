@@ -4,8 +4,9 @@
 //! porque en un compositor headless no hay xdotool.
 //!
 //! `SHARD_BENCH` elige el guion:
-//!   1 (o cualquier otro valor distinto de los de abajo, como antes)
-//!             renderers: scroll en Instancias y 12 cambios Inicio↔Instancias.
+//!   1         renderers: scroll en Instancias y 12 cambios Inicio↔Instancias.
+//!             Es el único valor que lo elige: cualquier otro que no sea uno de
+//!             los de abajo (`true`, un error de escritura…) sale con código 2.
 //!   arranque  espera a `SHARD_READY` y deja asentar 1,5 s.
 //!   instancia abre la instancia `SHARD_BENCH_INSTANCIA` (por defecto
 //!             `pesada`, la de `tools/medir/fixtures.py`), recorre sus seis
@@ -26,6 +27,10 @@
 //! Una corrida con `TIMEOUT` o `ABORT` no vale: `SHARD_BENCH_END` lleva
 //! `invalida=1` y el proceso sale con código 3 (el visor de `skins` es la
 //! excepción: sin cuenta no hay visor y el guion lo anota y termina).
+//! `SHARD_BENCH_END` lleva también `red=0|1`: 1 si el proceso tiene una ruta
+//! por defecto por una interfaz que no es `lo`. Los guiones que pueden tocar
+//! Modrinth (`instancia`, `contenido`, `memoria`) se niegan a correr con red
+//! (código 2) salvo con `SHARD_BENCH_RED=1`: esos números son otra variante.
 //! `instancia`, `contenido` y `memoria` tocan Modrinth si falta algo en caché:
 //! se corren sin red (`unshare -rn`, ver `tools/medir/README.md`) y con
 //! `precarga` hecha justo antes.
@@ -236,6 +241,33 @@ fn script_de(nombre: &str) -> Option<Vec<Step>> {
     })
 }
 
+/// ¿Hay una ruta por defecto por una interfaz que no sea `lo`? Se lee de
+/// `/proc/net/route` (IPv4) y `/proc/net/ipv6_route`, que son los del espacio
+/// de red del proceso: en `unshare -rn` no hay ninguna.
+fn hay_red() -> bool {
+    let leer = |ruta: &str| std::fs::read_to_string(ruta).unwrap_or_default();
+    ruta_por_defecto(&leer("/proc/net/route"), &leer("/proc/net/ipv6_route"))
+}
+
+fn ruta_por_defecto(v4: &str, v6: &str) -> bool {
+    // IPv4: `Iface Destination Gateway Flags … Mask …`; la de defecto es 00000000/00000000.
+    let v4 = v4.lines().skip(1).any(|l| {
+        let c: Vec<&str> = l.split_whitespace().collect();
+        c.len() >= 8 && c[0] != "lo" && c[1] == "00000000" && c[7] == "00000000"
+    });
+    // IPv6: `destino prefijo origen prefijo gateway métrica refs uso flags iface`.
+    let v6 = v6.lines().any(|l| {
+        let c: Vec<&str> = l.split_whitespace().collect();
+        c.len() >= 10 && c[0] == "0".repeat(32) && c[1] == "00" && c[9] != "lo"
+    });
+    v4 || v6
+}
+
+/// Guiones que pueden ir a Modrinth si falta algo en la caché.
+fn usa_red(nombre: &str) -> bool {
+    matches!(nombre, "instancia" | "contenido" | "memoria")
+}
+
 pub fn start(ui: &MainWindow) {
     let nombre = std::env::var("SHARD_BENCH").unwrap_or_default();
     let Some(steps) = script_de(&nombre) else {
@@ -245,6 +277,10 @@ pub fn start(ui: &MainWindow) {
     };
     if nombre != "1" && !timing::enabled() {
         eprintln!("el guion {nombre} espera hitos de SHARD_TIMING: falta SHARD_TIMING=1");
+        std::process::exit(2);
+    }
+    if usa_red(&nombre) && hay_red() && std::env::var("SHARD_BENCH_RED").as_deref() != Ok("1") {
+        eprintln!("el guion {nombre} mide con la caché, no con la red, y este proceso tiene red: córrelo con `unshare -rn` (ver tools/medir/README.md) o con SHARD_BENCH_RED=1 si la variante con red es lo que quieres");
         std::process::exit(2);
     }
     if std::env::var_os("SHARD_BENCH_MAX").is_some() {
@@ -394,11 +430,12 @@ fn run(w: slint::Weak<MainWindow>, steps: Rc<Vec<Step>>, mut i: usize, base: Rc<
                     .unwrap_or_default();
                 let invalida = INVALIDA.load(Ordering::Relaxed);
                 eprintln!(
-                    "SHARD_BENCH_END size={}x{} scale={} vmhwm_kb={hwm} invalida={}",
+                    "SHARD_BENCH_END size={}x{} scale={} vmhwm_kb={hwm} invalida={} red={}",
                     size.width,
                     size.height,
                     win.scale_factor(),
-                    u8::from(invalida)
+                    u8::from(invalida),
+                    u8::from(hay_red())
                 );
                 if invalida {
                     std::process::exit(3);

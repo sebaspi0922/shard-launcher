@@ -11,10 +11,13 @@
 `precarga` no: `fetched_at` es la hora real, porque la caché solo vale
 `TTL_BUSQUEDA` s. Solo usa la biblioteca estándar de Python 3.9 o posterior.
 Los archivos se escriben en binario (UTF-8, `\\n`) y los zips fijan
-`create_system`: los mismos bytes en Linux, macOS y Windows.
+`create_system`: los mismos bytes en Linux, macOS y Windows con la misma zlib.
+Los PNG de las capturas (y de los iconos) los comprime zlib y su flujo cambia
+entre versiones o con zlib-ng: con otra zlib los bytes de esos archivos pueden
+variar (el `level.dat` y los zips van sin comprimir y no dependen de ella). Para
+comparar corridas, compártase la plantilla ya generada.
 """
 import argparse
-import gzip
 import hashlib
 import json
 import random
@@ -113,7 +116,16 @@ def level_dat(nombre: str, ms: int) -> bytes:
         b"\x00",
     ])
     raiz = nbt_etiqueta(10, "", nbt_etiqueta(10, "Data", datos) + b"\x00")
-    return gzip.compress(raiz, mtime=0)
+    return gzip_almacenado(raiz)
+
+
+def gzip_almacenado(datos: bytes) -> bytes:
+    """gzip con un bloque deflate sin comprimir: los mismos bytes con cualquier zlib o versión de Python
+    (`gzip.compress` cambia el byte de sistema y, con zlib-ng, el flujo)."""
+    assert len(datos) <= 0xFFFF
+    return (b"\x1f\x8b\x08\x00" + bytes(4) + b"\x00\xff"
+            + b"\x01" + struct.pack("<HH", len(datos), len(datos) ^ 0xFFFF) + datos
+            + struct.pack("<II", zlib.crc32(datos), len(datos)))
 
 
 def png(ancho: int, alto: int, filas) -> bytes:

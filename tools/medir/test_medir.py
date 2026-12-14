@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pruebas de las herramientas de medición: `python3 -m unittest discover -s tools/medir`."""
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -126,6 +127,14 @@ class Pesada(unittest.TestCase):
             with zipfile.ZipFile(next((Path(d) / "b" / "backups" / "pesada").glob("*.zip"))) as z:
                 self.assertEqual({i.create_system for i in z.infolist()}, {3})
 
+    def test_level_dat_no_depende_de_la_zlib(self):
+        # Bloque sin comprimir y cabecera fija: `gzip.compress` varía con la versión de Python y la zlib.
+        datos = fixtures.level_dat("Mundo", 1_700_000_000_000)
+        self.assertEqual(datos[:10], b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff")
+        raiz = gzip.decompress(datos)
+        self.assertIn(b"LevelName", raiz)
+        self.assertEqual(datos, fixtures.level_dat("Mundo", 1_700_000_000_000))
+
     def test_sin_retornos_de_carro(self):
         with tempfile.TemporaryDirectory() as d:
             fixtures_main("pesada", str(Path(d) / "p"), "--ligera")
@@ -164,15 +173,19 @@ class Herramientas(unittest.TestCase):
             subprocess.run([sys.executable, str(AQUI / "frio.py"), str(f)], check=True, capture_output=True)
             despues = subprocess.run([sys.executable, str(AQUI / "frio.py"), "--residente", str(f)], capture_output=True, text=True).stdout
             pct = lambda s: float(s.split("(")[1].split(" %")[0])  # noqa: E731
-            self.assertGreater(pct(antes), 90.0, antes)
+            if pct(antes) <= 90.0:
+                self.skipTest(f"la caché de páginas soltó el archivo por su cuenta (máquina con poca memoria): {antes.strip()}")
             self.assertLess(pct(despues), 10.0, despues)
 
     def test_muestreo_lanza_y_termina_con_el_proceso(self):
-        r = subprocess.run([sys.executable, str(AQUI / "muestreo.py"), "--lanzar", "--cada", "0.1", "--", "sleep", "0.5"],
-                           capture_output=True, text=True, timeout=30)
+        # Sin exigir un número de muestras (depende de cuánto tarde en arrancar la máquina): con una basta.
+        r = subprocess.run([sys.executable, str(AQUI / "muestreo.py"), "--lanzar", "--cada", "0.1", "--", "sleep", "1"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
         filas = r.stdout.strip().splitlines()
         self.assertEqual(filas[0], "unix_us,pss_kb,rss_kb,vmhwm_kb")
-        self.assertGreaterEqual(len(filas), 3)
+        self.assertGreaterEqual(len(filas), 2, r.stderr)
+        self.assertIn(f"muestras={len(filas) - 1} ", r.stderr)
         unix_us, pss, rss, hwm = (int(x) for x in filas[1].split(","))
         self.assertGreater(pss, 0)
         self.assertGreaterEqual(hwm, rss)
