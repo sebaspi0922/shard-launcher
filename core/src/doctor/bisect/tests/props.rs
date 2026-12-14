@@ -454,7 +454,9 @@ proptest! {
 
 /// Edades (s) de la instantánea: futuras, recientes, alrededor de
 /// `STALE_AFTER` (con margen para que un segundo de más no cambie el lado) y
-/// de hace meses.
+/// de hace meses. La frontera exacta (3598..3602) no se genera a propósito: el
+/// test y el código leen el reloj en momentos distintos y saldría intermitente,
+/// así que `>` frente a `>=` no se distingue aquí.
 fn edad() -> impl Strategy<Value = i64> {
     prop_oneof![
         -3600..=0i64,
@@ -513,8 +515,12 @@ enum Dueno {
     SinPid,
     /// Su proceso ya no existe.
     Muerto,
-    /// Su proceso vive y arrancó antes que la instantánea.
+    /// Su proceso vive y arrancó antes que la instantánea (este proceso, que
+    /// lleva vivo poco: la instantánea es siempre reciente).
     Vivo,
+    /// Como `Vivo`, pero con la edad que se pida: un proceso que lleva horas
+    /// vivo (`init`, solo en Unix y si arrancó antes de la instantánea).
+    Veterano,
     /// El pid es de un proceso vivo, pero arrancó después: se reutilizó.
     PidReusado,
 }
@@ -547,7 +553,40 @@ fn inicio_propio() -> i64 {
     })
 }
 
-const DUENOS: [Dueno; 4] = [Dueno::SinPid, Dueno::Muerto, Dueno::Vivo, Dueno::PidReusado];
+/// Pid del dueño `Veterano`.
+#[cfg(unix)]
+const PID_VETERANO: u32 = 1;
+
+/// Cuándo arrancó el dueño `Veterano` (s desde 1970), si existe y se puede
+/// ver (en Windows no hay uno fijo; en algunos contenedores no se ve).
+fn inicio_veterano() -> Option<i64> {
+    #[cfg(unix)]
+    {
+        use std::sync::OnceLock;
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        static INICIO: OnceLock<Option<i64>> = OnceLock::new();
+        *INICIO.get_or_init(|| {
+            let pid = Pid::from_u32(PID_VETERANO);
+            let mut sys = System::new();
+            sys.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[pid]),
+                true,
+                ProcessRefreshKind::nothing(),
+            );
+            sys.process(pid).map(|p| p.start_time() as i64)
+        })
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+const DUENOS: [Dueno; 5] = [
+    Dueno::SinPid,
+    Dueno::Muerto,
+    Dueno::Vivo,
+    Dueno::Veterano,
+    Dueno::PidReusado,
+];
 const LLAMADAS: [Llamada; 5] = [
     Llamada::Restaurar,
     Llamada::Diagnosticar,
@@ -588,9 +627,13 @@ async fn prueba_candado(
             Dueno::SinPid => v["pid"] = serde_json::Value::Null,
             Dueno::Muerto => v["pid"] = PID_MUERTO.into(),
             Dueno::Vivo | Dueno::PidReusado => v["pid"] = std::process::id().into(),
+            #[cfg(unix)]
+            Dueno::Veterano => v["pid"] = PID_VETERANO.into(),
+            #[cfg(not(unix))]
+            Dueno::Veterano => unreachable!("sin dueño veterano fuera de Unix"),
         }
     });
-    let vivo = dueno == Dueno::Vivo;
+    let vivo = matches!(dueno, Dueno::Vivo | Dueno::Veterano);
     let reciente = ahora - creada <= STALE_AFTER.as_secs() as i64;
     let esperado = match llamada {
         Llamada::Abortar => antes.clone(),
@@ -654,7 +697,10 @@ proptest! {
     /// `InvalidInput`; el dueño sí restaura. Sin dueño vivo se restaura todo
     /// (solo los mods si es de hace más de `STALE_AFTER`) y repetir no cambia
     /// nada. Cada caso recorre todas las combinaciones de dueño y llamada, con
-    /// una instantánea reciente y otra vieja.
+    /// una instantánea reciente y otra vieja. Con el dueño `Vivo` la vieja
+    /// queda en realidad reciente (este proceso arrancó hace poco); la de más
+    /// de `STALE_AFTER` con dueño vivo la cubre `Veterano`, que se salta si no
+    /// hay un proceso que ya viviera entonces.
     #[test]
     fn el_candado_protege_la_biseccion_en_curso(
         p in plantilla(10),
@@ -666,6 +712,11 @@ proptest! {
             let inst = (core, id, game);
             for edad in [reciente, vieja] {
                 for dueno in DUENOS {
+                    let veterano_posible = inicio_veterano()
+                        .is_some_and(|t| t <= crate::fsutil::now_secs() - edad);
+                    if dueno == Dueno::Veterano && !veterano_posible {
+                        continue;
+                    }
                     for llamada in LLAMADAS {
                         prueba_candado(&inst, &p, dueno, llamada, edad).await?;
                     }
