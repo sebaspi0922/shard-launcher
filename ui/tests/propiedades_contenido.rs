@@ -3,17 +3,20 @@
 //! texto, contestar búsquedas), CurseForge solo está elegido y solo se busca
 //! con clave guardada, y el selector de fuentes solo se ve con clave.
 //!
+//! Los eventos de fuente, tipo y texto entran por los callbacks de Slint
+//! (`ContentState`), como en la ventana real.
+//!
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso) que corre el modelo de proptest a mano.
 
 use i_slint_backend_testing::ElementRoot;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
-use shard_ui::content::{Content, Filters};
+use shard_ui::content::Content;
 use shard_ui::controller::Controller;
 use shard_ui::curseforge::Keys;
 use shard_ui::fixtures::{self, Recorder};
-use shard_ui::{MainWindow, Route};
+use shard_ui::{ContentState, MainWindow, Route};
 use slint::ComponentHandle;
 
 /// Qué le pasa a Contenido.
@@ -76,13 +79,14 @@ fn corre(eventos: &[Evento]) -> Result<(), TestCaseError> {
     let mut clave: Option<bool> = None;
     for (i, e) in eventos.iter().enumerate() {
         match e {
-            Evento::Fuente(s) => content.set_filters(Filters { source: (*s).into(), ..content.filters() }, false),
+            // Por los callbacks de Slint, como el selector y el campo de búsqueda.
+            Evento::Fuente(s) => ui.global::<ContentState>().invoke_source_changed((*s).into()),
             Evento::Clave(has) => {
                 keys.state(*has);
                 clave = Some(*has);
             }
-            Evento::Tipo(k) => content.set_filters(Filters { kind: (*k).into(), ..content.filters() }, false),
-            Evento::Texto(t) => content.set_filters(Filters { text: t.clone(), ..content.filters() }, false),
+            Evento::Tipo(k) => ui.global::<ContentState>().invoke_kind_changed((*k).into()),
+            Evento::Texto(t) => ui.global::<ContentState>().invoke_text_edited(t.as_str().into()),
             Evento::Responder => {
                 let s = content.search_state();
                 content.page(s.generation(), Ok(fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE)));

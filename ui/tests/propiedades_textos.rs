@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use lcore::doctor::{ActionResult, DoctorReport, FixAction, FixPlan, PlannedAction};
+use lcore::doctor::{ActionResult, DoctorReport, FixAction, FixPlan, PlannedAction, PlannedChange};
 use lcore::Error;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
@@ -39,6 +39,13 @@ fn weird() -> impl Strategy<Value = String> {
         Just("{}".to_owned()),
         Just("{{x}}".to_owned()),
         Just("C:\\Program Files\\x y".to_owned()),
+        // Rutas con barras invertidas (y mezcladas) y comas con y sin espacio:
+        // lo que un normalizador o un `contains(",")` confundiría.
+        "[a-z]{1,4}(\\\\[a-z .]{1,4}){1,3}",
+        "[a-z]{1,4}(/[a-z]{1,4}){0,2}\\\\[a-z]{1,4}",
+        "[a-z]{1,3}(,[a-z]{1,3}){1,3}",
+        "[a-z]{1,3}(, [a-z]{1,3}){1,3}",
+        "[a-z]{1,3},( ?[a-z]{1,3}){1,3}",
         Just("ñ§é😀\u{202e}".to_owned()),
         Just("99999999999999999999999999".to_owned()),
         "[{}a-z ]{0,10}",
@@ -65,7 +72,9 @@ fn existe(lang: &str, key: &str) -> bool {
 /// Windows el checkout puede traer finales de línea CRLF.
 fn kinds_de(src: &str, desde: &str) -> Vec<String> {
     let src = src.replace("\r\n", "\n");
-    let body = src.split_once(desde).expect("fn kind").1.split_once("\n    }\n").expect("fin de fn kind").0;
+    let aviso = "el núcleo cambió la forma de `fn kind`: ajusta `kinds_de` en ui/tests/propiedades_textos.rs";
+    let body = src.split_once(desde).unwrap_or_else(|| panic!("no está `{desde}`: {aviso}")).1;
+    let body = body.split_once("\n    }\n").unwrap_or_else(|| panic!("no se encuentra el fin de `fn kind`: {aviso}")).0;
     body.lines().filter_map(|l| l.split_once("=> \"")).map(|(_, r)| r.split('"').next().unwrap().to_owned()).collect()
 }
 
@@ -363,6 +372,54 @@ proptest! {
     }
 }
 
+/// Tope de tamaño del fondo (`MAX_BACKGROUND_BYTES`, 64 MiB).
+const MAX_FONDO: u64 = 64 * 1024 * 1024;
+
+/// Un origen de `bytes` bytes hecho con `set_len` (disperso: no escribe nada).
+fn imagen_de(dir: &std::path::Path, bytes: u64) -> PathBuf {
+    let src = dir.join("grande.png");
+    std::fs::File::create(&src).unwrap().set_len(bytes).unwrap();
+    src
+}
+
+/// Una imagen que pasa del tope no es un fallo de disco: es una imagen no
+/// válida; con el tope justo, se copia entera.
+#[test]
+fn copiar_el_fondo_rechaza_lo_que_pasa_del_tope_y_acepta_el_tope() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("fondos");
+    let grande = imagen_de(t.path(), MAX_FONDO + 1);
+    let e = settings_backend::copy_background(&grande, &dir).expect_err("pasa del tope");
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert!(std::fs::read_dir(&dir).map_or(true, |mut d| d.next().is_none()), "no deja nada a medias");
+    let justo = imagen_de(t.path(), MAX_FONDO);
+    let copia = settings_backend::copy_background(&justo, &dir).expect("justo en el tope");
+    assert_eq!(std::fs::metadata(copia).unwrap().len(), MAX_FONDO);
+}
+
+/// Si no se puede crear la copia en la carpeta de destino (solo lectura) es
+/// un fallo de disco con ruta, no un dato no válido.
+#[cfg(unix)]
+#[test]
+fn copiar_el_fondo_en_una_carpeta_de_solo_lectura_dice_io() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("fondos");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let src = t.path().join("a.png");
+    std::fs::write(&src, b"x").unwrap();
+    let r = settings_backend::copy_background(&src, &dir);
+    let puede_escribir = std::fs::File::create(dir.join("prueba")).is_ok();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if puede_escribir {
+        return; // root: los permisos no impiden nada
+    }
+    let e = r.expect_err("la carpeta no deja escribir");
+    assert_eq!(e.kind(), "io", "{e}");
+    assert!(e.to_string().contains("fondos"), "lleva la ruta: {e}");
+}
+
 // --- Cuenta activa (B020) ----------------------------------------------------
 
 fn account() -> impl Strategy<Value = Account> {
@@ -455,25 +512,87 @@ fn report_vacio() -> DoctorReport {
     DoctorReport { healthy: true, diagnoses: Vec::new(), crash_excerpt: None, crash_report_path: None }
 }
 
-/// Plan con una acción sin cambios de contenido y su resultado aplicado.
-fn plan_de(fix: &FixAction) -> FixPlan {
+/// Códigos de error del núcleo (kind, causa) y la clave que les toca, escrita
+/// a mano.
+const CODIGOS: [((&str, Option<&str>), &str); 6] = [
+    (("network", Some("dns")), "errNetDns"),
+    (("io", Some("disk_full")), "errIoDiskFull"),
+    (("http_status", Some("rate_limited")), "errHttpServer"),
+    (("io", None), "errIo"),
+    (("auth_missing_client_id", None), "errAuthMissingClientId"),
+    (("network", None), "errNetwork"),
+];
+
+/// Una acción del plan y todo lo que la UI traduce de ella.
+#[derive(Clone, Debug)]
+struct Escenario {
+    fix: FixAction,
+    /// El informe del plan trae el diagnóstico de la acción (su título sale
+    /// del catálogo); si no, vale el título del núcleo.
+    con_diagnostico: bool,
+    /// Cambios de contenido: (archivo, versión, archivo que reemplaza).
+    cambios: Vec<(String, String, Option<String>)>,
+    /// Código de error de la acción (no se puede aplicar).
+    error: Option<usize>,
+    /// Resultado ya aplicado: (bien, código de error).
+    resultado: Option<(bool, Option<usize>)>,
+}
+
+fn escenario() -> impl Strategy<Value = Escenario> {
+    let cambio = (weird(), weird(), prop::option::of(weird()));
+    (
+        fix_action(),
+        any::<bool>(),
+        prop::collection::vec(cambio, 0..3),
+        prop::option::of(0..CODIGOS.len()),
+        prop::option::of((any::<bool>(), prop::option::of(0..CODIGOS.len()))),
+    )
+        .prop_map(|(fix, con_diagnostico, cambios, error, resultado)| Escenario { fix, con_diagnostico, cambios, error, resultado })
+}
+
+fn plan_de(e: &Escenario) -> FixPlan {
+    let mut report = report_vacio();
+    if e.con_diagnostico {
+        let mut d = diagnostico("access_denied_writing", &BTreeMap::new());
+        d.id = "d".into();
+        report.diagnoses.push(d);
+    }
     FixPlan {
         instance_id: "i".into(),
         dry_run: false,
-        report: report_vacio(),
+        report,
         offline: false,
         actions: vec![PlannedAction {
             diagnosis_id: "d".into(),
             kind: "k".into(),
             title: "Título del núcleo".into(),
-            fix: fix.clone(),
+            fix: e.fix.clone(),
             description: "Descripción en español del núcleo".into(),
-            changes: Vec::new(),
-            error: None,
-            error_code: None,
+            changes: e
+                .cambios
+                .iter()
+                .map(|(file, version, replaces)| PlannedChange {
+                    replaces: replaces.clone(),
+                    project_id: "p".into(),
+                    version_id: "v".into(),
+                    version_number: version.clone(),
+                    file: file.clone(),
+                })
+                .collect(),
+            error: e.error.map(|_| "Error del núcleo".to_owned()),
+            error_code: e.error.map(|i| CODIGOS[i].0),
         }],
         backup: None,
-        results: vec![ActionResult { diagnosis_id: "d".into(), ok: true, message: "Hecho, en español".into(), error_code: None }],
+        results: e
+            .resultado
+            .iter()
+            .map(|(ok, code)| ActionResult {
+                diagnosis_id: "d".into(),
+                ok: *ok,
+                message: "Hecho, en español".into(),
+                error_code: code.map(|i| CODIGOS[i].0),
+            })
+            .collect(),
     }
 }
 
@@ -487,29 +606,95 @@ fn con_valor(plantilla: &str, valor: Option<&str>) -> String {
     }
 }
 
+/// Lo que la UI debe mostrar del plan de `e` en `lang`, sacado del catálogo.
+fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
+    let (nombre, valor) = nombre_y_valor(&e.fix);
+    let accion = Plan::localized(&plan_de(e), lang).actions.remove(0);
+    // Título: el del diagnóstico en el catálogo, o el del núcleo si no hay.
+    let titulo = if e.con_diagnostico { i18n::text(lang, "diagAccessDeniedWritingTitle") } else { "Título del núcleo".to_owned() };
+    prop_assert_eq!(&accion.title, &titulo);
+    // Propuesta: la del arreglo, o la lista de cambios.
+    let propuesta = if e.cambios.is_empty() {
+        con_valor(&i18n::text(lang, &format!("fix{nombre}")), valor.as_deref())
+    } else {
+        let instalar = i18n::text(lang, "doctorPlanInstall");
+        e.cambios
+            .iter()
+            .map(|(file, version, replaces)| match replaces {
+                Some(old) => format!("{old} → {file} ({version})"),
+                None => esperado(&instalar, &BTreeMap::from([("file".to_owned(), file.clone()), ("version".to_owned(), version.clone())]))
+                    .expect("la plantilla solo usa {file} y {version}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    prop_assert_eq!(&accion.description, &propuesta);
+    prop_assert_ne!(&accion.description, "Descripción en español del núcleo");
+    // Error de la acción: el texto de su código en el idioma, no el del núcleo.
+    prop_assert_eq!(&accion.error, &e.error.map(|i| i18n::text(lang, CODIGOS[i].1)));
+    // Resultado: el estado tal cual, y el texto del código o el del arreglo.
+    let resultado = e.resultado.map(|(ok, code)| {
+        let texto = match code {
+            Some(i) => i18n::text(lang, CODIGOS[i].1),
+            None => con_valor(&i18n::text(lang, &format!("fix{nombre}Done")), valor.as_deref()),
+        };
+        (ok, texto)
+    });
+    prop_assert_eq!(&accion.result, &resultado);
+    if let Some((_, texto)) = &accion.result {
+        prop_assert_ne!(texto, "Hecho, en español");
+    }
+    // En inglés no sale la frase en español del núcleo.
+    if lang == "en" && e.cambios.is_empty() {
+        prop_assert_ne!(&accion.description, &e.fix.describe());
+    }
+    // Y los dos idiomas dicen cosas distintas.
+    let otro = if lang == "en" { "es" } else { "en" };
+    if e.cambios.is_empty() {
+        prop_assert_ne!(&Plan::localized(&plan_de(e), otro).actions[0].description, &accion.description);
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(config(256))]
 
-    /// La propuesta y el resultado de cada arreglo salen del catálogo del
-    /// idioma, con el valor puesto una sola vez, y no del texto del núcleo.
+    /// La propuesta, el título, los errores y el resultado de cada acción
+    /// del plan salen del catálogo del idioma (con el valor puesto una sola
+    /// vez), con o sin diagnóstico, cambios de contenido, error y resultado.
     #[test]
-    fn cada_arreglo_sale_en_el_idioma_de_la_interfaz(fix in fix_action(), lang in lang()) {
-        let (nombre, valor) = nombre_y_valor(&fix);
-        let plan = Plan::localized(&plan_de(&fix), lang);
-        let accion = &plan.actions[0];
-        let propuesta = con_valor(&i18n::text(lang, &format!("fix{nombre}")), valor.as_deref());
-        let (ok, hecho) = accion.result.clone().unwrap();
-        prop_assert_eq!(&accion.description, &propuesta);
-        prop_assert_eq!(hecho, con_valor(&i18n::text(lang, &format!("fix{nombre}Done")), valor.as_deref()));
-        prop_assert!(ok);
-        prop_assert_ne!(&accion.description, "Descripción en español del núcleo");
-        // En inglés no sale la frase en español del núcleo.
-        if lang == "en" {
-            prop_assert_ne!(&accion.description, &fix.describe());
+    fn cada_arreglo_sale_en_el_idioma_de_la_interfaz(e in escenario(), lang in lang()) {
+        comprobar_plan(&e, lang)?;
+    }
+}
+
+/// Valores que el azar no siempre alcanza: rutas de Windows con barras
+/// invertidas, comas con y sin espacio, marcadores y llaves, en las 12
+/// variantes y en los dos idiomas.
+#[test]
+fn los_valores_dificiles_salen_enteros_en_cada_arreglo() {
+    let valores = [
+        "mods\\sodium.jar", "C:\\Program Files\\x y\\a.jar", "a/b\\c", "a,b", "a, b", "a,b, c", "{value}", "a{value}x",
+        "{value}{value}", "{", "}", "ñ😀",
+    ];
+    for v in valores {
+        let v = v.to_owned();
+        let fixes = [
+            FixAction::DisableMod { file_name: v.clone() },
+            FixAction::RemoveJvmArg { arg: v.clone() },
+            FixAction::DeleteInstanceFile { relative_path: v.clone() },
+            FixAction::InstallDependency { mod_id: v.clone() },
+            FixAction::SelectResourcePack { file: v.clone() },
+            FixAction::SetShaderPack { file: v.clone() },
+            FixAction::UpdateMod { mod_id: v.clone(), file_name: None },
+            FixAction::UpdateMod { mod_id: "x".into(), file_name: Some(v.clone()) },
+        ];
+        for fix in fixes {
+            for lang in i18n::LANGS {
+                let e = Escenario { fix: fix.clone(), con_diagnostico: true, cambios: Vec::new(), error: None, resultado: Some((true, None)) };
+                comprobar_plan(&e, lang).unwrap_or_else(|f| panic!("{fix:?} en {lang}: {f}"));
+            }
         }
-        // Y los dos idiomas dicen cosas distintas.
-        let otro = if lang == "en" { "es" } else { "en" };
-        prop_assert_ne!(&Plan::localized(&plan_de(&fix), otro).actions[0].description, &accion.description);
     }
 }
 
@@ -572,7 +757,14 @@ fn esperado(plantilla: &str, valores: &BTreeMap<String, String>) -> Option<Strin
 /// propia plantilla (`{file}`, `{expected}`…) que no deben reinterpretarse.
 fn valor_de(names: Vec<String>) -> impl Strategy<Value = String> {
     let marcadores: Vec<String> = names.iter().map(|n| format!("{{{n}}}")).chain(["{".to_owned(), "}".to_owned()]).collect();
-    let trozo = prop_oneof![prop::sample::select(marcadores), "[a-zñ ]{0,4}", Just("{{".to_owned())];
+    let trozo = prop_oneof![
+        prop::sample::select(marcadores),
+        "[a-zñ ]{0,4}",
+        Just("{{".to_owned()),
+        Just(",".to_owned()),
+        Just(", ".to_owned()),
+        Just("\\".to_owned())
+    ];
     prop_oneof![weird(), prop::collection::vec(trozo, 0..4).prop_map(|v| v.concat())]
 }
 /// Variantes que el Doctor elige a partir del `kind` y de los datos del
@@ -715,5 +907,27 @@ proptest! {
         prop_assert_ne!(&en.title, "Título del núcleo");
         prop_assert_ne!(&en.explanation, "Explicación del núcleo");
         prop_assert!(en.title != es.title || en.explanation != es.explanation, "{}: igual en los dos idiomas", variante);
+    }
+}
+
+/// Un solo culpable o una pareja según haya «, » (con coma sola es uno): se
+/// comprueba con valores fijos porque con azar la coma sin espacio sale poco.
+#[test]
+fn bisect_distingue_la_pareja_por_la_coma_con_espacio() {
+    for files in ["a,b", "a, b", "a,b, c", "a ,b", "a,  b", ",", ", ", "x"] {
+        let pareja = files.contains(", ");
+        let variante = if pareja { "bisect_culprit_pair" } else { "bisect_culprit" };
+        for lang in i18n::LANGS {
+            // `files` va siempre: es lo que decide entre una variante y otra.
+            let mut params: BTreeMap<String, String> = parametros(variante).into_iter().map(|n| (n, "z".to_owned())).collect();
+            params.insert("files".to_owned(), files.to_owned());
+            let d = diagnostico("bisect_culprit", &params);
+            let r = DoctorReport { healthy: false, diagnoses: vec![d], ..report_vacio() };
+            let got = &Report::localized(&r, lang).diagnoses[0];
+            let prefijo = if pareja { "diagBisectCulpritPair" } else { "diagBisectCulprit" };
+            let titulo = esperado(&i18n::text(lang, &format!("{prefijo}Title")), &params).unwrap();
+            let cuerpo = esperado(&i18n::text(lang, &format!("{prefijo}Body")), &params).unwrap();
+            assert_eq!((&got.title, &got.explanation), (&titulo, &cuerpo), "{files:?} en {lang}");
+        }
     }
 }

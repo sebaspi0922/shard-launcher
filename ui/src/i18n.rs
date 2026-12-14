@@ -45,7 +45,9 @@ pub fn text(lang: &str, key: &str) -> String {
     table(lang).get(key).cloned().unwrap_or_else(|| key.to_owned())
 }
 
-/// Claves del catálogo de un idioma, sin orden.
+/// Claves del catálogo de un idioma, sin orden. Solo para tests (el del
+/// Doctor lista así las variantes del catálogo).
+#[doc(hidden)]
 pub fn keys(lang: &str) -> impl Iterator<Item = &'static str> {
     table(lang).keys().map(String::as_str)
 }
