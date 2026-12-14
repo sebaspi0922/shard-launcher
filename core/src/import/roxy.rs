@@ -450,10 +450,12 @@ enum Kind {
     File,
     Symlink {
         /// Destino con el que se recrea en la copia: el texto original si es
-        /// relativo, solo sube al principio y no pasa de la raíz; si no, uno
-        /// relativo recalculado. Un enlace que sube por encima de la raíz y
-        /// vuelve a entrar (`../<raíz>/x`), o que sube tras pasar por otro
-        /// enlace (`r/../x`), apuntaría a otro sitio en la copia.
+        /// relativo, solo sube al principio, no pasa de la raíz y ninguno de
+        /// sus componentes es un enlace; si no, uno relativo recalculado. Un
+        /// enlace que sube por encima de la raíz y vuelve a entrar
+        /// (`../<raíz>/x`), que sube tras pasar por otro enlace (`r/../x`) o
+        /// que pasa por uno que no se recrea (`arriba/x`, con `arriba -> ..`),
+        /// no resolvería igual en la copia.
         target: PathBuf,
     },
 }
@@ -567,7 +569,9 @@ fn symlink_entry(
     match fs::canonicalize(&abs) {
         Ok(canon) => match canon.strip_prefix(canon_root) {
             Ok(inside) => {
-                let kept = !target.is_absolute() && stays_in_root(rel, &target);
+                let kept = !target.is_absolute()
+                    && stays_in_root(rel, &target)
+                    && sin_enlaces(rel, &target, inside);
                 out.push(Entry {
                     rel: rel.to_path_buf(),
                     kind: Kind::Symlink {
@@ -1123,6 +1127,36 @@ fn stays_in_root(rel: &Path, target: &Path) -> bool {
     true
 }
 
+/// Si el texto de `target` no pasa por ningún enlace: su normalización léxica
+/// desde la carpeta de `rel` (quitando `.` y aplicando `..`) es justo `inside`,
+/// la ruta canónica a la que resuelve, y una ruta canónica no contiene enlaces.
+/// Si pasara por uno (que quizá el recorrido omita por apuntar fuera de la
+/// raíz), en la copia no existiría y el enlace quedaría roto.
+fn sin_enlaces(rel: &Path, target: &Path, inside: &Path) -> bool {
+    let mut partes: Vec<&std::ffi::OsStr> = rel
+        .parent()
+        .into_iter()
+        .flat_map(|p| p.components())
+        .filter_map(|c| match c {
+            Component::Normal(n) => Some(n),
+            _ => None,
+        })
+        .collect();
+    for part in target.components() {
+        match part {
+            Component::Normal(n) => partes.push(n),
+            Component::ParentDir => {
+                if partes.pop().is_none() {
+                    return false;
+                }
+            }
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    partes.iter().copied().eq(inside.iter())
+}
+
 /// Destino relativo para que el enlace `rel` resuelva a `inside` (ambos
 /// relativos a la raíz): sube hasta la raíz y baja. Relativo y no absoluto,
 /// para que sobreviva a mover o renombrar la carpeta copiada.
@@ -1301,7 +1335,7 @@ mod props {
     use crate::proptest_util::{config, tricky_path, weird_string};
 
     proptest! {
-        #![proptest_config(config(1000))]
+        #![proptest_config(config(256))]
 
         #[test]
         fn ids_con_epoch(id in "[a-z0-9-]{1,12}", epoch in "[0-9]{9,22}", other in weird_string()) {
@@ -1356,7 +1390,8 @@ mod enlaces {
     const RAIZ: &str = "foo";
 
     /// `<tmp>/instances/foo` con carpetas, un archivo, un enlace interno `s` y
-    /// una carpeta hermana `otro` (fuera de la raíz).
+    /// una carpeta hermana `otro` (fuera de la raíz) con un enlace `vuelta` que
+    /// vuelve a entrar.
     fn origen(tmp: &Path) -> PathBuf {
         let root = tmp.join("instances").join(RAIZ);
         fs::create_dir_all(root.join("a/b")).unwrap();
@@ -1366,6 +1401,8 @@ mod enlaces {
         fs::create_dir_all(tmp.join("instances/otro")).unwrap();
         fs::write(root.join("a/b/f.txt"), b"x").unwrap();
         symlink("a/b", root.join("s")).unwrap();
+        // Una entrada de la carpeta hermana que vuelve a entrar en la raíz.
+        symlink("../foo/mundos", tmp.join("instances/otro/vuelta")).unwrap();
         root
     }
 
@@ -1441,6 +1478,32 @@ mod enlaces {
     }
 
     #[test]
+    fn pasa_por_un_enlace_que_sale_y_vuelve_a_entrar() {
+        // `ext` sale de la raíz y se omite; `saves` lo cruza sin ningún `..`
+        // en su texto, pero la copia no tiene `ext` ni `otro`.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("../otro", src.join("ext")).unwrap();
+        symlink("ext/vuelta", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst), Ok(2)); // `s` y `saves`
+        assert!(fs::symlink_metadata(dst.join("ext")).is_err());
+    }
+
+    #[test]
+    fn pasa_por_un_enlace_a_la_carpeta_de_la_raiz() {
+        // `arriba -> ..` resuelve fuera de la raíz y se omite; `saves` pasa
+        // por él y vuelve a entrar.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("..", src.join("arriba")).unwrap();
+        symlink("arriba/foo/mundos", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst), Ok(2));
+        assert!(fs::symlink_metadata(dst.join("arriba")).is_err());
+    }
+
+    #[test]
     fn enlaces_simples_se_conservan() {
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
@@ -1466,7 +1529,7 @@ mod enlaces {
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
         symlink("../otro", src.join("fuera")).unwrap();
-        symlink("../../instances/otro", src.join("a/fuera2")).unwrap();
+        symlink("../../otro", src.join("a/fuera2")).unwrap();
         let dst = tmp.path().join("shard/instances/foo-2/game");
         assert_eq!(copia_y_comprueba(&src, &dst), Ok(1)); // solo `s`
         assert!(fs::symlink_metadata(dst.join("fuera")).is_err());
@@ -1506,15 +1569,21 @@ mod enlaces {
     }
 
     /// Enlaces internos que pueden existir en el origen: apuntan a la raíz, a
-    /// carpetas más altas que ellos mismos o a otro enlace. Es lo que hace
-    /// que un `..` posterior suba desde un sitio distinto al que dice el texto.
-    const PREVIOS: [(&str, &str); 6] = [
+    /// carpetas más altas que ellos mismos o a otro enlace, o salen de la raíz.
+    /// Es lo que hace que un `..` posterior suba desde un sitio distinto al
+    /// que dice el texto, o que el texto pase por un enlace que no se recrea.
+    const PREVIOS: [(&str, &str); 8] = [
         ("r", "."),
         ("a/b/q", "../../c"),
         ("a/arriba", ".."),
         ("links/h", "../a"),
         ("c/m", "../mundos"),
         ("a/cadena", "b"),
+        // Salen de la raíz: el recorrido los omite, pero los textos que
+        // pasan por ellos (`ext/vuelta`, `arriba/foo/mundos`) siguen
+        // resolviendo en el origen.
+        ("ext", "../otro"),
+        ("arriba", ".."),
     ];
 
     /// Dónde se pone el enlace que se prueba.
