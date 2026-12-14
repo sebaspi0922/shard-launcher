@@ -379,3 +379,6 @@ fn tracked_origin(item: &InstalledContent, sha1: &str) -> Option<Origin> {
         loaders: Vec::new(),
     })
 }
+
+#[cfg(test)]
+mod props;
