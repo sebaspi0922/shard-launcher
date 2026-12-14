@@ -754,15 +754,69 @@ impl Content {
     }
 
     /// Actualiza un archivo; `None` si ya está al día o no es de Modrinth.
+    /// Hace antes un backup (solo si hay algo que actualizar) y falla sin tocar
+    /// nada si no se puede, p. ej. con el juego abierto.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
+        self.update_with_backup(instance, file, &mut None).await
+    }
+
+    /// Como `update`, para varias llamadas seguidas con un solo backup: lo crea
+    /// la primera que tenga algo que actualizar y las demás reutilizan `backup`.
+    pub async fn update_with_backup(
+        &self,
+        instance: &str,
+        file: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let updates = self.updates_for(&inst, vec![item]).await?;
-        match updates.first() {
-            Some(u) => Ok(Some(self.apply_update(&inst.id, u).await?)),
-            None => Ok(None),
+        let Some(u) = updates.first() else {
+            return Ok(None);
+        };
+        // Antes del backup: una actualización que no se puede aplicar no debe
+        // dejar un zip de la instancia entera.
+        check_update(&self.core.instance_game_dir(&inst.id)?, u).await?;
+        self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+            .await?;
+        Ok(Some(self.apply_update(&inst.id, u).await?))
+    }
+
+    /// Backup manual completo antes de tocar archivos de la instancia; falla
+    /// (sin que se haya tocado nada) si no se puede, p. ej. con el juego abierto.
+    pub(crate) async fn backup_before(
+        &self,
+        instance_id: &str,
+        label: &str,
+    ) -> Result<BackupEntry> {
+        self.core
+            .create_backup(
+                instance_id,
+                BackupRequest {
+                    label: Some(label.into()),
+                    pinned: false,
+                    automatic: false,
+                },
+            )
+            .await
+    }
+
+    /// Deja en `backup` el de antes de tocar la instancia: lo hace si no hay
+    /// uno y, si ya viene hecho (se reutiliza), solo comprueba que el juego
+    /// siga cerrado, porque `create_backup` es lo que lo comprueba. Falla sin
+    /// que se haya tocado nada.
+    pub(crate) async fn backup_once(
+        &self,
+        instance_id: &str,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<()> {
+        if backup.is_some() {
+            return self.core.ensure_instance_stopped(instance_id).await;
         }
+        *backup = Some(self.backup_before(instance_id, label).await?);
+        Ok(())
     }
 
     /// Aplica todas las actualizaciones de la instancia con un backup antes
@@ -794,15 +848,7 @@ impl Content {
             check_update(&game_dir, u).await?;
         }
         let made = backup.insert(
-            self.core
-                .create_backup(
-                    &inst.id,
-                    BackupRequest {
-                        label: Some("antes de actualizar contenido".into()),
-                        pinned: false,
-                        automatic: false,
-                    },
-                )
+            self.backup_before(&inst.id, "antes de actualizar contenido")
                 .await?,
         );
         report.backup = Some(made.clone());
@@ -812,8 +858,10 @@ impl Content {
         Ok(report)
     }
 
-    /// Descarga la versión nueva y sustituye el archivo y su entrada.
-    pub async fn apply_update(
+    /// Descarga la versión nueva y sustituye el archivo y su entrada. No hace
+    /// backup: solo `pub(crate)` para quien ya lo hizo (`update_with_backup`,
+    /// `apply_updates`, los arreglos del doctor).
+    pub(crate) async fn apply_update(
         &self,
         instance: &str,
         update: &UpdateAvailable,

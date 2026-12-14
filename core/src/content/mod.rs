@@ -429,12 +429,25 @@ impl Core {
         self.content().check_updates(instance).await
     }
 
+    /// Actualiza un archivo con un backup antes (ver `Content::update`).
     pub async fn update_content(
         &self,
         instance: &str,
         file: &str,
     ) -> Result<Option<UpdatedContent>> {
         self.content().update(instance, file).await
+    }
+
+    /// Como `update_content`, para actualizar varios archivos con un solo backup.
+    pub async fn update_content_with_backup(
+        &self,
+        instance: &str,
+        file: &str,
+        backup: &mut Option<crate::backup::BackupEntry>,
+    ) -> Result<Option<UpdatedContent>> {
+        self.content()
+            .update_with_backup(instance, file, backup)
+            .await
     }
 
     pub async fn identify_content(&self, instance: &str) -> Result<IdentifyReport> {
