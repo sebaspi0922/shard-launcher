@@ -225,6 +225,16 @@ impl Search {
         Some((self.generation, self.items.len() as u32))
     }
 
+    /// «Reintentar» del pie tras fallar una página que no era la primera:
+    /// vuelve a pedir esa misma página, sin vaciar lo que ya se ve. Desplazarse
+    /// no reintenta solo ([`Self::load_more`] se detiene con el error).
+    pub fn retry_more(&mut self) -> Option<(u64, u32)> {
+        if self.error.is_some() && !self.items.is_empty() {
+            self.error = None;
+        }
+        self.load_more()
+    }
+
     /// Llegó una página. `false` si era de una búsqueda vieja.
     pub fn page(&mut self, generation: u64, result: Result<Page, Failure>) -> bool {
         if generation != self.generation {
@@ -234,8 +244,8 @@ impl Search {
         self.started = true;
         match result {
             Ok(p) => {
-                let seen: HashSet<String> = self.items.iter().map(|x| x.id.clone()).collect();
-                self.items.extend(p.items.into_iter().filter(|x| !seen.contains(&x.id)));
+                let mut seen: HashSet<String> = self.items.iter().map(|x| x.id.clone()).collect();
+                self.items.extend(p.items.into_iter().filter(|x| seen.insert(x.id.clone())));
                 self.total = p.total;
             }
             Err(f) => self.error = Some(f),
@@ -669,7 +679,7 @@ impl Content {
         on!(st, on_sort_changed, |c, v| c.update_filters(|f| f.sort = v.to_string(), false));
         on!(st, on_text_edited, |c, v| c.update_filters(|f| f.text = v.to_string(), true));
         on!(st, on_retry, |c| c.retry());
-        on!(st, on_load_more, |c| c.load_more());
+        on!(st, on_retry_more, |c| c.retry_more());
         on!(st, on_scrolled, |c, after| {
             if after < LOAD_MORE_PX {
                 c.load_more()
@@ -777,6 +787,14 @@ impl Content {
 
     fn load_more(&self) {
         let next = self.search.borrow_mut().load_more();
+        if let Some((g, offset)) = next {
+            self.fetch(g, offset);
+            self.refresh();
+        }
+    }
+
+    fn retry_more(&self) {
+        let next = self.search.borrow_mut().retry_more();
         if let Some((g, offset)) = next {
             self.fetch(g, offset);
             self.refresh();
@@ -1444,6 +1462,7 @@ fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn p(id: &str) -> Project {
         Project {
@@ -1498,6 +1517,110 @@ mod tests {
         assert_eq!(s.load_more(), None, "con error no pide más");
         let g2 = s.reload();
         assert!(g2 > g && s.error.is_none() && s.loading);
+    }
+
+    /// Semilla fija y sin persistencia, para que CI sea determinista.
+    fn config(cases: u32) -> proptest::test_runner::Config {
+        proptest::test_runner::Config {
+            cases,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Default::default()
+        }
+    }
+
+    /// Lo que puede pasar con la búsqueda: el usuario y las respuestas del
+    /// núcleo, que llegan en cualquier orden.
+    #[derive(Debug, Clone)]
+    enum Op {
+        /// Cambia a los filtros n (2 posibles).
+        Filtros(u8),
+        Recargar,
+        Abrir,
+        Bajar,
+        /// «Reintentar» del pie.
+        Pie,
+        /// Contesta la petición abierta n (módulo las abiertas).
+        Responde(usize, Option<(Vec<u8>, u32)>),
+    }
+
+    fn ops() -> impl Strategy<Value = Vec<Op>> {
+        let op = prop_oneof![
+            (0u8..2).prop_map(Op::Filtros),
+            Just(Op::Recargar),
+            Just(Op::Abrir),
+            Just(Op::Bajar),
+            Just(Op::Pie),
+            // Pocos ids para que se repitan (también dentro de una página).
+            (any::<usize>(), prop::option::weighted(0.75, (prop::collection::vec(0u8..6, 0..5), 0u32..9)))
+                .prop_map(|(i, r)| Op::Responde(i, r)),
+        ];
+        prop::collection::vec(op, 1..40)
+    }
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        /// Búsqueda de Contenido, con respuestas en cualquier orden: sin ids
+        /// repetidos, solo con lo de la búsqueda vigente, sin ruedita de más ni
+        /// de menos, y «Reintentar» del pie siempre pide la página que falló.
+        #[test]
+        fn la_busqueda_queda_coherente(ops in ops()) {
+            let mut s = Search::default();
+            // Peticiones sin contestar: (generación, desde).
+            let mut abiertas: Vec<(u64, u32)> = Vec::new();
+            // Ids que contestó la búsqueda vigente.
+            let mut vigentes: HashSet<String> = HashSet::new();
+            for op in ops {
+                let antes = s.generation();
+                match op {
+                    Op::Filtros(n) => {
+                        let f = Filters { text: n.to_string(), ..Default::default() };
+                        abiertas.extend(s.set_filters(f).map(|g| (g, 0)));
+                    }
+                    Op::Recargar => abiertas.push((s.reload(), 0)),
+                    Op::Abrir => abiertas.extend(s.ensure_loaded().map(|g| (g, 0))),
+                    Op::Bajar => abiertas.extend(s.load_more()),
+                    Op::Pie => abiertas.extend(pie(&mut s)),
+                    Op::Responde(i, r) => {
+                        if abiertas.is_empty() {
+                            continue;
+                        }
+                        let (g, _) = abiertas.remove(i % abiertas.len());
+                        let result = match r {
+                            Some((ids, total)) => Ok(Page { items: ids.iter().map(|i| p(&format!("p{i}"))).collect(), total }),
+                            None => Err(fail()),
+                        };
+                        if g == s.generation() {
+                            if let Ok(page) = &result {
+                                vigentes.extend(page.items.iter().map(|x| x.id.clone()));
+                            }
+                        }
+                        prop_assert_eq!(s.page(g, result.clone()), g == s.generation());
+                    }
+                }
+                if s.generation() != antes {
+                    vigentes.clear();
+                }
+                let ids: Vec<&String> = s.items.iter().map(|x| &x.id).collect();
+                let unicos: HashSet<&&String> = ids.iter().collect();
+                prop_assert_eq!(unicos.len(), ids.len(), "ids repetidos: {:?}", ids);
+                prop_assert!(s.items.iter().all(|x| vigentes.contains(&x.id)), "item de otra búsqueda: {:?}", ids);
+                let en_vuelo = abiertas.iter().any(|(g, _)| *g == s.generation());
+                prop_assert_eq!(s.loading, en_vuelo, "ruedita {} con {} peticiones vigentes", s.loading, en_vuelo);
+                if s.error.is_some() && !s.items.is_empty() && s.has_more() {
+                    let mut c = s.clone();
+                    let pedida = pie(&mut c);
+                    prop_assert_eq!(pedida, Some((s.generation(), s.items.len() as u32)), "el pie no pide la página que falló");
+                    prop_assert!(c.loading && c.error.is_none());
+                }
+            }
+        }
+    }
+
+    /// Lo que hace el botón «Reintentar» del pie de la lista.
+    fn pie(s: &mut Search) -> Option<(u64, u32)> {
+        s.retry_more()
     }
 
     #[test]

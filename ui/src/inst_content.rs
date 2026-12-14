@@ -198,8 +198,8 @@ pub fn decode_icon(bytes: &[u8], width: u32) -> Option<SharedPixelBuffer<Rgba8Pi
 /// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve al
 /// controlador con el mismo `id` de instancia.
 pub trait ContentActions {
-    /// Lista → [`InstContent::listed`].
-    fn list(&self, id: &str);
+    /// Lista → [`InstContent::listed_seq`] con el mismo `seq`.
+    fn list(&self, id: &str, seq: u64);
     /// Iconos (mejor esfuerzo) → [`InstContent::icons_loaded`].
     fn icons(&self, id: &str);
     /// Imagen de un icono → [`InstContent::icon_loaded`].
@@ -258,6 +258,14 @@ pub struct InstContent {
     updates_loading: Cell<bool>,
     filter: Cell<Filter>,
     query: RefCell<String>,
+    /// Número de la última lista pedida: las respuestas de otras se ignoran.
+    list_seq: Cell<u64>,
+    /// La última lista pedida aún no ha contestado.
+    list_pending: Cell<bool>,
+    /// Cambios de estado en vuelo, por (instancia, archivo): lo último que el
+    /// usuario quiere. Un archivo no tiene dos a la vez, así que el núcleo los
+    /// ve en el orden de los clics.
+    toggles: RefCell<HashMap<(String, String), bool>>,
     /// Filas actualizándose una a una.
     updating: RefCell<HashSet<String>>,
     updating_all: Cell<bool>,
@@ -291,6 +299,9 @@ impl InstContent {
             updates_loading: Cell::new(false),
             filter: Cell::new(Filter::All),
             query: RefCell::default(),
+            list_seq: Cell::new(0),
+            list_pending: Cell::new(false),
+            toggles: RefCell::default(),
             updating: RefCell::default(),
             updating_all: Cell::new(false),
             identifying: Cell::new(false),
@@ -369,8 +380,17 @@ impl InstContent {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstContentState>().set_remove_key("".into());
         }
-        self.actions.list(id);
+        self.request_list(id);
         self.check_updates();
+    }
+
+    /// Pide la lista otra vez. Solo vale la última respuesta pedida: una
+    /// anterior, que pudo leer el disco antes de algún cambio, se descarta.
+    fn request_list(&self, id: &str) {
+        let seq = self.list_seq.get() + 1;
+        self.list_seq.set(seq);
+        self.list_pending.set(true);
+        self.actions.list(id, seq);
     }
 
     /// Botón de refrescar: versiones nuevas e iconos.
@@ -385,7 +405,7 @@ impl InstContent {
     /// Tras actualizar o identificar: todo otra vez (lista, versiones,
     /// iconos), sin volver al estado de carga.
     fn reload_all(&self, id: &str) {
-        self.actions.list(id);
+        self.request_list(id);
         self.check_updates();
     }
 
@@ -395,8 +415,19 @@ impl InstContent {
 
     // --- Resultados -------------------------------------------------------
 
-    /// Resultado de [`ContentActions::list`].
+    /// Respuesta a la última lista pedida (lo que entregan los tests; el
+    /// núcleo usa [`Self::listed_seq`]).
     pub fn listed(&self, id: &str, result: Result<Vec<Item>, Failure>) {
+        self.listed_seq(id, self.list_seq.get(), result);
+    }
+
+    /// Resultado de [`ContentActions::list`]. Si no es de la última petición,
+    /// se descarta: puede traer el disco de antes de un cambio posterior.
+    pub fn listed_seq(&self, id: &str, seq: u64, result: Result<Vec<Item>, Failure>) {
+        if seq != self.list_seq.get() {
+            return;
+        }
+        self.list_pending.set(false);
         if !self.is_current(id) {
             return;
         }
@@ -449,19 +480,34 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Resultado de [`ContentActions::set_enabled`]: si falla, vuelve atrás.
+    /// Resultado de [`ContentActions::set_enabled`]: si falla, vuelve atrás;
+    /// si sale bien, queda lo pedido aunque una lista leída antes lo haya
+    /// pisado.
     pub fn enabled_set(&self, id: &str, key: &str, enabled: bool, result: Result<(), Failure>) {
-        let Err(f) = result else {
-            // Horizon: activar un shader apaga el que estaba elegido.
-            if self.is_current(id) && self.is_horizon(id) && key.starts_with("shader/") {
-                self.actions.list(id);
+        let slot = (id.to_owned(), key.to_owned());
+        let want = self.toggles.borrow_mut().remove(&slot);
+        if let Err(f) = result {
+            if self.is_current(id) {
+                self.patch_enabled(key, !enabled);
             }
+            self.toast_error(&f);
             return;
-        };
-        if self.is_current(id) {
-            self.patch_enabled(key, !enabled);
         }
-        self.toast_error(&f);
+        // Mientras tanto el usuario lo cambió otra vez: ahora se pide eso.
+        if let Some(w) = want.filter(|w| *w != enabled) {
+            self.toggles.borrow_mut().insert(slot, w);
+            self.actions.set_enabled(id, key, w);
+            return;
+        }
+        if !self.is_current(id) {
+            return;
+        }
+        self.patch_enabled(key, enabled);
+        // Una lista en vuelo pudo leer el disco antes del cambio. Horizon:
+        // activar un shader apaga el que estaba elegido.
+        if self.list_pending.get() || (self.is_horizon(id) && key.starts_with("shader/")) {
+            self.request_list(id);
+        }
     }
 
     /// La instancia es Horizon.
@@ -475,13 +521,13 @@ impl InstContent {
             Ok(0) => {}
             Ok(_) => {
                 if self.is_current(id) {
-                    self.actions.list(id);
+                    self.request_list(id);
                 }
             }
             Err(f) => {
                 self.toast_error(&f);
                 if self.is_current(id) {
-                    self.actions.list(id);
+                    self.request_list(id);
                 }
             }
         }
@@ -494,7 +540,7 @@ impl InstContent {
                 let msg = fill(&i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
                 self.ctl.toast(&msg, false);
                 if self.is_current(id) {
-                    self.actions.list(id);
+                    self.request_list(id);
                 }
             }
             Err(f) => self.toast_error(&f),
@@ -567,6 +613,11 @@ impl InstContent {
     fn set_enabled(&self, key: &str, enabled: bool) {
         let Some(id) = self.id() else { return };
         self.patch_enabled(key, enabled);
+        // Si ya hay uno en vuelo, solo se anota: se pedirá al terminar.
+        let busy = self.toggles.borrow_mut().insert((id.clone(), key.to_owned()), enabled).is_some();
+        if busy {
+            return;
+        }
         self.actions.set_enabled(&id, key, enabled);
     }
 
@@ -704,11 +755,11 @@ fn fail(c: &InstContent, e: &lcore::Error) -> Failure {
 }
 
 impl ContentActions for CoreContent {
-    fn list(&self, id: &str) {
+    fn list(&self, id: &str, seq: u64) {
         let (core, id) = (self.0.core.clone(), id.to_owned());
         self.0.rt.spawn(async move {
             let r = core.list_content(&id).await.map(|v| v.iter().map(Item::from_core).collect::<Vec<_>>());
-            post(move |c| c.listed(&id, r.map_err(|e| fail(c, &e))));
+            post(move |c| c.listed_seq(&id, seq, r.map_err(|e| fail(c, &e))));
         });
     }
 
