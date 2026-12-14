@@ -84,19 +84,28 @@ impl Core {
 ///
 /// - Vanilla no tiene versión de loader.
 /// - Las compilaciones de NeoForge llevan la versión de Minecraft en el número
-///   (`21.1.x` es de 1.21.1); en 1.20.1 NeoForge usa otra numeración y no se comprueba.
+///   (`21.1.x` es de 1.21.1; en 1.20.1, donde era un fork de Forge, son `47.x`).
 /// - Una instancia Horizon nombra su build (`Core::validate_game` mira que exista).
 ///
-/// Forge no se puede comprobar sin la lista de versiones (red): ahí vale que al cambiar
-/// de Minecraft se suelte la versión (`Core::update_instance`).
+/// Límite conocido: Forge no se puede comprobar sin la lista de versiones (red), así que
+/// `{1.21.4, Forge, 47.1.0}` se guarda y falla al lanzar (404 del artefacto `<mc>-<v>`).
+/// Ahí solo vale que `Core::update_instance` suelte la versión al cambiar de Minecraft o
+/// de loader. Las importaciones (`import/`) guardan con `save_instance` sin pasar por aquí:
+/// infieren el loader junto con la versión de Minecraft.
 pub fn check_game(game: &GameVersion) -> Result<()> {
     let bad = |msg: String| Err(Error::InvalidInput(msg));
     match (game.loader, game.loader_version.as_deref()) {
         (LoaderKind::Vanilla, Some(v)) => bad(format!(
             "una instancia vanilla no tiene versión de loader (se pidió «{v}»)"
         )),
-        (LoaderKind::NeoForge, Some(v)) if game.mc != "1.20.1" => {
-            match forge::neoforge_prefix(&game.mc) {
+        (LoaderKind::NeoForge, Some(v)) => {
+            // En 1.20.1 NeoForge era un fork de Forge: sus compilaciones son `47.x`.
+            let prefix = if game.mc == "1.20.1" {
+                Some("47.".to_owned())
+            } else {
+                forge::neoforge_prefix(&game.mc)
+            };
+            match prefix {
                 Some(prefix) if v.starts_with(&prefix) => Ok(()),
                 other => bad(format!(
                     "NeoForge {v} no es de Minecraft {}: sus versiones empiezan por «{}»",

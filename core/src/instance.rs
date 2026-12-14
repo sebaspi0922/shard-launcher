@@ -354,12 +354,13 @@ impl Core {
         let before = instance.game.clone();
         f(&mut instance);
         let game = &mut instance.game;
-        // Las versiones de Forge y NeoForge son de una versión de Minecraft: si cambia y no
-        // se elige otra, se suelta y al lanzar se usa la más reciente (como en la UI).
-        if game.mc != before.mc
-            && game.loader_version == before.loader_version
-            && matches!(game.loader, LoaderKind::Forge | LoaderKind::NeoForge)
-        {
+        // La versión del loader es de un loader (y, en Forge y NeoForge, de una versión de
+        // Minecraft): si cambia lo uno o lo otro y no se elige otra versión, se suelta y al
+        // lanzar se usa la más reciente (como en la UI).
+        let loader_cambia = game.loader != before.loader;
+        let mc_cambia =
+            game.mc != before.mc && matches!(game.loader, LoaderKind::Forge | LoaderKind::NeoForge);
+        if game.loader_version == before.loader_version && (loader_cambia || mc_cambia) {
             game.loader_version = None;
         }
         // Solo lo que cambia: una instancia ya guardada puede seguir editándose.
