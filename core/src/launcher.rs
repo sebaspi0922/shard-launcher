@@ -48,6 +48,8 @@ pub(crate) struct Inner {
     pub games: Mutex<HashMap<u64, GameInfo>>,
     /// Instancias con una bisección en marcha en este proceso.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
+    /// SHA-1 de los archivos de contenido ya leídos (Contenido de la instancia).
+    pub hashes: crate::content::HashCache,
 }
 
 impl Core {
@@ -79,6 +81,7 @@ impl Core {
                 instances_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
+                hashes: crate::content::HashCache::default(),
             }),
         })
     }

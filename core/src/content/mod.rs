@@ -3,6 +3,7 @@
 //! Diseño en `docs/arquitectura.md`.
 
 pub mod curseforge;
+mod hashes;
 mod icons;
 mod install;
 mod manage;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub(crate) use hashes::HashCache;
 pub use icons::ContentIcon;
 pub use install::{
     IdentifiedContent, IdentifyReport, InstallOutcome, InstalledItem, SkippedItem, UpdateAvailable,

@@ -2545,4 +2545,5 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_none());
 }
 
+mod hash_instalado;
 mod props;

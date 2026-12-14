@@ -684,16 +684,22 @@ impl Content {
         items: Vec<InstalledContent>,
     ) -> Result<Vec<UpdateAvailable>> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let mut mods: Vec<(InstalledContent, String)> = Vec::new();
-        let mut others: Vec<(InstalledContent, String)> = Vec::new();
+        let mut archivos: Vec<InstalledContent> = Vec::new();
+        let mut rutas: Vec<PathBuf> = Vec::new();
         for item in items {
             // La búsqueda es por hash: no hace falta el id de proyecto (los
             // archivos de modpacks importados de Roxy no lo tienen).
             if item.source != Source::Modrinth.as_str() || item.is_dir {
                 continue;
             }
-            let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
-            let hash = sha1_file(&path).await?;
+            rutas.push(disk_path(&game_dir, item.kind, &item.file, item.enabled)?);
+            archivos.push(item);
+        }
+        let mut mods: Vec<(InstalledContent, String)> = Vec::new();
+        let mut others: Vec<(InstalledContent, String)> = Vec::new();
+        let hashes = self.core.sha1_cached(&rutas).await;
+        for (item, hash) in archivos.into_iter().zip(hashes) {
+            let hash = hash?;
             match item.kind {
                 ContentKind::Mod => mods.push((item, hash)),
                 ContentKind::Modpack => {}
@@ -881,14 +887,21 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let list = self.list(&inst.id).await?;
-        let mut targets: Vec<(InstalledContent, String)> = Vec::new();
+        let mut archivos: Vec<InstalledContent> = Vec::new();
+        let mut rutas: Vec<PathBuf> = Vec::new();
         for item in list {
             if item.source != SOURCE_UNKNOWN || item.is_dir {
                 continue;
             }
-            let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
-            let hash = sha1_file(&path).await?;
-            targets.push((item, hash));
+            rutas.push(disk_path(&game_dir, item.kind, &item.file, item.enabled)?);
+            archivos.push(item);
+        }
+        let mut targets: Vec<(InstalledContent, String)> = Vec::new();
+        for (item, hash) in archivos
+            .into_iter()
+            .zip(self.core.sha1_cached(&rutas).await)
+        {
+            targets.push((item, hash?));
         }
         let hashes: Vec<String> = targets.iter().map(|(_, h)| h.clone()).collect();
         let versions = self.modrinth.versions_by_hashes(&hashes).await?;

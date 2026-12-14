@@ -9,13 +9,13 @@
 //! simplemente no hay icono y la interfaz usa el de su tipo.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use super::manage::{InstalledContent, disk_path};
 use super::{Content, Source};
 use crate::Result;
-use crate::download::sha1_file;
 use crate::fsutil::{now_secs, read_json, write_json};
 
 /// Cuánto vale un SHA-1 con icono (los proyectos casi nunca lo cambian).
@@ -85,7 +85,9 @@ impl Content {
         let mut modrinth_ids: HashSet<String> = HashSet::new();
         let mut curseforge_ids: HashSet<String> = HashSet::new();
         let mut by_project: Vec<(&InstalledContent, Source, String)> = Vec::new();
-        let mut by_hash: Vec<(&InstalledContent, String)> = Vec::new();
+        // Con su SHA-1 de `content.json`, o `None` si hay que leer el archivo.
+        let mut candidatos: Vec<(&InstalledContent, Option<String>)> = Vec::new();
+        let mut rutas: Vec<PathBuf> = Vec::new();
         for item in list.iter().filter(|c| !c.is_dir) {
             match (item.source.as_str(), item.project_id.as_deref()) {
                 ("modrinth", Some(id)) => {
@@ -96,22 +98,25 @@ impl Content {
                     curseforge_ids.insert(id.to_owned());
                     by_project.push((item, Source::CurseForge, id.to_owned()));
                 }
-                _ => {
-                    let hash = match &item.sha1 {
-                        Some(h) => h.to_ascii_lowercase(),
-                        None if item.size > MAX_HASHED_BYTES => continue,
-                        None => {
-                            let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
-                            match sha1_file(&path).await {
-                                Ok(h) => h,
-                                Err(_) => continue,
-                            }
-                        }
-                    };
-                    by_hash.push((item, hash));
-                }
+                _ => match &item.sha1 {
+                    Some(h) => candidatos.push((item, Some(h.to_ascii_lowercase()))),
+                    None if item.size > MAX_HASHED_BYTES => {}
+                    None => {
+                        rutas.push(disk_path(&game_dir, item.kind, &item.file, item.enabled)?);
+                        candidatos.push((item, None));
+                    }
+                },
             }
         }
+        // Los jars que no se pueden leer se saltan, como antes.
+        let mut leidos = self.core.sha1_cached(&rutas).await.into_iter();
+        let by_hash: Vec<(&InstalledContent, String)> = candidatos
+            .into_iter()
+            .filter_map(|(item, hash)| match hash {
+                Some(h) => Some((item, h)),
+                None => leidos.next()?.ok().map(|h| (item, h)),
+            })
+            .collect();
 
         // Los SHA-1 que no están en la caché (o caducaron) se preguntan a Modrinth.
         let stale: Vec<String> = by_hash
