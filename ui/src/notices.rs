@@ -139,9 +139,11 @@ impl Crashes {
                 code: None,
                 crash_report: crash_report.as_ref().map(|p| p.to_string_lossy().into_owned()),
             }),
-            Event::GameExited { game_id, instance_id, code: Some(code), .. } if *code != 0 => {
-                self.show(CrashNotice { game_id: *game_id, instance_id: instance_id.clone(), code: Some(*code), crash_report: None })
-            }
+            Event::GameExited { game_id, instance_id, code: Some(code), .. } if *code != 0 => match &mut self.notice {
+                // El `GameCrashed` de esta partida ya avisó (con el informe): le falta el código.
+                Some(n) if n.game_id == *game_id => n.code = n.code.or(Some(*code)),
+                _ => self.show(CrashNotice { game_id: *game_id, instance_id: instance_id.clone(), code: Some(*code), crash_report: None }),
+            },
             // Una partida nueva de la misma instancia deja el aviso viejo sin sentido.
             Event::GameStarted { instance_id, .. } if self.notice.as_ref().is_some_and(|n| &n.instance_id == instance_id) => {
                 self.notice = None
@@ -219,6 +221,9 @@ mod tests {
     fn un_aviso_por_partida_y_se_quita_al_relanzar() {
         let mut c = Crashes::default();
         assert!(c.on_event(&Event::GameCrashed { game_id: 1, instance_id: "a".into(), crash_report: None }));
+        // El código de la misma partida completa el aviso, sin otro aviso.
+        assert!(c.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(1), seconds_played: 3 }));
+        assert_eq!(c.notice.as_ref().unwrap().code, Some(1));
         assert!(!c.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(1), seconds_played: 3 }));
         c.dismiss();
         assert!(!c.on_event(&Event::GameExited { game_id: 2, instance_id: "a".into(), code: Some(0), seconds_played: 3 }));

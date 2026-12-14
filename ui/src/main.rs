@@ -489,7 +489,7 @@ impl shard_ui::settings::SettingsActions for NoCoreSettings {
     }
     fn save(&self, _: &shard_ui::settings::Values, _: u64) {}
     fn list_java(&self) {}
-    fn install_java(&self, _: u32) {}
+    fn install_java(&self, _: u32, _: u64) {}
     fn load_autostart(&self) {}
     fn set_autostart(&self, _: bool) {}
     fn save_prefs(&self, _: &prefs::UiPrefs) {}

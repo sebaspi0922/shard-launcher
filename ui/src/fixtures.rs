@@ -519,8 +519,8 @@ impl SettingsActions for Recorder {
     fn list_java(&self) {
         self.push("java".into());
     }
-    fn install_java(&self, major: u32) {
-        self.push(format!("install-java {major}"));
+    fn install_java(&self, major: u32, task_id: u64) {
+        self.push(format!("install-java {major} #{task_id}"));
     }
     fn load_autostart(&self) {
         self.push("autostart?".into());
