@@ -708,17 +708,26 @@ impl Content {
             return Ok(None);
         };
         if backup.is_none() {
-            *backup = Some(self.backup_before_updates(&inst.id).await?);
+            *backup = Some(
+                self.backup_before(&inst.id, "antes de actualizar contenido")
+                    .await?,
+            );
         }
         Ok(Some(self.apply_update(&inst.id, u).await?))
     }
 
-    async fn backup_before_updates(&self, instance_id: &str) -> Result<BackupEntry> {
+    /// Backup manual completo antes de tocar archivos de la instancia; falla
+    /// (sin que se haya tocado nada) si no se puede, p. ej. con el juego abierto.
+    pub(crate) async fn backup_before(
+        &self,
+        instance_id: &str,
+        label: &str,
+    ) -> Result<BackupEntry> {
         self.core
             .create_backup(
                 instance_id,
                 BackupRequest {
-                    label: Some("antes de actualizar contenido".into()),
+                    label: Some(label.into()),
                     pinned: false,
                     automatic: false,
                 },
@@ -748,7 +757,10 @@ impl Content {
         if dry_run || report.updates.is_empty() {
             return Ok(report);
         }
-        let made = backup.insert(self.backup_before_updates(&inst.id).await?);
+        let made = backup.insert(
+            self.backup_before(&inst.id, "antes de actualizar contenido")
+                .await?,
+        );
         report.backup = Some(made.clone());
         for u in &report.updates {
             report.applied.push(self.apply_update(&inst.id, u).await?);
@@ -756,8 +768,10 @@ impl Content {
         Ok(report)
     }
 
-    /// Descarga la versión nueva y sustituye el archivo y su entrada.
-    pub async fn apply_update(
+    /// Descarga la versión nueva y sustituye el archivo y su entrada. No hace
+    /// backup: solo `pub(crate)` para quien ya lo hizo (`update_with_backup`,
+    /// `apply_updates`, los arreglos del doctor).
+    pub(crate) async fn apply_update(
         &self,
         instance: &str,
         update: &UpdateAvailable,

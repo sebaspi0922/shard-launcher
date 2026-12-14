@@ -1824,6 +1824,100 @@ async fn los_arreglos_de_ajustes_no_hacen_backup() {
     assert!(core.list_backups(&id).await.unwrap().is_empty());
 }
 
+/// Un arreglo que falla sin tocar nada (datos inválidos o ya aplicado) no deja
+/// un backup completo, con mundos, que no se poda solo.
+#[tokio::test]
+async fn un_arreglo_que_falla_sin_tocar_nada_no_deja_backup() {
+    let invalidos = [
+        FixAction::DisableMod {
+            file_name: "noexiste.jar".into(),
+        },
+        FixAction::DisableMod {
+            file_name: "a.jar.disabled".into(),
+        },
+        FixAction::DisableMod {
+            file_name: "../a.jar".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "../x".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "mods/a.jar".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "config/noexiste.toml".into(),
+        },
+        FixAction::SelectResourcePack {
+            file: "Nada.zip".into(),
+        },
+        FixAction::SelectResourcePack {
+            file: "../options.txt".into(),
+        },
+        FixAction::SetShaderPack {
+            file: "Nada.zip".into(),
+        },
+    ];
+    for fix in invalidos {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let antes = tree(&game);
+
+        let e = core.apply_fix(&id, &fix).await.unwrap_err();
+
+        assert!(
+            matches!(e.kind(), "invalid_input" | "invalid_path"),
+            "{fix:?}: {e}"
+        );
+        assert_eq!(tree(&game), antes, "{fix:?}: tocó la instancia");
+        assert!(
+            core.list_backups(&id).await.unwrap().is_empty(),
+            "{fix:?}: dejó un backup"
+        );
+    }
+}
+
+#[tokio::test]
+async fn elegir_un_shader_sin_configuracion_de_shaders_no_deja_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id = instancia_sembrada(&core).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    std::fs::remove_file(game.join("config/iris.properties")).unwrap();
+    let antes = tree(&game);
+
+    let fix = FixAction::SetShaderPack {
+        file: "Sombras.zip".into(),
+    };
+    let e = core.apply_fix(&id, &fix).await.unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(tree(&game), antes);
+    assert!(core.list_backups(&id).await.unwrap().is_empty());
+}
+
+/// Un arreglo ya aplicado (clic doble sobre un diagnóstico viejo) falla sin
+/// sumar otro backup al del primero.
+#[tokio::test]
+async fn aplicar_dos_veces_un_arreglo_deja_solo_el_backup_del_primero() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id = instancia_sembrada(&core).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    let fix = FixAction::DisableMod {
+        file_name: "a.jar".into(),
+    };
+
+    core.apply_fix(&id, &fix).await.unwrap();
+    let despues = tree(&game);
+    let e = core.apply_fix(&id, &fix).await.unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(tree(&game), despues);
+    assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+}
+
 /// Árbol de archivos (ruta relativa → contenido).
 fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     fn walk(

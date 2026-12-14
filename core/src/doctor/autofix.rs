@@ -156,12 +156,18 @@ impl Content {
                 },
             )
             .await?;
+        // Ya hay backup para todos: los arreglos que tocan archivos lo reutilizan.
+        let mut shared = Some(backup.clone());
         for a in &runnable {
             let result = match &a.fix {
                 FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
                     self.apply_content_fix(&inst.id, &a.fix).await
                 }
-                other => self.core.apply_fix_after_backup(&inst.id, other).await,
+                other => {
+                    self.core
+                        .apply_fix_with_backup(&inst.id, other, BACKUP_LABEL, &mut shared)
+                        .await
+                }
             };
             plan.results.push(match result {
                 Ok(message) => ActionResult {

@@ -446,11 +446,27 @@ impl Content {
     }
 
     /// Resuelve y aplica `InstallDependency` o `UpdateMod`.
-    pub async fn apply_content_fix(&self, instance: &str, fix: &FixAction) -> Result<String> {
+    /// No hace backup: el que llama lo hace antes (el autofix) o usa
+    /// `Core::apply_fix`, que lo hace entre resolver y aplicar. Solo `pub(crate)`.
+    pub(crate) async fn apply_content_fix(
+        &self,
+        instance: &str,
+        fix: &FixAction,
+    ) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
         let changes = self.resolve_content_fix(&inst.id, fix).await?;
+        self.apply_content_changes(&inst.id, &changes).await
+    }
+
+    /// Aplica los cambios ya resueltos por `resolve_content_fix`.
+    pub(crate) async fn apply_content_changes(
+        &self,
+        instance_id: &str,
+        changes: &[PlannedChange],
+    ) -> Result<String> {
+        let inst = self.core.find_instance(instance_id).await?;
         let mut done = Vec::new();
-        for c in &changes {
+        for c in changes {
             let version = self.modrinth.version(&c.version_id).await?;
             match &c.replaces {
                 Some(old) => {

@@ -2809,3 +2809,142 @@ async fn con_el_juego_abierto_los_arreglos_que_bajan_archivos_no_tocan_nada() {
         assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
     }
 }
+
+// ---- Activar o desactivar renombra: backup solo si algo cambia ----
+
+#[tokio::test]
+async fn desactivar_un_archivo_deja_un_backup_con_lo_anterior() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", false)
+        .await
+        .unwrap();
+
+    assert!(game.join("mods/a-1.jar.disabled").is_file());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "falta el backup previo");
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "mods/a-1.jar"),
+        b"a-1.jar"
+    );
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "options.txt"),
+        b"fov:70\n"
+    );
+
+    // Y al volver a activarlo, otro con el estado desactivado.
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", true)
+        .await
+        .unwrap();
+    assert!(game.join("mods/a-1.jar").is_file());
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn activar_o_desactivar_sin_cambio_no_hace_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    std::fs::write(game.join("mods/off.jar.disabled"), b"o").unwrap();
+
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", true)
+        .await
+        .unwrap();
+    env.content
+        .set_enabled(&inst.id, "off.jar", false)
+        .await
+        .unwrap();
+    // Un archivo que no existe tampoco deja nada.
+    let e = env
+        .content
+        .set_enabled(&inst.id, "no-esta.jar", false)
+        .await
+        .unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn si_ya_existe_el_destino_no_desactiva_ni_deja_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    std::fs::write(game.join("mods/a-1.jar.disabled"), b"otro").unwrap();
+    let antes = mods_con_bytes(&env, &inst);
+
+    let e = env
+        .content
+        .set_enabled(&inst.id, "a-1.jar", false)
+        .await
+        .unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(mods_con_bytes(&env, &inst), antes);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn con_el_juego_abierto_no_se_activa_ni_se_desactiva() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    con_el_juego_abierto(&env, &inst);
+    let antes = mods_con_bytes(&env, &inst);
+
+    let e = env
+        .content
+        .set_enabled(&inst.id, "a-1.jar", false)
+        .await
+        .unwrap_err();
+
+    assert_eq!(e.kind(), "instance_running", "{e}");
+    assert_eq!(mods_con_bytes(&env, &inst), antes, "tocó mods/");
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn set_enabled_con_backup_comparte_el_que_ya_hay() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+
+    let mut backup = None;
+    for f in ["a-1.jar", "b-1.jar"] {
+        env.content
+            .set_enabled_with_backup(&inst.id, f, false, &mut backup)
+            .await
+            .unwrap();
+    }
+
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backup.unwrap().id, backups[0].id);
+}
+
+// ---- Un arreglo que falla antes de tocar algo no deja backup ----
+
+#[tokio::test]
+async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
+    let env = env().await;
+    let (inst, _, _) = instancia_con_mod_por_bajar(&env).await;
+    let antes = mods_con_bytes(&env, &inst);
+    let fix = crate::doctor::FixAction::UpdateMod {
+        mod_id: "sodium".into(),
+        file_name: Some("no-esta.jar".into()),
+    };
+
+    let e = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix)
+        .await
+        .unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(mods_con_bytes(&env, &inst), antes);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}

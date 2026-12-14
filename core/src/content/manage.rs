@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, load_index, update_index};
+use crate::backup::BackupEntry;
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -297,15 +298,27 @@ impl Content {
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
 
-    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`). Es una acción
-    /// explícita del usuario: no hace backup ni exige el juego cerrado, igual
-    /// que `add_local` y `remove` (la invariante «backup antes de tocar mods»
-    /// vale para actualizar y para los arreglos del doctor, no para estas).
+    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`). Si cambia algo,
+    /// hace antes un backup y falla sin tocar nada si no se puede, p. ej. con el
+    /// juego abierto; si ya estaba así, no hace nada.
     pub async fn set_enabled(
         &self,
         instance: &str,
         file: &str,
         enabled: bool,
+    ) -> Result<InstalledContent> {
+        self.set_enabled_with_backup(instance, file, enabled, &mut None)
+            .await
+    }
+
+    /// Como `set_enabled`, pero deja en `backup` el backup hecho (o reutiliza el
+    /// que ya haya) para quien lo devuelve al usuario, como el MCP.
+    pub async fn set_enabled_with_backup(
+        &self,
+        instance: &str,
+        file: &str,
+        enabled: bool,
+        backup: &mut Option<BackupEntry>,
     ) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
@@ -316,7 +329,7 @@ impl Content {
         }
         if inst.game.loader == LoaderKind::Horizon && item.kind == ContentKind::Shader {
             return self
-                .set_horizon_shader_enabled(&inst, &game_dir, item, enabled)
+                .set_horizon_shader_enabled(&inst, &game_dir, item, enabled, backup)
                 .await;
         }
         let active = content_path(&game_dir, item.kind, &item.file)?;
@@ -332,6 +345,8 @@ impl Content {
                 to.display()
             )));
         }
+        self.backup_before_toggle(&inst.id, &item, enabled, backup)
+            .await?;
         tokio::fs::rename(from, to)
             .await
             .map_err(|e| Error::io(from, e))?;
@@ -351,6 +366,23 @@ impl Content {
         Ok(item)
     }
 
+    /// El backup de `set_enabled`, justo antes del primer cambio (ya validado
+    /// que hay algo que cambiar), salvo que `backup` ya tenga uno.
+    async fn backup_before_toggle(
+        &self,
+        instance_id: &str,
+        item: &InstalledContent,
+        enabled: bool,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<()> {
+        if backup.is_none() {
+            let what = if enabled { "activar" } else { "desactivar" };
+            let label = format!("antes de {what} {}", item.file);
+            *backup = Some(self.backup_before(instance_id, &label).await?);
+        }
+        Ok(())
+    }
+
     /// Horizon: activar un shader es elegirlo (y sacarlo de `.disabled` si
     /// hace falta); desactivarlo deja la instancia sin shader.
     async fn set_horizon_shader_enabled(
@@ -359,7 +391,10 @@ impl Content {
         game_dir: &Path,
         mut item: InstalledContent,
         enabled: bool,
+        backup: &mut Option<BackupEntry>,
     ) -> Result<InstalledContent> {
+        self.backup_before_toggle(&inst.id, &item, enabled, backup)
+            .await?;
         if enabled {
             let active = content_path(game_dir, item.kind, &item.file)?;
             let disabled = disabled_path(&active);

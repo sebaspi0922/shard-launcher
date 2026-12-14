@@ -4,6 +4,7 @@ use std::path::Component;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backup::BackupEntry;
 use crate::content::Content;
 use crate::launcher::Core;
 use crate::paths::{safe_join, single_segment};
@@ -157,24 +158,28 @@ async fn inside_game_dir(
     Ok(parent.join(name))
 }
 
-impl FixAction {
-    /// `true` si el arreglo renombra, sustituye o borra archivos de `mods/`,
-    /// `config/` u `options.txt` (o de otros del directorio del juego).
-    fn touches_game_files(&self) -> bool {
-        match self {
-            FixAction::DisableMod { .. }
-            | FixAction::DeleteInstanceFile { .. }
-            | FixAction::SelectResourcePack { .. }
-            | FixAction::SetShaderPack { .. }
-            | FixAction::InstallDependency { .. }
-            | FixAction::UpdateMod { .. } => true,
-            FixAction::SetMemory { .. }
-            | FixAction::InstallJava { .. }
-            | FixAction::RemoveJvmArg { .. }
-            | FixAction::ClearJvmArgs
-            | FixAction::ReinstallLoader
-            | FixAction::ClearWorldLocks => false,
+/// El backup de un arreglo que toca archivos del juego. Se hace con
+/// `before_touching`, justo antes de la primera modificación y con los datos
+/// del arreglo ya validados: uno inválido o ya aplicado no deja copias.
+struct PreBackup<'a> {
+    content: &'a Content,
+    instance_id: &'a str,
+    label: &'a str,
+    made: &'a mut Option<BackupEntry>,
+}
+
+impl PreBackup<'_> {
+    /// Hace el backup si aún no hay uno; falla (sin que se haya tocado nada)
+    /// si no se puede, p. ej. con el juego abierto.
+    async fn before_touching(&mut self) -> Result<()> {
+        if self.made.is_none() {
+            *self.made = Some(
+                self.content
+                    .backup_before(self.instance_id, self.label)
+                    .await?,
+            );
         }
+        Ok(())
     }
 }
 
@@ -194,47 +199,44 @@ impl Core {
         instance_id: &str,
         fix: &FixAction,
     ) -> Result<String> {
-        if !fix.touches_game_files() {
-            return self
-                .apply_fix_after_backup_with(content, instance_id, fix)
-                .await;
-        }
-        let backup = self
-            .create_backup(
-                instance_id,
-                crate::backup::BackupRequest {
-                    label: Some("antes del doctor".into()),
-                    pinned: false,
-                    automatic: false,
-                },
-            )
-            .await?;
+        let mut backup = None;
         let msg = self
-            .apply_fix_after_backup_with(content, instance_id, fix)
+            .apply_fix_inner(content, instance_id, fix, "antes del doctor", &mut backup)
             .await?;
-        Ok(format!(
-            "{msg} Copia previa: {} (shard backup restore).",
-            backup.id
-        ))
+        Ok(match backup {
+            Some(b) => format!("{msg} Copia previa: {} (shard backup restore).", b.id),
+            None => msg,
+        })
     }
 
-    /// Aplica el arreglo sin hacer backup: para quien ya lo hizo (el autofix y
-    /// el MCP, que lo devuelven al usuario). Los demás llaman a `apply_fix`.
-    pub async fn apply_fix_after_backup(
+    /// Como `apply_fix`, pero deja en `backup` el que haga (con `label`) para
+    /// quien lo devuelve al usuario, como el MCP; si ya hay uno (el autofix
+    /// hace uno para todos sus arreglos), lo reutiliza.
+    pub async fn apply_fix_with_backup(
         &self,
         instance_id: &str,
         fix: &FixAction,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
     ) -> Result<String> {
-        self.apply_fix_after_backup_with(&self.content(), instance_id, fix)
+        self.apply_fix_inner(&self.content(), instance_id, fix, label, backup)
             .await
     }
 
-    async fn apply_fix_after_backup_with(
+    async fn apply_fix_inner(
         &self,
         content: &Content,
         instance_id: &str,
         fix: &FixAction,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
     ) -> Result<String> {
+        let mut pre = PreBackup {
+            content,
+            instance_id,
+            label,
+            made: backup,
+        };
         let instance = self.get_instance(instance_id).await?;
         let game_dir = self.instance_game_dir(instance_id)?;
         match fix {
@@ -253,6 +255,7 @@ impl Core {
                 if tokio::fs::try_exists(&to).await.unwrap_or(false) {
                     return Err(Error::InvalidInput(format!("ya existe {name}.disabled")));
                 }
+                pre.before_touching().await?;
                 tokio::fs::rename(&from, &to)
                     .await
                     .map_err(|e| Error::io(&from, e))?;
@@ -306,6 +309,7 @@ impl Core {
                     }
                     Err(e) => return Err(Error::io(&path, e)),
                 };
+                pre.before_touching().await?;
                 if meta.is_dir() {
                     tokio::fs::remove_dir_all(&path).await
                 } else {
@@ -394,6 +398,7 @@ impl Core {
                         serde_json::to_string(&["vanilla", entry.as_str()]).unwrap_or_default()
                     ));
                 }
+                pre.before_touching().await?;
                 tokio::fs::write(&path, lines.join("\n") + "\n")
                     .await
                     .map_err(|e| Error::io(&path, e))?;
@@ -430,6 +435,7 @@ impl Core {
                             }
                         })
                         .collect();
+                    pre.before_touching().await?;
                     tokio::fs::write(&path, new.join("\n") + "\n")
                         .await
                         .map_err(|e| Error::io(&path, e))?;
@@ -443,7 +449,11 @@ impl Core {
                 Ok(format!("Shader {name} elegido en {}.", changed.join(" y ")))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
-                content.apply_content_fix(instance_id, fix).await
+                // Con el juego abierto no vale la pena ni consultar la red.
+                self.ensure_instance_stopped(instance_id).await?;
+                let changes = content.resolve_content_fix(instance_id, fix).await?;
+                pre.before_touching().await?;
+                content.apply_content_changes(instance_id, &changes).await
             }
             FixAction::ReinstallLoader => {
                 let removed = match self.installed_loader_id(&instance.game).await {

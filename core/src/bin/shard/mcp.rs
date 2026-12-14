@@ -489,7 +489,7 @@ impl Shard {
 
     #[tool(
         description = "Activa o desactiva un archivo de contenido (un mod que estorba se \
-                       desactiva, no se borra). Hace un backup antes.",
+                       desactiva, no se borra). Si cambia algo, hace un backup antes.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -500,27 +500,17 @@ impl Shard {
     async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
         let r = async {
             let id = self.id(&a.instance).await?;
-            // Antes del backup: un archivo que no existe o que ya está así no cambia nada.
-            let current = self.core.find_content(&id, &a.file).await?;
-            if current.enabled == a.enabled {
-                return Ok(WithBackup {
-                    backup: None,
-                    result: current,
-                });
-            }
-            let what = if a.enabled { "activar" } else { "desactivar" };
-            let backup = self
-                .backup(&id, &format!("antes de {what} {}", a.file))
-                .await?;
-            let result = self
+            // El núcleo hace el backup solo si algo cambia y justo antes de tocarlo.
+            let mut backup = None;
+            match self
                 .core
-                .set_content_enabled(&id, &a.file, a.enabled)
+                .content()
+                .set_enabled_with_backup(&id, &a.file, a.enabled, &mut backup)
                 .await
-                .map_err(Failed::after(&backup))?;
-            Ok(WithBackup {
-                backup: Some(backup),
-                result,
-            })
+            {
+                Ok(result) => Ok(WithBackup { backup, result }),
+                Err(error) => Err(Failed { error, backup }),
+            }
         }
         .await;
         done_after(r)
@@ -528,7 +518,7 @@ impl Shard {
 
     #[tool(
         description = "Aplica el arreglo automático de un diagnóstico de `diagnose` (campo fix). \
-                       Hace un backup antes.",
+                       Si toca archivos, hace un backup antes.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -554,18 +544,20 @@ impl Shard {
                         a.diagnosis_id
                     ))
                 })?;
-            let backup = self
-                .backup(&id, &format!("antes de arreglar {}", a.diagnosis_id))
-                .await?;
-            let message = self
+            // El núcleo hace el backup si el arreglo toca archivos, ya validado.
+            let mut backup = None;
+            let label = format!("antes de arreglar {}", a.diagnosis_id);
+            match self
                 .core
-                .apply_fix_after_backup(&id, &fix)
+                .apply_fix_with_backup(&id, &fix, &label, &mut backup)
                 .await
-                .map_err(Failed::after(&backup))?;
-            Ok(WithBackup {
-                backup: Some(backup),
-                result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
-            })
+            {
+                Ok(message) => Ok(WithBackup {
+                    backup,
+                    result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
+                }),
+                Err(error) => Err(Failed { error, backup }),
+            }
         }
         .await;
         done_after(r)
