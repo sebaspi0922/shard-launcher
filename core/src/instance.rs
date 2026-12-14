@@ -1,7 +1,7 @@
 //! Instancias: `instances/<id>/{instance.json, content.json, icon.png, logs/, game/}`
 //! (docs/arquitectura.md §4). Al borrar van a `trash/<id>__<epoch>/` durante 30 días.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -282,14 +282,45 @@ impl Core {
 
     /// Reserva un id creando su carpeta (atómico: dos creaciones a la vez no comparten carpeta).
     async fn reserve_instance_id(&self, name: &str) -> Result<String> {
+        self.reserve_free_id(&slugify(name), 1).await
+    }
+
+    /// Reserva `planned` (el id que previó un plan de importación o de restauración) creando
+    /// su carpeta de forma atómica. Si entre el plan y ahora lo ocupó otro (su carpeta, o
+    /// `backups/<id>`), reserva el siguiente libre: nunca se escribe en una carpeta ajena.
+    pub(crate) async fn reserve_planned_id(&self, planned: &str) -> Result<String> {
+        let dir = self.instance_dir(planned)?;
+        let backups = self.paths().backups_dir().join(planned);
         let instances = self.paths().instances_dir();
         tokio::fs::create_dir_all(&instances)
             .await
             .map_err(|e| Error::io(&instances, e))?;
-        let base = slugify(name);
-        let mut n = 1;
+        if !tokio::fs::try_exists(&backups)
+            .await
+            .map_err(|e| Error::io(&backups, e))?
+        {
+            match tokio::fs::create_dir(&dir).await {
+                Ok(()) => return Ok(planned.to_owned()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(Error::io(&dir, e)),
+            }
+        }
+        // `base-N` -> se sigue desde `N`, como al crear.
+        match planned.rsplit_once('-') {
+            Some((base, k)) if k.parse::<u32>().is_ok_and(|k| k >= 2) => {
+                self.reserve_free_id(base, k.parse().unwrap_or(2) + 1).await
+            }
+            _ => self.reserve_free_id(planned, 2).await,
+        }
+    }
+
+    async fn reserve_free_id(&self, base: &str, mut n: u32) -> Result<String> {
+        let instances = self.paths().instances_dir();
+        tokio::fs::create_dir_all(&instances)
+            .await
+            .map_err(|e| Error::io(&instances, e))?;
         loop {
-            let candidate = self.free_id(&base, n).await?;
+            let candidate = self.free_id(base, n).await?;
             let dir = self.instance_dir(&candidate)?;
             match tokio::fs::create_dir(&dir).await {
                 Ok(()) => return Ok(candidate),
@@ -443,42 +474,75 @@ impl Core {
     }
 
     /// Recupera una instancia de la papelera (con otro id si el original está ocupado).
+    ///
+    /// Reserva el id con `create_dir` (atómico) y mueve dentro el contenido: nunca sustituye ni
+    /// mezcla una carpeta que haya creado otro. Si algo falla, lo movido vuelve a la papelera.
     pub async fn restore_instance(&self, trash_id: &str) -> Result<Instance> {
         let from = self.paths().trash_dir().join(single_segment(trash_id)?);
         let mut instance: Instance = read_json(&from.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(trash_id.to_owned()))?;
-        let id = if tokio::fs::try_exists(self.instance_dir(&instance.id)?)
-            .await
-            .unwrap_or(true)
-        {
-            self.unique_instance_id(&instance.id).await?
-        } else {
-            instance.id.clone()
-        };
+        let id = self.reserve_planned_id(&instance.id).await?;
         let to = self.instance_dir(&id)?;
-        tokio::fs::create_dir_all(self.paths().instances_dir())
-            .await
-            .map_err(|e| Error::io(self.paths().instances_dir(), e))?;
-        tokio::fs::rename(&from, &to)
-            .await
-            .map_err(|e| Error::io(&from, e))?;
-        let trashed_backups = to.join(TRASH_BACKUPS);
-        if tokio::fs::try_exists(&trashed_backups)
-            .await
-            .unwrap_or(false)
-        {
-            let dest = self.paths().backups_dir().join(single_segment(&id)?);
-            tokio::fs::create_dir_all(self.paths().backups_dir())
-                .await
-                .map_err(|e| Error::io(self.paths().backups_dir(), e))?;
-            tokio::fs::rename(&trashed_backups, &dest)
-                .await
-                .map_err(|e| Error::io(&trashed_backups, e))?;
+        if let Err(e) = self.move_from_trash(&from, &to, &id).await {
+            // La carpeta es nuestra y está vacía: se libera el id.
+            let _ = tokio::fs::remove_dir(&to).await;
+            return Err(e);
         }
         instance.id = id;
         self.save_instance(&instance).await?;
         Ok(instance)
+    }
+
+    /// Mueve el contenido de `from` (papelera) a `to` (carpeta ya reservada, vacía) y sus
+    /// backups a `backups/<id>`. Si falla, devuelve a la papelera lo que ya hubiera movido.
+    async fn move_from_trash(&self, from: &Path, to: &Path, id: &str) -> Result<()> {
+        // (origen actual, destino original) de lo ya movido, para deshacerlo.
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let result = async {
+            let trashed_backups = from.join(TRASH_BACKUPS);
+            if tokio::fs::try_exists(&trashed_backups)
+                .await
+                .unwrap_or(false)
+            {
+                let backups_dir = self.paths().backups_dir();
+                tokio::fs::create_dir_all(&backups_dir)
+                    .await
+                    .map_err(|e| Error::io(&backups_dir, e))?;
+                let dest = backups_dir.join(single_segment(id)?);
+                tokio::fs::rename(&trashed_backups, &dest)
+                    .await
+                    .map_err(|e| Error::io(&trashed_backups, e))?;
+                moved.push((dest, trashed_backups));
+            }
+            let mut names = Vec::new();
+            let mut rd = tokio::fs::read_dir(from)
+                .await
+                .map_err(|e| Error::io(from, e))?;
+            while let Some(e) = rd.next_entry().await.map_err(|e| Error::io(from, e))? {
+                names.push(e.file_name());
+            }
+            // `instance.json` el último: una restauración a medias no aparece en el listado.
+            names.sort_by_key(|n| n == "instance.json");
+            for name in names {
+                let (src, dst) = (from.join(&name), to.join(&name));
+                tokio::fs::rename(&src, &dst)
+                    .await
+                    .map_err(|e| Error::io(&src, e))?;
+                moved.push((dst, src));
+            }
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            for (now, before) in moved.into_iter().rev() {
+                let _ = tokio::fs::rename(&now, &before).await;
+            }
+        } else {
+            // Ya vacía (todo se movió).
+            let _ = tokio::fs::remove_dir(from).await;
+        }
+        result
     }
 
     /// Borra definitivamente una instancia de la papelera.
@@ -782,6 +846,62 @@ mod tests {
         assert_eq!(std::fs::read_to_string(backups.join("hardcore-2/viejo.zip")).unwrap(), "viejo");
         assert_eq!(std::fs::read_to_string(backups.join("hardcore/nuevo.zip")).unwrap(), "nuevo");
         assert!(!backups.join("hardcore/viejo.zip").exists());
+    }
+
+    /// Con el id original libre pero `backups/<id>` ocupado (restos de un borrado a medias,
+    /// o de otra instancia), recuperar no mezcla ni deja la instancia a medias: va a otro id.
+    #[tokio::test]
+    async fn recuperar_con_backups_ajenos_en_el_id_libre() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Hardcore").await;
+        let backups = core.paths().backups_dir();
+        std::fs::create_dir_all(backups.join(&a.id)).unwrap();
+        std::fs::write(backups.join(&a.id).join("propio.zip"), "propio").unwrap();
+        let t = core.delete_instance(&a.id).await.unwrap();
+        // Quedan backups sueltos en el id que la instancia dejó libre.
+        std::fs::create_dir_all(backups.join(&a.id)).unwrap();
+        std::fs::write(backups.join(&a.id).join("ajeno.zip"), "ajeno").unwrap();
+
+        let r = core.restore_instance(&t.trash_id).await.unwrap();
+        assert_eq!(r.id, "hardcore-2");
+        assert_eq!(
+            core.get_instance("hardcore-2").await.unwrap().id,
+            "hardcore-2"
+        );
+        assert_eq!(
+            std::fs::read_to_string(backups.join("hardcore-2/propio.zip")).unwrap(),
+            "propio"
+        );
+        assert_eq!(
+            std::fs::read_to_string(backups.join("hardcore/ajeno.zip")).unwrap(),
+            "ajeno"
+        );
+        assert!(!backups.join("hardcore/propio.zip").exists());
+        assert!(!core.instance_dir("hardcore").unwrap().exists());
+        assert!(core.list_trash().await.unwrap().is_empty());
+    }
+
+    /// Una carpeta vacía en el id (otra creación que aún no escribió su `instance.json`) no se
+    /// sustituye: la recuperada va a otro id y la carpeta sigue siendo de quien la reservó.
+    #[tokio::test]
+    async fn recuperar_no_ocupa_un_id_reservado_por_otro() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Hardcore").await;
+        let t = core.delete_instance(&a.id).await.unwrap();
+        let reservada = core.instance_dir(&a.id).unwrap();
+        std::fs::create_dir_all(&reservada).unwrap();
+
+        let r = core.restore_instance(&t.trash_id).await.unwrap();
+        assert_eq!(r.id, "hardcore-2");
+        assert_eq!(std::fs::read_dir(&reservada).unwrap().count(), 0);
+        assert!(
+            core.instance_dir("hardcore-2")
+                .unwrap()
+                .join("instance.json")
+                .exists()
+        );
     }
 
     #[tokio::test]

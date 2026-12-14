@@ -485,7 +485,7 @@ impl Core {
         let paths = self.paths().clone();
         let job = opts.clone();
         let (plan, work) = blocking(move || plan(&job, &paths)).await?;
-        let mut report = DotMinecraftReport {
+        let report = DotMinecraftReport {
             plan,
             imported: None,
             copied_files: 0,
@@ -493,7 +493,17 @@ impl Core {
         if opts.dry_run {
             return Ok(report);
         }
+        self.run_planned_dot_minecraft(report, work).await
+    }
 
+    /// Reserva la carpeta de la instancia (atómico), copia lo que dice el plan y la crea. Si
+    /// otro ocupó el id previsto mientras tanto, usa el siguiente libre (queda en el informe).
+    async fn run_planned_dot_minecraft(
+        &self,
+        mut report: DotMinecraftReport,
+        work: Work,
+    ) -> Result<DotMinecraftReport> {
+        report.plan.new_id = self.reserve_planned_id(&report.plan.new_id).await?;
         let total = work.tree.files + work.version_dir.as_ref().map_or(0, |(_, t)| t.files);
         let progress = std::sync::Arc::new(Progress::new(self.inner.events.clone(), total));
         let inst_dir = self.paths().instance_dir(&report.plan.new_id)?;
@@ -508,7 +518,8 @@ impl Core {
                 Ok(report)
             }
             Err(e) => {
-                // El instance.json se escribe el último: no queda nada a medias.
+                // La carpeta es la que se reservó arriba, así que solo se borra lo propio. El
+                // instance.json se escribe el último: no queda nada a medias.
                 let _ = tokio::fs::remove_dir_all(&inst_dir).await;
                 Err(e)
             }
@@ -700,6 +711,114 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
         game.loader_version = None;
     }
     Ok(game)
+}
+
+#[cfg(test)]
+mod no_pisa {
+    //! La importación solo escribe (y solo borra) en la carpeta que reservó ella:
+    //! si entre el plan y la copia el usuario crea una instancia con el id
+    //! previsto, la suya no se toca, ni al terminar ni al fallar.
+
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::Options;
+    use crate::instance::NewInstance;
+    use crate::secrets::MemoryStore;
+
+    fn escribir(path: &Path, contenido: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contenido).unwrap();
+    }
+
+    async fn caso(rompe: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        escribir(
+            &src.join("versions/1.20.1/1.20.1.json"),
+            r#"{"id":"1.20.1","type":"release"}"#,
+        );
+        escribir(&src.join("mods/a.jar"), "a");
+        escribir(&src.join("options.txt"), "fov:70");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let mut opts = DotMinecraftImport::new(&src);
+        opts.name = Some("Mi mundo".into());
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert_eq!(plan.new_id, "mi-mundo");
+        if rompe {
+            fs::remove_file(src.join("mods/a.jar")).unwrap();
+        }
+
+        // El usuario crea «Mi mundo» mientras tanto.
+        let suya = core
+            .create_instance(NewInstance {
+                name: "Mi mundo".into(),
+                game: GameVersion {
+                    mc: "1.21".into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(suya.id, "mi-mundo");
+        let dir = core.instance_dir(&suya.id).unwrap();
+        escribir(&dir.join("game/marca.txt"), "mía");
+        let json = fs::read(dir.join("instance.json")).unwrap();
+
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        let r = core.run_planned_dot_minecraft(report, work).await;
+
+        assert_eq!(r.is_err(), rompe);
+        assert_eq!(fs::read(dir.join("instance.json")).unwrap(), json);
+        assert_eq!(
+            fs::read_to_string(dir.join("game/marca.txt")).unwrap(),
+            "mía"
+        );
+        assert!(!dir.join("game/options.txt").exists());
+        let ids: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        if let Ok(r) = r {
+            let nueva = r.imported.unwrap();
+            assert_ne!(nueva, "mi-mundo");
+            assert_eq!(r.plan.new_id, nueva);
+            assert!(ids.contains(&nueva));
+            assert_eq!(
+                fs::read_to_string(core.instance_dir(&nueva).unwrap().join("game/options.txt"))
+                    .unwrap(),
+                "fov:70"
+            );
+        }
+        assert_eq!(ids.len(), if rompe { 1 } else { 2 });
+    }
+
+    #[tokio::test]
+    async fn el_id_del_plan_ya_lo_tiene_otra_instancia() {
+        caso(false).await;
+    }
+
+    #[tokio::test]
+    async fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
+        caso(true).await;
+    }
 }
 
 #[cfg(test)]
