@@ -24,7 +24,7 @@ use tokio::process::Command;
 use crate::auth::{AccountKind, AuthError};
 use crate::download::{DownloadTask, Sha256File, Verify};
 use crate::events::{Event, ProgressUnit};
-use crate::fsutil::{now_secs, read_json, write_json};
+use crate::fsutil::{blocking, now_secs, read_json, write_json};
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use crate::launcher::Core;
@@ -351,10 +351,7 @@ impl Core {
         if meta.is_dir() {
             let staging = self.staging_dir(&tag).await?;
             let (from, to) = (path.to_path_buf(), staging.clone());
-            let copied = tokio::task::spawn_blocking(move || copy_dir(&from, &to))
-                .await
-                .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
-            if let Err(e) = copied {
+            if let Err(e) = blocking(move || copy_dir(&from, &to)).await {
                 let _ = tokio::fs::remove_dir_all(&staging).await;
                 return Err(e);
             }
@@ -386,10 +383,7 @@ impl Core {
     ) -> Result<InstalledBuild> {
         let staging = self.staging_dir(tag).await?;
         let (from, to) = (archive.to_path_buf(), staging.clone());
-        let unpacked = tokio::task::spawn_blocking(move || unpack(&from, &to))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
-        if let Err(e) = unpacked {
+        if let Err(e) = blocking(move || unpack(&from, &to)).await {
             let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(e);
         }
