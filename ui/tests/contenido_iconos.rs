@@ -1,0 +1,235 @@
+//! Iconos de Contenido: cada icono que llega pinta solo las filas que lo
+//! muestran, con la imagen escalada al tamaño en que se ve, y la caché de
+//! iconos tiene tope. Lo que se pide al núcleo se apunta (`Recorder`) y el
+//! test entrega los iconos, como haría `content_backend`.
+//!
+//! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
+//! proceso.
+
+use std::rc::Rc;
+
+use shard_ui::content::{Content, Filters, PAGE, Page, Project, Rgba};
+use shard_ui::controller::Controller;
+use shard_ui::fixtures::{self, Recorder};
+use shard_ui::{ContentState, MainWindow, ProjectItem, Route};
+use slint::platform::WindowEvent;
+use slint::{ComponentHandle, Model};
+
+struct App {
+    ui: MainWindow,
+    content: Rc<Content>,
+    rec: Recorder,
+}
+
+fn app() -> App {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let rec = Recorder::default();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(rec.clone()));
+    ctl.set_instances(fixtures::sample_instances());
+    let content = Content::new(&ui, ctl, Box::new(rec.clone()));
+    ui.show().unwrap();
+    ui.set_route(Route::Content);
+    content.shown();
+    rec.take();
+    App { ui, content, rec }
+}
+
+fn url(n: u32, i: u32) -> String {
+    format!("https://cdn.modrinth.com/data/p{n}-{i}/icon.png")
+}
+
+/// Una página de `PAGE` proyectos con iconos distintos (`n` = búsqueda).
+fn pagina(n: u32) -> Page {
+    let base = fixtures::sample_projects().remove(0);
+    let items = (0..PAGE)
+        .map(|i| Project { id: format!("p{n}-{i}"), title: format!("Proyecto {n}-{i}"), icon_url: Some(url(n, i)), ..base.clone() })
+        .collect();
+    Page { items, total: PAGE * 50 }
+}
+
+/// Icono cuadrado de un solo color, o de franjas si no es cuadrado.
+fn icono(w: u32, h: u32, semilla: u8) -> Rgba {
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            pixels.extend([(x * 255 / w) as u8, (y * 255 / h) as u8, semilla, 255]);
+        }
+    }
+    Rgba { width: w, height: h, pixels }
+}
+
+/// Búsqueda nueva respondida con la página `n`.
+fn buscar(a: &App, n: u32) {
+    if n > 0 {
+        a.content.set_filters(Filters { text: format!("q{n}"), ..a.content.filters() }, false);
+    }
+    a.content.page(a.content.search_state().generation(), Ok(pagina(n)));
+}
+
+fn filas(a: &App) -> Vec<ProjectItem> {
+    let items = a.ui.global::<ContentState>().get_items();
+    (0..items.row_count()).map(|i| items.row_data(i).unwrap()).collect()
+}
+
+fn pixeles(img: &slint::Image) -> Vec<u8> {
+    img.to_rgba8().unwrap().as_bytes().to_vec()
+}
+
+fn pedidos(rec: &Recorder) -> Vec<String> {
+    rec.take().into_iter().filter_map(|x| x.strip_prefix("icon ").map(str::to_owned)).collect()
+}
+
+fn llega_a_su_fila() {
+    let a = app();
+    buscar(&a, 0);
+    assert_eq!(pedidos(&a.rec).len(), PAGE as usize, "se piden los iconos de la página");
+    let antes = filas(&a);
+    assert!(antes.iter().all(|f| !f.has_icon));
+
+    // Llega uno suelto: solo su fila cambia, con la imagen a 64 px.
+    a.content.icon_loaded(&url(0, 3), Some(icono(128, 128, 9)));
+    let despues = filas(&a);
+    assert!(despues[3].has_icon);
+    assert_eq!((despues[3].icon.size().width, despues[3].icon.size().height), (64, 64));
+    for (i, (x, y)) in antes.iter().zip(&despues).enumerate().filter(|(i, _)| *i != 3) {
+        assert_eq!((&x.id, &x.title, x.has_icon), (&y.id, &y.title, y.has_icon), "fila {i}");
+    }
+    assert_eq!(despues[3].title, antes[3].title);
+
+    // Sin icono (falló o no tiene): la fila sigue con sus iniciales.
+    a.content.icon_loaded(&url(0, 4), None);
+    assert!(!filas(&a)[4].has_icon);
+}
+
+fn no_rehace_la_pantalla() {
+    let a = app();
+    buscar(&a, 0);
+    let refrescos = a.content.refresh_count();
+    for i in 0..PAGE {
+        a.content.icon_loaded(&url(0, i), Some(icono(96, 96, i as u8)));
+    }
+    assert_eq!(a.content.refresh_count(), refrescos, "un icono no repinta toda la pantalla");
+    let f = filas(&a);
+    assert!(f.iter().all(|f| f.has_icon));
+    let ids: Vec<_> = f.iter().map(|f| f.id.to_string()).collect();
+    assert_eq!(ids, (0..PAGE).map(|i| format!("p0-{i}")).collect::<Vec<_>>(), "mismo orden");
+}
+
+fn mismo_icono_en_dos_filas() {
+    let a = app();
+    let mut p = pagina(0);
+    p.items[5].icon_url = p.items[2].icon_url.clone();
+    a.content.page(a.content.search_state().generation(), Ok(p));
+    assert_eq!(pedidos(&a.rec).len(), PAGE as usize - 1, "una sola petición por URL");
+    a.content.icon_loaded(&url(0, 2), Some(icono(128, 128, 1)));
+    let f = filas(&a);
+    assert!(f[2].has_icon && f[5].has_icon);
+    assert_eq!(pixeles(&f[2].icon), pixeles(&f[5].icon));
+}
+
+fn misma_imagen_que_siempre() {
+    // No cuadrada: se recorta al cuadrado central y se reduce con filtro
+    // bilineal, como `cacheWidth` de Flutter.
+    let a = app();
+    buscar(&a, 0);
+    let src = icono(200, 100, 7);
+    a.content.icon_loaded(&url(0, 0), Some(src.clone()));
+    let img = image::RgbaImage::from_raw(200, 100, src.pixels).unwrap();
+    let centro = image::imageops::crop_imm(&img, 50, 0, 100, 100).to_image();
+    let esperado = image::imageops::resize(&centro, 64, 64, image::imageops::FilterType::Triangle);
+    assert_eq!(pixeles(&filas(&a)[0].icon), esperado.into_raw());
+
+    // Ya del tamaño pedido: pasa tal cual.
+    let exacto = icono(64, 64, 3);
+    a.content.icon_loaded(&url(0, 1), Some(exacto.clone()));
+    assert_eq!(pixeles(&filas(&a)[1].icon), exacto.pixels);
+}
+
+fn la_ficha_recibe_su_icono() {
+    let a = app();
+    buscar(&a, 0);
+    a.content.open_sheet("p0-1");
+    let st = a.ui.global::<ContentState>();
+    assert!(a.content.sheet_open() && !st.get_sheet_has_icon());
+    a.content.icon_loaded(&url(0, 1), Some(icono(128, 128, 5)));
+    assert!(st.get_sheet_has_icon());
+    assert_eq!(st.get_sheet_icon().size().width, 76);
+    assert!(filas(&a)[1].has_icon, "y también su tarjeta");
+    // Un icono ajeno no toca la ficha.
+    let ficha = pixeles(&st.get_sheet_icon());
+    a.content.icon_loaded(&url(0, 2), Some(icono(128, 128, 6)));
+    assert_eq!(pixeles(&st.get_sheet_icon()), ficha);
+}
+
+fn memoria_con_tope() {
+    let a = app();
+    let mut max = 0;
+    for n in 0..15 {
+        buscar(&a, n);
+        for i in 0..PAGE {
+            a.content.icon_loaded(&url(n, i), Some(icono(96, 96, i as u8)));
+        }
+        // Los de la página que se ve siguen ahí.
+        assert!(filas(&a).iter().all(|f| f.has_icon), "página {n}");
+        max = max.max(a.content.icons_bytes());
+    }
+    // 300 iconos de 96×96 guardados enteros serían 10 MiB; escalados y con
+    // tope (200) caben en 8 MiB.
+    assert!(max < 8 * 1024 * 1024, "caché de iconos: {max} bytes");
+
+    // Volver a una búsqueda vieja: lo soltado se vuelve a pedir y se ve igual.
+    a.rec.take();
+    buscar(&a, 0);
+    let pedidos = pedidos(&a.rec);
+    assert!(!pedidos.is_empty() && pedidos.len() <= PAGE as usize);
+    assert!(pedidos.iter().all(|u| (0..PAGE).any(|i| *u == url(0, i))));
+    for u in &pedidos {
+        a.content.icon_loaded(u, Some(icono(96, 96, 1)));
+    }
+    assert!(filas(&a).iter().all(|f| f.has_icon));
+}
+
+fn cambio_de_escala() {
+    let a = app();
+    buscar(&a, 0);
+    for i in 0..PAGE {
+        a.content.icon_loaded(&url(0, i), Some(icono(128, 128, i as u8)));
+    }
+    a.rec.take();
+    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+    a.content.refresh();
+    // Se siguen viendo mientras se vuelven a leer a 128 px, una vez cada uno.
+    assert!(filas(&a).iter().all(|f| f.has_icon));
+    a.content.refresh();
+    let pedidos = pedidos(&a.rec);
+    assert_eq!(pedidos.len(), PAGE as usize);
+    for u in &pedidos {
+        a.content.icon_loaded(u, Some(icono(128, 128, 2)));
+    }
+    let f = filas(&a);
+    assert!(f.iter().all(|f| f.has_icon && f.icon.size().width == 128));
+    a.content.refresh();
+    assert!(a.rec.take().iter().all(|x| !x.starts_with("icon ")), "ya no hay nada que leer");
+}
+
+#[test]
+fn iconos_de_contenido() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
+    )))
+    .unwrap();
+    // Cada comprobación por separado: si falla una, se ven todas las que fallan.
+    let pruebas: [(&str, fn()); 7] = [
+        ("llega_a_su_fila", llega_a_su_fila),
+        ("no_rehace_la_pantalla", no_rehace_la_pantalla),
+        ("mismo_icono_en_dos_filas", mismo_icono_en_dos_filas),
+        ("misma_imagen_que_siempre", misma_imagen_que_siempre),
+        ("la_ficha_recibe_su_icono", la_ficha_recibe_su_icono),
+        ("memoria_con_tope", memoria_con_tope),
+        ("cambio_de_escala", cambio_de_escala),
+    ];
+    let fallan: Vec<&str> = pruebas.iter().filter(|(_, f)| std::panic::catch_unwind(f).is_err()).map(|(n, _)| *n).collect();
+    assert!(fallan.is_empty(), "fallan: {fallan:?}");
+}

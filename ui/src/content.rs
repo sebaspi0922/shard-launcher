@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::controller::Controller;
 use crate::errors::Failure;
@@ -445,8 +445,9 @@ pub trait ContentActions {
     fn load_worlds(&self, instance_id: &str);
     /// Versiones de Minecraft (releases) → [`Content::releases_loaded`].
     fn load_releases(&self);
-    /// → [`Content::icon_loaded`].
-    fn load_icon(&self, url: &str);
+    /// Icono ya escalado a la escala de ventana `scale` → [`Content::icon_scaled`]
+    /// (o, sin escalar, [`Content::icon_loaded`]).
+    fn load_icon(&self, url: &str, scale: f32);
     /// Elegir un `.mrpack`/`.zip` → [`Content::modpack_picked`].
     fn pick_modpack(&self, filter_label: &str);
     /// → [`Content::modpack_done`] con el mismo `attempt`.
@@ -509,11 +510,30 @@ struct Modpack {
     attempt: u64,
 }
 
-/// Icono descargado y sus versiones ya escaladas por tamaño físico.
+/// Iconos que se guardan como mucho; los de la página y la ficha que se ven
+/// no se sueltan nunca.
+const ICONS_CAP: usize = 200;
+/// Lado lógico del icono de una tarjeta y del de la ficha.
+const CARD_ICON: f32 = 64.0;
+const SHEET_ICON: f32 = 76.0;
+
+/// Icono ya escalado al tamaño en que se pinta (no se guarda el original).
+struct Scaled {
+    card: Image,
+    sheet: Image,
+    /// Escala de la ventana con que se hizo.
+    scale: f32,
+}
+
+/// Icono pedido: aún sin llegar (`loading`), sin imagen (`scaled` vacío) o
+/// listo. Si cambia la escala de la ventana se vuelve a leer a su tamaño y
+/// mientras tanto se sigue viendo el anterior.
 #[derive(Default)]
 struct Icon {
-    source: Option<Rgba>,
-    scaled: HashMap<u32, Image>,
+    scaled: Option<Scaled>,
+    loading: bool,
+    /// Último uso, para soltar primero los más viejos.
+    used: u64,
 }
 
 pub struct Content {
@@ -529,7 +549,8 @@ pub struct Content {
     releases_asked: Cell<bool>,
     /// `None` = sin saber aún.
     has_key: Cell<Option<bool>>,
-    icons: RefCell<HashMap<String, Option<Icon>>>,
+    icons: RefCell<HashMap<String, Icon>>,
+    icons_tick: Cell<u64>,
     /// Veces que se ha copiado todo el estado a la UI (solo para medir).
     refreshes: Cell<u64>,
     /// Proyectos instalándose desde su tarjeta.
@@ -608,15 +629,32 @@ fn kind_singular_key(k: &str) -> &'static str {
     }
 }
 
-/// Escala un icono al tamaño físico pedido (como Flutter con `cacheWidth` y
-/// filtro medio: bilineal desde el original).
-fn scale_icon(src: &Rgba, px: u32) -> Option<Image> {
-    let img = image::RgbaImage::from_raw(src.width, src.height, src.pixels.clone())?;
+/// Icono ya escalado a los dos tamaños en que se pinta (tarjeta y ficha) y a
+/// la escala de ventana `scale`. Se hace fuera del hilo de la UI
+/// ([`scale_icon_px`]) y no guarda el original.
+pub struct IconPx {
+    card: SharedPixelBuffer<Rgba8Pixel>,
+    sheet: SharedPixelBuffer<Rgba8Pixel>,
+    scale: f32,
+}
+
+/// Escala un icono a los tamaños físicos de la tarjeta y la ficha (como Flutter
+/// con `cacheWidth` y filtro medio: bilineal desde el original).
+pub fn scale_icon_px(src: Rgba, scale: f32) -> Option<IconPx> {
+    let (w, h) = (src.width, src.height);
+    let img = image::RgbaImage::from_raw(w, h, src.pixels)?;
     // `BoxFit.cover`: recorta al cuadrado central.
-    let side = src.width.min(src.height);
-    let cropped = image::imageops::crop_imm(&img, (src.width - side) / 2, (src.height - side) / 2, side, side).to_image();
-    let out = if side == px { cropped } else { image::imageops::resize(&cropped, px, px, image::imageops::FilterType::Triangle) };
-    Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(out.as_raw(), px, px)))
+    let side = w.min(h);
+    let square = if w == h { img } else { image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image() };
+    let fit = |logical: f32| {
+        let px = (logical * scale).round() as u32;
+        if side == px {
+            SharedPixelBuffer::clone_from_slice(square.as_raw(), px, px)
+        } else {
+            SharedPixelBuffer::clone_from_slice(image::imageops::resize(&square, px, px, image::imageops::FilterType::Triangle).as_raw(), px, px)
+        }
+    };
+    Some(IconPx { card: fit(CARD_ICON), sheet: fit(SHEET_ICON), scale })
 }
 
 /// Decodifica una imagen (PNG, JPEG, WebP) a RGBA.
@@ -640,6 +678,7 @@ impl Content {
             releases_asked: Cell::new(false),
             has_key: Cell::new(None),
             icons: RefCell::default(),
+            icons_tick: Cell::new(0),
             refreshes: Cell::new(0),
             busy: RefCell::default(),
             sheet: RefCell::default(),
@@ -1197,32 +1236,147 @@ impl Content {
 
     /// Iconos pedidos que aún no llegaron (solo para los sellos de `timing`).
     fn icons_pending(&self) -> usize {
-        self.icons.borrow().values().filter(|i| i.as_ref().is_some_and(|i| i.source.is_none())).count()
+        self.icons.borrow().values().filter(|i| i.loading).count()
     }
 
-    fn request_icons(&self) {
+    fn window_scale(&self) -> f32 {
+        self.ui().map(|u| u.window().scale_factor()).unwrap_or(1.0)
+    }
+
+    fn next_tick(&self) -> u64 {
+        let t = self.icons_tick.get() + 1;
+        self.icons_tick.set(t);
+        t
+    }
+
+    /// Urls de los iconos que se ven: los de la página y el de la ficha.
+    fn visible_icon_urls(&self) -> Vec<String> {
         let mut urls: Vec<String> = self.search.borrow().items.iter().filter_map(|p| p.icon_url.clone()).collect();
         if let Some(s) = self.sheet.borrow().as_ref()
             && let Some(u) = &s.project.icon_url
         {
             urls.push(u.clone());
         }
-        for url in urls {
-            if url.is_empty() || self.icons.borrow().contains_key(&url) {
-                continue;
+        urls.retain(|u| !u.is_empty());
+        urls
+    }
+
+    /// Pide los iconos que se ven y no están, o están hechos a otra escala
+    /// (mientras llegan se sigue viendo el anterior).
+    fn request_icons(&self) {
+        let scale = self.window_scale();
+        let tick = self.next_tick();
+        let mut ask = vec![];
+        {
+            let mut icons = self.icons.borrow_mut();
+            for url in self.visible_icon_urls() {
+                match icons.get_mut(&url) {
+                    None => {
+                        icons.insert(url.clone(), Icon { loading: true, used: tick, ..Icon::default() });
+                        ask.push(url);
+                    }
+                    Some(i) => {
+                        i.used = tick;
+                        if !i.loading && i.scaled.as_ref().is_some_and(|s| s.scale != scale) {
+                            i.loading = true;
+                            ask.push(url);
+                        }
+                    }
+                }
             }
-            self.icons.borrow_mut().insert(url.clone(), Some(Icon::default()));
-            self.actions.load_icon(&url);
+        }
+        for url in ask {
+            self.actions.load_icon(&url, scale);
         }
     }
 
-    /// Resultado de [`ContentActions::load_icon`] (`None` = sin icono).
+    /// Icono leído y sin escalar (`None` = sin icono): lo escala aquí, a la
+    /// escala de la ventana. [`content_backend`](crate::content_backend) lo
+    /// escala antes, en su hilo, y entrega [`Content::icon_scaled`].
     pub fn icon_loaded(&self, url: &str, icon: Option<Rgba>) {
-        self.icons.borrow_mut().insert(url.into(), icon.map(|i| Icon { source: Some(i), scaled: HashMap::new() }));
+        let scale = self.window_scale();
+        self.icon_scaled(url, icon.and_then(|src| scale_icon_px(src, scale)));
+    }
+
+    /// Resultado de [`ContentActions::load_icon`] (`None` = sin icono).
+    ///
+    /// Guarda el icono ya escalado (no el original) y pinta solo las filas y
+    /// la ficha que lo muestran, sin rehacer el resto de la pantalla.
+    pub fn icon_scaled(&self, url: &str, px: Option<IconPx>) {
+        let scaled = px.map(|p| Scaled { card: Image::from_rgba8(p.card), sheet: Image::from_rgba8(p.sheet), scale: p.scale });
+        let tick = self.next_tick();
+        let repaint = {
+            let mut icons = self.icons.borrow_mut();
+            let had = icons.get(url).is_some_and(|i| i.scaled.is_some());
+            let repaint = had || scaled.is_some();
+            icons.insert(url.into(), Icon { scaled, loading: false, used: tick });
+            repaint
+        };
+        self.trim_icons();
         if crate::timing::enabled() && self.icons_pending() == 0 {
             crate::stamp!("search_icons_done", "cache=0 n={}", self.icons.borrow().len());
         }
-        self.refresh();
+        if repaint {
+            self.paint_icon(url);
+        }
+    }
+
+    /// Suelta los iconos más viejos que no se ven si pasan del tope.
+    fn trim_icons(&self) {
+        let mut n = self.icons.borrow().values().filter(|i| i.scaled.is_some()).count();
+        if n <= ICONS_CAP {
+            return;
+        }
+        let visible: HashSet<String> = self.visible_icon_urls().into_iter().collect();
+        let mut icons = self.icons.borrow_mut();
+        let mut old: Vec<(u64, String)> =
+            icons.iter().filter(|(u, i)| i.scaled.is_some() && !i.loading && !visible.contains(*u)).map(|(u, i)| (i.used, u.clone())).collect();
+        old.sort();
+        for (_, url) in old {
+            if n <= ICONS_CAP {
+                break;
+            }
+            icons.remove(&url);
+            n -= 1;
+        }
+    }
+
+    /// Pone el icono de `url` en las filas y en la ficha que lo muestran.
+    fn paint_icon(&self, url: &str) {
+        use slint::Model as _;
+        let Some(ui) = self.ui() else { return };
+        let (card, sheet) = {
+            let icons = self.icons.borrow();
+            match icons.get(url).and_then(|i| i.scaled.as_ref()) {
+                Some(s) => (Some(s.card.clone()), Some(s.sheet.clone())),
+                None => (None, None),
+            }
+        };
+        let rows: Vec<(usize, String)> = {
+            let s = self.search.borrow();
+            s.items.iter().enumerate().filter(|(_, p)| p.icon_url.as_deref() == Some(url)).map(|(i, p)| (i, p.id.clone())).collect()
+        };
+        // Si la lista de la UI no es la de la búsqueda, se rehace entera.
+        if self.items.row_count() != self.search.borrow().items.len() {
+            return self.refresh();
+        }
+        for (i, id) in &rows {
+            let Some(mut row) = self.items.row_data(*i).filter(|r| r.id.as_str() == id.as_str()) else {
+                return self.refresh();
+            };
+            row.has_icon = card.is_some();
+            row.icon = card.clone().unwrap_or_default();
+            self.items.set_row_data(*i, row);
+        }
+        let st = ui.global::<ContentState>();
+        if self.sheet.borrow().as_ref().is_some_and(|s| s.project.icon_url.as_deref() == Some(url)) {
+            st.set_sheet_has_icon(sheet.is_some());
+            st.set_sheet_icon(sheet.unwrap_or_default());
+            let mut project = st.get_sheet_project();
+            project.has_icon = card.is_some();
+            project.icon = card.unwrap_or_default();
+            st.set_sheet_project(project);
+        }
     }
 
     /// Veces que se ha llamado a [`Content::refresh`] (benches y tests).
@@ -1232,33 +1386,20 @@ impl Content {
 
     /// Bytes de píxeles que guarda la caché de iconos (benches y tests).
     pub fn icons_bytes(&self) -> usize {
-        let px = |w: u32, h: u32| w as usize * h as usize * 4;
-        let icons = self.icons.borrow();
-        icons
-            .values()
-            .flatten()
-            .map(|i| i.source.as_ref().map_or(0, |s| s.pixels.len()) + i.scaled.values().map(|m| px(m.size().width, m.size().height)).sum::<usize>())
-            .sum()
+        let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
+        self.icons.borrow().values().filter_map(|i| i.scaled.as_ref()).map(|s| px(&s.card) + px(&s.sheet)).sum()
     }
 
-    /// Icono a `size` lógicos (escalado a la escala de la ventana).
-    fn icon(&self, url: Option<&str>, size: f32) -> Option<Image> {
-        let url = url?;
-        let scale = self.ui().map(|u| u.window().scale_factor()).unwrap_or(1.0);
-        let px = (size * scale).round() as u32;
-        let mut icons = self.icons.borrow_mut();
-        let icon = icons.get_mut(url)?.as_mut()?;
-        if let Some(img) = icon.scaled.get(&px) {
-            return Some(img.clone());
-        }
-        let img = scale_icon(icon.source.as_ref()?, px)?;
-        icon.scaled.insert(px, img.clone());
-        Some(img)
+    /// Icono de la tarjeta o de la ficha, al tamaño en que se pinta.
+    fn icon(&self, url: Option<&str>, sheet: bool) -> Option<Image> {
+        let icons = self.icons.borrow();
+        let s = icons.get(url?)?.scaled.as_ref()?;
+        Some(if sheet { s.sheet.clone() } else { s.card.clone() })
     }
 
     fn item(&self, lang: &str, p: &Project, installed: &HashSet<String>) -> ProjectItem {
         let (from, to) = art::icon_colors(&p.id);
-        let icon = self.icon(p.icon_url.as_deref(), 64.0);
+        let icon = self.icon(p.icon_url.as_deref(), false);
         ProjectItem {
             id: p.id.as_str().into(),
             title: p.title.as_str().into(),
@@ -1339,6 +1480,8 @@ impl Content {
 
         self.refresh_sheet(&ui, &lang);
         self.refresh_modpack(&ui, &lang);
+        // Si cambió la escala de la ventana, los iconos se vuelven a leer a su tamaño.
+        self.request_icons();
     }
 
     fn refresh_sheet(&self, ui: &MainWindow, lang: &str) {
@@ -1353,7 +1496,7 @@ impl Content {
         let p = &s.project;
         let kind = p.kind();
         let pack = kind == "modpack";
-        let icon = self.icon(p.icon_url.as_deref(), 76.0);
+        let icon = self.icon(p.icon_url.as_deref(), true);
         st.set_sheet_project(self.item(lang, p, &HashSet::new()));
         st.set_sheet_has_icon(icon.is_some());
         st.set_sheet_icon(icon.unwrap_or_default());

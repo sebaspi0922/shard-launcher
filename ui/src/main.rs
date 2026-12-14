@@ -523,7 +523,7 @@ impl shard_ui::content::ContentActions for NoCore {
     fn load_installed(&self, _: &str) {}
     fn load_worlds(&self, _: &str) {}
     fn load_releases(&self) {}
-    fn load_icon(&self, _: &str) {}
+    fn load_icon(&self, _: &str, _: f32) {}
     fn pick_modpack(&self, _: &str) {}
     fn install_modpack(&self, _: &str, _: Option<&str>, _: u64) {}
 }
