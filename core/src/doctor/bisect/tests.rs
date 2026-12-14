@@ -257,6 +257,66 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
     );
 }
 
+/// Si el dueño de la bisección murió pero el juego de prueba sigue vivo (la app
+/// cayó y el juego quedó suelto), `launch` se niega sin tocar nada: restaurar
+/// mods y `options.txt` bajo un juego vivo lo corrompería.
+#[cfg(unix)]
+#[tokio::test]
+async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
+    let (_tmp, core, id, game) = setup().await;
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    as_if_owner_died(&core, &id);
+    std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+    std::fs::write(game.join("options.txt"), "de la prueba\n").unwrap();
+    // El juego de prueba, vivo y con su `game_dir` en la línea de comandos
+    // (`; :` evita que el shell haga exec de sleep y la pierda).
+    struct Vivo(std::process::Child);
+    impl Drop for Vivo {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let juego = Vivo(
+        std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :"])
+            .arg(&game)
+            .spawn()
+            .unwrap(),
+    );
+    let registro = crate::sessions::LaunchRecord {
+        started_at: crate::fsutil::now_secs(),
+        pid: Some(juego.0.id()),
+        running: true,
+        ended_at: None,
+    };
+    core.write_launch_record(&id, &registro).await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !core.is_instance_running(&id).await && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let err = core
+        .launch(&id, LaunchOptions::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InstanceRunning(_)), "{err:?}");
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar.disabled", "apagado.jar.disabled", "b.jar", "malo.jar"],
+        "no se reactivó nada"
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "de la prueba\n"
+    );
+    assert!(
+        core.bisect_dir(&id).unwrap().exists(),
+        "la instantánea sigue ahí"
+    );
+}
+
 /// Enlace duro al archivo actual: si luego se escribe encima, el enlace cambia
 /// con él; si se reemplaza por otro, conserva el contenido de antes. `None` si
 /// el sistema de archivos no admite enlaces duros.
