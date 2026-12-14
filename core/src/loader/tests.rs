@@ -43,16 +43,34 @@ fn coherente(g: &GameVersion) -> Result<(), String> {
         // que la propiedad nunca guarda una Horizon: esa combinación (build + cambios de mc y
         // loader) la cubre `horizon::tests::instancia_horizon_siempre_con_la_mc_de_su_build`.
         LoaderKind::Horizon => Err("horizon sin build".into()),
+        // Con la lista de Forge en caché, solo se guardan versiones de su mc.
+        LoaderKind::Forge => match (
+            &g.loader_version,
+            FORGE.iter().any(|f| f.starts_with(&format!("{}-", g.mc))),
+        ) {
+            (Some(v), true) if !FORGE.contains(&format!("{}-{v}", g.mc).as_str()) => {
+                Err(format!("forge {v} no es de {}", g.mc))
+            }
+            _ => Ok(()),
+        },
         _ => Ok(()),
     }
 }
+
+/// Lo que hay en la caché de Forge (`<mc>-<versión>`): para las mc de aquí se comprueba.
+const FORGE: &[&str] = &[
+    "1.20.1-47.1.0",
+    "1.20.1-47.4.10",
+    "1.21.1-52.0.2",
+    "1.21.4-54.0.0",
+];
 
 const MCS: &[&str] = &[
     "1.20.1", "1.21", "1.21.1", "1.21.4", "1.21.10", "26.1", "26.2.1",
 ];
 const VERSIONES: &[&str] = &[
     "21.0.5", "21.1.77", "21.1.5", "21.10.5", "21.4.9", "26.1.0.3", "26.2.1.5", "47.1.106",
-    "0.19.3",
+    "0.19.3", "47.1.0", "47.4.10", "52.0.2", "54.0.0",
 ];
 
 fn mc() -> impl Strategy<Value = String> {
@@ -105,7 +123,17 @@ fn game() -> impl Strategy<Value = GameVersion> {
             loader: LoaderKind::NeoForge,
             loader_version: Some(format!("{}{n}", prefijo(b))),
         });
-    prop_oneof![3 => libre, 1 => parecida]
+    // Forge con una versión de la lista en caché, de su mc o de otra.
+    let forja = (
+        proptest::sample::select(FORGE),
+        proptest::sample::select(FORGE),
+    )
+        .prop_map(|(a, b)| GameVersion {
+            mc: a.split_once('-').unwrap().0.into(),
+            loader: LoaderKind::Forge,
+            loader_version: Some(b.split_once('-').unwrap().1.into()),
+        });
+    prop_oneof![3 => libre, 1 => parecida, 1 => forja]
 }
 
 /// Los cambios que hacen la CLI (`shard instance set mc|loader|loader-version`) y la UI
@@ -170,6 +198,7 @@ proptest! {
         rt.block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let core = abrir(dir.path()).await;
+            super::forge::sembrar_cache(&core, FORGE).await;
             let creada = core
                 .create_instance(NewInstance { name: "x".into(), game: inicial.clone() })
                 .await;
@@ -401,4 +430,99 @@ async fn un_perfil_que_hereda_de_otra_mc_da_aviso_al_lanzar() {
         loader_version: None,
     };
     assert_eq!(core.aviso_de_herencia(&vanilla, id).await, None);
+}
+
+fn forge(mc: &str, v: &str) -> GameVersion {
+    juego(mc, LoaderKind::Forge, v)
+}
+
+#[tokio::test]
+async fn forge_se_comprueba_contra_la_lista_en_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let nueva = |mc: &str, v: &str| NewInstance {
+        name: "pack".into(),
+        game: forge(mc, v),
+    };
+    // Sin lista (nunca se abrió el selector de versiones) no hay con qué comparar: pasa.
+    let sin_lista = core
+        .create_instance(nueva("1.21.4", "47.1.0"))
+        .await
+        .unwrap();
+    core.delete_instance(&sin_lista.id).await.unwrap();
+
+    super::forge::sembrar_cache(&core, &["1.20.1-47.1.0", "1.20.1-47.4.10", "1.21.4-54.0.0"]).await;
+    // `{1.21.4, Forge, 47.1.0}` es de 1.20.1: falla al lanzar (404), así que no se guarda.
+    let err = core
+        .create_instance(nueva("1.21.4", "47.1.0"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(err.to_string().contains("47.1.0"), "{err}");
+    assert!(core.list_instances().await.unwrap().is_empty());
+
+    let i = core
+        .create_instance(nueva("1.21.4", "54.0.0"))
+        .await
+        .unwrap();
+    // Cambiar solo la mc dejando la versión de Forge de la otra tampoco se guarda.
+    let err = aplicar(&core, &i.id, Cambio::Mc("1.20.1".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert_eq!(
+        core.get_instance(&i.id).await.unwrap().game,
+        forge("1.21.4", "54.0.0")
+    );
+    // Con una de su mc, o sin versión (la más reciente), sí.
+    let g = forge("1.20.1", "47.4.10");
+    assert_eq!(
+        aplicar(&core, &i.id, Cambio::Juego(g.clone()))
+            .await
+            .unwrap()
+            .game,
+        g
+    );
+    let g = GameVersion {
+        loader_version: None,
+        ..forge("1.21.4", "")
+    };
+    assert_eq!(
+        aplicar(&core, &i.id, Cambio::Juego(g.clone()))
+            .await
+            .unwrap()
+            .game,
+        g
+    );
+    // Una mc de la que la lista no sabe nada (1.7.10 no está) no se rechaza.
+    let g = forge("1.7.10", "10.13.4.1614");
+    assert_eq!(
+        aplicar(&core, &i.id, Cambio::Juego(g.clone()))
+            .await
+            .unwrap()
+            .game,
+        g
+    );
+}
+
+#[tokio::test]
+async fn forge_con_una_instancia_ya_guardada_incoherente_sigue_editable() {
+    // Solo se valida si el juego cambia: {1.21.4, Forge 47.1.0} guardada antes de la
+    // validación se puede seguir renombrando.
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let i = core
+        .create_instance(NewInstance {
+            name: "pack".into(),
+            game: forge("1.21.4", "47.1.0"),
+        })
+        .await
+        .unwrap();
+    super::forge::sembrar_cache(&core, &["1.20.1-47.1.0", "1.21.4-54.0.0"]).await;
+    let i = core
+        .update_instance(&i.id, |i| i.name = "otro".into())
+        .await
+        .unwrap();
+    assert_eq!(i.name, "otro");
+    assert_eq!(i.game, forge("1.21.4", "47.1.0"));
 }

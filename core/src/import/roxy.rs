@@ -396,14 +396,19 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
             .or_else(|| epoch_suffix(&src_dir.file_name().unwrap_or_default().to_string_lossy()))
             .unwrap_or_else(now_secs)
     };
+    let loader = LoaderKind::parse(&raw.loader_type).unwrap_or(LoaderKind::Vanilla);
     Instance {
         schema: INSTANCE_SCHEMA,
         id: new_id.to_owned(),
         name: display_name(raw, original_id),
         game: GameVersion {
             mc: raw.mc_version.clone(),
-            loader: LoaderKind::parse(&raw.loader_type).unwrap_or(LoaderKind::Vanilla),
-            loader_version: raw.loader_version.clone().filter(|v| !v.is_empty()),
+            loader,
+            // Vanilla no tiene versión de loader aunque el archivo traiga una.
+            loader_version: raw
+                .loader_version
+                .clone()
+                .filter(|v| !v.is_empty() && loader != LoaderKind::Vanilla),
         },
         created_at,
         last_played: raw.last_played.filter(|t| *t > 0),
@@ -1208,6 +1213,29 @@ fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lo_importado_pasa_check_game() {
+        let juego = |loader: &str, version: Option<&str>, mc: &str| {
+            let raw = RoxyInstance {
+                mc_version: mc.into(),
+                loader_type: loader.into(),
+                loader_version: version.map(str::to_owned),
+                ..RoxyInstance::default()
+            };
+            map_instance(&raw, "x", "x", Path::new("x")).game
+        };
+        // Vanilla con una versión de loader sobrante (o vacía): se importa sin ella.
+        for v in [Some("0.16.1"), Some(""), None] {
+            let g = juego("vanilla", v, "1.21.1");
+            assert_eq!(g.loader_version, None, "{v:?}");
+            assert!(crate::loader::check_game(&g).is_ok());
+        }
+        // Un loader real conserva su versión.
+        let g = juego("neoforge", Some("21.1.77"), "1.21.1");
+        assert_eq!(g.loader_version.as_deref(), Some("21.1.77"));
+        assert!(crate::loader::check_game(&g).is_ok());
+    }
 
     #[test]
     fn id_sin_epoch() {

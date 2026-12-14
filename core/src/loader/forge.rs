@@ -320,22 +320,62 @@ fn pick_default(flavor: Flavor, list: &[String], promos: &Promos) -> String {
         .clone()
 }
 
+/// Dónde se guarda en caché el `maven-metadata.xml` de `url`.
+fn xml_cache_path(core: &Core, url: &str) -> PathBuf {
+    let hash = hex::encode(Sha256::digest(url.as_bytes()));
+    core.paths()
+        .http_cache_dir()
+        .join(format!("{}.xml", &hash[..32]))
+}
+
+/// Si la copia en caché de `path` se puede usar sin pedir nada: es reciente o no hay red.
+async fn cache_vale(core: &Core, path: &Path) -> bool {
+    let fresh = tokio::fs::metadata(path)
+        .await
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < LIST_TTL);
+    fresh || core.http().is_offline()
+}
+
+/// Versiones del loader para `mc` según la copia en caché, sin tocar la red. `None` si no hay
+/// copia utilizable (no existe, es vieja y hay red) o no lista ninguna para esa `mc`: quien
+/// pregunta (`Core::validate_game`) no rechaza nada sin datos.
+pub(crate) async fn cached_versions(core: &Core, flavor: Flavor, mc: &str) -> Option<Vec<String>> {
+    let src = Source::new(flavor, mc).ok()?;
+    let path = xml_cache_path(core, &src.metadata_url());
+    let xml = tokio::fs::read_to_string(&path).await.ok()?;
+    if !cache_vale(core, &path).await {
+        return None;
+    }
+    let list = filter_versions(&src, &parse_maven_versions(&xml));
+    (!list.is_empty()).then_some(list)
+}
+
+/// Para los tests: deja en caché un `maven-metadata.xml` de Forge con estas versiones
+/// (`<mc>-<loader>`), como si el selector de versiones ya lo hubiera descargado.
+#[cfg(test)]
+pub(super) async fn sembrar_cache(core: &Core, versiones: &[&str]) {
+    let url = Source::new(Flavor::Forge, "1.21.1")
+        .expect("mc válida")
+        .metadata_url();
+    let cuerpo: String = versiones
+        .iter()
+        .map(|v| format!("<version>{v}</version>"))
+        .collect();
+    let xml =
+        format!("<metadata><versioning><versions>{cuerpo}</versions></versioning></metadata>");
+    let path = xml_cache_path(core, &url);
+    write_atomic(&path, xml.as_bytes()).await.expect("caché");
+}
+
 /// GET de texto con caché en disco (30 min); sin red sirve la copia aunque esté vieja.
 async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
-    let hash = hex::encode(Sha256::digest(url.as_bytes()));
-    let path = core
-        .paths()
-        .http_cache_dir()
-        .join(format!("{}.xml", &hash[..32]));
+    let path = xml_cache_path(core, url);
     let cached = tokio::fs::read_to_string(&path).await.ok();
     if let Some(body) = &cached {
-        let fresh = tokio::fs::metadata(&path)
-            .await
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age < LIST_TTL);
-        if fresh || core.http().is_offline() {
+        if cache_vale(core, &path).await {
             return Ok(body.clone());
         }
     } else if core.http().is_offline() {

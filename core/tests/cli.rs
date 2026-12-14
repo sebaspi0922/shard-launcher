@@ -191,6 +191,56 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     assert_eq!(r.code, 2);
     assert_eq!(r.json["error"], "invalid_input");
     assert_eq!(ver("pack")["loader"], "vanilla");
+
+    // Forge: el núcleo no puede comprobar su versión sin la lista (red), así que el reset de
+    // la CLI es la única defensa: otra mc la suelta, la misma no.
+    let crear = |nombre: &str, loader: &str, version: &str| {
+        let c = shard(
+            data,
+            &[
+                "instance",
+                "create",
+                nombre,
+                "--mc",
+                "1.21.1",
+                "--loader",
+                loader,
+                "--loader-version",
+                version,
+            ],
+        );
+        assert_eq!(c.code, 0, "{}", c.stderr);
+    };
+    crear("Forja", "forge", "52.0.0");
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.1"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("forja")["loader_version"], "52.0.0");
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(
+        ver("forja"),
+        json!({"mc": "1.21.4", "loader": "forge", "loader_version": null})
+    );
+    let r = shard(
+        data,
+        &["instance", "set", "forja", "loader-version", "54.0.0"],
+    );
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("forja")["loader_version"], "54.0.0");
+
+    // Fabric y Quilt: su versión no depende de la mc, `set mc` la conserva.
+    for (nombre, loader) in [("Tela", "fabric"), ("Hilo", "quilt")] {
+        crear(nombre, loader, "0.16.1");
+        let id = nombre.to_lowercase();
+        let r = shard(data, &["instance", "set", &id, "mc", "1.21.4"]);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+        assert_eq!(
+            ver(&id),
+            json!({"mc": "1.21.4", "loader": loader, "loader_version": "0.16.1"})
+        );
+    }
 }
 
 #[test]

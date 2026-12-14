@@ -114,17 +114,16 @@ impl Core {
 ///   (`21.1.x` es de 1.21.1; en 1.20.1, donde era un fork de Forge, son `47.x`).
 /// - Una instancia Horizon nombra su build (`Core::validate_game` mira que exista).
 ///
-/// Límite conocido (I14 queda parcial): Forge no se puede comprobar sin la lista de
-/// versiones (red), así que `{1.21.4, Forge, 47.1.0}` se guarda y falla al lanzar (404 del
-/// artefacto `<mc>-<v>`).
+/// Forge no lleva la mc en el número de versión: aquí no se puede comprobar, y
+/// `Core::validate_game` lo mira contra la lista de versiones si la tiene en caché. Sin
+/// lista (nunca se abrió el selector de versiones) `{1.21.4, Forge, 47.1.0}` se guarda y
+/// falla al lanzar (404 del artefacto `<mc>-<v>`): límite conocido, I14 queda parcial.
 ///
 /// Esto solo valida: quien cambia `mc` o `loader` (la CLI, el Picker de la UI) es quien
 /// suelta la versión del loader si quiere «la más reciente». Las importaciones (`import/`)
 /// guardan con `save_instance` sin pasar por aquí: infieren el loader junto con la mc.
 pub fn check_game(game: &GameVersion) -> Result<()> {
     let bad = |msg: String| Err(Error::InvalidInput(msg));
-    // TODO: comprobar la versión de Forge contra `forge::versions(mc)` cuando haya caché o
-    // red (`validate_game` es async y ya solo corre si el juego cambia).
     match (game.loader, game.loader_version.as_deref()) {
         (LoaderKind::Vanilla, Some(v)) => bad(format!(
             "una instancia vanilla no tiene versión de loader (se pidió «{v}»)"
@@ -170,6 +169,18 @@ impl Core {
                     build.info.minecraft, game.mc
                 )));
             }
+        }
+        // Forge no lleva la mc en el número: se mira la lista que ya hay en caché (sin red).
+        // Sin lista (nunca se abrió el selector, o hay red y la copia es vieja) se deja pasar.
+        if game.loader == LoaderKind::Forge
+            && let Some(v) = game.loader_version.as_deref()
+            && let Some(list) = forge::cached_versions(self, forge::Flavor::Forge, &game.mc).await
+            && !list.iter().any(|x| x == v)
+        {
+            return Err(Error::InvalidInput(format!(
+                "Forge {v} no es de Minecraft {}: no está entre sus versiones conocidas",
+                game.mc
+            )));
         }
         Ok(())
     }

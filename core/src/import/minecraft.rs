@@ -401,7 +401,8 @@ fn neoforge_mc(version: &str) -> Option<String> {
     let mut parts = version.split('.');
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
-    if !(19..=21).contains(&major) {
+    // NeoForge no ha publicado compilaciones `20.1.x`: 1.20.1 usa la numeración de Forge (`47.x`).
+    if !(19..=21).contains(&major) || (major, minor) == (20, 1) {
         return None;
     }
     Some(if minor == 0 {
@@ -719,6 +720,32 @@ mod props {
                 prop_assert!(g.mc == *p || g.loader == LoaderKind::Custom);
             }
             let _ = neoforge_mc(&id);
+        }
+
+        /// Lo que se infiere de ids con la forma de los reales cumple la invariante de las
+        /// instancias (`loader::check_game`): las importaciones guardan sin pasar por ella.
+        #[test]
+        fn lo_inferido_es_coherente(
+            mc in "1\\.(1[6-9]|2[0-1])(\\.[0-9]{1,2})?",
+            // `20.1.x` aparte: es el límite entre NeoForge y la numeración de Forge de 1.20.1.
+            loader in prop_oneof![
+                "[1-9][0-9]?\\.(0|[1-9][0-9]?)\\.[0-9]{1,3}",
+                "20\\.[01]\\.[0-9]{1,3}",
+            ],
+            vanilla in "[0-9][0-9a-z.]{0,8}",
+        ) {
+            let ids = [
+                format!("fabric-loader-{loader}-{mc}"),
+                format!("quilt-loader-{loader}-{mc}"),
+                format!("{mc}-forge-{loader}"),
+                // Sin `inheritsFrom` la mc sale del número de NeoForge.
+                format!("neoforge-{loader}"),
+                vanilla,
+            ];
+            for id in ids {
+                let g = infer_game(&id, None);
+                prop_assert!(crate::loader::check_game(&g).is_ok(), "{id}: {g:?}");
+            }
         }
 
         /// `fabric-loader-<loader>-<mc>` se entiende siempre igual.
