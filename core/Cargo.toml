@@ -92,6 +92,10 @@ name = "busqueda"
 harness = false
 
 [[bench]]
+name = "contenido_instalado"
+harness = false
+
+[[bench]]
 name = "mundos"
 harness = false
 
