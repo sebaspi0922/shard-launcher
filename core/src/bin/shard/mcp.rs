@@ -554,16 +554,25 @@ impl Shard {
                         a.diagnosis_id
                     ))
                 })?;
-            let backup = self
-                .backup(&id, &format!("antes de arreglar {}", a.diagnosis_id))
-                .await?;
+            // Los arreglos de contenido resuelven (red) antes de respaldar y
+            // hacen su propio backup; con los demás, se respalda aquí.
+            let mut backup = None;
+            if !fix.needs_backup() {
+                backup = Some(
+                    self.backup(&id, &format!("antes de arreglar {}", a.diagnosis_id))
+                        .await?,
+                );
+            }
             let message = self
                 .core
-                .apply_fix(&id, &fix)
+                .apply_fix_with_backup(&id, &fix, &mut backup)
                 .await
-                .map_err(Failed::after(&backup))?;
+                .map_err(|error| Failed {
+                    error,
+                    backup: backup.clone(),
+                })?;
             Ok(WithBackup {
-                backup: Some(backup),
+                backup,
                 result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
             })
         }
