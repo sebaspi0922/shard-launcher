@@ -119,6 +119,20 @@ impl VersionInfo {
         self.java_version.as_ref().map_or(8, |j| j.major_version)
     }
 
+    /// Comprueba que `assetIndex.id` sirve de nombre de archivo o carpeta
+    /// (`assets/indexes/<id>.json`, `virtual/<id>`).
+    pub fn check_asset_index_name(&self) -> crate::Result<()> {
+        if let Some(a) = &self.asset_index {
+            crate::paths::single_segment(&a.id).map_err(|_| {
+                crate::Error::InvalidPath(format!(
+                    "el JSON de versión {:?} trae un assetIndex.id no válido: {:?}",
+                    self.id, a.id
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
     /// Fusiona este perfil (hijo) sobre `parent` (`inheritsFrom`).
     ///
     /// El hijo manda en id, clase principal y tipo. Las librerías del hijo van

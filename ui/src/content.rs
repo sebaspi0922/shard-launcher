@@ -486,19 +486,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Contenido.
 pub fn post(f: impl FnOnce(&Content) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CONTENT, move |x| f(x));
 }
 
 /// `f` con el controlador, ya en el hilo de la UI (si existe).
 pub fn with(f: impl FnOnce(&Content)) {
-    CONTENT.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&CONTENT, |x| f(x));
 }
 
 // --- Controlador (hilo de la UI) -----------------------------------------

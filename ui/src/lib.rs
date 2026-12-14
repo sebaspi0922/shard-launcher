@@ -37,6 +37,7 @@ pub mod settings;
 pub mod settings_backend;
 pub mod skin;
 pub mod skin_mesh;
+mod slot;
 pub mod servers;
 pub mod skins;
 pub mod theme;

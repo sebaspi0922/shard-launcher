@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::fsutil::{now_secs, read_json, write_json};
+use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::launcher::Core;
 
 const RECORD_FILE: &str = ".last_launch.json";
@@ -122,11 +122,7 @@ impl Core {
 }
 
 async fn log_mtime(path: &Path) -> Option<i64> {
-    let modified = tokio::fs::metadata(path).await.ok()?.modified().ok()?;
-    modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs() as i64)
+    mtime_secs(&tokio::fs::metadata(path).await.ok()?)
 }
 
 /// `true` si el proceso existe y es el juego de esa instancia (el pid pudo reutilizarse).

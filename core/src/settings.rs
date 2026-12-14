@@ -72,8 +72,8 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Obsoleto: solo queda para compatibilidad con el bridge antiguo. El
-    /// carril premium no llama a este método.
+    /// Client id de Microsoft efectivo: variable de entorno, ajuste o el de
+    /// compilación. Lo consulta la pantalla de ajustes para saber si hay uno.
     pub fn effective_msa_client_id(&self) -> Option<String> {
         std::env::var(MSA_CLIENT_ID_ENV)
             .ok()

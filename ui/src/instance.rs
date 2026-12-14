@@ -60,19 +60,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador del detalle.
 pub fn post(f: impl FnOnce(&InstanceDetail) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&DETAIL, move |x| f(x));
 }
 
 /// `f` con el controlador del detalle, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&InstanceDetail)) {
-    DETAIL.with(|c| {
-        if let Some(d) = c.borrow().as_ref() {
-            f(d);
-        }
-    })
+    crate::slot::with_slot(&DETAIL, |x| f(x));
 }
 
 type Listener = Box<dyn Fn(&DetailEvent)>;
