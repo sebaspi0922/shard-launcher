@@ -119,16 +119,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de cuentas.
 pub fn post(f: impl FnOnce(&Accounts) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        ACCOUNTS.with(|c| {
-            if let Some(a) = c.borrow().as_ref() {
-                f(a);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&ACCOUNTS, move |x| f(x));
 }
 
 /// Aviso de cuenta activa nueva (o de su cara).

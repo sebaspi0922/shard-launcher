@@ -58,16 +58,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Servidores.
 pub fn post(f: impl FnOnce(&Servers) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        SERVERS.with(|s| {
-            if let Some(s) = s.borrow().as_ref() {
-                f(s);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SERVERS, move |x| f(x));
 }
 
 /// Diálogo abierto.

@@ -13,8 +13,9 @@ use crate::prefs::{AccentMode, UiPrefs};
 use crate::theme::{Colors, Style, brand_tones};
 use crate::{Backdrop, BackdropKind, MainWindow, Palette, Theme};
 
-fn color(argb: u32) -> slint::Color {
-    slint::Color::from_argb_u8((argb >> 24) as u8, (argb >> 16) as u8, (argb >> 8) as u8, argb as u8)
+/// Color de un ARGB de 32 bits (`0xAARRGGBB`).
+pub fn color(argb: u32) -> slint::Color {
+    slint::Color::from_argb_encoded(argb)
 }
 
 /// Escala de la UI para un tamaño de ventana (`uiScaleFor`): 1 a 1280 × 800,

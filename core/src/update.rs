@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::download::{Sha256File, download_sha256};
 use crate::events::{Event, ProgressUnit};
+use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -302,9 +303,7 @@ impl Core {
             .await?;
             let key = public_key.to_owned();
             let file = tmp.clone();
-            tokio::task::spawn_blocking(move || verify_file(&file, &key, &signature))
-                .await
-                .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+            blocking(move || verify_file(&file, &key, &signature)).await?;
             make_executable(&tmp)?;
             std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
         }

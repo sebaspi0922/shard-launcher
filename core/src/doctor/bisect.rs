@@ -20,7 +20,7 @@ use super::metadata::{JarMeta, ModMeta};
 use super::resolve::read_mods_dir;
 use super::{Category, Diagnosis, FixAction, Severity, list_mods};
 use crate::events::Event;
-use crate::fsutil::{read_json, write_json};
+use crate::fsutil::{blocking, read_json, write_json};
 use crate::launch::LaunchOptions;
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -288,9 +288,7 @@ fn owner_alive(snap: &Snapshot) -> bool {
 
 async fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     let (from, to) = (from.to_path_buf(), to.to_path_buf());
-    tokio::task::spawn_blocking(move || copy_dir_sync(&from, &to))
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+    blocking(move || copy_dir_sync(&from, &to)).await
 }
 
 fn copy_dir_sync(from: &Path, to: &Path) -> Result<()> {

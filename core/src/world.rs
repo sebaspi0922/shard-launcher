@@ -16,6 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
+use crate::fsutil::mtime_secs;
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -422,7 +423,7 @@ impl Core {
                     file,
                     path: entry.path(),
                     size: meta.len(),
-                    modified: epoch_secs(&meta),
+                    modified: mtime_secs(&meta),
                 });
             }
             out.sort_by(|a, b| {
@@ -724,13 +725,6 @@ fn exists(path: &Path) -> bool {
 
 fn no_datapack(name: &str) -> Error {
     Error::InvalidInput(format!("no existe el datapack {name}"))
-}
-
-fn epoch_secs(meta: &fs::Metadata) -> Option<i64> {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
 }
 
 fn is_image(name: &str) -> bool {

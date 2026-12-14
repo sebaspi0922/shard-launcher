@@ -38,7 +38,7 @@ Bandeja (validado en niri/Wayland, 2026-10-11): `tray_manager` 0.8 usa nativeapi
 - **Llamadas:** funciones `async` en `app/rust/src/api/` que delegan en `Core` y devuelven tipos planos (structs/enums que frb traduce a clases Dart). Los errores llegan como una excepción con el `kind` estable de `lcore::Error` más su mensaje. La UI traduce por `kind`.
 - **Eventos:** `subscribe_events(sink: StreamSink<UiEvent>)` reenvía el bus de `shard`: progreso, logs, juego iniciado/cerrado/crash y cambios de cuentas. Riverpod los reparte con un `StreamProvider`.
 - **Operaciones largas** (instalar, lanzar, modpack, backup): devuelven en seguida un `task_id`. El progreso llega por eventos.
-- **Logs:** el puente agrupa líneas (cada 50 ms o 200 líneas) para no saturar el canal. Cada partida tiene un anillo de 5000 líneas en Rust (`logs::LogBuffer`) y la consola pide el histórico al abrirse.
+- **Logs:** el puente agrupa líneas (cada 50 ms o 200 líneas) para no saturar el canal. Cada partida tiene un anillo de 5000 líneas en Rust (`LogStore` en `app/rust/src/hub.rs`, con la capacidad de `logs::DEFAULT_LOG_CAPACITY`) y la consola pide el histórico al abrirse.
 - **Un solo `Core`** por proceso, creado al arrancar. Al lanzar la app se llama a `reconcile_sessions`, y el planificador de backups corre en segundo plano.
 
 ## 3. Navegación y pantallas
