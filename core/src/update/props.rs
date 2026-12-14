@@ -83,6 +83,10 @@ proptest! {
 
     /// Del manifiesto solo sale un enlace `https://`: el botón de descargar
     /// no puede acabar en `ShellExecute` con otro esquema.
+    ///
+    /// Ojo: lo de las notas es casi tautológico, porque `info()` ya pasa
+    /// `notes_url` por `https_only`; quitar ese filtro de `check_update` no lo
+    /// caza este test sino `tests/actualizador_enlaces.rs`.
     #[test]
     fn solo_se_abre_https(url in enlace(), package in paquete(), notes in prop::option::of(enlace())) {
         let info = info(package, &url, notes.as_deref());

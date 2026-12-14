@@ -39,12 +39,21 @@ enum Cuerpo {
         error: Option<&'static str>,
         mensaje: Option<(String, Frase, Caja, String)>,
     },
+    /// Una sesión completa con, como mucho, un campo roto.
     Sesion {
-        access: &'static str,
-        client: &'static str,
-        id: &'static str,
-        nombre: &'static str,
+        roto: Option<Campo>,
     },
+}
+
+/// El campo que se rompe en una sesión: cada uno por separado, para que la
+/// validación de cada uno se ejercite en muchos casos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Campo {
+    Access,
+    Client,
+    IdNulo,
+    /// Nombre vacío o en blanco.
+    Nombre(&'static str),
 }
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
@@ -87,19 +96,20 @@ fn cuerpo() -> impl Strategy<Value = Cuerpo> {
             prop::option::weighted(0.9, mensaje),
         )
             .prop_map(|(error, mensaje)| Cuerpo::Error { error, mensaje }),
-        2 => (
-            prop::sample::select(&["tok", ""][..]),
-            prop::sample::select(&["cli", ""][..]),
-            prop::sample::select(&[ID, ID, "00000000-0000-0000-0000-000000000000"][..]),
-            prop::sample::select(&["Steve", "Steve", "", "  "][..]),
-        )
-            .prop_map(|(access, client, id, nombre)| Cuerpo::Sesion {
-                access,
-                client,
-                id,
-                nombre,
-            }),
+        2 => sesion(),
     ]
+}
+
+/// Sesión completa (un tercio) o con un solo campo roto.
+fn sesion() -> impl Strategy<Value = Cuerpo> {
+    prop_oneof![
+        1 => Just(None),
+        1 => Just(Some(Campo::Access)),
+        1 => Just(Some(Campo::Client)),
+        1 => Just(Some(Campo::IdNulo)),
+        1 => prop::sample::select(&["", "  "][..]).prop_map(|n| Some(Campo::Nombre(n))),
+    ]
+    .prop_map(|roto| Cuerpo::Sesion { roto })
 }
 
 fn texto(frase: Frase, caja: Caja) -> &'static str {
@@ -136,17 +146,22 @@ impl Cuerpo {
                 }
                 serde_json::to_vec(&o).unwrap()
             }
-            Cuerpo::Sesion {
-                access,
-                client,
-                id,
-                nombre,
-            } => serde_json::to_vec(&serde_json::json!({
-                "accessToken": access,
-                "clientToken": client,
-                "selectedProfile": {"id": id, "name": nombre},
-            }))
-            .unwrap(),
+            Cuerpo::Sesion { roto } => {
+                let (mut access, mut client, mut id, mut nombre) = ("tok", "cli", ID, "Steve");
+                match roto {
+                    Some(Campo::Access) => access = "",
+                    Some(Campo::Client) => client = "",
+                    Some(Campo::IdNulo) => id = "00000000-0000-0000-0000-000000000000",
+                    Some(Campo::Nombre(n)) => nombre = n,
+                    None => {}
+                }
+                serde_json::to_vec(&serde_json::json!({
+                    "accessToken": access,
+                    "clientToken": client,
+                    "selectedProfile": {"id": id, "name": nombre},
+                }))
+                .unwrap()
+            }
         }
     }
 
@@ -162,11 +177,7 @@ impl Cuerpo {
     }
 
     fn es_sesion_completa(&self) -> bool {
-        matches!(
-            self,
-            Cuerpo::Sesion { access, client, id, nombre }
-                if !access.is_empty() && !client.is_empty() && *id == ID && !nombre.trim().is_empty()
-        )
+        matches!(self, Cuerpo::Sesion { roto: None })
     }
 }
 
@@ -190,6 +201,26 @@ fn http(dir: &std::path::Path) -> Http {
     })
 }
 
+/// Inicia sesión contra un servidor que responde siempre `estado` y `cuerpo`.
+fn iniciar(estado: u16, cuerpo: &Cuerpo) -> Result<Credentials, Error> {
+    let tmp = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/authserver/authenticate"))
+            .respond_with(
+                ResponseTemplate::new(estado).set_body_raw(cuerpo.bytes(), "application/json"),
+            )
+            .mount(&server)
+            .await;
+        authenticate(&http(tmp.path()), &server.uri(), "Steve", "clave").await
+    })
+}
+
 proptest! {
     #![proptest_config(config(128))]
 
@@ -200,19 +231,7 @@ proptest! {
     /// - solo hay sesión con un 2xx que trae tokens y un perfil completos.
     #[test]
     fn el_inicio_de_sesion_distingue_las_credenciales_malas(estado in estado(), cuerpo in cuerpo()) {
-        let tmp = tempfile::tempdir().unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let resultado = rt.block_on(async {
-            let server = MockServer::start().await;
-            Mock::given(method("POST"))
-                .and(path("/authserver/authenticate"))
-                .respond_with(
-                    ResponseTemplate::new(estado).set_body_raw(cuerpo.bytes(), "application/json"),
-                )
-                .mount(&server)
-                .await;
-            authenticate(&http(tmp.path()), &server.uri(), "Steve", "clave").await
-        });
+        let resultado = iniciar(estado, &cuerpo);
         let credenciales_malas = estado == 403 && cuerpo.dice_credenciales();
         let con_sesion = (200..300).contains(&estado) && cuerpo.es_sesion_completa();
         match resultado {
@@ -225,5 +244,19 @@ proptest! {
                 prop_assert!(!con_sesion, "debía dar sesión, fue {e:?}");
             }
         }
+    }
+
+    /// Con un 2xx y una sesión (completa o con un solo campo roto) el resultado
+    /// es sesión si y solo si no falta nada: sin token de acceso, sin token de
+    /// cliente, con el UUID nulo o con el nombre en blanco no hay sesión.
+    #[test]
+    fn un_2xx_solo_da_sesion_si_esta_completa(estado in 200u16..=299, cuerpo in sesion()) {
+        prop_assume!(!matches!(estado, 204 | 205));
+        let resultado = iniciar(estado, &cuerpo);
+        prop_assert!(
+            resultado.is_ok() == cuerpo.es_sesion_completa(),
+            "{estado} {cuerpo:?}: {:?}",
+            resultado.as_ref().map(|_| ())
+        );
     }
 }
