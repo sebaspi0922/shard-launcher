@@ -1669,3 +1669,339 @@ async fn activa_el_pack_renombrado_y_elige_el_shader_nuevo() {
     assert!(iris.contains("shaderPack=Comp_r5.10.zip"), "{iris}");
     assert!(iris.contains("enableShaders=true"));
 }
+
+// --- Invariante: hay respaldo antes de tocar mods, config u options.txt ------------------------
+
+/// Contenido de los archivos de un zip de backup, por ruta dentro del zip.
+fn archivos_del_zip(
+    dir: &std::path::Path,
+    instance_id: &str,
+    backup_id: &str,
+) -> std::collections::BTreeMap<String, Vec<u8>> {
+    use std::io::Read;
+    let zip = dir
+        .join("backups")
+        .join(instance_id)
+        .join(format!("{backup_id}.zip"));
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
+    let mut out = std::collections::BTreeMap::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).unwrap();
+        if f.is_file() {
+            let mut bytes = Vec::new();
+            f.read_to_end(&mut bytes).unwrap();
+            out.insert(f.name().unwrap().into_owned(), bytes);
+        }
+    }
+    out
+}
+
+/// Instancia con mods, config, options.txt y packs sembrados.
+async fn instancia_sembrada(core: &Core) -> String {
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Respaldo".into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&inst.id).unwrap();
+    write(&game.join("mods/a.jar"), "jar a");
+    write(&game.join("config/x.toml"), "x = 1\n");
+    write(
+        &game.join("options.txt"),
+        "version:3955\nresourcePacks:[\"vanilla\"]\nlang:es_es\n",
+    );
+    write(&game.join("resourcepacks/Pack.zip"), "zip");
+    write(&game.join("shaderpacks/Sombras.zip"), "zip");
+    write(
+        &game.join("config/iris.properties"),
+        "shaderPack=Vieja.zip\n",
+    );
+    inst.id
+}
+
+/// Arreglos que renombran, sustituyen o borran archivos del juego.
+fn arreglos_que_tocan_archivos() -> Vec<FixAction> {
+    vec![
+        FixAction::DisableMod {
+            file_name: "a.jar".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "config/x.toml".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "options.txt".into(),
+        },
+        FixAction::SelectResourcePack {
+            file: "Pack.zip".into(),
+        },
+        FixAction::SetShaderPack {
+            file: "Sombras.zip".into(),
+        },
+    ]
+}
+
+#[tokio::test]
+async fn cada_arreglo_que_toca_archivos_deja_un_backup_con_lo_anterior() {
+    for fix in arreglos_que_tocan_archivos() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let antes = |rel: &str| std::fs::read(game.join(rel)).unwrap();
+        let (jar, toml, options, iris) = (
+            antes("mods/a.jar"),
+            antes("config/x.toml"),
+            antes("options.txt"),
+            antes("config/iris.properties"),
+        );
+        assert!(core.list_backups(&id).await.unwrap().is_empty());
+
+        core.apply_fix(&id, &fix).await.unwrap();
+
+        let backups = core.list_backups(&id).await.unwrap();
+        assert_eq!(backups.len(), 1, "{fix:?}: falta el backup previo");
+        let zip = archivos_del_zip(dir.path(), &id, &backups[0].id);
+        for (rel, bytes) in [
+            ("mods/a.jar", &jar),
+            ("config/x.toml", &toml),
+            ("options.txt", &options),
+            ("config/iris.properties", &iris),
+        ] {
+            let name = zip
+                .keys()
+                .find(|n| n.ends_with(rel))
+                .unwrap_or_else(|| panic!("{fix:?}: {rel} no está en {:?}", zip.keys()));
+            assert_eq!(&zip[name], bytes, "{fix:?}: {rel} cambió en el backup");
+        }
+    }
+}
+
+#[tokio::test]
+async fn con_el_juego_abierto_el_arreglo_falla_sin_tocar_nada() {
+    let mut todos = arreglos_que_tocan_archivos();
+    // Falla antes de llegar a la red.
+    todos.push(FixAction::InstallDependency {
+        mod_id: "fabric-api".into(),
+    });
+    for fix in todos {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+        core.inner.games.lock().await.insert(
+            1,
+            crate::launch::GameInfo {
+                game_id: 1,
+                instance_id: id.clone(),
+                pid: None,
+                started_at: 0,
+            },
+        );
+        let antes = tree(&game);
+
+        let e = core.apply_fix(&id, &fix).await.unwrap_err();
+
+        assert_eq!(e.kind(), "instance_running", "{fix:?}: {e}");
+        assert_eq!(tree(&game), antes, "{fix:?}: tocó la instancia abierta");
+        assert!(core.list_backups(&id).await.unwrap().is_empty());
+    }
+}
+
+/// Con el backup ya hecho (el autofix lo trae) tampoco se toca nada si el
+/// juego se abrió después.
+#[tokio::test]
+async fn con_un_backup_ya_hecho_y_el_juego_abierto_el_arreglo_falla_sin_tocar_nada() {
+    for fix in arreglos_que_tocan_archivos() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let previo = core
+            .create_backup(&id, crate::backup::BackupRequest::default())
+            .await
+            .unwrap();
+        core.inner.games.lock().await.insert(
+            1,
+            crate::launch::GameInfo {
+                game_id: 1,
+                instance_id: id.clone(),
+                pid: None,
+                started_at: 0,
+            },
+        );
+        let antes = tree(&game);
+
+        let mut backup = Some(previo);
+        let e = core
+            .apply_fix_with_backup(&id, &fix, &mut backup)
+            .await
+            .unwrap_err();
+
+        assert_eq!(e.kind(), "instance_running", "{fix:?}: {e}");
+        assert_eq!(tree(&game), antes, "{fix:?}: tocó la instancia abierta");
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn los_arreglos_de_ajustes_no_hacen_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id = instancia_sembrada(&core).await;
+    for fix in [
+        FixAction::SetMemory { mb: 4096 },
+        FixAction::ClearJvmArgs,
+        FixAction::ClearWorldLocks,
+    ] {
+        core.apply_fix(&id, &fix).await.unwrap();
+    }
+    assert!(core.list_backups(&id).await.unwrap().is_empty());
+}
+
+/// Un arreglo que falla sin tocar nada (datos inválidos o ya aplicado) no deja
+/// un backup completo, con mundos, que no se poda solo.
+#[tokio::test]
+async fn un_arreglo_que_falla_sin_tocar_nada_no_deja_backup() {
+    let invalidos = [
+        FixAction::DisableMod {
+            file_name: "noexiste.jar".into(),
+        },
+        FixAction::DisableMod {
+            file_name: "a.jar.disabled".into(),
+        },
+        FixAction::DisableMod {
+            file_name: "../a.jar".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "../x".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "mods/a.jar".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "config/noexiste.toml".into(),
+        },
+        FixAction::SelectResourcePack {
+            file: "Nada.zip".into(),
+        },
+        FixAction::SelectResourcePack {
+            file: "../options.txt".into(),
+        },
+        FixAction::SetShaderPack {
+            file: "Nada.zip".into(),
+        },
+    ];
+    for fix in invalidos {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let antes = tree(&game);
+
+        let e = core.apply_fix(&id, &fix).await.unwrap_err();
+
+        assert!(
+            matches!(e.kind(), "invalid_input" | "invalid_path"),
+            "{fix:?}: {e}"
+        );
+        assert_eq!(tree(&game), antes, "{fix:?}: tocó la instancia");
+        assert!(
+            core.list_backups(&id).await.unwrap().is_empty(),
+            "{fix:?}: dejó un backup"
+        );
+    }
+}
+
+#[tokio::test]
+async fn elegir_un_shader_sin_configuracion_de_shaders_no_deja_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id = instancia_sembrada(&core).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    std::fs::remove_file(game.join("config/iris.properties")).unwrap();
+    let antes = tree(&game);
+
+    let fix = FixAction::SetShaderPack {
+        file: "Sombras.zip".into(),
+    };
+    let e = core.apply_fix(&id, &fix).await.unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(tree(&game), antes);
+    assert!(core.list_backups(&id).await.unwrap().is_empty());
+}
+
+/// Un arreglo ya aplicado (clic doble sobre un diagnóstico viejo) falla sin
+/// sumar otro backup al del primero.
+#[tokio::test]
+async fn aplicar_dos_veces_un_arreglo_deja_solo_el_backup_del_primero() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let id = instancia_sembrada(&core).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    let fix = FixAction::DisableMod {
+        file_name: "a.jar".into(),
+    };
+
+    core.apply_fix(&id, &fix).await.unwrap();
+    let despues = tree(&game);
+    let e = core.apply_fix(&id, &fix).await.unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(tree(&game), despues);
+    assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+}
+
+/// Elegir un pack o un shader que ya está elegido (un diagnóstico viejo) no
+/// cambia nada: no suma otro backup completo al del primero.
+#[tokio::test]
+async fn elegir_dos_veces_un_pack_o_un_shader_no_suma_otro_backup() {
+    for fix in [
+        FixAction::SelectResourcePack {
+            file: "Pack.zip".into(),
+        },
+        FixAction::SetShaderPack {
+            file: "Sombras.zip".into(),
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+
+        core.apply_fix(&id, &fix).await.unwrap();
+        let despues = tree(&game);
+        core.apply_fix(&id, &fix).await.unwrap();
+
+        assert_eq!(tree(&game), despues, "{fix:?}");
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1, "{fix:?}");
+    }
+}
+
+/// Árbol de archivos (ruta relativa → contenido).
+fn tree(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(
+        base: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(base, &p, out);
+            } else {
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
