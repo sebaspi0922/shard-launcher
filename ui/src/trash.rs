@@ -123,22 +123,12 @@ impl Trash {
         });
         TRASH.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<TrashState>();
-        macro_rules! on {
-            ($set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($c) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_close, |t| t.close());
-        on!(on_restore, |t, id| t.restore(&id));
-        on!(on_ask_purge, |t, id| t.ask_purge(Some(id.as_str())));
-        on!(on_ask_empty, |t| t.ask_purge(None));
-        on!(on_confirm, |t| t.confirm());
-        on!(on_cancel_confirm, |t| {
+        on!(me, st, on_close, |t| t.close());
+        on!(me, st, on_restore, |t, id| t.restore(&id));
+        on!(me, st, on_ask_purge, |t, id| t.ask_purge(Some(id.as_str())));
+        on!(me, st, on_ask_empty, |t| t.ask_purge(None));
+        on!(me, st, on_confirm, |t| t.confirm());
+        on!(me, st, on_cancel_confirm, |t| {
             t.state.borrow_mut().confirm = None;
             t.refresh();
         });

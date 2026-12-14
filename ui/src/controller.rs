@@ -140,20 +140,8 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 }
 
 /// `{nombre}` → valor en un texto del ARB.
-fn fill(text: String, args: &[(&str, &str)]) -> String {
+pub(crate) fn fill(text: String, args: &[(&str, &str)]) -> String {
     args.iter().fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
-}
-
-/// Conecta un callback de Slint con el controlador (referencia débil).
-macro_rules! on {
-    ($ctl:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$ctl);
-        $st.$set(move |$($arg),*| {
-            if let Some($c) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Controller {
