@@ -113,10 +113,14 @@ proptest! {
 
 // --- B051: la poda de candidatas ---------------------------------------------------------
 
+/// El plazo de las candidatas, escrito aquí (24 h) y no leído de `CANDIDATE_TTL`: así
+/// cambiar el plazo en el código hace fallar el test.
+const TTL_S: i64 = 24 * 3600;
+
 /// Edad de la candidata en segundos (negativa: con fecha en el futuro). Los bordes del TTL
 /// se prueban con un margen para que el reloj no los cruce durante el test.
 fn edad() -> impl Strategy<Value = i64> {
-    let ttl = CANDIDATE_TTL.as_secs() as i64;
+    let ttl = TTL_S;
     prop_oneof![
         -3600i64..0,
         0i64..ttl - 60,
@@ -267,7 +271,7 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
             std::fs::write(&ajeno, b"{}").unwrap();
             con_edad(&ajeno, edad_ajeno.abs() + 30 * 24 * 3600);
 
-            let ttl = CANDIDATE_TTL.as_secs() as i64;
+            let ttl = TTL_S;
             let mut esperadas: BTreeSet<String> = archivos
                 .iter()
                 .filter(|(_, e)| **e <= ttl)

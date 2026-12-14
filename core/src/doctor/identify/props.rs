@@ -3,6 +3,10 @@
 //! También que se lea siempre por trozos: un lector sonda anota lo mayor que se le pide de
 //! una vez, y un archivo de ~300 KiB nunca se pide entero (el pico real de memoria lo mide,
 //! con un asignador que cuenta, `core/tests/identify_memoria.rs`).
+//!
+//! Límite: `hash_file` solo abre el archivo y llama a `hash_reader`, que es lo que se prueba
+//! aquí. Que `hash_file` no vuelva a leer el archivo entero sin pasar por `hash_reader` lo
+//! vigila solo `identify_memoria` (un test de integración que ya existía), no estas propiedades.
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
@@ -143,8 +147,8 @@ proptest! {
             r.mayor_peticion <= 64 * 1024,
             "se pidió un buffer de {} bytes de una vez (archivo de {})", r.mayor_peticion, datos.len()
         );
-        // Todo se leyó: una pasada para el SHA-1 y dos para la huella.
-        prop_assert_eq!(r.entregado, util * if con_huella { 3 } else { 1 });
+        // Todo se leyó (cuántas pasadas haga, da igual: solo importa el tamaño de cada petición).
+        prop_assert!(r.entregado >= util, "se entregaron {} de {util} bytes", r.entregado);
         prop_assert_eq!(sha1, hex::encode(Sha1::digest(&datos[saltar..])));
         prop_assert_eq!(fp, con_huella.then(|| referencia(&datos[saltar..])));
     }

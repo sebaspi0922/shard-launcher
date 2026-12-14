@@ -231,6 +231,20 @@ proptest! {
             let dueno = class_owner(&input, &c).map(|m| m.file_name.as_str());
             prop_assert_eq!(dueno, Some(propio.as_str()), "{}", c);
         }
+
+        // Y uno de la plataforma que aparece en medio del nombre del paquete no es de la
+        // plataforma: la clase de un mod con un segmento `sun`/`java`… sigue teniendo dueño.
+        // Sin el jar de la biblioteca, que se llama como el segmento y haría dudar de quién es.
+        let solo_el_mod = DoctorInput {
+            mods: vec![mod_file(&propio, true)],
+            jars: con_jars.then(|| vec![meta(&propio, &nombre)]),
+            ..Default::default()
+        };
+        let en_medio = format!("com.example.{}.{nombre}.Main", prefijo.trim_end_matches('.'));
+        for c in [en_medio.clone(), en_medio.replace('.', "/")] {
+            let dueno = class_owner(&solo_el_mod, &c).map(|m| m.file_name.as_str());
+            prop_assert_eq!(dueno, Some(propio.as_str()), "{}", c);
+        }
     }
 
     /// Con marcos de la plataforma delante, el culpable es el mod de la traza, vengan
@@ -243,6 +257,10 @@ proptest! {
         ),
         nombre in "[a-z]{5,9}",
         con_jars in any::<bool>(),
+        // Cómo es el último marco: la clase de un mod, o la de un mod cuyo primer paquete
+        // solo empieza como uno de la plataforma (`javaa.`, `kotlinx.`), que es el único
+        // marco con dueño de la traza y no debe saltarse.
+        (parecido_unico, extra) in (any::<bool>(), "[a-z]{1,3}"),
     ) {
         let nombre = format!("mod{nombre}");
         let propio = format!("{nombre}-1.5.0.jar");
@@ -257,7 +275,15 @@ proptest! {
             jars.extend(j);
             crash.push_str(&format!("\tat {prefijo}{sufijo}.check(X.java:1)\n"));
         }
-        crash.push_str(&format!("\tat com.example.{nombre}.Main.tick(Main.java:9)\n"));
+        if parecido_unico {
+            let prefijo = marcos.last().map_or("java.", |(p, _)| *p);
+            let parecido = format!("{}{extra}.{nombre}.Main", prefijo.trim_end_matches('.'));
+            // `java` + `x` ya es un paquete de la plataforma (`javax.`): ese caso no cuenta.
+            prop_assume!(!PAQUETES.iter().any(|p| parecido.starts_with(p)));
+            crash.push_str(&format!("\tat {parecido}.tick(Main.java:9)\n"));
+        } else {
+            crash.push_str(&format!("\tat com.example.{nombre}.Main.tick(Main.java:9)\n"));
+        }
         let input = loader_input(files, con_jars.then_some(jars), crash);
         let d = mod_code_crash(&input).expect("hay un mod en la traza");
         prop_assert_eq!(d.params["mod_file"].as_str(), propio.as_str());
