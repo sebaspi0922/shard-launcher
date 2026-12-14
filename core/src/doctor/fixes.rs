@@ -342,9 +342,7 @@ impl Core {
                         serde_json::to_string(&["vanilla", entry.as_str()]).unwrap_or_default()
                     ));
                 }
-                tokio::fs::write(&path, lines.join("\n") + "\n")
-                    .await
-                    .map_err(|e| Error::io(&path, e))?;
+                crate::fsutil::write_atomic(&path, (lines.join("\n") + "\n").as_bytes()).await?;
                 Ok(format!("Resource pack {name} activado en options.txt."))
             }
             FixAction::SetShaderPack { file } => {
@@ -378,9 +376,7 @@ impl Core {
                             }
                         })
                         .collect();
-                    tokio::fs::write(&path, new.join("\n") + "\n")
-                        .await
-                        .map_err(|e| Error::io(&path, e))?;
+                    crate::fsutil::write_atomic(&path, (new.join("\n") + "\n").as_bytes()).await?;
                     changed.push(rel);
                 }
                 if changed.is_empty() {

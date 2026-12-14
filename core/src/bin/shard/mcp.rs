@@ -677,3 +677,84 @@ impl ServerHandler for Shard {
         .into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed};
+
+    fn config() -> ProptestConfig {
+        Config {
+            cases: 128,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        }
+    }
+
+    /// Errores del núcleo con mensajes cualquiera.
+    fn error() -> impl Strategy<Value = Error> {
+        prop_oneof![
+            "\\PC{0,24}".prop_map(Error::InvalidInput),
+            "\\PC{0,24}".prop_map(Error::InstanceNotFound),
+            "\\PC{0,24}".prop_map(Error::VersionNotFound),
+            "\\PC{0,24}".prop_map(|url| Error::Offline { url }),
+            ("\\PC{0,24}", 400u16..600).prop_map(|(url, status)| Error::HttpStatus { status, url }),
+            ("\\PC{0,12}", prop::collection::vec("\\PC{0,8}", 2..4))
+                .prop_map(|(query, candidates)| Error::AmbiguousInstance { query, candidates }),
+            "\\PC{0,24}".prop_map(|p| Error::Io {
+                path: p.into(),
+                source: std::io::Error::other("fallo"),
+            }),
+        ]
+    }
+
+    fn entry() -> impl Strategy<Value = BackupEntry> {
+        (
+            "backup-[0-9]{1,12}",
+            any::<i64>(),
+            any::<u64>(),
+            any::<bool>(),
+            prop::option::of("\\PC{0,24}"),
+            any::<bool>(),
+        )
+            .prop_map(|(id, created_at, size_bytes, pinned, label, automatic)| {
+                BackupEntry {
+                    id,
+                    created_at,
+                    size_bytes,
+                    pinned,
+                    label,
+                    automatic,
+                }
+            })
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// Un fallo es siempre un resultado con `isError` y el JSON de la CLI;
+        /// lleva `backup` (entero) si y solo si se había hecho uno.
+        #[test]
+        fn el_error_lleva_el_backup_si_y_solo_si_lo_hubo(
+            e in error(),
+            backup in prop::option::of(entry()),
+        ) {
+            let esperado = super::super::error_body(&e);
+            let r = fail(Failed { error: e, backup: backup.clone() }).unwrap();
+            let v = serde_json::to_value(&r).unwrap();
+            prop_assert_eq!(&v["isError"], &serde_json::json!(true));
+            let body: serde_json::Value =
+                serde_json::from_str(v["content"][0]["text"].as_str().unwrap()).unwrap();
+            match &backup {
+                Some(b) => prop_assert_eq!(&body["backup"], &serde_json::json!(b)),
+                None => prop_assert!(body.get("backup").is_none(), "{body}"),
+            }
+            // Lo demás es lo mismo que da la CLI.
+            let mut sin_backup = body.clone();
+            sin_backup.as_object_mut().unwrap().remove("backup");
+            prop_assert_eq!(sin_backup, esperado);
+        }
+    }
+}
