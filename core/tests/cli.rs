@@ -176,6 +176,72 @@ fn logs_muestra_el_final_y_avisa_si_no_hay() {
     assert_eq!(crash.json["lines"][0], "---- Minecraft Crash Report ----");
 }
 
+/// Activar o desactivar un mod hace un backup completo y la CLI dice cuál es;
+/// un pack no hace ninguno.
+#[test]
+fn content_enable_y_disable_dicen_el_backup_previo() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert_eq!(
+        shard(data, &["instance", "create", "Mods", "--mc", "1.21.1"]).code,
+        0
+    );
+    let game = data.join("instances/mods/game");
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::create_dir_all(game.join("resourcepacks")).unwrap();
+    std::fs::write(game.join("mods/a.jar"), b"jar").unwrap();
+    std::fs::write(game.join("resourcepacks/p.zip"), b"zip").unwrap();
+
+    let off = shard(data, &["content", "disable", "mods", "mod/a.jar"]);
+    assert_eq!(off.code, 0, "{} {}", off.json, off.stderr);
+    assert_eq!(off.json["enabled"], false);
+    let id = off.json["backup"]["id"]
+        .as_str()
+        .expect("backup en el JSON");
+    assert_eq!(off.json["backup"]["label"], "antes de desactivar a.jar");
+    assert!(game.join("mods/a.jar.disabled").is_file());
+    let list = shard(data, &["backup", "list", "mods"]);
+    assert_eq!(list.json[0]["id"], id, "{}", list.json);
+
+    // Ya estaba así: no cambia nada ni deja otro backup.
+    let again = shard(data, &["content", "disable", "mods", "mod/a.jar"]);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert_eq!(again.json["backup"], Value::Null);
+    assert_eq!(
+        shard(data, &["backup", "list", "mods"])
+            .json
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let on = shard(data, &["content", "enable", "mods", "mod/a.jar"]);
+    assert_eq!(on.code, 0, "{}", on.stderr);
+    assert_eq!(on.json["backup"]["label"], "antes de activar a.jar");
+    assert_eq!(
+        shard(data, &["backup", "list", "mods"])
+            .json
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Un pack está fuera de mods/, config/ y options.txt: sin backup.
+    let pack = shard(data, &["content", "disable", "mods", "resourcepack/p.zip"]);
+    assert_eq!(pack.code, 0, "{}", pack.stderr);
+    assert_eq!(pack.json["backup"], Value::Null);
+    assert_eq!(
+        shard(data, &["backup", "list", "mods"])
+            .json
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
 #[test]
 fn skill_install_copia_la_skill_y_es_idempotente() {
     let dir = tempfile::tempdir().unwrap();

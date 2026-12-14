@@ -1379,12 +1379,10 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             });
         }
         ContentCmd::Enable { instance, file } => {
-            let item = core.set_content_enabled(&instance, &file, true).await?;
-            out.value(&item, || println!("Activado: {}", item.file));
+            content_toggle(core, out, &instance, &file, true).await?;
         }
         ContentCmd::Disable { instance, file } => {
-            let item = core.set_content_enabled(&instance, &file, false).await?;
-            out.value(&item, || println!("Desactivado: {}", item.file));
+            content_toggle(core, out, &instance, &file, false).await?;
         }
         ContentCmd::Remove { instance, file } => {
             let item = core.remove_content(&instance, &file).await?;
@@ -2195,6 +2193,55 @@ fn print_java(j: &JavaInstall) {
         format!("{:?}", j.source).to_lowercase(),
         j.path.display()
     );
+}
+
+/// Resultado de `content enable|disable`: el archivo y el backup que se hizo
+/// antes (solo al cambiar un mod; si no, `null`).
+#[derive(Serialize)]
+struct Toggled {
+    #[serde(flatten)]
+    item: InstalledContent,
+    backup: Option<BackupEntry>,
+}
+
+async fn content_toggle(
+    core: &Core,
+    out: &Out,
+    instance: &str,
+    file: &str,
+    enabled: bool,
+) -> Result<()> {
+    let mut backup = None;
+    let item = match core
+        .content()
+        .set_enabled_with_backup(instance, file, enabled, &mut backup)
+        .await
+    {
+        Ok(item) => item,
+        Err(e) => {
+            if let Some(b) = backup {
+                out.warn(format!(
+                    "cambio a medias; para volver atrás: \
+                     `shard backup restore {instance} {}`",
+                    b.id
+                ));
+                out.set_backup(b);
+            }
+            return Err(e);
+        }
+    };
+    let done = Toggled { item, backup };
+    out.value(&done, || {
+        let what = if enabled { "Activado" } else { "Desactivado" };
+        println!("{what}: {}", done.item.file);
+        if let Some(b) = &done.backup {
+            println!(
+                "Backup previo: {}. Para volver atrás: shard backup restore {instance} {}",
+                b.id, b.id
+            );
+        }
+    });
+    Ok(())
 }
 
 async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Result<()> {

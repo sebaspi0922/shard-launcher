@@ -34,8 +34,8 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
   `-v` como una línea `detalle: …` tras `error: …`.
 - `candidates` solo aparece en `ambiguous_instance`.
 - `backup` aparece si la orden hizo un backup y falló después (`content updates
-  --apply`, `doctor --fix` de `install_dependency` o `update_mod`): sirve para
-  `shard backup restore`.
+  --apply`, `content enable|disable`, `doctor --fix` de `install_dependency` o
+  `update_mod`): sirve para `shard backup restore`.
 - `warnings` aparece si hubo avisos antes del error.
 - Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
   (código 2).
@@ -156,6 +156,29 @@ nada. Con `--dry-run` solo lista.
 Para volver atrás: `shard backup restore <inst> <backup.id>`. Si una
 actualización falla después del backup, el JSON de error lo lleva en `backup`.
 
+### `content enable|disable <inst> <archivo>`
+
+Renombra el archivo (`<f>` y `<f>.disabled`) y devuelve el contenido con su
+`backup`. Si es un mod y cambia algo, hace antes un backup completo de la
+instancia (con mundos, puede pesar varios GB; no se poda solo) con la etiqueta
+«antes de activar|desactivar <archivo>», y en texto dice «Backup previo: <id>».
+Exige el juego cerrado y, si no lo está, no cambia nada. Si el archivo ya estaba
+así no hace backup y `backup` es `null`. Los packs, shaders y datapacks no viven
+en `mods/`, `config/` ni `options.txt` y no hacen backup.
+
+```json
+{
+  "kind": "mod", "file": "sodium-fabric-0.8.13+mc1.21.1.jar", "enabled": false,
+  "source": "modrinth", "...": "...",
+  "backup": {"id": "backup-1796386251", "created_at": 1796386252,
+             "size_bytes": 3821726, "pinned": false,
+             "label": "antes de desactivar sodium-fabric-0.8.13+mc1.21.1.jar",
+             "automatic": false}
+}
+```
+
+Para volver atrás: `shard backup restore <inst> <backup.id>`.
+
 ### `modpack install <archivo|url> [--name N] [--dry-run]`
 
 Con `--dry-run` lee y valida el pack (y, en CurseForge, resuelve sus archivos)
@@ -251,8 +274,12 @@ de otro loader y jars dañados. Dos tipos de arreglo usan la red:
   elegir una versión más vieja que la instalada.
 
 `--fix` con estos dos tipos busca antes la versión (sin red falla sin hacer
-backup), luego hace un backup («antes del doctor») y el mensaje dice su id para
-`shard backup restore`. Si falla después del backup, el error lleva `backup`.
+backup). Con ellos y con `disable_mod`, `delete_instance_file`,
+`select_resource_pack` y `set_shader_pack` (los que tocan `mods/`, `config/` u
+`options.txt`) hace un backup («antes del doctor») justo antes del primer
+cambio, y el mensaje dice su id para `shard backup restore`. Un arreglo
+inválido, o que ya estaba aplicado, no hace backup. Con el juego abierto falla
+sin tocar nada. Si falla después del backup, el error lleva `backup`.
 
 ### Evidencia
 
@@ -290,7 +317,8 @@ vivo (su pid va en `state.json`), nadie más la toca: jugar u otra bisección de
 esa instancia dan error (`invalid_input`). Si la instantánea tiene más de una
 hora, solo se reactivan los mods: `options*.txt` y `config/` se dejan como están,
 porque pueden tener cambios del usuario. Solo renombra `.jar` ↔ `.jar.disabled`; no
-borra nada ni abre mundos.
+borra nada ni abre mundos. Esa instantánea no es un backup de la instancia: la
+bisección todavía no hace uno antes de tocar `mods/`, `config/` y `options*.txt`.
 
 ```json
 {"outcome": {"result": "culprits", "files": ["malo.jar"]},
@@ -427,7 +455,7 @@ resto del CLI. Configuración típica de un cliente:
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
-| `set_content_enabled` | activa o desactiva un archivo | backup antes, destructiva |
+| `set_content_enabled` | activa o desactiva un archivo | backup antes (solo mods), destructiva |
 | `apply_fix` | aplica el arreglo de un diagnóstico | backup antes, destructiva |
 | `restore_backup` | vuelve a un backup | guarda el estado actual antes, destructiva |
 
