@@ -163,8 +163,14 @@ proptest! {
     /// existe; la causa solo cuenta si es de ese kind.
     #[test]
     fn la_causa_solo_afina_el_kind_al_que_pertenece(
-        kind in prop::sample::select(kinds()),
-        causa in prop_oneof![prop::sample::select(&CAUSAS[..]).prop_map(str::to_owned), "[a-z_]{0,12}", weird()],
+        (kind, causa) in prop_oneof![
+            // Un par propio, para que la causa llegue a afinar su kind.
+            prop::sample::select(&PROPIAS[..]).prop_map(|(k, c, _)| (k.to_owned(), c.to_owned())),
+            (
+                prop::sample::select(kinds()),
+                prop_oneof![prop::sample::select(&CAUSAS[..]).prop_map(str::to_owned), "[a-z_]{0,12}", weird()],
+            ),
+        ],
     ) {
         let key = errors::key(&kind, Some(&causa));
         prop_assert_eq!(key, esperada_de(&kind, &causa), "{}/{}", kind, causa);
@@ -220,7 +226,12 @@ proptest! {
 
     /// Un fallo HTTP distingue servidor caído y límite de peticiones del resto.
     #[test]
-    fn un_error_http_dice_su_causa(status in 0u16..1000, url in weird_nonempty(), lang in lang()) {
+    fn un_error_http_dice_su_causa(
+        // Los códigos con causa propia y sus vecinos, o cualquiera.
+        status in prop_oneof![prop::sample::select(vec![401u16, 403, 404, 429, 499, 500, 503, 599, 600]), 0u16..1000],
+        url in weird_nonempty(),
+        lang in lang(),
+    ) {
         let e = Error::HttpStatus { status, url: url.clone() };
         let f = Failure::new(lang, &e);
         let (key, causa) = match status {
@@ -245,21 +256,22 @@ proptest! {
         cual in 0usize..10,
         lang in lang(),
     ) {
-        let e = match cual {
-            0 => Error::InvalidPath(s.clone()),
-            1 => Error::Secrets(s.clone()),
-            2 => Error::VersionNotFound(s.clone()),
-            3 => Error::JavaRequired { major: n },
-            4 => Error::InstanceRunning(s.clone()),
-            5 => Error::InstanceNotFound(s.clone()),
-            6 => Error::AccountNotFound(s.clone()),
-            7 => Error::UpdateRejected(s.clone()),
-            8 => Error::InvalidInput(s.clone()),
-            _ => Error::Offline { url: s.clone() },
+        // (error, clave que debe salir), escrita a mano y no con `errors::key`.
+        let (e, clave) = match cual {
+            0 => (Error::InvalidPath(s.clone()), "errIo"),
+            1 => (Error::Secrets(s.clone()), "errSecrets"),
+            2 => (Error::VersionNotFound(s.clone()), "errVersionNotFound"),
+            3 => (Error::JavaRequired { major: n }, "errJavaRequired"),
+            4 => (Error::InstanceRunning(s.clone()), "closeGameFirst"),
+            5 => (Error::InstanceNotFound(s.clone()), "errInstanceNotFound"),
+            6 => (Error::AccountNotFound(s.clone()), "errAccountNotFound"),
+            7 => (Error::UpdateRejected(s.clone()), "errUpdateRejected"),
+            8 => (Error::InvalidInput(s.clone()), "errInvalidInput"),
+            _ => (Error::Offline { url: s.clone() }, "errOffline"),
         };
         let f = Failure::new(lang, &e);
         prop_assert_eq!(f.cause, None);
-        prop_assert_eq!(&f.message, &i18n::text(lang, errors::key(e.kind(), None)));
+        prop_assert_eq!(&f.message, &i18n::text(lang, clave));
         prop_assert_ne!(&f.message, &i18n::text(lang, "errGeneric"));
         prop_assert!(f.detail.starts_with(&format!("{}: ", e.kind())), "{}", f.detail);
         let dato = if cual == 3 { n.to_string() } else { s };
@@ -276,7 +288,8 @@ fn abrir_la_carpeta_de_datos_con_un_archivo_en_medio_dice_el_error_real() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let mut runner = proptest::test_runner::TestRunner::new(config(12));
     runner
-        .run(&("[a-z ñ{}]{1,8}", lang()), |(nombre, lang)| {
+        // Sin espacio al final: Windows lo recorta del nombre del archivo.
+        .run(&("[a-z ñ{}]{0,7}[a-zñ{}]", lang()), |(nombre, lang)| {
             let dir = tempfile::tempdir().unwrap();
             let archivo = dir.path().join(&nombre);
             std::fs::write(&archivo, b"x").unwrap();

@@ -117,7 +117,12 @@ fn curseforge_solo_con_clave_sea_cual_sea_el_orden() {
         },
     )))
     .unwrap();
-    let config = Config { cases: 16, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() };
+    // Los casos que el azar no siempre alcanza con pocas secuencias: elegir
+    // CurseForge con clave y luego quitarla, y elegirlo sin clave.
+    corre(&[Evento::Clave(true), Evento::Fuente("curseforge"), Evento::Responder, Evento::Clave(false), Evento::Responder])
+        .unwrap();
+    corre(&[Evento::Fuente("curseforge"), Evento::Clave(true), Evento::Fuente("curseforge"), Evento::Clave(false)]).unwrap();
+    let config = Config { cases: 8, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() };
     TestRunner::new(config)
         .run(&prop::collection::vec(evento(), 1..12), |eventos| corre(&eventos))
         .unwrap();
