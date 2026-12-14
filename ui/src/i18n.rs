@@ -50,9 +50,86 @@ pub fn decimal(lang: &str) -> &'static str {
     if lang == "es" { "," } else { "." }
 }
 
+/// Meses abreviados de `DateFormat.yMMMd` (es y en).
+pub const MONTHS_ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+pub const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// (año, mes 1–12, día) del día `days` contado desde 1970-01-01 (algoritmo
+/// `civil_from_days` de H. Hinnant).
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// `formatBytes`: «512 B», «12 KB», «2,8 MB», «1,5 GB» (un decimal como
+/// mucho, con el separador del idioma).
+pub fn format_bytes(lang: &str, bytes: u64) -> String {
+    let b = bytes as f64;
+    let one = |v: f64| {
+        let t = (v * 10.0).round() / 10.0;
+        let s = if t.fract() == 0.0 { format!("{}", t as u64) } else { format!("{t:.1}") };
+        s.replace('.', decimal(lang))
+    };
+    if b < 1024.0 {
+        format!("{bytes} B")
+    } else if b < 1024.0 * 1024.0 {
+        format!("{} KB", (b / 1024.0).round() as u64)
+    } else if b < 1024.0 * 1024.0 * 1024.0 {
+        format!("{} MB", one(b / (1024.0 * 1024.0)))
+    } else {
+        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tamanos_como_format_bytes() {
+        const MB: u64 = 1024 * 1024;
+        const GB: u64 = 1024 * MB;
+        assert_eq!(format_bytes("es", 0), "0 B");
+        assert_eq!(format_bytes("es", 512), "512 B");
+        assert_eq!(format_bytes("es", 12_400), "12 KB");
+        assert_eq!(format_bytes("es", 1536), "2 KB");
+        assert_eq!(format_bytes("es", 410_000), "400 KB");
+        assert_eq!(format_bytes("es", 870 * MB), "870 MB");
+        assert_eq!(format_bytes("es", 1_200_000), "1,1 MB");
+        assert_eq!(format_bytes("en", 1_200_000), "1.1 MB");
+        assert_eq!(format_bytes("es", 2_900_000), "2,8 MB");
+        assert_eq!(format_bytes("en", 2_900_000), "2.8 MB");
+        // '0.#': sin decimal si es redondo.
+        assert_eq!(format_bytes("es", 1_080_000), "1 MB");
+        assert_eq!(format_bytes("es", 2 * MB), "2 MB");
+        assert_eq!(format_bytes("es", 1240 * MB), "1,2 GB");
+        assert_eq!(format_bytes("en", 1240 * MB), "1.2 GB");
+        assert_eq!(format_bytes("es", 3 * GB / 2), "1,5 GB");
+        assert_eq!(format_bytes("es", GB), "1 GB");
+        // Límites: el redondeo no cambia de unidad.
+        assert_eq!(format_bytes("es", 1023), "1023 B");
+        assert_eq!(format_bytes("es", 1024), "1 KB");
+        assert_eq!(format_bytes("es", MB - 1), "1024 KB");
+        assert_eq!(format_bytes("es", MB), "1 MB");
+        assert_eq!(format_bytes("es", GB - 1), "1024 MB");
+        assert_eq!(format_bytes("es", 1023 * MB + MB / 10 * 9), "1023,9 MB");
+        assert_eq!(format_bytes("en", 1023 * MB + MB / 10 * 9), "1023.9 MB");
+    }
+
+    #[test]
+    fn dias_a_fecha_civil() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        assert_eq!(civil_from_days(20_372), (2025, 10, 11));
+    }
 
     #[test]
     fn idioma_del_ajuste_luego_sistema_luego_espanol() {
