@@ -452,6 +452,116 @@ proptest! {
     }
 }
 
+/// Deja la instancia lista para lanzarse sin red: una versión Vanilla ya
+/// instalada y un «java» (script de shell) que apunta, antes de salir, qué
+/// archivos veía en `mods/`. Devuelve dónde los apunta.
+#[cfg(unix)]
+async fn instancia_lanzable(core: &Core, id: &str, dir: &Path) -> PathBuf {
+    use sha1::Digest;
+    use std::os::unix::fs::PermissionsExt;
+    fn sha1(data: &[u8]) -> String {
+        hex::encode(sha1::Sha1::digest(data))
+    }
+    let paths = core.paths();
+    let write = |path: PathBuf, data: &[u8]| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+    };
+    let cliente = b"cliente";
+    write(paths.versions_dir().join("falsa/falsa.jar"), cliente);
+    let indice = br#"{"objects":{}}"#;
+    write(paths.assets_dir().join("indexes/falsa.json"), indice);
+    let url = "https://example.invalid/x";
+    let version = serde_json::json!({
+        "id": "falsa",
+        "mainClass": "Falsa",
+        "downloads": { "client": { "url": url, "sha1": sha1(cliente), "size": cliente.len() } },
+        "assetIndex": { "id": "falsa", "url": url, "sha1": sha1(indice), "size": indice.len() },
+        "libraries": []
+    });
+    write(
+        paths.versions_dir().join("falsa/falsa.json"),
+        version.to_string().as_bytes(),
+    );
+    // Se escribe en un temporal y se renombra: quien espera nunca lo ve a medias.
+    let visto = dir.join("visto.txt");
+    let java = dir.join("java-falso.sh");
+    let script = format!(
+        "#!/bin/sh\nLC_ALL=C\nfor f in mods/*; do echo \"${{f#mods/}}\"; done > '{v}.tmp' && mv '{v}.tmp' '{v}'\n",
+        v = visto.display()
+    );
+    write(java.clone(), script.as_bytes());
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut inst = core.get_instance(id).await.unwrap();
+    inst.game.loader = LoaderKind::Vanilla;
+    inst.game.loader_version = None;
+    inst.game.mc = "falsa".into();
+    inst.java.path = Some(java);
+    core.save_instance(&inst).await.unwrap();
+    core.add_offline_account("Alex").await.unwrap();
+    visto
+}
+
+#[cfg(unix)]
+const MUCHOS: usize = 1500;
+
+#[cfg(unix)]
+proptest! {
+    #![proptest_config(config(3))]
+
+    /// B039, visto desde el juego: el que arranca encuentra `mods/` como antes
+    /// de la bisección interrumpida, no con mods desactivados; lo que importa
+    /// es el momento del arranque, no lo que quede en disco después. Solo en
+    /// Unix (el «java» es un script de shell). Como el juego arranca a la vez
+    /// que seguiría la restauración tardía, atrapar ese orden es cuestión de
+    /// tiempo, no una certeza: restaurar antes de lanzar nunca falla.
+    #[test]
+    fn el_juego_arranca_con_los_mods_de_antes_de_la_biseccion(
+        mut p in plantilla(10),
+        muerto in any::<bool>(),
+    ) {
+        // Muchos mods apagados: restaurarlos lleva más que arrancar el «java»,
+        // así que quien restaura después de lanzar se deja ver.
+        p.mods.extend([(true, true); MUCHOS]);
+        rt().block_on(async {
+            let (tmp, core, id, game) = setup().await;
+            let visto = instancia_lanzable(&core, &id, tmp.path()).await;
+            prepara(&game, &p);
+            let esperado = listing(&game.join("mods"));
+            simula(&core, &id, &game, &p).await;
+            prop_assert_ne!(listing(&game.join("mods")), esperado.clone());
+            edita_estado(&core, &id, |v| {
+                v["pid"] = if muerto {
+                    PID_MUERTO.into()
+                } else {
+                    serde_json::Value::Null
+                };
+            });
+            let _ = std::fs::remove_file(&visto);
+            core.launch(&id, LaunchOptions::default()).await.unwrap();
+            for _ in 0..200 {
+                if visto.exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let visto = std::fs::read_to_string(&visto).expect("el juego falso no llegó a arrancar");
+            let visto: Vec<&str> = visto.lines().collect();
+            // Solo las diferencias: con tantos mods, volcar las dos listas no se lee.
+            let de_mas: Vec<_> = visto.iter().filter(|f| !esperado.iter().any(|e| e == *f)).take(3).collect();
+            prop_assert!(
+                de_mas.is_empty() && visto.len() == esperado.len(),
+                "el juego vio {} archivos en mods/ y eran {}; por ejemplo {:?}",
+                visto.len(),
+                esperado.len(),
+                de_mas
+            );
+            Ok::<(), TestCaseError>(())
+        })?;
+    }
+}
+
 /// Edades (s) de la instantánea: futuras, recientes, alrededor de
 /// `STALE_AFTER` (con margen para que un segundo de más no cambie el lado) y
 /// de hace meses. La frontera exacta (3598..3602) no se genera a propósito: el
@@ -515,14 +625,19 @@ enum Dueno {
     SinPid,
     /// Su proceso ya no existe.
     Muerto,
-    /// Su proceso vive y arrancó antes que la instantánea (este proceso, que
-    /// lleva vivo poco: la instantánea es siempre reciente).
+    /// Su proceso vive y arrancó antes que la instantánea (este proceso, con
+    /// su bisección en marcha; lleva vivo poco: la instantánea es siempre
+    /// reciente).
     Vivo,
-    /// Como `Vivo`, pero con la edad que se pida: un proceso que lleva horas
-    /// vivo (`init`, solo en Unix y si arrancó antes de la instantánea).
+    /// Como `Vivo`, pero con la edad que se pida: el proceso más antiguo del
+    /// equipo, si arrancó antes de la instantánea.
     Veterano,
     /// El pid es de un proceso vivo, pero arrancó después: se reutilizó.
     PidReusado,
+    /// La guardó este mismo proceso, pero su bisección ya no existe (acabó sin
+    /// poder restaurar, por ejemplo con un jar bloqueado): la app, que sigue
+    /// viva, no puede quedarse sin lanzar, así que no hay dueño.
+    PropioSinBiseccion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -553,39 +668,50 @@ fn inicio_propio() -> i64 {
     })
 }
 
-/// Pid del dueño `Veterano`.
-#[cfg(unix)]
-const PID_VETERANO: u32 = 1;
-
-/// Cuándo arrancó el dueño `Veterano` (s desde 1970), si existe y se puede
-/// ver (en Windows no hay uno fijo; en algunos contenedores no se ve).
-fn inicio_veterano() -> Option<i64> {
-    #[cfg(unix)]
-    {
-        use std::sync::OnceLock;
-        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-        static INICIO: OnceLock<Option<i64>> = OnceLock::new();
-        *INICIO.get_or_init(|| {
-            let pid = Pid::from_u32(PID_VETERANO);
-            let mut sys = System::new();
-            sys.refresh_processes_specifics(
-                ProcessesToUpdate::Some(&[pid]),
-                true,
-                ProcessRefreshKind::nothing(),
-            );
-            sys.process(pid).map(|p| p.start_time() as i64)
-        })
-    }
-    #[cfg(not(unix))]
-    None
+/// El proceso más antiguo que se ve en este equipo (`init` en Linux, `launchd`
+/// en macOS, el sistema en Windows): su pid y cuándo arrancó (s desde 1970).
+/// Es el dueño `Veterano`. Se busca una vez; `None` si no se ve ninguno (algunos
+/// contenedores).
+fn veterano() -> Option<(u32, i64)> {
+    use std::sync::OnceLock;
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    static VETERANO: OnceLock<Option<(u32, i64)>> = OnceLock::new();
+    *VETERANO.get_or_init(|| {
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        sys.processes()
+            .iter()
+            .filter(|(pid, p)| pid.as_u32() != 0 && p.start_time() > 0)
+            .map(|(pid, p)| (pid.as_u32(), p.start_time() as i64))
+            .min_by_key(|(pid, t)| (*t, *pid))
+    })
 }
 
-const DUENOS: [Dueno; 5] = [
+/// Si hay un proceso vivo que ya lo estaba hace `edad` s. Si no (un equipo
+/// recién arrancado, como los de la CI), se avisa una vez y se salta ese dueño.
+fn hay_veterano(edad: i64) -> bool {
+    use std::sync::Once;
+    static AVISO: Once = Once::new();
+    let hay = veterano().is_some_and(|(_, t)| t <= crate::fsutil::now_secs() - edad);
+    if !hay {
+        AVISO.call_once(|| {
+            eprintln!("candado: sin dueño veterano (ningún proceso lleva vivo {edad} s); se salta")
+        });
+    }
+    hay
+}
+
+const DUENOS: [Dueno; 6] = [
     Dueno::SinPid,
     Dueno::Muerto,
     Dueno::Vivo,
     Dueno::Veterano,
     Dueno::PidReusado,
+    Dueno::PropioSinBiseccion,
 ];
 const LLAMADAS: [Llamada; 5] = [
     Llamada::Restaurar,
@@ -617,7 +743,7 @@ async fn prueba_candado(
     let ahora = crate::fsutil::now_secs();
     let inicio = inicio_propio();
     let creada = match dueno {
-        Dueno::Vivo => (ahora - edad).max(inicio),
+        Dueno::Vivo | Dueno::PropioSinBiseccion => (ahora - edad).max(inicio),
         Dueno::PidReusado => inicio - 1,
         _ => ahora - edad,
     };
@@ -626,14 +752,15 @@ async fn prueba_candado(
         match dueno {
             Dueno::SinPid => v["pid"] = serde_json::Value::Null,
             Dueno::Muerto => v["pid"] = PID_MUERTO.into(),
-            Dueno::Vivo | Dueno::PidReusado => v["pid"] = std::process::id().into(),
-            #[cfg(unix)]
-            Dueno::Veterano => v["pid"] = PID_VETERANO.into(),
-            #[cfg(not(unix))]
-            Dueno::Veterano => unreachable!("sin dueño veterano fuera de Unix"),
+            Dueno::Vivo | Dueno::PidReusado | Dueno::PropioSinBiseccion => {
+                v["pid"] = std::process::id().into()
+            }
+            Dueno::Veterano => v["pid"] = veterano().unwrap().0.into(),
         }
     });
     let vivo = matches!(dueno, Dueno::Vivo | Dueno::Veterano);
+    // Un dueño que es este proceso solo está vivo mientras dure su bisección.
+    let _activa = (dueno == Dueno::Vivo).then(|| Activa::marcar(core, id).unwrap());
     let reciente = ahora - creada <= STALE_AFTER.as_secs() as i64;
     let esperado = match llamada {
         Llamada::Abortar => antes.clone(),
@@ -696,11 +823,12 @@ proptest! {
     /// `options*.txt` ni la instantánea, y las que pueden fallan con
     /// `InvalidInput`; el dueño sí restaura. Sin dueño vivo se restaura todo
     /// (solo los mods si es de hace más de `STALE_AFTER`) y repetir no cambia
-    /// nada. Cada caso recorre todas las combinaciones de dueño y llamada, con
+    /// nada (también si el dueño es este proceso pero ya no bisecciona). Cada
+    /// caso recorre todas las combinaciones de dueño y llamada, con
     /// una instantánea reciente y otra vieja. Con el dueño `Vivo` la vieja
     /// queda en realidad reciente (este proceso arrancó hace poco); la de más
-    /// de `STALE_AFTER` con dueño vivo la cubre `Veterano`, que se salta si no
-    /// hay un proceso que ya viviera entonces.
+    /// de `STALE_AFTER` con dueño vivo la cubre `Veterano`, que se salta (con un
+    /// aviso) si ningún proceso lleva tanto tiempo vivo.
     #[test]
     fn el_candado_protege_la_biseccion_en_curso(
         p in plantilla(10),
@@ -712,9 +840,7 @@ proptest! {
             let inst = (core, id, game);
             for edad in [reciente, vieja] {
                 for dueno in DUENOS {
-                    let veterano_posible = inicio_veterano()
-                        .is_some_and(|t| t <= crate::fsutil::now_secs() - edad);
-                    if dueno == Dueno::Veterano && !veterano_posible {
+                    if dueno == Dueno::Veterano && !hay_veterano(edad) {
                         continue;
                     }
                     for llamada in LLAMADAS {
