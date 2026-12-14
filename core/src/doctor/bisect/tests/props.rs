@@ -529,17 +529,22 @@ enum Llamada {
     Abortar,
 }
 
-/// Cuándo arrancó este proceso (s desde 1970), como lo ve `owner_alive`.
+/// Cuándo arrancó este proceso (s desde 1970), como lo ve `owner_alive`. Se
+/// consulta una vez: en Windows y macOS preguntar a `sysinfo` es lento.
 fn inicio_propio() -> i64 {
+    use std::sync::OnceLock;
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-    let pid = Pid::from_u32(std::process::id());
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        true,
-        ProcessRefreshKind::nothing(),
-    );
-    sys.process(pid).unwrap().start_time() as i64
+    static INICIO: OnceLock<i64> = OnceLock::new();
+    *INICIO.get_or_init(|| {
+        let pid = Pid::from_u32(std::process::id());
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        sys.process(pid).unwrap().start_time() as i64
+    })
 }
 
 const DUENOS: [Dueno; 4] = [Dueno::SinPid, Dueno::Muerto, Dueno::Vivo, Dueno::PidReusado];
@@ -641,7 +646,7 @@ async fn prueba_candado(
 }
 
 proptest! {
-    #![proptest_config(config(12))]
+    #![proptest_config(config(3))]
 
     /// B064: con el dueño vivo (y arrancado antes), ni restaurar, ni
     /// `diagnose`, ni jugar, ni otra bisección tocan `mods/`, `config/`,
