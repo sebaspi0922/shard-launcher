@@ -198,7 +198,7 @@ fn sort_key(version: &str) -> (Vec<u64>, Reverse<usize>) {
 ///   `<mc>.<compilación>`, con un `0` de parche si Minecraft no lo trae.
 ///
 /// `None` para snapshots, pre-releases y cualquier cosa que no encaje.
-fn neoforge_prefix(mc: &str) -> Option<String> {
+pub(crate) fn neoforge_prefix(mc: &str) -> Option<String> {
     static LEGACY: OnceLock<Regex> = OnceLock::new();
     static YEAR: OnceLock<Regex> = OnceLock::new();
     let legacy = LEGACY.get_or_init(|| Regex::new(r"^1\.(\d+)(?:\.(\d+))?$").expect("regex"));
