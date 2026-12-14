@@ -189,19 +189,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Doctor.
 pub fn post(f: impl FnOnce(&Doctor) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&DOCTOR, move |x| f(x));
 }
 
 /// `f` con el controlador, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&Doctor)) {
-    DOCTOR.with(|c| {
-        if let Some(d) = c.borrow().as_ref() {
-            f(d);
-        }
-    })
+    crate::slot::with_slot(&DOCTOR, |x| f(x));
 }
 
 pub struct Doctor {

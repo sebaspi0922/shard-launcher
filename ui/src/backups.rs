@@ -177,16 +177,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
 pub fn post(f: impl FnOnce(&Backups) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        BACKUPS.with(|c| {
-            if let Some(b) = c.borrow().as_ref() {
-                f(b);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&BACKUPS, move |x| f(x));
 }
 
 type Offset = Box<dyn Fn(i64) -> i32>;
