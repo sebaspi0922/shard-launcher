@@ -424,10 +424,19 @@ impl Core {
             .await
             .map_err(|e| Error::io(&trash, e))?;
         let from = self.instance_dir(id)?;
-        // El JSON de la papelera lleva el id de la carpeta (el de una copia a mano
-        // trae el de la original) para que `restore_instance` la devuelva con el suyo.
-        // Se escribe antes de mover: si falla, no se movió nada.
-        write_json(&from.join("instance.json"), &instance).await?;
+        // El JSON de la papelera lleva el id de la carpeta: el de una copia a mano trae
+        // el de la original y `restore_instance` la devolvería con ese. Solo se reescribe
+        // si difiere (un borrado normal deja el archivo tal cual, byte a byte) y se cambia
+        // solo el campo `id`, sin pasar por `Instance`, para no perder campos que esta
+        // versión no conoce. Se escribe antes de mover: si falla, no se movió nada.
+        let json = from.join("instance.json");
+        if let Some(mut crudo) = read_json::<serde_json::Value>(&json).await?
+            && crudo.get("id").and_then(|v| v.as_str()) != Some(instance.id.as_str())
+            && let Some(obj) = crudo.as_object_mut()
+        {
+            obj.insert("id".into(), instance.id.clone().into());
+            write_json(&json, &crudo).await?;
+        }
         // Borrar el mismo id dos veces en el mismo segundo choca en el nombre: se numera
         // (`<id>-2__<epoch>`). La fecha sigue al final y `instance.json` guarda el id real.
         let mut trash_id = format!("{id}{TRASH_SEPARATOR}{now}");
@@ -481,7 +490,12 @@ impl Core {
                 });
             }
         }
-        out.sort_by_key(|t| std::cmp::Reverse(t.deleted_at));
+        // Más recientes primero; con la misma fecha, por `trash_id` (orden estable).
+        out.sort_by(|a, b| {
+            b.deleted_at
+                .cmp(&a.deleted_at)
+                .then_with(|| a.trash_id.cmp(&b.trash_id))
+        });
         Ok(out)
     }
 
@@ -1227,6 +1241,90 @@ mod tests {
         let t = core.delete_instance("survival-copia").await.unwrap();
         let r = core.restore_instance(&t.trash_id).await.unwrap();
         assert_eq!(r.id, "survival-copia");
+    }
+
+    /// Un borrado normal no toca el `instance.json`: en la papelera queda byte a byte
+    /// como estaba, con los campos que esta versión no conoce (de una versión más nueva).
+    #[tokio::test]
+    async fn borrar_deja_el_json_de_la_papelera_intacto() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        let json = core
+            .paths()
+            .instances_dir()
+            .join(&a.id)
+            .join("instance.json");
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        v["campo_futuro"] = serde_json::json!({ "x": [1, 2] });
+        // Formato propio (sin sangrías ni salto final) para notar cualquier reescritura.
+        let original = serde_json::to_vec(&v).unwrap();
+        std::fs::write(&json, &original).unwrap();
+
+        let t = core.delete_instance(&a.id).await.unwrap();
+        let en_papelera = core
+            .paths()
+            .trash_dir()
+            .join(&t.trash_id)
+            .join("instance.json");
+        assert_eq!(std::fs::read(en_papelera).unwrap(), original);
+    }
+
+    /// En una copia a mano solo cambia el `id` del JSON de la papelera: lo demás,
+    /// campos desconocidos incluidos, se conserva.
+    #[tokio::test]
+    async fn borrar_una_copia_solo_corrige_el_id_del_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        copiar_carpeta(&instances.join(&a.id), &instances.join("survival-copia"));
+        let json = instances.join("survival-copia/instance.json");
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        v["campo_futuro"] = serde_json::json!("sigue");
+        std::fs::write(&json, serde_json::to_vec(&v).unwrap()).unwrap();
+
+        let t = core.delete_instance("survival-copia").await.unwrap();
+        let en_papelera = core
+            .paths()
+            .trash_dir()
+            .join(&t.trash_id)
+            .join("instance.json");
+        let guardado: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(en_papelera).unwrap()).unwrap();
+        v["id"] = "survival-copia".into();
+        assert_eq!(guardado, v);
+    }
+
+    /// Con el mismo segundo de borrado, la papelera sale siempre en el mismo orden
+    /// (por `trash_id`), no en el de `read_dir`.
+    #[tokio::test]
+    async fn papelera_con_la_misma_fecha_sale_ordenada() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Mundo").await;
+        let json = std::fs::read(
+            core.paths()
+                .instances_dir()
+                .join(&a.id)
+                .join("instance.json"),
+        )
+        .unwrap();
+        let trash = core.paths().trash_dir();
+        for nombre in ["c__100", "a__100", "b__100", "z__200"] {
+            std::fs::create_dir_all(trash.join(nombre)).unwrap();
+            std::fs::write(trash.join(nombre).join("instance.json"), &json).unwrap();
+        }
+        let ids: Vec<_> = core
+            .list_trash()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.trash_id)
+            .collect();
+        assert_eq!(ids, ["z__200", "a__100", "b__100", "c__100"]);
     }
 
     /// Con el id libre pero backups huérfanos con ese nombre, se restaura con otro id
