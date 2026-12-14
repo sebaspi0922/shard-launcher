@@ -57,7 +57,7 @@ Regla de dependencias: `core` no conoce Flutter ni frb. `app/rust` depende de `c
 | `java` | Detección (override, gestionado, PATH, rutas típicas por SO), instalación desde Adoptium con checksum, selección por major |
 | `instance` | Modelo, CRUD, papelera de 30 días, cambio de versión, icono, playtime |
 | `launch` | Plan de lanzamiento (descargas pendientes), natives, classpath, sustitución de argumentos, quickPlay/`--server`, resolución, proceso, logs, crash, salida |
-| `logs` | Parser de líneas `[HH:MM:SS] [Hilo/NIVEL]`, continuaciones, anillo de 5000 líneas por partida, archivo de log propio |
+| `logs` | Quita ANSI, ruta del crash report, final de `latest.log`/crash report |
 | `doctor` | Firmas de diagnóstico (tabla de 06 §7), `FixAction`, informe |
 | `content` | Modrinth (`api.modrinth.com/v2`), CurseForge (API oficial con clave del usuario), instalar, activar/desactivar, borrar, registro de procedencia, dependencias, actualizaciones |
 | `modpack` | `.mrpack` y zip de CurseForge: crear instancia, descargar, `overrides` |
@@ -89,7 +89,7 @@ Las operaciones largas aceptan un `CancelToken` y publican progreso en el bus co
 enum Event {
     Progress { task_id, stage, done, total, unit },   // archivos o bytes
     TaskFinished { task_id, result },
-    GameLog { game_id, line: LogLine },
+    GameLog { game_id, stream: LogStream, line: String },
     GameCrashed { game_id, crash_report: Option<PathBuf> },
     GameExited { game_id, instance_id, code, seconds_played },
     DoctorAlert { instance_id },
@@ -148,7 +148,7 @@ contrato (forma de los errores, avisos, `--dry-run` y códigos de salida) está 
 
 ### 3.8 Pruebas
 
-- **Unitarias** en cada módulo: reglas de SO y arquitectura, fusión de versiones, sustitución de argumentos, slugs, parser de logs, firmas de Doctor, retención de backups, rutas seguras.
+- **Unitarias** en cada módulo: reglas de SO y arquitectura, fusión de versiones, sustitución de argumentos, slugs, firmas de Doctor, retención de backups, rutas seguras.
 - **Golden** (`insta`): línea de comandos completa generada a partir de fixtures reales (vanilla 1.8.9 legacy, 1.20.1, 26.2; perfil Fabric; JSON de Forge y NeoForge instalados) para linux, windows y macos.
 - **Integración HTTP** con `wiremock`: cadena de login completa (device code pendiente, `slow_down`, éxito, XErr 2148916233, 403 de app no aprobada), refresco con rotación, descargas con hash incorrecto y reintentos, caché con 304.
 - **Disco** con `tempfile`: crear, editar, borrar e importar instancias; importación de Roxy sobre un árbol falso que imita el real (sin tokens).

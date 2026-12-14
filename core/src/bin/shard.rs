@@ -2218,7 +2218,24 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
             "el diagnóstico {fix_id:?} no tiene arreglo automático"
         ))
     })?;
-    let message = core.apply_fix(&instance.id, action).await?;
+    let mut backup = None;
+    let message = match core
+        .apply_fix_with_backup(&instance.id, action, &mut backup)
+        .await
+    {
+        Ok(m) => m,
+        Err(e) => {
+            if let Some(b) = backup {
+                out.warn(format!(
+                    "arreglo a medias; para volver atrás: \
+                     `shard backup restore {query} {}`",
+                    b.id
+                ));
+                out.set_backup(b);
+            }
+            return Err(e);
+        }
+    };
     out.value(
         &serde_json::json!({ "applied": fix_id, "fix": action, "message": message }),
         || println!("{message}"),

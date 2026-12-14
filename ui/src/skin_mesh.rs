@@ -19,14 +19,8 @@ pub struct Camera {
 /// Ángulo inicial del visor: tres cuartos, algo desde arriba.
 pub const DEFAULT_CAMERA: Camera = Camera { yaw: -0.5, pitch: 0.16 };
 
-/// Giro por píxel arrastrado (`onPanUpdate` del visor).
+/// Giro horizontal por píxel arrastrado (`onPanUpdate` del visor).
 pub const DRAG_YAW: f64 = 0.012;
-pub const DRAG_PITCH: f64 = 0.008;
-
-/// Límite del giro vertical al arrastrar.
-pub fn clamp_pitch(p: f64) -> f64 {
-    p.clamp(-0.6, 0.8)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Face {
@@ -526,13 +520,6 @@ mod tests {
         assert!((3.6..4.4).contains(&ratio), "{ratio}");
         // Las esquinas quedan transparentes.
         assert_eq!(one.rgba[3], 0);
-    }
-
-    #[test]
-    fn el_arrastre_no_pasa_de_los_limites() {
-        assert_eq!(clamp_pitch(2.0), 0.8);
-        assert_eq!(clamp_pitch(-2.0), -0.6);
-        assert_eq!(clamp_pitch(0.1), 0.1);
     }
 
     #[test]

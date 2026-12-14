@@ -17,6 +17,7 @@ use lcore::java::JavaSource;
 use lcore::settings::CloseBehavior;
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
+use crate::appearance::color;
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::prefs::{AccentMode, UiPrefs};
@@ -105,25 +106,6 @@ pub const DIM_MAX: f64 = 0.85;
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 pub const PREFS_DEBOUNCE: Duration = Duration::from_millis(400);
 
-/// `formatBytes` de format.dart.
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    let b = bytes as f64;
-    let one = |v: f64| {
-        let t = (v * 10.0).round() / 10.0;
-        let s = if t.fract() == 0.0 { format!("{}", t as u64) } else { format!("{t:.1}") };
-        s.replace('.', i18n::decimal(lang))
-    };
-    if b < 1024.0 {
-        format!("{bytes} B")
-    } else if b < 1024.0 * 1024.0 {
-        format!("{} KB", (b / 1024.0).round() as u64)
-    } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{} MB", one(b / (1024.0 * 1024.0)))
-    } else {
-        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
-    }
-}
-
 /// Lo que Ajustes pide fuera de la UI.
 pub trait SettingsActions {
     /// Ajustes del núcleo → [`Settings::loaded`] con el mismo `req`.
@@ -161,19 +143,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Ajustes.
 pub fn post(f: impl FnOnce(&Rc<Settings>) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SETTINGS, f);
 }
 
 /// `f` con el controlador, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&Rc<Settings>)) {
-    SETTINGS.with(|c| {
-        if let Some(s) = c.borrow().as_ref() {
-            f(s);
-        }
-    })
+    crate::slot::with_slot(&SETTINGS, f);
 }
 
 /// Aviso de cambio de `close_behavior` (la ventana lo aplica).
@@ -205,10 +180,6 @@ pub struct Settings {
     javas: Rc<VecModel<JavaItem>>,
     installs: Rc<VecModel<JavaInstallItem>>,
     close_listeners: RefCell<Vec<CloseListener>>,
-}
-
-fn argb(c: u32) -> slint::Color {
-    slint::Color::from_argb_encoded(c)
 }
 
 impl Settings {
@@ -248,7 +219,7 @@ impl Settings {
         let st = ui.global::<SettingsState>();
         st.set_javas(ModelRc::from(me.javas.clone()));
         st.set_installs(ModelRc::from(me.installs.clone()));
-        st.set_presets(ModelRc::new(VecModel::from(ACCENT_PRESETS.iter().map(|c| argb(*c)).collect::<Vec<_>>())));
+        st.set_presets(ModelRc::new(VecModel::from(ACCENT_PRESETS.iter().map(|c| color(*c)).collect::<Vec<_>>())));
         st.set_total_mb(total_mb.min(i32::MAX as u64) as i32);
         st.set_data_dir(data_dir.into());
         st.set_core_version(core_version.into());
@@ -648,8 +619,8 @@ impl Settings {
             Some(m) if total == 0 => i18n::text(&lang, "javaInstalling").replace("{major}", &m.to_string()),
             Some(m) => i18n::text(&lang, "javaInstallingProgress")
                 .replace("{major}", &m.to_string())
-                .replace("{done}", &format_bytes(&lang, done))
-                .replace("{total}", &format_bytes(&lang, total)),
+                .replace("{done}", &i18n::format_bytes(&lang, done))
+                .replace("{total}", &i18n::format_bytes(&lang, total)),
         };
         crate::controller::sync(&self.javas, rows);
         crate::controller::sync(&self.installs, installs);
@@ -726,8 +697,8 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
         name: i18n::text(lang, style_key(style)).into(),
         atmosphere: art.is_none(),
         art: art.unwrap_or_default(),
-        background: argb(c.background),
-        accent: argb(c.accent.accent),
+        background: color(c.background),
+        accent: color(c.accent.accent),
         radius: style.radii().0,
     }
 }
@@ -775,16 +746,6 @@ mod tests {
     fn argumentos_separados_por_espacios() {
         assert_eq!(split_args("  -Xss2M   -XX:+UseG1GC "), vec!["-Xss2M", "-XX:+UseG1GC"]);
         assert!(split_args("   ").is_empty());
-    }
-
-    #[test]
-    fn bytes_como_format_dart() {
-        assert_eq!(format_bytes("es", 512), "512 B");
-        assert_eq!(format_bytes("es", 2048), "2 KB");
-        assert_eq!(format_bytes("es", 412 * 1024 * 1024), "412 MB");
-        assert_eq!(format_bytes("es", (1.4 * 1024.0 * 1024.0 * 1024.0) as u64), "1,4 GB");
-        assert_eq!(format_bytes("en", (1.4 * 1024.0 * 1024.0 * 1024.0) as u64), "1.4 GB");
-        assert_eq!(format_bytes("es", 3 * 1024 * 1024 * 1024), "3 GB");
     }
 
     #[test]

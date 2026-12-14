@@ -276,19 +276,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador del diálogo.
 pub fn post(f: impl FnOnce(&CreateInstance) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CREATE, move |x| f(x));
 }
 
 /// `f` con el controlador del diálogo, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&CreateInstance)) {
-    CREATE.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&CREATE, |x| f(x));
 }
 
 /// Estado del diálogo abierto.
