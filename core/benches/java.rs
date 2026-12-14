@@ -10,6 +10,16 @@ use std::path::PathBuf;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
+/// Pone la fecha de modificación de `path` una hora atrás.
+fn antiguo(path: &std::path::Path) {
+    let hace_una_hora = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.set_modified(hace_una_hora))
+        .expect("envejecer el ejecutable falso");
+}
+
 /// Primera `java` ejecutable del `PATH`, si hay.
 fn java_del_sistema() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
@@ -27,6 +37,9 @@ fn java(c: &mut Criterion) {
         eprintln!("java: sin ejecutables falsos en esta plataforma; se omite");
         return;
     }
+
+    // Un ejecutable instalado hace tiempo, no recién creado por el bench.
+    antiguo(&gestionada);
 
     let mut group = c.benchmark_group("java");
     group.bench_function("probe", |b| {
