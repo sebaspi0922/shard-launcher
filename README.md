@@ -1,10 +1,7 @@
-# Shard Launcher by sebaspi
+# Shard
 
-**Shard Launcher by sebaspi**: an open-source Minecraft launcher for Linux, Windows and macOS. / Launcher de Minecraft de código abierto para Linux, Windows y macOS. Web: [shardlauncher.com](https://shardlauncher.com)
-
-> Not affiliated with other projects named Shard. / Sin relación con otros proyectos llamados Shard.
-
-Launcher de Minecraft de escritorio (Linux, Windows y macOS) con núcleo en Rust y UI en Slint.
+Launcher de Minecraft de escritorio (Linux, Windows y macOS) con núcleo en Rust y UI en Slint: [shardlauncher.com](https://shardlauncher.com).
+Open-source Minecraft launcher for Linux, Windows and macOS, with a Rust core and a Slint UI.
 
 - Cuentas de Microsoft (código de dispositivo) y offline; servidor de autenticación propio compatible con Yggdrasil (Drasl, ver `deploy/drasl/`).
 - Instancias con Fabric, Quilt, Forge y NeoForge, Java gestionado, mods de Modrinth y CurseForge.
