@@ -608,4 +608,7 @@ pub(crate) fn opengl_hint(input: &DoctorInput, found: &mut [Diagnosis]) {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests;

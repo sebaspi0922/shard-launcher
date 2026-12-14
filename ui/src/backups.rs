@@ -307,6 +307,8 @@ impl Backups {
             return;
         }
         self.loading.set(false);
+        // El sello va al final: la lista ya está aplicada al modelo (no es el pintado).
+        let n = result.as_ref().map_or(0, Vec::len);
         match result {
             Ok(list) => {
                 *self.list.borrow_mut() = list;
@@ -320,6 +322,7 @@ impl Backups {
             }
         }
         self.refresh();
+        crate::stamp!("listed", "tab=copias n={n}");
     }
 
     fn reload(&self) {

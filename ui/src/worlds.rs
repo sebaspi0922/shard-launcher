@@ -227,6 +227,8 @@ impl Worlds {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<WorldsState>();
         st.set_loading(false);
+        // El sello va al final: la lista ya está aplicada al modelo (no es el pintado).
+        let n = result.as_ref().map_or(0, Vec::len);
         match result {
             Ok(list) => {
                 st.set_error("".into());
@@ -244,6 +246,7 @@ impl Worlds {
                 }
             }
         }
+        crate::stamp!("listed", "tab=mundos n={n}");
     }
 
     /// Copia la lista a la UI; `packs` = volver a pedir los datapacks del
