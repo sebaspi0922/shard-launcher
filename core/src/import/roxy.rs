@@ -450,10 +450,10 @@ enum Kind {
     File,
     Symlink {
         /// Destino con el que se recrea en la copia: el texto original si es
-        /// relativo y no sale de la raíz; si no, uno relativo recalculado. Un
-        /// enlace que sube por encima de la raíz y vuelve a entrar
-        /// (`../<raíz>/x`) apuntaría a otro sitio si la copia cuelga de otra
-        /// carpeta.
+        /// relativo, solo sube al principio y no pasa de la raíz; si no, uno
+        /// relativo recalculado. Un enlace que sube por encima de la raíz y
+        /// vuelve a entrar (`../<raíz>/x`), o que sube tras pasar por otro
+        /// enlace (`r/../x`), apuntaría a otro sitio en la copia.
         target: PathBuf,
     },
 }
@@ -1099,13 +1099,19 @@ fn make_symlink(_target: &Path, _link: &Path) -> io::Result<()> {
     ))
 }
 
-/// Si `target` (relativo, desde la carpeta de `rel`) se queda dentro de la
-/// raíz mirándolo solo como texto: sin pasar nunca por encima de ella.
+/// Si el texto de `target` (relativo, desde la carpeta de `rel`) se resuelve
+/// igual en cualquier copia: solo `..` al principio y sin pasar por encima de
+/// la raíz. Los ancestros de `rel` son carpetas reales, así que esos `..` suben
+/// por ellas; un `..` después de un nombre sube desde donde esté ese nombre, y
+/// si es un enlace, desde su destino (`r -> .` o `a/b/q -> ../../c`), que puede
+/// quedar más arriba que el propio enlace y salirse de la raíz.
 fn stays_in_root(rel: &Path, target: &Path) -> bool {
     let mut depth = rel.parent().map_or(0, |p| p.components().count());
+    let mut con_nombre = false;
     for part in target.components() {
         match part {
-            Component::Normal(_) => depth += 1,
+            Component::Normal(_) => con_nombre = true,
+            Component::ParentDir if con_nombre => return false,
             Component::ParentDir => match depth.checked_sub(1) {
                 Some(d) => depth = d,
                 None => return false,
@@ -1295,7 +1301,7 @@ mod props {
     use crate::proptest_util::{config, tricky_path, weird_string};
 
     proptest! {
-        #![proptest_config(config(256))]
+        #![proptest_config(config(1000))]
 
         #[test]
         fn ids_con_epoch(id in "[a-z0-9-]{1,12}", epoch in "[0-9]{9,22}", other in weird_string()) {
@@ -1337,9 +1343,11 @@ mod props {
 /// mismo sitio relativo que en el origen.
 #[cfg(all(test, unix))]
 mod enlaces {
+    use std::cell::Cell;
     use std::os::unix::fs::symlink;
 
     use proptest::prelude::*;
+    use proptest::test_runner::TestRunner;
 
     use super::*;
     use crate::events::EventBus;
@@ -1407,6 +1415,32 @@ mod enlaces {
     }
 
     #[test]
+    fn sube_tras_un_enlace_interno_a_la_raiz() {
+        // `r -> .` hace que `r/..` sea la carpeta que contiene a la raíz: el
+        // texto parece quedarse dentro, pero resuelve fuera de ella.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink(".", src.join("r")).unwrap();
+        symlink("r/../foo/mundos", src.join("saves")).unwrap();
+        // En la copia existe una carpeta `foo/mundos` hermana de `game/`.
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        fs::create_dir_all(dst.parent().unwrap().join("foo/mundos")).unwrap();
+        assert_eq!(copia_y_comprueba(&src, &dst), Ok(3));
+    }
+
+    #[test]
+    fn sube_tras_un_enlace_interno_a_una_carpeta_mas_alta() {
+        // `a/b/q -> ../../c` resuelve a `c`, dos niveles más arriba que el
+        // enlace; los dos `..` que siguen a `q` suben desde `c`, no desde `a/b`.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("../../c", src.join("a/b/q")).unwrap();
+        symlink("a/b/q/../../foo/mundos", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst), Ok(3));
+    }
+
+    #[test]
     fn enlaces_simples_se_conservan() {
         let tmp = tempfile::tempdir().unwrap();
         let src = origen(tmp.path());
@@ -1471,43 +1505,176 @@ mod enlaces {
         }
     }
 
-    proptest! {
-        #![proptest_config(config(128))]
+    /// Enlaces internos que pueden existir en el origen: apuntan a la raíz, a
+    /// carpetas más altas que ellos mismos o a otro enlace. Es lo que hace
+    /// que un `..` posterior suba desde un sitio distinto al que dice el texto.
+    const PREVIOS: [(&str, &str); 6] = [
+        ("r", "."),
+        ("a/b/q", "../../c"),
+        ("a/arriba", ".."),
+        ("links/h", "../a"),
+        ("c/m", "../mundos"),
+        ("a/cadena", "b"),
+    ];
 
-        /// Cualquier texto de enlace (relativo o absoluto) que el recorrido
-        /// acepte queda, en la copia, en el mismo sitio relativo.
-        #[test]
-        fn enlaces_recreados_quedan_dentro(
-            donde in prop::sample::select(vec!["l", "links/l", "a/b/l", "c/l"]),
-            subidas in 0usize..4,
-            nombre_raiz in prop::sample::select(vec!["foo", "otro", "instances"]),
-            resto in prop::collection::vec(
-                prop::sample::select(vec![
-                    "a", "b", "c", "mundos", "s", "f.txt", "links", "..", ".",
-                ]),
-                0..5,
-            ),
-            absoluto in any::<bool>(),
-            profundidad_copia in 0usize..3,
-        ) {
-            let tmp = tempfile::tempdir().unwrap();
-            let src = origen(tmp.path());
-            let mut texto: PathBuf = std::iter::repeat_n("..", subidas)
-                .chain([nombre_raiz])
-                .chain(resto.iter().copied())
+    /// Dónde se pone el enlace que se prueba.
+    const DONDE: [&str; 5] = ["l", "links/l", "a/b/l", "c/l", "a/l"];
+
+    #[derive(Debug, Clone)]
+    struct Caso {
+        previos: Vec<bool>,
+        donde: usize,
+        /// Un destino absoluto (desde la raíz) o relativo (desde la carpeta
+        /// del enlace).
+        absoluto: bool,
+        /// Cada número elige un paso del recorrido que arma el texto.
+        pasos: Vec<usize>,
+        profundidad_copia: usize,
+    }
+
+    fn casos() -> impl Strategy<Value = Caso> {
+        (
+            prop::collection::vec(any::<bool>(), PREVIOS.len()),
+            0..DONDE.len(),
+            any::<bool>(),
+            prop::collection::vec(0usize..64, 0..7),
+            0usize..3,
+        )
+            .prop_map(
+                |(previos, donde, absoluto, pasos, profundidad_copia)| Caso {
+                    previos,
+                    donde,
+                    absoluto,
+                    pasos,
+                    profundidad_copia,
+                },
+            )
+    }
+
+    /// Texto de un destino que resuelve: camina desde `inicio` por el disco
+    /// real, eligiendo en cada paso `..` o una entrada de la carpeta donde
+    /// está (siguiendo los enlaces, como el kernel), sin pasar de `techo`. Así
+    /// salen `..` tras enlaces, subidas por encima de la raíz y vueltas a
+    /// entrar, que un texto al azar casi nunca resuelve.
+    fn camina(inicio: &Path, techo: &Path, pasos: &[usize]) -> PathBuf {
+        let mut texto = PathBuf::new();
+        let mut actual = fs::canonicalize(inicio).unwrap();
+        for paso in pasos {
+            if !actual.is_dir() {
+                break;
+            }
+            // `..` pesa doble: es lo que más se parece a los casos de interés.
+            let mut opciones = if actual == techo {
+                Vec::new()
+            } else {
+                vec!["..".to_owned(); 2]
+            };
+            let mut nombres: Vec<String> = fs::read_dir(&actual)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
-            if absoluto {
-                texto = src.join(texto);
+            nombres.sort();
+            for nombre in nombres {
+                // Los enlaces pesan doble: es por donde se cuelan los `..`.
+                let es_enlace = fs::symlink_metadata(actual.join(&nombre))
+                    .is_ok_and(|m| m.file_type().is_symlink());
+                if es_enlace {
+                    opciones.push(nombre.clone());
+                }
+                opciones.push(nombre);
             }
-            symlink(&texto, src.join(donde)).unwrap();
-            // La copia cuelga de una ruta con otra profundidad y otros nombres.
-            let mut dst = tmp.path().join("shard/instances/foo-2");
-            for i in 0..profundidad_copia {
-                dst = dst.join(format!("n{i}"));
+            if opciones.is_empty() {
+                break;
             }
-            let dst = dst.join("game");
-            let res = copia_y_comprueba(&src, &dst);
-            prop_assert!(res.is_ok(), "{:?}", res);
+            let elegido = &opciones[paso % opciones.len()];
+            texto.push(elegido);
+            actual = fs::canonicalize(actual.join(elegido)).unwrap();
         }
+        if texto.as_os_str().is_empty() {
+            texto.push(".");
+        }
+        texto
+    }
+
+    /// Qué pasó con el enlace probado.
+    #[derive(Debug, PartialEq)]
+    enum Destino {
+        /// El recorrido lo descartó (roto o fuera de la raíz).
+        Omitido,
+        /// Se recreó con su texto original.
+        Conservado,
+        /// Se recreó con otro texto.
+        Reescrito,
+    }
+
+    /// Arma el origen del caso, lo copia y comprueba todos sus enlaces.
+    fn ejecuta(caso: &Caso) -> std::result::Result<Destino, String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        for (previo, (rel, destino)) in caso.previos.iter().zip(PREVIOS) {
+            if *previo {
+                symlink(destino, src.join(rel)).unwrap();
+            }
+        }
+        let donde = DONDE[caso.donde];
+        let techo = fs::canonicalize(tmp.path()).unwrap();
+        let inicio = if caso.absoluto {
+            src.clone()
+        } else {
+            src.join(donde).parent().unwrap().to_path_buf()
+        };
+        let mut texto = camina(&inicio, &techo, &caso.pasos);
+        if caso.absoluto {
+            texto = src.join(texto);
+        }
+        symlink(&texto, src.join(donde)).unwrap();
+        // La copia cuelga de una ruta con otra profundidad y otros nombres;
+        // `foo` existe a su lado para que un enlace que se escapa encuentre algo.
+        let mut dst = tmp.path().join("shard/instances/foo-2");
+        for i in 0..caso.profundidad_copia {
+            dst = dst.join(format!("n{i}"));
+        }
+        fs::create_dir_all(dst.join("foo/mundos")).unwrap();
+        let dst = dst.join("game");
+        copia_y_comprueba(&src, &dst)?;
+        Ok(match fs::read_link(dst.join(donde)) {
+            Ok(t) if t == texto => Destino::Conservado,
+            Ok(_) => Destino::Reescrito,
+            Err(_) => Destino::Omitido,
+        })
+    }
+
+    proptest! {
+        #![proptest_config(config(1000))]
+
+        /// Cualquier enlace (relativo o absoluto, con `..` tras otros enlaces)
+        /// que el recorrido acepte queda, en la copia, en el mismo sitio
+        /// relativo que en el origen.
+        #[test]
+        fn enlaces_recreados_quedan_dentro(caso in casos()) {
+            let res = ejecuta(&caso);
+            prop_assert!(res.is_ok(), "{:?}: {:?}", caso, res);
+        }
+    }
+
+    /// La propiedad anterior no pasa en vacío: con su semilla, muchos casos
+    /// recrean el enlace, y de ellos varios conservan el texto y varios lo
+    /// reescriben.
+    #[test]
+    fn la_propiedad_ejercita_enlaces_conservados_y_reescritos() {
+        let (conservados, reescritos) = (Cell::new(0), Cell::new(0));
+        TestRunner::new(config(1000))
+            .run(&casos(), |caso| {
+                match ejecuta(&caso) {
+                    Ok(Destino::Conservado) => conservados.set(conservados.get() + 1),
+                    Ok(Destino::Reescrito) => reescritos.set(reescritos.get() + 1),
+                    _ => {}
+                }
+                Ok(())
+            })
+            .unwrap();
+        let (conservados, reescritos) = (conservados.get(), reescritos.get());
+        assert!(conservados >= 100, "conservados: {conservados}");
+        assert!(reescritos >= 300, "reescritos: {reescritos}");
     }
 }
