@@ -21,7 +21,7 @@ use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::events::{Event, EventBus, ProgressUnit};
-use crate::fsutil::{now_secs, read_json, write_json};
+use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
 use crate::instance::{BackupSettings, JavaSettings};
 use crate::launcher::Core;
@@ -476,12 +476,7 @@ impl Core {
             let created_at = stem
                 .strip_prefix("backup-")
                 .and_then(|n| n.parse().ok())
-                .or_else(|| {
-                    meta.modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs() as i64)
-                })
+                .or_else(|| mtime_secs(&meta))
                 .unwrap_or(0);
             entries.push(BackupEntry {
                 id: stem,

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::common::{
     MAX_META_BYTES, Progress, Tree, alloc_id, copy_tree, guard_overlap, read_capped,
 };
-use crate::fsutil::now_secs;
+use crate::fsutil::{blocking, mtime_secs, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
     WindowSettings,
@@ -163,9 +163,7 @@ pub fn default_source_root() -> PathBuf {
 /// copiables con su tamaño.
 pub async fn inspect_dot_minecraft(path: &Path) -> Result<DotMinecraftInfo> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || inspect(&path).map(|(info, _)| info))
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+    blocking(move || inspect(&path).map(|(info, _)| info)).await
 }
 
 /// `launcher_profiles.json`: solo el mapa `profiles`.
@@ -317,11 +315,7 @@ fn read_versions(root: &Path, warnings: &mut Vec<String>) -> Vec<InstalledVersio
                 continue;
             }
         };
-        let modified_at = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64);
+        let modified_at = mtime_secs(&meta);
         out.push(InstalledVersion {
             game: infer_game(&id, inherits_from.as_deref()),
             id,
@@ -490,9 +484,7 @@ impl Core {
     ) -> Result<DotMinecraftReport> {
         let paths = self.paths().clone();
         let job = opts.clone();
-        let (plan, work) = tokio::task::spawn_blocking(move || plan(&job, &paths))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+        let (plan, work) = blocking(move || plan(&job, &paths)).await?;
         let mut report = DotMinecraftReport {
             plan,
             imported: None,
@@ -536,15 +528,14 @@ impl Core {
             self.paths().root().to_path_buf(),
         );
         let prog = progress.clone();
-        let copied = tokio::task::spawn_blocking(move || -> Result<u64> {
+        let copied = blocking(move || -> Result<u64> {
             let mut copied = copy_tree(&source, &game_dir, &work.tree, &prog)?;
             if let Some((_, tree)) = &work.version_dir {
                 copied += copy_tree(&source, &data_root, tree, &prog)?;
             }
             Ok(copied)
         })
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+        .await?;
 
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
