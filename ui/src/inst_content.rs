@@ -415,8 +415,9 @@ impl InstContent {
 
     // --- Resultados -------------------------------------------------------
 
-    /// Respuesta a la última lista pedida (lo que entregan los tests; el
-    /// núcleo usa [`Self::listed_seq`]).
+    /// Respuesta a la última lista pedida. Solo para pruebas y fixtures (son
+    /// otros crates y no ven `#[cfg(test)]`): el núcleo usa
+    /// [`Self::listed_seq`], con el `seq` de su petición.
     pub fn listed(&self, id: &str, result: Result<Vec<Item>, Failure>) {
         self.listed_seq(id, self.list_seq.get(), result);
     }
@@ -480,15 +481,18 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Resultado de [`ContentActions::set_enabled`]: si falla, vuelve atrás;
-    /// si sale bien, queda lo pedido aunque una lista leída antes lo haya
-    /// pisado.
+    /// Resultado de [`ContentActions::set_enabled`]: si falla, se avisa y se
+    /// vuelve a leer el disco (el núcleo renombra y después escribe el
+    /// índice: puede fallar con el archivo ya cambiado); si sale bien, queda
+    /// lo pedido aunque una lista leída antes lo haya pisado.
     pub fn enabled_set(&self, id: &str, key: &str, enabled: bool, result: Result<(), Failure>) {
         let slot = (id.to_owned(), key.to_owned());
         let want = self.toggles.borrow_mut().remove(&slot);
         if let Err(f) = result {
             if self.is_current(id) {
+                // Hasta que llegue la lista, lo más probable: no cambió nada.
                 self.patch_enabled(key, !enabled);
+                self.request_list(id);
             }
             self.toast_error(&f);
             return;
@@ -533,17 +537,19 @@ impl InstContent {
         }
     }
 
-    /// Resultado de [`ContentActions::remove`].
+    /// Resultado de [`ContentActions::remove`]. También con error se lee el
+    /// disco: el núcleo borra el archivo y después escribe el índice, y puede
+    /// fallar con el archivo ya borrado.
     pub fn removed(&self, id: &str, name: &str, result: Result<(), Failure>) {
         match result {
             Ok(()) => {
                 let msg = fill(&i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
                 self.ctl.toast(&msg, false);
-                if self.is_current(id) {
-                    self.request_list(id);
-                }
             }
             Err(f) => self.toast_error(&f),
+        }
+        if self.is_current(id) {
+            self.request_list(id);
         }
     }
 

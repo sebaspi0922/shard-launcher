@@ -232,6 +232,8 @@ fn activar_desactivar_con_vuelta_atras() {
     assert_eq!(by_id(&a.ui, "content-switch")[0].accessible_checked(), Some(false));
     assert_eq!(toast(&a), "No se pudo leer o escribir un archivo.");
     assert!(a.ui.get_toast_error());
+    // También se lee el disco: el archivo pudo renombrarse antes del fallo.
+    assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
     // Con éxito no hay aviso y queda como se pidió.
     click(&by_id(&a.ui, "content-switch")[0]);
     a.rec.take();
@@ -267,11 +269,12 @@ fn quitar_con_confirmacion() {
     settle();
     assert_eq!(toast(&a), "«Lithium» quitado");
     assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
-    // Error: aviso en rojo, sin recargar.
+    // Error: aviso en rojo y se lee el disco (el núcleo borra el archivo y
+    // después escribe el índice: puede fallar con el archivo ya borrado).
     a.content.removed(ID, "Lithium", Err(failure("io", "No se pudo leer o escribir un archivo.")));
     settle();
     assert!(a.ui.get_toast_error());
-    assert!(a.rec.take().is_empty());
+    assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
 }
 
 fn actualizar_uno_y_todos() {
