@@ -184,3 +184,221 @@ mod tests {
         assert!(check(&[0x0a, 0, 0, 0x09, 0, 0, 0, 0, 0, 0, 1, 0]).is_err());
     }
 }
+
+/// NBT de prueba: un compuesto raíz con una cadena de contenedores anidados
+/// (compuestos y listas) de profundidad cualquiera, hojas de todos los tipos y,
+/// al final, quizá una lista de `End`. Sabe qué debe decidir [`check`].
+#[cfg(test)]
+pub(crate) mod arbitrario {
+    use proptest::prelude::*;
+
+    use super::MAX_DEPTH;
+
+    /// Un NBT serializado y lo que se sabe de él.
+    #[derive(Debug, Clone)]
+    pub struct Nbt {
+        pub bytes: Vec<u8>,
+        /// Contenedores anidados en el camino más hondo (la raíz cuenta).
+        pub depth: usize,
+        /// Trae una lista de `End` con elementos (fastnbt entra en pánico con ella).
+        pub end_list: bool,
+        /// Está bien formado (fastnbt no lo rechaza por otra razón): una longitud
+        /// negativa no lo está.
+        pub valido: bool,
+    }
+
+    impl Nbt {
+        /// Lo que `check` debe rechazar: demasiado hondo o lista de `End` no vacía.
+        pub fn debe_rechazarse(&self) -> bool {
+            self.depth > MAX_DEPTH || self.end_list
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum Final {
+        Nada,
+        /// Campo `e` con una lista de `End` de `n` elementos declarados.
+        ListaEnd(i32),
+        /// Campo `e` con una lista vacía de compuestos.
+        ListaVacia,
+    }
+
+    /// Hoja `(tag, semilla)`: el tamaño sale del tag y la semilla.
+    type Hoja = (u8, Vec<u8>);
+
+    fn hoja() -> impl Strategy<Value = Hoja> {
+        (
+            prop::sample::select(&[1u8, 2, 3, 4, 5, 6, 7, 8, 11, 12][..]),
+            prop::collection::vec(any::<u8>(), 0..6),
+        )
+    }
+
+    fn payload(tag: u8, seed: &[u8], out: &mut Vec<u8>) {
+        let fixed = |n: usize, out: &mut Vec<u8>| {
+            out.extend((0..n).map(|i| seed.get(i).copied().unwrap_or(0)));
+        };
+        match tag {
+            1 => fixed(1, out),
+            2 => fixed(2, out),
+            3 | 5 => fixed(4, out),
+            4 | 6 => fixed(8, out),
+            8 => {
+                out.extend_from_slice(&(seed.len() as u16).to_be_bytes());
+                // ASCII: fastnbt rechaza el UTF-8 inválido.
+                out.extend(seed.iter().map(|b| b & 0x7f));
+            }
+            // Arrays de bytes, enteros o longs: `seed.len()` elementos.
+            _ => {
+                let elem = match tag {
+                    7 => 1,
+                    11 => 4,
+                    _ => 8,
+                };
+                out.extend_from_slice(&(seed.len() as i32).to_be_bytes());
+                out.extend(std::iter::repeat_n(0u8, seed.len() * elem));
+            }
+        }
+    }
+
+    fn campo(name: &str, tag: u8, out: &mut Vec<u8>) {
+        out.push(tag);
+        out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        out.extend_from_slice(name.as_bytes());
+    }
+
+    /// `niveles[i] = (es_lista, hojas)`: el nivel 0 es la raíz (siempre
+    /// compuesto) y cada nivel contiene al siguiente; el último termina en
+    /// `final_` (si es compuesto) o en una lista de `lista_de_hojas` (si es lista).
+    fn construir(niveles: &[(bool, Vec<Hoja>)], final_: &Final, lista_de_hojas: &Hoja) -> Nbt {
+        let mut bytes = Vec::new();
+        let (mut depth, mut compuestos) = (0, 0);
+        campo("", 10, &mut bytes);
+        for (i, (lista, hojas)) in niveles.iter().enumerate() {
+            let lista = *lista && i > 0;
+            let ultimo = i + 1 == niveles.len();
+            let hijo = if niveles.get(i + 1).is_some_and(|n| n.0) {
+                9
+            } else {
+                10
+            };
+            depth += 1;
+            if lista && ultimo {
+                let (tag, seed) = lista_de_hojas;
+                bytes.push(*tag);
+                bytes.extend_from_slice(&2i32.to_be_bytes());
+                for _ in 0..2 {
+                    payload(*tag, seed, &mut bytes);
+                }
+            } else if lista {
+                // Un solo elemento, el nivel siguiente (sin cabecera).
+                bytes.push(hijo);
+                bytes.extend_from_slice(&1i32.to_be_bytes());
+            } else {
+                compuestos += 1;
+                for (n, (tag, seed)) in hojas.iter().enumerate() {
+                    campo(&format!("h{n}"), *tag, &mut bytes);
+                    payload(*tag, seed, &mut bytes);
+                }
+                if !ultimo {
+                    campo("c", hijo, &mut bytes);
+                }
+            }
+        }
+        let (mut end_list, mut valido) = (false, true);
+        let termina_en_compuesto = !(niveles.len() > 1 && niveles[niveles.len() - 1].0);
+        if termina_en_compuesto {
+            match final_ {
+                Final::Nada => {}
+                Final::ListaEnd(n) => {
+                    campo("e", 9, &mut bytes);
+                    bytes.push(0);
+                    bytes.extend_from_slice(&n.to_be_bytes());
+                    end_list = *n > 0;
+                    valido = *n >= 0;
+                    depth += 1;
+                }
+                Final::ListaVacia => {
+                    campo("e", 9, &mut bytes);
+                    bytes.push(10);
+                    bytes.extend_from_slice(&0i32.to_be_bytes());
+                    depth += 1;
+                }
+            }
+        }
+        // Un `End` por cada compuesto abierto.
+        bytes.extend(std::iter::repeat_n(0u8, compuestos));
+        Nbt {
+            bytes,
+            depth,
+            end_list,
+            valido,
+        }
+    }
+
+    pub fn nbt() -> impl Strategy<Value = Nbt> {
+        let largo = prop_oneof![
+            3 => 1usize..20,
+            3 => 120usize..140,
+            2 => 1usize..320,
+            1 => 1000usize..3000,
+        ];
+        let niveles = largo.prop_flat_map(|n| {
+            prop::collection::vec((any::<bool>(), prop::collection::vec(hoja(), 0..3)), n..=n)
+        });
+        (
+            niveles,
+            prop_oneof![
+                Just(Final::Nada),
+                (-2i32..4).prop_map(Final::ListaEnd),
+                Just(Final::ListaVacia),
+            ],
+            hoja(),
+        )
+            .prop_map(|(niveles, final_, lista)| construir(&niveles, &final_, &lista))
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use super::arbitrario::nbt;
+    use super::*;
+    use crate::proptest_util::config;
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        /// `check` rechaza justo lo que anida más de `MAX_DEPTH` niveles o trae
+        /// una lista de `End` con elementos; lo demás pasa y fastnbt lo lee.
+        #[test]
+        fn rechaza_lo_hondo_y_las_listas_de_end(n in nbt()) {
+            prop_assert_eq!(check(&n.bytes).is_err(), n.debe_rechazarse(), "profundidad {}", n.depth);
+            if !n.debe_rechazarse() && n.valido {
+                prop_assert!(fastnbt::from_bytes::<fastnbt::Value>(&n.bytes).is_ok());
+            }
+        }
+
+        /// Con un byte cambiado, quitado o añadido, o cortado: `check` no entra en
+        /// pánico y lo que deja pasar no hace caer a fastnbt.
+        #[test]
+        fn bytes_alterados(
+            n in nbt(),
+            op in 0u8..4,
+            at in any::<prop::sample::Index>(),
+            byte in any::<u8>(),
+        ) {
+            let mut bytes = n.bytes;
+            let i = at.index(bytes.len());
+            match op {
+                0 => bytes[i] = byte,
+                1 => bytes.truncate(i),
+                2 => { bytes.remove(i); }
+                _ => bytes.insert(i, byte),
+            }
+            if check(&bytes).is_ok() {
+                let _ = fastnbt::from_bytes::<fastnbt::Value>(&bytes);
+            }
+        }
+    }
+}

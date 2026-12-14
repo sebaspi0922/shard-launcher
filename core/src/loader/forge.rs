@@ -1312,4 +1312,102 @@ mod props {
             }
         }
     }
+    /// Escribe un zip con las entradas dadas (`stored`: sin comprimir).
+    fn zip_en(dir: &Path, entries: &[(&str, &[u8])], stored: bool) -> PathBuf {
+        let path = dir.join("installer.jar");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let method = if stored {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        let opts = zip::write::SimpleFileOptions::default().compression_method(method);
+        for (name, data) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    proptest! {
+        #![proptest_config(config(128))]
+
+        /// Una entrada del instalador se lee entera si descomprimida cabe en el
+        /// límite (justo en él, uno menos, vacía) y da «demasiado grande» si no
+        /// (uno más, el cuádruple), comprimida o no; una
+        /// que no existe da `None`.
+        #[test]
+        fn read_zip_entry_respeta_el_limite(
+            limit in 1u64..300,
+            caso in 0u8..6,
+            seed in any::<u8>(),
+            stored in any::<bool>(),
+        ) {
+            // Tamaño respecto al límite: 0, 1, uno menos, justo, uno más, el cuádruple.
+            let n = match caso {
+                0 => 0,
+                1 => 1,
+                2 => limit - 1,
+                3 => limit,
+                4 => limit + 1,
+                _ => limit * 4,
+            };
+            let data: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect();
+            check_entry(limit, &data, stored)?;
+        }
+
+        /// Y una bomba: unos KiB comprimidos, MiB descomprimidos.
+        #[test]
+        fn read_zip_entry_con_una_bomba(limit in 1u64..300, mib in 1usize..3) {
+            check_entry(limit, &vec![0u8; mib << 20], false)?;
+        }
+    }
+
+    fn check_entry(limit: u64, data: &[u8], stored: bool) -> Result<(), TestCaseError> {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = zip_en(tmp.path(), &[("x.json", data)], stored);
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let got = read_zip_entry(&mut zip, "x.json", &path, limit);
+        if data.len() as u64 <= limit {
+            let read = got.unwrap();
+            prop_assert_eq!(read.as_deref(), Some(data));
+        } else {
+            let err = got.unwrap_err().to_string();
+            prop_assert!(err.contains("demasiado grande"), "{err}");
+        }
+        prop_assert!(
+            read_zip_entry(&mut zip, "otra", &path, limit)
+                .unwrap()
+                .is_none()
+        );
+        Ok(())
+    }
+
+    /// `inspect_installer` aplica el tope a las dos entradas JSON: con
+    /// `MAX_JSON_BYTES` se lee (relleno de espacios) y con uno más es error.
+    #[test]
+    fn inspect_installer_acota_cada_json() {
+        let pad = |json: &str, n: u64| {
+            let mut v = json.as_bytes().to_vec();
+            v.resize(n as usize, b' ');
+            v
+        };
+        for (entry, json) in [
+            ("install_profile.json", r#"{"version":"x"}"#),
+            ("version.json", r#"{"id":"x"}"#),
+        ] {
+            for (n, ok) in [(MAX_JSON_BYTES, true), (MAX_JSON_BYTES + 1, false)] {
+                let tmp = tempfile::tempdir().unwrap();
+                let path = zip_en(tmp.path(), &[(entry, &pad(json, n))], false);
+                let got = inspect_installer(&path);
+                if ok {
+                    assert_eq!(got.unwrap().id, "x", "{entry} de {n} bytes");
+                } else {
+                    let err = got.unwrap_err().to_string();
+                    assert!(err.contains("demasiado grande"), "{entry}: {err}");
+                }
+            }
+        }
+    }
 }

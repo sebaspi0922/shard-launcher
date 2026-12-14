@@ -226,3 +226,97 @@ fn una_os_version_enorme_no_coincide() {
     };
     assert!(!rules_allow(&[r], &p, &Features::new()));
 }
+
+/// Regla con `os.version` y la acción dadas.
+fn regla_con_version(action: RuleAction, version: &str) -> Rule {
+    Rule {
+        action,
+        os: Some(OsRule {
+            name: None,
+            arch: None,
+            version: Some(version.to_owned()),
+        }),
+        features: None,
+    }
+}
+
+fn plataforma(os_version: &str) -> Platform {
+    Platform {
+        os_version: os_version.to_owned(),
+        ..Platform::new(Os::Osx, Arch::Aarch64)
+    }
+}
+
+proptest! {
+    #![proptest_config(config(16))]
+
+    /// Una `os.version` cuya expresión compilada pasa del tope (500 a 2500
+    /// repeticiones de un grupo anidado: sin tope compilaba hasta ~1 s y casaba)
+    /// no coincide, se resuelva sola o dentro de una regla `disallow`; y no
+    /// tarda en dar la respuesta.
+    #[test]
+    fn una_os_version_gigante_no_coincide_ni_tarda(
+        unit in prop::sample::select(&["(a+)+", "(a|b)+", "(a|a)+"][..]),
+        n in 500usize..2500,
+        extra in 0usize..200,
+    ) {
+        let version = unit.repeat(n);
+        let p = plataforma(&"a".repeat(n + extra));
+        let start = std::time::Instant::now();
+        let allow = rules_allow(&[regla_con_version(RuleAction::Allow, &version)], &p, &Features::new());
+        // `allow` suelto: si no coincide queda en "no permitido".
+        prop_assert!(!allow, "una regla allow con una expresión gigante se aplicó");
+        // Un `disallow` que no coincide no quita lo que el `allow` general permite.
+        let rules = [
+            Rule { action: RuleAction::Allow, os: None, features: None },
+            regla_con_version(RuleAction::Disallow, &version),
+        ];
+        prop_assert!(rules_allow(&rules, &p, &Features::new()));
+        prop_assert!(start.elapsed() < std::time::Duration::from_secs(2), "tardó {:?}", start.elapsed());
+    }
+}
+
+proptest! {
+    #![proptest_config(config(256))]
+
+    /// Las expresiones normales siguen funcionando: una versión anclada
+    /// coincide con ella misma y no con otra, aunque la del sistema sea larga.
+    #[test]
+    fn una_os_version_normal_coincide_solo_con_ella(
+        v in "\\PC{0,60}",
+        other in "\\PC{0,60}",
+        pad in 0usize..10_000,
+    ) {
+        let anclada = format!("^{}$", regex::escape(&v));
+        let regla = [regla_con_version(RuleAction::Allow, &anclada)];
+        prop_assert!(rules_allow(&regla, &plataforma(&v), &Features::new()));
+        if other != v {
+            prop_assert!(!rules_allow(&regla, &plataforma(&other), &Features::new()));
+        }
+        // Sin anclar, una versión del sistema larga también se recorre bien.
+        let suelta = [regla_con_version(RuleAction::Allow, &regex::escape(&v))];
+        let larga = format!("{}{v}{}", "x".repeat(pad), "y".repeat(pad));
+        prop_assert!(rules_allow(&suelta, &plataforma(&larga), &Features::new()));
+    }
+
+    /// Texto cualquiera como expresión (también inválido o con repeticiones
+    /// enormes): no entra en pánico y, si no compila, la regla `allow` no se aplica.
+    #[test]
+    fn una_os_version_cualquiera_no_entra_en_panico(
+        version in prop_oneof![
+            weird_string(),
+            "[a-z(){}\\[\\]+*?|\\\\^$.0-9,]{0,24}",
+            (1u32..100_000, 1u32..100_000).prop_map(|(m, n)| format!("(a{{{m},{n}}}){{{m},{n}}}")),
+        ],
+        os_version in "[a-z0-9.()]{0,40}",
+    ) {
+        let allowed = rules_allow(
+            &[regla_con_version(RuleAction::Allow, &version)],
+            &plataforma(&os_version),
+            &Features::new(),
+        );
+        if regex::Regex::new(&version).is_err() {
+            prop_assert!(!allowed);
+        }
+    }
+}
