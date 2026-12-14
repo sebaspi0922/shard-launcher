@@ -344,6 +344,10 @@ impl Core {
 
     /// Lee, modifica y guarda una instancia. Si cambia el juego, el loader tiene que ser
     /// compatible con la versión de Minecraft (`loader::check_game`); si no, no se guarda nada.
+    ///
+    /// El núcleo solo valida: no corrige el juego por su cuenta. Quien cambia `mc` o `loader`
+    /// y quiere «la más reciente» tiene que dejar `loader_version` en `None` él mismo (la CLI
+    /// en `instance set mc|loader`, el Picker de la UI); si la deja igual, es que la eligió.
     pub async fn update_instance(
         &self,
         id: &str,
@@ -353,16 +357,6 @@ impl Core {
         let mut instance = self.get_instance(id).await?;
         let before = instance.game.clone();
         f(&mut instance);
-        let game = &mut instance.game;
-        // La versión del loader es de un loader (y, en Forge y NeoForge, de una versión de
-        // Minecraft): si cambia lo uno o lo otro y no se elige otra versión, se suelta y al
-        // lanzar se usa la más reciente (como en la UI).
-        let loader_cambia = game.loader != before.loader;
-        let mc_cambia =
-            game.mc != before.mc && matches!(game.loader, LoaderKind::Forge | LoaderKind::NeoForge);
-        if game.loader_version == before.loader_version && (loader_cambia || mc_cambia) {
-            game.loader_version = None;
-        }
         // Solo lo que cambia: una instancia ya guardada puede seguir editándose.
         if instance.game != before {
             self.validate_game(&instance.game).await?;

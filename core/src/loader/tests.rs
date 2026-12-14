@@ -39,7 +39,9 @@ fn coherente(g: &GameVersion) -> Result<(), String> {
             }
             _ => Ok(()),
         },
-        // Sin build instalada una instancia Horizon no puede existir.
+        // Sin build instalada una instancia Horizon no puede existir. Aquí no hay builds, así
+        // que la propiedad nunca guarda una Horizon: esa combinación (build + cambios de mc y
+        // loader) la cubre `horizon::tests::instancia_horizon_siempre_con_la_mc_de_su_build`.
         LoaderKind::Horizon => Err("horizon sin build".into()),
         _ => Ok(()),
     }
@@ -85,13 +87,15 @@ fn game() -> impl Strategy<Value = GameVersion> {
     })
 }
 
-/// Los tres cambios de `shard instance set` sobre el juego de la instancia. Se aplican
-/// tal cual, sin reiniciar nada por su cuenta: lo que se suelta lo suelta el núcleo.
+/// Los cambios que hacen la CLI (`shard instance set mc|loader|loader-version`) y la UI
+/// (cambiar el juego entero) sobre la instancia. Se aplican tal cual, sin reiniciar nada:
+/// el núcleo solo valida, y lo que no encaja se rechaza.
 #[derive(Debug, Clone)]
 enum Cambio {
     Mc(String),
     Loader(LoaderKind),
     LoaderVersion(Option<String>),
+    Juego(GameVersion),
 }
 
 fn cambio() -> impl Strategy<Value = Cambio> {
@@ -99,6 +103,7 @@ fn cambio() -> impl Strategy<Value = Cambio> {
         mc().prop_map(Cambio::Mc),
         loader().prop_map(Cambio::Loader),
         loader_version().prop_map(Cambio::LoaderVersion),
+        game().prop_map(Cambio::Juego),
     ]
 }
 
@@ -118,6 +123,7 @@ async fn aplicar(core: &Core, id: &str, c: Cambio) -> Result<Instance, Error> {
         Cambio::Mc(v) => i.game.mc = v,
         Cambio::Loader(l) => i.game.loader = l,
         Cambio::LoaderVersion(v) => i.game.loader_version = v,
+        Cambio::Juego(g) => i.game = g,
     })
     .await
 }
@@ -163,26 +169,6 @@ proptest! {
                 );
                 if r.is_err() {
                     prop_assert_eq!(&despues.game, &antes.game, "un cambio rechazado no guarda nada");
-                    continue;
-                }
-                // La versión del loader no sobrevive a un cambio de loader, ni a un cambio
-                // de Minecraft en Forge y NeoForge (la versión es de esa mc).
-                let suelta = match &c {
-                    Cambio::Loader(l) => *l != antes.game.loader,
-                    Cambio::Mc(v) => {
-                        *v != antes.game.mc
-                            && matches!(despues.game.loader, LoaderKind::Forge | LoaderKind::NeoForge)
-                    }
-                    Cambio::LoaderVersion(_) => false,
-                };
-                if suelta {
-                    prop_assert_eq!(
-                        despues.game.loader_version,
-                        None,
-                        "{:?} sobre {:?} conservó la versión del loader",
-                        c,
-                        antes.game
-                    );
                 }
             }
             Ok(())
@@ -199,7 +185,9 @@ fn neoforge(mc: &str, v: &str) -> GameVersion {
 }
 
 #[tokio::test]
-async fn cambiar_mc_en_neoforge_suelta_la_version_del_loader() {
+async fn cambiar_mc_sin_cambiar_la_version_del_loader_se_rechaza() {
+    // El núcleo no suelta la versión por su cuenta: dejarla igual es elegirla, y una
+    // NeoForge 21.1.77 no es de 1.21.4. Vale con `mc` solo o con el juego entero.
     let dir = tempfile::tempdir().unwrap();
     let core = abrir(dir.path()).await;
     let i = core
@@ -209,12 +197,26 @@ async fn cambiar_mc_en_neoforge_suelta_la_version_del_loader() {
         })
         .await
         .unwrap();
-    let i = aplicar(&core, &i.id, Cambio::Mc("1.21.4".into()))
+    let err = aplicar(&core, &i.id, Cambio::Mc("1.21.4".into()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    let err = aplicar(&core, &i.id, Cambio::Juego(neoforge("1.21.4", "21.1.77")))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert_eq!(core.get_instance(&i.id).await.unwrap().game, i.game);
+    // Quien cambia la mc y elige la versión (o «la más reciente», `None`) la guarda.
+    let g = GameVersion {
+        mc: "1.21.4".into(),
+        loader: LoaderKind::NeoForge,
+        loader_version: None,
+    };
+    let i = aplicar(&core, &i.id, Cambio::Juego(g)).await.unwrap();
+    assert_eq!(i.game.loader_version, None);
+    let i = aplicar(&core, &i.id, Cambio::Juego(neoforge("1.21.1", "21.1.77")))
         .await
         .unwrap();
-    assert_eq!(i.game.mc, "1.21.4");
-    assert_eq!(i.game.loader_version, None);
-    // Y queda guardado así.
     assert_eq!(core.get_instance(&i.id).await.unwrap().game, i.game);
 }
 
@@ -276,32 +278,30 @@ fn juego(mc: &str, loader: LoaderKind, v: &str) -> GameVersion {
 }
 
 #[tokio::test]
-async fn cambiar_solo_el_loader_suelta_la_version_del_loader() {
-    // Forge no se valida sin red: aquí se ve que la versión de Fabric no se queda
-    // pegada a un loader que no es el suyo.
+async fn cambiar_de_loader_respeta_la_version_que_se_pide() {
+    // Fabric y Quilt han publicado ambos 0.16.x: elegir la misma versión a mano al pasar
+    // de uno a otro es una elección, y el núcleo la guarda tal cual (no la pone en `None`).
     let dir = tempfile::tempdir().unwrap();
     let core = abrir(dir.path()).await;
     let i = core
         .create_instance(NewInstance {
             name: "pack".into(),
-            game: juego("1.21.1", LoaderKind::Fabric, "0.16.5"),
+            game: juego("1.21.1", LoaderKind::Fabric, "0.16.1"),
         })
         .await
         .unwrap();
-    let i = aplicar(&core, &i.id, Cambio::Loader(LoaderKind::Forge))
+    let g = juego("1.21.1", LoaderKind::Quilt, "0.16.1");
+    let i = aplicar(&core, &i.id, Cambio::Juego(g.clone()))
         .await
         .unwrap();
-    assert_eq!(i.game.loader, LoaderKind::Forge);
-    assert_eq!(i.game.loader_version, None);
-    assert_eq!(core.get_instance(&i.id).await.unwrap().game, i.game);
-    // Fabric a Quilt: tampoco es la misma numeración.
-    let i = aplicar(&core, &i.id, Cambio::LoaderVersion(Some("0.26.1".into())))
+    assert_eq!(i.game, g);
+    assert_eq!(core.get_instance(&i.id).await.unwrap().game, g);
+    // Vanilla no tiene versión de loader: dejar la de Quilt se rechaza.
+    let err = aplicar(&core, &i.id, Cambio::Loader(LoaderKind::Vanilla))
         .await
-        .unwrap();
-    let i = aplicar(&core, &i.id, Cambio::Loader(LoaderKind::Quilt))
-        .await
-        .unwrap();
-    assert_eq!(i.game.loader_version, None);
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert_eq!(core.get_instance(&i.id).await.unwrap().game, g);
 }
 
 #[tokio::test]

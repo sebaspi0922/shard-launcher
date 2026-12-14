@@ -87,13 +87,17 @@ impl Core {
 ///   (`21.1.x` es de 1.21.1; en 1.20.1, donde era un fork de Forge, son `47.x`).
 /// - Una instancia Horizon nombra su build (`Core::validate_game` mira que exista).
 ///
-/// Límite conocido: Forge no se puede comprobar sin la lista de versiones (red), así que
-/// `{1.21.4, Forge, 47.1.0}` se guarda y falla al lanzar (404 del artefacto `<mc>-<v>`).
-/// Ahí solo vale que `Core::update_instance` suelte la versión al cambiar de Minecraft o
-/// de loader. Las importaciones (`import/`) guardan con `save_instance` sin pasar por aquí:
-/// infieren el loader junto con la versión de Minecraft.
+/// Límite conocido (I14 queda parcial): Forge no se puede comprobar sin la lista de
+/// versiones (red), así que `{1.21.4, Forge, 47.1.0}` se guarda y falla al lanzar (404 del
+/// artefacto `<mc>-<v>`).
+///
+/// Esto solo valida: quien cambia `mc` o `loader` (la CLI, el Picker de la UI) es quien
+/// suelta la versión del loader si quiere «la más reciente». Las importaciones (`import/`)
+/// guardan con `save_instance` sin pasar por aquí: infieren el loader junto con la mc.
 pub fn check_game(game: &GameVersion) -> Result<()> {
     let bad = |msg: String| Err(Error::InvalidInput(msg));
+    // TODO: comprobar la versión de Forge contra `forge::versions(mc)` cuando haya caché o
+    // red (`validate_game` es async y ya solo corre si el juego cambia).
     match (game.loader, game.loader_version.as_deref()) {
         (LoaderKind::Vanilla, Some(v)) => bad(format!(
             "una instancia vanilla no tiene versión de loader (se pidió «{v}»)"
