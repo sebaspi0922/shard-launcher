@@ -435,6 +435,10 @@ impl Core {
     /// Lanza la instancia. Devuelve al arrancar el proceso; el fin de la
     /// partida llega como `Event::GameExited`.
     pub async fn launch(&self, instance_id: &str, opts: LaunchOptions) -> Result<GameInfo> {
+        // Si la instancia ya tiene una partida viva (p. ej. el juego de prueba de una
+        // bisección cuyo dueño murió), restaurar mods y `options.txt` bajo ese juego
+        // vivo es peor que negarse: se comprueba antes de tocar nada.
+        self.check_instance_free(instance_id).await?;
         // Una bisección interrumpida deja mods desactivados: jugar así un mundo
         // le quita sus bloques. Primero se deshace.
         crate::doctor::bisect::warn_restored(
@@ -444,20 +448,49 @@ impl Core {
         self.launch_now(instance_id, opts).await
     }
 
+    /// Ni otra partida si «varias partidas» está desactivado, ni dos sobre la misma
+    /// instancia: dos juegos sobre la misma carpeta `game/` se pisan `options.txt`,
+    /// `config/` y los registros, aunque se permitan varias partidas o la abriera
+    /// otro proceso (`--detach`, otra CLI, una sesión anterior de la app).
+    async fn check_instance_free(&self, instance_id: &str) -> Result<()> {
+        let allow_multiple = self.settings().await.allow_multiple_games;
+        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
+            return Err(Error::GameAlreadyRunning);
+        }
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
+        Ok(())
+    }
+
     /// `launch` sin tocar la instantánea de la bisección (la usa la propia bisección).
     pub(crate) async fn launch_now(
         &self,
         instance_id: &str,
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
-        let allow_multiple = self.settings().await.allow_multiple_games;
-        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
-            return Err(Error::GameAlreadyRunning);
-        }
+        self.check_instance_free(instance_id).await?;
         if let Err(e) = self.reconcile_sessions().await {
             tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
         }
         let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
+        // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
+        // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
+        // de abrir el juego, así la ventana pasa de minutos a milisegundos. Entre esta
+        // comprobación y el `.last_launch.json` de más abajo queda una ventana entre
+        // procesos (dos lanzamientos que lleguen aquí a la vez); cerrarla del todo
+        // pide un candado de archivo por instancia.
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
+        // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
+        // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
+        // sumaría nada. No basta el `reconcile_sessions` de arriba, que se rinde
+        // entero si otra instancia tiene el registro ilegible. Va antes de abrir
+        // el juego: su `latest.log` nuevo falsearía el final estimado.
+        if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
+            tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
+        }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");
@@ -539,6 +572,7 @@ impl Core {
 
         let core = self.clone();
         let pid = info.pid;
+        let started_at = info.started_at;
         let secret = cmd.secret.clone();
         let instance_id = instance.id.clone();
         tokio::spawn(async move {
@@ -566,12 +600,7 @@ impl Core {
             let code = child.wait().await.ok().and_then(|s| s.code());
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
-            if let Err(e) = core.finish_launch_record(&instance_id, pid).await {
-                tracing::warn!(error = %e, "no se pudo cerrar el registro de la partida");
-            }
-            if let Err(e) = core.record_play_session(&instance_id, seconds).await {
-                tracing::warn!(error = %e, "no se pudo guardar el tiempo de juego");
-            }
+            core.end_watched_session(&instance_id, pid, started_at, seconds).await;
             core.inner.games.lock().await.remove(&game_id);
             if crash_report.is_some() || code.is_some_and(|c| c != 0) {
                 core.inner.events.emit(Event::GameCrashed {
@@ -1062,6 +1091,110 @@ mod props {
     use super::*;
     use crate::proptest_util::{config, weird_string};
 
+    /// Entrega los bytes en trozos de los tamaños dados (rotando), como un pipe.
+    struct Chunked<'a> {
+        data: &'a [u8],
+        pos: usize,
+        sizes: &'a [usize],
+        turn: usize,
+    }
+
+    impl std::io::Read for Chunked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let size = self.sizes[self.turn % self.sizes.len()];
+            self.turn += 1;
+            let n = size.min(buf.len()).min(self.data.len() - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    /// Trozo de la salida del juego: el token entero, un prefijo o un sufijo
+    /// propios suyos, caracteres sacados de él (formen o no el token) o bytes
+    /// cualquiera. Los índices se resuelven contra el token en `armar`.
+    #[derive(Debug, Clone)]
+    enum Pieza {
+        Token,
+        Prefijo(prop::sample::Index),
+        Sufijo(prop::sample::Index),
+        DelToken(Vec<prop::sample::Index>),
+        Bytes(Vec<u8>),
+    }
+
+    impl Arbitrary for Pieza {
+        type Parameters = ();
+        type Strategy = BoxedStrategy<Pieza>;
+
+        fn arbitrary_with((): ()) -> Self::Strategy {
+            prop_oneof![
+                3 => Just(Pieza::Token),
+                3 => any::<prop::sample::Index>().prop_map(Pieza::Prefijo),
+                1 => any::<prop::sample::Index>().prop_map(Pieza::Sufijo),
+                3 => prop::collection::vec(any::<prop::sample::Index>(), 0..8).prop_map(Pieza::DelToken),
+                2 => prop::collection::vec(any::<u8>(), 0..12).prop_map(Pieza::Bytes),
+            ]
+            .boxed()
+        }
+    }
+
+    /// Tokens: hexadecimales cortos (con repeticiones fáciles de pegar entre
+    /// sí), de alfabeto JWT (base64url y `.`) y a veces tan largos como un
+    /// JWT de verdad, que ninguna ventana ni arrastre de tamaño fijo cubre.
+    fn token() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => "[0-9a-f]{6,40}",
+            3 => "[A-Za-z0-9._-]{6,40}",
+            1 => "[A-Za-z0-9._-]{300,1500}",
+        ]
+    }
+
+    fn armar(pieces: &[Pieza], secret: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for p in pieces {
+            match p {
+                Pieza::Token => out.extend_from_slice(secret),
+                // Propios: de 1 a len-1 bytes.
+                Pieza::Prefijo(i) => {
+                    out.extend_from_slice(&secret[..1 + i.index(secret.len() - 1)]);
+                }
+                Pieza::Sufijo(i) => {
+                    out.extend_from_slice(&secret[1 + i.index(secret.len() - 1)..]);
+                }
+                Pieza::DelToken(ix) => {
+                    out.extend(ix.iter().map(|i| secret[i.index(secret.len())]));
+                }
+                Pieza::Bytes(b) => out.extend_from_slice(b),
+            }
+        }
+        out
+    }
+
+    /// Oráculo: cada aparición del token, de izquierda a derecha y sin solapes,
+    /// por `***`. Como el token no tiene `\n`, da lo mismo hacerlo por líneas.
+    fn reemplazar(input: &[u8], secret: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut rest = input;
+        while let Some(at) = rest.windows(secret.len()).position(|w| w == secret) {
+            out.extend_from_slice(&rest[..at]);
+            out.extend_from_slice(b"***");
+            rest = &rest[at + secret.len()..];
+        }
+        out.extend_from_slice(rest);
+        out
+    }
+
+    /// Nombres `launch-*` de `dir`, ordenados.
+    fn launch_logs(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("launch-"))
+            .collect();
+        names.sort();
+        names
+    }
+
     proptest! {
         #![proptest_config(config(256))]
 
@@ -1091,6 +1224,109 @@ mod props {
             prop_assert!(!masked.windows(secret.len()).any(|w| w == secret.as_bytes()));
             let text = String::from_utf8_lossy(&line).into_owned();
             prop_assert!(!mask(&text, &secret).contains(&secret));
+        }
+
+        /// El relé de las partidas desacopladas escribe la salida del juego con el
+        /// token cambiado por `***` y nada más, sea cual sea el troceo de las
+        /// lecturas, haya bytes que no son UTF-8 o falte el salto final. El
+        /// resultado se compara con un reemplazo de izquierda a derecha, sin
+        /// solapes, sobre toda la entrada; entre medias hay prefijos y sufijos
+        /// del token y ruido con sus mismos caracteres (`aaab123` con `aab123`).
+        #[test]
+        fn el_rele_solo_cambia_el_token(
+            secret in token(),
+            pieces in prop::collection::vec(any::<Pieza>(), 0..24),
+            cap in 1usize..9,
+            read_sizes in prop::collection::vec(1usize..9, 1..6),
+        ) {
+            let input = armar(&pieces, secret.as_bytes());
+            let reader = std::io::BufReader::with_capacity(cap, Chunked { data: &input, pos: 0, sizes: &read_sizes, turn: 0 });
+            let mut out = Vec::new();
+            relay_masked(reader, &mut out, &secret).unwrap();
+            prop_assert!(!out.windows(secret.len()).any(|w| w == secret.as_bytes()));
+            prop_assert_eq!(out, reemplazar(&input, secret.as_bytes()));
+        }
+
+        /// `launch-<stamp>[-<n>].log` que ya existían (también los del mismo
+        /// segundo, `now`) más varios lanzamientos seguidos: ningún log anterior
+        /// se pierde mientras no se rote (menos de `KEPT_LOGS`).
+        /// Los nombres usan el reloj real (`now_secs`): si el segundo cambia a
+        /// mitad del caso la propiedad se sigue cumpliendo, pero ese caso no
+        /// ejercita las colisiones creadas de antemano.
+        #[test]
+        fn los_lanzamientos_seguidos_no_pierden_logs(
+            had_latest in any::<bool>(),
+            same_second in prop::collection::btree_set(0u32..6, 0..6),
+            launches in 1usize..5,
+        ) {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path();
+            let now = crate::fsutil::now_secs();
+            let mut expected = Vec::new();
+            for n in &same_second {
+                let name = if *n == 0 { format!("launch-{now}.log") } else { format!("launch-{now}-{n}.log") };
+                std::fs::write(dir.join(name), format!("previo-{n}")).unwrap();
+                expected.push(format!("previo-{n}"));
+            }
+            if had_latest {
+                std::fs::write(dir.join("latest.log"), "inicial").unwrap();
+                expected.push("inicial".to_owned());
+            }
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            for i in 0..launches {
+                prop_assert!(rt.block_on(open_new_log(dir)).unwrap().is_some());
+                // El nuevo `latest.log` empieza vacío.
+                prop_assert_eq!(std::fs::read(dir.join("latest.log")).unwrap(), b"");
+                std::fs::write(dir.join("latest.log"), format!("lanzamiento-{i}")).unwrap();
+                if i + 1 < launches {
+                    expected.push(format!("lanzamiento-{i}"));
+                }
+            }
+            let mut archived: Vec<String> = launch_logs(dir)
+                .iter()
+                .map(|n| std::fs::read_to_string(dir.join(n)).unwrap())
+                .collect();
+            archived.sort();
+            expected.sort();
+            prop_assert_eq!(archived, expected);
+        }
+
+        /// Con más de `KEPT_LOGS` archivados se borran los más antiguos según el
+        /// orden real (segundo, y dentro del segundo el sin sufijo primero y
+        /// luego `-1`, `-2`…); el recién archivado y lo que no es `launch-*`
+        /// se quedan.
+        #[test]
+        fn la_rotacion_borra_los_mas_antiguos(
+            // (segundo, sufijo): 0 = sin sufijo. Sufijos de una cifra: con dos
+            // la rotación ordena `-10` antes que `-2` (conocido: issue #159).
+            old in prop::collection::btree_set((0u32..8, 0u32..10), 0..30),
+        ) {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path();
+            let name = |(s, n): (u32, u32)| {
+                let stamp = 1_000_000_000 + s;
+                if n == 0 { format!("launch-{stamp}.log") } else { format!("launch-{stamp}-{n}.log") }
+            };
+            for key in &old {
+                std::fs::write(dir.join(name(*key)), "").unwrap();
+            }
+            std::fs::write(dir.join("otro.txt"), "ajeno").unwrap();
+            std::fs::write(dir.join("latest.log"), "nuevo").unwrap();
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(open_new_log(dir)).unwrap();
+
+            // El archivado es de ahora: más nuevo que cualquiera de `old`.
+            let keep = (KEPT_LOGS - 1).min(old.len());
+            let mut expected: Vec<String> = old.iter().rev().take(keep).map(|k| name(*k)).collect();
+            let archived: Vec<String> = launch_logs(dir)
+                .into_iter()
+                .filter(|n| std::fs::read_to_string(dir.join(n)).unwrap() == "nuevo")
+                .collect();
+            prop_assert_eq!(archived.len(), 1, "el recién archivado debe sobrevivir");
+            expected.extend(archived);
+            expected.sort();
+            prop_assert_eq!(launch_logs(dir), expected);
+            prop_assert_eq!(std::fs::read_to_string(dir.join("otro.txt")).unwrap(), "ajeno");
         }
 
         #[test]

@@ -10,6 +10,10 @@ license.workspace = true
 default = ["cli"]
 cli = ["dep:clap", "dep:tracing-subscriber", "dep:rmcp"]
 
+# `fuzzing` lo activa cargo-fuzz (core/fuzz).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
 # Sin benches de libtest: así `cargo bench -- --quick` solo corre los de criterion.
 [lib]
 bench = false
@@ -67,6 +71,12 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 tokio = { version = "1.53.2", features = ["test-util", "rt-multi-thread", "macros"] }
 wiremock = "0.6.5"
+
+# El relé del log de `launch --detach` relanza el ejecutable actual: la prueba
+# necesita su propio `main` para hacer de relé y de juego falso.
+[[test]]
+name = "lanzamiento_desacoplado"
+harness = false
 
 # Mediciones del paso 0 del plan de rendimiento (no las corre CI).
 [[bench]]
