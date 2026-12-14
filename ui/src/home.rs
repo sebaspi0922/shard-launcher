@@ -143,6 +143,9 @@ mod tests {
         assert_eq!(compact("en", 200_000), "200K");
         assert_eq!(compact("en", 1_234_567), "1.23M");
         assert_eq!(compact("en", 12_000), "12K");
+        assert_eq!(compact("es", 98_400_000), "98,4\u{a0}M");
+        assert_eq!(compact("es", 1_093_333), "1,09\u{a0}M");
+        assert_eq!(compact("es", 568_888), "569\u{a0}mil");
     }
 
     #[test]

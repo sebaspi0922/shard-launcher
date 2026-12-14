@@ -479,6 +479,9 @@ fn io_message(path: &std::path::Path, source: &std::io::Error) -> String {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io;
