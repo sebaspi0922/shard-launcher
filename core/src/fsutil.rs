@@ -108,6 +108,56 @@ mod tests {
         assert_eq!(names, vec!["x.json"]);
     }
 
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    fn nombres(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(32))]
+
+        /// Con éxito queda el último contenido y ningún temporal.
+        #[test]
+        fn escribir_encima_deja_solo_el_ultimo_contenido(
+            nombre in "[a-z]{1,8}\\.(json|txt)",
+            contenidos in proptest::collection::vec(proptest::collection::vec(proptest::prelude::any::<u8>(), 0..64), 1..4),
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(&nombre);
+            rt().block_on(async {
+                for c in &contenidos {
+                    write_atomic(&path, c).await.unwrap();
+                }
+            });
+            proptest::prop_assert_eq!(std::fs::read(&path).unwrap(), contenidos.last().unwrap().clone());
+            proptest::prop_assert_eq!(nombres(dir.path()), vec![nombre]);
+        }
+
+        /// Con error (el destino es una carpeta) no queda temporal y lo que
+        /// había sigue como estaba.
+        #[test]
+        fn si_falla_no_deja_temporales(nombre in "[a-z]{1,8}", dato in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..64)) {
+            let dir = tempfile::tempdir().unwrap();
+            let destino = dir.path().join(&nombre);
+            std::fs::create_dir_all(destino.join("dentro")).unwrap();
+            let r = rt().block_on(write_atomic(&destino, &dato));
+            proptest::prop_assert!(r.is_err());
+            proptest::prop_assert_eq!(nombres(dir.path()), vec![nombre]);
+            proptest::prop_assert_eq!(nombres(&destino), vec!["dentro".to_owned()]);
+        }
+    }
+
     #[tokio::test]
     async fn blocking_devuelve_el_resultado_y_su_error() {
         assert_eq!(blocking(|| Ok(7)).await.unwrap(), 7);
