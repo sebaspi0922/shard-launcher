@@ -89,10 +89,6 @@ fn kinds() -> Vec<String> {
     all
 }
 
-/// Kinds que el núcleo puede dar y que a propósito no tienen texto propio
-/// (caen en «Algo salió mal»): ninguno sale de una acción de la UI.
-const SIN_TEXTO_PROPIO: [&str; 3] = ["json", "ambiguous_instance", "auth_invalid_credentials"];
-
 /// Todas las causas que da `Error::cause` (red, HTTP y disco).
 const CAUSAS: [&str; 17] = [
     "no_ca_certs", "tls_cert_time", "tls_cert_untrusted", "tls", "dns", "timeout", "connect", "interrupted",
@@ -126,9 +122,7 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
         for lang in i18n::LANGS {
             assert!(existe(lang, key), "{lang}: {kind} → {key} no existe");
         }
-        if !SIN_TEXTO_PROPIO.contains(&kind.as_str()) {
-            assert_ne!(key, "errGeneric", "{kind} cae en el texto genérico");
-        }
+        assert_ne!(key, "errGeneric", "{kind} cae en el texto genérico");
     }
 }
 
@@ -152,7 +146,7 @@ const CLAVE_DE_KIND: [(&str, &str); 36] = [
     ("auth_msa", "errAuthGeneric"),
     ("auth_unexpected", "errAuthGeneric"),
     ("auth_offline_account", "errAuthGeneric"),
-    ("auth_invalid_credentials", "errGeneric"),
+    ("auth_invalid_credentials", "errAuthGeneric"),
     ("network", "errNetwork"),
     ("http_status", "errNetwork"),
     ("offline", "errOffline"),
@@ -160,14 +154,14 @@ const CLAVE_DE_KIND: [(&str, &str); 36] = [
     ("game_already_running", "errGameAlreadyRunning"),
     ("instance_running", "closeGameFirst"),
     ("instance_not_found", "errInstanceNotFound"),
-    ("ambiguous_instance", "errGeneric"),
+    ("ambiguous_instance", "errInvalidInput"),
     ("account_not_found", "errAccountNotFound"),
     ("version_not_found", "errVersionNotFound"),
     ("hash_mismatch", "errHashMismatch"),
     ("io", "errIo"),
     ("invalid_path", "errIo"),
     ("invalid_input", "errInvalidInput"),
-    ("json", "errGeneric"),
+    ("json", "errInvalidInput"),
     ("curseforge_key_missing", "errCurseforgeKey"),
     ("secrets", "errSecrets"),
     ("update_rejected", "errUpdateRejected"),
