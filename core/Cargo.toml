@@ -10,10 +10,15 @@ license.workspace = true
 default = ["cli"]
 cli = ["dep:clap", "dep:tracing-subscriber", "dep:rmcp"]
 
+# Sin benches de libtest: así `cargo bench -- --quick` solo corre los de criterion.
+[lib]
+bench = false
+
 [[bin]]
 name = "shard"
 path = "src/bin/shard.rs"
 required-features = ["cli"]
+bench = false
 
 [dependencies]
 base64 = "0.22.1"
@@ -55,9 +60,32 @@ zip = "9.0.1"
 libc = "0.2.190"
 
 [dev-dependencies]
+# Benches de CPU pura (`cargo bench -p lcore`); sin gráficos ni rayon.
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 insta = "1.49.0"
 # Tests de propiedades de los parsers (sin fork ni timeout).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 tokio = { version = "1.53.2", features = ["test-util", "rt-multi-thread", "macros"] }
 wiremock = "0.6.5"
+
+# Mediciones del paso 0 del plan de rendimiento (no las corre CI).
+[[bench]]
+name = "instancias"
+harness = false
+
+[[bench]]
+name = "lanzamiento"
+harness = false
+
+[[bench]]
+name = "busqueda"
+harness = false
+
+[[bench]]
+name = "mundos"
+harness = false
+
+[[bench]]
+name = "java"
+harness = false
