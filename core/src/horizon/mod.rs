@@ -761,7 +761,7 @@ async fn build_root(staging: &Path) -> Result<PathBuf> {
     }
 }
 
-fn unpack(archive: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn unpack(archive: &Path, dest: &Path) -> Result<()> {
     let name = archive.to_string_lossy();
     if name.ends_with(".zip") {
         return crate::install::extract_zip(archive, dest, &[]);
@@ -798,5 +798,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod props_extraccion;
 #[cfg(test)]
 mod tests;
