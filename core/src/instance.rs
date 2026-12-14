@@ -234,17 +234,16 @@ impl Core {
         let mut i: Instance = read_json(&self.instance_dir(id)?.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(id.to_owned()))?;
-        i.id = self
-            .folder_name(id)
-            .await
-            .unwrap_or_else(|| id.to_owned());
+        i.id = self.folder_name(id).await.unwrap_or_else(|| id.to_owned());
         Ok(i)
     }
 
     /// Nombre con el que está la carpeta de `id` en `instances/`: el idéntico si existe
     /// y si no el que solo difiere en mayúsculas (discos que no las distinguen).
     async fn folder_name(&self, id: &str) -> Option<String> {
-        let mut entries = tokio::fs::read_dir(self.paths().instances_dir()).await.ok()?;
+        let mut entries = tokio::fs::read_dir(self.paths().instances_dir())
+            .await
+            .ok()?;
         let mut similar = None;
         while let Ok(Some(entry)) = entries.next_entry().await {
             let Ok(name) = entry.file_name().into_string() else {
@@ -395,8 +394,11 @@ impl Core {
     ) -> Result<Instance> {
         let _guard = self.inner.instances_lock.lock().await;
         let mut instance = self.get_instance(id).await?;
+        // `get_instance` ya devuelve el id de la carpeta (en discos que no distinguen
+        // mayúsculas `Survival` abre `survival`); `f` no lo cambia.
+        let id_carpeta = instance.id.clone();
         f(&mut instance);
-        instance.id = id.to_owned();
+        instance.id = id_carpeta;
         instance.schema = INSTANCE_SCHEMA;
         self.save_instance(&instance).await?;
         Ok(instance)
@@ -422,6 +424,10 @@ impl Core {
             .await
             .map_err(|e| Error::io(&trash, e))?;
         let from = self.instance_dir(id)?;
+        // El JSON de la papelera lleva el id de la carpeta (el de una copia a mano
+        // trae el de la original) para que `restore_instance` la devuelva con el suyo.
+        // Se escribe antes de mover: si falla, no se movió nada.
+        write_json(&from.join("instance.json"), &instance).await?;
         // Borrar el mismo id dos veces en el mismo segundo choca en el nombre: se numera
         // (`<id>-2__<epoch>`). La fecha sigue al final y `instance.json` guarda el id real.
         let mut trash_id = format!("{id}{TRASH_SEPARATOR}{now}");
@@ -444,12 +450,6 @@ impl Core {
             tokio::fs::rename(&backups, to.join(TRASH_BACKUPS))
                 .await
                 .map_err(|e| Error::io(&backups, e))?;
-        }
-        // El JSON de la papelera lleva el id de la carpeta (el de una copia a mano
-        // trae el de la original) para que `restore_instance` la devuelva con el suyo.
-        // Ya está movida: un fallo aquí no se devuelve, solo se restaura con el id del JSON.
-        if let Err(e) = write_json(&to.join("instance.json"), &instance).await {
-            tracing::warn!(error = %e, "no se pudo guardar el id de la carpeta en la papelera");
         }
         Ok(TrashedInstance {
             trash_id,
@@ -491,10 +491,15 @@ impl Core {
         let instance: Instance = read_json(&from.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(trash_id.to_owned()))?;
-        let id = if tokio::fs::try_exists(self.instance_dir(&instance.id)?)
-            .await
-            .unwrap_or(true)
-        {
+        // Ocupado también si hay backups con ese id (huérfanos): la instancia no los hereda.
+        let carpeta = self.instance_dir(&instance.id)?;
+        let backups = self
+            .paths()
+            .backups_dir()
+            .join(single_segment(&instance.id)?);
+        let ocupado = tokio::fs::try_exists(&carpeta).await.unwrap_or(true)
+            || tokio::fs::try_exists(&backups).await.unwrap_or(true);
+        let id = if ocupado {
             self.unique_instance_id(&instance.id).await?
         } else {
             instance.id.clone()
@@ -1168,6 +1173,80 @@ mod tests {
         assert_eq!(r.id, "SURVIVAL");
         assert!(backups.join("SURVIVAL").is_dir());
         assert_eq!(carpetas(&core), ["SURVIVAL", "survival"]);
+    }
+
+    /// En discos que no distinguen mayúsculas (Windows, macOS) `update_instance("SURVIVAL")`
+    /// abre la carpeta `survival`: lo guardado y lo devuelto llevan el id de la carpeta.
+    /// En Linux `SURVIVAL` no existe y no hay nada que comprobar.
+    #[tokio::test]
+    async fn actualizar_con_otras_mayusculas_conserva_el_id_de_la_carpeta() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        if !instances.join("SURVIVAL").exists() {
+            return; // Disco que distingue mayúsculas: `SURVIVAL` no es esa carpeta.
+        }
+        let u = core
+            .update_instance("SURVIVAL", |i| i.name = "Otro".into())
+            .await
+            .unwrap();
+        assert_eq!(u.id, "survival");
+        let p = core.record_play_session("SURVIVAL", 5).await.unwrap();
+        assert_eq!(p.id, "survival");
+        assert_eq!(p.playtime_seconds, 5);
+        assert_eq!(carpetas(&core), ["survival"]);
+        assert_eq!(core.get_instance("survival").await.unwrap().name, "Otro");
+        comprobar_ids(&core).await;
+    }
+
+    /// Si no se puede borrar (carpeta de solo lectura: no se puede ni escribir su JSON ni
+    /// moverla), todo queda donde estaba: nada en la papelera, ninguna carpeta a medias.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn borrar_una_carpeta_de_solo_lectura_no_deja_nada_a_medias() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        copiar_carpeta(&instances.join(&a.id), &instances.join("survival-copia"));
+        let copia = instances.join("survival-copia");
+        std::fs::set_permissions(&copia, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(copia.join("sonda"), "x").is_ok() {
+            std::fs::set_permissions(&copia, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return; // Con root los permisos no frenan la escritura.
+        }
+        let r = core.delete_instance("survival-copia").await;
+        std::fs::set_permissions(&copia, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(r.is_err(), "borró una carpeta que no se podía tocar");
+        assert!(core.list_trash().await.unwrap().is_empty());
+        assert_eq!(carpetas(&core), ["survival", "survival-copia"]);
+        comprobar_ids(&core).await;
+        // Con los permisos de vuelta se borra y se restaura con su id.
+        let t = core.delete_instance("survival-copia").await.unwrap();
+        let r = core.restore_instance(&t.trash_id).await.unwrap();
+        assert_eq!(r.id, "survival-copia");
+    }
+
+    /// Con el id libre pero backups huérfanos con ese nombre, se restaura con otro id
+    /// en vez de fallar o heredarlos.
+    #[tokio::test]
+    async fn restaurar_con_backups_huerfanos_toma_otro_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Mundo").await;
+        let t = core.delete_instance(&a.id).await.unwrap();
+        let huerfanos = core.paths().backups_dir().join(&a.id);
+        std::fs::create_dir_all(&huerfanos).unwrap();
+        std::fs::write(huerfanos.join("ajeno.zip"), "zip").unwrap();
+
+        let r = core.restore_instance(&t.trash_id).await.unwrap();
+        assert_eq!(r.id, "mundo-2");
+        assert!(huerfanos.join("ajeno.zip").is_file());
+        assert!(!core.paths().backups_dir().join("mundo-2").exists());
+        assert!(core.list_trash().await.unwrap().is_empty());
+        comprobar_ids(&core).await;
     }
 
     /// Una carpeta con nombre que no es UTF-8 no puede ser un id: no se lista.
