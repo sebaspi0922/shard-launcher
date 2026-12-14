@@ -314,7 +314,8 @@ impl Content {
     }
 
     /// Como `set_enabled`, pero deja en `backup` el backup hecho (o reutiliza el
-    /// que ya haya) para quien lo devuelve al usuario, como el MCP.
+    /// que ya haya) para quien lo devuelve al usuario, como el MCP. Con un
+    /// backup ya hecho sigue exigiendo el juego cerrado en un mod.
     pub async fn set_enabled_with_backup(
         &self,
         instance: &str,
@@ -369,7 +370,8 @@ impl Content {
     }
 
     /// El backup de `set_enabled` en un mod, justo antes del primer cambio (ya
-    /// validado que hay algo que cambiar), salvo que `backup` ya tenga uno.
+    /// validado que hay algo que cambiar), salvo que `backup` ya tenga uno; en
+    /// ese caso solo exige el juego cerrado.
     async fn backup_before_toggle(
         &self,
         instance_id: &str,
@@ -377,12 +379,12 @@ impl Content {
         enabled: bool,
         backup: &mut Option<BackupEntry>,
     ) -> Result<()> {
-        if item.kind == ContentKind::Mod && backup.is_none() {
-            let what = if enabled { "activar" } else { "desactivar" };
-            let label = format!("antes de {what} {}", item.file);
-            *backup = Some(self.backup_before(instance_id, &label).await?);
+        if item.kind != ContentKind::Mod {
+            return Ok(());
         }
-        Ok(())
+        let what = if enabled { "activar" } else { "desactivar" };
+        let label = format!("antes de {what} {}", item.file);
+        self.backup_once(instance_id, &label, backup).await
     }
 
     /// Horizon: activar un shader es elegirlo (y sacarlo de `.disabled` si

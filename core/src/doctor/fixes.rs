@@ -171,16 +171,14 @@ struct PreBackup<'a> {
 
 impl PreBackup<'_> {
     /// Hace el backup si aún no hay uno; falla (sin que se haya tocado nada)
-    /// si no se puede, p. ej. con el juego abierto.
+    /// si no se puede, p. ej. con el juego abierto. Si ya venía hecho, solo
+    /// comprueba que el juego siga cerrado.
     async fn before_touching(&mut self) -> Result<()> {
-        if self.made.is_none() {
-            *self.made = Some(
-                self.content
-                    .backup_before(self.instance_id, "antes del doctor")
-                    .await?,
-            );
-            self.created = true;
-        }
+        let hecho = self.made.is_some();
+        self.content
+            .backup_once(self.instance_id, "antes del doctor", self.made)
+            .await?;
+        self.created |= !hecho;
         Ok(())
     }
 }

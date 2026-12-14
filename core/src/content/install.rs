@@ -772,12 +772,8 @@ impl Content {
         // Antes del backup: una actualización que no se puede aplicar no debe
         // dejar un zip de la instancia entera.
         check_update(&self.core.instance_game_dir(&inst.id)?, u).await?;
-        if backup.is_none() {
-            *backup = Some(
-                self.backup_before(&inst.id, "antes de actualizar contenido")
-                    .await?,
-            );
-        }
+        self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+            .await?;
         Ok(Some(self.apply_update(&inst.id, u).await?))
     }
 
@@ -798,6 +794,23 @@ impl Content {
                 },
             )
             .await
+    }
+
+    /// Deja en `backup` el de antes de tocar la instancia: lo hace si no hay
+    /// uno y, si ya viene hecho (se reutiliza), solo comprueba que el juego
+    /// siga cerrado, porque `create_backup` es lo que lo comprueba. Falla sin
+    /// que se haya tocado nada.
+    pub(crate) async fn backup_once(
+        &self,
+        instance_id: &str,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<()> {
+        if backup.is_some() {
+            return self.core.ensure_instance_stopped(instance_id).await;
+        }
+        *backup = Some(self.backup_before(instance_id, label).await?);
+        Ok(())
     }
 
     /// Aplica todas las actualizaciones de la instancia con un backup antes

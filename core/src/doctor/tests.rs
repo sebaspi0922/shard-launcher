@@ -1809,6 +1809,42 @@ async fn con_el_juego_abierto_el_arreglo_falla_sin_tocar_nada() {
     }
 }
 
+/// Con el backup ya hecho (el autofix lo trae) tampoco se toca nada si el
+/// juego se abrió después.
+#[tokio::test]
+async fn con_un_backup_ya_hecho_y_el_juego_abierto_el_arreglo_falla_sin_tocar_nada() {
+    for fix in arreglos_que_tocan_archivos() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = instancia_sembrada(&core).await;
+        let game = core.instance_game_dir(&id).unwrap();
+        let previo = core
+            .create_backup(&id, crate::backup::BackupRequest::default())
+            .await
+            .unwrap();
+        core.inner.games.lock().await.insert(
+            1,
+            crate::launch::GameInfo {
+                game_id: 1,
+                instance_id: id.clone(),
+                pid: None,
+                started_at: 0,
+            },
+        );
+        let antes = tree(&game);
+
+        let mut backup = Some(previo);
+        let e = core
+            .apply_fix_with_backup(&id, &fix, &mut backup)
+            .await
+            .unwrap_err();
+
+        assert_eq!(e.kind(), "instance_running", "{fix:?}: {e}");
+        assert_eq!(tree(&game), antes, "{fix:?}: tocó la instancia abierta");
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn los_arreglos_de_ajustes_no_hacen_backup() {
     let dir = tempfile::tempdir().unwrap();

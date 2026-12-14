@@ -3069,6 +3069,33 @@ async fn con_el_juego_abierto_no_se_activa_ni_se_desactiva() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+/// Con el backup ya hecho no se salta la comprobación del juego cerrado: el
+/// juego pudo abrirse entre el backup y el cambio.
+#[tokio::test]
+async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_toca_nada() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let mut backup = Some(env.content.backup_before(&inst.id, "previo").await.unwrap());
+    con_el_juego_abierto(&env, &inst);
+    let antes = mods_con_bytes(&env, &inst);
+
+    let e = env
+        .content
+        .set_enabled_with_backup(&inst.id, "a-1.jar", false, &mut backup)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "instance_running", "{e}");
+    let e = env
+        .content
+        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "instance_running", "{e}");
+
+    assert_eq!(mods_con_bytes(&env, &inst), antes, "tocó mods/");
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn set_enabled_con_backup_comparte_el_que_ya_hay() {
     let env = env().await;
