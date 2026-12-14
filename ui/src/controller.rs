@@ -524,6 +524,12 @@ impl Controller {
         self.refresh();
     }
 
+    /// Instancias con una partida viva de otro proceso (ver `Launches::sync_external`).
+    pub fn sync_external_games(&self, running: &[String]) {
+        self.model.borrow_mut().launches.sync_external(running);
+        self.refresh();
+    }
+
     /// Aviso breve abajo (SnackBar), 4 s.
     pub fn toast(&self, message: &str, error: bool) {
         let Some(ui) = self.ui.upgrade() else { return };

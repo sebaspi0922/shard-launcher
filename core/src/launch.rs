@@ -454,6 +454,12 @@ impl Core {
         if !allow_multiple && !self.inner.games.lock().await.is_empty() {
             return Err(Error::GameAlreadyRunning);
         }
+        // Dos juegos sobre la misma carpeta `game/` se pisan `options.txt`, `config/` y
+        // los registros: ni con varias partidas permitidas ni si la abrió otro proceso
+        // (`--detach`, otra CLI, una sesión anterior de la app).
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
         if let Err(e) = self.reconcile_sessions().await {
             tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
         }
@@ -566,12 +572,7 @@ impl Core {
             let code = child.wait().await.ok().and_then(|s| s.code());
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
-            if let Err(e) = core.finish_launch_record(&instance_id, pid).await {
-                tracing::warn!(error = %e, "no se pudo cerrar el registro de la partida");
-            }
-            if let Err(e) = core.record_play_session(&instance_id, seconds).await {
-                tracing::warn!(error = %e, "no se pudo guardar el tiempo de juego");
-            }
+            core.end_watched_session(&instance_id, pid, seconds).await;
             core.inner.games.lock().await.remove(&game_id);
             if crash_report.is_some() || code.is_some_and(|c| c != 0) {
                 core.inner.events.emit(Event::GameCrashed {

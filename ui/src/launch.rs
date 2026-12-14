@@ -3,7 +3,7 @@
 //! Lógica pura: `backend` le pasa los eventos del núcleo y el resultado de
 //! `Core::launch`, y ejecuta los temporizadores que pide.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lcore::events::Event;
 
@@ -78,6 +78,8 @@ pub struct Launches {
     /// Tarea de progreso → instancia que la reclamó.
     task_owner: HashMap<u64, String>,
     games: HashMap<u64, String>,
+    /// Instancias que están «En juego» por una partida de otro proceso (sin evento de fin).
+    external: HashSet<String>,
 }
 
 impl Launches {
@@ -111,6 +113,26 @@ impl Launches {
     pub fn restore(&mut self, id: &str, game_id: u64) {
         self.games.insert(game_id, id.to_owned());
         self.set(id, State { phase: Phase::Running, game_id: Some(game_id), failure: None });
+    }
+
+    /// Partidas vivas que no lanzó esta sesión (otro proceso o una sesión anterior
+    /// de la app), según el núcleo. Las pasa a «En juego» y, cuando una deja de
+    /// estar viva, la devuelve a inactiva: de las que viven en otro proceso no
+    /// llega ningún `GameExited`. Lo que esta sesión lanza o prepara no se toca.
+    pub fn sync_external(&mut self, running: &[String]) {
+        for id in running {
+            if matches!(self.phase(id), Phase::Idle | Phase::Error) {
+                self.set(id, State { phase: Phase::Running, game_id: None, failure: None });
+                self.external.insert(id.clone());
+            }
+        }
+        let gone: Vec<String> = self.external.iter().filter(|id| !running.contains(id)).cloned().collect();
+        for id in gone {
+            self.external.remove(&id);
+            if self.state(&id).phase == Phase::Running && self.state(&id).game_id.is_none() {
+                self.set(&id, State::default());
+            }
+        }
     }
 
     /// Pide lanzar. `false` si ya está en marcha o preparándose.
@@ -396,5 +418,43 @@ mod tests {
         let mut l = Launches::default();
         l.restore("a", 1);
         assert_eq!(l.active(["a", "b"]), Some(("a", Phase::Running)));
+    }
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn partida_de_otro_proceso_en_juego_hasta_que_muere() {
+        let mut l = Launches::default();
+        l.sync_external(&ids(&["a"]));
+        assert_eq!(l.phase("a"), Phase::Running);
+        assert!(!l.begin("a"), "no se puede jugar encima");
+        l.sync_external(&ids(&["a"]));
+        assert_eq!(l.phase("a"), Phase::Running);
+        l.sync_external(&[]);
+        assert_eq!(l.phase("a"), Phase::Idle);
+        assert!(l.begin("a"));
+    }
+
+    #[test]
+    fn la_sincronizacion_no_toca_lo_que_lanza_esta_sesion() {
+        let mut l = Launches::default();
+        // Preparándose y jugando desde aquí: ni la pisa ni la cierra.
+        l.begin("a");
+        l.restore("b", 9);
+        l.sync_external(&ids(&["a"]));
+        assert_eq!(l.phase("a"), Phase::Preparing);
+        l.sync_external(&[]);
+        assert_eq!(l.phase("a"), Phase::Preparing);
+        assert_eq!(l.phase("b"), Phase::Running);
+        // Una partida de otro proceso que esta sesión relevó con la suya sigue en pie.
+        l.sync_external(&ids(&["c"]));
+        l.on_event(&Event::GameExited { game_id: 1, instance_id: "c".into(), code: Some(0), seconds_played: 1 });
+        l.sync_external(&ids(&["c"]));
+        assert_eq!(l.phase("c"), Phase::Running);
+        l.force("c", Phase::Error, None);
+        l.sync_external(&[]);
+        assert_eq!(l.phase("c"), Phase::Error, "un error de esta sesión no lo cierra la sincronización");
     }
 }

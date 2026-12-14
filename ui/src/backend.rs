@@ -53,6 +53,10 @@ pub fn post(f: impl FnOnce(&Controller) + Send + 'static) {
 pub const UPDATE_FIRST_CHECK: Duration = Duration::from_secs(20);
 pub const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
+/// Cada cuánto se miran las partidas vivas de otros procesos (`--detach`, otra
+/// CLI o una sesión anterior de la app): no mandan eventos a esta ventana.
+pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
+
 /// Versión del paquete (`0.1.0.r23`), la pone el empaquetado al compilar;
 /// vacía en las compilaciones propias (como `kPackageVersion`).
 pub const PACKAGE_VERSION: &str = match option_env!("SHARD_VERSION") {
@@ -122,6 +126,16 @@ impl Backend {
     pub fn pump_events(&self) {
         let mut rx = self.core.subscribe();
         let me = self.clone();
+        let core = self.core.clone();
+        self.rt.spawn(async move {
+            loop {
+                match core.external_running_instances().await {
+                    Ok(ids) => post(move |c| c.sync_external_games(&ids)),
+                    Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),
+                }
+                tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;
+            }
+        });
         self.rt.spawn(async move {
             for g in me.core.running_games().await {
                 let (game, id) = (g.game_id, g.instance_id.clone());
