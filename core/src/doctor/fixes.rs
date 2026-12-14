@@ -697,8 +697,6 @@ mod props {
                 (comps, carpetas, hoja) in ruta_y_carpetas(),
             ) {
                 let tmp = tempfile::tempdir().unwrap();
-                let fuera = tmp.path().join("fuera");
-                std::fs::create_dir_all(&fuera).unwrap();
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -736,6 +734,10 @@ mod props {
                         .await
                         .unwrap();
                     let game = core.instance_game_dir(&inst.id).unwrap();
+                    // Hermana de `game` con su nombre como prefijo de texto
+                    // (`game-fuera`): un control por prefijo de texto la daría por dentro.
+                    let fuera = PathBuf::from(format!("{}-fuera", game.display()));
+                    std::fs::create_dir_all(&fuera).unwrap();
                     let mut n = 0;
                     construir(&game, &comps, &carpetas, hoja, &game, &fuera, &mut n);
                     let mut antes = BTreeMap::new();

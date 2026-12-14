@@ -995,7 +995,9 @@ mod tests {
                         .iter()
                         .enumerate()
                     {
-                        write(&d.join("secreto"), format!("secreto{i}").as_bytes());
+                        // 7 bytes, igual que el `size` del índice: así un `..` pasaría
+                        // la verificación de tamaño y se llegaría a copiar.
+                        write(&d.join("secreto"), format!("secret{i}").as_bytes());
                     }
                     preparar_indice(&core, &hashes, es_virtual);
                     let instalado = core.install_version("1.0-raro", Verify::Size).await;
