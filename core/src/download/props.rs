@@ -50,6 +50,20 @@ fn archivos(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Los archivos bajo `dir` que no son uno de los `permitidos` (los destinos).
+/// Si el temporal cambiara de extensión, seguiría contando.
+fn sobrantes(dir: &Path, permitidos: &[PathBuf]) -> Vec<PathBuf> {
+    let mut todos = Vec::new();
+    archivos(dir, &mut todos);
+    todos.retain(|p| !permitidos.contains(p));
+    todos
+}
+
+/// Lo que se espera como mucho de `download_all`: si se pasa, se ha colgado
+/// (p. ej. no aborta las descargas pendientes) y el test falla en vez de
+/// quedarse esperando.
+const LIMITE: Duration = Duration::from_secs(20);
+
 fn partes(dir: &Path) -> Vec<PathBuf> {
     let mut todos = Vec::new();
     archivos(dir, &mut todos);
@@ -132,9 +146,10 @@ proptest! {
     #![proptest_config(config(24))]
 
     /// Pase lo que pase con cada archivo (hash malo, 404, 500, corte), al
-    /// volver `download_all` no queda ningún `.part` y todo destino que
-    /// exista es válido. Si algo falla va de una en una: el aborto de las
-    /// demás lo cubre `abortar_las_colgadas_no_deja_part`.
+    /// volver `download_all` no queda ningún `.part` ni otro archivo que no
+    /// sea un destino, y todo destino que exista es válido. Si algo falla va
+    /// de una en una: el aborto de las demás lo cubre
+    /// `abortar_las_colgadas_no_deja_part`.
     #[test]
     fn download_all_no_deja_part(
         resps in prop::collection::vec(resp(), 1..7),
@@ -166,11 +181,18 @@ proptest! {
                     }
                 })
                 .collect();
-            let res = download_all(&http(dir.path(), false), tasks.clone(), concurrencia, Verify::Full, |_, _| {})
-                .await;
+            let res = tokio::time::timeout(
+                LIMITE,
+                download_all(&http(dir.path(), false), tasks.clone(), concurrencia, Verify::Full, |_, _| {}),
+            )
+            .await;
             (res, dir, tasks)
         });
+        prop_assert!(res.is_ok(), "download_all se colgó");
+        let res = res.unwrap();
+        let dests: Vec<PathBuf> = tasks.iter().map(|t| t.dest.clone()).collect();
         prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        prop_assert_eq!(sobrantes(dir.path(), &dests), Vec::<PathBuf>::new());
         let hay_fallo = resps.iter().any(|r| r.falla());
         prop_assert_eq!(res.is_err(), hay_fallo, "{:?}", res);
         let validos = rt().block_on(async {
@@ -223,8 +245,14 @@ proptest! {
                     size: None,
                 })
                 .collect();
-            download_all(&http(dir.path(), false), tasks, n, Verify::Size, |_, _| {}).await
+            tokio::time::timeout(
+                LIMITE,
+                download_all(&http(dir.path(), false), tasks, n, Verify::Size, |_, _| {}),
+            )
+            .await
         });
+        prop_assert!(res.is_ok(), "download_all se colgó: no abortó las descargas colgadas");
+        let res = res.unwrap();
         prop_assert!(res.is_err(), "{:?}", res);
         prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
         let mut todos = Vec::new();
@@ -265,6 +293,7 @@ proptest! {
             let _ = tokio::time::timeout(Duration::from_millis(ms), fut).await;
         });
         prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        prop_assert_eq!(sobrantes(dir.path(), std::slice::from_ref(&dest)), Vec::<PathBuf>::new());
         if dest.exists() {
             prop_assert_eq!(std::fs::read(&dest).unwrap(), c);
         }

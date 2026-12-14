@@ -152,6 +152,24 @@ const KINDS: &[K] = &[
     K::Other,
 ];
 
+/// Textos que se parecen a «dns error» sin serlo: no dan causa DNS.
+const CASI_DNS: &[&str] = &[
+    "dnsmasq falló",
+    "no es un dns error",
+    "dns error: x",
+    "dns error ",
+    " dns error",
+    "dns  error",
+    "DNS error",
+    "Dns Error",
+    "dns",
+    "error",
+    "dns errors",
+    "adns error",
+    "error de dns",
+    "dns error\n",
+];
+
 fn eslabon() -> impl Strategy<Value = Eslabon> {
     prop_oneof![
         2 => tls(),
@@ -159,6 +177,7 @@ fn eslabon() -> impl Strategy<Value = Eslabon> {
         3 => weird_string()
             .prop_filter("«dns error» tiene su propiedad", |t| t != "dns error")
             .prop_map(Eslabon::Texto),
+        1 => prop::sample::select(CASI_DNS).prop_map(|t| Eslabon::Texto(t.to_owned())),
     ]
 }
 
@@ -236,6 +255,16 @@ proptest! {
         prop_assert_eq!(classify_chain(&*cadena, false), Some(NetCause::Dns));
     }
 
+    /// Un texto que solo se parece a «dns error» (lo contiene, le sobra o le
+    /// falta algo, otra capitalización) en cualquier capa no es DNS.
+    #[test]
+    fn lo_que_se_parece_a_dns_no_es_dns(
+        textos in prop::collection::vec(prop::sample::select(CASI_DNS).prop_map(String::from), 1..5),
+    ) {
+        let cadena = cadena_de_textos(&textos).unwrap();
+        prop_assert_eq!(classify_chain(&*cadena, false), None);
+    }
+
     // --- chain_detail -------------------------------------------------------
 
     /// El detalle lleva el texto de cada eslabón, sin repetir los que ya
@@ -301,7 +330,7 @@ proptest! {
     /// estado (y el host si hay causa) y el detalle es «HTTP <estado> en <url>».
     #[test]
     fn estados_http(
-        status in prop_oneof![any::<u16>(), 400u16..600, prop::sample::select(&[401u16, 403, 404, 429, 500, 503][..])],
+        status in prop_oneof![any::<u16>(), 400u16..600, prop::sample::select(&[401u16, 403, 404, 429, 499, 500, 503, 599, 600][..])],
         host in "[a-z]{1,8}\\.(com|net|org)",
         ruta in "[a-z0-9/]{0,10}",
         valida in any::<bool>(),
@@ -380,7 +409,7 @@ fn causa_por_codigo(_: i32) -> Option<&'static str> {
 fn io_base() -> impl Strategy<Value = io::Error> {
     prop_oneof![
         prop::sample::select(KINDS).prop_map(io::Error::from),
-        (0i32..200).prop_map(io::Error::from_raw_os_error),
+        (0i32..2000).prop_map(io::Error::from_raw_os_error),
         (prop::sample::select(KINDS), "[a-z ]{0,12}").prop_map(|(k, t)| io::Error::new(k, t)),
     ]
 }
@@ -399,12 +428,13 @@ fn envolver(base: io::Error, capas: &[bool]) -> io::Error {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Para todo tipo de error de E/S o código del sistema (0..200), con 0 a
+    /// Para todo tipo de error de E/S o código del sistema (0..2000), con 0 a
     /// 3 capas de `io::Error` alrededor: sin pánico; la causa es la que dice
     /// el tipo o, si no, el código, y envolver no la cambia; el mensaje lleva
-    /// la ruta (o «(ruta desconocida)»); sin causa conserva el texto del
-    /// origen. «Demasiado grande» y «disco lleno» no se confunden: cada tipo
-    /// o código da una sola causa.
+    /// la ruta (o «(ruta desconocida)»), dice lo que corresponde a su causa
+    /// (y nada de las otras); sin causa conserva el texto del origen.
+    /// (`io::Error::from_raw_os_error` ya da un tipo, así que aquí el código
+    /// casi nunca decide: `os_cause` se prueba aparte, con todos los códigos.)
     #[test]
     fn errores_de_disco(
         base in io_base(),
@@ -430,7 +460,42 @@ proptest! {
             prop_assert!(!msg.contains("error de E/S"), "{msg}");
             prop_assert!(!msg.contains("os error"), "{msg}");
         }
+        // El texto corresponde a la causa: dice lo suyo y nada de lo de las otras.
+        for (causa, palabra) in PALABRAS_DE_DISCO {
+            prop_assert_eq!(
+                msg.contains(palabra),
+                esperada == Some(*causa),
+                "{:?} en {:?}, causa {:?}",
+                palabra,
+                msg,
+                esperada
+            );
+        }
         prop_assert!(e.detail().contains(&texto_origen), "{}", e.detail());
+    }
+}
+
+/// Lo que dice el mensaje de cada causa de disco y no dicen los demás.
+const PALABRAS_DE_DISCO: &[(&str, &str)] = &[
+    ("disk_full", "no queda espacio"),
+    ("quota", "cuota"),
+    ("file_too_large", "demasiado grande"),
+    ("permission_denied", "no hay permiso"),
+    ("read_only", "solo lectura"),
+    ("not_found", "no existe"),
+];
+
+/// El respaldo por código del sistema, directo: con un `io::Error` real el
+/// tipo ya decide casi siempre y esta rama no se alcanza. Todos los códigos
+/// de 0 a 5000 (cubre los de Windows, p. ej. 223 y 1295) y los negativos.
+#[test]
+fn el_codigo_del_sistema_da_su_causa() {
+    for codigo in (-5..5000).chain([i32::MAX, i32::MIN]) {
+        assert_eq!(
+            os_cause(codigo).map(IoCause::as_str),
+            causa_por_codigo(codigo),
+            "código {codigo}"
+        );
     }
 }
 
@@ -483,4 +548,178 @@ fn las_causas_son_las_documentadas() {
         en_codigo.insert(par("io", c.as_str()));
     }
     assert_eq!(en_codigo, documentadas);
+}
+
+// --- Errores de red reales ------------------------------------------------------
+
+/// Un fallo de red de verdad, provocado contra un servidor local.
+#[derive(Debug, Clone, Copy)]
+enum Fallo {
+    /// https contra un servidor que habla texto plano.
+    Tls,
+    /// Nadie escucha en ese puerto.
+    Rechazada,
+    /// Un nombre que no existe (`.invalid` nunca se resuelve).
+    Dns,
+    /// El servidor manda unos bytes y se cuelga.
+    Timeout,
+    /// El servidor corta a mitad del cuerpo prometido.
+    Cortado,
+}
+
+const FALLOS: [Fallo; 5] = [
+    Fallo::Tls,
+    Fallo::Rechazada,
+    Fallo::Dns,
+    Fallo::Timeout,
+    Fallo::Cortado,
+];
+
+const HOST_INEXISTENTE: &str = "shard-no-existe.invalid";
+
+/// El error de `reqwest` de ese fallo.
+async fn error_real(fallo: Fallo) -> reqwest::Error {
+    // Solo el fallo por tiempo lleva límite: un DNS lento no debe confundirse con él.
+    let limite = match fallo {
+        Fallo::Timeout => std::time::Duration::from_millis(400),
+        _ => std::time::Duration::from_secs(60),
+    };
+    let cliente = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(limite)
+        .build()
+        .unwrap();
+    match fallo {
+        Fallo::Tls => {
+            let (url, _) = crate::net::servidor_texto_plano().await;
+            cliente.get(url).send().await.unwrap_err()
+        }
+        Fallo::Rechazada => {
+            let puerto = {
+                let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                l.local_addr().unwrap().port()
+            };
+            cliente
+                .get(format!("http://127.0.0.1:{puerto}/"))
+                .send()
+                .await
+                .unwrap_err()
+        }
+        Fallo::Dns => cliente
+            .get(format!("http://{HOST_INEXISTENTE}/"))
+            .send()
+            .await
+            .unwrap_err(),
+        Fallo::Timeout => {
+            let srv = crate::net::servidor::servidor().await;
+            match cliente.get(srv.url("/lento")).send().await {
+                Ok(resp) => resp.bytes().await.unwrap_err(),
+                Err(e) => e,
+            }
+        }
+        Fallo::Cortado => {
+            let srv = crate::net::servidor::servidor().await;
+            let resp = cliente.get(srv.url("/corta/61")).send().await.unwrap();
+            resp.bytes().await.unwrap_err()
+        }
+    }
+}
+
+fn error_de_red(fallo: Fallo) -> Error {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    Error::from(rt.block_on(error_real(fallo)))
+}
+
+/// Los textos de cada eslabón de un error, por fuera primero, bajando
+/// también por los `io::Error` envueltos.
+fn eslabones(e: &(dyn StdError + 'static)) -> Vec<String> {
+    let mut textos = vec![e.to_string()];
+    let mut actual = e;
+    loop {
+        let siguiente = match actual.downcast_ref::<io::Error>() {
+            Some(io) => io.get_ref().map(|i| i as &(dyn StdError + 'static)),
+            None => actual.source(),
+        };
+        let Some(s) = siguiente else { break };
+        textos.push(s.to_string());
+        actual = s;
+    }
+    textos
+}
+
+/// Con un error de red real, el detalle lleva la cadena entera de eslabones
+/// (no solo el mensaje de arriba), en orden y sin repetir ninguno.
+#[test]
+fn el_detalle_de_un_error_de_red_real_lleva_toda_la_cadena() {
+    for fallo in FALLOS {
+        let e = error_de_red(fallo);
+        let Error::Network(red) = &e else {
+            panic!("{fallo:?}: {e:?}")
+        };
+        let textos = eslabones(red);
+        assert!(textos.len() > 1, "{fallo:?}: sin cadena: {textos:?}");
+        let mut esperado: Vec<&str> = Vec::new();
+        for t in &textos {
+            if !t.is_empty() && !esperado.join(": ").contains(t.as_str()) {
+                esperado.push(t);
+            }
+        }
+        let detalle = e.detail();
+        assert_eq!(detalle, esperado.join(": "), "{fallo:?}");
+        // Lo de más abajo no es lo que ya dice el mensaje de arriba.
+        assert!(detalle.len() > textos[0].len(), "{fallo:?}: {detalle}");
+        // El mensaje para el usuario no es el detalle técnico.
+        assert_ne!(e.to_string(), detalle, "{fallo:?}");
+    }
+}
+
+/// Cada causa de red real da su causa y un mensaje que dice lo suyo: el
+/// host, qué pasó y el consejo.
+#[test]
+fn el_mensaje_de_red_corresponde_a_la_causa() {
+    // (fallo, causa, host, palabras del mensaje)
+    let casos: [(Fallo, &str, &str, &[&str]); 5] = [
+        (
+            Fallo::Tls,
+            "tls",
+            "127.0.0.1",
+            &["conexión segura (TLS)", "proxy o cortafuegos"],
+        ),
+        (
+            Fallo::Rechazada,
+            "connect",
+            "127.0.0.1",
+            &["no se pudo conectar", "cortafuegos o el proxy", "--offline"],
+        ),
+        (
+            Fallo::Dns,
+            "dns",
+            HOST_INEXISTENTE,
+            &["(DNS)", "el DNS funciona", "--offline"],
+        ),
+        (
+            Fallo::Timeout,
+            "timeout",
+            "127.0.0.1",
+            &["tardó demasiado", "vuelve a intentarlo", "--offline"],
+        ),
+        (
+            Fallo::Cortado,
+            "interrupted",
+            "127.0.0.1",
+            &["se cortó a medias", "vuelve a intentarlo"],
+        ),
+    ];
+    for (fallo, causa, host, palabras) in casos {
+        let e = error_de_red(fallo);
+        assert_eq!(e.cause(), Some(causa), "{fallo:?}: {}", e.detail());
+        let msg = e.to_string();
+        assert!(msg.contains(host), "{fallo:?}: sin el host {host}: {msg}");
+        for p in palabras {
+            assert!(msg.contains(p), "{fallo:?}: sin {p:?}: {msg}");
+        }
+    }
 }

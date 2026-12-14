@@ -6,8 +6,6 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use proptest::prelude::*;
-use proptest::test_runner::{Config, RngSeed};
 use serde_json::Value;
 
 fn shard(data: &Path, args: &[&str]) -> Output {
@@ -64,10 +62,7 @@ fn sin_certificados_una_orden_de_red_explica_que_hacer() {
     let out = shard(dir.path(), &["-v", "version", "list"]);
     assert_eq!(out.status.code(), Some(5));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("error: no se pudieron cargar los certificados"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("error: no se pudieron cargar los certificados"), "{stderr}");
     assert!(stderr.contains("detalle: "), "{stderr}");
 }
 
@@ -113,51 +108,59 @@ fn shard_con(data: &Path, certs: Certs, args: &[&str]) -> Output {
         .expect("arranca shard")
 }
 
-proptest! {
-    #![proptest_config(Config {
-        cases: 12,
-        rng_seed: RngSeed::Fixed(0x53_4841_5244),
-        failure_persistence: None,
-        ..Config::default()
-    })]
+const CERTS: [Certs; 3] = [Certs::Nada, Certs::Basura, Certs::Vacio];
 
-    /// Sin ningún certificado cargado (de la forma que sea), lo que no usa la
-    /// red sale bien y de lo que sí la usa solo falla la petición: con
-    /// `no_ca_certs`, y con `--offline` es «sin conexión», no un error de red.
-    #[test]
-    fn sin_certificados_solo_falla_la_peticion_real(
-        certs in prop::sample::select(&[Certs::Nada, Certs::Basura, Certs::Vacio][..]),
-        orden in prop::sample::select(&[
-            Orden::Paths,
-            Orden::InstanciasSinRed,
-            Orden::InstanciasConRedPermitida,
-            Orden::VersionesSinRed,
-            Orden::VersionesConRed,
-        ][..]),
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let args: &[&str] = match orden {
-            Orden::Paths => &["paths"],
-            Orden::InstanciasSinRed => &["--offline", "--json", "instance", "list"],
-            Orden::InstanciasConRedPermitida => &["--json", "instance", "list"],
-            Orden::VersionesSinRed => &["--offline", "--json", "version", "list"],
-            Orden::VersionesConRed => &["--json", "version", "list"],
-        };
-        let out = shard_con(dir.path(), certs, args);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        match orden {
-            Orden::Paths | Orden::InstanciasSinRed | Orden::InstanciasConRedPermitida => {
-                prop_assert_eq!(out.status.code(), Some(0), "{}", stderr);
-            }
-            Orden::VersionesSinRed | Orden::VersionesConRed => {
-                let body: Value = serde_json::from_slice(&out.stdout).expect("JSON de error");
-                let (error, causa) = match orden {
-                    Orden::VersionesSinRed => ("offline", Value::Null),
-                    _ => ("network", Value::from("no_ca_certs")),
-                };
-                prop_assert_eq!(&body["error"], error, "{}", body);
-                prop_assert_eq!(&body["cause"], &causa, "{}", body);
-                prop_assert_eq!(out.status.code(), Some(5));
+const ORDENES: [Orden; 5] = [
+    Orden::Paths,
+    Orden::InstanciasSinRed,
+    Orden::InstanciasConRedPermitida,
+    Orden::VersionesSinRed,
+    Orden::VersionesConRed,
+];
+
+/// Sin ningún certificado cargado (de la forma que sea), lo que no usa la
+/// red sale bien y de lo que sí la usa solo falla la petición: con
+/// `no_ca_certs`, y con `--offline` es «sin conexión», no un error de red.
+/// Se prueban las 15 combinaciones (3 formas de no tener certificados por 5
+/// órdenes), no una muestra.
+#[test]
+fn sin_certificados_solo_falla_la_peticion_real() {
+    for certs in CERTS {
+        for orden in ORDENES {
+            let caso = format!("{certs:?} + {orden:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let args: &[&str] = match orden {
+                Orden::Paths => &["paths"],
+                Orden::InstanciasSinRed => &["--offline", "--json", "instance", "list"],
+                Orden::InstanciasConRedPermitida => &["--json", "instance", "list"],
+                Orden::VersionesSinRed => &["--offline", "--json", "version", "list"],
+                Orden::VersionesConRed => &["--json", "version", "list"],
+            };
+            let out = shard_con(dir.path(), certs, args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            match orden {
+                Orden::Paths | Orden::InstanciasSinRed | Orden::InstanciasConRedPermitida => {
+                    assert_eq!(out.status.code(), Some(0), "{caso}: {stderr}");
+                }
+                Orden::VersionesSinRed | Orden::VersionesConRed => {
+                    let body: Value = serde_json::from_slice(&out.stdout).expect("JSON de error");
+                    let (error, causa) = match orden {
+                        Orden::VersionesSinRed => ("offline", Value::Null),
+                        _ => ("network", Value::from("no_ca_certs")),
+                    };
+                    assert_eq!(body["error"], error, "{caso}: {body}");
+                    assert_eq!(body["cause"], causa, "{caso}: {body}");
+                    assert_eq!(out.status.code(), Some(5), "{caso}");
+                    if error == "network" {
+                        // El mensaje explica qué hacer, no solo la causa.
+                        let msg = body["message"].as_str().unwrap_or_default();
+                        assert!(msg.contains("certificados"), "{caso}: {body}");
+                        assert!(
+                            msg.contains("ca-certificates") || msg.contains("certificados raíz"),
+                            "{caso}: {body}"
+                        );
+                    }
+                }
             }
         }
     }

@@ -42,46 +42,51 @@ fn cuerpo_que_no_encaja() -> impl Strategy<Value = String> {
     })
 }
 
+/// Un error de TLS (https contra un servidor en texto plano) cuesta una
+/// sola conexión, con cualquier política de reintentos y por cualquier
+/// camino: `send`, `get_json`, `download_one` o `download_sha256`. Se
+/// enumeran los cuatro caminos con 1 a 5 intentos (no se muestrean: un
+/// camino sin cubrir dejaría pasar el mismo bug en él).
+#[test]
+fn un_error_de_tls_cuesta_una_conexion() {
+    for camino in 0u8..4 {
+        for intentos in 1u32..=5 {
+            let dir = tempfile::tempdir().unwrap();
+            let (err, conexiones) = rt().block_on(async {
+                let (url, cuenta) = servidor_texto_plano().await;
+                let http =
+                    Http::new(dir.path().join("cache"), false).with_retry(politica(intentos));
+                let err = match camino {
+                    0 => http.send(|c| c.get(&url)).await.map(|_| ()).unwrap_err(),
+                    1 => http.get_json::<serde_json::Value>(&url).await.unwrap_err(),
+                    2 => {
+                        let task = DownloadTask {
+                            url: url.clone(),
+                            dest: dir.path().join("a.jar"),
+                            sha1: None,
+                            size: None,
+                        };
+                        download_one(&http, &task).await.unwrap_err()
+                    }
+                    _ => {
+                        let file = Sha256File { url: &url, sha256: "00", size: None };
+                        download_sha256(&http, &file, &dir.path().join("b.bin"), |_, _| {})
+                            .await
+                            .unwrap_err()
+                    }
+                };
+                (err, cuenta.load(std::sync::atomic::Ordering::SeqCst))
+            });
+            let caso = format!("camino {camino}, {intentos} intentos");
+            assert_eq!(err.kind(), "network", "{caso}");
+            assert_eq!(err.cause(), Some("tls"), "{caso}: {}", err.detail());
+            assert_eq!(conexiones, 1, "{caso}");
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(config(12))]
-
-    /// Un error de TLS (https contra un servidor en texto plano) cuesta una
-    /// sola conexión, con cualquier política de reintentos y por cualquier
-    /// camino: `send`, `get_json`, `download_one` o `download_sha256`.
-    #[test]
-    fn un_error_de_tls_cuesta_una_conexion(
-        intentos in 1u32..6,
-        camino in 0u8..4,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let (err, conexiones) = rt().block_on(async {
-            let (url, cuenta) = servidor_texto_plano().await;
-            let http = Http::new(dir.path().join("cache"), false).with_retry(politica(intentos));
-            let err = match camino {
-                0 => http.send(|c| c.get(&url)).await.map(|_| ()).unwrap_err(),
-                1 => http.get_json::<serde_json::Value>(&url).await.unwrap_err(),
-                2 => {
-                    let task = DownloadTask {
-                        url: url.clone(),
-                        dest: dir.path().join("a.jar"),
-                        sha1: None,
-                        size: None,
-                    };
-                    download_one(&http, &task).await.unwrap_err()
-                }
-                _ => {
-                    let file = Sha256File { url: &url, sha256: "00", size: None };
-                    download_sha256(&http, &file, &dir.path().join("b.bin"), |_, _| {})
-                        .await
-                        .unwrap_err()
-                }
-            };
-            (err, cuenta.load(std::sync::atomic::Ordering::SeqCst))
-        });
-        prop_assert_eq!(err.kind(), "network");
-        prop_assert_eq!(err.cause(), Some("tls"), "{}", err.detail());
-        prop_assert_eq!(conexiones, 1);
-    }
 
     /// Un cuerpo que llega entero pero no es el JSON esperado no es una
     /// descarga cortada: sin causa (`cause` ausente), ni una palabra de
