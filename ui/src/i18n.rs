@@ -392,6 +392,143 @@ mod tests {
         assert_eq!(keys, ["1:copied", "2:settingsJava", "4:saved", "4:trashDaysLeft.zero"]);
     }
 
+    // --- Argumentos que pasa Rust a cada texto -----------------------------------
+
+    /// Nombres que el código pasa a la clave que acaba en `after` (justo tras
+    /// su literal): `("nombre", …)` de `fill(…, &[…])` y `.replace("{nombre}", …)`.
+    /// Sigue la cadena (`text(…).replace(…)`) y el `fill(…)` que la envuelve; se
+    /// para en `;` o en la clave siguiente.
+    fn args_pasados(after: &str) -> Vec<String> {
+        let mut end = after.len();
+        let (mut depth, mut chars) = (0i32, after.char_indices().peekable());
+        while let Some((i, c)) = chars.next() {
+            match c {
+                ';' => end = i,
+                '"' => {
+                    // Un literal: si es otra clave, aquí acaba el trozo.
+                    let lit: String = chars.by_ref().map(|(_, c)| c).take_while(|c| *c != '"').collect();
+                    if lit.starts_with(|c: char| c.is_ascii_lowercase()) && lit.chars().any(|c| c.is_ascii_uppercase()) && lit.chars().all(char::is_alphanumeric) {
+                        end = i;
+                    }
+                }
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth -= 1;
+                    let next = chars.clone().map(|(_, c)| c).find(|c| !c.is_whitespace());
+                    if depth < -1 || (depth == -1 && !matches!(next, Some('.' | ','))) {
+                        end = i;
+                    }
+                }
+                _ => {}
+            }
+            if end != after.len() {
+                break;
+            }
+        }
+        let span = &after[..end];
+        let mut out = Vec::new();
+        // Las tuplas `("nombre", …)` cuentan solo dentro de `&[…]`: antes de
+        // eso son las del `match` de al lado.
+        let lista = span.find("&[").unwrap_or(span.len());
+        for (i, _) in span.match_indices("(\"").filter(|(i, _)| *i > lista) {
+            let rest = &span[i + 2..];
+            if let Some(j) = rest.find("\",") && rest[..j].chars().all(|c| c.is_ascii_alphanumeric()) && j > 0 {
+                out.push(rest[..j].to_owned());
+            }
+        }
+        for (i, _) in span.match_indices("replace(\"{") {
+            let rest = &span[i + 10..];
+            if let Some(j) = rest.find("}\"") {
+                out.push(rest[..j].to_owned());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn args_pasados_reconoce_las_formas_de_uso() {
+        assert_eq!(args_pasados("), &[(\"code\", &c.to_string())]);\nlet x = 1;"), ["code"]);
+        assert_eq!(args_pasados(").replace(\"{a}\", x).replace(\"{b}\", y);\nz(\"{c}\")"), ["a", "b"]);
+        assert_eq!(args_pasados("), &[(\"n\", &v)]), other: 1,"), ["n"]);
+        // Las tuplas de un `match` de al lado no son argumentos.
+        assert_eq!(args_pasados(",\n(\"network\", \"dns\") => \"errNetDns\","), Vec::<String>::new());
+        assert_eq!(args_pasados("), x: text(l, \"otraClave\").replace(\"{ajeno}\", y)"), Vec::<String>::new());
+    }
+
+    /// Argumentos que `src` pasa a un texto y que ese texto no tiene, en
+    /// `(líneas con argumentos, errores)`.
+    fn argumentos_de_mas(src: &str, shown: &str, tablas: &[(&str, HashMap<String, String>)]) -> (usize, Vec<String>) {
+        let src = src.replace("\r\n", "\n");
+        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let (mut errs, mut con_args, mut offset) = (Vec::new(), 0, 0);
+        for (n, line) in code.lines().enumerate() {
+            let start = offset;
+            offset += line.len() + 1;
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for (i, _) in line.match_indices('"') {
+                // Solo si este `"` abre el literal (y no lo cierra).
+                if line[..i].matches('"').count() % 2 == 1 {
+                    continue;
+                }
+                let after = &code[start + i + 1..];
+                let Some(j) = after.find('"') else { continue };
+                let key = &after[..j];
+                if !(key.starts_with(|c: char| c.is_ascii_lowercase()) && key.chars().any(|c| c.is_ascii_uppercase()) && key.chars().all(char::is_alphanumeric)) {
+                    continue;
+                }
+                let args = args_pasados(&after[j + 1..]);
+                con_args += args.len().min(1);
+                for (lang, t) in tablas {
+                    let Some(msg) = t.get(key) else { continue }; // lo cuenta otro test
+                    let f = crate::arb::firma(msg).unwrap();
+                    let conoce = |a: &String| f.args.contains(a) || f.plurales.iter().any(|(v, casos)| v == a || casos.values().any(|s| s.contains(a)));
+                    for a in args.iter().filter(|a| !conoce(a)) {
+                        errs.push(format!("{shown}:{}: «{key}» recibe «{a}» y app_{lang}.arb ({}) no lo tiene: {msg}", n + 1, donde(lang, key)));
+                    }
+                }
+            }
+        }
+        (con_args, errs)
+    }
+
+    fn tablas() -> Vec<(&'static str, HashMap<String, String>)> {
+        LANGS.iter().map(|l| (*l, arb(l).into_iter().collect())).collect()
+    }
+
+    #[test]
+    fn argumentos_de_mas_encuentra_un_marcador_que_no_existe() {
+        // `createDone` lleva `{name}`; con `{nombre}` la pantalla enseñaría «{name}».
+        let mal = "x.toast(&fill(i18n::text(l, \"createDone\"), &[(\"nombre\", &n)]));\n";
+        let bien = "x.toast(&fill(i18n::text(l, \"createDone\"), &[(\"name\", &n)]));\n";
+        let (usos, errs) = argumentos_de_mas(mal, "mal.rs", &tablas());
+        assert_eq!(usos, 1);
+        assert_eq!(errs.len(), 2, "uno por idioma: {errs:?}");
+        assert!(errs[0].starts_with("mal.rs:1: «createDone» recibe «nombre»"), "{}", errs[0]);
+        assert_eq!(argumentos_de_mas(bien, "bien.rs", &tablas()), (1, vec![]));
+    }
+
+    /// Todo argumento que Rust pasa a un texto existe como marcador en ese
+    /// texto, en los dos idiomas: si no, la pantalla enseñaría «{name}» tal cual.
+    #[test]
+    fn rust_pasa_solo_los_argumentos_que_tiene_cada_texto() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_sources(&root.join("src"), &mut files);
+        let tablas = tablas();
+        let (mut errs, mut con_args) = (Vec::new(), 0);
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap();
+            let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            let (usos, e) = argumentos_de_mas(&src, &shown, &tablas);
+            con_args += usos;
+            errs.extend(e);
+        }
+        assert!(con_args > 30, "solo {con_args} usos con argumentos: ¿cambió la forma de llamar?");
+        sin_errores("argumentos que el texto no tiene", errs);
+    }
+
     // --- Texto en duro en los .slint ------------------------------------------
 
     /// Literales con letras que se dejan en los .slint a propósito.

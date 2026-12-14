@@ -294,7 +294,7 @@ impl InstanceDetail {
                     self.close();
                 }
             }
-            Err(_) => self.ctl.toast(&i18n::text(&lang, "errGeneric"), true),
+            Err(f) => self.ctl.toast(&f.message, true),
         }
     }
 
