@@ -464,6 +464,15 @@ impl Core {
             tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
         }
         let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
+        // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
+        // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
+        // de abrir el juego, así la ventana pasa de minutos a milisegundos. Entre esta
+        // comprobación y el `.last_launch.json` de más abajo queda una ventana entre
+        // procesos (dos lanzamientos que lleguen aquí a la vez); cerrarla del todo
+        // pide un candado de archivo por instancia.
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");

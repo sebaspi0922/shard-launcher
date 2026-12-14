@@ -2,7 +2,8 @@
 //! fase) para toda partida viva de la instancia, también la que no lanzó esta
 //! sesión: una de la sesión anterior de la app o la de `shard launch --detach`.
 //! Y vuelve a inactivo cuando esa partida termina, sin que llegue ningún
-//! evento (viven en otro proceso).
+//! evento (viven en otro proceso). Y al morir, la lista recoge el tiempo jugado
+//! y la última partida, que nadie más iba a sumar en esta sesión.
 //!
 //! Solo en Unix: hace falta un proceso con el `game_dir` en la línea de
 //! comandos, y con `sh` es trivial. Un solo `#[test]` (el backend de pruebas de
@@ -66,12 +67,15 @@ impl Drop for Juego {
 }
 
 /// Abre un juego «de otro proceso»: vivo, con el `game_dir` en su línea de
-/// comandos y registrado como abierto en `.last_launch.json`.
-fn abrir_juego_ajeno(rt: &tokio::runtime::Runtime, core: &Core, id: &str) -> Juego {
+/// comandos y registrado como abierto en `.last_launch.json`, desde hace `hace` segundos.
+fn abrir_juego_ajeno(rt: &tokio::runtime::Runtime, core: &Core, id: &str, hace: u64) -> Juego {
     let game_dir = core.instance_game_dir(id).unwrap();
     // `; :` evita que el shell haga exec de sleep y pierda el argumento.
     let juego = Juego(std::process::Command::new("sh").args(["-c", "sleep 60; :"]).arg(&game_dir).spawn().unwrap());
-    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - hace;
+    // El final de una partida que nadie vigiló se estima con la última escritura del log.
+    std::fs::create_dir_all(game_dir.join("logs")).unwrap();
+    std::fs::write(game_dir.join("logs/latest.log"), "[Render thread/INFO]: listo\n").unwrap();
     let record = format!(r#"{{"started_at":{started},"pid":{},"running":true}}"#, juego.0.id());
     std::fs::write(core.instance_dir(id).unwrap().join(".last_launch.json"), record).unwrap();
     // `spawn` vuelve antes de que el kernel publique los argumentos del exec.
@@ -109,7 +113,7 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     };
     let (a, b) = (nueva("A"), nueva("B"));
     // La partida de A viene de una sesión anterior: ya está viva al abrir la app.
-    let juego_a = abrir_juego_ajeno(&rt, &core, &a);
+    let juego_a = abrir_juego_ajeno(&rt, &core, &a, 600);
 
     let ui = MainWindow::new().unwrap();
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
@@ -131,9 +135,15 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     drop(juego_a);
     let (f, a2) = (fase.clone(), a.clone());
     wait("A inactiva al cerrarse", move || f(&a2) == Phase::Idle);
+    // Y la lista ya muestra los ~10 minutos jugados y la última partida.
+    let (ctl2, a2) = (ctl.clone(), a.clone());
+    wait("tiempo jugado de A", move || {
+        let m = ctl2.model.borrow();
+        m.by_id(&a2).is_some_and(|r| r.playtime_seconds >= 590 && r.last_played.is_some())
+    });
 
     // `shard launch B --detach` con la app abierta.
-    let juego_b = abrir_juego_ajeno(&rt, &core, &b);
+    let juego_b = abrir_juego_ajeno(&rt, &core, &b, 60);
     let (f, b2) = (fase.clone(), b.clone());
     wait("B en juego tras --detach", move || f(&b2) == Phase::Running);
     assert_eq!(fase(&a), Phase::Idle);

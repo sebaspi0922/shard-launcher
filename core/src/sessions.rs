@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Result;
+use crate::{Error, Result};
 use crate::fsutil::{now_secs, read_json, write_json};
 use crate::launcher::Core;
 
@@ -84,14 +84,26 @@ impl Core {
 
     /// Instancias con una partida viva que este proceso no vigila: las de otro
     /// proceso o de una sesión anterior de la app. No llegan como eventos, así
-    /// que la UI las consulta.
+    /// que la UI las consulta cada pocos segundos: solo mira los nombres de las
+    /// carpetas y su `.last_launch.json`, sin leer ni parsear los `instance.json`
+    /// (y sin avisar de los que estén rotos).
     pub async fn external_running_instances(&self) -> Result<Vec<String>> {
+        let dir = self.paths().instances_dir();
+        let mut entries = match tokio::fs::read_dir(&dir).await {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(Error::io(&dir, e)),
+        };
         let mut ids = Vec::new();
-        for instance in self.list_instances().await? {
-            if !self.watched_here(&instance.id).await && self.recorded_running(&instance.id).await {
-                ids.push(instance.id);
+        while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
+            let Ok(id) = entry.file_name().into_string() else {
+                continue;
+            };
+            if !self.watched_here(&id).await && self.recorded_running(&id).await {
+                ids.push(id);
             }
         }
+        ids.sort();
         Ok(ids)
     }
 
@@ -650,8 +662,26 @@ mod tests {
         let fin = LaunchRecord { running: false, ended_at: Some(started + 1), ..abierta(started, Some(hijo.0.id())) };
         core.write_launch_record(&cerrada, &fin).await.unwrap();
 
-        assert_eq!(core.external_running_instances().await.unwrap(), [viva.clone()]);
+        assert_eq!(core.external_running_instances().await.unwrap(), std::slice::from_ref(&viva));
         drop(hijo);
         assert!(core.external_running_instances().await.unwrap().is_empty());
+    }
+
+    /// El sondeo de la UI (cada pocos segundos, para siempre) no depende de que
+    /// los `instance.json` se puedan leer: un archivo roto no lo frena.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn el_sondeo_de_partidas_ajenas_ignora_archivos_rotos_y_sueltos() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let viva = nueva_instancia(&core, "Viva").await;
+        let rota = nueva_instancia(&core, "Rota").await;
+        let hijo = juego_vivo(&core.instance_game_dir(&viva).unwrap());
+        core.write_launch_record(&viva, &abierta(now_secs() - 60, Some(hijo.0.id()))).await.unwrap();
+        std::fs::write(core.instance_dir(&rota).unwrap().join("instance.json"), "{ esto no es json").unwrap();
+        // Un archivo suelto en la carpeta de instancias tampoco cuenta.
+        std::fs::write(core.paths().instances_dir().join("suelto.txt"), "x").unwrap();
+
+        assert_eq!(core.external_running_instances().await.unwrap(), [viva]);
     }
 }

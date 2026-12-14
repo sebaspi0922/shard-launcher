@@ -127,10 +127,24 @@ impl Backend {
         let mut rx = self.core.subscribe();
         let me = self.clone();
         let core = self.core.clone();
+        let reloader = self.clone();
         self.rt.spawn(async move {
+            let mut antes: Vec<String> = Vec::new();
             loop {
                 match core.external_running_instances().await {
-                    Ok(ids) => post(move |c| c.sync_external_games(&ids)),
+                    Ok(ids) => {
+                        // Murió una partida de otro proceso: nadie suma aquí su tiempo
+                        // ni avisa con un evento, así que se cierra su registro y se
+                        // recarga para que la lista muestre el tiempo y la última partida.
+                        if antes.iter().any(|id| !ids.contains(id)) {
+                            if let Err(e) = core.reconcile_sessions().await {
+                                tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
+                            }
+                            reloader.load();
+                        }
+                        antes.clone_from(&ids);
+                        post(move |c| c.sync_external_games(&ids));
+                    }
                     Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),
                 }
                 tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;

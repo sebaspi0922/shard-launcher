@@ -119,11 +119,14 @@ impl Launches {
     /// de la app), según el núcleo. Las pasa a «En juego» y, cuando una deja de
     /// estar viva, la devuelve a inactiva: de las que viven en otro proceso no
     /// llega ningún `GameExited`. Lo que esta sesión lanza o prepara no se toca.
-    pub fn sync_external(&mut self, running: &[String]) {
+    /// Devuelve `true` si cambió alguna fase (si no, no hay nada que repintar).
+    pub fn sync_external(&mut self, running: &[String]) -> bool {
+        let mut changed = false;
         for id in running {
             if matches!(self.phase(id), Phase::Idle | Phase::Error) {
                 self.set(id, State { phase: Phase::Running, game_id: None, failure: None });
                 self.external.insert(id.clone());
+                changed = true;
             }
         }
         let gone: Vec<String> = self.external.iter().filter(|id| !running.contains(id)).cloned().collect();
@@ -131,8 +134,10 @@ impl Launches {
             self.external.remove(&id);
             if self.state(&id).phase == Phase::Running && self.state(&id).game_id.is_none() {
                 self.set(&id, State::default());
+                changed = true;
             }
         }
+        changed
     }
 
     /// Pide lanzar. `false` si ya está en marcha o preparándose.
@@ -427,13 +432,14 @@ mod tests {
     #[test]
     fn partida_de_otro_proceso_en_juego_hasta_que_muere() {
         let mut l = Launches::default();
-        l.sync_external(&ids(&["a"]));
+        assert!(l.sync_external(&ids(&["a"])));
         assert_eq!(l.phase("a"), Phase::Running);
         assert!(!l.begin("a"), "no se puede jugar encima");
-        l.sync_external(&ids(&["a"]));
+        assert!(!l.sync_external(&ids(&["a"])), "sin cambios no hay nada que repintar");
         assert_eq!(l.phase("a"), Phase::Running);
-        l.sync_external(&[]);
+        assert!(l.sync_external(&[]));
         assert_eq!(l.phase("a"), Phase::Idle);
+        assert!(!l.sync_external(&[]));
         assert!(l.begin("a"));
     }
 
@@ -443,18 +449,18 @@ mod tests {
         // Preparándose y jugando desde aquí: ni la pisa ni la cierra.
         l.begin("a");
         l.restore("b", 9);
-        l.sync_external(&ids(&["a"]));
+        assert!(!l.sync_external(&ids(&["a"])));
         assert_eq!(l.phase("a"), Phase::Preparing);
-        l.sync_external(&[]);
+        assert!(!l.sync_external(&[]));
         assert_eq!(l.phase("a"), Phase::Preparing);
         assert_eq!(l.phase("b"), Phase::Running);
         // Una partida de otro proceso que esta sesión relevó con la suya sigue en pie.
-        l.sync_external(&ids(&["c"]));
+        assert!(l.sync_external(&ids(&["c"])));
         l.on_event(&Event::GameExited { game_id: 1, instance_id: "c".into(), code: Some(0), seconds_played: 1 });
         l.sync_external(&ids(&["c"]));
         assert_eq!(l.phase("c"), Phase::Running);
         l.force("c", Phase::Error, None);
-        l.sync_external(&[]);
+        assert!(!l.sync_external(&[]));
         assert_eq!(l.phase("c"), Phase::Error, "un error de esta sesión no lo cierra la sincronización");
     }
 }
