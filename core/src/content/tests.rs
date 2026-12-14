@@ -3190,3 +3190,5 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert_eq!(mods_con_bytes(&env, &inst), antes);
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
+
+mod props;

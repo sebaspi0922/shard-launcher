@@ -254,6 +254,11 @@ pub struct InstContent {
     icons: RefCell<HashMap<String, String>>,
     /// Imagen por URL (`None` = pedida o sin imagen: icono del tipo).
     images: RefCell<HashMap<String, Option<Image>>>,
+    /// URL de imagen pedidas que aún no respondieron (`images` no distingue
+    /// «pedida» de «sin imagen»). Solo para el sello `loaded`.
+    inflight: RefCell<HashSet<String>>,
+    /// La lista de iconos llegó y falta el sello `loaded` (ver `stamp_loaded`).
+    loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
     updates_loading: Cell<bool>,
     filter: Cell<Filter>,
@@ -287,6 +292,8 @@ impl InstContent {
             load: RefCell::new(Load::Loading),
             icons: RefCell::default(),
             images: RefCell::default(),
+            inflight: RefCell::default(),
+            loaded_due: Cell::new(false),
             updates: RefCell::default(),
             updates_loading: Cell::new(false),
             filter: Cell::new(Filter::All),
@@ -360,6 +367,7 @@ impl InstContent {
         self.items.borrow_mut().clear();
         *self.load.borrow_mut() = Load::Loading;
         self.icons.borrow_mut().clear();
+        self.loaded_due.set(false);
         self.updates.borrow_mut().clear();
         self.filter.set(Filter::All);
         self.query.borrow_mut().clear();
@@ -400,6 +408,7 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
+        crate::stamp!("listed", "tab=contenido n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 *self.items.borrow_mut() = list;
@@ -420,20 +429,42 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
+        let timing = crate::timing::enabled();
         for (_, url) in &icons {
             if !self.images.borrow().contains_key(url) {
                 self.images.borrow_mut().insert(url.clone(), None);
+                if timing {
+                    self.inflight.borrow_mut().insert(url.clone());
+                }
                 self.actions.icon_image(url);
             }
         }
+        crate::stamp!("icons_list", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
+        if timing {
+            self.loaded_due.set(true);
+            self.stamp_loaded();
+        }
+    }
+
+    /// Sello `loaded`: la lista de iconos ya llegó y no queda ninguna imagen
+    /// por responder (al instante si no había nada que pedir).
+    fn stamp_loaded(&self) {
+        if self.loaded_due.get() && self.inflight.borrow().is_empty() {
+            self.loaded_due.set(false);
+            crate::stamp!("loaded", "tab=contenido n={}", self.icons.borrow().len());
+        }
     }
 
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         self.images.borrow_mut().insert(url.to_owned(), px.map(Image::from_rgba8));
         self.refresh();
+        if crate::timing::enabled() {
+            self.inflight.borrow_mut().remove(url);
+            self.stamp_loaded();
+        }
     }
 
     /// Resultado de [`ContentActions::check_updates`] (un error = sin avisos).

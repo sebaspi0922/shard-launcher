@@ -403,9 +403,8 @@ impl Core {
                 // Ya activado (un diagnóstico viejo): no hay nada que respaldar.
                 if changes || !found {
                     pre.before_touching().await?;
-                    tokio::fs::write(&path, lines.join("\n") + "\n")
-                        .await
-                        .map_err(|e| Error::io(&path, e))?;
+                    crate::fsutil::write_atomic(&path, (lines.join("\n") + "\n").as_bytes())
+                        .await?;
                 }
                 Ok(format!("Resource pack {name} activado en options.txt."))
             }
@@ -448,9 +447,8 @@ impl Core {
                             })
                             .collect();
                         pre.before_touching().await?;
-                        tokio::fs::write(&path, new.join("\n") + "\n")
-                            .await
-                            .map_err(|e| Error::io(&path, e))?;
+                        crate::fsutil::write_atomic(&path, (new.join("\n") + "\n").as_bytes())
+                            .await?;
                     }
                     changed.push(rel);
                 }

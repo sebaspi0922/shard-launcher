@@ -545,3 +545,6 @@ mod tests {
         assert!(!with_a.is_subset(&baseline));
     }
 }
+
+#[cfg(test)]
+mod props;
