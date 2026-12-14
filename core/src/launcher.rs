@@ -67,7 +67,7 @@ impl Core {
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
         }
-        Ok(Self {
+        let core = Self {
             inner: Arc::new(Inner {
                 paths,
                 settings: RwLock::new(settings),
@@ -80,7 +80,13 @@ impl Core {
                 games: Mutex::new(HashMap::new()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
             }),
-        })
+        };
+        // Una recuperación de la papelera que murió a medias se devuelve entera (ver
+        // `restore_instance`). Es un arreglo de oficio: un error aquí no impide abrir.
+        let _ = core
+            .recover_interrupted_restores(crate::instance::LOCK_STALE)
+            .await;
+        Ok(core)
     }
 
     pub fn paths(&self) -> &Paths {
