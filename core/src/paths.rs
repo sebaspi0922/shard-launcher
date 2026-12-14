@@ -81,10 +81,6 @@ impl Paths {
         self.root.join("cache").join("http")
     }
 
-    pub fn meta_dir(&self) -> PathBuf {
-        self.root.join("meta")
-    }
-
     pub fn versions_dir(&self) -> PathBuf {
         self.root.join("versions")
     }
@@ -265,6 +261,47 @@ mod props {
                 let base = base();
                 let joined = base.join(n);
                 prop_assert_eq!(joined.parent(), Some(base.as_path()));
+            }
+        }
+
+        /// Lo que `is_plain_relative` acepta, unido a una base, queda dentro de
+        /// ella y solo añade nombres normales (en Windows, sin cambiar de unidad).
+        #[test]
+        fn plana_implica_dentro_de_la_base(rel in prop_oneof![tricky_path(), "\\PC{0,30}"]) {
+            let p = Path::new(&rel);
+            if is_plain_relative(p) {
+                let base = base();
+                let joined = base.join(p);
+                let tail = joined.strip_prefix(&base).expect("dentro de la base");
+                prop_assert!(tail.components().all(|c| matches!(c, Component::Normal(_))));
+                prop_assert_eq!(
+                    joined.components().count(),
+                    base.components().count() + p.components().count()
+                );
+            }
+        }
+
+        /// Una unidad de Windows en cualquier posición de la ruta (`a/C:/x`,
+        /// `C:x`, `a/c:..`) no hace que `safe_join` salga de la base.
+        #[test]
+        fn una_unidad_en_medio_no_sale_de_la_base(
+            antes in prop::collection::vec("[a-z]{1,3}", 0..3),
+            unidad in prop::sample::select(
+                &["C:", "c:", "D:", "C:x", "c:..", "C:\\x", "\\\\?\\C:", "C:/"][..],
+            ),
+            despues in prop::collection::vec("[a-z]{1,3}", 0..3),
+        ) {
+            let rel: Vec<&str> = antes
+                .iter()
+                .map(String::as_str)
+                .chain([unidad])
+                .chain(despues.iter().map(String::as_str))
+                .collect();
+            let rel = rel.join("/");
+            let base = base();
+            if let Ok(out) = safe_join(&base, &rel) {
+                let tail = out.strip_prefix(&base).expect("dentro de la base");
+                prop_assert!(tail.components().all(|c| matches!(c, Component::Normal(_))));
             }
         }
     }

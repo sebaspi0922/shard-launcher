@@ -59,12 +59,31 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
+/// Ejecuta `f` en un hilo bloqueante. Si la tarea se interrumpe (pánico o
+/// cancelación) devuelve `Error::InvalidInput("tarea interrumpida: ..")`.
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+}
+
 /// Segundos desde la época Unix.
 pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Segundos Unix de la fecha de modificación; `None` si no se sabe o es
+/// anterior a la época.
+pub(crate) fn mtime_secs(meta: &std::fs::Metadata) -> Option<i64> {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
 }
 
 #[cfg(test)]
@@ -87,5 +106,29 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec!["x.json"]);
+    }
+
+    #[tokio::test]
+    async fn blocking_devuelve_el_resultado_y_su_error() {
+        assert_eq!(blocking(|| Ok(7)).await.unwrap(), 7);
+        let e = blocking::<()>(|| Err(Error::InvalidInput("x".into())))
+            .await
+            .unwrap_err();
+        assert_eq!(e.to_string(), Error::InvalidInput("x".into()).to_string());
+    }
+
+    #[tokio::test]
+    async fn blocking_convierte_el_panico_en_tarea_interrumpida() {
+        let e = blocking::<()>(|| panic!("fallo")).await.unwrap_err();
+        assert!(matches!(&e, Error::InvalidInput(m) if m.starts_with("tarea interrumpida")));
+    }
+
+    #[test]
+    fn mtime_de_un_archivo_recien_escrito() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, b"x").unwrap();
+        let mtime = mtime_secs(&std::fs::metadata(&path).unwrap()).unwrap();
+        assert!((mtime - now_secs()).abs() < 60);
     }
 }

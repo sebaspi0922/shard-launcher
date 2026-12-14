@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::common::{
     MAX_META_BYTES, Progress, Tree, alloc_id, copy_tree, guard_overlap, read_capped, split_jvm_args,
 };
-use crate::fsutil::now_secs;
+use crate::fsutil::{blocking, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
     WindowSettings,
@@ -68,9 +68,7 @@ pub struct PrismInfo {
 /// raíz de Prism/MultiMC (con `instances/`).
 pub async fn inspect_prism(path: &Path) -> Result<PrismInfo> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || inspect(&path))
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+    blocking(move || inspect(&path)).await
 }
 
 fn inspect(path: &Path) -> Result<PrismInfo> {
@@ -344,9 +342,7 @@ impl Core {
             })
             .collect();
         let (job, paths) = (opts.clone(), self.paths().clone());
-        let (mut report, work) = tokio::task::spawn_blocking(move || plan(&job, &paths, &existing))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+        let (mut report, work) = blocking(move || plan(&job, &paths, &existing)).await?;
         if opts.dry_run {
             return Ok(report);
         }
@@ -398,9 +394,7 @@ impl Core {
                     game_dst.clone(),
                     progress.clone(),
                 );
-                tokio::task::spawn_blocking(move || copy_tree(&src, &dst, &tree, &prog))
-                    .await
-                    .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??
+                blocking(move || copy_tree(&src, &dst, &tree, &prog)).await?
             }
             None => {
                 tokio::fs::create_dir_all(&game_dst)

@@ -34,7 +34,8 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
   `-v` como una línea `detalle: …` tras `error: …`.
 - `candidates` solo aparece en `ambiguous_instance`.
 - `backup` aparece si la orden hizo un backup y falló después (`content updates
-  --apply`): sirve para `shard backup restore`.
+  --apply`, `doctor --fix` de `install_dependency` o `update_mod`): sirve para
+  `shard backup restore`.
 - `warnings` aparece si hubo avisos antes del error.
 - Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
   (código 2).
@@ -249,8 +250,9 @@ de otro loader y jars dañados. Dos tipos de arreglo usan la red:
   mods que la fijan con `=`, esos mods también se cambian en bloque. Puede
   elegir una versión más vieja que la instalada.
 
-`--fix` con estos dos tipos hace antes un backup («antes del doctor») y el
-mensaje dice su id para `shard backup restore`.
+`--fix` con estos dos tipos busca antes la versión (sin red falla sin hacer
+backup), luego hace un backup («antes del doctor») y el mensaje dice su id para
+`shard backup restore`. Si falla después del backup, el error lleva `backup`.
 
 ### Evidencia
 
