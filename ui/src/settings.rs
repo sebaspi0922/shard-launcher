@@ -114,8 +114,9 @@ pub trait SettingsActions {
     fn save(&self, values: &Values, seq: u64);
     /// → [`Settings::java_listed`].
     fn list_java(&self);
-    /// → [`Settings::java_installed`].
-    fn install_java(&self, major: u32);
+    /// → [`Settings::java_installed`]. Los eventos de progreso de esta
+    /// instalación llevan `task_id` (de `lcore::install::next_task_id`).
+    fn install_java(&self, major: u32, task_id: u64);
     /// ¿Hay autoarranque en este sistema?
     fn autostart_supported(&self) -> bool {
         true
@@ -173,6 +174,8 @@ pub struct Settings {
     prefs_timer: slint::Timer,
     java: RefCell<Option<Result<Vec<Java>, Failure>>>,
     installing: Cell<Option<u32>>,
+    /// Tarea de la instalación en curso: solo su progreso es el de Ajustes.
+    java_task: Cell<u64>,
     /// Progreso de la instalación de Java (hecho, total) en bytes.
     java_progress: Cell<(u64, u64)>,
     styles: RefCell<Vec<StyleCard>>,
@@ -208,6 +211,7 @@ impl Settings {
             prefs_timer: slint::Timer::default(),
             java: RefCell::default(),
             installing: Cell::new(None),
+            java_task: Cell::new(0),
             java_progress: Cell::new((0, 0)),
             styles: RefCell::default(),
             image_thumb: RefCell::default(),
@@ -547,12 +551,18 @@ impl Settings {
         }
         self.installing.set(Some(major));
         self.java_progress.set((0, 0));
+        // Los lanzamientos también descargan Java con la etapa «java»: la
+        // tarea se reserva antes para que no se atribuya a ninguno.
+        let task = lcore::install::next_task_id();
+        self.java_task.set(task);
+        self.shell.model.borrow_mut().launches.foreign_task(task);
         self.refresh_java();
-        self.actions.install_java(major);
+        self.actions.install_java(major, task);
     }
 
     pub fn java_installed(&self, major: u32, r: Result<Java, Failure>) {
         self.installing.set(None);
+        self.shell.model.borrow_mut().launches.forget_foreign(self.java_task.replace(0));
         let lang = self.shell.lang();
         match r {
             Ok(j) => {
@@ -570,8 +580,8 @@ impl Settings {
 
     /// Eventos del núcleo: progreso de la instalación de Java.
     pub fn on_event(&self, e: &Event) {
-        if let Event::Progress { stage, done, total, .. } = e
-            && stage == "java"
+        if let Event::Progress { task_id, done, total, .. } = e
+            && *task_id == self.java_task.get()
             && self.installing.get().is_some()
         {
             self.java_progress.set((*done, *total));

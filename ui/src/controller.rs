@@ -522,6 +522,14 @@ impl Controller {
         self.refresh();
     }
 
+    /// Instancias con una partida viva de otro proceso (ver `Launches::sync_external`).
+    /// Solo repinta si cambió algo: se llama cada pocos segundos para siempre.
+    pub fn sync_external_games(&self, running: &[String]) {
+        if self.model.borrow_mut().launches.sync_external(running) {
+            self.refresh();
+        }
+    }
+
     /// Aviso breve abajo (SnackBar), 4 s.
     pub fn toast(&self, message: &str, error: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -878,6 +886,28 @@ impl Controller {
         drop(m);
         if hero_changed {
             self.refresh_hero_art();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed};
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(Config { cases: 256, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() })]
+
+        /// Lo que pinta la tarjeta: fracción de 0 a 1 (o -1 sin total) y bytes
+        /// que caben en el `int` de Slint, con cualquier `done` y `total`.
+        #[test]
+        fn el_progreso_pintado_es_una_fraccion_o_menos_uno(done in any::<u64>(), total in any::<u64>()) {
+            let s = phase_state(Phase::Downloading { done, total });
+            prop_assert!(s.progress == -1.0 || (0.0..=1.0).contains(&s.progress), "{}", s.progress);
+            prop_assert_eq!(s.progress == -1.0, total == 0);
+            prop_assert!(s.done >= 0 && s.total >= 0);
         }
     }
 }

@@ -1,6 +1,7 @@
 # Shard
 
-Launcher de Minecraft de escritorio (Linux, Windows y macOS) con núcleo en Rust y UI en Slint.
+Launcher de Minecraft de escritorio (Linux, Windows y macOS) con núcleo en Rust y UI en Slint: [shardlauncher.com](https://shardlauncher.com).
+Open-source Minecraft launcher by sebaspi for Linux, Windows and macOS, with a Rust core and a Slint UI.
 
 - Cuentas de Microsoft (código de dispositivo) y offline; servidor de autenticación propio compatible con Yggdrasil (Drasl, ver `deploy/drasl/`).
 - Instancias con Fabric, Quilt, Forge y NeoForge, Java gestionado, mods de Modrinth y CurseForge.
