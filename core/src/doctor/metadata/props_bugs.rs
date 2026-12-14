@@ -54,29 +54,32 @@ proptest! {
     #![proptest_config(config(256))]
 
     /// #30: un mod cuyo `minecraft` o loader no cumple el Target solo produce su
-    /// propio aviso de plataforma; ni él ni lo que declara cambia el veredicho
+    /// propio aviso de plataforma; ni él ni lo que declara cambia el veredicto
     /// sobre los demás (como si el jar no estuviera).
     #[test]
     fn un_mod_fuera_de_plataforma_no_cambia_lo_demas(
-        others in prop::collection::vec((links(), links(), 0usize..3), 0..4),
+        others in prop::collection::vec((links(), links(), links(), 0usize..3), 0..4),
         off_depends in links(),
         off_breaks in links(),
+        off_conflicts in links(),
         bad_mc in any::<bool>(),
         bad_loader in any::<bool>(),
         off_provides in any::<bool>(),
     ) {
         let t = Target { mc: "1.21.1", loader: LoaderKind::Fabric, loader_version: Some("0.16.0") };
         let mut jars: Vec<JarMeta> = Vec::new();
-        for (i, (deps, brks, v)) in others.iter().enumerate() {
+        for (i, (deps, brks, cons, v)) in others.iter().enumerate() {
             let id = IDS[i];
             let mut m = new_meta(MetaFormat::Fabric, id, &format!("1.{v}"));
             m.depends = rules_from(id, deps);
             m.breaks = rules_from(id, brks);
+            m.conflicts = rules_from(id, cons);
             jars.push(jar_of(&format!("{id}.jar"), m));
         }
         let mut off = new_meta(MetaFormat::Fabric, "off", "1.0");
         off.depends = rules_from("off", &off_depends);
         off.breaks = rules_from("off", &off_breaks);
+        off.conflicts = rules_from("off", &off_conflicts);
         let mut failing = 0;
         if bad_mc || !bad_loader {
             off.depends.push(rule("minecraft", &["1.20.1"]));
@@ -117,6 +120,7 @@ proptest! {
         mc in prop::sample::select(&["1.20", "1.20.1", "1.20.2", "1.20.4", "1.20.6", "1.21", "1.21.1", "1.21.4"][..]),
         forge_from in 1u32..=47,
         fml_from in proptest::option::of(1u32..=47),
+        neoforge_from in proptest::option::of(1u32..=47),
         mc_dep in any::<bool>(),
         forge_format in any::<bool>(),
     ) {
@@ -133,6 +137,10 @@ proptest! {
         m.depends.push(maven("forge", forge_from));
         if let Some(f) = fml_from {
             m.depends.push(maven("fml", f));
+        }
+        // `neoforge` es plataforma en todas las versiones de NeoForge.
+        if let Some(n) = neoforge_from {
+            m.depends.push(maven("neoforge", n));
         }
         if mc_dep {
             m.depends.push(Rule { id: "minecraft".into(), versions: vec!["[1.16,)".into()], maven: true });
@@ -379,6 +387,28 @@ fn maven_range_roto() -> impl Strategy<Value = String> {
         .prop_map(|(r, tail)| format!("{r}{tail}"))
 }
 
+/// Las filas de la tabla con una instancia real: loader, Minecraft, versión del loader
+/// (que no es la de la tabla), id de la plataforma y la versión extra que acepta FML.
+const CHECK_FML: [(LoaderKind, &str, &str, &str, &str); 5] = [
+    (
+        LoaderKind::NeoForge,
+        "1.21.1",
+        "21.1.268",
+        "minecraft",
+        "1.21",
+    ),
+    (
+        LoaderKind::NeoForge,
+        "1.21.1",
+        "21.1.268",
+        "neoforge",
+        "21.0.166",
+    ),
+    (LoaderKind::Forge, "1.19.2", "43.2.0", "minecraft", "1.19.1"),
+    (LoaderKind::Forge, "1.19.2", "43.2.0", "forge", "42.0.9"),
+    (LoaderKind::Forge, "1.20.1", "47.1.0", "forge", "47.1.79"),
+];
+
 const LOADERS: [LoaderKind; 4] = [
     LoaderKind::Fabric,
     LoaderKind::Quilt,
@@ -452,7 +482,7 @@ fn comprobar_tabla(
 /// ensancha en sus cinco filas. Es exhaustivo porque el espacio es pequeño y la fila que sobra o el loader de más
 /// (`(_, "1.21.1", "minecraft")`) se escapa a un muestreo aleatorio. Llama a
 /// `platform_matches` (privada) porque `check` no deja elegir la versión de la plataforma;
-/// de punta a punta lo cubre `check_acepta_el_minecraft_equivalente_de_fml`.
+/// de punta a punta lo cubre `check_acepta_el_equivalente_de_fml_en_cada_fila`.
 #[test]
 fn la_tabla_de_fml_no_ensancha_fuera_de_sus_filas() {
     for loader in LOADERS {
@@ -499,27 +529,47 @@ proptest! {
         comprobar_tabla(combo, &dep, have)?;
     }
 
-    /// #67: de extremo a extremo, `check` avisa de «mod para otra versión» justo
-    /// cuando el rango no acepta ni Minecraft ni su equivalente en la tabla.
+    /// #67: de extremo a extremo, para cada fila de la tabla (`minecraft`, `forge` y
+    /// `neoforge`), `check` avisa de «mod para otra versión» justo cuando el rango no
+    /// acepta ni la versión de la instancia ni su equivalente en la tabla. Un mod que
+    /// solo acepta la tabla carga: conserva sus `depends`, `breaks` y `conflicts`; uno
+    /// que no la acepta solo da su aviso de plataforma.
     #[test]
-    fn check_acepta_el_minecraft_equivalente_de_fml(
-        case in prop::sample::select(&[
-            (LoaderKind::NeoForge, "1.21.1", "21.1.268", "1.21"),
-            (LoaderKind::Forge, "1.19.2", "43.2.0", "1.19.1"),
-        ][..]),
+    fn check_acepta_el_equivalente_de_fml_en_cada_fila(
+        case in prop::sample::select(&CHECK_FML[..]),
         range in maven_range(),
+        near_alias in proptest::option::of(0usize..6),
     ) {
-        let (loader, mc, loader_version, alias) = case;
+        let (loader, mc, loader_version, id, alias) = case;
+        let have = if id == "minecraft" { mc } else { loader_version };
+        // La mitad de las veces, un rango pegado al equivalente de la tabla (y a la
+        // versión real), que es donde la tabla decide.
+        let range = match near_alias {
+            None => range,
+            Some(0) => format!("[{alias}]"),
+            Some(1) => format!("[{alias},)"),
+            Some(2) => format!("(,{alias}]"),
+            Some(3) => format!("[{alias},{have}]"),
+            Some(4) => format!("[{alias},{have})"),
+            Some(_) => format!("({alias},{have}]"),
+        };
         let format = if loader == LoaderKind::Forge { MetaFormat::Forge } else { MetaFormat::NeoForge };
         let t = Target { mc, loader, loader_version: Some(loader_version) };
         let mut m = new_meta(format, "jei", "1.0");
-        m.depends.push(Rule { id: "minecraft".into(), versions: vec![range.clone()], maven: true });
-        let ds = check(&[jar_of("jei.jar", m)], &t, &[]);
-        let loads = maven_matches(&range, mc) == Some(true) || maven_matches(&range, alias) == Some(true);
+        m.depends.push(Rule { id: id.into(), versions: vec![range.clone()], maven: true });
+        // Con el mod en la plataforma, estas tres cosas salen; fuera de ella, ninguna.
+        m.depends.push(rule("ausente", &["*"]));
+        m.breaks.push(rule("otro", &["*"]));
+        m.conflicts.push(rule("otro", &["*"]));
+        let otro = new_meta(format, "otro", "1.0");
+        let ds = check(&[jar_of("jei.jar", m), jar_of("otro.jar", otro)], &t, &[]);
+        let loads = maven_matches(&range, have) == Some(true) || maven_matches(&range, alias) == Some(true);
+        let mut got = kinds(&ds);
+        got.sort_unstable();
         if loads {
-            prop_assert!(ds.is_empty(), "{range} en {mc}: {:?}", ds);
+            prop_assert_eq!(got, ["incompatible_mods", "incompatible_mods", "missing_dependency"], "{} en {}: {:?}", range, id, ds);
         } else {
-            prop_assert_eq!(kinds(&ds), ["dependency_version_mismatch"], "{} en {}", range, mc);
+            prop_assert_eq!(got, ["dependency_version_mismatch"], "{} en {}: {:?}", range, id, ds);
         }
     }
 }
