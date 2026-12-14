@@ -38,8 +38,17 @@ fn java(c: &mut Criterion) {
         return;
     }
 
-    // Un ejecutable instalado hace tiempo, no recién creado por el bench.
+    // Un JDK instalado hace tiempo, no recién creado por el bench; con su
+    // `release`, sin el cual la caché del sondeo no se fía de una Java.
+    let release = gestionada
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("release");
+    std::fs::write(&release, "JAVA_VERSION=\"21.0.2\"\n").expect("release falso");
     antiguo(&gestionada);
+    antiguo(&release);
 
     let mut group = c.benchmark_group("java");
     group.bench_function("probe", |b| {
