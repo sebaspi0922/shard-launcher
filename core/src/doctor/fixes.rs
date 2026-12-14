@@ -160,12 +160,13 @@ async fn inside_game_dir(
 
 /// El backup de un arreglo que toca archivos del juego. Se hace con
 /// `before_touching`, justo antes de la primera modificación y con los datos
-/// del arreglo ya validados: uno inválido o ya aplicado no deja copias.
+/// del arreglo ya validados: uno inválido o que no cambia nada no deja copias.
 struct PreBackup<'a> {
     content: &'a Content,
     instance_id: &'a str,
-    label: &'a str,
     made: &'a mut Option<BackupEntry>,
+    /// Este arreglo ha hecho el backup (no venía hecho).
+    created: bool,
 }
 
 impl PreBackup<'_> {
@@ -175,68 +176,67 @@ impl PreBackup<'_> {
         if self.made.is_none() {
             *self.made = Some(
                 self.content
-                    .backup_before(self.instance_id, self.label)
+                    .backup_before(self.instance_id, "antes del doctor")
                     .await?,
             );
+            self.created = true;
         }
         Ok(())
     }
 }
 
 impl Core {
-    /// Aplica un arreglo y devuelve un mensaje para el usuario. Si toca archivos
-    /// del juego, hace antes un backup («antes del doctor») y falla sin tocar
-    /// nada si no se puede, p. ej. con el juego abierto; el mensaje dice su id.
+    /// Aplica un arreglo y devuelve un mensaje para el usuario.
     pub async fn apply_fix(&self, instance_id: &str, fix: &FixAction) -> Result<String> {
-        self.apply_fix_with(&self.content(), instance_id, fix).await
+        self.apply_fix_with_backup(instance_id, fix, &mut None)
+            .await
     }
 
-    /// `apply_fix` con el `Content` que baja los archivos (los tests lo apuntan
-    /// a un servidor simulado).
+    /// Como [`Core::apply_fix`], pero el backup que hacen los arreglos que tocan
+    /// archivos («antes del doctor», justo antes del primer cambio y ya
+    /// validado el arreglo) queda en `backup` aunque el arreglo falle después,
+    /// para poder decir cómo volver atrás. Si `backup` ya trae uno (el autofix
+    /// hace uno para todos), se usa ese y no se hace otro. Falla sin tocar nada
+    /// si no se puede respaldar, p. ej. con el juego abierto. Los arreglos de
+    /// ajustes no hacen backup. Si lo hace este arreglo, el mensaje dice su id.
+    pub async fn apply_fix_with_backup(
+        &self,
+        instance_id: &str,
+        fix: &FixAction,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<String> {
+        self.apply_fix_with(&self.content(), instance_id, fix, backup)
+            .await
+    }
+
+    /// `apply_fix_with_backup` con el `Content` que baja los archivos (los tests
+    /// lo apuntan a un servidor simulado).
     pub(crate) async fn apply_fix_with(
         &self,
         content: &Content,
         instance_id: &str,
         fix: &FixAction,
-    ) -> Result<String> {
-        let mut backup = None;
-        let msg = self
-            .apply_fix_inner(content, instance_id, fix, "antes del doctor", &mut backup)
-            .await?;
-        Ok(match backup {
-            Some(b) => format!("{msg} Copia previa: {} (shard backup restore).", b.id),
-            None => msg,
-        })
-    }
-
-    /// Como `apply_fix`, pero deja en `backup` el que haga (con `label`) para
-    /// quien lo devuelve al usuario, como el MCP; si ya hay uno (el autofix
-    /// hace uno para todos sus arreglos), lo reutiliza.
-    pub async fn apply_fix_with_backup(
-        &self,
-        instance_id: &str,
-        fix: &FixAction,
-        label: &str,
-        backup: &mut Option<BackupEntry>,
-    ) -> Result<String> {
-        self.apply_fix_inner(&self.content(), instance_id, fix, label, backup)
-            .await
-    }
-
-    async fn apply_fix_inner(
-        &self,
-        content: &Content,
-        instance_id: &str,
-        fix: &FixAction,
-        label: &str,
         backup: &mut Option<BackupEntry>,
     ) -> Result<String> {
         let mut pre = PreBackup {
             content,
             instance_id,
-            label,
             made: backup,
+            created: false,
         };
+        let msg = self.apply_fix_inner(&mut pre, instance_id, fix).await?;
+        Ok(match (pre.created, pre.made.as_ref()) {
+            (true, Some(b)) => format!("{msg} Copia previa: {} (shard backup restore).", b.id),
+            _ => msg,
+        })
+    }
+
+    async fn apply_fix_inner(
+        &self,
+        pre: &mut PreBackup<'_>,
+        instance_id: &str,
+        fix: &FixAction,
+    ) -> Result<String> {
         let instance = self.get_instance(instance_id).await?;
         let game_dir = self.instance_game_dir(instance_id)?;
         match fix {
@@ -376,6 +376,7 @@ impl Core {
                     .map_err(|e| Error::io(&path, e))?;
                 let entry = format!("file/{name}");
                 let mut found = false;
+                let mut changes = false;
                 let mut lines: Vec<String> = Vec::new();
                 for line in text.lines() {
                     if let Some(list) = line.strip_prefix("resourcePacks:") {
@@ -383,6 +384,7 @@ impl Core {
                         let mut packs: Vec<String> = serde_json::from_str(list).unwrap_or_default();
                         if !packs.contains(&entry) {
                             packs.push(entry.clone());
+                            changes = true;
                         }
                         lines.push(format!(
                             "resourcePacks:{}",
@@ -398,10 +400,13 @@ impl Core {
                         serde_json::to_string(&["vanilla", entry.as_str()]).unwrap_or_default()
                     ));
                 }
-                pre.before_touching().await?;
-                tokio::fs::write(&path, lines.join("\n") + "\n")
-                    .await
-                    .map_err(|e| Error::io(&path, e))?;
+                // Ya activado (un diagnóstico viejo): no hay nada que respaldar.
+                if changes || !found {
+                    pre.before_touching().await?;
+                    tokio::fs::write(&path, lines.join("\n") + "\n")
+                        .await
+                        .map_err(|e| Error::io(&path, e))?;
+                }
                 Ok(format!("Resource pack {name} activado en options.txt."))
             }
             FixAction::SetShaderPack { file } => {
@@ -425,20 +430,28 @@ impl Core {
                         .replace('\\', "\\\\")
                         .replace(':', "\\:")
                         .replace('=', "\\=");
-                    let new: Vec<String> = text
+                    let wanted = format!("shaderPack={escaped}");
+                    // Ya elegido (un diagnóstico viejo): no hay nada que respaldar.
+                    if text
                         .lines()
-                        .map(|l| {
-                            if l.trim().starts_with("shaderPack=") {
-                                format!("shaderPack={escaped}")
-                            } else {
-                                l.to_owned()
-                            }
-                        })
-                        .collect();
-                    pre.before_touching().await?;
-                    tokio::fs::write(&path, new.join("\n") + "\n")
-                        .await
-                        .map_err(|e| Error::io(&path, e))?;
+                        .filter(|l| l.trim().starts_with("shaderPack="))
+                        .any(|l| l.trim() != wanted)
+                    {
+                        let new: Vec<String> = text
+                            .lines()
+                            .map(|l| {
+                                if l.trim().starts_with("shaderPack=") {
+                                    wanted.clone()
+                                } else {
+                                    l.to_owned()
+                                }
+                            })
+                            .collect();
+                        pre.before_touching().await?;
+                        tokio::fs::write(&path, new.join("\n") + "\n")
+                            .await
+                            .map_err(|e| Error::io(&path, e))?;
+                    }
                     changed.push(rel);
                 }
                 if changed.is_empty() {
@@ -451,9 +464,13 @@ impl Core {
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
                 // Con el juego abierto no vale la pena ni consultar la red.
                 self.ensure_instance_stopped(instance_id).await?;
-                let changes = content.resolve_content_fix(instance_id, fix).await?;
-                pre.before_touching().await?;
-                content.apply_content_changes(instance_id, &changes).await
+                let hecho = pre.made.is_some();
+                let msg = pre
+                    .content
+                    .apply_content_fix_with_backup(instance_id, fix, &mut *pre.made)
+                    .await;
+                pre.created = !hecho && pre.made.is_some();
+                msg
             }
             FixAction::ReinstallLoader => {
                 let removed = match self.installed_loader_id(&instance.game).await {
@@ -507,6 +524,340 @@ mod tests {
             "config\\x",
         ] {
             assert!(allowed_instance_file(bad).is_err(), "{bad:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use proptest::prelude::*;
+
+    use std::path::Path;
+
+    use super::*;
+    use crate::paths::is_plain_relative;
+    use crate::proptest_util::{config, tricky_path};
+
+    /// Rutas hechas de los trozos que Doctor sí acepta y de los que no.
+    fn ruta_rara() -> impl Strategy<Value = String> {
+        let trozo = prop_oneof![
+            3 => Just("config".to_owned()),
+            3 => prop::sample::select(&REGENERABLE_FILES[..]).prop_map(str::to_owned),
+            3 => Just("..".to_owned()),
+            1 => Just(".".to_owned()),
+            1 => Just(String::new()),
+            1 => Just("C:".to_owned()),
+            1 => Just("\\".to_owned()),
+            2 => "[a-z]{1,4}",
+        ];
+        (
+            prop::sample::select(&["", "/", "./", "//", "C:/", "\\"][..]),
+            prop::collection::vec(trozo, 0..5),
+        )
+            .prop_map(|(prefijo, trozos)| format!("{prefijo}{}", trozos.join("/")))
+    }
+
+    /// Rutas casi buenas: un archivo que Doctor sí puede borrar con un detalle
+    /// que la deja igual de válida (`./`, `//`, un `.` suelto) o la invalida
+    /// (`C:`, `..`, vacío, `\`). Así la rama «aceptada» se ejercita de verdad.
+    fn ruta_casi_valida() -> impl Strategy<Value = String> {
+        let detalle = prop_oneof![
+            3 => Just(".".to_owned()),
+            3 => Just("C:".to_owned()),
+            1 => Just("c:..".to_owned()),
+            1 => Just("..".to_owned()),
+            1 => Just(String::new()),
+            1 => Just("a\\b".to_owned()),
+        ];
+        (
+            ruta_valida(),
+            prop::option::of((0usize..5, detalle)),
+            prop::sample::select(&["", "./", ".//"][..]),
+            prop::sample::select(&["/", "//", "/./"][..]),
+        )
+            .prop_map(|(mut comps, extra, prefijo, sep)| {
+                if let Some((donde, d)) = extra {
+                    let donde = donde.min(comps.len());
+                    comps.insert(donde, d);
+                }
+                format!("{prefijo}{}", comps.join(sep))
+            })
+    }
+
+    /// Un archivo que Doctor sí puede borrar, como lista de componentes.
+    fn ruta_valida() -> impl Strategy<Value = Vec<String>> {
+        prop_oneof![
+            prop::sample::select(&REGENERABLE_FILES[..]).prop_map(|f| vec![f.to_owned()]),
+            prop::collection::vec("[a-z]{1,5}", 1..4).prop_map(|resto| {
+                let mut v = vec!["config".to_owned()];
+                v.extend(resto);
+                v
+            }),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(config(1024))]
+
+        /// Lo que se acepta es exactamente lo que se pidió, sin descartar nada
+        /// (`..`, la raíz, `\`): si se descartara, la ruta apuntaría a otro archivo.
+        #[test]
+        fn solo_acepta_la_ruta_pedida(
+            s in prop_oneof![
+                2 => ruta_rara(),
+                1 => tricky_path(),
+                1 => "\\PC{0,30}",
+                4 => ruta_casi_valida(),
+            ],
+        ) {
+            if let Ok(comps) = allowed_instance_file(&s) {
+                prop_assert!(!s.contains('\\'), "{s:?}");
+                prop_assert!(!s.starts_with('/'), "{s:?}");
+                let pedido: Vec<&str> =
+                    s.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
+                prop_assert_eq!(&comps, &pedido);
+                // Lo que hace `apply_fix` después: `safe_join` con esos
+                // componentes. Un `C:` en medio (nombre normal en Linux, unidad
+                // en Windows) lo rechaza ahí; lo demás queda dentro de la base.
+                let base = Path::new("base");
+                let planos = comps.iter().all(|c| is_plain_relative(Path::new(c)));
+                match safe_join(base, &comps.join("/")) {
+                    Ok(out) => {
+                        prop_assert!(planos, "{comps:?}");
+                        let cola = out.strip_prefix(base).expect("dentro de la base");
+                        let cola: Vec<_> = cola.components().collect();
+                        prop_assert_eq!(cola.len(), comps.len());
+                        prop_assert!(cola.iter().all(|c| matches!(c, Component::Normal(_))));
+                    }
+                    Err(_) => prop_assert!(!planos, "{comps:?}"),
+                }
+                match comps.as_slice() {
+                    [uno] => prop_assert!(REGENERABLE_FILES.contains(&uno.as_str())),
+                    [primero, ..] => prop_assert_eq!(primero, "config"),
+                    [] => prop_assert!(false, "sin componentes"),
+                }
+            }
+        }
+
+        /// Una ruta válida se acepta tal cual; con un `..` en cualquier sitio o
+        /// con una `/` delante, se rechaza.
+        #[test]
+        fn un_punto_punto_o_la_raiz_la_invalidan(
+            comps in ruta_valida(),
+            donde in 0usize..5,
+            con_punto in any::<bool>(),
+        ) {
+            let ok = if con_punto { format!("./{}", comps.join("/")) } else { comps.join("/") };
+            prop_assert_eq!(allowed_instance_file(&ok).unwrap(), comps.clone());
+
+            let mut con_padre = comps.clone();
+            con_padre.insert(donde.min(comps.len()), "..".to_owned());
+            let mala = con_padre.join("/");
+            prop_assert!(allowed_instance_file(&mala).is_err(), "{mala:?}");
+            let absoluta = format!("/{}", comps.join("/"));
+            prop_assert!(allowed_instance_file(&absoluta).is_err(), "{absoluta:?}");
+        }
+    }
+
+    /// Un enlace simbólico en el camino (o como último componente) nunca hace
+    /// que `apply_fix` toque nada fuera de la instancia.
+    #[cfg(unix)]
+    mod enlaces {
+        use std::collections::BTreeMap;
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+
+        use super::*;
+        use crate::Options;
+        use crate::instance::{GameVersion, LoaderKind, NewInstance};
+        use crate::secrets::MemoryStore;
+
+        /// Cómo es cada carpeta del camino antes del archivo.
+        #[derive(Clone, Copy, Debug)]
+        enum Carpeta {
+            Real,
+            /// Enlace a una carpeta fuera de la instancia.
+            Fuera,
+            /// Enlace a otra carpeta dentro de la instancia.
+            Dentro,
+        }
+
+        #[derive(Clone, Copy, Debug)]
+        enum Hoja {
+            Archivo,
+            /// Enlace a un archivo de fuera de la instancia.
+            EnlaceFuera,
+            Carpeta,
+        }
+
+        fn construir(
+            base: &Path,
+            comps: &[String],
+            carpetas: &[Carpeta],
+            hoja: Hoja,
+            game: &Path,
+            fuera: &Path,
+            n: &mut usize,
+        ) {
+            std::fs::create_dir_all(base).unwrap();
+            let (c, resto) = comps.split_first().unwrap();
+            if resto.is_empty() {
+                let p = base.join(c);
+                match hoja {
+                    Hoja::Archivo => std::fs::write(&p, "x").unwrap(),
+                    Hoja::EnlaceFuera => {
+                        let objetivo = fuera.join("objetivo.txt");
+                        std::fs::write(&objetivo, "x").unwrap();
+                        std::os::unix::fs::symlink(&objetivo, &p).unwrap();
+                    }
+                    Hoja::Carpeta => {
+                        std::fs::create_dir_all(&p).unwrap();
+                        std::fs::write(p.join("dentro.txt"), "x").unwrap();
+                    }
+                }
+                return;
+            }
+            let (kind, kinds) = carpetas.split_first().unwrap();
+            if let Carpeta::Real = kind {
+                construir(&base.join(c), resto, kinds, hoja, game, fuera, n);
+                return;
+            }
+            *n += 1;
+            let real = match kind {
+                Carpeta::Fuera => fuera.join(format!("o{n}")),
+                _ => game.join(format!(".d{n}")),
+            };
+            construir(&real, resto, kinds, hoja, game, fuera, n);
+            std::os::unix::fs::symlink(&real, base.join(c)).unwrap();
+        }
+
+        /// Archivos, enlaces (con su destino) y contenido de todo el árbol.
+        fn foto(dir: &Path, out: &mut BTreeMap<PathBuf, String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                let t = std::fs::symlink_metadata(&p).unwrap().file_type();
+                if t.is_symlink() {
+                    out.insert(
+                        p.clone(),
+                        format!("l:{:?}", std::fs::read_link(&p).unwrap()),
+                    );
+                } else if t.is_dir() {
+                    out.insert(p.clone(), "d".into());
+                    foto(&p, out);
+                } else {
+                    out.insert(p.clone(), format!("f:{:?}", std::fs::read(&p).unwrap()));
+                }
+            }
+        }
+
+        fn ruta_y_carpetas() -> impl Strategy<Value = (Vec<String>, Vec<Carpeta>, Hoja)> {
+            let carpeta = prop_oneof![
+                Just(Carpeta::Real),
+                Just(Carpeta::Fuera),
+                Just(Carpeta::Dentro)
+            ];
+            let hoja = prop_oneof![
+                Just(Hoja::Archivo),
+                Just(Hoja::EnlaceFuera),
+                Just(Hoja::Carpeta)
+            ];
+            // Más peso a `config/…`: ahí las carpetas del camino sí cuentan.
+            let comps = prop_oneof![
+                1 => prop::sample::select(&REGENERABLE_FILES[..]).prop_map(|f| vec![f.to_owned()]),
+                3 => (
+                    prop::collection::vec("[a-z]{1,4}", 0..3),
+                    "[a-z]{1,4}\\.toml"
+                )
+                    .prop_map(|(medio, hoja)| {
+                        let mut v = vec!["config".to_owned()];
+                        v.extend(medio);
+                        v.push(hoja);
+                        v
+                    }),
+            ];
+            (comps, prop::collection::vec(carpeta, 3), hoja)
+        }
+
+        proptest! {
+            #![proptest_config(config(80))]
+
+            #[test]
+            fn no_toca_nada_fuera_de_la_instancia(
+                (comps, carpetas, hoja) in ruta_y_carpetas(),
+            ) {
+                let tmp = tempfile::tempdir().unwrap();
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let relativa = comps.join("/");
+                // Decide el último enlace del camino: un `Fuera` seguido de un
+                // `Dentro` vuelve a la instancia.
+                let sale = comps.len() > 1
+                    && matches!(
+                        carpetas[..comps.len() - 1]
+                            .iter()
+                            .rev()
+                            .find(|c| !matches!(c, Carpeta::Real)),
+                        Some(Carpeta::Fuera)
+                    );
+
+                let (res, antes, despues, game) = rt.block_on(async {
+                    let core = Core::open(Options {
+                        data_dir: Some(tmp.path().join("datos")),
+                        secrets: Some(Arc::new(MemoryStore::default())),
+                        offline: true,
+                        ..Options::default()
+                    })
+                    .await
+                    .unwrap();
+                    let inst = core
+                        .create_instance(NewInstance {
+                            name: "Enlaces".into(),
+                            game: GameVersion {
+                                mc: "1.20.4".into(),
+                                loader: LoaderKind::Fabric,
+                                loader_version: Some("0.15.7".into()),
+                            },
+                        })
+                        .await
+                        .unwrap();
+                    let game = core.instance_game_dir(&inst.id).unwrap();
+                    // Hermana de `game` con su nombre como prefijo de texto
+                    // (`game-fuera`): un control por prefijo de texto la daría por dentro.
+                    let fuera = PathBuf::from(format!("{}-fuera", game.display()));
+                    std::fs::create_dir_all(&fuera).unwrap();
+                    let mut n = 0;
+                    construir(&game, &comps, &carpetas, hoja, &game, &fuera, &mut n);
+                    let mut antes = BTreeMap::new();
+                    foto(&fuera, &mut antes);
+                    let res = core
+                        .apply_fix(
+                            &inst.id,
+                            &FixAction::DeleteInstanceFile { relative_path: relativa.clone() },
+                        )
+                        .await;
+                    let mut despues = BTreeMap::new();
+                    foto(&fuera, &mut despues);
+                    (res, antes, despues, game)
+                });
+
+                // Pase lo que pase, lo de fuera queda igual.
+                prop_assert_eq!(&antes, &despues);
+                match res {
+                    Ok(_) => {
+                        prop_assert!(!sale, "borró {relativa:?} con un enlace hacia fuera");
+                        prop_assert!(
+                            std::fs::symlink_metadata(game.join(&relativa)).is_err(),
+                            "{relativa:?} sigue ahí"
+                        );
+                    }
+                    Err(e) => {
+                        prop_assert!(sale, "{relativa:?} debería poder borrarse: {e}");
+                        prop_assert!(matches!(e, Error::InvalidPath(_)), "{e:?}");
+                    }
+                }
+            }
         }
     }
 }

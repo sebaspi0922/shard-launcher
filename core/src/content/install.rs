@@ -161,6 +161,68 @@ fn validate_filename(name: &str) -> Result<()> {
     }
 }
 
+/// Dónde queda una actualización en disco, ya comprobada.
+struct UpdatePlan {
+    new_file: VersionFile,
+    old_disk: PathBuf,
+    /// Nombre de la entrada nueva en `content.json`.
+    new_entry_file: String,
+    new_active: PathBuf,
+    new_disk: PathBuf,
+    /// El archivo cambia de nombre (y hay que borrar el viejo).
+    renamed: bool,
+}
+
+/// Todo lo que se puede comprobar de una actualización sin tocar nada: que la
+/// versión nueva tenga un archivo admitido y que su destino no esté ocupado.
+async fn check_update(game_dir: &Path, update: &UpdateAvailable) -> Result<UpdatePlan> {
+    let new_file = update
+        .latest
+        .primary_file()
+        .cloned()
+        .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
+    validate_filename(&new_file.filename)?;
+
+    let old_active = content_path(game_dir, update.kind, &update.file)?;
+    let old_disk = if update.enabled {
+        old_active.clone()
+    } else {
+        disabled_path(&old_active)
+    };
+    let new_entry_file = match update.file.split_once('/') {
+        Some((world, _)) if update.kind == ContentKind::Datapack => {
+            format!("{world}/{}", new_file.filename)
+        }
+        _ => new_file.filename.clone(),
+    };
+    let new_active = content_path(game_dir, update.kind, &new_entry_file)?;
+    let new_disk = if update.enabled {
+        new_active.clone()
+    } else {
+        disabled_path(&new_active)
+    };
+    let renamed = new_disk != old_disk;
+    if renamed
+        && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
+            || tokio::fs::try_exists(&disabled_path(&new_active))
+                .await
+                .unwrap_or(false))
+    {
+        return Err(Error::InvalidInput(format!(
+            "no se puede actualizar: ya existe {}",
+            new_active.display()
+        )));
+    }
+    Ok(UpdatePlan {
+        new_file,
+        old_disk,
+        new_entry_file,
+        new_active,
+        new_disk,
+        renamed,
+    })
+}
+
 async fn check_dest(dest: &Path, expected_sha1: Option<&str>) -> Result<DestState> {
     for (path, disabled) in [(dest.to_path_buf(), false), (disabled_path(dest), true)] {
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
@@ -707,6 +769,9 @@ impl Content {
         let Some(u) = updates.first() else {
             return Ok(None);
         };
+        // Antes del backup: una actualización que no se puede aplicar no debe
+        // dejar un zip de la instancia entera.
+        check_update(&self.core.instance_game_dir(&inst.id)?, u).await?;
         if backup.is_none() {
             *backup = Some(
                 self.backup_before(&inst.id, "antes de actualizar contenido")
@@ -757,6 +822,12 @@ impl Content {
         if dry_run || report.updates.is_empty() {
             return Ok(report);
         }
+        // Antes del backup: una actualización que no se puede aplicar no debe
+        // dejar un zip de la instancia entera ni cambios a medias.
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        for u in &report.updates {
+            check_update(&game_dir, u).await?;
+        }
         let made = backup.insert(
             self.backup_before(&inst.id, "antes de actualizar contenido")
                 .await?,
@@ -779,43 +850,14 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index_path = self.index_path(&inst.id)?;
-        let new_file = update
-            .latest
-            .primary_file()
-            .cloned()
-            .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
-        validate_filename(&new_file.filename)?;
-
-        let old_active = content_path(&game_dir, update.kind, &update.file)?;
-        let old_disk = if update.enabled {
-            old_active.clone()
-        } else {
-            disabled_path(&old_active)
-        };
-        let new_entry_file = match update.file.split_once('/') {
-            Some((world, _)) if update.kind == ContentKind::Datapack => {
-                format!("{world}/{}", new_file.filename)
-            }
-            _ => new_file.filename.clone(),
-        };
-        let new_active = content_path(&game_dir, update.kind, &new_entry_file)?;
-        let new_disk = if update.enabled {
-            new_active.clone()
-        } else {
-            disabled_path(&new_active)
-        };
-        let renamed = new_disk != old_disk;
-        if renamed
-            && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
-                || tokio::fs::try_exists(&disabled_path(&new_active))
-                    .await
-                    .unwrap_or(false))
-        {
-            return Err(Error::InvalidInput(format!(
-                "no se puede actualizar: ya existe {}",
-                new_active.display()
-            )));
-        }
+        let UpdatePlan {
+            new_file,
+            old_disk,
+            new_entry_file,
+            new_active,
+            new_disk,
+            renamed,
+        } = check_update(&game_dir, update).await?;
 
         // Se descarga junto al destino y se renombra: nunca queda a medias.
         let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));

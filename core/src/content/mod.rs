@@ -452,22 +452,6 @@ impl Core {
         self.content().identify(instance).await
     }
 
-    pub async fn install_mrpack(
-        &self,
-        source: &str,
-        name: Option<String>,
-    ) -> Result<ModpackInstall> {
-        self.content().install_mrpack(source, name).await
-    }
-
-    pub async fn install_curseforge_pack(
-        &self,
-        path: &Path,
-        name: Option<String>,
-    ) -> Result<ModpackInstall> {
-        self.content().install_curseforge_pack(path, name).await
-    }
-
     /// Instala un modpack detectando su formato (`.mrpack` o zip de CurseForge).
     pub async fn install_modpack(
         &self,

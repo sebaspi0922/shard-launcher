@@ -546,10 +546,9 @@ impl Shard {
                 })?;
             // El núcleo hace el backup si el arreglo toca archivos, ya validado.
             let mut backup = None;
-            let label = format!("antes de arreglar {}", a.diagnosis_id);
             match self
                 .core
-                .apply_fix_with_backup(&id, &fix, &label, &mut backup)
+                .apply_fix_with_backup(&id, &fix, &mut backup)
                 .await
             {
                 Ok(message) => Ok(WithBackup {
@@ -591,7 +590,7 @@ impl Shard {
                 .await?;
             let result = self
                 .core
-                .restore_backup(&id, &a.backup_id, mode)
+                .restore_backup_without_safety_copy(&id, &a.backup_id, mode)
                 .await
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {

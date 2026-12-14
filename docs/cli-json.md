@@ -34,7 +34,8 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
   `-v` como una línea `detalle: …` tras `error: …`.
 - `candidates` solo aparece en `ambiguous_instance`.
 - `backup` aparece si la orden hizo un backup y falló después (`content updates
-  --apply`): sirve para `shard backup restore`.
+  --apply`, `doctor --fix` de `install_dependency` o `update_mod`): sirve para
+  `shard backup restore`.
 - `warnings` aparece si hubo avisos antes del error.
 - Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
   (código 2).
@@ -249,10 +250,13 @@ de otro loader y jars dañados. Dos tipos de arreglo usan la red:
   mods que la fijan con `=`, esos mods también se cambian en bloque. Puede
   elegir una versión más vieja que la instalada.
 
-`--fix` con estos dos tipos, con `disable_mod`, `delete_instance_file`,
+`--fix` con estos dos tipos busca antes la versión (sin red falla sin hacer
+backup). Con ellos y con `disable_mod`, `delete_instance_file`,
 `select_resource_pack` y `set_shader_pack` (los que tocan `mods/`, `config/` u
-`options.txt`) hace antes un backup («antes del doctor») y el mensaje dice su
-id para `shard backup restore`. Con el juego abierto falla sin tocar nada.
+`options.txt`) hace un backup («antes del doctor») justo antes del primer
+cambio, y el mensaje dice su id para `shard backup restore`. Un arreglo
+inválido, o que ya estaba aplicado, no hace backup. Con el juego abierto falla
+sin tocar nada. Si falla después del backup, el error lleva `backup`.
 
 ### Evidencia
 

@@ -298,9 +298,11 @@ impl Content {
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
 
-    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`). Si cambia algo,
-    /// hace antes un backup y falla sin tocar nada si no se puede, p. ej. con el
-    /// juego abierto; si ya estaba así, no hace nada.
+    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`). Si es un mod y
+    /// cambia algo, hace antes un backup y falla sin tocar nada si no se puede,
+    /// p. ej. con el juego abierto; si ya estaba así, no hace nada. Los packs,
+    /// shaders y datapacks no viven en `mods/`, `config/` ni `options.txt`: no
+    /// hacen backup.
     pub async fn set_enabled(
         &self,
         instance: &str,
@@ -329,7 +331,7 @@ impl Content {
         }
         if inst.game.loader == LoaderKind::Horizon && item.kind == ContentKind::Shader {
             return self
-                .set_horizon_shader_enabled(&inst, &game_dir, item, enabled, backup)
+                .set_horizon_shader_enabled(&inst, &game_dir, item, enabled)
                 .await;
         }
         let active = content_path(&game_dir, item.kind, &item.file)?;
@@ -366,8 +368,8 @@ impl Content {
         Ok(item)
     }
 
-    /// El backup de `set_enabled`, justo antes del primer cambio (ya validado
-    /// que hay algo que cambiar), salvo que `backup` ya tenga uno.
+    /// El backup de `set_enabled` en un mod, justo antes del primer cambio (ya
+    /// validado que hay algo que cambiar), salvo que `backup` ya tenga uno.
     async fn backup_before_toggle(
         &self,
         instance_id: &str,
@@ -375,7 +377,7 @@ impl Content {
         enabled: bool,
         backup: &mut Option<BackupEntry>,
     ) -> Result<()> {
-        if backup.is_none() {
+        if item.kind == ContentKind::Mod && backup.is_none() {
             let what = if enabled { "activar" } else { "desactivar" };
             let label = format!("antes de {what} {}", item.file);
             *backup = Some(self.backup_before(instance_id, &label).await?);
@@ -391,10 +393,7 @@ impl Content {
         game_dir: &Path,
         mut item: InstalledContent,
         enabled: bool,
-        backup: &mut Option<BackupEntry>,
     ) -> Result<InstalledContent> {
-        self.backup_before_toggle(&inst.id, &item, enabled, backup)
-            .await?;
         if enabled {
             let active = content_path(game_dir, item.kind, &item.file)?;
             let disabled = disabled_path(&active);

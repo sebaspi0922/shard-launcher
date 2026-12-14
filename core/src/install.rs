@@ -472,6 +472,9 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
 }
 
 #[cfg(test)]
+mod props_reparar;
+
+#[cfg(test)]
 mod tests {
     use std::io::Write;
     use std::sync::Arc;
@@ -825,5 +828,389 @@ mod tests {
         let escaped = outside.exists();
         let _ = std::fs::remove_file(outside);
         assert!(!escaped);
+    }
+
+    /// Propiedades de rutas: hashes del índice de assets y nombres de entradas
+    /// de zip nunca llevan a leer o escribir fuera de su carpeta.
+    mod props {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::download::Verify;
+        use crate::proptest_util::{config, tricky_path, weird_string};
+
+        fn hex_valido(h: &str) -> bool {
+            h.len() > 2 && h.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+
+        fn rt() -> tokio::runtime::Runtime {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        }
+
+        /// Hashes de todo tipo: hex válido, cortos, no ASCII, con `..` y `/`.
+        fn hash_cualquiera() -> impl Strategy<Value = String> {
+            prop_oneof![
+                weird_string(),
+                "\\PC{0,50}",
+                "[0-9a-fA-F]{0,60}",
+                "[0-9a-f]{1,3}[é😀ñ][0-9a-f]{0,3}",
+                "(\\.\\./){1,3}secreto",
+                "[0-9a-f]{2}/(\\.\\./){1,2}secreto",
+                Just("é".to_owned()),
+            ]
+        }
+
+        /// Hashes que no sirven como `objects/<xx>/<hash>`: cortos, con algo que
+        /// no es hex, `..` o separadores.
+        fn hash_raro() -> impl Strategy<Value = String> {
+            prop_oneof![
+                "[0-9a-f]{0,2}",
+                "\\PC{0,12}".prop_filter("no es hex", |h| !hex_valido(h)),
+                "[0-9a-f]{1,3}[é😀ñ][0-9a-f]{0,3}",
+                "(\\.\\.)(/\\.\\.){0,2}/secreto",
+                "[0-9a-f]{2}/(\\.\\./){1,2}secreto",
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(config(512))]
+
+            /// Un hash que `is_object_hash` acepta cabe en `objects/<xx>/<hash>`:
+            /// `&hash[..2]` no entra en pánico y son dos nombres normales.
+            #[test]
+            fn hash_aceptado_es_una_ruta_de_objects(h in hash_cualquiera()) {
+                if is_object_hash(&h) {
+                    let objects = Path::new("objects");
+                    let src = objects.join(&h[..2]).join(&h);
+                    let tail: Vec<_> = src.strip_prefix(objects).unwrap().components().collect();
+                    prop_assert_eq!(tail.len(), 2);
+                    prop_assert!(tail.iter().all(|c| matches!(c, std::path::Component::Normal(_))));
+                }
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config(512))]
+
+            /// Lo corto o lo que no es hex nunca se acepta (un validador más
+            /// estricto, p. ej. exactamente 40 hex, también cumple esto).
+            #[test]
+            fn hash_raro_se_rechaza(h in hash_raro()) {
+                prop_assert!(!is_object_hash(&h), "{h:?}");
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config(128))]
+
+            /// `copy_object` con cualquier hash: no entra en pánico, un hash
+            /// inválido da `InvalidInput` sin tocar el destino (aunque apunte a
+            /// un archivo real fuera de `objects/`) y uno válido copia su objeto.
+            #[test]
+            fn copy_object_con_cualquier_hash(h in hash_cualquiera(), presente in "[0-9a-f]{3,40}") {
+                let tmp = tempfile::tempdir().unwrap();
+                let assets = tmp.path().join("datos/assets");
+                let objects = assets.join("objects");
+                write(&objects.join(&presente[..2]).join(&presente), b"objeto");
+                // Archivos que `..` alcanzaría desde `objects/<xx>/`.
+                for (i, d) in [&objects, &assets, &tmp.path().join("datos"), tmp.path()].iter().enumerate() {
+                    write(&d.join("secreto"), format!("secreto{i}").as_bytes());
+                }
+                let dest = tmp.path().join("destino/x.bin");
+
+                let res = rt().block_on(copy_object(&objects, &h, &dest));
+                if hex_valido(&h) {
+                    let existe = objects.join(&h[..2]).join(&h).is_file();
+                    prop_assert_eq!(res.is_ok(), existe, "{:?}", res);
+                    if existe {
+                        prop_assert_eq!(std::fs::read(&dest).unwrap(), b"objeto");
+                    }
+                } else {
+                    prop_assert!(matches!(res, Err(Error::InvalidInput(_))), "{:?}", res);
+                    prop_assert!(!dest.exists() && !dest.parent().unwrap().exists());
+                }
+            }
+        }
+
+        fn archivos(dir: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    archivos(&p, out);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+
+        /// Deja en disco una versión `1.0-raro` sin librerías con un índice de
+        /// assets cuyos objetos son `nombre -> hash` (sin ninguno en `objects/`).
+        fn preparar_indice(core: &Core, hashes: &[String], es_virtual: bool) {
+            let paths = core.paths();
+            write(&paths.versions_dir().join("1.0-raro/1.0-raro.jar"), CLIENTE);
+            let objetos: serde_json::Map<String, serde_json::Value> = hashes
+                .iter()
+                .enumerate()
+                .map(|(i, h)| (format!("sonido/{i}.ogg"), json!({ "hash": h, "size": 7 })))
+                .collect();
+            let indice = serde_json::to_vec(&json!({
+                "virtual": es_virtual,
+                "map_to_resources": !es_virtual,
+                "objects": objetos,
+            }))
+            .unwrap();
+            write(&paths.assets_dir().join("indexes/raro.json"), &indice);
+            let version = json!({
+                "id": "1.0-raro",
+                "downloads": { "client": { "url": URL, "sha1": sha1_hex(CLIENTE), "size": CLIENTE.len() } },
+                "assetIndex": { "id": "raro", "url": URL, "sha1": sha1_hex(&indice), "size": indice.len() },
+                "libraries": []
+            });
+            write(
+                &paths.versions_dir().join("1.0-raro/1.0-raro.json"),
+                &serde_json::to_vec(&version).unwrap(),
+            );
+        }
+
+        proptest! {
+            #![proptest_config(config(48))]
+
+            /// Un índice de assets con hashes raros da error (índice `virtual`
+            /// o `map_to_resources`), no pánico, y no copia nada: ni a
+            /// `assets/virtual` ni a `resources/`, ni siquiera lo que haya fuera
+            /// de `objects/` a donde apunte un `..`.
+            #[test]
+            fn indice_con_hashes_raros_no_copia_nada(
+                hashes in prop::collection::vec(hash_raro(), 1..4),
+                es_virtual in any::<bool>(),
+            ) {
+                let tmp = tempfile::tempdir().unwrap();
+                let datos = tmp.path().join("datos");
+                let game = tmp.path().join("juego");
+                let rt = rt();
+                let (res, assets) = rt.block_on(async {
+                    let core = offline_core(&datos).await;
+                    let assets = core.paths().assets_dir();
+                    for (i, d) in [assets.join("objects"), assets.clone(), datos.clone(), tmp.path().to_path_buf()]
+                        .iter()
+                        .enumerate()
+                    {
+                        // 7 bytes, igual que el `size` del índice: así un `..` pasaría
+                        // la verificación de tamaño y se llegaría a copiar.
+                        write(&d.join("secreto"), format!("secret{i}").as_bytes());
+                    }
+                    preparar_indice(&core, &hashes, es_virtual);
+                    let instalado = core.install_version("1.0-raro", Verify::Size).await;
+                    let res = match instalado {
+                        // Sin `virtual`, los hashes raros se saltan al descargar y
+                        // el fallo llega al copiar a `resources/`.
+                        Ok(i) if !es_virtual => {
+                            let a = core.map_assets_to_resources_with(&i.assets, &game, Verify::Size).await;
+                            let b = core.map_assets_to_resources_with(&i.assets, &game, Verify::Full).await;
+                            a.and(b)
+                        }
+                        Ok(_) => Ok(()),
+                        Err(e) => Err(e),
+                    };
+                    (res, assets)
+                });
+                prop_assert!(res.is_err(), "{hashes:?} debería fallar");
+                let mut copiados = Vec::new();
+                archivos(&assets.join("virtual"), &mut copiados);
+                archivos(&game, &mut copiados);
+                prop_assert!(copiados.is_empty(), "{copiados:?}");
+            }
+        }
+
+        /// Carpetas (sin el nombre final) con una unidad de Windows en medio
+        /// (`a/C:/x`, `a/c:../x`): en Windows, zip 9.0 las deja como `C:x`, que
+        /// `dest.join` resuelve contra la unidad; en el resto son nombres normales.
+        fn carpeta_con_unidad() -> impl Strategy<Value = String> {
+            prop_oneof!["[a-z]{1,3}/(C|c|D):", "[a-z]{1,3}/(C|c):\\.\\."]
+        }
+
+        /// Carpetas (sin el nombre final) que `extract_zip` debe ignorar sin
+        /// error en esta plataforma. Un `C:abc` suelto, al principio, no cuenta:
+        /// zip se salta el prefijo y queda `abc`, dentro del destino.
+        fn carpeta_a_ignorar() -> BoxedStrategy<String> {
+            let punto_punto = prop_oneof!["\\.\\.(/\\.\\.){0,2}", "[a-z]{1,3}(/\\.\\.){2,4}"];
+            #[cfg(windows)]
+            return prop_oneof![punto_punto, carpeta_con_unidad()].boxed();
+            #[cfg(not(windows))]
+            return punto_punto.boxed();
+        }
+
+        /// Todo lo que puede pedir un zip hostil, ignorado o no: tras extraer,
+        /// nada queda fuera del destino.
+        fn carpeta_insegura() -> impl Strategy<Value = String> {
+            prop_oneof![
+                carpeta_a_ignorar(),
+                carpeta_con_unidad(),
+                "/[a-z]{1,4}(/[a-z]{1,4}){0,2}",
+                "(C|c):",
+            ]
+        }
+
+        /// Pone a cada carpeta un nombre final único (`<marca><i>`) para poder
+        /// buscar después ese archivo concreto fuera del destino.
+        fn con_nombre_unico(carpetas: Vec<String>, marca: &str) -> Vec<String> {
+            carpetas
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| format!("{c}/{marca}{i}"))
+                .collect()
+        }
+
+        /// La marca de nombres únicos de un test: derivada de su carpeta temporal.
+        fn marca(tmp: &Path) -> String {
+            format!(
+                "m{}-",
+                tmp.file_name().unwrap().to_string_lossy().replace('.', "_")
+            )
+        }
+
+        /// En Windows, `C:x` es relativo al directorio actual de la unidad C:, y
+        /// fuera del tempdir: comprueba que ningún nombre llegó ahí (en `C:`, `c:`,
+        /// `D:`, `d:`, también un nivel arriba) y borra lo que encuentre. En el
+        /// resto de plataformas `C:` es un nombre normal y no hay nada que mirar.
+        fn escapes_a_unidades(entradas: &[String]) -> Vec<PathBuf> {
+            if !cfg!(windows) {
+                return Vec::new();
+            }
+            let nombres: Vec<&str> = entradas
+                .iter()
+                .map(|e| e.rsplit('/').next().unwrap())
+                .collect();
+            let mut fuera = Vec::new();
+            for unidad in ["C:", "c:", "D:", "d:"] {
+                for subida in ["", "../"] {
+                    for n in &nombres {
+                        let p = PathBuf::from(format!("{unidad}{subida}{n}"));
+                        if p.exists() {
+                            let _ = std::fs::remove_file(&p);
+                            fuera.push(p);
+                        }
+                    }
+                }
+            }
+            fuera
+        }
+
+        /// Una salida de dos o más `..` cae por encima del tempdir: busca el
+        /// nombre final único de cada entrada en los ancestros del tempdir y
+        /// borra lo que encuentre, para no dejar archivos sueltos en TMPDIR si el
+        /// test falla.
+        fn escapes_por_arriba(tmp: &Path, entradas: &[String]) -> Vec<PathBuf> {
+            let mut fuera = Vec::new();
+            for ancestro in tmp.ancestors().skip(1) {
+                for n in entradas.iter().map(|e| e.rsplit('/').next().unwrap()) {
+                    let p = ancestro.join(n);
+                    if p.exists() {
+                        let _ = std::fs::remove_file(&p);
+                        fuera.push(p);
+                    }
+                }
+            }
+            fuera
+        }
+
+        fn zip_con(entradas: &[(String, Vec<u8>)]) -> Vec<u8> {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            {
+                let mut zip = zip::ZipWriter::new(&mut buf);
+                for (nombre, datos) in entradas {
+                    if zip
+                        .start_file(nombre.as_str(), zip::write::SimpleFileOptions::default())
+                        .is_ok()
+                    {
+                        zip.write_all(datos).unwrap();
+                    }
+                }
+                zip.finish().unwrap();
+            }
+            buf.into_inner()
+        }
+
+        proptest! {
+            #![proptest_config(config(128))]
+
+            /// `extract_zip` (natives) con cualquier nombre de entrada no crea
+            /// nada fuera del destino, aunque falle por otra cosa. Mira también
+            /// por encima del tempdir (`escapes_por_arriba`) y, en Windows, la
+            /// unidad (`escapes_a_unidades`), porque `a/C:/x` acabaría en `C:x`.
+            #[test]
+            fn extract_zip_no_sale_del_destino(
+                nombres in prop::collection::btree_set(
+                    prop_oneof![tricky_path(), "\\PC{0,20}"],
+                    1..5,
+                ),
+                carpetas in prop::collection::vec(carpeta_insegura(), 1..5),
+            ) {
+                let tmp = tempfile::tempdir().unwrap();
+                let archive = tmp.path().join("natives.jar");
+                let unicos = con_nombre_unico(carpetas, &marca(tmp.path()));
+                let entradas: Vec<_> = nombres
+                    .into_iter()
+                    .chain(unicos.iter().cloned())
+                    .map(|n| (n, b"x".to_vec()))
+                    .collect();
+                write(&archive, &zip_con(&entradas));
+                let dest = tmp.path().join("natives");
+                std::fs::create_dir_all(&dest).unwrap();
+
+                let _ = extract_zip(&archive, &dest, &[]);
+
+                // Primero lo de fuera (borra lo que encuentre), por si falla algo.
+                let unidades = escapes_a_unidades(&unicos);
+                let arriba = escapes_por_arriba(tmp.path(), &unicos);
+                let mut todo = Vec::new();
+                archivos(tmp.path(), &mut todo);
+                for p in todo {
+                    prop_assert!(p == archive || p.starts_with(&dest), "fuera: {}", p.display());
+                }
+                prop_assert_eq!(unidades, Vec::<PathBuf>::new());
+                prop_assert_eq!(arriba, Vec::<PathBuf>::new());
+            }
+
+            /// Las entradas seguras se extraen todas con su contenido aunque
+            /// vengan mezcladas con inseguras, y las inseguras se ignoran sin
+            /// error ni rastro (ni dentro del tempdir ni, en Windows, en la unidad).
+            #[test]
+            fn extract_zip_ignora_las_inseguras_y_extrae_las_demas(
+                seguras in prop::collection::vec("[a-z]{1,4}(/[a-z]{1,4}){0,2}", 0..4),
+                carpetas in prop::collection::vec(carpeta_a_ignorar(), 1..5),
+            ) {
+                let tmp = tempfile::tempdir().unwrap();
+                let archive = tmp.path().join("natives.jar");
+                // `ok<i>/` evita que dos entradas seguras choquen (archivo y carpeta).
+                let seguras: Vec<(String, Vec<u8>)> = seguras
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, n)| (format!("ok{i}/{n}"), format!("dato{i}").into_bytes()))
+                    .collect();
+                let inseguras = con_nombre_unico(carpetas, &marca(tmp.path()));
+                let mut entradas = seguras.clone();
+                entradas.extend(inseguras.iter().map(|n| (n.clone(), b"malo".to_vec())));
+                write(&archive, &zip_con(&entradas));
+                let dest = tmp.path().join("natives");
+                std::fs::create_dir_all(&dest).unwrap();
+
+                prop_assert!(extract_zip(&archive, &dest, &[]).is_ok());
+
+                for (nombre, datos) in &seguras {
+                    prop_assert_eq!(&std::fs::read(dest.join(nombre)).unwrap(), datos);
+                }
+                let unidades = escapes_a_unidades(&inseguras);
+                let arriba = escapes_por_arriba(tmp.path(), &inseguras);
+                let mut todo = Vec::new();
+                archivos(tmp.path(), &mut todo);
+                prop_assert_eq!(todo.len(), seguras.len() + 1, "{:?}", todo);
+                prop_assert_eq!(unidades, Vec::<PathBuf>::new());
+                prop_assert_eq!(arriba, Vec::<PathBuf>::new());
+            }
+        }
     }
 }

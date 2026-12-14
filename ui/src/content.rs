@@ -244,14 +244,6 @@ impl Search {
     }
 }
 
-/// `NumberFormat.compact` (es/en) para cualquier número.
-pub fn compact(lang: &str, n: u64) -> String {
-    crate::home::compact(lang, n)
-}
-
-const MONTHS_ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
-const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /// `formatDate` (DateFormat.yMMMd) de una fecha ISO: «7 oct 2026» o
 /// «Oct 7, 2026». Solo mira la fecha (como `DateTime.tryParse`, sin pasar a
 /// hora local). `None` si no se entiende.
@@ -262,26 +254,7 @@ pub fn format_date(lang: &str, iso: &str) -> Option<String> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }
-    Some(if lang == "es" { format!("{day} {} {y}", MONTHS_ES[m - 1]) } else { format!("{} {day}, {y}", MONTHS_EN[m - 1]) })
-}
-
-/// `formatBytes`: «512 B», «12 KB», «1,1 MB», «2 GB».
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    let b = bytes as f64;
-    let one = |v: f64| {
-        let s = format!("{:.1}", (v * 10.0).round() / 10.0);
-        let s = s.strip_suffix(".0").unwrap_or(&s).to_owned();
-        if lang == "es" { s.replace('.', ",") } else { s }
-    };
-    if b < 1024.0 {
-        format!("{bytes} B")
-    } else if b < 1024.0 * 1024.0 {
-        format!("{} KB", (b / 1024.0).round())
-    } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{} MB", one(b / (1024.0 * 1024.0)))
-    } else {
-        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
-    }
+    Some(if lang == "es" { format!("{day} {} {y}", i18n::MONTHS_ES[m - 1]) } else { format!("{} {day}, {y}", i18n::MONTHS_EN[m - 1]) })
 }
 
 /// `loaderName` (format.dart).
@@ -329,7 +302,7 @@ pub fn version_meta(lang: &str, v: &Version) -> String {
         parts.push(d);
     }
     if v.file_size > 0 {
-        parts.push(format_bytes(lang, v.file_size));
+        parts.push(i18n::format_bytes(lang, v.file_size));
     }
     parts.join("  ·  ")
 }
@@ -486,19 +459,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Contenido.
 pub fn post(f: impl FnOnce(&Content) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CONTENT, move |x| f(x));
 }
 
 /// `f` con el controlador, ya en el hilo de la UI (si existe).
 pub fn with(f: impl FnOnce(&Content)) {
-    CONTENT.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&CONTENT, |x| f(x));
 }
 
 // --- Controlador (hilo de la UI) -----------------------------------------
@@ -576,10 +542,6 @@ pub struct Content {
     versions: Rc<VecModel<SheetVersion>>,
 }
 
-fn color(c: art::Rgba) -> slint::Color {
-    slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
-}
-
 /// Icono de instancia (iniciales y degradado) para la UI.
 pub fn instance_badge(r: &Record) -> InstanceItem {
     let (from, to) = art::icon_colors(&r.id);
@@ -589,8 +551,8 @@ pub fn instance_badge(r: &Record) -> InstanceItem {
         mc: r.mc.as_str().into(),
         loader: r.loader.as_str().into(),
         initials: art::initials(&r.name).into(),
-        icon_from: color(from),
-        icon_to: color(to),
+        icon_from: from.into(),
+        icon_to: to.into(),
         launch: LaunchState::default(),
         ..Default::default()
     }
@@ -604,8 +566,8 @@ pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
         label: r.name.as_str().into(),
         subtitle: version_line(lang, &r.mc, &r.loader).into(),
         lead_initials: art::initials(&r.name).into(),
-        lead_from: color(from),
-        lead_to: color(to),
+        lead_from: from.into(),
+        lead_to: to.into(),
         ..Default::default()
     }
 }
@@ -1262,15 +1224,15 @@ impl Content {
             title: p.title.as_str().into(),
             author: p.author.as_deref().map(|a| message(lang, "byAuthor", &[("author", a)])).unwrap_or_default().into(),
             description: p.description.as_str().into(),
-            downloads: compact(lang, p.downloads).into(),
-            follows: compact(lang, p.follows).into(),
+            downloads: crate::home::compact(lang, p.downloads).into(),
+            follows: crate::home::compact(lang, p.follows).into(),
             cat1: p.categories.first().cloned().unwrap_or_default().into(),
             cat2: p.categories.get(1).cloned().unwrap_or_default().into(),
             has_icon: icon.is_some(),
             icon: icon.unwrap_or_default(),
             initials: art::initials(&p.title).into(),
-            icon_from: color(from),
-            icon_to: color(to),
+            icon_from: from.into(),
+            icon_to: to.into(),
             installed: installed.contains(&p.id),
             busy: self.busy.borrow().contains(&p.id),
             pack: p.kind() == "modpack",
@@ -1548,19 +1510,11 @@ mod tests {
     }
 
     #[test]
-    fn fechas_y_tamanos_como_intl() {
+    fn fechas_como_intl() {
         assert_eq!(format_date("es", "2026-10-07T00:00:00.000").as_deref(), Some("7 oct 2026"));
         assert_eq!(format_date("es", "2026-09-15T00:00:00Z").as_deref(), Some("15 sept 2026"));
         assert_eq!(format_date("en", "2026-08-31").as_deref(), Some("Aug 31, 2026"));
         assert_eq!(format_date("es", "mañana"), None);
-        assert_eq!(format_bytes("es", 1_200_000), "1,1 MB");
-        assert_eq!(format_bytes("es", 1_080_000), "1 MB");
-        assert_eq!(format_bytes("en", 1_200_000), "1.1 MB");
-        assert_eq!(format_bytes("es", 500), "500 B");
-        assert_eq!(format_bytes("es", 12_400), "12 KB");
-        assert_eq!(compact("es", 98_400_000), "98,4\u{a0}M");
-        assert_eq!(compact("es", 1_093_333), "1,09\u{a0}M");
-        assert_eq!(compact("es", 568_888), "569\u{a0}mil");
     }
 
     #[test]

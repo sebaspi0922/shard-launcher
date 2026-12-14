@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use super::LoaderVersion;
 use crate::download::{DownloadTask, Verify, download_one, is_valid};
-use crate::fsutil::write_atomic;
+use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
 use crate::meta::library::Coordinate;
@@ -402,9 +402,7 @@ pub async fn installed_id(
         return Ok(None);
     }
     let jar = installer.clone();
-    let info = tokio::task::spawn_blocking(move || inspect_installer(&jar))
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+    let info = blocking(move || inspect_installer(&jar)).await?;
     let complete = matches!(missing_generated(core, &info.id).await?, Some(m) if m.is_empty());
     Ok(complete.then_some(info.id))
 }
@@ -417,9 +415,7 @@ async fn install_from_jar(
     java: &Path,
 ) -> Result<String> {
     let jar = installer.to_path_buf();
-    let info = tokio::task::spawn_blocking(move || inspect_installer(&jar))
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+    let info = blocking(move || inspect_installer(&jar)).await?;
 
     // Instaladores antiguos: se colocan los archivos sin ejecutar Java.
     if let Some(legacy) = &info.legacy {
@@ -654,7 +650,7 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
     if !have_universal {
         let jar = installer.to_path_buf();
         let entry = legacy.file_path.clone();
-        let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        let bytes = blocking(move || -> Result<Vec<u8>> {
             let file = std::fs::File::open(&jar).map_err(|e| Error::io(&jar, e))?;
             let mut zip = zip::ZipArchive::new(file)
                 .map_err(|e| Error::InvalidInput(format!("{}: {e}", jar.display())))?;
@@ -662,8 +658,7 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
                 Error::InvalidInput(format!("{} no contiene {entry}", jar.display()))
             })
         })
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+        .await?;
         write_atomic(&universal, &bytes).await?;
     }
 

@@ -341,6 +341,11 @@ pub(crate) async fn servidor_texto_plano() -> (String, std::sync::Arc<std::sync:
 }
 
 #[cfg(test)]
+pub(crate) mod servidor;
+#[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;

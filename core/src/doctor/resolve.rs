@@ -13,10 +13,12 @@ use serde::Serialize;
 
 use super::metadata::{JarMeta, ModMeta, Target, check, read_jar};
 use super::{FixAction, Severity, list_mods};
+use crate::backup::BackupEntry;
 use crate::content::{
     Content, ContentKind, ContentVersion, ReleaseType, Source, UpdateAvailable, types::loader_names,
 };
 use crate::download::{DownloadTask, download_one};
+use crate::fsutil::blocking;
 use crate::instance::Instance;
 use crate::{Error, Result};
 
@@ -146,13 +148,13 @@ fn jar_file(j: &JarMeta) -> &str {
 pub(crate) async fn read_mods_dir(dir: &Path) -> Result<Vec<JarMeta>> {
     let mods = list_mods(dir).await?;
     let dir = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        mods.iter()
+    blocking(move || {
+        Ok(mods
+            .iter()
             .map(|m| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled))
-            .collect()
+            .collect())
     })
     .await
-    .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))
 }
 
 struct Ctx<'a> {
@@ -210,9 +212,7 @@ impl Content {
             .await?;
         }
         let name = f.filename.clone();
-        let meta = tokio::task::spawn_blocking(move || read_jar(&dest, &name, true))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
+        let meta = blocking(move || Ok(read_jar(&dest, &name, true))).await?;
         Ok(Some(meta))
     }
 
@@ -445,26 +445,28 @@ impl Content {
         Ok(None)
     }
 
-    /// Resuelve y aplica `InstallDependency` o `UpdateMod`.
-    /// No hace backup: el que llama lo hace antes (el autofix) o usa
-    /// `Core::apply_fix`, que lo hace entre resolver y aplicar. Solo `pub(crate)`.
-    pub(crate) async fn apply_content_fix(
+    /// Resuelve y aplica `InstallDependency` o `UpdateMod`, con un backup
+    /// («antes del doctor») entre resolver y aplicar: si no hay versión que
+    /// instalar o no hay red, falla sin dejar un zip de la instancia. Si
+    /// `backup` ya trae uno, se usa ese; si no, el nuevo queda en `backup`
+    /// aunque aplicar falle después, para que quien llama pueda decir cómo
+    /// volver atrás.
+    pub async fn apply_content_fix_with_backup(
         &self,
         instance: &str,
         fix: &FixAction,
+        backup: &mut Option<BackupEntry>,
     ) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
         let changes = self.resolve_content_fix(&inst.id, fix).await?;
-        self.apply_content_changes(&inst.id, &changes).await
+        if backup.is_none() && !changes.is_empty() {
+            *backup = Some(self.backup_before(&inst.id, "antes del doctor").await?);
+        }
+        self.apply_changes(&inst.id, &changes).await
     }
 
-    /// Aplica los cambios ya resueltos por `resolve_content_fix`.
-    pub(crate) async fn apply_content_changes(
-        &self,
-        instance_id: &str,
-        changes: &[PlannedChange],
-    ) -> Result<String> {
-        let inst = self.core.find_instance(instance_id).await?;
+    async fn apply_changes(&self, instance: &str, changes: &[PlannedChange]) -> Result<String> {
+        let inst = self.core.find_instance(instance).await?;
         let mut done = Vec::new();
         for c in changes {
             let version = self.modrinth.version(&c.version_id).await?;

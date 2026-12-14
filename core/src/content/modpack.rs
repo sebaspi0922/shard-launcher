@@ -14,6 +14,7 @@ use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{DownloadTask, Verify, download_all, download_one};
 use crate::events::{Event, ProgressUnit};
+use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use crate::paths::{safe_join, single_segment};
@@ -353,12 +354,6 @@ async fn prune_pack_cache(dir: &Path) {
             let _ = tokio::fs::remove_file(entry.path()).await;
         }
     }
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
 }
 
 impl Content {

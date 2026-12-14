@@ -1,5 +1,5 @@
 //! Núcleo del launcher: cuentas, instancias, descargas y lanzamiento.
-//! Diseño en `docs/arquitectura.md`; la CLI está en `src/bin/lcore.rs`.
+//! Diseño en `docs/arquitectura.md`; la CLI está en `src/bin/shard.rs`.
 
 pub mod accounts;
 pub mod auth;

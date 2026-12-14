@@ -454,16 +454,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con la consola.
 pub fn post(f: impl FnOnce(&Console) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        CONSOLE.with(|c| {
-            if let Some(k) = c.borrow().as_ref() {
-                f(k);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CONSOLE, move |x| f(x));
 }
 
 /// Controlador de la pestaña Registros (hilo de la UI). No pide nada al

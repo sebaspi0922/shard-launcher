@@ -15,6 +15,7 @@ use tokio::task::JoinSet;
 
 use crate::download::{Sha256File, download_sha256};
 use crate::events::{Event, ProgressUnit};
+use crate::fsutil::blocking;
 use crate::launcher::Core;
 use crate::meta::rules::{Arch, Os, Platform};
 use crate::net::{Http, check_status};
@@ -302,12 +303,6 @@ async fn probe_candidates(candidates: Vec<Candidate>) -> Vec<JavaInstall> {
     }
     found.sort_by_key(|(i, _)| *i);
     found.into_iter().map(|(_, install)| install).collect()
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
 }
 
 /// `bin/java` de cada Java gestionada, ordenadas por versión mayor.

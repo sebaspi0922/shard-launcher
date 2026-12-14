@@ -529,6 +529,29 @@ async fn importa_instancias_y_contenido() {
 }
 
 #[tokio::test]
+async fn la_importacion_emite_progreso_y_termina_con_un_solo_id() {
+    use lcore::events::Event;
+
+    let env = env().await;
+    let mut rx = env.core.subscribe();
+    env.core.import_roxy(&opts(&env)).await.unwrap();
+    let mut progreso = BTreeSet::new();
+    let mut terminadas = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        match ev {
+            Event::Progress { task_id, stage, .. } if stage == "import" => {
+                progreso.insert(task_id);
+            }
+            Event::TaskFinished { task_id, ok, .. } => terminadas.push((task_id, ok)),
+            _ => {}
+        }
+    }
+    assert_eq!(terminadas.len(), 1, "{terminadas:?}");
+    assert!(terminadas[0].1);
+    assert_eq!(progreso, BTreeSet::from([terminadas[0].0]));
+}
+
+#[tokio::test]
 async fn segunda_ejecucion_no_importa_nada_y_force_reimporta() {
     let env = env().await;
     let first = env.core.import_roxy(&opts(&env)).await.unwrap();
