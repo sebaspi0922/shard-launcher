@@ -4,6 +4,7 @@ use std::path::Component;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backup::BackupEntry;
 use crate::launcher::Core;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -66,6 +67,15 @@ pub enum FixAction {
 }
 
 impl FixAction {
+    /// Si [`Core::apply_fix_with_backup`] hace un backup antes de aplicarlo
+    /// (los que instalan o cambian mods de Modrinth); los demás no.
+    pub fn needs_backup(&self) -> bool {
+        matches!(
+            self,
+            FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. }
+        )
+    }
+
     /// Descripción corta para mostrar al usuario antes de aplicar el arreglo.
     pub fn describe(&self) -> String {
         match self {
@@ -159,6 +169,20 @@ async fn inside_game_dir(
 impl Core {
     /// Aplica un arreglo y devuelve un mensaje para el usuario.
     pub async fn apply_fix(&self, instance_id: &str, fix: &FixAction) -> Result<String> {
+        self.apply_fix_with_backup(instance_id, fix, &mut None)
+            .await
+    }
+
+    /// Como [`Core::apply_fix`], pero el backup que hacen los arreglos de
+    /// contenido (ver [`FixAction::needs_backup`]) queda en `backup` aunque el
+    /// arreglo falle después, para poder decir cómo volver atrás. Si `backup`
+    /// ya trae uno, no se hace otro. Los demás arreglos no hacen backup.
+    pub async fn apply_fix_with_backup(
+        &self,
+        instance_id: &str,
+        fix: &FixAction,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<String> {
         let instance = self.get_instance(instance_id).await?;
         let game_dir = self.instance_game_dir(instance_id)?;
         match fix {
@@ -318,9 +342,7 @@ impl Core {
                         serde_json::to_string(&["vanilla", entry.as_str()]).unwrap_or_default()
                     ));
                 }
-                tokio::fs::write(&path, lines.join("\n") + "\n")
-                    .await
-                    .map_err(|e| Error::io(&path, e))?;
+                crate::fsutil::write_atomic(&path, (lines.join("\n") + "\n").as_bytes()).await?;
                 Ok(format!("Resource pack {name} activado en options.txt."))
             }
             FixAction::SetShaderPack { file } => {
@@ -354,9 +376,7 @@ impl Core {
                             }
                         })
                         .collect();
-                    tokio::fs::write(&path, new.join("\n") + "\n")
-                        .await
-                        .map_err(|e| Error::io(&path, e))?;
+                    crate::fsutil::write_atomic(&path, (new.join("\n") + "\n").as_bytes()).await?;
                     changed.push(rel);
                 }
                 if changed.is_empty() {
@@ -367,21 +387,14 @@ impl Core {
                 Ok(format!("Shader {name} elegido en {}.", changed.join(" y ")))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
-                let backup = self
-                    .create_backup(
-                        instance_id,
-                        crate::backup::BackupRequest {
-                            label: Some("antes del doctor".into()),
-                            pinned: false,
-                            automatic: false,
-                        },
-                    )
+                let msg = self
+                    .content()
+                    .apply_content_fix_with_backup(instance_id, fix, backup)
                     .await?;
-                let msg = self.content().apply_content_fix(instance_id, fix).await?;
-                Ok(format!(
-                    "{msg} Copia previa: {} (shard backup restore).",
-                    backup.id
-                ))
+                Ok(match backup {
+                    Some(b) => format!("{msg} Copia previa: {} (shard backup restore).", b.id),
+                    None => msg,
+                })
             }
             FixAction::ReinstallLoader => {
                 let removed = match self.installed_loader_id(&instance.game).await {

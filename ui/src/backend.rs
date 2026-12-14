@@ -34,19 +34,12 @@ pub fn install(ctl: Rc<Controller>) {
 
 /// `f` con el controlador, ya en el hilo de la UI.
 pub fn with_controller(f: impl FnOnce(&Controller)) {
-    CONTROLLER.with(|c| {
-        if let Some(ctl) = c.borrow().as_ref() {
-            f(ctl);
-        }
-    })
+    crate::slot::with_slot(&CONTROLLER, |x| f(x));
 }
 
 /// Ejecuta `f` en el hilo de la UI con el controlador.
 pub fn post(f: impl FnOnce(&Controller) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with_controller(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CONTROLLER, move |x| f(x));
 }
 
 /// Espera tras el arranque y entre consultas automáticas de versión nueva.

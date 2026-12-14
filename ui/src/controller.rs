@@ -125,10 +125,6 @@ fn phase_state(p: Phase) -> LaunchState {
     LaunchState { phase, done: done.min(i32::MAX as u64) as i32, total: total.min(i32::MAX as u64) as i32, progress }
 }
 
-fn color(c: art::Rgba) -> slint::Color {
-    slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
-}
-
 /// Copia `new` en `model` tocando solo las filas que cambian (así Slint no
 /// recrea las tarjetas y no se pierde el hover).
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
@@ -495,8 +491,10 @@ impl Controller {
     }
 
     pub fn set_instances(&self, list: Vec<Record>) {
+        let n = list.len();
         self.model.borrow_mut().set_all(list);
         self.refresh();
+        crate::timing::ready(n);
         // El nombre de la instancia del aviso puede haber llegado ahora.
         self.refresh_notices();
     }
@@ -598,11 +596,6 @@ impl Controller {
         home::home_instance(&self.model.borrow().all, selected.as_deref()).map(|r| r.id.clone())
     }
 
-    /// Direcciones de los servidores rápidos (para el ping).
-    pub fn server_addresses(&self) -> Vec<String> {
-        self.servers.borrow().iter().flatten().map(|s| s.address.clone()).collect()
-    }
-
     /// Preferencias de apariencia (`ui.json`).
     pub fn set_prefs(&self, p: UiPrefs) {
         self.appearance.set_prefs(p);
@@ -694,8 +687,8 @@ impl Controller {
             playtime: r.playtime_seconds.min(i32::MAX as u64) as i32,
             last_ago: r.last_played.map(|t| (now - t).clamp(0, i32::MAX as i64) as i32).unwrap_or(-1),
             initials: art::initials(&r.name).into(),
-            icon_from: color(from),
-            icon_to: color(to),
+            icon_from: from.into(),
+            icon_to: to.into(),
             launch: phase_state(m.phase(&r.id)),
         }
     }

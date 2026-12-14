@@ -13,19 +13,19 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+use super::common::{Progress, alloc_id, copy_file, guard_overlap, split_jvm_args};
 
 // Formato de `backups/<id>/backups.json`: ahora vive en el módulo de backups.
 pub use crate::backup::{BackupEntry, BackupIndex};
 // Se reexporta para no romper `lcore::import::{ContentFile, ContentIndex}`.
 pub use crate::content::{ContentFile, ContentIndex};
-use crate::events::{Event, EventBus, ProgressUnit};
-use crate::fsutil::{now_secs, write_json};
+use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings, slugify,
+    WindowSettings,
 };
 use crate::launcher::Core;
 use crate::paths::{Paths, safe_join, single_segment};
@@ -156,11 +156,7 @@ impl Core {
         let result = self
             .run_roxy_import(opts, work, &mut plan, &mut report, &progress)
             .await;
-        events.emit(Event::TaskFinished {
-            task_id: progress.task_id,
-            ok: result.is_ok(),
-            message: result.as_ref().err().map(|e| e.to_string()),
-        });
+        progress.finish(&result);
         report.plan = plan;
         result.map(|()| report)
     }
@@ -178,9 +174,7 @@ impl Core {
             .collect();
         let opts = opts.clone();
         let paths = self.paths().clone();
-        tokio::task::spawn_blocking(move || scan(&opts, &paths, &existing))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+        blocking(move || scan(&opts, &paths, &existing)).await
     }
 
     async fn run_roxy_import(
@@ -202,9 +196,7 @@ impl Core {
             let paths = self.paths().clone();
             let shared = work.shared;
             let progress = progress.clone();
-            let done = tokio::task::spawn_blocking(move || run_shared(&shared, &paths, &progress))
-                .await
-                .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+            let done = blocking(move || run_shared(&shared, &paths, &progress)).await?;
             report.copied_files += done.copied;
             report.linked_files += done.linked;
             plan.warnings.extend(done.warnings);
@@ -247,10 +239,7 @@ impl Core {
             backups_dst.to_path_buf(),
             progress.clone(),
         );
-        let mut done =
-            tokio::task::spawn_blocking(move || copy_instance(&job, &idir, &bdst, &prog))
-                .await
-                .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+        let mut done = blocking(move || copy_instance(&job, &idir, &bdst, &prog)).await?;
 
         // Procedencia: `.modrinth_sources.json` -> `content.json`.
         let sources = iw.src_dir.join(".modrinth_sources.json");
@@ -399,18 +388,6 @@ fn epoch_suffix(id: &str) -> Option<i64> {
         .flatten()
 }
 
-/// `jvmArgs` (cadena) -> lista, sin `-Xmx`/`-Xms` (los pone la memoria).
-/// `null` o en blanco = valor global.
-fn split_jvm_args(args: Option<&str>) -> Option<Vec<String>> {
-    let args = args.filter(|a| !a.trim().is_empty())?;
-    Some(
-        args.split_whitespace()
-            .filter(|a| !a.starts_with("-Xmx") && !a.starts_with("-Xms"))
-            .map(str::to_owned)
-            .collect(),
-    )
-}
-
 fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &Path) -> Instance {
     let created_at = if raw.created_at > 0 {
         raw.created_at
@@ -434,7 +411,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
         java: JavaSettings {
             path: None,
             memory_mb: raw.memory_mb,
-            jvm_args: split_jvm_args(raw.jvm_args.as_deref()),
+            jvm_args: raw.jvm_args.as_deref().and_then(split_jvm_args),
         },
         window: WindowSettings {
             width: raw.resolution_width,
@@ -731,22 +708,6 @@ fn scan(
     Ok((plan, work))
 }
 
-/// El origen y el destino no pueden contenerse entre sí.
-fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
-    let s = fs::canonicalize(source).map_err(|e| Error::io(source, e))?;
-    let Ok(d) = fs::canonicalize(dest) else {
-        return Ok(());
-    };
-    if s.starts_with(&d) || d.starts_with(&s) {
-        return Err(Error::InvalidInput(format!(
-            "el origen ({}) y el directorio de datos ({}) no pueden contenerse",
-            source.display(),
-            dest.display()
-        )));
-    }
-    Ok(())
-}
-
 /// Subdirectorios reales (no enlaces) con nombre válido, ordenados. Si `dir`
 /// no existe, lista vacía.
 fn list_dirs(dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<(String, PathBuf)>> {
@@ -773,25 +734,6 @@ fn list_dirs(dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<(String, Path
     }
     out.sort();
     Ok(out)
-}
-
-/// Id libre: como `unique_instance_id`, pero además descarta los ya reservados
-/// en este mismo plan (todavía no existen en disco) y las carpetas de backups.
-fn alloc_id(paths: &Paths, base: &str, reserved: &mut HashSet<String>) -> Result<String> {
-    let base = slugify(base);
-    let mut candidate = base.clone();
-    let mut n = 2;
-    loop {
-        let taken = reserved.contains(&candidate)
-            || paths.instance_dir(&candidate)?.exists()
-            || paths.backups_dir().join(&candidate).exists();
-        if !taken {
-            reserved.insert(candidate.clone());
-            return Ok(candidate);
-        }
-        candidate = format!("{base}-{n}");
-        n += 1;
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -960,12 +902,7 @@ fn scan_backups(dir: &Path, warnings: &mut Vec<String>) -> Vec<BackupFile> {
                 created_at: stem
                     .strip_prefix("backup-")
                     .and_then(|e| e.parse().ok())
-                    .unwrap_or_else(|| {
-                        meta.modified()
-                            .ok()
-                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map_or(0, |d| d.as_secs() as i64)
-                    }),
+                    .unwrap_or_else(|| mtime_secs(&meta).unwrap_or(0)),
                 size_bytes: meta.len(),
                 id: stem,
                 pinned: false,
@@ -1108,40 +1045,6 @@ fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Wor
 // Copia
 // ---------------------------------------------------------------------------
 
-static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Progreso de la tarea `import` (en archivos).
-struct Progress {
-    events: EventBus,
-    task_id: u64,
-    total: u64,
-    done: AtomicU64,
-}
-
-impl Progress {
-    fn new(events: EventBus, total: u64) -> Self {
-        Self {
-            events,
-            task_id: NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed),
-            total,
-            done: AtomicU64::new(0),
-        }
-    }
-
-    fn tick(&self, n: u64) {
-        let done = self.done.fetch_add(n, Ordering::Relaxed) + n;
-        if done / 64 != (done - n) / 64 || done >= self.total {
-            self.events.emit(Event::Progress {
-                task_id: self.task_id,
-                stage: "import".into(),
-                done,
-                total: self.total.max(done),
-                unit: ProgressUnit::Files,
-            });
-        }
-    }
-}
-
 #[derive(Default)]
 struct Done {
     copied: u64,
@@ -1153,21 +1056,6 @@ enum LinkOutcome {
     Linked,
     Copied,
     Skipped,
-}
-
-/// Copia un archivo conservando fecha de modificación y permisos (en lo que
-/// se pueda).
-fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
-    let mut input = fs::File::open(src)?;
-    let meta = input.metadata()?;
-    let mut out = fs::File::create(dst)?;
-    io::copy(&mut input, &mut out)?;
-    if let Ok(modified) = meta.modified() {
-        let _ = out.set_modified(modified);
-    }
-    drop(out);
-    let _ = fs::set_permissions(dst, meta.permissions());
-    Ok(())
 }
 
 /// Enlace duro; si falla (otro disco, permisos), copia. No toca un destino que
@@ -1335,17 +1223,6 @@ mod tests {
     }
 
     #[test]
-    fn jvm_args_sin_memoria() {
-        assert_eq!(split_jvm_args(None), None);
-        assert_eq!(split_jvm_args(Some("   ")), None);
-        assert_eq!(
-            split_jvm_args(Some("-Xmx12G -Xms2G  -XX:+UseG1GC -Dx=1")),
-            Some(vec!["-XX:+UseG1GC".to_owned(), "-Dx=1".to_owned()])
-        );
-        assert_eq!(split_jvm_args(Some("-Xmx4G")), Some(vec![]));
-    }
-
-    #[test]
     fn procedencia_a_content_json() {
         let json = br#"{
             "mods/sodium.jar": {"download_url": "https://cdn.modrinth.com/data/x/sodium.jar", "sha1": "aa", "project_id": "AANobbMI", "project_name": "Sodium", "version_number": "1.0", "mod_category": "optimization"},
@@ -1391,7 +1268,7 @@ mod props {
             let full = format!("{id}-{epoch}");
             prop_assert_eq!(strip_epoch(&full), id.as_str());
             prop_assert_eq!(epoch_suffix(&full), epoch.parse().ok());
-            let _ = (strip_epoch(&other), epoch_suffix(&other), split_jvm_args(Some(&other)));
+            let _ = (strip_epoch(&other), epoch_suffix(&other), split_jvm_args(&other));
             let _ = convert_sources(other.as_bytes());
         }
     }

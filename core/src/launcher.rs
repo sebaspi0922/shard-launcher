@@ -1,6 +1,6 @@
 //! Fachada `Core`: la usan la CLI y el puente de Flutter (D7).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -46,6 +46,8 @@ pub(crate) struct Inner {
     pub instances_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
     pub games: Mutex<HashMap<u64, GameInfo>>,
+    /// Instancias con una bisección en marcha en este proceso.
+    pub bisecting: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Core {
@@ -76,6 +78,7 @@ impl Core {
                 accounts_lock: Mutex::new(()),
                 instances_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
+                bisecting: std::sync::Mutex::new(HashSet::new()),
             }),
         })
     }

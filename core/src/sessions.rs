@@ -8,8 +8,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::{Error, Result};
-use crate::fsutil::{now_secs, read_json, write_json};
 use crate::launcher::Core;
 
 const RECORD_FILE: &str = ".last_launch.json";
@@ -39,41 +39,64 @@ impl Core {
 
     /// Cierra la partida que vigilaba este proceso y suma su tiempo, una sola vez.
     ///
-    /// Si mientras se vaciaban los logs otro proceso ya la vio muerta
-    /// (`reconcile_sessions`), la cerró y sumó su tiempo, aquí no se suma otra vez.
-    pub(crate) async fn end_watched_session(&self, instance_id: &str, pid: Option<u32>, seconds: u64) {
-        let ya_sumada = match self.close_launch_record(instance_id, pid).await {
-            Ok(ya_cerrada) => ya_cerrada,
+    /// `started_at` y `pid` identifican la partida (son los de su registro) y
+    /// `seconds` es lo que midió el vigilante. Mientras se vaciaban los logs otro
+    /// proceso pudo verla muerta (`reconcile_sessions`): la cerró y sumó su
+    /// estimación. Si el registro sigue siendo el de esta partida solo se suma lo
+    /// que falte para llegar a lo medido (con un log ausente la estimación es 0 s).
+    /// Si ese proceso ya relanzó la instancia, el registro es de la partida nueva
+    /// y no hay con qué comparar: se da por sumada la estimación.
+    pub(crate) async fn end_watched_session(
+        &self,
+        instance_id: &str,
+        pid: Option<u32>,
+        started_at: i64,
+        seconds: u64,
+    ) {
+        let por_sumar = match self.close_launch_record(instance_id, pid, started_at, seconds).await {
+            Ok(s) => s,
             Err(e) => {
                 tracing::warn!(error = %e, "no se pudo cerrar el registro de la partida");
-                false
+                Some(seconds)
             }
         };
-        if ya_sumada {
+        let Some(seconds) = por_sumar else {
             return;
-        }
+        };
         if let Err(e) = self.record_play_session(instance_id, seconds).await {
             tracing::warn!(error = %e, "no se pudo guardar el tiempo de juego");
         }
     }
 
-    /// Marca la partida como terminada. Devuelve `true` si ya lo estaba (la cerró
-    /// otro proceso, que sumó el tiempo) y `false` si la cerró esta llamada o no
-    /// hay registro de esa partida.
-    async fn close_launch_record(&self, instance_id: &str, pid: Option<u32>) -> Result<bool> {
+    /// Marca la partida como terminada y devuelve los segundos que quedan por
+    /// sumar (`None`: ya está todo sumado).
+    async fn close_launch_record(
+        &self,
+        instance_id: &str,
+        pid: Option<u32>,
+        started_at: i64,
+        seconds: u64,
+    ) -> Result<Option<u64>> {
         let Some(mut record) = self.last_launch(instance_id).await? else {
-            return Ok(false);
+            return Ok(Some(seconds));
         };
-        if record.pid != pid {
-            return Ok(false);
+        if record.pid != pid || record.started_at != started_at {
+            // El registro de esta partida no llegó a escribirse (hay uno anterior)
+            // o ya lo reemplazó otro lanzamiento, que solo puede ocurrir tras
+            // reconciliar esta.
+            return Ok((record.started_at < started_at).then_some(seconds));
         }
-        if !record.running {
-            return Ok(record.ended_at.is_some());
-        }
-        record.running = false;
-        record.ended_at = Some(now_secs());
-        self.write_launch_record(instance_id, &record).await?;
-        Ok(false)
+        let Some(ended_at) = record.ended_at.filter(|_| !record.running) else {
+            if record.running {
+                record.running = false;
+                record.ended_at = Some(now_secs());
+                self.write_launch_record(instance_id, &record).await?;
+            }
+            return Ok(Some(seconds));
+        };
+        // Cerrada por otro proceso, que ya sumó hasta `ended_at`.
+        let sumado = (ended_at - started_at).max(0) as u64;
+        Ok(Some(seconds.saturating_sub(sumado)).filter(|s| *s > 0))
     }
 
     /// `true` si hay una partida de la instancia abierta: lanzada por este proceso
@@ -189,11 +212,7 @@ impl Core {
 }
 
 async fn log_mtime(path: &Path) -> Option<i64> {
-    let modified = tokio::fs::metadata(path).await.ok()?.modified().ok()?;
-    modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs() as i64)
+    mtime_secs(&tokio::fs::metadata(path).await.ok()?)
 }
 
 /// `true` si el proceso existe y es el juego de esa instancia (el pid pudo reutilizarse).
@@ -639,12 +658,12 @@ mod tests {
             log_con_mtime(&a, &id, started + 100);
 
             if vigilante_primero {
-                a.end_watched_session(&id, Some(NO_EXISTE), 100).await;
+                a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
                 assert_eq!(b.reconcile_sessions().await.unwrap(), 0, "ya estaba cerrada");
             } else {
                 // `b` la ve muerta antes de que `a` termine de vaciar los logs.
                 assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
-                a.end_watched_session(&id, Some(NO_EXISTE), 100).await;
+                a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
             }
             let i = a.get_instance(&id).await.unwrap();
             assert_eq!(i.playtime_seconds, 100, "vigilante_primero={vigilante_primero}");
@@ -657,25 +676,66 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core_vacio(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
-        core.write_launch_record(&id, &abierta(now_secs() - 120, Some(7))).await.unwrap();
-        core.end_watched_session(&id, Some(7), 120).await;
+        let started = now_secs() - 120;
+        core.write_launch_record(&id, &abierta(started, Some(7))).await.unwrap();
+        core.end_watched_session(&id, Some(7), started, 120).await;
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 120);
         let r = core.last_launch(&id).await.unwrap().unwrap();
         assert!(!r.running && r.ended_at.is_some());
     }
 
-    /// Sin registro (no se pudo escribir al lanzar) o con el de otra partida, el
-    /// tiempo de la que se vigiló no se pierde.
+    /// Sin registro de la partida (no se pudo escribir al lanzar) y con el de una
+    /// anterior, el tiempo de la que se vigiló no se pierde.
     #[tokio::test]
     async fn sin_registro_propio_el_vigilante_suma_igual() {
         let dir = tempfile::tempdir().unwrap();
         let core = core_vacio(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
-        core.end_watched_session(&id, Some(7), 50).await;
-        core.write_launch_record(&id, &abierta(now_secs() - 5, Some(8))).await.unwrap();
-        core.end_watched_session(&id, Some(7), 25).await;
+        let started = now_secs() - 5;
+        core.end_watched_session(&id, Some(7), started, 50).await;
+        core.write_launch_record(&id, &abierta(started - 100, Some(8))).await.unwrap();
+        core.end_watched_session(&id, Some(7), started, 25).await;
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 75);
         assert!(core.last_launch(&id).await.unwrap().unwrap().running, "el registro ajeno no se toca");
+    }
+
+    /// Otro proceso reconcilia la partida (pid muerto) y relanza la instancia:
+    /// el registro ya es de la partida nueva. Cuando el vigilante de la primera
+    /// llega, su tiempo ya está sumado y el registro nuevo no se toca.
+    #[tokio::test]
+    async fn si_otro_proceso_reconcilia_y_relanza_el_vigilante_no_suma_otra_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = core_vacio(dir.path()).await;
+        let b = otro_proceso(dir.path()).await;
+        let id = nueva_instancia(&a, "X").await;
+        let started = now_secs() - 600;
+        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        log_con_mtime(&a, &id, started + 100);
+
+        assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
+        let nueva = abierta(now_secs() - 10, Some(NO_EXISTE - 1));
+        b.write_launch_record(&id, &nueva).await.unwrap();
+        a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+
+        assert_eq!(a.get_instance(&id).await.unwrap().playtime_seconds, 100);
+        assert_eq!(a.last_launch(&id).await.unwrap().unwrap(), nueva);
+    }
+
+    /// Si el otro proceso la cerró sin log que medir (juego sin log4j, o que
+    /// cayó antes de escribirlo) sumó 0 s: el vigilante aporta lo que midió.
+    #[tokio::test]
+    async fn si_otro_proceso_la_cerro_sin_log_el_vigilante_suma_lo_medido() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = core_vacio(dir.path()).await;
+        let b = otro_proceso(dir.path()).await;
+        let id = nueva_instancia(&a, "X").await;
+        let started = now_secs() - 600;
+        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+
+        assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
+        assert_eq!(a.get_instance(&id).await.unwrap().playtime_seconds, 0);
+        a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+        assert_eq!(a.get_instance(&id).await.unwrap().playtime_seconds, 100);
     }
 
     #[cfg(unix)]

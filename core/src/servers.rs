@@ -534,13 +534,6 @@ fn cache_put(key: String, status: &ServerStatus) {
     }
 }
 
-/// Vacía la caché de pings.
-pub fn clear_ping_cache() {
-    if let Ok(mut cache) = PING_CACHE.lock() {
-        cache.clear();
-    }
-}
-
 /// Consulta el estado de un servidor, con caché de 30 s. Un servidor caído da
 /// `online: false` con el motivo en `error`; solo una dirección mal escrita es
 /// un error.

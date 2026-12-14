@@ -564,6 +564,7 @@ impl Core {
 
         let core = self.clone();
         let pid = info.pid;
+        let started_at = info.started_at;
         let secret = cmd.secret.clone();
         let instance_id = instance.id.clone();
         tokio::spawn(async move {
@@ -591,7 +592,7 @@ impl Core {
             let code = child.wait().await.ok().and_then(|s| s.code());
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
-            core.end_watched_session(&instance_id, pid, seconds).await;
+            core.end_watched_session(&instance_id, pid, started_at, seconds).await;
             core.inner.games.lock().await.remove(&game_id);
             if crash_report.is_some() || code.is_some_and(|c| c != 0) {
                 core.inner.events.emit(Event::GameCrashed {
