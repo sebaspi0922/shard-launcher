@@ -183,16 +183,29 @@ mod tests {
         assert!(check(&[0x0a, 0, 0, 0x09, 0, 0, 0, 0, 0, 0, 0, 0]).is_ok());
         assert!(check(&[0x0a, 0, 0, 0x09, 0, 0, 0, 0, 0, 0, 1, 0]).is_err());
     }
+
+    /// Una lista de `End` no vacía dentro de otra lista (no como campo).
+    #[test]
+    fn la_lista_de_end_dentro_de_una_lista_tambien_se_rechaza() {
+        let bytes = [
+            0x0a, 0, 0, 0x09, 0, 1, b'x', 0x09, 0, 0, 0, 1, 0x00, 0, 0, 0, 1, 0,
+        ];
+        assert!(check(&bytes).is_err());
+    }
 }
 
 /// NBT de prueba: un compuesto raíz con una cadena de contenedores anidados
 /// (compuestos y listas) de profundidad cualquiera, hojas de todos los tipos y,
-/// al final, quizá una lista de `End`. Sabe qué debe decidir [`check`].
+/// en algunos niveles, listas de `End` (con 0, negativos o más elementos) y
+/// listas vacías: como campo de un compuesto o como elemento de una lista de
+/// listas, antes o después del resto. Sabe qué debe decidir [`check`].
 #[cfg(test)]
 pub(crate) mod arbitrario {
     use proptest::prelude::*;
 
-    use super::MAX_DEPTH;
+    /// El contrato: más de 128 niveles se rechazan. Fijo a propósito, no
+    /// `super::MAX_DEPTH`: si alguien lo sube, estos tests tienen que enterarse.
+    pub const LIMITE: usize = 128;
 
     /// Un NBT serializado y lo que se sabe de él.
     #[derive(Debug, Clone)]
@@ -210,17 +223,33 @@ pub(crate) mod arbitrario {
     impl Nbt {
         /// Lo que `check` debe rechazar: demasiado hondo o lista de `End` no vacía.
         pub fn debe_rechazarse(&self) -> bool {
-            self.depth > MAX_DEPTH || self.end_list
+            self.depth > LIMITE || self.end_list
         }
     }
 
-    #[derive(Debug, Clone)]
-    enum Final {
-        Nada,
-        /// Campo `e` con una lista de `End` de `n` elementos declarados.
+    /// Una lista extra metida en un nivel.
+    #[derive(Debug, Clone, Copy)]
+    enum Extra {
+        /// Lista de `End` con `n` elementos declarados.
         ListaEnd(i32),
-        /// Campo `e` con una lista vacía de compuestos.
+        /// Lista vacía de compuestos.
         ListaVacia,
+    }
+
+    impl Extra {
+        /// Etiqueta de elemento y longitud: lo que sigue a `tag 9` en el NBT.
+        fn payload(self, out: &mut Vec<u8>) {
+            match self {
+                Extra::ListaEnd(n) => {
+                    out.push(0);
+                    out.extend_from_slice(&n.to_be_bytes());
+                }
+                Extra::ListaVacia => {
+                    out.push(10);
+                    out.extend_from_slice(&0i32.to_be_bytes());
+                }
+            }
+        }
     }
 
     /// Hoja `(tag, semilla)`: el tamaño sale del tag y la semilla.
@@ -266,12 +295,33 @@ pub(crate) mod arbitrario {
         out.extend_from_slice(name.as_bytes());
     }
 
-    /// `niveles[i] = (es_lista, hojas)`: el nivel 0 es la raíz (siempre
-    /// compuesto) y cada nivel contiene al siguiente; el último termina en
-    /// `final_` (si es compuesto) o en una lista de `lista_de_hojas` (si es lista).
-    fn construir(niveles: &[(bool, Vec<Hoja>)], final_: &Final, lista_de_hojas: &Hoja) -> Nbt {
+    /// Un nivel de la cadena: `(es_lista, hojas)`.
+    type Nivel = (bool, Vec<Hoja>);
+
+    /// `extras[i]` es lo que se mete en el nivel `i`, y si va antes (`true`) o
+    /// después del siguiente nivel.
+    ///
+    /// El nivel 0 es la raíz (siempre compuesto) y cada nivel contiene al
+    /// siguiente. En un compuesto el extra es el campo `x`; en una lista cuyo
+    /// elemento es otra lista, un segundo elemento; en la última lista, toda ella
+    /// pasa a ser una lista de listas con dos de estos extras. En una lista de
+    /// compuestos no cabe y se ignora.
+    fn construir(
+        niveles: &[Nivel],
+        extras: &[Option<(Extra, bool)>],
+        lista_de_hojas: &Hoja,
+    ) -> Nbt {
         let mut bytes = Vec::new();
-        let (mut depth, mut compuestos) = (0, 0);
+        // Lo que va tras el siguiente nivel, para cerrarlos de dentro afuera.
+        let mut colas: Vec<Vec<u8>> = Vec::new();
+        let (mut depth, mut end_list, mut valido) = (0, false, true);
+        let mut registrar = |e: Extra, nivel: usize, depth: &mut usize| {
+            *depth = (*depth).max(nivel + 2);
+            if let Extra::ListaEnd(n) = e {
+                end_list |= n > 0;
+                valido &= n >= 0;
+            }
+        };
         campo("", 10, &mut bytes);
         for (i, (lista, hojas)) in niveles.iter().enumerate() {
             let lista = *lista && i > 0;
@@ -281,52 +331,68 @@ pub(crate) mod arbitrario {
             } else {
                 10
             };
-            depth += 1;
+            depth = depth.max(i + 1);
+            let extra = extras[i];
+            let mut cola = Vec::new();
             if lista && ultimo {
-                let (tag, seed) = lista_de_hojas;
-                bytes.push(*tag);
-                bytes.extend_from_slice(&2i32.to_be_bytes());
-                for _ in 0..2 {
-                    payload(*tag, seed, &mut bytes);
+                if let Some((e, _)) = extra {
+                    // Lista de listas: dos extras.
+                    bytes.push(9);
+                    bytes.extend_from_slice(&2i32.to_be_bytes());
+                    for _ in 0..2 {
+                        e.payload(&mut bytes);
+                    }
+                    registrar(e, i, &mut depth);
+                } else {
+                    let (tag, seed) = lista_de_hojas;
+                    bytes.push(*tag);
+                    bytes.extend_from_slice(&2i32.to_be_bytes());
+                    for _ in 0..2 {
+                        payload(*tag, seed, &mut bytes);
+                    }
                 }
             } else if lista {
-                // Un solo elemento, el nivel siguiente (sin cabecera).
+                // El nivel siguiente (sin cabecera) y, quizá, un extra.
+                let extra = extra.filter(|_| hijo == 9);
                 bytes.push(hijo);
-                bytes.extend_from_slice(&1i32.to_be_bytes());
+                let n = if extra.is_some() { 2i32 } else { 1 };
+                bytes.extend_from_slice(&n.to_be_bytes());
+                if let Some((e, antes)) = extra {
+                    let destino = if antes { &mut bytes } else { &mut cola };
+                    e.payload(destino);
+                    registrar(e, i, &mut depth);
+                }
             } else {
-                compuestos += 1;
                 for (n, (tag, seed)) in hojas.iter().enumerate() {
                     campo(&format!("h{n}"), *tag, &mut bytes);
                     payload(*tag, seed, &mut bytes);
                 }
+                let campo_extra = |e: Extra, destino: &mut Vec<u8>| {
+                    campo("x", 9, destino);
+                    e.payload(destino);
+                };
+                match extra {
+                    Some((e, antes)) if antes || ultimo => {
+                        campo_extra(e, &mut bytes);
+                        registrar(e, i, &mut depth);
+                    }
+                    Some((e, _)) => {
+                        campo_extra(e, &mut cola);
+                        registrar(e, i, &mut depth);
+                    }
+                    None => {}
+                }
                 if !ultimo {
                     campo("c", hijo, &mut bytes);
                 }
+                // El `End` que cierra este compuesto va tras su extra.
+                cola.push(0);
             }
+            colas.push(cola);
         }
-        let (mut end_list, mut valido) = (false, true);
-        let termina_en_compuesto = !(niveles.len() > 1 && niveles[niveles.len() - 1].0);
-        if termina_en_compuesto {
-            match final_ {
-                Final::Nada => {}
-                Final::ListaEnd(n) => {
-                    campo("e", 9, &mut bytes);
-                    bytes.push(0);
-                    bytes.extend_from_slice(&n.to_be_bytes());
-                    end_list = *n > 0;
-                    valido = *n >= 0;
-                    depth += 1;
-                }
-                Final::ListaVacia => {
-                    campo("e", 9, &mut bytes);
-                    bytes.push(10);
-                    bytes.extend_from_slice(&0i32.to_be_bytes());
-                    depth += 1;
-                }
-            }
+        for cola in colas.iter().rev() {
+            bytes.extend_from_slice(cola);
         }
-        // Un `End` por cada compuesto abierto.
-        bytes.extend(std::iter::repeat_n(0u8, compuestos));
         Nbt {
             bytes,
             depth,
@@ -345,16 +411,25 @@ pub(crate) mod arbitrario {
         let niveles = largo.prop_flat_map(|n| {
             prop::collection::vec((any::<bool>(), prop::collection::vec(hoja(), 0..3)), n..=n)
         });
-        (
-            niveles,
-            prop_oneof![
-                Just(Final::Nada),
-                (-2i32..4).prop_map(Final::ListaEnd),
-                Just(Final::ListaVacia),
-            ],
-            hoja(),
-        )
-            .prop_map(|(niveles, final_, lista)| construir(&niveles, &final_, &lista))
+        let extra = prop_oneof![
+            // Con elementos solo de vez en cuando: si no, casi ninguno llegaría
+            // a la profundidad que se quiere probar.
+            1 => (1i32..4).prop_map(Extra::ListaEnd),
+            3 => (-2i32..1).prop_map(Extra::ListaEnd),
+            2 => Just(Extra::ListaVacia),
+        ];
+        let extras = prop_oneof![
+            3 => Just(Vec::new()),
+            3 => prop::collection::vec((any::<prop::sample::Index>(), extra.clone(), any::<bool>()), 1..2),
+            1 => prop::collection::vec((any::<prop::sample::Index>(), extra, any::<bool>()), 1..5),
+        ];
+        (niveles, extras, hoja()).prop_map(|(niveles, extras, lista)| {
+            let mut por_nivel = vec![None; niveles.len()];
+            for (at, e, antes) in extras {
+                por_nivel[at.index(niveles.len())] = Some((e, antes));
+            }
+            construir(&niveles, &por_nivel, &lista)
+        })
     }
 }
 
@@ -362,15 +437,22 @@ pub(crate) mod arbitrario {
 mod props {
     use proptest::prelude::*;
 
-    use super::arbitrario::nbt;
+    use super::arbitrario::{LIMITE, nbt};
     use super::*;
     use crate::proptest_util::config;
+
+    /// El generador y el límite real dicen lo mismo (si no, `MAX_DEPTH` cambió).
+    #[test]
+    fn el_limite_es_128() {
+        assert_eq!(MAX_DEPTH, LIMITE);
+    }
 
     proptest! {
         #![proptest_config(config(256))]
 
-        /// `check` rechaza justo lo que anida más de `MAX_DEPTH` niveles o trae
-        /// una lista de `End` con elementos; lo demás pasa y fastnbt lo lee.
+        /// `check` rechaza justo lo que anida más de 128 niveles o trae una lista
+        /// de `End` con elementos (como campo o dentro de otra lista, a cualquier
+        /// profundidad); lo demás pasa y fastnbt lo lee.
         #[test]
         fn rechaza_lo_hondo_y_las_listas_de_end(n in nbt()) {
             prop_assert_eq!(check(&n.bytes).is_err(), n.debe_rechazarse(), "profundidad {}", n.depth);

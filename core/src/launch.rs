@@ -1081,6 +1081,69 @@ mod props {
         }
     }
 
+    /// Trozo de la salida del juego: el token entero, un prefijo o un sufijo
+    /// propios suyos, caracteres sacados de él (formen o no el token) o bytes
+    /// cualquiera. Los índices se resuelven contra el token en `armar`.
+    #[derive(Debug, Clone)]
+    enum Pieza {
+        Token,
+        Prefijo(prop::sample::Index),
+        Sufijo(prop::sample::Index),
+        DelToken(Vec<prop::sample::Index>),
+        Bytes(Vec<u8>),
+    }
+
+    impl Arbitrary for Pieza {
+        type Parameters = ();
+        type Strategy = BoxedStrategy<Pieza>;
+
+        fn arbitrary_with((): ()) -> Self::Strategy {
+            prop_oneof![
+                3 => Just(Pieza::Token),
+                3 => any::<prop::sample::Index>().prop_map(Pieza::Prefijo),
+                1 => any::<prop::sample::Index>().prop_map(Pieza::Sufijo),
+                3 => prop::collection::vec(any::<prop::sample::Index>(), 0..8).prop_map(Pieza::DelToken),
+                2 => prop::collection::vec(any::<u8>(), 0..12).prop_map(Pieza::Bytes),
+            ]
+            .boxed()
+        }
+    }
+
+    fn armar(pieces: &[Pieza], secret: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for p in pieces {
+            match p {
+                Pieza::Token => out.extend_from_slice(secret),
+                // Propios: de 1 a len-1 bytes.
+                Pieza::Prefijo(i) => {
+                    out.extend_from_slice(&secret[..1 + i.index(secret.len() - 1)]);
+                }
+                Pieza::Sufijo(i) => {
+                    out.extend_from_slice(&secret[1 + i.index(secret.len() - 1)..]);
+                }
+                Pieza::DelToken(ix) => {
+                    out.extend(ix.iter().map(|i| secret[i.index(secret.len())]));
+                }
+                Pieza::Bytes(b) => out.extend_from_slice(b),
+            }
+        }
+        out
+    }
+
+    /// Oráculo: cada aparición del token, de izquierda a derecha y sin solapes,
+    /// por `***`. Como el token no tiene `\n`, da lo mismo hacerlo por líneas.
+    fn reemplazar(input: &[u8], secret: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut rest = input;
+        while let Some(at) = rest.windows(secret.len()).position(|w| w == secret) {
+            out.extend_from_slice(&rest[..at]);
+            out.extend_from_slice(b"***");
+            rest = &rest[at + secret.len()..];
+        }
+        out.extend_from_slice(rest);
+        out
+    }
+
     /// Nombres `launch-*` de `dir`, ordenados.
     fn launch_logs(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -1125,40 +1188,23 @@ mod props {
 
         /// El relé de las partidas desacopladas escribe la salida del juego con el
         /// token cambiado por `***` y nada más, sea cual sea el troceo de las
-        /// lecturas, haya bytes que no son UTF-8 o falte el salto final.
+        /// lecturas, haya bytes que no son UTF-8 o falte el salto final. El
+        /// resultado se compara con un reemplazo de izquierda a derecha, sin
+        /// solapes, sobre toda la entrada; entre medias hay prefijos y sufijos
+        /// del token y ruido con sus mismos caracteres (`aaab123` con `aab123`).
         #[test]
         fn el_rele_solo_cambia_el_token(
             secret in "[0-9a-f]{6,40}",
-            pieces in prop::collection::vec(
-                prop_oneof![
-                    Just(None),
-                    // Sin dígitos hexadecimales: nunca forma el token por su cuenta.
-                    prop::collection::vec(any::<u8>(), 0..12)
-                        .prop_map(|b| Some(b.into_iter().map(|c| if c.is_ascii_hexdigit() { b'z' } else { c }).collect::<Vec<u8>>())),
-                ],
-                0..24,
-            ),
+            pieces in prop::collection::vec(any::<Pieza>(), 0..24),
             cap in 1usize..9,
             read_sizes in prop::collection::vec(1usize..9, 1..6),
         ) {
-            let (mut input, mut expected) = (Vec::new(), Vec::new());
-            for piece in &pieces {
-                match piece {
-                    None => {
-                        input.extend_from_slice(secret.as_bytes());
-                        expected.extend_from_slice(b"***");
-                    }
-                    Some(noise) => {
-                        input.extend_from_slice(noise);
-                        expected.extend_from_slice(noise);
-                    }
-                }
-            }
+            let input = armar(&pieces, secret.as_bytes());
             let reader = std::io::BufReader::with_capacity(cap, Chunked { data: &input, pos: 0, sizes: &read_sizes, turn: 0 });
             let mut out = Vec::new();
             relay_masked(reader, &mut out, &secret).unwrap();
             prop_assert!(!out.windows(secret.len()).any(|w| w == secret.as_bytes()));
-            prop_assert_eq!(out, expected);
+            prop_assert_eq!(out, reemplazar(&input, secret.as_bytes()));
         }
 
         /// `launch-<stamp>[-<n>].log` que ya existían (también los del mismo

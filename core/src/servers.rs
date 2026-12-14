@@ -1641,7 +1641,7 @@ mod props {
             let _ = parse_servers_dat(&bytes);
         }
 
-        /// Un `servers.dat` con anidamiento de 1 a 300 niveles y listas de `End`
+        /// Un `servers.dat` con anidamiento de 1 a unos 3000 niveles y listas de `End`
         /// (también en gzip): nunca entra en pánico ni desborda la pila, y si
         /// anida más de 128 niveles o trae una lista de `End` con elementos es error.
         #[test]

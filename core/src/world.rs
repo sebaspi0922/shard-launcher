@@ -1288,7 +1288,7 @@ mod tests {
         assert!(read_level(&tmp.path().join("no-existe")).is_err());
     }
 
-    /// Un level.dat de 1 a 300 niveles de anidamiento y con listas de `End`
+    /// Un level.dat de 1 a unos 3000 niveles de anidamiento y con listas de `End`
     /// (plano o en gzip): nunca entra en pánico ni desborda la pila, y si anida
     /// más de 128 niveles o trae una lista de `End` con elementos es error.
     #[test]

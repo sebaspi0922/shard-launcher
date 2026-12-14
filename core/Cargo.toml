@@ -69,6 +69,12 @@ tempfile = "3.27.0"
 tokio = { version = "1.53.2", features = ["test-util", "rt-multi-thread", "macros"] }
 wiremock = "0.6.5"
 
+# El relé del log de `launch --detach` relanza el ejecutable actual: la prueba
+# necesita su propio `main` para hacer de relé y de juego falso.
+[[test]]
+name = "lanzamiento_desacoplado"
+harness = false
+
 # Mediciones del paso 0 del plan de rendimiento (no las corre CI).
 [[bench]]
 name = "instancias"
