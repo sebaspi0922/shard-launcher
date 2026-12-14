@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -21,6 +22,10 @@ use crate::meta::rules::{Arch, Os, Platform};
 use crate::net::{Http, check_status};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
+
+mod cache;
+
+use cache::ProbeCache;
 
 /// API de Adoptium (Eclipse Temurin).
 const ADOPTIUM_API: &str = "https://api.adoptium.net";
@@ -273,7 +278,7 @@ struct Candidate {
 
 /// Sondea los candidatos en paralelo, descartando duplicados (misma ruta
 /// canónica; gana el primero) y los que no son una Java válida. Conserva el orden.
-async fn probe_candidates(candidates: Vec<Candidate>) -> Vec<JavaInstall> {
+async fn probe_candidates(cache: &Arc<ProbeCache>, candidates: Vec<Candidate>) -> Vec<JavaInstall> {
     let mut seen = HashSet::new();
     let mut set = JoinSet::new();
     for (i, cand) in candidates.into_iter().enumerate() {
@@ -281,8 +286,9 @@ async fn probe_candidates(candidates: Vec<Candidate>) -> Vec<JavaInstall> {
         if !seen.insert(key) {
             continue;
         }
+        let cache = Arc::clone(cache);
         set.spawn(async move {
-            let found = match probe(&cand.path).await {
+            let found = match cache.probe(&cand.path).await {
                 Ok(mut install) => {
                     install.source = cand.source;
                     Some(install)
@@ -350,7 +356,10 @@ impl Core {
             path,
             source: JavaSource::System,
         }));
-        Ok(probe_candidates(candidates).await)
+        let cache = self.probe_cache().await;
+        let found = probe_candidates(&cache, candidates).await;
+        cache.save().await;
+        Ok(found)
     }
 
     /// Busca una Java para la versión mayor `major`: la elegida a mano, la
@@ -365,9 +374,26 @@ impl Core {
         major: u32,
         search: &SystemSearch,
     ) -> Result<Option<JavaInstall>> {
+        let cache = self.probe_cache().await;
+        let found = self.find_java_cached(major, search, &cache).await;
+        cache.save().await;
+        found
+    }
+
+    /// Caché de sondeos de este núcleo (`<datos>/cache/java-probe.json`).
+    async fn probe_cache(&self) -> Arc<ProbeCache> {
+        Arc::new(ProbeCache::load(self.paths().java_probe_cache_file()).await)
+    }
+
+    async fn find_java_cached(
+        &self,
+        major: u32,
+        search: &SystemSearch,
+        cache: &Arc<ProbeCache>,
+    ) -> Result<Option<JavaInstall>> {
         // 1. Ajuste manual, solo si es exactamente esa versión.
         if let Some(path) = self.settings().await.java_overrides.get(&major) {
-            match probe(path).await {
+            match cache.probe(path).await {
                 Ok(mut install) if install.major == major => {
                     install.source = JavaSource::Override;
                     return Ok(Some(install));
@@ -390,7 +416,7 @@ impl Core {
             blocking(move || Ok(managed_bins(&dir))).await?
         };
         if let Some((_, bin)) = managed.iter().find(|(m, _)| *m == major)
-            && let Ok(mut install) = probe(bin).await
+            && let Ok(mut install) = cache.probe(bin).await
             && install.major == major
         {
             install.source = JavaSource::Managed;
@@ -401,6 +427,7 @@ impl Core {
         let search = search.clone();
         let system = blocking(move || Ok(search.candidates())).await?;
         let system = probe_candidates(
+            cache,
             system
                 .into_iter()
                 .map(|path| Candidate {
@@ -417,6 +444,7 @@ impl Core {
         // 4. Una más nueva (la más baja), solo para versiones modernas.
         if major >= MIN_MAJOR_FOR_NEWER {
             let managed = probe_candidates(
+                cache,
                 managed
                     .into_iter()
                     .filter(|(m, _)| *m > major)
