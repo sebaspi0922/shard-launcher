@@ -3,17 +3,12 @@
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use shard_ui::skin::{sample_cape, sample_skin};
-use shard_ui::skin_mesh::{Camera, DEFAULT_CAMERA, DRAG_YAW, Pixels, build_mesh, render};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use shard_ui::skin_mesh::{Camera, DEFAULT_CAMERA, DRAG_YAW, build_mesh, render, render_buffer};
+use slint::Image;
 
 /// Tamaño lógico del visor principal de Skins.
 const W: f64 = 300.0;
 const H: f64 = 420.0;
-
-/// Del raster a la imagen de Slint, como hace el visor en cada fotograma.
-fn imagen(p: &Pixels) -> Image {
-    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&p.rgba, p.width, p.height))
-}
 
 fn skin(c: &mut Criterion) {
     let textura = sample_skin();
@@ -39,7 +34,7 @@ fn skin(c: &mut Criterion) {
     let mut group = c.benchmark_group("skin/fotograma_imagen");
     for escala in [1.0, 1.5, 2.0] {
         group.bench_with_input(BenchmarkId::new("clasica", escala), &escala, |b, &s| {
-            b.iter(|| imagen(&render(&textura, None, false, DEFAULT_CAMERA, W, H, s, true)));
+            b.iter(|| Image::from_rgba8(render_buffer(&textura, None, false, DEFAULT_CAMERA, W, H, s, true)));
         });
     }
     group.finish();
@@ -55,7 +50,7 @@ fn skin(c: &mut Criterion) {
                     yaw: DEFAULT_CAMERA.yaw + paso as f64 * 4.0 * DRAG_YAW,
                     ..DEFAULT_CAMERA
                 };
-                imagen(&render(&textura, None, false, cam, W, H, 1.5, true));
+                Image::from_rgba8(render_buffer(&textura, None, false, cam, W, H, 1.5, true));
             }
         });
     });
