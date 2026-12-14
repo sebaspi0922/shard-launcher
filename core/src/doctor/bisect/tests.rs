@@ -257,6 +257,81 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
     );
 }
 
+/// Enlace duro al archivo actual: si luego se escribe encima, el enlace cambia
+/// con él; si se reemplaza por otro, conserva el contenido de antes. `None` si
+/// el sistema de archivos no admite enlaces duros.
+fn enlazar(path: &Path) -> Option<PathBuf> {
+    let link = path.with_extension("enlace");
+    std::fs::hard_link(path, &link).ok().map(|()| link)
+}
+
+#[tokio::test]
+async fn restaurar_los_ajustes_no_corta_el_archivo_que_habia() {
+    let (_tmp, core, id, game) = setup().await;
+    std::fs::write(game.join("optionsshaders.txt"), "shaderPack=a.zip\n").unwrap();
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    // El juego dejó ajustes rotos (como archivos nuevos) y el proceso murió.
+    let mut enlaces = Vec::new();
+    for f in ["options.txt", "optionsshaders.txt"] {
+        std::fs::remove_file(game.join(f)).unwrap();
+        std::fs::write(game.join(f), "roto\n").unwrap();
+        enlaces.extend(enlazar(&game.join(f)));
+    }
+    as_if_owner_died(&core, &id);
+
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::Restored
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "keys:modded\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("optionsshaders.txt")).unwrap(),
+        "shaderPack=a.zip\n"
+    );
+    // Lo de antes se reemplazó entero, no se pisó a medias.
+    for l in enlaces {
+        assert_eq!(std::fs::read_to_string(l).unwrap(), "roto\n");
+    }
+    assert!(!listing(&game).iter().any(|n| n.contains(".tmp")));
+}
+
+#[tokio::test]
+async fn cada_prueba_reemplaza_los_ajustes_sin_pisar_el_archivo() {
+    let (_tmp, core, id, game) = setup().await;
+    let mut enlace = None;
+    let mut pruebas = 0;
+    core.bisect_with(&id, async |_: &BTreeSet<String>| {
+        pruebas += 1;
+        if pruebas == 1 {
+            // El juego reescribe options.txt al arrancar.
+            std::fs::write(game.join("options.txt"), "keys:perdidas\n").unwrap();
+            enlace = enlazar(&game.join("options.txt"));
+        } else {
+            // La prueba siguiente parte de los ajustes de siempre...
+            assert_eq!(
+                std::fs::read_to_string(game.join("options.txt")).unwrap(),
+                "keys:modded\n"
+            );
+            // ...y lo que dejó la anterior sigue entero donde estuviera.
+            if let Some(l) = &enlace {
+                assert_eq!(std::fs::read_to_string(l).unwrap(), "keys:perdidas\n");
+            }
+        }
+        Ok(!game.join("mods/malo.jar").exists())
+    })
+    .await
+    .unwrap();
+    assert!(pruebas >= 2);
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "keys:modded\n"
+    );
+}
+
 // --- sonda -----------------------------------------------------------------------------
 
 fn log(tx: &tokio::sync::broadcast::Sender<Event>, game_id: u64, line: &str) {
