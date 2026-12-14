@@ -337,6 +337,29 @@ async fn no_empieza_si_un_mod_tiene_tambien_su_copia_desactivada() {
 
 // --- candado ---------------------------------------------------------------------------
 
+/// Reescribe el pid del dueño de la instantánea.
+fn set_pid(core: &Core, id: &str, pid: u32) {
+    let path = core.bisect_dir(id).unwrap().join("state.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["pid"] = pid.into();
+    std::fs::write(&path, v.to_string()).unwrap();
+}
+
+/// Un proceso que sigue vivo hasta que se mata.
+fn proceso_vivo() -> std::process::Child {
+    let (prog, args): (&str, &[&str]) = if cfg!(windows) {
+        ("ping", &["-n", "60", "127.0.0.1"])
+    } else {
+        ("sleep", &["60"])
+    };
+    std::process::Command::new(prog)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 /// Reescribe la instantánea como si la hubiera dejado un proceso ya muerto.
 fn as_if_owner_died(core: &Core, id: &str) {
     let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
@@ -349,20 +372,18 @@ fn as_if_owner_died(core: &Core, id: &str) {
         .unwrap();
     let pid = child.id();
     child.wait().unwrap();
-    let path = core.bisect_dir(id).unwrap().join("state.json");
-    let mut v: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    v["pid"] = pid.into();
-    std::fs::write(&path, v.to_string()).unwrap();
+    set_pid(core, id, pid);
 }
 
 #[tokio::test]
 async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
-    // La instantánea la guardó este proceso, que sigue vivo: la bisección está
+    // La instantánea la guardó otro proceso que sigue vivo: la bisección está
     // en curso y nadie más puede deshacerla por debajo.
     let (_tmp, core, id, game) = setup().await;
+    let mut dueno = proceso_vivo();
     let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
     core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    set_pid(&core, &id, dueno.id());
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     std::fs::write(game.join("options.txt"), "de la prueba\n").unwrap();
 
@@ -392,7 +413,8 @@ async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
     );
 
     // Cuando ese proceso ya no existe, sí se restaura.
-    as_if_owner_died(&core, &id);
+    dueno.kill().unwrap();
+    dueno.wait().unwrap();
     assert_eq!(
         core.restore_pending_bisect(&id).await.unwrap(),
         PendingBisect::Restored
@@ -401,6 +423,38 @@ async fn no_restaura_la_biseccion_de_otro_proceso_vivo() {
         listing(&game.join("mods")),
         ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
     );
+}
+
+#[tokio::test]
+async fn mientras_biseca_este_proceso_nadie_la_toca() {
+    // Con la bisección de este mismo proceso en marcha, ni jugar ni otra
+    // bisección ni `diagnose` deshacen lo que hace la prueba.
+    let (_tmp, core, id, game) = setup().await;
+    core.bisect_with(&id, async |set: &BTreeSet<String>| {
+        let antes = listing(&game.join("mods"));
+        let err = core.restore_pending_bisect(&id).await.unwrap_err();
+        assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+        core.diagnose(&id).await.unwrap();
+        assert!(core.launch(&id, LaunchOptions::default()).await.is_err());
+        assert!(
+            core.bisect_with(&id, async |_: &BTreeSet<String>| Ok(true))
+                .await
+                .is_err()
+        );
+        assert_eq!(listing(&game.join("mods")), antes);
+        assert_eq!(
+            game.join("mods/malo.jar").exists(),
+            set.contains("malo.jar")
+        );
+        Ok(true)
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+    assert!(!core.bisect_dir(&id).unwrap().exists());
 }
 
 #[tokio::test]
@@ -454,4 +508,38 @@ async fn la_instantanea_conserva_los_enlaces_de_config() {
         std::fs::read_link(game.join("config/enlace.json")).unwrap(),
         Path::new("a.json")
     );
+}
+
+#[tokio::test]
+async fn si_no_se_pudo_restaurar_el_siguiente_intento_si_puede() {
+    // La restauración falla (aquí `options.txt` es una carpeta; en Windows
+    // puede ser un jar que el juego aún tiene abierto). La instantánea queda,
+    // pero a este proceso no le debe bloquear el lanzamiento: en cuanto se
+    // puede, jugar la restaura en vez de decir «hay una bisección en curso».
+    let (_tmp, core, id, game) = setup().await;
+    let opciones = game.join("options.txt");
+    let err = core
+        .bisect_with(&id, async |_: &BTreeSet<String>| {
+            std::fs::remove_file(&opciones).unwrap();
+            std::fs::create_dir(&opciones).unwrap();
+            std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+            Ok(true)
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Io { .. }), "{err:?}");
+    assert!(core.bisect_dir(&id).unwrap().join("state.json").exists());
+
+    // Se libera lo que bloqueaba.
+    std::fs::remove_dir(&opciones).unwrap();
+    assert_eq!(
+        core.restore_pending_bisect(&id).await.unwrap(),
+        PendingBisect::Restored
+    );
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+    assert_eq!(std::fs::read_to_string(&opciones).unwrap(), "keys:modded\n");
+    assert!(!core.bisect_dir(&id).unwrap().exists());
 }

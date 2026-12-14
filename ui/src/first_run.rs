@@ -14,7 +14,6 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::prefs::UiPrefs;
-use crate::settings::format_bytes;
 use crate::{FirstRunState, LoadState, MainWindow, Route, RoxyRow, art, i18n};
 
 /// ¿Hay que mostrar el asistente? Explícitamente pendiente, o sin marcar y
@@ -411,8 +410,8 @@ impl FirstRun {
             Some(Ok(p)) => {
                 let todo: Vec<&Planned> = p.instances.iter().filter(|i| i.skipped.is_none()).collect();
                 st.set_roxy_count(todo.len() as i32);
-                st.set_roxy_size(format_bytes(&lang, todo.iter().map(|i| i.bytes).sum()).into());
-                st.set_roxy_shared(format_bytes(&lang, p.shared_bytes).into());
+                st.set_roxy_size(i18n::format_bytes(&lang, todo.iter().map(|i| i.bytes).sum()).into());
+                st.set_roxy_shared(i18n::format_bytes(&lang, p.shared_bytes).into());
                 let rows: Vec<RoxyRow> = p
                     .instances
                     .iter()
@@ -421,11 +420,11 @@ impl FirstRun {
                         RoxyRow {
                             name: i.name.as_str().into(),
                             initials: art::initials(&i.name).into(),
-                            icon_from: rgba(from),
-                            icon_to: rgba(to),
+                            icon_from: from.into(),
+                            icon_to: to.into(),
                             mc: i.mc.as_str().into(),
                             loader: i.loader.as_str().into(),
-                            size: format_bytes(&lang, i.bytes).into(),
+                            size: i18n::format_bytes(&lang, i.bytes).into(),
                             backups: i.backups as i32,
                             skipped: i.skipped.clone().unwrap_or_default().into(),
                         }
@@ -446,14 +445,14 @@ impl FirstRun {
                 st.set_minecraft_name(p.name.as_str().into());
                 st.set_minecraft_mc(p.mc.as_str().into());
                 st.set_minecraft_loader(p.loader.as_str().into());
-                st.set_minecraft_size(format_bytes(&lang, p.bytes).into());
+                st.set_minecraft_size(i18n::format_bytes(&lang, p.bytes).into());
                 let tags: Vec<String> = p
                     .sections
                     .iter()
                     .filter(|s| s.present)
                     .map(|s| {
                         let name = section_key(&s.section).map(|k| i18n::text(&lang, k)).unwrap_or_else(|| s.section.clone());
-                        format!("{name} · {}", format_bytes(&lang, s.bytes))
+                        format!("{name} · {}", i18n::format_bytes(&lang, s.bytes))
                     })
                     .collect();
                 st.set_minecraft_tags(strings(&tags));
@@ -466,10 +465,6 @@ impl FirstRun {
 
 fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
     ModelRc::new(VecModel::from(list.iter().map(|s| s.as_str().into()).collect::<Vec<slint::SharedString>>()))
-}
-
-fn rgba(c: art::Rgba) -> slint::Color {
-    slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
 }
 
 /// El asistente contra el núcleo (sustituye a `api/import.rs`).
