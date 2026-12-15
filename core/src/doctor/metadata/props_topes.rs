@@ -1,7 +1,8 @@
 //! Propiedades de los topes al leer jars: los anidados repetidos se abren una
 //! sola vez, se abren como mucho 256 por jar, el trabajo no
-//! depende de cuántas veces se repita un nombre (#46) y un archivo de
-//! metadatos que pasa de 1 MiB descomprimido se ignora (#46).
+//! depende de cuántas veces se repita un nombre (#46), un archivo de
+//! metadatos que pasa de 1 MiB descomprimido se ignora (#46) y lo que sale
+//! de un jar tiene un tope aunque sus metadatos se copien en cada mod.
 
 use std::io::{Cursor, Write};
 
@@ -29,8 +30,9 @@ fn fabric_jar(meta: serde_json::Value) -> Vec<u8> {
     jar_sin_comprimir(&[("fabric.mod.json", meta.to_string().as_bytes())])
 }
 
-// Los topes se fijan aquí con su valor: si el producto los cambia, estos
-// tests tienen que decirlo (es una decisión de producto, no un detalle).
+// Los topes por jar y por archivo se fijan aquí con su valor: si el producto
+// los cambia, estos tests tienen que decirlo (es una decisión de producto, no
+// un detalle). Los totales en bytes siguen al código.
 /// Niveles de jars dentro de jars que se leen por debajo del principal.
 const NIVELES: usize = 3;
 /// Jars anidados que se abren como mucho por jar.
@@ -38,7 +40,9 @@ const ANIDADOS: usize = 256;
 /// Bytes sin comprimir que se leen como mucho de un archivo de metadatos.
 const ENTRADA: u64 = 1 << 20;
 /// Bytes de metadatos que se leen como mucho en total de los jars anidados.
-const TEXTO_ANIDADOS: usize = 16 << 20;
+const TEXTO_ANIDADOS: usize = super::MAX_NESTED_TEXT as usize;
+/// Bytes que ocupan como mucho los mods que salen de un jar.
+const SALIDA: usize = super::MAX_OUTPUT_BYTES as usize;
 
 fn leer(file: &str, bytes: Vec<u8>) -> JarMeta {
     read_archive(Cursor::new(bytes), file, true)
@@ -365,5 +369,153 @@ proptest! {
             }
             _ => prop_assert_eq!(mods.len(), usize::from(cabe)),
         }
+    }
+}
+
+// --- lo que sale de un jar -----------------------------------------------------------
+
+/// Bytes de texto y reglas de todos los mods de un jar: ids, versiones,
+/// nombres, `provides` y reglas.
+fn salida(j: &JarMeta) -> (usize, usize) {
+    let mut texto = 0;
+    let mut reglas = 0;
+    for m in mods_de(j) {
+        texto += m.id.len() + m.version.len() + m.name.as_ref().map_or(0, String::len);
+        texto += m
+            .provides
+            .iter()
+            .map(|(a, b)| a.len() + b.len())
+            .sum::<usize>();
+        for r in m.depends.iter().chain(&m.breaks).chain(&m.conflicts) {
+            reglas += 1;
+            texto += r.id.len() + r.versions.iter().map(String::len).sum::<usize>();
+        }
+    }
+    (texto, reglas)
+}
+
+/// La salida cabe en el tope: el texto, y las reglas aunque estén vacías
+/// (cada una ocupa memoria igual).
+fn cabe_en_el_tope(j: &JarMeta) -> Result<(), TestCaseError> {
+    let (texto, reglas) = salida(j);
+    prop_assert!(texto <= SALIDA, "{texto} bytes de texto (tope {SALIDA})");
+    let por_regla = std::mem::size_of::<Rule>();
+    prop_assert!(
+        reglas * por_regla <= SALIDA,
+        "{reglas} reglas de {por_regla} bytes (tope {SALIDA})"
+    );
+    Ok(())
+}
+
+/// Un `MANIFEST.MF` cuya `Implementation-Version` lo llena hasta 1 MiB.
+fn manifiesto_de(version_len: usize) -> String {
+    format!(
+        "Manifest-Version: 1.0\nImplementation-Version: {}\n",
+        "9".repeat(version_len)
+    )
+}
+
+/// Un `mods.toml` con `n` mods de ids `ids(i)` y versión `version`, y `deps`
+/// dependencias del id `a`.
+fn mods_toml(n: usize, ids: impl Fn(usize) -> String, version: &str, deps: usize) -> String {
+    let mut t = String::new();
+    for i in 0..n {
+        t += &format!("[[mods]]\nmodId=\"{}\"\nversion=\"{version}\"\n", ids(i));
+    }
+    for i in 0..deps {
+        t +=
+            &format!("[[dependencies.a]]\nmodId=\"d{i}\"\nmandatory=true\nversionRange=\"[1,)\"\n");
+    }
+    t
+}
+
+/// 1500 `[[mods]]` con `${file.jarVersion}` y un manifiesto de 1 MiB: cada
+/// mod copiaba la versión, 1,5 GiB de salida desde un jar de 5 KB (OOM en
+/// fuzz_jar, hallado en la revisión del fuzz). La salida cabe en el tope y
+/// los primeros mods conservan la versión entera.
+#[test]
+fn la_version_del_jar_en_cada_mod_tiene_tope() {
+    let largo = ENTRADA as usize - 64;
+    let manifiesto = manifiesto_de(largo);
+    assert!(manifiesto.len() as u64 <= ENTRADA);
+    let toml = mods_toml(1500, |i| format!("m{i}"), "${file.jarVersion}", 0);
+    let j = leer(
+        "version.jar",
+        jar(&[
+            ("META-INF/MANIFEST.MF", manifiesto.as_bytes()),
+            ("META-INF/mods.toml", toml.as_bytes()),
+        ]),
+    );
+    cabe_en_el_tope(&j).unwrap();
+    let mods = mods_de(&j);
+    assert!(
+        mods.len() >= SALIDA / ENTRADA as usize / 2,
+        "solo {} mods",
+        mods.len()
+    );
+    assert_eq!(mods[0].id, "m0");
+    assert_eq!(mods[0].version.len(), largo);
+}
+
+/// 8000 `[[mods]]` con el mismo `modId` y 8000 `[[dependencies]]` de ese id:
+/// cada mod copiaba todas, 64 millones de reglas desde un jar de 2 KB (OOM en
+/// fuzz_jar, hallado en la revisión del fuzz). Las reglas caben en el tope y
+/// el primer mod tiene las suyas.
+#[test]
+fn las_dependencias_de_un_id_repetido_tienen_tope() {
+    let toml = mods_toml(8000, |_| "a".into(), "1", 8000);
+    let j = leer("deps.jar", jar(&[("META-INF/mods.toml", toml.as_bytes())]));
+    cabe_en_el_tope(&j).unwrap();
+    let mods = mods_de(&j);
+    assert_eq!(mods[0].id, "a");
+    assert_eq!(mods[0].depends.len(), 8000);
+}
+
+/// Fabric y Quilt copian la versión del mod en cada `provides` sin versión
+/// propia: una versión de 1 MiB con miles de `provides` también tiene tope.
+#[test]
+fn la_version_en_cada_provides_tiene_tope() {
+    let version = "9".repeat(ENTRADA as usize / 2);
+    let provides: Vec<String> = (0..20_000).map(|i| format!("p{i}")).collect();
+    let fabric = json!({"id": "f", "version": version, "provides": provides});
+    let quilt = json!({"quilt_loader": {"id": "q", "version": version, "provides": provides}});
+    for (nombre, meta) in [("fabric.mod.json", fabric), ("quilt.mod.json", quilt)] {
+        let j = leer(
+            "provides.jar",
+            jar(&[(nombre, meta.to_string().as_bytes())]),
+        );
+        cabe_en_el_tope(&j).unwrap();
+        assert_eq!(mods_de(&j)[0].version, version, "{nombre}");
+    }
+}
+
+proptest! {
+    #![proptest_config(config(16))]
+
+    /// Sea cual sea el número de `[[mods]]`, cuántos repiten id, cuántos toman
+    /// la versión del manifiesto y cuántas dependencias hay, lo que sale del
+    /// jar cabe en el tope y el primer mod sigue ahí.
+    #[test]
+    fn lo_que_sale_de_un_mods_toml_tiene_tope(
+        n in 1usize..3000,
+        ids_distintos in 1usize..50,
+        del_jar in any::<bool>(),
+        version_len in prop_oneof![Just(0usize), 1usize..64, Just(ENTRADA as usize - 64)],
+        deps in 0usize..3000,
+    ) {
+        let manifiesto = manifiesto_de(version_len);
+        let version = if del_jar { "${file.jarVersion}" } else { "1.0" };
+        let toml = mods_toml(n, |i| if i % ids_distintos == 0 { "a".into() } else { format!("m{}", i % ids_distintos) }, version, deps);
+        let j = leer(
+            "prop.jar",
+            jar(&[
+                ("META-INF/MANIFEST.MF", manifiesto.as_bytes()),
+                ("META-INF/mods.toml", toml.as_bytes()),
+            ]),
+        );
+        cabe_en_el_tope(&j)?;
+        let mods = mods_de(&j);
+        prop_assert_eq!(mods[0].id.as_str(), "a");
+        prop_assert_eq!(mods[0].depends.len(), deps);
     }
 }

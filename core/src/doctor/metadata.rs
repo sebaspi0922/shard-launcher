@@ -25,12 +25,64 @@ const MAX_NESTED_BYTES: u64 = 256 << 20;
 /// Bytes de archivos de metadatos que se leen en total de los jars anidados
 /// (256 jars con 6 archivos de 1 MiB cada uno se parsearían durante minutos).
 const MAX_NESTED_TEXT: u64 = 16 << 20;
+/// Bytes que ocupan como mucho los mods que salen de un jar, anidados
+/// incluidos (texto y estructuras, ver [`Budget::cobrar`]). Los metadatos se
+/// copian: `${file.jarVersion}` pone la versión del manifiesto (hasta 1 MiB)
+/// en cada `[[mods]]`, las dependencias de un `modId` van a cada `[[mods]]`
+/// con ese id y Fabric y Quilt ponen la versión en cada `provides`. Sin tope,
+/// un jar de pocos KB dejaba al Doctor sin memoria (hallado con cargo-fuzz).
+pub(crate) const MAX_OUTPUT_BYTES: u64 = 16 << 20;
 
-/// Lo que queda por leer de jars anidados.
+/// Lo que queda por leer de jars anidados y por producir en todo el jar.
 struct Budget {
     jars: u32,
     bytes: u64,
     text: u64,
+    output: u64,
+    /// Si algo no cupo en `output` y se dejó fuera.
+    recortado: bool,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Budget {
+            jars: MAX_NESTED_JARS,
+            bytes: MAX_NESTED_BYTES,
+            text: MAX_NESTED_TEXT,
+            output: MAX_OUTPUT_BYTES,
+            recortado: false,
+        }
+    }
+
+    /// Cobra un trozo de salida: la estructura `T` más `texto` bytes. Si no
+    /// cabe, no se cobra y desde ahí no cabe nada más: quien llama lo deja
+    /// fuera y deja de recorrer.
+    fn cobrar<T>(&mut self, texto: usize) -> bool {
+        let n = (std::mem::size_of::<T>() + texto) as u64;
+        if n <= self.output {
+            self.output -= n;
+            true
+        } else {
+            self.output = 0;
+            self.recortado = true;
+            false
+        }
+    }
+
+    /// Cobra una regla con sus versiones.
+    fn cobrar_regla(&mut self, r: &Rule) -> bool {
+        let versiones: usize = r
+            .versions
+            .iter()
+            .map(|v| std::mem::size_of::<String>() + v.len())
+            .sum();
+        self.cobrar::<Rule>(r.id.len() + versiones)
+    }
+
+    /// Cobra un mod sin sus listas.
+    fn cobrar_mod(&mut self, id: &str, version: &str, name: Option<&str>) -> bool {
+        self.cobrar::<ModMeta>(id.len() + version.len() + name.map_or(0, str::len))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,12 +188,15 @@ pub fn read_jar(path: &Path, file: &str, enabled: bool) -> JarMeta {
 pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> JarMeta {
     match zip::ZipArchive::new(reader) {
         Ok(mut zip) => {
-            let mut budget = Budget {
-                jars: MAX_NESTED_JARS,
-                bytes: MAX_NESTED_BYTES,
-                text: MAX_NESTED_TEXT,
-            };
+            let mut budget = Budget::new();
             let mut mods = mods_in(&mut zip, 0, &mut budget);
+            if budget.recortado {
+                tracing::warn!(
+                    file,
+                    "metadatos recortados: el jar da más de {} MiB de mods",
+                    MAX_OUTPUT_BYTES >> 20
+                );
+            }
             for m in &mut mods {
                 m.file = file.to_owned();
                 m.enabled = enabled;
@@ -247,13 +302,13 @@ fn mods_in<R: Read + Seek>(
     let mut out = Vec::new();
     let mut nested_paths: Vec<String> = Vec::new();
     if let Some(text) = read_text(zip, "fabric.mod.json", depth, budget)
-        && let Some((m, jars)) = parse_fabric(&text)
+        && let Some((m, jars)) = parse_fabric(&text, budget)
     {
         out.push(m);
         nested_paths.extend(jars);
     }
     if let Some(text) = read_text(zip, "quilt.mod.json", depth, budget)
-        && let Some((m, jars)) = parse_quilt(&text)
+        && let Some((m, jars)) = parse_quilt(&text, budget)
     {
         out.push(m);
         nested_paths.extend(jars);
@@ -268,7 +323,12 @@ fn mods_in<R: Read + Seek>(
         ("META-INF/mods.toml", MetaFormat::Forge),
     ] {
         if let Some(text) = read_text(zip, name, depth, budget) {
-            out.extend(parse_mods_toml(&text, format, manifest_version.as_deref()));
+            out.extend(parse_mods_toml(
+                &text,
+                format,
+                manifest_version.as_deref(),
+                budget,
+            ));
         }
     }
     if let Some(text) = read_text(zip, "META-INF/jarjar/metadata.json", depth, budget)
@@ -333,7 +393,7 @@ fn lenient_json(text: &str) -> Option<Value> {
     })
 }
 
-fn fabric_rules(v: &Value) -> Vec<Rule> {
+fn fabric_rules(v: &Value, budget: &mut Budget) -> Vec<Rule> {
     let Some(obj) = v.as_object() else {
         return Vec::new();
     };
@@ -350,24 +410,40 @@ fn fabric_rules(v: &Value) -> Vec<Rule> {
             },
             maven: false,
         })
+        .take_while(|r| budget.cobrar_regla(r))
         .collect()
 }
 
-fn parse_fabric(text: &str) -> Option<(ModMeta, Vec<String>)> {
+/// Lo que `provides` cubre, cobrado: la versión se copia en cada uno.
+fn cobrar_provides(
+    provides: impl Iterator<Item = (String, String)>,
+    budget: &mut Budget,
+) -> Vec<(String, String)> {
+    provides
+        .take_while(|(id, v)| budget.cobrar::<(String, String)>(id.len() + v.len()))
+        .collect()
+}
+
+fn parse_fabric(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>)> {
     let v = lenient_json(text)?;
     let id = v["id"].as_str()?;
-    let mut m = new_meta(MetaFormat::Fabric, id, v["version"].as_str().unwrap_or(""));
-    m.name = v["name"].as_str().map(str::to_owned);
-    m.provides = v["provides"]
+    let version = v["version"].as_str().unwrap_or("");
+    let name = v["name"].as_str();
+    if !budget.cobrar_mod(id, version, name) {
+        return None;
+    }
+    let mut m = new_meta(MetaFormat::Fabric, id, version);
+    m.name = name.map(str::to_owned);
+    let provides = v["provides"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|p| p.as_str())
-        .map(|p| (p.to_owned(), m.version.clone()))
-        .collect();
-    m.depends = fabric_rules(&v["depends"]);
-    m.breaks = fabric_rules(&v["breaks"]);
-    m.conflicts = fabric_rules(&v["conflicts"]);
+        .map(|p| (p.to_owned(), m.version.clone()));
+    m.provides = cobrar_provides(provides, budget);
+    m.depends = fabric_rules(&v["depends"], budget);
+    m.breaks = fabric_rules(&v["breaks"], budget);
+    m.conflicts = fabric_rules(&v["conflicts"], budget);
     let jars = v["jars"]
         .as_array()
         .into_iter()
@@ -421,14 +497,19 @@ fn quilt_rule(v: &Value) -> Option<(Rule, bool)> {
     ))
 }
 
-fn parse_quilt(text: &str) -> Option<(ModMeta, Vec<String>)> {
+fn parse_quilt(text: &str, budget: &mut Budget) -> Option<(ModMeta, Vec<String>)> {
     let v = lenient_json(text)?;
     let q = &v["quilt_loader"];
     let id = q["id"].as_str()?;
-    let mut m = new_meta(MetaFormat::Quilt, id, q["version"].as_str().unwrap_or(""));
-    m.name = q["metadata"]["name"].as_str().map(str::to_owned);
+    let version = q["version"].as_str().unwrap_or("");
+    let name = q["metadata"]["name"].as_str();
+    if !budget.cobrar_mod(id, version, name) {
+        return None;
+    }
+    let mut m = new_meta(MetaFormat::Quilt, id, version);
+    m.name = name.map(str::to_owned);
     // Un objeto puede traer su versión; si no, es la del mod (RFC 0002).
-    m.provides = q["provides"]
+    let provides = q["provides"]
         .as_array()
         .into_iter()
         .flatten()
@@ -437,17 +518,23 @@ fn parse_quilt(text: &str) -> Option<(ModMeta, Vec<String>)> {
             let id = id.split_once(':').map_or(id, |(_, i)| i);
             let version = p["version"].as_str().unwrap_or(&m.version);
             Some((id.to_owned(), version.to_owned()))
-        })
-        .collect();
+        });
+    m.provides = cobrar_provides(provides, budget);
     for d in q["depends"].as_array().into_iter().flatten() {
         if let Some((r, optional)) = quilt_rule(d)
             && !optional
         {
+            if !budget.cobrar_regla(&r) {
+                break;
+            }
             m.depends.push(r);
         }
     }
     for d in q["breaks"].as_array().into_iter().flatten() {
         if let Some((r, _)) = quilt_rule(d) {
+            if !budget.cobrar_regla(&r) {
+                break;
+            }
             m.breaks.push(r);
         }
     }
@@ -460,7 +547,12 @@ fn parse_quilt(text: &str) -> Option<(ModMeta, Vec<String>)> {
     Some((m, jars))
 }
 
-fn parse_mods_toml(text: &str, format: MetaFormat, manifest: Option<&str>) -> Vec<ModMeta> {
+fn parse_mods_toml(
+    text: &str,
+    format: MetaFormat,
+    manifest: Option<&str>,
+    budget: &mut Budget,
+) -> Vec<ModMeta> {
     let Ok(doc) = toml::from_str::<toml::Table>(text) else {
         return Vec::new();
     };
@@ -475,40 +567,40 @@ fn parse_mods_toml(text: &str, format: MetaFormat, manifest: Option<&str>) -> Ve
         let Some(id) = m.get("modId").and_then(|v| v.as_str()) else {
             continue;
         };
-        let mut version = m
-            .get("version")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_owned();
+        let mut version = m.get("version").and_then(|v| v.as_str()).unwrap_or("");
         if version.contains("${file.jarVersion}") {
-            version = manifest.unwrap_or("").to_owned();
+            version = manifest.unwrap_or("");
         }
-        let mut meta = new_meta(format, id, &version);
-        meta.name = m
-            .get("displayName")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
+        let name = m.get("displayName").and_then(|v| v.as_str());
+        if !budget.cobrar_mod(id, version, name) {
+            break;
+        }
+        let mut meta = new_meta(format, id, version);
+        meta.name = name.map(str::to_owned);
         for d in deps
             .and_then(|d| d.get(id))
             .and_then(|d| d.as_array())
             .into_iter()
             .flatten()
         {
-            let Some(dep_id) = d.get("modId").and_then(|v| v.as_str()) else {
+            let dep_id = d.get("modId").and_then(|v| v.as_str());
+            let range = d.get("versionRange").and_then(|v| v.as_str()).unwrap_or("");
+            // Se cobra también lo que se salta: con un `modId` repetido en
+            // los `[[mods]]` estas entradas se recorren N × M veces.
+            let texto = dep_id.map_or(0, str::len) + std::mem::size_of::<String>() + range.len();
+            if !budget.cobrar::<Rule>(texto) {
+                break;
+            }
+            let Some(dep_id) = dep_id else {
                 continue;
             };
             // Solo lo que afecta al cliente.
             if d.get("side").and_then(|v| v.as_str()) == Some("SERVER") {
                 continue;
             }
-            let range = d
-                .get("versionRange")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_owned();
             let rule = Rule {
                 id: dep_id.to_owned(),
-                versions: vec![range],
+                versions: vec![range.to_owned()],
                 maven: true,
             };
             let kind = d

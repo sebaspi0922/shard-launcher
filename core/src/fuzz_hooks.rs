@@ -18,3 +18,4 @@ pub fn desempaquetar_horizon(archive: &Path, dest: &Path) {
 pub const MAX_NESTING: u32 = crate::doctor::metadata::MAX_NESTING;
 pub const MAX_ENTRY_BYTES: u64 = crate::doctor::metadata::MAX_ENTRY_BYTES;
 pub const MAX_NESTED_JARS: u32 = crate::doctor::metadata::MAX_NESTED_JARS;
+pub const MAX_OUTPUT_BYTES: u64 = crate::doctor::metadata::MAX_OUTPUT_BYTES;

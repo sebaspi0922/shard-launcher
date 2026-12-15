@@ -11,7 +11,14 @@ use super::*;
 use crate::proptest_util::{config, json_object_with, json_value, weird_string};
 
 const FABRIC_KEYS: &[&str] = &[
-    "id", "version", "name", "provides", "depends", "breaks", "conflicts", "jars",
+    "id",
+    "version",
+    "name",
+    "provides",
+    "depends",
+    "breaks",
+    "conflicts",
+    "jars",
 ];
 const QUILT_KEYS: &[&str] = &[
     "id", "version", "metadata", "provides", "depends", "breaks", "jars",
@@ -36,8 +43,20 @@ fn mods_toml() -> impl Strategy<Value = String> {
         Just("1979-05-27T07:32:00Z".to_owned()),
     ];
     (
-        prop::collection::vec((prop::sample::select(&["modId", "version", "displayName"][..]), value.clone()), 0..4),
-        prop::collection::vec((prop::sample::select(&["modId", "versionRange", "type", "side", "mandatory"][..]), value), 0..6),
+        prop::collection::vec(
+            (
+                prop::sample::select(&["modId", "version", "displayName"][..]),
+                value.clone(),
+            ),
+            0..4,
+        ),
+        prop::collection::vec(
+            (
+                prop::sample::select(&["modId", "versionRange", "type", "side", "mandatory"][..]),
+                value,
+            ),
+            0..6,
+        ),
         weird_string(),
     )
         .prop_map(|(m, d, id)| {
@@ -59,18 +78,18 @@ proptest! {
 
     #[test]
     fn textos_cualquiera(text in "\\PC{0,200}") {
-        let _ = parse_fabric(&text);
-        let _ = parse_quilt(&text);
+        let _ = parse_fabric(&text, &mut Budget::new());
+        let _ = parse_quilt(&text, &mut Budget::new());
         for format in [MetaFormat::Forge, MetaFormat::NeoForge] {
-            let _ = parse_mods_toml(&text, format, Some(&text));
+            let _ = parse_mods_toml(&text, format, Some(&text), &mut Budget::new());
         }
     }
 
     #[test]
     fn fabric_con_valores_raros(mut v in json_object_with(FABRIC_KEYS), id in weird_string(), version in weird_string()) {
-        let _ = parse_fabric(&v.to_string());
+        let _ = parse_fabric(&v.to_string(), &mut Budget::new());
         v["id"] = Value::String(id);
-        let parsed = parse_fabric(&v.to_string());
+        let parsed = parse_fabric(&v.to_string(), &mut Budget::new());
         prop_assert!(parsed.is_some());
         let (m, _) = parsed.unwrap();
         // Comprobar no puede entrar en pánico con nada de lo leído.
@@ -80,16 +99,16 @@ proptest! {
 
     #[test]
     fn quilt_con_valores_raros(mut q in json_object_with(QUILT_KEYS), id in weird_string()) {
-        let _ = parse_quilt(&json!({"quilt_loader": q}).to_string());
+        let _ = parse_quilt(&json!({"quilt_loader": q}).to_string(), &mut Budget::new());
         q["id"] = Value::String(id);
-        let parsed = parse_quilt(&json!({"quilt_loader": q}).to_string());
+        let parsed = parse_quilt(&json!({"quilt_loader": q}).to_string(), &mut Budget::new());
         prop_assert!(parsed.is_some());
     }
 
     #[test]
     fn mods_toml_con_valores_raros(text in mods_toml(), manifest in weird_string()) {
         for format in [MetaFormat::Forge, MetaFormat::NeoForge] {
-            let mods = parse_mods_toml(&text, format, Some(&manifest));
+            let mods = parse_mods_toml(&text, format, Some(&manifest), &mut Budget::new());
             let jars = vec![JarMeta::Mods { mods, packages: Vec::new() }];
             let _ = check(&jars, &target("1.20.1"), &[]);
         }
@@ -163,7 +182,9 @@ fn copy(file: &str, version: &str) -> JarMeta {
     read_archive(
         Cursor::new(jar(&[(
             "fabric.mod.json",
-            json!({"id": "m", "version": version}).to_string().as_bytes(),
+            json!({"id": "m", "version": version})
+                .to_string()
+                .as_bytes(),
         )])),
         file,
         true,
@@ -174,7 +195,11 @@ fn copy(file: &str, version: &str) -> JarMeta {
 fn duplicados_con_una_version_ilegible() {
     // La ilegible se comparaba por nombre de archivo y las otras por versión:
     // el orden no era total y se proponía quitar la copia más nueva.
-    let jars = [copy("a.jar", "0.16.0"), copy("b.jar", "rara"), copy("c.jar", "0.15.0")];
+    let jars = [
+        copy("a.jar", "0.16.0"),
+        copy("b.jar", "rara"),
+        copy("c.jar", "0.15.0"),
+    ];
     let ds = check(&jars, &target("1.20.1"), &[]);
     assert_eq!(
         ds[0].fix,
@@ -189,11 +214,11 @@ fn duplicados_con_una_version_ilegible() {
 fn anidamiento_profundo() {
     let deep = 100_000;
     let json = format!("{}{}", "[".repeat(deep), "]".repeat(deep));
-    assert!(parse_fabric(&json).is_none());
-    assert!(parse_quilt(&json).is_none());
+    assert!(parse_fabric(&json, &mut Budget::new()).is_none());
+    assert!(parse_quilt(&json, &mut Budget::new()).is_none());
     let toml_arrays = format!("a = {}{}", "[".repeat(deep), "]".repeat(deep));
     let toml_tables = format!("a = {}{}", "{b = ".repeat(deep), "}".repeat(deep));
     for text in [toml_arrays, toml_tables] {
-        assert!(parse_mods_toml(&text, MetaFormat::Forge, None).is_empty());
+        assert!(parse_mods_toml(&text, MetaFormat::Forge, None, &mut Budget::new()).is_empty());
     }
 }

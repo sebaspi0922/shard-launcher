@@ -9,6 +9,10 @@
 //! - un id o una versión nunca pasa de 3 × `MAX_ENTRY_BYTES`: la entrada se
 //!   lee hasta ese tope en bytes y `from_utf8_lossy` cambia cada byte inválido
 //!   por 3 bytes (U+FFFD);
+//! - el texto de los mods que salen (ids, versiones, nombres, `provides` y
+//!   reglas) no pasa de `MAX_OUTPUT_BYTES` aunque los metadatos se copien en
+//!   cada mod (`${file.jarVersion}`, `[[mods]]` con el mismo id, la versión
+//!   en cada `provides`);
 //! - de los jars anidados que arma el objetivo salen como mucho
 //!   `MAX_NESTED_JARS` mods y nunca los de más de `MAX_NESTING` niveles (solo
 //!   cuentan los ids que puso el propio objetivo: llevan una marca con un
@@ -38,7 +42,7 @@ use std::rc::Rc;
 
 use arbitrary::{Arbitrary, Unstructured};
 use lcore::doctor::metadata::{JarMeta, read_archive};
-use lcore::fuzz_hooks::{MAX_ENTRY_BYTES, MAX_NESTED_JARS, MAX_NESTING};
+use lcore::fuzz_hooks::{MAX_ENTRY_BYTES, MAX_NESTED_JARS, MAX_NESTING, MAX_OUTPUT_BYTES};
 use libfuzzer_sys::fuzz_target;
 use serde_json::{Value, json};
 
@@ -46,9 +50,11 @@ use serde_json::{Value, json};
 /// rellenos (para no gastar el RSS en armar la entrada).
 const MAX_JARS_ARMADOS: u32 = 1200;
 const MAX_BYTES_ARMADOS: usize = 48 << 20;
-/// Bytes sin comprimir de los `Archivo::Grande` de toda la entrada (cada uno
-/// se comprime; con cientos de jars tardarían segundos).
-const MAX_BYTES_GRANDES: usize = 64 << 20;
+/// Bytes sin comprimir de los `Archivo::Grande` y de los archivos de
+/// metadatos de toda la entrada (cada uno se comprime: con 64 MiB armar la
+/// entrada tardaba 4 s). Pasa de `MAX_NESTED_TEXT` (16 MiB) para llegar a
+/// agotarlo.
+const MAX_BYTES_GRANDES: usize = 24 << 20;
 
 // --- entrada estructurada -----------------------------------------------------------------
 
@@ -66,7 +72,30 @@ struct Campos {
     conflicts: Vec<(String, String)>,
     /// Tipo y lado de las dependencias de `mods.toml`.
     tipos: Vec<(u8, u8)>,
+    /// `(n % 1024) << 10` nueves detrás de la versión (hasta 1 MiB).
+    alargar_version: u16,
+    /// Más `[[mods]]` en `mods.toml` (ver [`OtroMod`]).
+    otros_mods: Vec<OtroMod>,
+    /// Las dependencias de `mods.toml` se escriben `1 + n % 8192` veces.
+    repetir_deps: u16,
 }
+
+/// `1 + veces % 2048` bloques `[[mods]]` iguales: con `id % 4 == 0` repiten el
+/// id del primero (y se llevan sus dependencias), si no `<id>-<id % 4>`.
+#[derive(Debug, Default, Clone, Arbitrary)]
+struct OtroMod {
+    id: u8,
+    version_del_jar: bool,
+    veces: u16,
+}
+
+/// Bloques `[[mods]]` de más que escribe como mucho un `mods.toml` (y no más
+/// de 1 MiB).
+const MAX_MODS_TOML: usize = 8192;
+/// Lo que añaden como mucho a un archivo la versión larga (1 MiB), los
+/// `[[mods]]` de más (1 MiB) y las dependencias repetidas (1 MiB más una
+/// copia): sin eso en `MAX_BYTES_GRANDES`, se escribe el archivo sin ellos.
+const MAX_EXTRA: usize = 4 << 20;
 
 #[derive(Debug, Arbitrary)]
 enum Archivo {
@@ -121,29 +150,49 @@ fn texto_json(s: &str) -> String {
     serde_json::to_string(s).unwrap()
 }
 
+/// Las versiones de una regla en forma de lista: lo separado por `||`.
+fn lista(x: &str) -> Value {
+    Value::Array(x.split("||").map(|v| json!(v)).collect())
+}
+
 fn reglas_fabric(v: &[(String, String)]) -> Value {
-    Value::Object(v.iter().map(|(k, x)| (k.clone(), json!(x))).collect())
+    Value::Object(
+        v.iter()
+            .enumerate()
+            .map(|(i, (k, x))| {
+                let preds = if i % 2 == 0 { json!(x) } else { lista(x) };
+                (k.clone(), preds)
+            })
+            .collect(),
+    )
 }
 
 fn reglas_quilt(v: &[(String, String)]) -> Value {
     Value::Array(
         v.iter()
             .enumerate()
-            .map(|(i, (k, x))| match i % 3 {
+            .map(|(i, (k, x))| match i % 4 {
                 0 => json!(format!("{k}@{x}")),
                 1 => json!({"id": k, "versions": x}),
-                _ => json!({"id": k, "versions": [x], "optional": i % 2 == 0}),
+                2 => json!({"id": k, "versions": lista(x), "optional": i % 8 == 2}),
+                _ => json!({"id": k, "versions": {"any": lista(x)}}),
             })
             .collect(),
     )
 }
 
 impl Campos {
-    fn version(&self) -> &str {
+    /// La versión con su relleno de nueves.
+    fn version_larga(&self) -> String {
+        let n = (self.alargar_version as usize % 1024) << 10;
+        format!("{}{}", self.version, "9".repeat(n))
+    }
+
+    fn version(&self) -> String {
         if self.version_del_jar {
-            "${file.jarVersion}"
+            "${file.jarVersion}".into()
         } else {
-            &self.version
+            self.version_larga()
         }
     }
 
@@ -178,10 +227,29 @@ impl Campos {
                 let id = texto_json(&self.id);
                 t += &format!(
                     "[[mods]]\nmodId = {id}\nversion = {}\n",
-                    texto_json(self.version())
+                    texto_json(&self.version())
                 );
                 if let Some(n) = &self.nombre {
                     t += &format!("displayName = {}\n", texto_json(n));
+                }
+                let (mut escritos, mut bytes) = (1, 0);
+                for o in &self.otros_mods {
+                    let otro_id = match o.id % 4 {
+                        0 => id.clone(),
+                        k => texto_json(&format!("{}-{k}", self.id)),
+                    };
+                    let version = if o.version_del_jar {
+                        "\"${file.jarVersion}\"".to_owned()
+                    } else {
+                        texto_json(&self.version)
+                    };
+                    let bloque = format!("[[mods]]\nmodId = {otro_id}\nversion = {version}\n");
+                    let veces = (1 + o.veces as usize % 2048)
+                        .min(MAX_MODS_TOML - escritos)
+                        .min(((1 << 20) - bytes.min(1 << 20)) / bloque.len());
+                    t += &bloque.repeat(veces);
+                    escritos += veces;
+                    bytes += veces * bloque.len();
                 }
                 const TIPOS: [&str; 5] = [
                     "required",
@@ -196,28 +264,34 @@ impl Campos {
                     .iter()
                     .chain(&self.breaks)
                     .chain(&self.conflicts);
+                let mut deps = String::new();
                 for (i, (dep, rango)) in todas.enumerate() {
                     let (tipo, lado) = self.tipos.get(i).copied().unwrap_or((i as u8, 0));
-                    t += &format!(
+                    deps += &format!(
                         "[[dependencies.{}]]\nmodId = {}\nversionRange = {}\n",
                         id,
                         texto_json(dep),
                         texto_json(rango)
                     );
                     if tipo % 6 != 5 {
-                        t += &format!("type = \"{}\"\n", TIPOS[tipo as usize % 5]);
+                        deps += &format!("type = \"{}\"\n", TIPOS[tipo as usize % 5]);
                     }
-                    t += &format!(
+                    deps += &format!(
                         "mandatory = {}\nside = \"{}\"\n",
                         tipo % 2 == 0,
                         LADOS[lado as usize % 3]
                     );
                 }
+                // Repetidas hasta llenar como mucho 1 MiB.
+                let veces =
+                    (1 + self.repetir_deps as usize % 8192).min((1 << 20) / deps.len().max(1) + 1);
+                t += &deps.repeat(veces);
                 t
             }
             Formato::Manifest => format!(
                 "Manifest-Version: 1.0\r\nImplementation-Version: {}\r\nName: {}\r\n",
-                self.version, self.id
+                self.version_larga(),
+                self.id
             ),
             Formato::JarJar => {
                 json!({"jars": jars.iter().map(|j| json!({"path": j})).collect::<Vec<_>>()})
@@ -235,13 +309,23 @@ impl Archivo {
         id: Option<&str>,
         grandes: &mut usize,
     ) -> Vec<u8> {
-        let con_id = |c: &Campos| match id {
-            Some(id) => Campos {
-                id: id.to_owned(),
+        // Lo escrito gasta de `grandes` como `Grande` (armar y comprimir
+        // cientos de `mods.toml` de 1 MiB tarda); si no quedan `MAX_EXTRA`,
+        // va sin versión larga ni repeticiones.
+        let mut con_id = |c: &Campos| {
+            let mut c = Campos {
+                id: id.unwrap_or(&c.id).to_owned(),
                 ..c.clone()
+            };
+            if *grandes >= MAX_EXTRA {
+                let texto = c.render(formato, jars);
+                *grandes = grandes.saturating_sub(texto.len());
+                return texto;
             }
-            .render(formato, jars),
-            None => c.render(formato, jars),
+            c.alargar_version = 0;
+            c.otros_mods.clear();
+            c.repetir_deps = 0;
+            c.render(formato, jars)
         };
         match self {
             Archivo::Valido(c) => con_id(c).into_bytes(),
@@ -426,8 +510,10 @@ impl Jar {
             None,
             &mut ctx.grandes,
         );
+        // Un jar ya va comprimido: los grandes se guardan tal cual (volver a
+        // comprimir los de cada nivel en el padre tardaba segundos).
         for (ruta, bytes, _) in &hijos {
-            escribir(&mut z, ruta, bytes, true);
+            escribir(&mut z, ruta, bytes, bytes.len() <= 64 << 10);
         }
         for c in self.clases.iter().take(64) {
             const S: [&str; 4] = ["net", "com", "x", "mod"];
@@ -464,10 +550,16 @@ fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) {
     };
     let tope = 3 * MAX_ENTRY_BYTES as usize;
     let mut anidados = BTreeSet::new();
+    let mut salida = 0;
     for m in mods {
+        salida += m.name.as_ref().map_or(0, String::len);
+        for r in m.depends.iter().chain(&m.breaks).chain(&m.conflicts) {
+            salida += r.id.len() + r.versions.iter().map(String::len).sum::<usize>();
+        }
         let todos =
             std::iter::once((&m.id, &m.version)).chain(m.provides.iter().map(|(a, b)| (a, b)));
         for (id, version) in todos {
+            salida += id.len() + version.len();
             assert!(
                 id.len() <= tope && version.len() <= tope,
                 "id o versión de {} bytes",
@@ -479,6 +571,10 @@ fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) {
             }
         }
     }
+    assert!(
+        salida <= MAX_OUTPUT_BYTES as usize,
+        "{salida} bytes de texto en los mods (tope {MAX_OUTPUT_BYTES})"
+    );
     assert!(
         anidados.len() <= MAX_NESTED_JARS as usize,
         "{} mods anidados distintos (tope {MAX_NESTED_JARS})",
