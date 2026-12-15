@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use shard_ui::content::{Content, Filters, PAGE, Page, Project, Rgba, scale_icon_px};
+use shard_ui::content::{CARD_ICON, Content, Filters, ICONS_CAP, PAGE, Page, Project, Rgba, SHEET_ICON, scale_icon_px};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{ContentState, MainWindow, ProjectItem, Route};
@@ -175,9 +175,12 @@ fn memoria_con_tope() {
         assert!(filas(&a).iter().all(|f| f.has_icon), "página {n}");
         max = max.max(a.content.icons_bytes());
     }
-    // 300 iconos de 96×96 guardados enteros serían 10 MiB; escalados y con
-    // tope (200) caben en 8 MiB.
-    assert!(max < 8 * 1024 * 1024, "caché de iconos: {max} bytes");
+    // Con el tope lleno, tarjeta y ficha escaladas (escala 1) ocupan
+    // `tope x (tarjeta² + ficha²) x 4` bytes; se deja un 25 % de margen, que
+    // aún falla si no hay tope (300 iconos serían un 50 % más).
+    let lleno = ICONS_CAP * 4 * ((CARD_ICON * CARD_ICON + SHEET_ICON * SHEET_ICON) as usize);
+    assert!(max < lleno * 5 / 4, "caché de iconos: {max} bytes, con el tope lleno {lleno}");
+    assert!(max > lleno / 2, "la caché no guarda los iconos: {max} bytes");
 
     // Volver a una búsqueda vieja: lo soltado se vuelve a pedir y se ve igual.
     a.rec.take();

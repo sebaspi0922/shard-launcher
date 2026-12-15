@@ -505,10 +505,17 @@ struct Modpack {
 
 /// Iconos que se guardan como mucho; los de la página y la ficha que se ven
 /// no se sueltan nunca.
-const ICONS_CAP: usize = 200;
+///
+/// Memoria en el peor caso: de cada icono se guardan siempre la tarjeta y la
+/// ficha ya escaladas, sin importar la fuente. Con el tope lleno son
+/// 200 x (64² + 76²) x 4 x escala² bytes: 7,5 MiB a escala 1, 30 MiB a
+/// escala 2 y unos 68 MiB a escala 3 (Windows al 300 %). Escalar la ficha solo
+/// para el icono de la ficha abierta lo reduciría, pero obliga a releer el
+/// icono al abrirla (parpadeo); queda como decisión de producto.
+pub const ICONS_CAP: usize = 200;
 /// Lado lógico del icono de una tarjeta y del de la ficha.
-const CARD_ICON: f32 = 64.0;
-const SHEET_ICON: f32 = 76.0;
+pub const CARD_ICON: f32 = 64.0;
+pub const SHEET_ICON: f32 = 76.0;
 
 /// Icono ya escalado al tamaño en que se pinta (no se guarda el original).
 struct Scaled {
@@ -1390,12 +1397,16 @@ impl Content {
         }
     }
 
-    /// Veces que se ha llamado a [`Content::refresh`] (benches y tests).
+    /// Veces que se ha llamado a [`Content::refresh`]. Es `pub` solo para los
+    /// tests de integración y el bench, que no ven `cfg(test)`.
+    #[doc(hidden)]
     pub fn refresh_count(&self) -> u64 {
         self.refreshes.get()
     }
 
-    /// Bytes de píxeles que guarda la caché de iconos (benches y tests).
+    /// Bytes de píxeles que guarda la caché de iconos. Es `pub` solo para los
+    /// tests de integración y el bench, que no ven `cfg(test)`.
+    #[doc(hidden)]
     pub fn icons_bytes(&self) -> usize {
         let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
         self.icons.borrow().values().filter_map(|i| i.scaled.as_ref()).map(|s| px(&s.card) + px(&s.sheet)).sum()
