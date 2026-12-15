@@ -1012,10 +1012,15 @@ impl RestoreJob {
         }
 
         // Lo que el backup nunca guarda (logs, `*.tmp`, enlaces omitidos…) se
-        // mira antes del intercambio, con el mismo criterio que el backup.
+        // mira antes del intercambio, con el mismo criterio que el backup. Si
+        // no se puede ver, no se restaura: tampoco se podría hacer un backup.
         let omitted = match self.mode {
-            RestoreMode::Full => Some(collect_game_items(&self.game_dir, &mut Vec::new())),
-            RestoreMode::WorldsOnly => None,
+            RestoreMode::Full => {
+                collect_game_items(&self.game_dir, &mut Vec::new()).inspect_err(|_| {
+                    let _ = fs::remove_dir_all(&staging);
+                })?
+            }
+            RestoreMode::WorldsOnly => Vec::new(),
         };
 
         // Intercambio: lo actual se aparta, lo restaurado entra y solo después se borra lo viejo.
@@ -1034,14 +1039,7 @@ impl RestoreJob {
         if let Some(old) = &old {
             // Lo que el backup nunca guarda se conserva. Si algo no vuelve a su
             // sitio, la copia previa se queda para no perderlo.
-            let failed = match &omitted {
-                Some(Ok(paths)) => bring_back_omitted(old, &target, &self.game_dir, paths),
-                Some(Err(e)) => vec![format!(
-                    "no se pudo ver qué deja fuera el backup en {}: {e}",
-                    self.game_dir.display()
-                )],
-                None => Vec::new(),
-            };
+            let failed = bring_back_omitted(old, &target, &self.game_dir, &omitted);
             if !failed.is_empty() {
                 notes.extend(failed);
                 notes.push(format!("la copia previa se conserva en {}", old.display()));
@@ -1103,7 +1101,7 @@ impl RestoreJob {
 
 /// Devuelve de `old` (el `game/` apartado) a `target` lo que el backup dejó
 /// fuera: `omitted` son rutas bajo `game_dir`, vistas antes del intercambio.
-/// Si ya hay algo en su sitio, gana lo restaurado. Devuelve los fallos.
+/// Devuelve los fallos: lo que no vuelve se queda en `old`.
 fn bring_back_omitted(
     old: &Path,
     target: &Path,
@@ -1112,25 +1110,47 @@ fn bring_back_omitted(
 ) -> Vec<String> {
     let mut failed = Vec::new();
     for path in omitted {
-        let Ok(rel) = path.strip_prefix(game_dir) else {
-            continue;
-        };
-        let (src, dst) = (old.join(rel), target.join(rel));
-        if fs::symlink_metadata(&src).is_err() || fs::symlink_metadata(&dst).is_ok() {
-            continue;
-        }
-        let moved = match dst.parent() {
-            Some(parent) => fs::create_dir_all(parent).and_then(|()| fs::rename(&src, &dst)),
-            None => Ok(()),
-        };
-        if let Err(e) = moved {
-            failed.push(format!(
-                "no se pudo devolver {} a su sitio: {e}",
-                dst.display()
-            ));
+        if let Ok(rel) = path.strip_prefix(game_dir) {
+            bring_back(&old.join(rel), &target.join(rel), &mut failed);
         }
     }
     failed
+}
+
+/// Mueve `src` a `dst` (creando las carpetas que falten). Si el backup ya
+/// trae algo en `dst` gana lo restaurado: dos carpetas se juntan, con lo que
+/// falte dentro, y cualquier otro choque cuenta como fallo.
+fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
+    let Ok(src_meta) = fs::symlink_metadata(src) else {
+        return;
+    };
+    let moved = match fs::symlink_metadata(dst) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match dst.parent() {
+            Some(parent) => fs::create_dir_all(parent).and_then(|()| fs::rename(src, dst)),
+            None => Ok(()),
+        },
+        Err(e) => Err(e),
+        Ok(dst_meta) if src_meta.is_dir() && dst_meta.is_dir() => fs::read_dir(src)
+            .and_then(|d| d.collect::<io::Result<Vec<_>>>())
+            .map(|children| {
+                for child in children {
+                    bring_back(&child.path(), &dst.join(child.file_name()), failed);
+                }
+            }),
+        Ok(_) => {
+            failed.push(format!(
+                "{} ya venía en el backup: se queda el del backup",
+                dst.display()
+            ));
+            Ok(())
+        }
+    };
+    if let Err(e) = moved {
+        failed.push(format!(
+            "no se pudo devolver {} a su sitio: {e}",
+            dst.display()
+        ));
+    }
 }
 
 /// El bloque `java` de un `instance.json`.

@@ -324,11 +324,7 @@ async fn restaurar_completo_conserva_la_copia_previa_si_lo_omitido_no_cabe() {
         .await
         .unwrap();
     assert_eq!(fs::read_to_string(game.join("config")).unwrap(), "archivo");
-    let previas: Vec<_> = fs::read_dir(core.instance_dir(&id).unwrap())
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.to_string_lossy().contains("game.old-"))
-        .collect();
+    let previas = restos(&core, &id);
     assert_eq!(previas.len(), 1, "{:?}", report.notes);
     assert_eq!(
         fs::read_to_string(previas[0].join("config/x.tmp")).unwrap(),
@@ -340,4 +336,157 @@ async fn restaurar_completo_conserva_la_copia_previa_si_lo_omitido_no_cabe() {
         "{:?}",
         report.notes
     );
+}
+
+/// `game.old-*` y `game.new-*` que quedan en la carpeta de la instancia.
+fn restos(core: &Core, id: &str) -> Vec<PathBuf> {
+    fs::read_dir(core.instance_dir(id).unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            let n = p.to_string_lossy();
+            n.contains("game.old-") || n.contains("game.new-")
+        })
+        .collect()
+}
+
+/// Añade al zip del backup entradas de `game/` (como un zip heredado de
+/// Roxy, que sí guarda `logs/` y `*.tmp`).
+fn retocar_zip(core: &Core, id: &str, backup: &str, entradas: &[(&str, &str)]) {
+    use std::io::Write;
+    let ruta = core
+        .paths()
+        .backups_dir()
+        .join(id)
+        .join(format!("{backup}.zip"));
+    let archivo = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(ruta)
+        .unwrap();
+    let mut zip = zip::ZipWriter::new_append(archivo).unwrap();
+    for (nombre, contenido) in entradas {
+        zip.start_file(*nombre, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(contenido.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// Si el backup trae una carpeta omitida que también hay ahora (`logs/`),
+/// vuelve lo de dentro que el backup no trae y no queda copia previa.
+#[tokio::test]
+async fn restaurar_completo_junta_las_carpetas_omitidas_con_las_del_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    fs::create_dir_all(game.join("logs/viejos")).unwrap();
+    fs::write(game.join("logs/otro.log"), "otro").unwrap();
+    fs::write(game.join("logs/viejos/1.log"), "1").unwrap();
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+    retocar_zip(
+        &core,
+        &id,
+        &backup.id,
+        &[
+            ("game/logs/latest.log", "zip"),
+            ("game/logs/viejos/2.log", "zip"),
+        ],
+    );
+
+    let report = core
+        .restore_backup(&id, &backup.id, RestoreMode::Full)
+        .await
+        .unwrap();
+    let leer = |rel: &str| fs::read_to_string(game.join(rel)).unwrap();
+    assert_eq!(leer("logs/latest.log"), "zip");
+    assert_eq!(leer("logs/viejos/2.log"), "zip");
+    assert_eq!(leer("logs/otro.log"), "otro", "{:?}", report.notes);
+    assert_eq!(leer("logs/viejos/1.log"), "1");
+    assert!(restos(&core, &id).is_empty(), "{:?}", report.notes);
+}
+
+/// Si el backup trae un archivo que también estaba entre lo omitido, gana el
+/// del backup; el anterior se queda en la copia previa y se avisa.
+#[tokio::test]
+async fn restaurar_completo_si_chocan_gana_lo_restaurado_y_se_conserva_lo_previo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    fs::create_dir_all(game.join("logs")).unwrap();
+    fs::write(game.join("a.tmp"), "viejo").unwrap();
+    fs::write(game.join("logs/latest.log"), "viejo").unwrap();
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+    retocar_zip(
+        &core,
+        &id,
+        &backup.id,
+        &[("game/a.tmp", "zip"), ("game/logs/latest.log", "zip")],
+    );
+
+    let report = core
+        .restore_backup(&id, &backup.id, RestoreMode::Full)
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(game.join("a.tmp")).unwrap(), "zip");
+    assert_eq!(
+        fs::read_to_string(game.join("logs/latest.log")).unwrap(),
+        "zip"
+    );
+    let previas = restos(&core, &id);
+    assert_eq!(previas.len(), 1, "{:?}", report.notes);
+    for rel in ["a.tmp", "logs/latest.log"] {
+        assert_eq!(fs::read_to_string(previas[0].join(rel)).unwrap(), "viejo");
+    }
+    let aviso = previas[0].display().to_string();
+    assert!(
+        report.notes.iter().any(|n| n.contains(&aviso)),
+        "{:?}",
+        report.notes
+    );
+}
+
+/// Si no se puede ver qué deja fuera el backup (una carpeta sin permiso de
+/// lectura), la restauración falla sin tocar `game/` ni dejar restos.
+#[cfg(unix)]
+#[tokio::test]
+async fn restaurar_completo_falla_antes_de_tocar_game_si_no_puede_recorrerlo() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    fs::create_dir_all(game.join("logs")).unwrap();
+    fs::write(game.join("logs/latest.log"), "log").unwrap();
+    fs::create_dir_all(game.join("cerrada")).unwrap();
+    fs::write(game.join("cerrada/x.txt"), "x").unwrap();
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+    let cerrada = game.join("cerrada");
+    fs::set_permissions(&cerrada, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&cerrada).is_ok() {
+        // Como root los permisos no frenan: no se puede probar.
+        fs::set_permissions(&cerrada, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let res = core
+        .restore_backup_without_safety_copy(&id, &backup.id, RestoreMode::Full)
+        .await;
+    fs::set_permissions(&cerrada, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(res.is_err(), "{res:?}");
+    assert_eq!(
+        fs::read_to_string(game.join("logs/latest.log")).unwrap(),
+        "log"
+    );
+    assert_eq!(fs::read_to_string(cerrada.join("x.txt")).unwrap(), "x");
+    assert!(restos(&core, &id).is_empty());
 }
