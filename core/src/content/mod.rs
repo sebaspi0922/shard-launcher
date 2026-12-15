@@ -227,7 +227,8 @@ pub struct Content {
     pub(crate) core: Core,
     pub(crate) modrinth: Modrinth,
     pub(crate) curseforge: CurseForge,
-    /// Servidores extra permitidos al descargar archivos de modpacks (pruebas).
+    /// Servidores extra permitidos (también por http) al descargar archivos de
+    /// contenido y de modpacks (pruebas).
     pub(crate) extra_hosts: Vec<String>,
 }
 
@@ -255,8 +256,8 @@ impl Content {
         }
     }
 
-    /// Permite descargar archivos de modpacks también de estos hosts (además de
-    /// la lista fija). Pensado para las pruebas con un servidor local.
+    /// Permite descargar contenido y archivos de modpacks también de estos hosts
+    /// (además de la lista fija). Pensado para las pruebas con un servidor local.
     pub fn with_extra_download_hosts(mut self, hosts: Vec<String>) -> Self {
         self.extra_hosts = hosts;
         self
