@@ -8,7 +8,14 @@
 //!   que se añadió y sin lo que se quitó, en el mismo orden;
 //! - la cuenta que la UI marca como activa es justo la que usa el
 //!   lanzamiento sin cuenta pedida, y si la UI no marca ninguna el
-//!   lanzamiento falla con «cuenta no encontrada».
+//!   lanzamiento falla con «cuenta no encontrada»;
+//! - buscar una cuenta por su id da esa cuenta, aunque el nombre de otra
+//!   (los de Shard los pone el servidor, sin tope de 3 a 16) sea ese id.
+//!
+//! Límites de lo probado: ids de 32 hex y de `shard` + 64 hex, un solo
+//! proceso (el candado del archivo es del proceso) y sin red; el oráculo es
+//! el tipo `AccountsFile`, así que no ve lo que ese tipo descarta (otro
+//! `schema` o campos desconocidos del archivo).
 
 use std::sync::Arc;
 
@@ -27,16 +34,46 @@ fn config(cases: u32) -> Config {
 /// mayúsculas, que es lo que más se parece a un choque de nombres.
 const NOMBRES: [&str; 5] = ["Steve", "steve", "Alex_01", "Notch", "abc"];
 
-fn cuenta_sembrada() -> impl Strategy<Value = Account> {
+/// Una cuenta de partida y, si es de Shard, a qué nombre arbitrario se
+/// renombra: `Some(Ok(texto))` un texto cualquiera y `Some(Err(i))` el id de
+/// otra cuenta de la lista (en mayúsculas si el bool es cierto).
+type Renombre = Option<Result<String, (usize, bool)>>;
+
+fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
     let kind = prop::sample::select(vec![AccountKind::Msa, AccountKind::Offline, AccountKind::Shard]);
-    (kind, "[0-9a-f]{32}", prop::sample::select(NOMBRES.to_vec())).prop_map(|(kind, hex, name)| {
+    let renombre = prop_oneof![
+        2 => Just(None),
+        1 => "[ -~]{1,40}".prop_map(|t| Some(Ok(t))),
+        2 => (0usize..8, any::<bool>()).prop_map(|(i, mayus)| Some(Err((i, mayus)))),
+    ];
+    (kind, "[0-9a-f]{32}", prop::sample::select(NOMBRES.to_vec()), renombre).prop_map(|(kind, hex, name, renombre)| {
         let id = match kind {
             AccountKind::Shard => format!("shard{hex}{hex}"),
             AccountKind::Offline => offline::offline_uuid(name).simple().to_string(),
             AccountKind::Msa => hex,
         };
-        Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None }
+        let cuenta = Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None };
+        (cuenta, if kind == AccountKind::Shard { renombre } else { None })
     })
+}
+
+/// Aplica los renombres de Shard sobre la lista ya sin ids repetidos.
+fn renombra(semilla: Vec<(Account, Renombre)>) -> Vec<Account> {
+    let ids: Vec<String> = semilla.iter().map(|(a, _)| a.id.clone()).collect();
+    semilla
+        .into_iter()
+        .map(|(mut a, renombre)| {
+            match renombre {
+                Some(Ok(texto)) => a.name = texto,
+                Some(Err((i, mayus))) if ids[i % ids.len()] != a.id => {
+                    let id = &ids[i % ids.len()];
+                    a.name = if mayus { id.to_uppercase() } else { id.clone() };
+                }
+                _ => {}
+            }
+            a
+        })
+        .collect()
 }
 
 /// Qué le pasa a las cuentas. Los índices se toman módulo la lista; uno
@@ -68,6 +105,11 @@ fn comprueba_activa(rt: &tokio::runtime::Runtime, core: &Core) -> Result<(), Tes
         (None, Err(lcore::Error::AccountNotFound(_))) => {}
         (ui, l) => prop_assert!(false, "UI {:?} y lanzamiento {:?}", ui, l.map(|a| a.id)),
     }
+    // Buscar por id exacto da siempre esa cuenta, sea cual sea el nombre de las demás.
+    for a in &file.accounts {
+        let hallada = rt.block_on(core.find_account(&a.id));
+        prop_assert_eq!(hallada.as_ref().map(|h| &h.id).ok(), Some(&a.id), "find_account({}) con nombres {:?}", a.id, file.accounts.iter().map(|a| &a.name).collect::<Vec<_>>());
+    }
     Ok(())
 }
 
@@ -97,7 +139,8 @@ fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuenta
         .run(&inicio, |(mut semilla, activa, activa_fantasma, ops)| {
             // Ids únicos: el archivo real nunca repite uno.
             let mut vistos = std::collections::HashSet::new();
-            semilla.retain(|a| vistos.insert(a.id.clone()));
+            semilla.retain(|(a, _)| vistos.insert(a.id.clone()));
+            let semilla = renombra(semilla);
             let activa = match activa {
                 Some(_) if activa_fantasma => Some("fantasma".to_owned()),
                 Some(i) if !semilla.is_empty() => Some(semilla[i % semilla.len()].id.clone()),

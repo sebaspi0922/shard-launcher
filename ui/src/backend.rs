@@ -289,7 +289,7 @@ pub async fn launch_account(core: &Core, wanted: Option<&str>) -> lcore::Result<
         .or_else(|| file.active.as_deref().and_then(find))
         .or_else(|| supported().next())
         .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
-    // El núcleo busca por nombre antes que por ID.
+    // Lo que el núcleo resuelva por ese id tiene que ser esta cuenta.
     let resolved = core.find_account(&account.id).await?;
     if resolved.id != account.id || resolved.kind != account.kind {
         return Err(lcore::Error::AccountNotFound(account.id.clone()));

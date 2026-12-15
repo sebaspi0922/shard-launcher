@@ -830,7 +830,10 @@ mod propiedades {
 
         /// Con varias partidas a la vez y vaciados en cualquier momento, lo
         /// entregado de cada partida son sus líneas, enteras y en orden, y
-        /// hay plazo de vaciado justo mientras quede algo pendiente.
+        /// hay plazo de vaciado justo mientras quede algo pendiente: a los
+        /// `FLUSH` de la primera línea tras quedar vacío, que no se aplaza
+        /// con las siguientes ni pasa de los `FLUSH` de la más vieja
+        /// pendiente.
         #[test]
         fn el_agrupador_entrega_cada_partida_entera_y_en_orden(ops in prop::collection::vec(op(), 0..24)) {
             let t0 = Instant::now();
@@ -839,6 +842,10 @@ mod propiedades {
             let mut esperado: HashMap<u64, Vec<RawLine>> = HashMap::new();
             let mut pendientes = 0usize;
             let mut numero = 0u64;
+            // Número (= milisegundos desde `t0`) de cada línea pendiente y el
+            // de la primera llegada con el agrupador vacío.
+            let mut cola: Vec<(u64, u64)> = Vec::new();
+            let mut desde: Option<u64> = None;
             for op in &ops {
                 match op {
                     Op::Rafaga { game, n, stderr } => {
@@ -847,15 +854,29 @@ mod propiedades {
                             let line = RawLine::new(format!("línea {numero}"), *stderr);
                             esperado.entry(*game).or_default().push(line.clone());
                             pendientes += 1;
+                            cola.push((*game, numero));
+                            desde.get_or_insert(numero);
                             let stream = if *stderr { LogStream::Stderr } else { LogStream::Stdout };
                             if let Some(batch) = b.push(*game, stream, line.text, t0 + Duration::from_millis(numero)) {
+                                cola.retain(|(g, _)| *g != batch.0);
                                 pendientes -= entregar(vec![batch], &mut recibido)?;
                             }
-                            prop_assert_eq!(b.deadline().is_some(), pendientes > 0, "plazo de vaciado tras la línea {}", numero);
+                            if cola.is_empty() {
+                                desde = None;
+                            }
+                            prop_assert_eq!(cola.len(), pendientes);
+                            let plazo = desde.map(|n| t0 + Duration::from_millis(n) + FLUSH);
+                            prop_assert_eq!(b.deadline(), plazo, "plazo de vaciado tras la línea {}", numero);
+                            if let Some(vieja) = cola.iter().map(|(_, n)| *n).min() {
+                                let tope = t0 + Duration::from_millis(vieja) + FLUSH;
+                                prop_assert!(b.deadline().unwrap() <= tope, "la línea {} espera más de {:?}", vieja, FLUSH);
+                            }
                         }
                     }
                     Op::Take => {
                         pendientes -= entregar(b.take(), &mut recibido)?;
+                        cola.clear();
+                        desde = None;
                         prop_assert_eq!(b.deadline(), None, "plazo de vaciado tras vaciar");
                     }
                 }
