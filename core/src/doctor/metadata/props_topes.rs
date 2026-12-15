@@ -309,7 +309,10 @@ fn los_metadatos_con_crc_roto_de_los_anidados_gastan_del_tope() {
 /// así que un jar de pocos KB comprimido puede repetir un anidado enorme.
 fn con_anidados_compartidos(n: usize, tam: u64, roto: bool) -> Vec<u8> {
     let b = |i: usize| format!("META-INF/jars/b{i:02}.jar");
-    let mut rutas = vec!["META-INF/jars/a.jar".to_owned(), "META-INF/jars/z.jar".to_owned()];
+    let mut rutas = vec![
+        "META-INF/jars/a.jar".to_owned(),
+        "META-INF/jars/z.jar".to_owned(),
+    ];
     rutas.extend((0..n).map(b));
     let meta = json!({
         "id": "fuera", "version": "1",
