@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use lcore::Core;
@@ -325,14 +325,19 @@ where
 /// Los `Progress` que el relé va entregando a la UI. La tanda abierta es la
 /// que la UI aún no atendió: cada `Progress` nuevo se suma a ella (no manda
 /// otro aviso a la UI); si ya se atendió, abre una y avisa una vez.
+///
+/// La tanda abierta se guarda como `Weak`: solo el aviso a la UI la mantiene
+/// viva. Si ese aviso se descarta sin ejecutarse (aún no hay controlador, o la
+/// UI ya no está), la tanda deja de existir y el siguiente `Progress` abre otra
+/// en vez de caer en una que nadie va a entregar.
 #[derive(Default)]
 struct Tandas {
-    abierta: Option<Arc<Mutex<Tanda>>>,
+    abierta: Option<Weak<Mutex<Tanda>>>,
 }
 
 impl Tandas {
     fn sumar(&mut self, mut e: Event) {
-        if let Some(t) = &self.abierta {
+        if let Some(t) = self.abierta.as_ref().and_then(Weak::upgrade) {
             match t.lock().expect("candado de tanda").sumar(e) {
                 Ok(()) => return,
                 Err(vuelve) => e = vuelve,
@@ -341,7 +346,7 @@ impl Tandas {
         let mut tanda = Tanda::default();
         let _ = tanda.sumar(e);
         let tanda = Arc::new(Mutex::new(tanda));
-        self.abierta = Some(tanda.clone());
+        self.abierta = Some(Arc::downgrade(&tanda));
         post(move |c| {
             let events = tanda.lock().expect("candado de tanda").entregar();
             crate::content::with(|x| events.iter().for_each(|e| x.on_event(e)));
