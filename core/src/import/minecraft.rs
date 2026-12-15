@@ -507,48 +507,48 @@ impl Core {
         self.run_planned_dot_minecraft(report, work).await
     }
 
-    /// Reserva la carpeta de la instancia (atómico), copia lo que dice el plan y la crea. Si
-    /// otro ocupó el id previsto mientras tanto, usa el siguiente libre (queda en el informe).
+    /// Copia lo que dice el plan a una carpeta oculta y la coloca como instancia. Si otro ocupó
+    /// el id previsto mientras tanto, usa el siguiente libre (queda en el informe). Si se corta o
+    /// falla a medias no queda ninguna carpeta que ocupe el id.
     async fn run_planned_dot_minecraft(
         &self,
         mut report: DotMinecraftReport,
         work: Work,
     ) -> Result<DotMinecraftReport> {
-        report.plan.new_id = self
-            .reserve_planned_id(&report.plan.new_id, &work.base)
-            .await?;
         let total = work.tree.files + work.version_dir.as_ref().map_or(0, |(_, t)| t.files);
         let progress = std::sync::Arc::new(Progress::new(self.inner.events.clone(), total));
-        let inst_dir = self.paths().instance_dir(&report.plan.new_id)?;
-        let result = self
-            .run_dot_minecraft(&report.plan, work, &inst_dir, &progress)
-            .await;
+        let result = match self.import_staging_dir().await {
+            Ok(staged) => {
+                let r = self
+                    .run_dot_minecraft(&report.plan, work, &staged, &progress)
+                    .await;
+                if r.is_err() {
+                    // La carpeta oculta es solo de esta importación.
+                    let _ = tokio::fs::remove_dir_all(&staged).await;
+                }
+                r
+            }
+            Err(e) => Err(e),
+        };
         progress.finish(&result);
-        match result {
-            Ok(copied) => {
-                report.copied_files = copied;
-                report.imported = Some(report.plan.new_id.clone());
-                Ok(report)
-            }
-            Err(e) => {
-                // La carpeta es la que se reservó arriba, así que solo se borra lo propio. El
-                // instance.json se escribe el último: no queda nada a medias.
-                let _ = tokio::fs::remove_dir_all(&inst_dir).await;
-                Err(e)
-            }
-        }
+        let (id, copied) = result?;
+        report.plan.new_id.clone_from(&id);
+        report.copied_files = copied;
+        report.imported = Some(id);
+        Ok(report)
     }
 
     async fn run_dot_minecraft(
         &self,
         plan: &DotMinecraftPlan,
         work: Work,
-        inst_dir: &Path,
+        staged: &Path,
         progress: &std::sync::Arc<Progress>,
-    ) -> Result<u64> {
+    ) -> Result<(String, u64)> {
+        let base = work.base.clone();
         let (source, game_dir, data_root) = (
             plan.source.clone(),
-            inst_dir.join("game"),
+            staged.join("game"),
             self.paths().root().to_path_buf(),
         );
         let prog = progress.clone();
@@ -563,7 +563,7 @@ impl Core {
 
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
-            id: plan.new_id.clone(),
+            id: String::new(),
             name: plan.name.clone(),
             game: plan.game.clone(),
             created_at: now_secs(),
@@ -578,8 +578,10 @@ impl Core {
                 original_id: plan.source.display().to_string(),
             }),
         };
-        self.save_instance(&instance).await?;
-        Ok(copied)
+        let instance = self
+            .place_imported(staged, &plan.new_id, &base, instance)
+            .await?;
+        Ok((instance.id, copied))
     }
 }
 
