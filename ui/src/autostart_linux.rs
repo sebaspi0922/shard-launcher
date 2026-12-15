@@ -298,6 +298,7 @@ mod tests {
                     }
                 }
                 c => {
+                    assert!(!(quoted && matches!(c, '$' | '`')), "entre comillas, {c:?} va escapado (spec)");
                     assert!(quoted || !"\t\n\"'\\><~|&;$*?#()`".contains(c), "reservado sin comillas: {c:?}");
                     cur.push(c);
                     started = true;
@@ -525,8 +526,10 @@ mod tests {
             #![proptest_config(config(64))]
 
             /// Con cualquier `XDG_CONFIG_HOME`, activar escribe en su directorio
-            /// y desactivar lo deja apagado; un `Shard.desktop` que no es de
-            /// Shard (en el directorio viejo o en el nuevo) no se toca.
+            /// y desactivar lo deja apagado, también sin haber activado antes
+            /// (el `Shard.desktop` viejo de Shard se borra). Un `Shard.desktop`
+            /// ajeno en el directorio viejo no se toca (el del directorio nuevo
+            /// sí lo sobrescribe `enable_in`, por diseño).
             #[test]
             fn activar_y_desactivar_ida_y_vuelta(
                 carpeta in "[a-zñ0-9 ]{1,8}",
@@ -543,16 +546,32 @@ mod tests {
                 let legacy = legacy.as_deref();
                 let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
                 let contenido = desktop_entry(&exec_line(&refs));
-                if let Some(old) = legacy {
-                    fs::create_dir_all(old.parent().unwrap()).unwrap();
-                    if ajeno_en_viejo {
-                        fs::write(old, &ajeno).unwrap();
-                    } else if nuestro_en_viejo {
-                        fs::write(old, AUTO_LAUNCH).unwrap();
+                let crea_viejo = || {
+                    if let Some(old) = legacy {
+                        fs::create_dir_all(old.parent().unwrap()).unwrap();
+                        if ajeno_en_viejo {
+                            fs::write(old, &ajeno).unwrap();
+                        } else if nuestro_en_viejo {
+                            fs::write(old, AUTO_LAUNCH).unwrap();
+                        }
                     }
-                }
+                };
+                crea_viejo();
                 let viejo_ajeno = ajeno_en_viejo && legacy.is_some();
                 prop_assert_eq!(is_enabled_in(&dir, legacy), !viejo_ajeno && nuestro_en_viejo && legacy.is_some());
+
+                // Apagar sin haber activado antes (el caso real: queda el
+                // archivo viejo de una versión anterior): el de Shard se borra,
+                // el ajeno no.
+                disable_in(&dir, legacy).unwrap();
+                prop_assert!(!is_enabled_in(&dir, legacy));
+                if let Some(old) = legacy {
+                    prop_assert_eq!(old.exists(), ajeno_en_viejo);
+                    if viejo_ajeno {
+                        prop_assert_eq!(fs::read_to_string(old).unwrap(), ajeno.clone());
+                    }
+                }
+                crea_viejo();
 
                 enable_in(&dir, legacy, &contenido).unwrap();
                 prop_assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), contenido);

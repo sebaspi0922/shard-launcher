@@ -51,7 +51,14 @@ fn rafagas(
     w: std::ops::Range<f32>,
     h: std::ops::Range<f32>,
 ) -> impl Strategy<Value = (Vec<Tamano>, Vec<Tamano>)> {
-    (rafaga(w.clone(), h.clone()), rafaga(w, h))
+    // La mitad de las veces la segunda ráfaga acaba en el último tamaño de la
+    // primera (ya pintado: no debe pintarse nada).
+    (rafaga(w.clone(), h.clone()), rafaga(w, h), any::<bool>()).prop_map(|(a, mut b, repite)| {
+        if repite {
+            *b.last_mut().unwrap() = *a.last().unwrap();
+        }
+        (a, b)
+    })
 }
 
 /// El tamaño por el que se guarda un paisaje (píxeles enteros a escala 1).
@@ -140,6 +147,33 @@ fn detalle(rafagas: &(Vec<Tamano>, Vec<Tamano>)) -> Result<(), TestCaseError> {
     )
 }
 
+/// La caché de paisajes tiene tope (#20): con tamaños distintos de sobra para
+/// pasarse de él, el primero se saca y hay que pintarlo otra vez, y el último
+/// sigue guardado. Sin tope, nunca se repintaría el primero.
+fn la_cache_de_paisajes_tiene_tope() {
+    let ui = MainWindow::new().unwrap();
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(Nada));
+    // 4000x1000 a escala 1 son unos 16 MB cada uno: cinco ya pasan de 64 MiB.
+    let tamanos: Vec<f32> = (0..8).map(|i| 4000.0 + i as f32).collect();
+    for w in &tamanos {
+        ctl.landscape("tope", 18.0, *w, 1000.0);
+    }
+    assert_eq!(ctl.landscapes_painted(), tamanos.len());
+    let antes = ctl.landscapes_painted();
+    ctl.landscape("tope", 18.0, *tamanos.last().unwrap(), 1000.0);
+    assert_eq!(
+        ctl.landscapes_painted(),
+        antes,
+        "el último sigue en la caché"
+    );
+    ctl.landscape("tope", 18.0, tamanos[0], 1000.0);
+    assert_eq!(
+        ctl.landscapes_painted(),
+        antes + 1,
+        "el primero se sacó por el tope"
+    );
+}
+
 #[test]
 fn el_paisaje_se_pinta_una_vez_por_rafaga_de_tamanos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -163,4 +197,5 @@ fn el_paisaje_se_pinta_una_vez_por_rafaga_de_tamanos() {
     TestRunner::new(config)
         .run(&rafagas(100.0..1600.0, 100.0..400.0), |r| detalle(&r))
         .unwrap();
+    la_cache_de_paisajes_tiene_tope();
 }
