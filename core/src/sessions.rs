@@ -1109,4 +1109,50 @@ mod tests {
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
         drop(hijo);
     }
+
+    /// Con procesos de verdad: el juego abre y hace fork enseguida (en macOS, un
+    /// rato sin argumentos legibles, #184) mientras otro proceso reconcilia y
+    /// consulta en bucle. Nunca cierra el registro ni lo da por terminado.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn el_juego_que_arranca_de_verdad_no_se_cierra() {
+        use std::os::unix::process::CommandExt;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let a = core_vacio(dir.path()).await;
+        let b = otro_proceso(dir.path()).await;
+        let id = nueva_instancia(&a, "X").await;
+        let game_dir = a.instance_game_dir(&id).unwrap();
+        for vuelta in 0..5 {
+            // Grupo propio para matar también el `sleep` al terminar.
+            let hijo = Hijo(
+                std::process::Command::new("sh")
+                    .args(["-c", "sleep 60; :"])
+                    .arg(&game_dir)
+                    .process_group(0)
+                    .spawn()
+                    .unwrap(),
+            );
+            let registro = abierta(now_secs(), Some(hijo.0.id()));
+            a.write_launch_record(&id, &registro).await.unwrap();
+
+            let hasta = Instant::now() + Duration::from_millis(150);
+            let mut consultas = 0;
+            while Instant::now() < hasta {
+                assert_eq!(
+                    b.reconcile_sessions().await.unwrap(),
+                    0,
+                    "cerró la partida que arranca (vuelta {vuelta}, consulta {consultas})"
+                );
+                assert!(
+                    b.is_instance_running(&id).await,
+                    "la dio por terminada (vuelta {vuelta}, consulta {consultas})"
+                );
+                consultas += 1;
+            }
+            assert_eq!(b.last_launch(&id).await.unwrap().unwrap(), registro);
+            // El grupo es el que acaba de crear este test: se cierra entero.
+            unsafe { libc::kill(-(hijo.0.id() as i32), libc::SIGKILL) };
+        }
+    }
 }
