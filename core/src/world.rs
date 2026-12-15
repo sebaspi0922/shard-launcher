@@ -28,8 +28,10 @@ pub(crate) const DISABLED_DIR: &str = ".disabled";
 /// escribía Contenido. Solo cuenta en un archivo: Minecraft lo ignora, pero
 /// carga una carpeta llamada así, que por eso es un datapack activo más.
 const DISABLED_SUFFIX: &str = ".disabled";
-/// Tope de `level.dat` descomprimido (los reales pesan unos KB).
-const MAX_LEVEL_BYTES: u64 = 64 * 1024 * 1024;
+/// Tope de `level.dat` descomprimido (los reales pesan unos KB). `read_to_end`
+/// duplica el búfer justo cuando se llena, así que la mayor reserva es el doble:
+/// con 64 MiB eran 128 MiB, con 16 MiB son 32.
+const MAX_LEVEL_BYTES: u64 = 16 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // Tipos públicos
@@ -1391,5 +1393,41 @@ mod tests {
             fs::write(&path, [&[0x0a, 0, 0][..], &bytes].concat()).unwrap();
             let _ = read_level(&path);
         }
+    }
+
+    /// Un gzip de pocos KB con una lista de millones de bytes se leía entero:
+    /// 56 bytes por elemento, cientos de MB. Ahora es error sin reservar nada.
+    #[test]
+    fn level_dat_con_una_lista_enorme_en_pocos_bytes() {
+        use crate::nbt::arbitrario::{gzip, lista_de_bytes};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        let bomba = gzip(&lista_de_bytes(4_000_000));
+        assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
+        fs::write(&path, &bomba).unwrap();
+        assert!(read_level(&path).is_err());
+        // Con pocos elementos, el mismo archivo se lee.
+        fs::write(&path, gzip(&lista_de_bytes(1000))).unwrap();
+        assert!(read_level(&path).is_ok());
+    }
+
+    /// Un gzip de 17 MiB de ceros dentro de un array de bytes bien formado:
+    /// descomprimido pasa de lo que se lee de un level.dat.
+    #[test]
+    fn level_dat_descomprimido_enorme() {
+        use crate::nbt::arbitrario::gzip;
+        let array = |n: usize| {
+            let mut b = vec![0x0a, 0, 0, 0x07, 0, 1, b'x'];
+            b.extend_from_slice(&(n as i32).to_be_bytes());
+            b.extend(std::iter::repeat_n(0, n));
+            b.push(0);
+            b
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        fs::write(&path, gzip(&array(17 * 1024 * 1024))).unwrap();
+        assert!(read_level(&path).is_err());
+        fs::write(&path, gzip(&array(1024 * 1024))).unwrap();
+        assert!(read_level(&path).is_ok());
     }
 }

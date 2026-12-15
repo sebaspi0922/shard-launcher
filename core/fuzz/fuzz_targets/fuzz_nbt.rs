@@ -3,12 +3,18 @@
 //! leer se escribe y se vuelve a leer igual.
 //!
 //! El primer byte elige cómo llegan los demás: tal cual, o dentro de un gzip
-//! que armamos aquí (mutar bytes no acierta con el CRC de un gzip). El tope de
-//! memoria lo ponen las banderas de libFuzzer:
+//! que armamos aquí (mutar bytes no acierta con el CRC de un gzip). Ojo: en el
+//! modo 1 lo descomprimido nunca pasa del tamaño de la entrada, así que no
+//! puede ver una bomba (pocos KB de gzip que declaran millones de elementos).
+//! Eso solo lo prueban las semillas `*_gzip` (gzip de verdad en modo 0, con
+//! bombas incluidas): sin ellas el fuzzer no llega a un gzip válido.
+//!
+//! El tope de memoria lo ponen las banderas de libFuzzer, y coinciden con la
+//! ficha (una reserva de más de 64 MB es un fallo):
 //!
 //! ```text
 //! cargo +nightly fuzz run fuzz_nbt corpus corpus_semilla/fuzz_nbt -- \
-//!     -max_total_time=600 -rss_limit_mb=512 -malloc_limit_mb=128 -max_len=65536
+//!     -max_total_time=600 -rss_limit_mb=512 -malloc_limit_mb=64 -max_len=65536
 //! ```
 //!
 //! `corpus_semilla/fuzz_nbt` sale de `semillas.py` (el primer byte es el modo).
@@ -22,14 +28,24 @@ use std::sync::OnceLock;
 use libfuzzer_sys::fuzz_target;
 
 /// Una carpeta para todo el proceso: `leer_level` escribe ahí su `level.dat`.
+/// Lleva el pid (varios procesos a la vez no se pisan) y se borra al salir.
 fn carpeta() -> &'static PathBuf {
-    static DIR: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
-    &DIR.get_or_init(|| {
-        let t = tempfile::tempdir().unwrap();
-        let p = t.path().to_owned();
-        (t, p)
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let p = std::env::temp_dir().join(format!("shard-fuzz-nbt-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        unsafe extern "C" {
+            fn atexit(cb: extern "C" fn()) -> i32;
+        }
+        extern "C" fn borrar() {
+            if let Some(p) = DIR.get() {
+                let _ = std::fs::remove_dir_all(p);
+            }
+        }
+        // SAFETY: `borrar` es `extern "C"` y no entra en pánico.
+        unsafe { atexit(borrar) };
+        p
     })
-    .1
 }
 
 fuzz_target!(|data: &[u8]| {

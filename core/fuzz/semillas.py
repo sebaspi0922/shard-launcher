@@ -1,7 +1,9 @@
 # Genera las semillas de fuzz_nbt: python3 semillas.py corpus_semilla/fuzz_nbt
 # (NBT a mano: un level.dat, un servers.dat y dos entradas hostiles; con el
-# byte de modo delante: 0 = tal cual, 1 = lo comprime el objetivo).
-import struct, os, sys
+# byte de modo delante: 0 = tal cual, 1 = lo comprime el objetivo). Las
+# `*_gzip` son gzip de verdad en modo 0 (el fuzzer no acierta con el CRC):
+# incluidas las «bombas», que ocupan pocos KB y declaran millones de elementos.
+import struct, os, sys, gzip
 out = sys.argv[1]
 os.makedirs(out, exist_ok=True)
 def s(x): b=x.encode(); return struct.pack(">H",len(b))+b
@@ -32,3 +34,16 @@ largo = tag(10,"",comp([tag(7,"x",i32(2147483647))]))
 for n,b in [("level_clasico",level),("servers",srv),("lista_end",mal_end),("longitud_enorme",largo)]:
     open(os.path.join(out,n),"wb").write(b"\0"+b)  # modo 0 = tal cual
     open(os.path.join(out,n+"_gz"),"wb").write(b"\1"+b)  # modo 1 = el objetivo lo comprime
+
+# gzip ya hecho, en modo 0 (mtime fijo: la semilla sale siempre igual).
+def gz(b): return gzip.compress(b, 9, mtime=0)
+TOPE = 1 << 18  # elementos que admite nbt::check (MAX_ELEMENTOS)
+def lista_bytes(n): return tag(10,"",comp([tag(9,"x",bytes([1])+i32(n)+bytes(n))]))
+def servidores_vacios(n): return tag(10,"",comp([tag(9,"servers",bytes([10])+i32(n)+bytes(n))]))
+for n,b in [("level_clasico",level),("servers",srv),
+            ("bomba_lista",lista_bytes(4000000)),            # 4 M de bytes: 224 MB en Value
+            ("bomba_servidores",servidores_vacios(4000000)),  # 4 M de DatServer
+            ("lista_en_el_tope",lista_bytes(TOPE - 1)),       # lo más que se admite
+            ("servidores_en_el_tope",servidores_vacios(TOPE - 1)),
+            ("bomba_ceros",bytes(64 * 1024 * 1024 + 1))]:     # 64 MiB: pasa del tope de MAX_LEVEL_BYTES
+    open(os.path.join(out,n+"_gzip"),"wb").write(b"\0"+gz(b))

@@ -1562,6 +1562,24 @@ mod tests {
         let empty = fastnbt::to_bytes(&json!({})).unwrap();
         assert!(parse_servers_dat(&empty).unwrap().is_empty());
     }
+
+    /// Un gzip de pocos KB con millones de compuestos vacíos daba un
+    /// `Vec<DatServer>` de cientos de MB. Ahora es error, plano o comprimido.
+    #[test]
+    fn servers_dat_con_millones_de_compuestos_vacios_en_pocos_bytes() {
+        use crate::nbt::arbitrario::{gzip, servidores_vacios};
+        let plano = servidores_vacios(4_000_000);
+        let bomba = gzip(&plano);
+        assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
+        assert!(parse_servers_dat(&bomba).is_err());
+        assert!(parse_servers_dat(&plano).is_err());
+        // Con pocos servidores, el mismo archivo se lee (sin ip: ninguno vale).
+        assert!(
+            parse_servers_dat(&gzip(&servidores_vacios(1000)))
+                .unwrap()
+                .is_empty()
+        );
+    }
 }
 
 #[cfg(test)]
