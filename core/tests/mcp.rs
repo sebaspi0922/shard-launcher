@@ -3,11 +3,13 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use serde_json::{Value, json};
 
 struct Client {
     child: std::process::Child,
-    stdin: std::process::ChildStdin,
+    stdin: Option<std::process::ChildStdin>,
     stdout: BufReader<std::process::ChildStdout>,
 }
 
@@ -28,14 +30,15 @@ impl Client {
         let stdout = BufReader::new(child.stdout.take().unwrap());
         Client {
             child,
-            stdin,
+            stdin: Some(stdin),
             stdout,
         }
     }
 
     fn send(&mut self, msg: Value) {
-        writeln!(self.stdin, "{msg}").unwrap();
-        self.stdin.flush().unwrap();
+        let stdin = self.stdin.as_mut().expect("stdin abierto");
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
     }
 
     /// Envía una petición y devuelve su `result` (salta notificaciones).
@@ -206,7 +209,7 @@ fn initialize_tools_list_y_llamadas() {
             .starts_with("---\nname: shard")
     );
 
-    drop(c.stdin);
+    drop(c.stdin.take());
     let status = c.child.wait().unwrap();
     assert!(status.success(), "{status}");
 }
@@ -250,7 +253,7 @@ fn cierre_del_cliente_no_corta_una_operacion_larga() {
                    "arguments": {"instance": "humo", "file": "a.jar", "enabled": false}},
     }));
     std::thread::sleep(std::time::Duration::from_millis(300));
-    drop(c.stdin);
+    drop(c.stdin.take());
     let status = c.child.wait().unwrap();
     assert!(status.success(), "{status}");
     assert!(mods.join("a.jar.disabled").is_file(), "se cortó a medias");
@@ -328,6 +331,46 @@ fn seed_http(data: &std::path::Path, url: &str, body: &Value) {
     std::fs::write(dir.join(format!("{}.json", &hash[..32])), entry.to_string()).unwrap();
 }
 
+/// Los tres mods de prueba: (slug, id de proyecto, archivo).
+const MODS_DE_PRUEBA: [(&str, &str, &str); 3] = [
+    ("sodium", "AANobbMI", "sodium.jar"),
+    ("lithium", "gvQqBUqZ", "lithium.jar"),
+    ("iris", "YL57xq9U", "iris.jar"),
+];
+
+/// El jar de un mod de prueba.
+fn jar_de(slug: &str) -> Vec<u8> {
+    format!("jar de {slug}").into_bytes()
+}
+
+/// Deja en la caché el proyecto de Modrinth (por slug y por id) y su única
+/// versión para Minecraft 1.21.1 con Fabric. La descarga del jar no está en
+/// ninguna caché: sin red solo sirve si el jar ya está en disco.
+fn sembrar_mod(data: &std::path::Path, (slug, id, archivo): (&str, &str, &str)) {
+    use sha1::{Digest, Sha1};
+    let api = "https://api.modrinth.com/v2";
+    let jar = jar_de(slug);
+    let proyecto = json!({"id": id, "slug": slug, "project_type": "mod", "title": slug});
+    seed_http(data, &format!("{api}/project/{slug}"), &proyecto);
+    seed_http(data, &format!("{api}/project/{id}"), &proyecto);
+    seed_http(
+        data,
+        &format!(
+            "{api}/project/{id}/version?include_changelog=false\
+             &loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D"
+        ),
+        &json!([{
+            "id": format!("v-{slug}"), "project_id": id, "name": slug,
+            "version_number": "1.0.0", "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "version_type": "release", "date_published": "2026-01-01T00:00:00Z",
+            "files": [{"hashes": {"sha1": hex::encode(Sha1::digest(&jar))},
+                       "url": format!("https://cdn.modrinth.com/{archivo}"),
+                       "filename": archivo, "primary": true, "size": jar.len()}],
+            "dependencies": [],
+        }]),
+    );
+}
+
 /// Con el mod ya en disco, idéntico, `install_content` lo registra de verdad
 /// (sin backup): no devuelve el plan de prueba como si se hubiera pedido.
 #[test]
@@ -389,4 +432,741 @@ fn install_de_un_mod_ya_presente_lo_registra() {
     // Queda registrado: `update_content` ya lo ve.
     let content = std::fs::read_to_string(data.join("instances/humo/content.json")).unwrap();
     assert!(content.contains("sodium.jar"), "{content}");
+}
+
+// --- Propiedades ---------------------------------------------------------------------------
+
+/// Cada caso lanza un servidor: semilla fija (CI determinista) y pocos casos.
+fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        max_shrink_iters: 128,
+        ..Config::default()
+    }
+}
+
+/// Un servidor ya inicializado que se cierra al soltarlo, aunque el test falle.
+struct Servidor {
+    c: Client,
+    siguiente: u64,
+}
+
+impl Servidor {
+    fn nuevo(data: &std::path::Path) -> Self {
+        let mut c = Client::start(data);
+        c.call(
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "prueba", "version": "0"}}),
+        );
+        c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        Servidor { c, siguiente: 100 }
+    }
+
+    fn herramienta(&mut self, name: &str, args: Value) -> (bool, Value) {
+        self.siguiente += 1;
+        self.c.tool(self.siguiente, name, args)
+    }
+
+    /// Crea la instancia `humo` y devuelve su carpeta `mods/`.
+    fn con_humo(data: &std::path::Path) -> (Self, std::path::PathBuf) {
+        Self::con_humo_de(data, "vanilla")
+    }
+
+    fn con_humo_de(data: &std::path::Path, loader: &str) -> (Self, std::path::PathBuf) {
+        let mut s = Self::nuevo(data);
+        let (err, inst) = s.herramienta(
+            "create_instance",
+            json!({"name": "Humo", "mc": "1.21.1", "loader": loader}),
+        );
+        assert!(!err, "{inst}");
+        let mods = data.join("instances/humo/game/mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        (s, mods)
+    }
+
+    fn detalle(&mut self) -> Value {
+        let (err, d) = self.herramienta("instance_details", json!({"instance": "humo"}));
+        assert!(!err, "{d}");
+        d
+    }
+
+    fn backups(&mut self) -> Vec<String> {
+        let d = self.detalle();
+        d["backups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// `(archivo, activo)` de lo instalado.
+    fn contenido(&mut self) -> Vec<(String, bool)> {
+        let d = self.detalle();
+        d["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["file"].as_str().unwrap().to_owned(),
+                    c["enabled"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    }
+}
+
+impl Drop for Servidor {
+    fn drop(&mut self) {
+        let _ = self.c.child.kill();
+        let _ = self.c.child.wait();
+    }
+}
+
+const ARCHIVOS: [&str; 6] = [
+    "a.jar",
+    "b.jar",
+    "a.jar.disabled",
+    "mod/b.jar",
+    "falta.jar",
+    "mod/falta.jar",
+];
+
+/// Una llamada a una herramienta que cambia una instancia, con entradas
+/// válidas y no.
+#[derive(Debug, Clone)]
+enum Op {
+    Alternar {
+        archivo: usize,
+        activar: bool,
+    },
+    Restaurar {
+        cual: usize,
+    },
+    RestaurarInexistente(String),
+    ArreglarInexistente(String),
+    InstalarSinRed {
+        instancia_ok: bool,
+        dry_run: bool,
+        proyectos: Vec<String>,
+    },
+}
+
+fn ops() -> impl Strategy<Value = Vec<Op>> {
+    let op = prop_oneof![
+        3 => (0..ARCHIVOS.len(), any::<bool>())
+            .prop_map(|(archivo, activar)| Op::Alternar { archivo, activar }),
+        2 => (0usize..8).prop_map(|cual| Op::Restaurar { cual }),
+        1 => prop::sample::select(&["backup-1", "", "../x", "backup-0", "nada"][..])
+            .prop_map(|s| Op::RestaurarInexistente(s.to_owned())),
+        1 => prop::sample::select(&["nada", "", "../x"][..])
+            .prop_map(|s| Op::ArreglarInexistente(s.to_owned())),
+        1 => (any::<bool>(), any::<bool>(), prop::collection::vec("[a-z]{1,8}", 1..3))
+            .prop_map(|(instancia_ok, dry_run, proyectos)| Op::InstalarSinRed {
+                instancia_ok, dry_run, proyectos,
+            }),
+    ];
+    prop::collection::vec(op, 1..8)
+}
+
+proptest! {
+    #![proptest_config(config(30))]
+
+    /// Una herramienta que cambia una instancia hace un backup si y solo si va
+    /// a cambiar algo: archivo que no existe, ya en el estado pedido, backup
+    /// que no existe, arreglo que no existe o instalación que falla (sin red)
+    /// no dejan zips (los manuales no rotan). Y el que se hace se devuelve.
+    /// Sin `worlds_only` en `restore_backup`: sobre un backup sin `saves/` deja
+    /// un zip y falla después (#155); al arreglarlo, añadirlo aquí.
+    #[test]
+    fn el_backup_solo_se_hace_si_algo_va_a_cambiar(secuencia in ops()) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, mods) = Servidor::con_humo(dir.path());
+        std::fs::write(mods.join("a.jar"), b"jar a").unwrap();
+        std::fs::write(mods.join("b.jar.disabled"), b"jar b").unwrap();
+
+        for op in secuencia {
+            let antes = s.backups();
+            let contenido = s.contenido();
+            // (¿falla?, ¿se hace un backup?)
+            let (fallo, backup) = match &op {
+                Op::Alternar { archivo, activar } => {
+                    let pedido = ARCHIVOS[*archivo];
+                    let q = pedido.strip_suffix(".disabled").unwrap_or(pedido);
+                    let actual = contenido
+                        .iter()
+                        .find(|(f, _)| f == q || format!("mod/{f}") == q);
+                    let (err, body) = s.herramienta(
+                        "set_content_enabled",
+                        json!({"instance": "humo", "file": pedido, "enabled": activar}),
+                    );
+                    let cambia = actual.is_some_and(|(_, on)| on != activar);
+                    prop_assert_eq!(err, actual.is_none(), "{:?}: {}", op, body);
+                    if !err {
+                        prop_assert_eq!(body["backup"].is_object(), cambia, "{:?}: {}", op, body);
+                    }
+                    (err, cambia)
+                }
+                Op::Restaurar { cual } => {
+                    if antes.is_empty() {
+                        continue;
+                    }
+                    let id = &antes[cual % antes.len()];
+                    let (err, body) = s.herramienta(
+                        "restore_backup",
+                        json!({"instance": "humo", "backup_id": id}),
+                    );
+                    prop_assert!(!err, "{:?}: {}", op, body);
+                    prop_assert!(body["backup"]["id"].is_string(), "{}", body);
+                    (false, true)
+                }
+                Op::RestaurarInexistente(id) => {
+                    let (err, body) = s.herramienta(
+                        "restore_backup",
+                        json!({"instance": "humo", "backup_id": id}),
+                    );
+                    prop_assert!(err, "{:?}: {}", op, body);
+                    prop_assert!(body.get("backup").is_none(), "{:?}: {}", op, body);
+                    (true, false)
+                }
+                Op::ArreglarInexistente(id) => {
+                    let (err, body) = s.herramienta(
+                        "apply_fix",
+                        json!({"instance": "humo", "diagnosis_id": id}),
+                    );
+                    prop_assert!(err, "{:?}: {}", op, body);
+                    prop_assert!(body.get("backup").is_none(), "{:?}: {}", op, body);
+                    (true, false)
+                }
+                Op::InstalarSinRed { instancia_ok, dry_run, proyectos } => {
+                    let instancia = if *instancia_ok { "humo" } else { "nada" };
+                    let (err, body) = s.herramienta(
+                        "install_content",
+                        json!({"instance": instancia, "projects": proyectos, "dry_run": dry_run}),
+                    );
+                    prop_assert!(err, "{:?}: {}", op, body);
+                    prop_assert!(body.get("backup").is_none(), "{:?}: {}", op, body);
+                    (true, false)
+                }
+            };
+            let despues = s.backups();
+            let nuevos = despues.len() - antes.len().min(despues.len());
+            prop_assert!(
+                antes.iter().all(|a| despues.contains(a)),
+                "{:?} borró backups: {:?} -> {:?}", op, antes, despues
+            );
+            prop_assert_eq!(
+                nuevos,
+                usize::from(backup),
+                "{:?} (falla: {}): backups {:?} -> {:?}", op, fallo, antes, despues
+            );
+        }
+    }
+}
+
+/// Cómo queda estropeado el zip de un backup.
+#[derive(Debug, Clone)]
+enum Dano {
+    Basura(Vec<u8>),
+    Vacio,
+    Cortado,
+    Borrado,
+}
+
+proptest! {
+    #![proptest_config(config(16))]
+
+    /// Si la restauración falla después del backup previo, el error trae ese
+    /// backup (que existe y es otro): un error lleva `backup` si y solo si se
+    /// hizo uno, sea cual sea el daño del zip y el backup elegido.
+    #[test]
+    fn el_error_tras_el_backup_trae_su_id(
+        previos in 1usize..4,
+        victima in 0usize..4,
+        dano in prop_oneof![
+            prop::collection::vec(any::<u8>(), 1..40).prop_map(Dano::Basura),
+            Just(Dano::Vacio),
+            Just(Dano::Cortado),
+            Just(Dano::Borrado),
+        ],
+        solo_mundos in any::<bool>(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, mods) = Servidor::con_humo(dir.path());
+        std::fs::write(mods.join("a.jar"), b"jar").unwrap();
+        for i in 0..previos {
+            let (err, b) = s.herramienta(
+                "set_content_enabled",
+                json!({"instance": "humo", "file": "a.jar", "enabled": i % 2 == 1}),
+            );
+            prop_assert!(!err, "{}", b);
+        }
+        let ids = s.backups();
+        prop_assert_eq!(ids.len(), previos);
+        let id = &ids[victima % ids.len()];
+        let zip = dir.path().join(format!("backups/humo/{id}.zip"));
+        match &dano {
+            Dano::Basura(b) => std::fs::write(&zip, b).unwrap(),
+            Dano::Vacio => std::fs::write(&zip, b"").unwrap(),
+            Dano::Cortado => {
+                let b = std::fs::read(&zip).unwrap();
+                std::fs::write(&zip, &b[..b.len() / 2]).unwrap();
+            }
+            Dano::Borrado => std::fs::remove_file(&zip).unwrap(),
+        }
+
+        let (err, body) = s.herramienta(
+            "restore_backup",
+            json!({"instance": "humo", "backup_id": id, "worlds_only": solo_mundos}),
+        );
+        prop_assert!(err, "{}", body);
+        let despues = s.backups();
+        let nuevos: Vec<String> = despues.iter().filter(|b| !ids.contains(b)).cloned().collect();
+        match body.get("backup") {
+            Some(b) => {
+                let nuevo = b["id"].as_str().expect("id del backup");
+                prop_assert_ne!(nuevo, id.as_str());
+                prop_assert_eq!(nuevos, vec![nuevo.to_owned()], "{}", body);
+            }
+            None => prop_assert!(nuevos.is_empty(), "backup hecho y no dicho: {:?} {}", nuevos, body),
+        }
+    }
+}
+
+#[cfg(unix)]
+proptest! {
+    #![proptest_config(config(12))]
+
+    /// Lo mismo cuando falla el cambio en disco: con `mods/` sin permiso de
+    /// escritura, `set_content_enabled` falla tras el backup y lo devuelve.
+    /// (Como administrador el permiso no frena nada: entonces no hay error.)
+    #[test]
+    fn el_fallo_de_escritura_tras_el_backup_trae_su_id(
+        nombres in prop::collection::btree_set("[a-z]{1,6}", 1..4),
+        cual in 0usize..4,
+        con_prefijo in any::<bool>(),
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, mods) = Servidor::con_humo(dir.path());
+        for n in &nombres {
+            std::fs::write(mods.join(format!("{n}.jar")), n).unwrap();
+        }
+        let n = nombres.iter().nth(cual % nombres.len()).unwrap();
+        let pedido = if con_prefijo { format!("mod/{n}.jar") } else { format!("{n}.jar") };
+        std::fs::set_permissions(&mods, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let (err, body) = s.herramienta(
+            "set_content_enabled",
+            json!({"instance": "humo", "file": pedido, "enabled": false}),
+        );
+        std::fs::set_permissions(&mods, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ids = s.backups();
+        prop_assert_eq!(ids.len(), 1, "{}", body);
+        if err {
+            prop_assert_eq!(body["backup"]["id"].as_str(), Some(ids[0].as_str()), "{}", body);
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config(16))]
+
+    /// Lo mismo cuando falla la instalación: sin red no se puede bajar lo que
+    /// falta, así que `install_content` falla tras el backup y el error trae
+    /// ese backup, que está en la lista y es el único nuevo. Si todo lo pedido
+    /// ya está en disco no hay descarga: ni error ni backup. (Corre en todos
+    /// los sistemas, a diferencia del fallo de escritura.)
+    #[test]
+    fn el_install_que_falla_tras_el_backup_trae_su_id(
+        previos in 0usize..3,
+        en_disco in prop::collection::vec(any::<bool>(), 3),
+        pedidos in prop::collection::vec((0usize..3, any::<bool>()), 1..4),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
+        std::fs::write(mods.join("a.jar"), b"jar").unwrap();
+        for (i, mod_) in MODS_DE_PRUEBA.iter().enumerate() {
+            if en_disco[i] {
+                std::fs::write(mods.join(mod_.2), jar_de(mod_.0)).unwrap();
+            }
+            sembrar_mod(data, *mod_);
+        }
+        for i in 0..previos {
+            let (err, b) = s.herramienta(
+                "set_content_enabled",
+                json!({"instance": "humo", "file": "a.jar", "enabled": i % 2 == 1}),
+            );
+            prop_assert!(!err, "{}", b);
+        }
+        let ids = s.backups();
+        let proyectos: Vec<&str> = pedidos
+            .iter()
+            .map(|(i, por_id)| {
+                let (slug, id, _) = MODS_DE_PRUEBA[*i];
+                if *por_id { id } else { slug }
+            })
+            .collect();
+        let falta = pedidos.iter().any(|(i, _)| !en_disco[*i]);
+
+        let (err, body) = s.herramienta(
+            "install_content",
+            json!({"instance": "humo", "projects": proyectos, "dry_run": false}),
+        );
+        let despues = s.backups();
+        let nuevos: Vec<String> = despues.iter().filter(|b| !ids.contains(b)).cloned().collect();
+        prop_assert_eq!(err, falta, "{}", body);
+        if falta {
+            let backup = body["backup"]["id"].as_str().expect("el error trae el backup");
+            prop_assert_eq!(nuevos, vec![backup.to_owned()], "{}", body);
+            let zip = dir.path().join(format!("backups/humo/{backup}.zip"));
+            prop_assert!(zip.is_file());
+        } else {
+            prop_assert!(nuevos.is_empty(), "{:?} {}", nuevos, body);
+        }
+    }
+}
+
+/// Hash de cada archivo bajo `dir` (ruta relativa con `/`); las carpetas, vacías.
+fn arbol(dir: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
+    fn rec(
+        base: &std::path::Path,
+        dir: &std::path::Path,
+        out: &mut std::collections::BTreeMap<String, String>,
+    ) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            let rel = p
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let t = e.file_type().unwrap();
+            if t.is_dir() {
+                out.insert(rel, String::new());
+                rec(base, &p, out);
+            } else if t.is_file() {
+                out.insert(rel, hex::encode(Sha256::digest(std::fs::read(&p).unwrap())));
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    rec(dir, dir, &mut out);
+    out
+}
+
+/// Tipo JSON de una propiedad del esquema (el primero que no es `null`).
+fn tipo(prop: &Value) -> &str {
+    match &prop["type"] {
+        Value::String(t) => t,
+        Value::Array(ts) => ts
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|t| *t != "null")
+            .unwrap_or("string"),
+        _ => "string",
+    }
+}
+
+/// Valores plausibles para un argumento, según su nombre y su tipo.
+fn valor_de(nombre: &str, prop: &Value) -> BoxedStrategy<Value> {
+    let textos =
+        |xs: &'static [&'static str]| prop::sample::select(xs).prop_map(|s| json!(s)).boxed();
+    match (nombre, tipo(prop)) {
+        ("instance", _) => textos(&["humo", "humo", "humo", "nada"]),
+        ("file", _) => textos(&ARCHIVOS),
+        ("backup_id", _) => textos(&["@backup", "@backup", "backup-1"]),
+        ("source", _) => textos(&[
+            "a.jar",
+            "/no/existe.mrpack",
+            "https://example.invalid/x.mrpack",
+        ]),
+        (_, "boolean") => any::<bool>().prop_map(|b| json!(b)).boxed(),
+        (_, "integer" | "number") => (0u32..300).prop_map(|n| json!(n)).boxed(),
+        (_, "array") => prop::collection::vec(
+            prop::sample::select(&["sodium", "lithium", "a.jar", ""][..]).prop_map(|s| json!(s)),
+            0..3,
+        )
+        .prop_map(Value::Array)
+        .boxed(),
+        _ => textos(&[
+            "Humo", "Otra", "1.21.1", "fabric", "vanilla", "mod", "x", "",
+        ]),
+    }
+}
+
+/// Argumentos para una herramienta, sacados de su `inputSchema`.
+fn args_de(schema: &Value) -> BoxedStrategy<Value> {
+    let props = schema["properties"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let obligatorias: Vec<&str> = schema["required"]
+        .as_array()
+        .map(|r| r.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let campos: Vec<BoxedStrategy<Option<(String, Value)>>> = props
+        .iter()
+        .map(|(k, v)| {
+            let nombre = k.clone();
+            let valor = valor_de(k, v);
+            if obligatorias.contains(&k.as_str()) {
+                valor.prop_map(move |x| Some((nombre.clone(), x))).boxed()
+            } else {
+                prop::option::weighted(0.4, valor)
+                    .prop_map(move |x| x.map(|x| (nombre.clone(), x)))
+                    .boxed()
+            }
+        })
+        .collect();
+    campos
+        .prop_map(|v| Value::Object(v.into_iter().flatten().collect()))
+        .boxed()
+}
+
+fn con_backup_real(v: &Value, id: &str) -> Value {
+    match v {
+        Value::String(s) if s == "@backup" => json!(id),
+        Value::Array(a) => Value::Array(a.iter().map(|x| con_backup_real(x, id)).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, x)| (k.clone(), con_backup_real(x, id)))
+                .collect(),
+        ),
+        otro => otro.clone(),
+    }
+}
+
+/// Una instancia con un mod apagado, una bisección a medias, un backup y un
+/// ajuste cambiado a mano: casi cualquier herramienta tiene algo que tocar.
+/// Es de Fabric, con `content.json` ya escrito, la caché de Modrinth con
+/// sodium (su jar ya en disco), lithium (sin jar) e iris (sin jar) y las
+/// peticiones sin red: instalar sodium registra en el `content.json` de antes
+/// y instalar lithium o iris hace el backup y falla al descargar.
+fn instancia_sembrada(data: &std::path::Path) -> (Servidor, String) {
+    let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
+    std::fs::write(mods.join("a.jar"), b"jar a").unwrap();
+    std::fs::write(mods.join("b.jar.disabled"), b"jar b").unwrap();
+    std::fs::write(mods.join("sodium.jar"), jar_de("sodium")).unwrap();
+    for mod_ in MODS_DE_PRUEBA {
+        sembrar_mod(data, mod_);
+    }
+    std::fs::write(
+        data.join("instances/humo/content.json"),
+        json!({"schema": 1, "files": [{
+            "type": "mod", "file": "a.jar", "enabled": true, "source": "unknown",
+            "project_id": null, "project_name": null, "version_number": null,
+            "sha1": null, "url": null, "category": null,
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let (err, b) = s.herramienta(
+        "set_content_enabled",
+        json!({"instance": "humo", "file": "a.jar", "enabled": false}),
+    );
+    assert!(!err, "{b}");
+    let (err, b) = s.herramienta(
+        "set_content_enabled",
+        json!({"instance": "humo", "file": "a.jar", "enabled": true}),
+    );
+    assert!(!err, "{b}");
+    let id = s.backups().remove(0);
+    let humo = data.join("instances/humo");
+    std::fs::write(humo.join("game/options.txt"), "roto\n").unwrap();
+    let snap = humo.join(".doctor-bisect");
+    std::fs::create_dir_all(&snap).unwrap();
+    std::fs::write(snap.join("options.txt"), "bueno\n").unwrap();
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    std::fs::write(
+        snap.join("state.json"),
+        json!({"enabled": ["a.jar", "b.jar"], "created_at": ahora, "pid": null}).to_string(),
+    )
+    .unwrap();
+    (s, id)
+}
+
+/// Prueba una herramienta con estos argumentos sobre una instancia sembrada y
+/// comprueba que lo que anuncia es cierto: si cambia algo en disco no es de
+/// solo lectura, y si pisa algo de una instancia que ya existía es destructiva.
+/// Devuelve `(cambia, pisa)`.
+fn comprobar_anotaciones(
+    nombre: &str,
+    solo_lectura: bool,
+    destructiva: bool,
+    args: &Value,
+) -> Result<(bool, bool), TestCaseError> {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, backup) = instancia_sembrada(dir.path());
+    let args = con_backup_real(args, &backup);
+    let antes = arbol(dir.path());
+    let (_, body) = s.herramienta(nombre, args.clone());
+    let despues = arbol(dir.path());
+    let cambia = antes != despues;
+    let pisa = antes
+        .iter()
+        .any(|(p, h)| p.starts_with("instances/humo/") && despues.get(p) != Some(h));
+    prop_assert!(
+        !(cambia && solo_lectura),
+        "{nombre} {args} se anuncia de solo lectura y cambia el disco: {body}"
+    );
+    prop_assert!(
+        !(pisa && !destructiva),
+        "{nombre} {args} pisa archivos de una instancia y no es destructiva: {body}"
+    );
+    Ok((cambia, pisa))
+}
+
+/// Lo que dice una herramienta de sí misma tiene que ser cierto: si cambia
+/// algo en disco no es de solo lectura, y si pisa o borra algo de una
+/// instancia que ya existía está marcada como destructiva. Se prueba cada
+/// herramienta de `tools/list` (también las que se añadan) con argumentos
+/// plausibles sobre una instancia con cosas que tocar. Además,
+/// `install_content` (que con argumentos al azar casi siempre falla antes de
+/// escribir) se prueba con instalaciones que sí cambian el disco, y se exige
+/// que alguna lo cambie y alguna pise el `content.json`: si no, la propiedad
+/// no probaría nada para ella. `update_content` no puede cambiar nada aquí:
+/// buscar actualizaciones es un POST a Modrinth y sin red falla antes.
+#[test]
+fn las_anotaciones_de_cada_herramienta_son_ciertas() {
+    let previo = tempfile::tempdir().unwrap();
+    let mut s = Servidor::nuevo(previo.path());
+    let lista = s.c.call(2, "tools/list", json!({}))["tools"].clone();
+    drop(s);
+    let herramientas = lista.as_array().unwrap();
+    assert!(herramientas.len() >= 10);
+
+    for h in herramientas {
+        let nombre = h["name"].as_str().unwrap().to_owned();
+        let solo_lectura = h["annotations"]["readOnlyHint"] == json!(true);
+        let destructiva = h["annotations"]["destructiveHint"] == json!(true);
+        let mut runner = TestRunner::new(config(4));
+        let r = runner.run(&args_de(&h["inputSchema"]), |args| {
+            comprobar_anotaciones(&nombre, solo_lectura, destructiva, &args).map(|_| ())
+        });
+        if let Err(e) = r {
+            panic!("{nombre}: {e}");
+        }
+
+        if nombre == "install_content" {
+            let (mut cambia, mut pisa) = (false, false);
+            // Registra sodium (ya en disco), o hace el backup y falla (lithium, iris).
+            for proyectos in [vec!["sodium"], vec!["lithium"], vec!["sodium", "iris"]] {
+                let args = json!({"instance": "humo", "projects": proyectos, "dry_run": false});
+                let (c, p) = comprobar_anotaciones(&nombre, solo_lectura, destructiva, &args)
+                    .unwrap_or_else(|e| panic!("{nombre}: {e}"));
+                (cambia, pisa) = (cambia || c, pisa || p);
+            }
+            assert!(
+                cambia,
+                "install_content nunca cambia el disco: la propiedad no prueba nada"
+            );
+            assert!(
+                pisa,
+                "install_content nunca pisa un archivo de la instancia"
+            );
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config(20))]
+
+    /// Con todo lo pedido ya en disco e idéntico, `install_content` no devuelve
+    /// el plan de prueba: con `dry_run` falso lo registra de verdad (sin backup,
+    /// y `dry_run` falso en el resultado) y con `dry_run` verdadero no escribe
+    /// nada; da igual el subconjunto, el orden, los repetidos o si se piden por
+    /// slug o por id.
+    #[test]
+    fn install_con_todo_en_disco_registra_solo_si_no_es_dry_run(
+        pedidos in prop::collection::vec((0usize..3, any::<bool>()), 1..5),
+        dry_run in any::<bool>(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let (mut s, mods) = Servidor::con_humo_de(data, "fabric");
+        for mod_ in MODS_DE_PRUEBA {
+            std::fs::write(mods.join(mod_.2), jar_de(mod_.0)).unwrap();
+            sembrar_mod(data, mod_);
+        }
+        let proyectos: Vec<&str> = pedidos
+            .iter()
+            .map(|(i, por_id)| {
+                let (slug, id, _) = MODS_DE_PRUEBA[*i];
+                if *por_id { id } else { slug }
+            })
+            .collect();
+
+        let (err, out) = s.herramienta(
+            "install_content",
+            json!({"instance": "humo", "projects": proyectos, "dry_run": dry_run}),
+        );
+        prop_assert!(!err, "{}", out);
+        prop_assert_eq!(&out["dry_run"], &json!(dry_run), "{}", out);
+        prop_assert_eq!(&out["backup"], &Value::Null, "{}", out);
+
+        let registro = std::fs::read_to_string(data.join("instances/humo/content.json"))
+            .unwrap_or_default();
+        for (i, (_, _, archivo)) in MODS_DE_PRUEBA.iter().enumerate() {
+            let pedido = pedidos.iter().any(|(p, _)| *p == i);
+            prop_assert_eq!(
+                registro.contains(archivo),
+                pedido && !dry_run,
+                "{} en content.json (dry_run {}): {}", archivo, dry_run, registro
+            );
+        }
+        prop_assert!(s.backups().is_empty());
+    }
+}
+
+proptest! {
+    #![proptest_config(Config { max_shrink_iters: 0, ..config(2) })]
+
+    /// Si el cliente cierra con herramientas en curso, el servidor las termina
+    /// antes de salir, cierre cuando cierre y sean cuantas sean. Cada llamada
+    /// respalda una instancia con un archivo de 60 MB (~9 s en debug, más que
+    /// los 5 s que rmcp espera a las llamadas en vuelo).
+    #[test]
+    #[ignore = "lento (~30 s): cargo test -p lcore --test mcp -- --ignored"]
+    fn cerrar_el_cliente_no_corta_ninguna_llamada_en_vuelo(
+        ms in 300u64..1_500,
+        en_vuelo in 1usize..3,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut s, mods) = Servidor::con_humo(dir.path());
+        for i in 0..en_vuelo {
+            std::fs::write(mods.join(format!("m{i}.jar")), b"jar").unwrap();
+        }
+        let grande: Vec<u8> = std::iter::repeat_with(|| fastrand::u8(..)).take(60_000_000).collect();
+        std::fs::write(mods.join("grande.jar"), grande).unwrap();
+
+        for i in 0..en_vuelo {
+            s.c.send(json!({
+                "jsonrpc": "2.0", "id": 900 + i, "method": "tools/call",
+                "params": {"name": "set_content_enabled",
+                           "arguments": {"instance": "humo", "file": format!("m{i}.jar"), "enabled": false}},
+            }));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        // Cierra stdin: sin cliente, pero con llamadas todavía trabajando.
+        drop(s.c.stdin.take());
+        let estado = s.c.child.wait().unwrap();
+        prop_assert!(estado.success(), "{}", estado);
+        for i in 0..en_vuelo {
+            prop_assert!(mods.join(format!("m{i}.jar.disabled")).is_file(), "m{i} se cortó a medias");
+        }
+        let indice = std::fs::read_to_string(dir.path().join("backups/humo/backups.json"))
+            .expect("backups.json");
+        let n = serde_json::from_str::<Value>(&indice).unwrap()["entries"].as_array().unwrap().len();
+        prop_assert_eq!(n, en_vuelo, "{}", indice);
+    }
 }

@@ -6,7 +6,8 @@
 //! Renderer: software por defecto. En la RTX 4070 a 144 Hz hace scroll sin
 //! perder frames y pinta una página nueva en ~8 ms, frente a ~50 ms de
 //! femtovg (docs/renderers.md, D9). `SLINT_BACKEND=winit-femtovg` usa
-//! OpenGL. `SHARD_TIMING=1` imprime `SHARD_FIRST_FRAME` para `tools/medir.sh`.
+//! OpenGL. `SHARD_TIMING=1` imprime `SHARD_FIRST_FRAME` (stdout, para
+//! `tools/medir.sh`) y los sellos `SHARD_T` por fase (stderr, `timing.rs`).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -25,6 +26,7 @@ use shard_ui::servers::{CoreServers, Servers};
 use shard_ui::curseforge::{CoreKeys, Keys, NoKeys};
 use shard_ui::window::Shell;
 use shard_ui::{MainWindow, i18n, prefs};
+use shard_ui::stamp;
 use slint::ComponentHandle;
 
 struct Args {
@@ -76,15 +78,18 @@ fn sin_ventana(error: &str) -> ! {
 }
 
 fn main() {
-    let started = Instant::now();
+    let started = shard_ui::timing::init();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("SHARD_LOG").unwrap_or_else(|_| "warn".into()))
         .init();
+    stamp!("tracing");
     let args = parse_args().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2)
     });
+    stamp!("args");
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio");
+    stamp!("runtime");
 
     if let Some(dir) = args.seed {
         let r = rt.block_on(async {
@@ -110,7 +115,9 @@ fn main() {
     #[cfg(target_os = "linux")]
     {
         use shard_ui::libs_linux::{self, Diagnostico};
-        match libs_linux::comprobar() {
+        let diagnostico = libs_linux::comprobar();
+        stamp!("libs");
+        match diagnostico {
             Diagnostico::Ok => {}
             Diagnostico::ForzarX11 => {
                 tracing::warn!("falta libwayland-client.so.0: se abre con X11");
@@ -122,16 +129,20 @@ fn main() {
     if let Err(e) = selector.select() {
         sin_ventana(&e.to_string())
     }
+    stamp!("select");
 
     // Abrir el núcleo es leer unos JSON locales: se espera aquí para pintar
     // el primer fotograma ya con idioma y ajustes.
     let core = rt.block_on(Core::open(Options { data_dir: args.data_dir, ..Default::default() }));
+    stamp!("core_open");
     let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string()));
+    stamp!("ventana");
     let (core, settings, open_error) = match core {
         Ok(core) => {
             if let Err(e) = rt.block_on(core.reconcile_sessions()) {
                 tracing::warn!(error = %e, "no se pudieron revisar las partidas");
             }
+            stamp!("reconcile");
             let s = rt.block_on(core.settings());
             (Some(core), s, None)
         }
@@ -144,7 +155,9 @@ fn main() {
     // Sin núcleo, el error real (permiso, disco lleno…) va a Inicio y Ajustes.
     let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));
+    stamp!("ajustes");
     let ui_prefs = backend.as_ref().map(|b| prefs::load(b.core.paths().root())).unwrap_or_default();
+    stamp!("prefs");
 
     let actions: Box<dyn shard_ui::controller::Actions> = match &backend {
         Some(b) => Box::new(CoreActions(b.clone())),
@@ -262,14 +275,17 @@ fn main() {
             }
         });
     }
+    stamp!("controladores");
     let shell = Shell::new(&ui, settings.close_behavior, backend.clone());
     shell.pause_background(&ctl.appearance);
+    stamp!("shell");
     // Ajustes (sin núcleo, la página muestra el error de carga).
     let total_mb = {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
         sys.total_memory() / (1024 * 1024)
     };
+    stamp!("sysinfo");
     let data_dir = backend.as_ref().map(|b| b.core.paths().root().display().to_string()).unwrap_or_default();
     let settings_actions: Box<dyn shard_ui::settings::SettingsActions> = match (&backend, &open_failure) {
         (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
@@ -287,6 +303,7 @@ fn main() {
         let shell = shell.clone();
         ctl.on_refresh(move |m| shell.set_tray_last(m.all.first().map(|r| r.name.as_str()).unwrap_or("")));
     }
+    stamp!("ajustes_ui");
     match &backend {
         Some(b) => {
             b.load();
@@ -303,6 +320,7 @@ fn main() {
             ctl.set_failed(f.message, f.detail)
         }
     }
+    stamp!("load");
 
     // Primer arranque: se decide antes de pintar para no mostrar Inicio un
     // instante (main.dart).
@@ -327,7 +345,8 @@ fn main() {
         fr
     });
 
-    if std::env::var_os("SHARD_TIMING").is_some() {
+    stamp!("primer_arranque", "asistente={first_run}");
+    if shard_ui::timing::enabled() {
         stamp_first_frame(&ui, started);
     }
     // Con el asistente pendiente no se arranca oculta.
@@ -337,6 +356,7 @@ fn main() {
     } else {
         ui.show().expect("mostrar la ventana");
     }
+    stamp!("show");
     slint::run_event_loop_until_quit().expect("bucle de eventos");
     drop(shell);
 }
@@ -469,7 +489,7 @@ impl shard_ui::settings::SettingsActions for NoCoreSettings {
     }
     fn save(&self, _: &shard_ui::settings::Values, _: u64) {}
     fn list_java(&self) {}
-    fn install_java(&self, _: u32) {}
+    fn install_java(&self, _: u32, _: u64) {}
     fn load_autostart(&self) {}
     fn set_autostart(&self, _: bool) {}
     fn save_prefs(&self, _: &prefs::UiPrefs) {}
@@ -526,6 +546,7 @@ fn stamp_first_frame(ui: &MainWindow, started: Instant) {
     let print = move |note: &str| {
         let unix_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         println!("SHARD_FIRST_FRAME unix_ms={unix_ms} desde_main_ms={}{note}", started.elapsed().as_millis());
+        stamp!("primer_frame", "aprox={}", u8::from(!note.is_empty()));
     };
     let mut done = false;
     let r = ui.window().set_rendering_notifier(move |state, _| {

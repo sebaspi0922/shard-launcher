@@ -6,7 +6,6 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +15,7 @@ use tokio::task::JoinSet;
 use crate::download::{Sha256File, download_sha256};
 use crate::events::{Event, ProgressUnit};
 use crate::fsutil::blocking;
+use crate::install::next_task_id;
 use crate::launcher::Core;
 use crate::meta::rules::{Arch, Os, Platform};
 use crate::net::{Http, check_status};
@@ -33,8 +33,6 @@ const BIN_SEARCH_DEPTH: u32 = 3;
 const MIN_MAJOR_FOR_NEWER: u32 = 17;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -439,7 +437,15 @@ impl Core {
 
     /// Instala un JRE de Adoptium en `<datos>/java/<major>/`.
     pub async fn install_java(&self, major: u32) -> Result<JavaInstall> {
-        self.install_java_from(ADOPTIUM_API, major).await
+        self.install_java_task(major, next_task_id()).await
+    }
+
+    /// Como [`Core::install_java`], con el `task_id` de sus eventos de
+    /// progreso elegido por quien llama (de [`crate::install::next_task_id`]),
+    /// para que una interfaz sepa qué progreso es de esta instalación y no
+    /// de un lanzamiento que también descarga Java.
+    pub async fn install_java_task(&self, major: u32, task_id: u64) -> Result<JavaInstall> {
+        self.install_java_from(ADOPTIUM_API, major, task_id).await
     }
 
     /// La Java adecuada si existe; si no, la instala.
@@ -454,6 +460,7 @@ impl Core {
         &self,
         api_base: &str,
         major: u32,
+        task_id: u64,
     ) -> Result<JavaInstall> {
         let api_base = api_base.trim_end_matches('/');
         let http = self.http();
@@ -478,7 +485,6 @@ impl Core {
             .map_err(|e| Error::io(&tmp, e))?;
         let archive = tmp.join(&name);
         let extract = tmp.join(format!("extract-{:08x}", fastrand::u32(..)));
-        let task_id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed);
         let events = self.inner.events.clone();
         let progress = move |done: u64, total: u64| {
             events.emit(Event::Progress {
@@ -636,7 +642,7 @@ async fn fetch_package(
 // ---------------------------------------------------------------------------
 
 /// Descomprime un `.zip` o `.tar.gz` en `dest` (que debe existir).
-fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     let name = archive
         .file_name()
         .and_then(|n| n.to_str())
@@ -773,8 +779,20 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
                 .and_then(|t| t.to_str().map(str::to_owned))
                 .ok_or_else(|| Error::InvalidPath(format!("enlace sin destino: {rel:?}")))?;
             let src = safe_join(root, &target)?;
-            let _ = std::fs::remove_file(&out);
-            std::fs::hard_link(&src, &out).map_err(|e| Error::io(&out, e))?;
+            if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_symlink()) {
+                // Un enlace duro a un enlace simbólico sería el mismo enlace
+                // en otra carpeta, y su destino relativo apuntaría a otro
+                // sitio (quizá fuera de `root`). Se crea como enlace nuevo,
+                // validado desde su propia carpeta.
+                let link = std::fs::read_link(&src).map_err(|e| Error::io(&src, e))?;
+                let link = link
+                    .to_str()
+                    .ok_or_else(|| Error::InvalidPath(format!("enlace sin destino: {rel:?}")))?;
+                make_symlink(root, &out, link)?;
+            } else {
+                let _ = std::fs::remove_file(&out);
+                std::fs::hard_link(&src, &out).map_err(|e| Error::io(&out, e))?;
+            }
         } else if kind.is_file() {
             entry.unpack(&out).map_err(|e| Error::io(&out, e))?;
         }
@@ -1580,9 +1598,11 @@ mod tests {
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("viejo.txt"), "x").unwrap();
 
+        // El id de tarea lo elige quien llama: sus eventos llevan ese id.
+        let task = next_task_id();
         let mut install = None;
         for _ in 0..20 {
-            match core.install_java_from(&server.uri(), 21).await {
+            match core.install_java_from(&server.uri(), 21, task).await {
                 Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }
@@ -1611,16 +1631,22 @@ mod tests {
         while let Ok(ev) = events.try_recv() {
             match ev {
                 Event::Progress {
+                    task_id,
                     stage,
                     done,
                     total,
                     unit,
-                    ..
                 } => {
-                    assert_eq!((stage.as_str(), unit), ("java", ProgressUnit::Bytes));
+                    assert_eq!(
+                        (task_id, stage.as_str(), unit),
+                        (task, "java", ProgressUnit::Bytes)
+                    );
                     last = Some((done, total));
                 }
-                Event::TaskFinished { ok, .. } => finished = ok,
+                Event::TaskFinished { task_id, ok, .. } => {
+                    assert_eq!(task_id, task);
+                    finished = ok;
+                }
                 _ => {}
             }
         }
@@ -1661,7 +1687,10 @@ mod tests {
         let core = core(dir.path()).await;
         let mut result = None;
         for _ in 0..20 {
-            match core.install_java_from(&server.uri(), 17).await {
+            match core
+                .install_java_from(&server.uri(), 17, next_task_id())
+                .await
+            {
                 Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
                     tokio::time::sleep(Duration::from_millis(25)).await;
                 }
@@ -1684,7 +1713,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = core(dir.path())
             .await
-            .install_java_from(&server.uri(), 99)
+            .install_java_from(&server.uri(), 99, next_task_id())
             .await
             .unwrap_err();
         match err {
@@ -1721,7 +1750,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = core(dir.path())
             .await
-            .install_java_from(&server.uri(), 21)
+            .install_java_from(&server.uri(), 21, next_task_id())
             .await
             .unwrap_err();
         assert!(matches!(err, Error::HashMismatch { .. }), "{err:?}");
@@ -1744,7 +1773,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = core(dir.path())
             .await
-            .install_java_from(&server.uri(), 21)
+            .install_java_from(&server.uri(), 21, next_task_id())
             .await
             .unwrap_err();
         assert!(matches!(err, Error::InvalidPath(_)), "{err:?}");
@@ -1839,3 +1868,6 @@ mod props {
         }
     }
 }
+
+#[cfg(test)]
+mod props_extraccion;

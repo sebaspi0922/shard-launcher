@@ -3,7 +3,8 @@
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use shard_ui::skin::{sample_cape, sample_skin};
-use shard_ui::skin_mesh::{Camera, DEFAULT_CAMERA, DRAG_YAW, build_mesh, render};
+use shard_ui::skin_mesh::{Camera, DEFAULT_CAMERA, DRAG_YAW, build_mesh, render, render_buffer};
+use slint::Image;
 
 /// Tamaño lógico del visor principal de Skins.
 const W: f64 = 300.0;
@@ -29,6 +30,15 @@ fn skin(c: &mut Criterion) {
     }
     group.finish();
 
+    // Lo que hace el visor en cada fotograma: pintar y pasar a imagen.
+    let mut group = c.benchmark_group("skin/fotograma_imagen");
+    for escala in [1.0, 1.5, 2.0] {
+        group.bench_with_input(BenchmarkId::new("clasica", escala), &escala, |b, &s| {
+            b.iter(|| Image::from_rgba8(render_buffer(&textura, None, false, DEFAULT_CAMERA, W, H, s, true)));
+        });
+    }
+    group.finish();
+
     // Un segundo de arrastre: 60 fotogramas con el giro que da un píxel
     // de ratón cada vez (la caché del visor falla en todos).
     let mut group = c.benchmark_group("skin/arrastre_60");
@@ -40,7 +50,7 @@ fn skin(c: &mut Criterion) {
                     yaw: DEFAULT_CAMERA.yaw + paso as f64 * 4.0 * DRAG_YAW,
                     ..DEFAULT_CAMERA
                 };
-                render(&textura, None, false, cam, W, H, 1.5, true);
+                Image::from_rgba8(render_buffer(&textura, None, false, cam, W, H, 1.5, true));
             }
         });
     });

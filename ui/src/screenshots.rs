@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lcore::world::ScreenshotInfo;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
+use crate::controller::sync;
 use crate::errors::Failure;
 use crate::i18n;
 use crate::instance::{DetailEvent, InstanceDetail};
@@ -89,17 +90,6 @@ pub struct Screenshots {
     /// Captura del visor y su imagen completa, si ya llegó.
     viewing: RefCell<Option<PathBuf>>,
     running: Cell<bool>,
-}
-
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $s:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($s) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Screenshots {
@@ -215,6 +205,7 @@ impl Screenshots {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ScreenshotsState>();
         st.set_loading(false);
+        crate::stamp!("listed", "tab=capturas n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 st.set_error("".into());
@@ -228,6 +219,8 @@ impl Screenshots {
             }
             Err(f) => self.detail.controller().toast(&f.message, true),
         }
+        // Sin capturas (o sin nada nuevo que pedir) no llegará ninguna miniatura.
+        self.stamp_loaded();
     }
 
     /// Copia la lista a la UI y pide las miniaturas que falten.
@@ -252,15 +245,7 @@ impl Screenshots {
         }
         let missing: Vec<PathBuf> = list.iter().filter(|s| !self.thumbs.borrow().contains_key(&s.path)).map(|s| s.path.clone()).collect();
         drop(list);
-        if self.items.row_count() == items.len() {
-            for (i, it) in items.into_iter().enumerate() {
-                if self.items.row_data(i).as_ref() != Some(&it) {
-                    self.items.set_row_data(i, it);
-                }
-            }
-        } else {
-            self.items.set_vec(items);
-        }
+        sync(&self.items, items);
         for p in missing {
             self.request(&p, THUMB_WIDTH);
         }
@@ -276,7 +261,13 @@ impl Screenshots {
     /// se queda el paisaje).
     pub fn image_loaded(&self, path: &Path, max_width: u32, pixels: Option<Pixels>) {
         self.pending.borrow_mut().remove(&(path.to_owned(), max_width));
-        let Some(px) = pixels else { return };
+        let Some(px) = pixels else {
+            // Una miniatura que falla también deja de estar pendiente.
+            if max_width == THUMB_WIDTH {
+                self.stamp_loaded();
+            }
+            return;
+        };
         let img = Image::from_rgba8(px);
         if max_width == THUMB_WIDTH {
             if !self.list.borrow().iter().any(|s| s.path == path) {
@@ -284,10 +275,19 @@ impl Screenshots {
             }
             self.thumbs.borrow_mut().insert(path.to_owned(), img);
             self.refresh();
+            self.stamp_loaded();
         } else if self.viewing.borrow().as_deref() == Some(path)
             && let Some(ui) = self.ui.upgrade()
         {
             ui.global::<ScreenshotsState>().set_viewer_image(img);
+        }
+    }
+
+    /// Sello `loaded`: no queda ninguna miniatura por responder (la última ya
+    /// está en pantalla, falló, o no había ninguna que pedir).
+    fn stamp_loaded(&self) {
+        if crate::timing::enabled() && self.pending.borrow().is_empty() {
+            crate::stamp!("loaded", "tab=capturas n={}", self.thumbs.borrow().len());
         }
     }
 

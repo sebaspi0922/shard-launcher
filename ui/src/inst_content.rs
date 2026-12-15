@@ -16,7 +16,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
-use crate::controller::Controller;
+use crate::controller::{Controller, fill};
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, Route, i18n};
@@ -178,11 +178,6 @@ pub fn plural(lang: &str, key: &str, n: usize) -> String {
     form.replace("{n}", &n.to_string())
 }
 
-/// `{nombre}` → valor en un texto del ARB.
-fn fill(text: &str, args: &[(&str, &str)]) -> String {
-    args.iter().fold(text.to_owned(), |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
-}
-
 /// Ancho al que se decodifican los iconos (`cacheWidth` de ProjectIcon: 40
 /// en pantalla × 2).
 pub const ICON_PX: u32 = 80;
@@ -254,6 +249,11 @@ pub struct InstContent {
     icons: RefCell<HashMap<String, String>>,
     /// Imagen por URL (`None` = pedida o sin imagen: icono del tipo).
     images: RefCell<HashMap<String, Option<Image>>>,
+    /// URL de imagen pedidas que aún no respondieron (`images` no distingue
+    /// «pedida» de «sin imagen»). Solo para el sello `loaded`.
+    inflight: RefCell<HashSet<String>>,
+    /// La lista de iconos llegó y falta el sello `loaded` (ver `stamp_loaded`).
+    loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
     updates_loading: Cell<bool>,
     filter: Cell<Filter>,
@@ -273,17 +273,6 @@ pub struct InstContent {
     rows: Rc<VecModel<ContentRow>>,
 }
 
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($c) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
-}
-
 impl InstContent {
     pub fn new(ui: &MainWindow, detail: &InstanceDetail, actions: Box<dyn ContentActions>) -> Rc<Self> {
         let me = Rc::new(Self {
@@ -295,6 +284,8 @@ impl InstContent {
             load: RefCell::new(Load::Loading),
             icons: RefCell::default(),
             images: RefCell::default(),
+            inflight: RefCell::default(),
+            loaded_due: Cell::new(false),
             updates: RefCell::default(),
             updates_loading: Cell::new(false),
             filter: Cell::new(Filter::All),
@@ -371,6 +362,7 @@ impl InstContent {
         self.items.borrow_mut().clear();
         *self.load.borrow_mut() = Load::Loading;
         self.icons.borrow_mut().clear();
+        self.loaded_due.set(false);
         self.updates.borrow_mut().clear();
         self.filter.set(Filter::All);
         self.query.borrow_mut().clear();
@@ -432,6 +424,7 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
+        crate::stamp!("listed", "tab=contenido n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 *self.items.borrow_mut() = list;
@@ -452,20 +445,42 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
+        let timing = crate::timing::enabled();
         for (_, url) in &icons {
             if !self.images.borrow().contains_key(url) {
                 self.images.borrow_mut().insert(url.clone(), None);
+                if timing {
+                    self.inflight.borrow_mut().insert(url.clone());
+                }
                 self.actions.icon_image(url);
             }
         }
+        crate::stamp!("icons_list", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
+        if timing {
+            self.loaded_due.set(true);
+            self.stamp_loaded();
+        }
+    }
+
+    /// Sello `loaded`: la lista de iconos ya llegó y no queda ninguna imagen
+    /// por responder (al instante si no había nada que pedir).
+    fn stamp_loaded(&self) {
+        if self.loaded_due.get() && self.inflight.borrow().is_empty() {
+            self.loaded_due.set(false);
+            crate::stamp!("loaded", "tab=contenido n={}", self.icons.borrow().len());
+        }
     }
 
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         self.images.borrow_mut().insert(url.to_owned(), px.map(Image::from_rgba8));
         self.refresh();
+        if crate::timing::enabled() {
+            self.inflight.borrow_mut().remove(url);
+            self.stamp_loaded();
+        }
     }
 
     /// Resultado de [`ContentActions::check_updates`] (un error = sin avisos).
@@ -543,7 +558,7 @@ impl InstContent {
     pub fn removed(&self, id: &str, name: &str, result: Result<(), Failure>) {
         match result {
             Ok(()) => {
-                let msg = fill(&i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
+                let msg = fill(i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
                 self.ctl.toast(&msg, false);
             }
             Err(f) => self.toast_error(&f),
@@ -560,7 +575,7 @@ impl InstContent {
         match result {
             Ok(v) => {
                 if let Some(v) = v {
-                    let msg = fill(&i18n::text(&self.lang(), "contentUpdated"), &[("name", name), ("version", &v)]);
+                    let msg = fill(i18n::text(&self.lang(), "contentUpdated"), &[("name", name), ("version", &v)]);
                     self.ctl.toast(&msg, false);
                 }
                 if self.is_current(id) {
@@ -580,7 +595,7 @@ impl InstContent {
         if failed == 0 {
             self.ctl.toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = fill(&i18n::text(&lang, "contentUpdatedSome"), &[("ok", &ok.to_string()), ("failed", &failed.to_string())]);
+            let msg = fill(i18n::text(&lang, "contentUpdatedSome"), &[("ok", &ok.to_string()), ("failed", &failed.to_string())]);
             self.ctl.toast(&msg, true);
         }
         if self.is_current(id) {
@@ -596,7 +611,7 @@ impl InstContent {
         match result {
             Ok((found, missing)) => {
                 let msg = fill(
-                    &i18n::text(&self.lang(), "contentIdentified"),
+                    i18n::text(&self.lang(), "contentIdentified"),
                     &[("found", &found.to_string()), ("missing", &missing.to_string())],
                 );
                 self.ctl.toast(&msg, false);
@@ -831,8 +846,10 @@ impl ContentActions for CoreContent {
         let (core, id, keys) = (self.0.core.clone(), id.to_owned(), keys.to_vec());
         self.0.rt.spawn(async move {
             let (mut ok, mut failed) = (0, 0);
+            // Un solo backup para todas, el de antes de la primera que cambie.
+            let mut backup = None;
             for k in &keys {
-                match core.update_content(&id, k).await {
+                match core.update_content_with_backup(&id, k, &mut backup).await {
                     Ok(_) => ok += 1,
                     Err(e) => {
                         tracing::warn!(file = %k, error = %e, "no se pudo actualizar");
