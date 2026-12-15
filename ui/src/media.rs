@@ -26,7 +26,8 @@ pub fn decode_rgba(bytes: &[u8]) -> Option<RgbaImage> {
     if u64::from(w) * u64::from(h) * 4 > MAX_DECODED as u64 {
         return None;
     }
-    // Hasta el doble: el búfer nativo de una imagen de 16 bits por canal.
+    // Hasta el doble de RGBA 8 bits: el búfer nativo de una imagen de 16 bits
+    // por canal de 2048×2048 ocupa justo eso (32 MiB) y sale.
     let mut limits = Limits::default();
     limits.max_alloc = Some(2 * MAX_DECODED as u64);
     dec.set_limits(limits).ok()?;

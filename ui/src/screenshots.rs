@@ -82,7 +82,9 @@ pub struct Screenshots {
     instance: RefCell<Option<String>>,
     list: RefCell<Vec<ScreenshotInfo>>,
     items: Rc<VecModel<ShotItem>>,
-    /// Miniaturas ya decodificadas y las pedidas.
+    /// Miniaturas ya decodificadas y las pedidas. Pendiente: sin tope de
+    /// bytes (una por captura, ~0,8 MB las de 16:9 a 600 px, y la lista las
+    /// tiene vivas igual). Acotarlas pide cargar solo las visibles.
     thumbs: RefCell<HashMap<PathBuf, Image>>,
     pending: RefCell<HashSet<(PathBuf, u32)>>,
     /// Tamaño de una celda (paisajes de reserva).
@@ -345,9 +347,11 @@ impl Screenshots {
 /// [`ScreenshotActions`] contra el núcleo.
 pub struct CoreScreenshots(pub Backend);
 
-/// Lo máximo que se decodifica de una captura (RGBA): 8K UHD (7680×4320)
-/// cabe, un PNG de 601×65535 liso (157 MB) no.
-pub const MAX_CAPTURA: u64 = 128 << 20;
+/// Lo máximo que se decodifica de una captura (RGBA): el mismo tope de 512 MiB
+/// que ya traía `image`, así que lo que salía antes sigue saliendo. Es una
+/// captura local y solo hay una viva en el visor; lo que se guarda por
+/// captura (la miniatura) tiene el suyo, [`MAX_DECODED`](crate::media::MAX_DECODED).
+pub const MAX_CAPTURA: u64 = 512 << 20;
 
 /// Decodifica `path` y lo reduce a `max_width` de ancho (0 = sin reducir).
 /// `None` si no es una imagen o decodificada pasaría de [`MAX_CAPTURA`]. Una
@@ -361,9 +365,9 @@ pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     if u64::from(w) * u64::from(h) * 4 > MAX_CAPTURA {
         return None;
     }
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(2 * MAX_CAPTURA);
-    dec.set_limits(limits).ok()?;
+    // Los límites por defecto de `image` (512 MiB de reserva), como cuando se
+    // llamaba a `decode()`.
+    dec.set_limits(image::Limits::default()).ok()?;
     let img = image::DynamicImage::from_decoder(dec).ok()?;
     let mut img = if max_width > 0 && img.width() > max_width {
         let h = (u64::from(img.height()) * u64::from(max_width) / u64::from(img.width())).max(1) as u32;

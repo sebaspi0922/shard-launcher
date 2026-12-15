@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo, WorldPatch};
-use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
 use crate::controller::sync;
@@ -300,7 +300,7 @@ impl Worlds {
     /// icon.png del mundo (64 × 64: se lee aquí, una vez).
     fn icon(&self, path: Option<&Path>) -> Option<Image> {
         let path = path?;
-        self.icons.borrow_mut().entry(path.to_owned()).or_insert_with(|| Image::load_from_path(path).ok()).clone()
+        self.icons.borrow_mut().entry(path.to_owned()).or_insert_with(|| load_icon(path)).clone()
     }
 
     fn current(&self) -> Option<(String, WorldInfo)> {
@@ -552,6 +552,22 @@ impl WorldActions for crate::fixtures::Recorder {
     fn open_folder(&self, path: &Path) {
         self.push(format!("open-folder {}", path.display()));
     }
+}
+
+/// Lee el `icon.png` de un mundo. Un mundo descargado trae el que quiera su
+/// autor: un PNG liso de 8192×8192 pesa unos KB y `Image::load_from_path` lo
+/// decodificaba entero (256 MiB). Aquí pasa por [`crate::media::decode_rgba`]
+/// (tope de [`MAX_DECODED`](crate::media::MAX_DECODED)) y el archivo no puede
+/// pasar de [`MAX_BYTES`](crate::media::MAX_BYTES).
+pub fn load_icon(path: &Path) -> Option<Image> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(crate::media::MAX_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > crate::media::MAX_BYTES {
+        return None;
+    }
+    let rgba = crate::media::decode_rgba(&bytes)?;
+    Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height())))
 }
 
 #[cfg(test)]
