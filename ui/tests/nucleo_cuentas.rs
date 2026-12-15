@@ -6,64 +6,22 @@
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso), con hilos y tiempo real para que corra el bucle de eventos.
 
+mod comun;
+use comun::*;
+
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use i_slint_backend_testing::ElementHandle;
 use lcore::{Core, Options};
 use shard_ui::accounts::Accounts;
 use shard_ui::accounts_backend::{CoreAccounts, CoreSkins};
 use shard_ui::backend::Backend;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::skins::Skins;
 use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
 use slint::{ComponentHandle, Model};
-use slint::platform::{PointerEventButton, WindowEvent};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
-
-/// Corre el bucle de eventos hasta que `cond` se cumpla (10 s como mucho).
-fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let start = Instant::now();
-    let timer = slint::Timer::default();
-    let ok = std::rc::Rc::new(std::cell::Cell::new(false));
-    let ok2 = ok.clone();
-    let done = std::rc::Rc::new(std::cell::Cell::new(false));
-    let done_tick = done.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
-        // Un solo `quit` por espera: con la máquina lenta el timer puede
-        // saltar otra vez antes de que el bucle salga, y ese `quit` de más
-        // haría volver al instante la siguiente espera.
-        if done_tick.get() {
-            return;
-        }
-        if cond() {
-            done_tick.set(true);
-            ok2.set(true);
-            let _ = slint::quit_event_loop();
-        } else if start.elapsed() > Duration::from_secs(10) {
-            done_tick.set(true);
-            let _ = slint::quit_event_loop();
-        }
-    });
-    // Y si llega un `quit` de otra espera, se vuelve a esperar: esta solo
-    // termina cuando su propio timer lo decide.
-    while !done.get() {
-        slint::run_event_loop().unwrap();
-    }
-    assert!(ok.get(), "no llegó: {what}");
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label).next().unwrap_or_else(|| panic!("no hay «{label}»"))
-}
+use slint::platform::PointerEventButton;
 
 fn click(ui: &MainWindow, label: &str) {
     by_label(ui, label).mock_single_click(PointerEventButton::Left);
@@ -81,14 +39,6 @@ fn open_dialog(ui: &MainWindow) {
     item.mock_single_click(PointerEventButton::Left);
     let w = ui.as_weak();
     wait("diálogo de alta", move || w.unwrap().global::<AccountsState>().get_offline_open());
-}
-
-fn type_line(ui: &MainWindow, text: &str) {
-    for ch in text.chars().chain(['\n']) {
-        let t: slint::SharedString = ch.to_string().into();
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
-    }
 }
 
 #[test]
