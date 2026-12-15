@@ -12,3 +12,9 @@ pub fn extraer_jdk(archive: &Path, dest: &Path) {
 pub fn desempaquetar_horizon(archive: &Path, dest: &Path) {
     let _ = crate::horizon::unpack(archive, dest);
 }
+
+/// Topes de la lectura de metadatos de jars (`doctor::metadata`), para que el
+/// objetivo de fuzz compruebe los mismos números que usa el código.
+pub const MAX_NESTING: u32 = crate::doctor::metadata::MAX_NESTING;
+pub const MAX_ENTRY_BYTES: u64 = crate::doctor::metadata::MAX_ENTRY_BYTES;
+pub const MAX_NESTED_JARS: u32 = crate::doctor::metadata::MAX_NESTED_JARS;

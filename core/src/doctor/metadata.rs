@@ -16,17 +16,21 @@ use super::{Category, Diagnosis, FixAction, Severity};
 use crate::instance::LoaderKind;
 
 /// Profundidad máxima de jars dentro de jars.
-const MAX_NESTING: u32 = 3;
+pub(crate) const MAX_NESTING: u32 = 3;
 /// Lo más que se lee de un archivo de metadatos.
-const MAX_ENTRY_BYTES: u64 = 1 << 20;
+pub(crate) const MAX_ENTRY_BYTES: u64 = 1 << 20;
 /// Tope de jars anidados que se abren por jar y de bytes que se leen de ellos.
-const MAX_NESTED_JARS: u32 = 256;
+pub(crate) const MAX_NESTED_JARS: u32 = 256;
 const MAX_NESTED_BYTES: u64 = 256 << 20;
+/// Bytes de archivos de metadatos que se leen en total de los jars anidados
+/// (256 jars con 6 archivos de 1 MiB cada uno se parsearían durante minutos).
+const MAX_NESTED_TEXT: u64 = 16 << 20;
 
 /// Lo que queda por leer de jars anidados.
 struct Budget {
     jars: u32,
     bytes: u64,
+    text: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +139,7 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             let mut budget = Budget {
                 jars: MAX_NESTED_JARS,
                 bytes: MAX_NESTED_BYTES,
+                text: MAX_NESTED_TEXT,
             };
             let mut mods = mods_in(&mut zip, 0, &mut budget);
             for m in &mut mods {
@@ -182,8 +187,27 @@ fn read_entry<R: Read + Seek>(
     (buf.len() as u64 <= limit).then_some(buf)
 }
 
-fn read_text<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
-    read_entry(zip, name, MAX_ENTRY_BYTES).map(|b| String::from_utf8_lossy(&b).into_owned())
+/// Lee un archivo de metadatos; los de jars anidados (`depth > 0`) gastan del
+/// presupuesto de texto y, si no cabe en lo que queda, se ignoran.
+fn read_text<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    name: &str,
+    depth: u32,
+    budget: &mut Budget,
+) -> Option<String> {
+    let limit = if depth == 0 {
+        MAX_ENTRY_BYTES
+    } else {
+        MAX_ENTRY_BYTES.min(budget.text)
+    };
+    if limit == 0 {
+        return None;
+    }
+    let bytes = read_entry(zip, name, limit)?;
+    if depth > 0 {
+        budget.text -= bytes.len() as u64;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn mods_in<R: Read + Seek>(
@@ -193,19 +217,19 @@ fn mods_in<R: Read + Seek>(
 ) -> Vec<ModMeta> {
     let mut out = Vec::new();
     let mut nested_paths: Vec<String> = Vec::new();
-    if let Some(text) = read_text(zip, "fabric.mod.json")
+    if let Some(text) = read_text(zip, "fabric.mod.json", depth, budget)
         && let Some((m, jars)) = parse_fabric(&text)
     {
         out.push(m);
         nested_paths.extend(jars);
     }
-    if let Some(text) = read_text(zip, "quilt.mod.json")
+    if let Some(text) = read_text(zip, "quilt.mod.json", depth, budget)
         && let Some((m, jars)) = parse_quilt(&text)
     {
         out.push(m);
         nested_paths.extend(jars);
     }
-    let manifest_version = read_text(zip, "META-INF/MANIFEST.MF").and_then(|m| {
+    let manifest_version = read_text(zip, "META-INF/MANIFEST.MF", depth, budget).and_then(|m| {
         m.lines()
             .find_map(|l| l.strip_prefix("Implementation-Version:"))
             .map(|v| v.trim().to_owned())
@@ -214,11 +238,11 @@ fn mods_in<R: Read + Seek>(
         ("META-INF/neoforge.mods.toml", MetaFormat::NeoForge),
         ("META-INF/mods.toml", MetaFormat::Forge),
     ] {
-        if let Some(text) = read_text(zip, name) {
+        if let Some(text) = read_text(zip, name, depth, budget) {
             out.extend(parse_mods_toml(&text, format, manifest_version.as_deref()));
         }
     }
-    if let Some(text) = read_text(zip, "META-INF/jarjar/metadata.json")
+    if let Some(text) = read_text(zip, "META-INF/jarjar/metadata.json", depth, budget)
         && let Ok(v) = serde_json::from_str::<Value>(&text)
     {
         for j in v["jars"].as_array().into_iter().flatten() {

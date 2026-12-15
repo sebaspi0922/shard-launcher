@@ -1577,6 +1577,7 @@ dependencies = [
  "flate2",
  "lcore",
  "libfuzzer-sys",
+ "serde_json",
  "tar",
  "tempfile",
  "zip",

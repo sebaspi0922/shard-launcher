@@ -37,6 +37,8 @@ const NIVELES: usize = 3;
 const ANIDADOS: usize = 256;
 /// Bytes sin comprimir que se leen como mucho de un archivo de metadatos.
 const ENTRADA: u64 = 1 << 20;
+/// Bytes de metadatos que se leen como mucho en total de los jars anidados.
+const TEXTO_ANIDADOS: usize = 16 << 20;
 
 fn leer(file: &str, bytes: Vec<u8>) -> JarMeta {
     read_archive(Cursor::new(bytes), file, true)
@@ -201,6 +203,33 @@ proptest! {
         let provistos = mods_de(&j)[0].provides.len();
         prop_assert_eq!(provistos, (a + 1 + b).min(ANIDADOS));
     }
+}
+
+/// Cientos de anidados con metadatos casi de 1 MiB no se parsean enteros: el
+/// texto que se lee de ellos tiene un tope total, y no 256 jars × 6 archivos ×
+/// 1 MiB (un jar de 1 MB tardaba más de 40 s en leerse, hallado con cargo-fuzz).
+#[test]
+fn el_texto_de_los_anidados_tiene_tope_total() {
+    const GRANDE: usize = 512 << 10;
+    let hojas: Vec<(String, Vec<u8>)> = (0..64)
+        .map(|i| {
+            let meta = json!({"id": format!("h{i}"), "version": "1", "name": "x".repeat(GRANDE)});
+            (format!("META-INF/jars/h{i:03}.jar"), fabric_jar(meta))
+        })
+        .collect();
+    let rutas: Vec<String> = hojas.iter().map(|(n, _)| n.clone()).collect();
+    let j = leer("fuera.jar", con_anidados("fuera", &rutas, &hojas));
+
+    let leidos = cubre(&j).len();
+    assert!(
+        leidos <= TEXTO_ANIDADOS / GRANDE,
+        "se leyeron {leidos} anidados de {GRANDE} bytes de metadatos"
+    );
+    // El tope no deja sin leer lo razonable.
+    assert!(
+        leidos >= TEXTO_ANIDADOS / GRANDE / 2,
+        "solo {leidos} anidados"
+    );
 }
 
 /// Qué archivo de metadatos se llena hasta pasar el tope.
