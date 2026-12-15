@@ -24,7 +24,6 @@ impl Actions for NoActions {
     fn new_instance(&self) {}
     fn show_trash(&self) {}
     fn join_server(&self, _: &str, _: &str, _: Option<&str>) {}
-    fn accounts(&self) {}
     fn diagnose(&self, _: &str) {}
     fn show_logs(&self, _: &str) {}
     fn install_update(&self) {}

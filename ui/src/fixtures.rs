@@ -450,8 +450,6 @@ impl crate::controller::Actions for Recorder {
     fn play(&self, id: &str) {
         self.push(format!("play {id}"));
     }
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }

@@ -6,7 +6,9 @@
 //! comandos, y con `sh` es trivial.
 #![cfg(unix)]
 
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -48,6 +50,34 @@ impl Respond for JarTrasLaSenal {
 /// Proceso que hace de juego de la instancia; se mata al soltarlo.
 struct Juego(std::process::Child);
 
+impl Juego {
+    /// Lanza `sh` con el `game_dir` en su línea de comandos y vuelve cuando ya
+    /// está quieto: dice «listo» y se queda leyendo su entrada, sin hijos ni exec
+    /// pendientes. En macOS, mientras un proceso arranca o hace fork, el kernel
+    /// puede negar sus argumentos (EIO) y `sysinfo` lo ve sin línea de comandos,
+    /// es decir, «muerto»; un `sleep` en primer plano lo hacía a ratos.
+    fn abrir(game_dir: &Path) -> Self {
+        let mut hijo = std::process::Command::new("sh")
+            .args(["-c", "echo listo; read _"])
+            .arg(game_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let salida = hijo.stdout.take().unwrap();
+        let juego = Juego(hijo);
+        let (avisa, listo) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut linea = String::new();
+            let _ = BufReader::new(salida).read_line(&mut linea);
+            let _ = avisa.send(linea);
+        });
+        let linea = listo.recv_timeout(Duration::from_secs(30)).expect("el juego ajeno no arrancó");
+        assert_eq!(linea.trim(), "listo");
+        juego
+    }
+}
+
 impl Drop for Juego {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -58,9 +88,12 @@ impl Drop for Juego {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    // Después del servidor: si el test falla antes de dar paso, `dar_paso` se suelta
+    // primero (se destruye en orden inverso), el respondedor ve el canal cerrado y
+    // el servidor no espera sus 60 s.
     let (dar_paso, senal) = mpsc::channel();
     let (llegada, descarga_empezada) = mpsc::channel();
-    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/cliente.jar"))
         .respond_with(JarTrasLaSenal { senal: Mutex::new(senal), llegada })
@@ -116,18 +149,12 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
 
     // Mientras, otro proceso abre la misma instancia (`--detach`, la app...).
     let game_dir = core.instance_game_dir(&id).unwrap();
-    // `; :` evita que el shell haga exec de sleep y pierda el argumento.
-    let ajeno = Juego(std::process::Command::new("sh").args(["-c", "sleep 60; :"]).arg(&game_dir).spawn().unwrap());
+    let ajeno = Juego::abrir(&game_dir);
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let registro = format!(r#"{{"started_at":{started},"pid":{},"running":true}}"#, ajeno.0.id());
     let archivo = core.instance_dir(&id).unwrap().join(".last_launch.json");
     std::fs::write(&archivo, &registro).unwrap();
-    // `spawn` vuelve antes de que el kernel publique los argumentos del exec.
-    let limite = Instant::now() + Duration::from_secs(10);
-    while !core.is_instance_running(&id).await {
-        assert!(Instant::now() < limite, "el juego ajeno no llegó a verse vivo");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    assert!(core.is_instance_running(&id).await, "el juego ajeno está vivo y su registro lo dice");
 
     // Termina la descarga: el lanzamiento se rinde en vez de abrir un segundo juego.
     dar_paso.send(()).unwrap();
