@@ -75,19 +75,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de la papelera.
 pub fn post(f: impl FnOnce(&Trash) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&TRASH, move |x| f(x));
 }
 
 /// `f` con el controlador de la papelera, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&Trash)) {
-    TRASH.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&TRASH, |x| f(x));
 }
 
 /// Lista: cargando, lista o error.
@@ -130,22 +123,12 @@ impl Trash {
         });
         TRASH.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<TrashState>();
-        macro_rules! on {
-            ($set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($c) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_close, |t| t.close());
-        on!(on_restore, |t, id| t.restore(&id));
-        on!(on_ask_purge, |t, id| t.ask_purge(Some(id.as_str())));
-        on!(on_ask_empty, |t| t.ask_purge(None));
-        on!(on_confirm, |t| t.confirm());
-        on!(on_cancel_confirm, |t| {
+        on!(me, st, on_close, |t| t.close());
+        on!(me, st, on_restore, |t, id| t.restore(&id));
+        on!(me, st, on_ask_purge, |t, id| t.ask_purge(Some(id.as_str())));
+        on!(me, st, on_ask_empty, |t| t.ask_purge(None));
+        on!(me, st, on_confirm, |t| t.confirm());
+        on!(me, st, on_cancel_confirm, |t| {
             t.state.borrow_mut().confirm = None;
             t.refresh();
         });
@@ -300,7 +283,6 @@ impl Trash {
 
 fn item(t: &Trashed, now: i64, busy: Option<&Busy>) -> TrashItem {
     let (from, to) = art::icon_colors(&t.id);
-    let color = |c: art::Rgba| slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8);
     TrashItem {
         trash_id: t.trash_id.as_str().into(),
         name: t.name.as_str().into(),
@@ -310,8 +292,8 @@ fn item(t: &Trashed, now: i64, busy: Option<&Busy>) -> TrashItem {
         ago: (now - t.deleted_at).clamp(0, i32::MAX as i64) as i32,
         days_left: days_left(t.deleted_at, now) as i32,
         initials: art::initials(&t.name).into(),
-        icon_from: color(from),
-        icon_to: color(to),
+        icon_from: from.into(),
+        icon_to: to.into(),
         busy: matches!(busy, Some(Busy::All)) || busy == Some(&Busy::One(t.trash_id.clone())),
     }
 }

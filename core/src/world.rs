@@ -16,14 +16,18 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
-use crate::fsutil::mtime_secs;
+use crate::fsutil::{blocking, mtime_secs};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
 const LEVEL_DAT: &str = "level.dat";
-/// Subcarpeta de `datapacks/` donde viven los desactivados.
-const DISABLED_DIR: &str = ".disabled";
+/// Subcarpeta de `datapacks/` donde viven los desactivados (también para Contenido).
+pub(crate) const DISABLED_DIR: &str = ".disabled";
+/// Forma antigua de un datapack desactivado (`<nombre>.disabled`), la que
+/// escribía Contenido. Solo cuenta en un archivo: Minecraft lo ignora, pero
+/// carga una carpeta llamada así, que por eso es un datapack activo más.
+const DISABLED_SUFFIX: &str = ".disabled";
 /// Tope de `level.dat` descomprimido (los reales pesan unos KB).
 const MAX_LEVEL_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -271,20 +275,26 @@ impl Core {
     ) -> Result<Vec<DatapackInfo>> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
         blocking(move || {
-            let mut out = list_packs(&packs, true)?;
-            out.extend(list_packs(&packs.join(DISABLED_DIR), false)?);
+            // Primero `.disabled/`: entre dos copias desactivadas gana esa, como en `disk_path`.
+            let mut out = list_packs(&packs.join(DISABLED_DIR), false)?;
+            out.extend(list_packs(&packs, true)?);
             out.sort_by(|a, b| {
                 a.name
                     .to_lowercase()
                     .cmp(&b.name.to_lowercase())
+                    .then(a.name.cmp(&b.name))
                     .then(b.enabled.cmp(&a.enabled))
             });
+            // El mismo nombre activo y desactivado: se queda el activo, que es
+            // el que carga el juego (igual que Contenido).
+            out.dedup_by(|b, a| a.name == b.name);
             Ok(out)
         })
         .await
     }
 
     /// Activa o desactiva un datapack moviéndolo desde/hacia `datapacks/.disabled/`.
+    /// Reactiva también la forma antigua (el archivo `<nombre>.disabled`).
     pub async fn set_datapack_enabled(
         &self,
         instance_id: &str,
@@ -294,32 +304,33 @@ impl Core {
     ) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
         self.ensure_instance_stopped(instance_id).await?;
-        let name = single_segment(name)?.to_owned();
-        if name.starts_with('.') {
-            return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
-        }
+        let name = datapack_name(name)?;
         blocking(move || {
-            let disabled = packs.join(DISABLED_DIR);
-            let (from, to) = if enabled {
-                (disabled.join(&name), packs.join(&name))
-            } else {
-                (packs.join(&name), disabled.join(&name))
-            };
-            if exists(&to) && !exists(&from) {
-                return Ok(()); // ya estaba en el estado pedido
-            }
-            if !exists(&from) {
-                return Err(no_datapack(&name));
-            }
-            if exists(&to) {
-                return Err(Error::InvalidInput(format!(
+            let active = packs.join(&name);
+            match (enabled, exists(&active), datapack_off(&packs, &name)) {
+                // El activo gana: ya está en el estado pedido.
+                (true, true, None) => Ok(()),
+                // Con el mismo nombre exacto la lista enseña el activo; con otras
+                // mayúsculas (macOS, Windows) son dos y no se puede activar sin pisar.
+                (true, true, Some(_)) if has_entry(&packs, &name) => Ok(()),
+                (true, true, Some(_)) => Err(Error::InvalidInput(format!(
                     "ya existe un datapack llamado {name} en el destino"
-                )));
+                ))),
+                (true, false, Some(from)) => {
+                    fs::rename(&from, &active).map_err(|e| Error::io(&from, e))
+                }
+                (false, false, Some(_)) => Ok(()),
+                (_, false, None) => Err(no_datapack(&name)),
+                (false, true, Some(_)) => Err(Error::InvalidInput(format!(
+                    "ya existe una copia desactivada del datapack {name}"
+                ))),
+                (false, true, None) => {
+                    let [to, _] = datapack_disabled_paths(&packs, &name);
+                    fs::create_dir_all(packs.join(DISABLED_DIR))
+                        .map_err(|e| Error::io(&packs, e))?;
+                    fs::rename(&active, &to).map_err(|e| Error::io(&active, e))
+                }
             }
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-            }
-            fs::rename(&from, &to).map_err(|e| Error::io(&from, e))
         })
         .await
     }
@@ -328,13 +339,10 @@ impl Core {
     pub async fn remove_datapack(&self, instance_id: &str, world: &str, name: &str) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
         self.ensure_instance_stopped(instance_id).await?;
-        let name = single_segment(name)?.to_owned();
-        if name.starts_with('.') {
-            return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
-        }
+        let name = datapack_name(name)?;
         blocking(move || {
-            for dir in [packs.clone(), packs.join(DISABLED_DIR)] {
-                let path = dir.join(&name);
+            let off = datapack_off(&packs, &name);
+            for path in std::iter::once(packs.join(&name)).chain(off) {
                 match fs::symlink_metadata(&path) {
                     Ok(m) if m.is_dir() => {
                         return fs::remove_dir_all(&path).map_err(|e| Error::io(&path, e));
@@ -377,7 +385,7 @@ impl Core {
                     source.display()
                 )));
             }
-            if exists(&packs.join(&name)) || exists(&packs.join(DISABLED_DIR).join(&name)) {
+            if exists(&packs.join(&name)) || datapack_off(&packs, &name).is_some() {
                 return Err(Error::InvalidInput(format!(
                     "ya existe un datapack llamado {name}"
                 )));
@@ -713,14 +721,45 @@ fn world_info(folder: &str, dir: &Path) -> WorldInfo {
 // Utilidades
 // ---------------------------------------------------------------------------
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| Error::io(".", io::Error::other(format!("tarea interrumpida: {e}"))))?
-}
-
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
+}
+
+/// Dónde puede estar desactivado el datapack `name` de `packs`: primero
+/// `.disabled/<name>` (donde se escribe) y luego `<name>.disabled` (la forma antigua).
+pub(crate) fn datapack_disabled_paths(packs: &Path, name: &str) -> [PathBuf; 2] {
+    [
+        packs.join(DISABLED_DIR).join(name),
+        packs.join(format!("{name}{DISABLED_SUFFIX}")),
+    ]
+}
+
+/// La copia desactivada del datapack `name` que hay en disco, si la hay:
+/// primero `.disabled/<name>` y luego el archivo `<name>.disabled`, si es un
+/// `.zip` (lo mismo que enseña [`list_packs`]).
+pub(crate) fn datapack_off(packs: &Path, name: &str) -> Option<PathBuf> {
+    let [subdir, suffix] = datapack_disabled_paths(packs, name);
+    if exists(&subdir) {
+        return Some(subdir);
+    }
+    let old = name.to_ascii_lowercase().ends_with(".zip")
+        && fs::metadata(&suffix).is_ok_and(|m| m.is_file());
+    old.then_some(suffix)
+}
+
+/// ¿Hay en `dir` una entrada que se llame exactamente `name`? (`exists` no
+/// distingue mayúsculas en macOS y Windows).
+fn has_entry(dir: &Path, name: &str) -> bool {
+    fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name() == name))
+}
+
+/// Nombre de un datapack tal como se lista, validado.
+fn datapack_name(name: &str) -> Result<String> {
+    let name = single_segment(name)?;
+    if name.starts_with('.') {
+        return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
+    }
+    Ok(name.to_owned())
 }
 
 fn no_datapack(name: &str) -> Error {
@@ -746,25 +785,36 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// Datapacks de `dir`; `enabled` es `false` cuando `dir` es `datapacks/.disabled/`.
 fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // Un `.disabled` que no se puede leer (un archivo, sin permiso) cuenta
+        // como vacío, como en Contenido: no tapa los datapacks activos.
+        Err(_) if !enabled => return Ok(Vec::new()),
         Err(e) => return Err(Error::io(dir, e)),
     };
     let mut out = Vec::new();
     for entry in rd {
         let entry = entry.map_err(|e| Error::io(dir, e))?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+        let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name.starts_with('.') {
-            continue;
-        }
         let Ok(meta) = fs::metadata(entry.path()) else {
             continue;
         };
         let is_dir = meta.is_dir();
+        // Un archivo `<nombre>.disabled` en `datapacks/` es la forma antigua de
+        // desactivado. Una carpeta así la carga el juego, y en `.disabled/`
+        // todo va con el nombre que tiene en disco.
+        let (name, enabled) = match file.strip_suffix(DISABLED_SUFFIX) {
+            Some(base) if enabled && !is_dir => (base.to_owned(), false),
+            _ => (file, enabled),
+        };
+        if name.starts_with('.') || name.is_empty() {
+            continue;
+        }
         if !is_dir && !(meta.is_file() && name.to_ascii_lowercase().ends_with(".zip")) {
             continue;
         }
@@ -1280,6 +1330,40 @@ mod tests {
         fs::write(&plain, fastnbt::to_bytes(&root).unwrap()).unwrap();
         assert_eq!(read_level(&plain).unwrap(), root);
         assert!(read_level(&tmp.path().join("no-existe")).is_err());
+    }
+
+    /// Un level.dat de 1 a unos 3000 niveles de anidamiento y con listas de `End`
+    /// (plano o en gzip): nunca entra en pánico ni desborda la pila, y si anida
+    /// más de 128 niveles o trae una lista de `End` con elementos es error.
+    #[test]
+    fn level_dat_anidado_o_con_listas_de_end() {
+        use proptest::prelude::*;
+        use proptest::test_runner::TestRunner;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        TestRunner::new(crate::proptest_util::config(128))
+            .run(
+                &(crate::nbt::arbitrario::nbt(), any::<bool>()),
+                |(n, gz)| {
+                    let bytes = if gz {
+                        use std::io::Write;
+                        let mut e =
+                            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                        e.write_all(&n.bytes).unwrap();
+                        e.finish().unwrap()
+                    } else {
+                        n.bytes.clone()
+                    };
+                    fs::write(&path, bytes).unwrap();
+                    let result = read_level(&path);
+                    if n.debe_rechazarse() {
+                        prop_assert!(result.is_err(), "profundidad {}", n.depth);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
 
     /// Un level.dat con 100 000 compuestos anidados desbordaba la pila

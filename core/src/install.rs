@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, sha1_file};
 use crate::events::{Event, ProgressUnit};
-use crate::fsutil::{read_json, write_atomic};
+use crate::fsutil::{blocking, read_json, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
 use crate::meta::library::{LibraryKind, ResolvedLibrary};
@@ -218,14 +218,13 @@ impl Core {
             return Ok(());
         }
         let dir = natives_dir.to_path_buf();
-        tokio::task::spawn_blocking(move || -> Result<()> {
+        blocking(move || {
             for (jar, exclude) in natives {
                 extract_zip(&jar, &dir, &exclude)?;
             }
             Ok(())
         })
-        .await
-        .map_err(|e| Error::InvalidInput(format!("extracción interrumpida: {e}")))??;
+        .await?;
         write_atomic(&stamp_path, stamp.as_bytes()).await
     }
 
@@ -470,6 +469,9 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod props_reparar;
 
 #[cfg(test)]
 mod tests {

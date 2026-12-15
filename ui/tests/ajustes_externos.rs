@@ -78,7 +78,7 @@ impl SettingsActions for Nucleo {
         self.cola.borrow_mut().push_back(Entrega::Guardado(seq, v));
     }
     fn list_java(&self) {}
-    fn install_java(&self, _: u32) {}
+    fn install_java(&self, _: u32, _: u64) {}
     fn load_autostart(&self) {}
     fn set_autostart(&self, _: bool) {}
     fn save_prefs(&self, _: &shard_ui::prefs::UiPrefs) {}

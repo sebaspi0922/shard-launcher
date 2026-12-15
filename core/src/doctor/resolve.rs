@@ -7,12 +7,14 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
 use super::metadata::{JarMeta, ModMeta, Target, check, read_jar};
-use super::{FixAction, Severity, list_mods};
+use super::{FixAction, ModFile, Severity, list_mods};
+use crate::backup::BackupEntry;
 use crate::content::{
     Content, ContentKind, ContentVersion, ReleaseType, Source, UpdateAvailable, types::loader_names,
 };
@@ -143,17 +145,58 @@ fn jar_file(j: &JarMeta) -> &str {
     }
 }
 
+/// Hilos como máximo al leer jars: cada uno puede llegar a tener descomprimidos
+/// hasta `MAX_NESTED_BYTES` de jars anidados, así que el pico de memoria crece
+/// con este tope.
+const MAX_READ_THREADS: usize = 4;
+
 /// Lee los metadatos de todos los jars de `mods/`.
 pub(crate) async fn read_mods_dir(dir: &Path) -> Result<Vec<JarMeta>> {
     let mods = list_mods(dir).await?;
+    read_jars(dir, mods).await
+}
+
+/// Lee los metadatos de `mods` (ya listados) en `dir`, en el mismo orden.
+pub(crate) async fn read_jars(dir: &Path, mods: Vec<ModFile>) -> Result<Vec<JarMeta>> {
     let dir = dir.to_path_buf();
-    blocking(move || {
-        Ok(mods
-            .iter()
-            .map(|m| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled))
-            .collect())
-    })
-    .await
+    blocking(move || Ok(read_jars_sync(&dir, &mods))).await
+}
+
+/// Reparte los jars entre unos pocos hilos (cada hilo toma el siguiente que
+/// falte, porque unos jars pesan mucho más que otros) y devuelve el resultado
+/// en el orden de `mods`.
+fn read_jars_sync(dir: &Path, mods: &[ModFile]) -> Vec<JarMeta> {
+    let read = |m: &ModFile| read_jar(&dir.join(&m.file_name), &m.file_name, m.enabled);
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(MAX_READ_THREADS)
+        .min(mods.len());
+    if threads <= 1 {
+        return mods.iter().map(read).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let parts: Vec<Vec<(usize, JarMeta)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(m) = mods.get(i) else { break };
+                        done.push((i, read(m)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    let mut all: Vec<(usize, JarMeta)> = parts.into_iter().flatten().collect();
+    all.sort_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, j)| j).collect()
 }
 
 struct Ctx<'a> {
@@ -197,6 +240,10 @@ impl Content {
         let Some(sha1) = f.sha1.clone() else {
             return Ok(None);
         };
+        if let Err(motivo) = self.check_origin(v.source, &f.url) {
+            tracing::warn!(version = %v.id, "candidata omitida: {motivo}");
+            return Ok(None);
+        }
         let dest = self.candidates_dir().join(format!("{sha1}.jar"));
         if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
             download_one(
@@ -444,12 +491,30 @@ impl Content {
         Ok(None)
     }
 
-    /// Resuelve y aplica `InstallDependency` o `UpdateMod`.
-    pub async fn apply_content_fix(&self, instance: &str, fix: &FixAction) -> Result<String> {
+    /// Resuelve y aplica `InstallDependency` o `UpdateMod`, con un backup
+    /// («antes del doctor») entre resolver y aplicar: si no hay versión que
+    /// instalar o no hay red, falla sin dejar un zip de la instancia. Si
+    /// `backup` ya trae uno, se usa ese; si no, el nuevo queda en `backup`
+    /// aunque aplicar falle después, para que quien llama pueda decir cómo
+    /// volver atrás.
+    pub async fn apply_content_fix_with_backup(
+        &self,
+        instance: &str,
+        fix: &FixAction,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
         let changes = self.resolve_content_fix(&inst.id, fix).await?;
+        if backup.is_none() && !changes.is_empty() {
+            *backup = Some(self.backup_before(&inst.id, "antes del doctor").await?);
+        }
+        self.apply_changes(&inst.id, &changes).await
+    }
+
+    async fn apply_changes(&self, instance: &str, changes: &[PlannedChange]) -> Result<String> {
+        let inst = self.core.find_instance(instance).await?;
         let mut done = Vec::new();
-        for c in &changes {
+        for c in changes {
             let version = self.modrinth.version(&c.version_id).await?;
             match &c.replaces {
                 Some(old) => {
@@ -525,4 +590,47 @@ mod tests {
         let with_a = critical_keys(&[b, for_mc("a.jar", "a", "26.1")], &t);
         assert!(!with_a.is_subset(&baseline));
     }
+
+    /// Con muchos jars (y uno roto, uno desactivado) el resultado es el de leerlos
+    /// uno a uno: mismo orden, mismos metadatos.
+    #[tokio::test]
+    async fn leer_muchos_jars_da_lo_mismo_que_leerlos_uno_a_uno() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..37 {
+            let meta = json!({"id": format!("mod{i:02}"), "version": "1.0"});
+            std::fs::write(dir.path().join(format!("mod{i:02}.jar")), fabric_jar(meta)).unwrap();
+        }
+        std::fs::write(dir.path().join("roto.jar"), b"no es un zip").unwrap();
+        let meta = json!({"id": "apagado", "version": "2.0"});
+        std::fs::write(dir.path().join("apagado.jar.disabled"), fabric_jar(meta)).unwrap();
+
+        let esperado: Vec<JarMeta> = list_mods(dir.path())
+            .await
+            .unwrap()
+            .iter()
+            .map(|m| read_jar(&dir.path().join(&m.file_name), &m.file_name, m.enabled))
+            .collect();
+        let leido = read_mods_dir(dir.path()).await.unwrap();
+        assert_eq!(leido.len(), 39);
+        assert_eq!(leido, esperado);
+        let archivos: Vec<&str> = leido.iter().map(jar_file).collect();
+        assert_eq!(archivos[0], "apagado.jar.disabled");
+        assert_eq!(archivos[38], "roto.jar");
+        assert!(matches!(leido[38], JarMeta::Corrupt { .. }));
+    }
+
+    #[tokio::test]
+    async fn leer_una_carpeta_sin_jars_o_inexistente_da_lista_vacia() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_mods_dir(dir.path()).await.unwrap().is_empty());
+        assert!(
+            read_mods_dir(&dir.path().join("no-existe"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
 }
+
+#[cfg(test)]
+mod props;

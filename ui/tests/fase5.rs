@@ -243,16 +243,30 @@ fn ajustes(a: &App) {
     let installs = by_id(&a.ui, "install");
     assert_eq!(installs.len(), 4);
     click(&installs[1]);
-    assert_eq!(a.rec.take(), ["install-java 17"]);
+    let pedido = a.rec.take();
+    let (orden, task) = pedido[0].split_once(" #").expect("install-java lleva la tarea");
+    assert_eq!((pedido.len(), orden), (1, "install-java 17"));
+    let task: u64 = task.parse().unwrap();
     assert!(st.get_java_installing());
-    a.settings.on_event(&lcore::events::Event::Progress {
-        task_id: 1,
+    let progreso = |task_id, done| lcore::events::Event::Progress {
+        task_id,
         stage: "java".into(),
-        done: 10 * 1024 * 1024,
+        done,
         total: 40 * 1024 * 1024,
         unit: lcore::events::ProgressUnit::Bytes,
-    });
+    };
+    a.settings.on_event(&progreso(task, 10 * 1024 * 1024));
     assert_eq!(st.get_install_description(), "Instalando Java 17: 10 MB de 40 MB");
+    // La Java que descarga un lanzamiento no es la de esta instalación.
+    a.settings.on_event(&progreso(task + 1, 30 * 1024 * 1024));
+    assert_eq!(st.get_install_description(), "Instalando Java 17: 10 MB de 40 MB");
+    // Y al revés: una instancia preparándose no enseña la Java de Ajustes.
+    let id = "survival-amigos";
+    assert!(a.ctl.model.borrow_mut().launches.begin(id));
+    a.ctl.on_event(&progreso(task, 10 * 1024 * 1024));
+    assert_eq!(a.ctl.model.borrow().launches.phase(id), shard_ui::instances::Phase::Preparing);
+    a.ctl.model.borrow_mut().launches.failed(id, shard_ui::launch::Failure::Launch { kind: "io".into(), cause: None, message: String::new() });
+    a.ctl.model.borrow_mut().launches.dismiss(id);
     let mut javas = fixtures::sample_javas();
     javas[1].source = lcore::java::JavaSource::Managed;
     a.settings.java_installed(17, Ok(javas[1].clone()));

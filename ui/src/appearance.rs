@@ -13,8 +13,9 @@ use crate::prefs::{AccentMode, UiPrefs};
 use crate::theme::{Colors, Style, brand_tones};
 use crate::{Backdrop, BackdropKind, MainWindow, Palette, Theme};
 
-fn color(argb: u32) -> slint::Color {
-    slint::Color::from_argb_u8((argb >> 24) as u8, (argb >> 16) as u8, (argb >> 8) as u8, argb as u8)
+/// Color de un ARGB de 32 bits (`0xAARRGGBB`).
+pub fn color(argb: u32) -> slint::Color {
+    slint::Color::from_argb_encoded(argb)
 }
 
 /// Escala de la UI para un tamaño de ventana (`uiScaleFor`): 1 a 1280 × 800,
@@ -357,7 +358,7 @@ impl Appearance {
         let scale = ui.window().scale_factor() as f64;
         let f = self.sphere.borrow_mut().frame(t, w as f64, h as f64, scale, self.colors.get().accent.accent);
         let bd = ui.global::<Backdrop>();
-        bd.set_sphere(f.pixels.image());
+        bd.set_sphere(f.image());
         bd.set_sphere_x(f.x as f32);
         bd.set_sphere_y(f.y as f32);
     }

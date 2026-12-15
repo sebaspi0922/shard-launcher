@@ -8,6 +8,7 @@ use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, load_index, update_index};
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
+use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
 use crate::{Error, Result};
 
 const DISABLED_SUFFIX: &str = ".disabled";
@@ -16,7 +17,8 @@ const DISABLED_SUFFIX: &str = ".disabled";
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InstalledContent {
     pub kind: ContentKind,
-    /// Nombre sin `.disabled`; en los datapacks, `<mundo>/<archivo>`.
+    /// Nombre sin `.disabled`; en los datapacks, `<mundo>/<archivo>` (una
+    /// carpeta `x.disabled` o lo que hay en `.disabled/` va tal cual).
     pub file: String,
     /// Estado real en disco (manda sobre `content.json`).
     pub enabled: bool,
@@ -64,7 +66,36 @@ pub(crate) fn disabled_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Ruta real en disco según esté activo o no.
+/// Dónde puede estar desactivado `active`; el primero es donde se desactiva.
+/// Los datapacks van a `datapacks/.disabled/`, como en Mundos: Minecraft
+/// carga una carpeta `<nombre>.disabled`, así que esa forma no se escribe.
+pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
+    match (
+        kind,
+        active.parent(),
+        active.file_name().and_then(|n| n.to_str()),
+    ) {
+        (ContentKind::Datapack, Some(packs), Some(name)) => {
+            datapack_disabled_paths(packs, name).to_vec()
+        }
+        _ => vec![disabled_path(active)],
+    }
+}
+
+/// La copia desactivada de `active` que hay en disco, si la hay.
+pub(crate) fn existing_off(kind: ContentKind, active: &Path) -> Option<PathBuf> {
+    match (
+        kind,
+        active.parent(),
+        active.file_name().and_then(|n| n.to_str()),
+    ) {
+        (ContentKind::Datapack, Some(packs), Some(name)) => datapack_off(packs, name),
+        _ => Some(disabled_path(active)).filter(|p| p.symlink_metadata().is_ok()),
+    }
+}
+
+/// Ruta real en disco según esté activo o no. Un datapack desactivado puede
+/// estar en dos sitios: se mira cuál existe.
 pub(crate) fn disk_path(
     game_dir: &Path,
     kind: ContentKind,
@@ -72,17 +103,24 @@ pub(crate) fn disk_path(
     enabled: bool,
 ) -> Result<PathBuf> {
     let p = content_path(game_dir, kind, file)?;
-    Ok(if enabled { p } else { disabled_path(&p) })
+    if enabled {
+        return Ok(p);
+    }
+    Ok(existing_off(kind, &p).unwrap_or_else(|| disabled_paths(kind, &p).swap_remove(0)))
 }
 
 /// Entrada de la carpeta: ¿es contenido? Devuelve el nombre base y si está activo.
-fn classify(kind: ContentKind, name: &str, is_dir: bool) -> Option<(String, bool)> {
+/// `off`: la carpeta es `datapacks/.disabled/` y todo lo que hay está desactivado.
+fn classify(kind: ContentKind, name: &str, is_dir: bool, off: bool) -> Option<(String, bool)> {
     if name.starts_with('.') || name.ends_with(".part") {
         return None;
     }
+    // Datapacks: Minecraft carga una carpeta `x.disabled`, y en `.disabled/`
+    // todo va con el nombre que tiene en disco.
+    let literal = kind == ContentKind::Datapack && (is_dir || off);
     let (base, enabled) = match name.strip_suffix(DISABLED_SUFFIX) {
-        Some(b) => (b, false),
-        None => (name, true),
+        Some(b) if !literal => (b, false),
+        _ => (name, !off),
     };
     let ext = Path::new(base)
         .extension()
@@ -109,15 +147,20 @@ struct DiskEntry {
     world: Option<String>,
 }
 
+/// `off`: como en [`classify`].
 async fn scan_dir(
     dir: &Path,
     kind: ContentKind,
     world: Option<&str>,
+    off: bool,
     out: &mut Vec<DiskEntry>,
 ) -> Result<()> {
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        // Un `datapacks/.disabled` que no se puede leer (un archivo, sin
+        // permiso) no tumba la lista de toda la instancia: cuenta como vacío.
+        Err(_) if off => return Ok(()),
         Err(e) => return Err(Error::io(dir, e)),
     };
     while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(dir, e))? {
@@ -125,7 +168,7 @@ async fn scan_dir(
         let Ok(meta) = tokio::fs::metadata(entry.path()).await else {
             continue;
         };
-        let Some((base, enabled)) = classify(kind, &name, meta.is_dir()) else {
+        let Some((base, enabled)) = classify(kind, &name, meta.is_dir(), off) else {
             continue;
         };
         let file = match world {
@@ -136,7 +179,7 @@ async fn scan_dir(
         if let Some(prev) = out.iter_mut().find(|d| d.kind == kind && d.file == file) {
             if enabled && !prev.enabled {
                 prev.enabled = true;
-                prev.size = meta.len();
+                prev.size = if meta.is_dir() { 0 } else { meta.len() };
                 prev.is_dir = meta.is_dir();
             }
             continue;
@@ -161,7 +204,7 @@ async fn scan_disk(game_dir: &Path) -> Result<Vec<DiskEntry>> {
         ContentKind::Shader,
     ] {
         let dir = game_dir.join(kind.folder().expect("tiene carpeta"));
-        scan_dir(&dir, kind, None, &mut out).await?;
+        scan_dir(&dir, kind, None, false, &mut out).await?;
     }
     let saves = game_dir.join("saves");
     if let Ok(mut worlds) = tokio::fs::read_dir(&saves).await {
@@ -171,22 +214,32 @@ async fn scan_disk(game_dir: &Path) -> Result<Vec<DiskEntry>> {
                 continue;
             }
             let dir = w.path().join("datapacks");
-            scan_dir(&dir, ContentKind::Datapack, Some(&name), &mut out).await?;
+            // Primero `.disabled/`: entre dos copias desactivadas gana esa, como en `disk_path`.
+            let off = dir.join(DATAPACK_DISABLED_DIR);
+            scan_dir(&off, ContentKind::Datapack, Some(&name), true, &mut out).await?;
+            scan_dir(&dir, ContentKind::Datapack, Some(&name), false, &mut out).await?;
         }
     }
     Ok(out)
 }
 
 /// Busca `query` (con o sin `.disabled`, con o sin prefijo `tipo/`) en la lista.
+/// Primero tal cual: un datapack puede llamarse `x.disabled`.
 pub(crate) fn resolve_one<'a>(
     list: &'a [InstalledContent],
     query: &str,
 ) -> Result<&'a InstalledContent> {
-    let q = query.strip_suffix(DISABLED_SUFFIX).unwrap_or(query);
-    let found: Vec<_> = list
-        .iter()
-        .filter(|c| c.file == q || format!("{}/{}", c.kind.as_str(), c.file) == q)
-        .collect();
+    let find = |q: &str| -> Vec<_> {
+        list.iter()
+            .filter(|c| c.file == q || format!("{}/{}", c.kind.as_str(), c.file) == q)
+            .collect()
+    };
+    let mut q = query;
+    let mut found = find(q);
+    if let (true, Some(base)) = (found.is_empty(), query.strip_suffix(DISABLED_SUFFIX)) {
+        q = base;
+        found = find(q);
+    }
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(Error::InvalidInput(format!(
@@ -271,7 +324,7 @@ impl Content {
         if !matches!(
             kind,
             ContentKind::ResourcePack | ContentKind::Shader | ContentKind::Mod
-        ) || classify(kind, &name, false).is_none_or(|(_, enabled)| !enabled)
+        ) || classify(kind, &name, false, false).is_none_or(|(_, enabled)| !enabled)
         {
             return Err(Error::InvalidInput(format!(
                 "{name} no es un archivo de {}",
@@ -298,6 +351,12 @@ impl Content {
     }
 
     /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`).
+    ///
+    /// Excepción a propósito de la invariante «backup antes de tocar `mods/`»:
+    /// no hace backup ni exige el juego cerrado. Es un renombrado reversible y
+    /// sin pérdida de datos, y es la acción más frecuente: un backup completo
+    /// (con mundos, varios GB) por clic llenaría el disco. Actualizar, instalar
+    /// y los arreglos del doctor, que sí pueden perder datos, siguen haciéndolo.
     pub async fn set_enabled(
         &self,
         instance: &str,
@@ -317,21 +376,30 @@ impl Content {
                 .await;
         }
         let active = content_path(&game_dir, item.kind, &item.file)?;
-        let disabled = disabled_path(&active);
-        let (from, to) = if enabled {
-            (&disabled, &active)
+        let (from, to, taken) = if enabled {
+            let from = disk_path(&game_dir, item.kind, &item.file, false)?;
+            let taken = Some(active.clone()).filter(|p| p.symlink_metadata().is_ok());
+            (from, active, taken)
         } else {
-            (&active, &disabled)
+            // Ninguna otra copia desactivada: no se pisa ni se duplica.
+            let to = disabled_paths(item.kind, &active).swap_remove(0);
+            let taken = existing_off(item.kind, &active);
+            (active, to, taken)
         };
-        if tokio::fs::try_exists(to).await.unwrap_or(false) {
+        if let Some(p) = taken {
             return Err(Error::InvalidInput(format!(
                 "no se puede renombrar: ya existe {}",
-                to.display()
+                p.display()
             )));
         }
-        tokio::fs::rename(from, to)
+        if let Some(dir) = to.parent() {
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|e| Error::io(dir, e))?;
+        }
+        tokio::fs::rename(&from, &to)
             .await
-            .map_err(|e| Error::io(from, e))?;
+            .map_err(|e| Error::io(&from, e))?;
         item.enabled = enabled;
         let (kind, name) = (item.kind.as_str(), item.file.clone());
         update_index(&self.index_path(&inst.id)?, |idx| {

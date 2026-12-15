@@ -192,6 +192,19 @@ fn mas_resultados_al_bajar() {
     // Una sola petición a la vez.
     a.ui.global::<ContentState>().invoke_scrolled(50.0);
     assert!(searches(&a.rec).is_empty());
+
+    // Falla la segunda página: seguir bajando no reintenta solo, pero el
+    // «Reintentar» del pie (retry-more) vuelve a pedir esa misma página y conserva lo visto.
+    a.content.page(g2, Err(fail()));
+    settle();
+    a.ui.global::<ContentState>().invoke_scrolled(50.0);
+    assert!(searches(&a.rec).is_empty(), "con error no pide más al bajar");
+    assert!(a.ui.global::<ContentState>().get_has_error());
+    a.ui.global::<ContentState>().invoke_retry_more();
+    assert_eq!(searches(&a.rec), [format!("search modrinth mod «x» 20 g{g2}")]);
+    assert!(a.ui.global::<ContentState>().get_loading());
+    assert!(!a.ui.global::<ContentState>().get_has_error());
+    assert_eq!(a.content.search_state().items.len(), 20);
 }
 
 fn ficha_e_instalacion() {

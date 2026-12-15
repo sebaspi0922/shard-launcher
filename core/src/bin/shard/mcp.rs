@@ -334,7 +334,11 @@ impl Shard {
                 other => return Err(Error::InvalidInput(format!("tipo desconocido: {other}"))),
             };
             let mut mc = a.mc;
-            let mut loader = a.loader.as_deref().map(parse_loader).transpose()?;
+            let mut loader = a
+                .loader
+                .as_deref()
+                .map(LoaderKind::parse_or_err)
+                .transpose()?;
             if let Some(q) = &a.instance {
                 let inst = self.core.find_instance(q).await?;
                 mc = mc.or(Some(inst.game.mc));
@@ -377,7 +381,7 @@ impl Shard {
     )]
     async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let r = async {
-            let loader = parse_loader(a.loader.as_deref().unwrap_or("vanilla"))?;
+            let loader = LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
             let warning = crate::mc_version_warning(&self.core, &a.mc).await?;
             let instance = self
                 .core
@@ -489,7 +493,7 @@ impl Shard {
 
     #[tool(
         description = "Activa o desactiva un archivo de contenido (un mod que estorba se \
-                       desactiva, no se borra). Hace un backup antes.",
+                       desactiva, no se borra). Si cambia algo, hace un backup antes.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -500,7 +504,10 @@ impl Shard {
     async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
         let r = async {
             let id = self.id(&a.instance).await?;
-            // Antes del backup: un archivo que no existe o que ya está así no cambia nada.
+            // El núcleo no hace backup al activar o desactivar (la UI y la CLI
+            // lo hacen a cada clic); aquí sí, porque lo pide un agente. Antes
+            // del backup: un archivo que no existe o que ya está así no cambia
+            // nada.
             let current = self.core.find_content(&id, &a.file).await?;
             if current.enabled == a.enabled {
                 return Ok(WithBackup {
@@ -528,7 +535,7 @@ impl Shard {
 
     #[tool(
         description = "Aplica el arreglo automático de un diagnóstico de `diagnose` (campo fix). \
-                       Hace un backup antes.",
+                       Si toca archivos, hace un backup antes.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -554,18 +561,19 @@ impl Shard {
                         a.diagnosis_id
                     ))
                 })?;
-            let backup = self
-                .backup(&id, &format!("antes de arreglar {}", a.diagnosis_id))
-                .await?;
-            let message = self
+            // El núcleo hace el backup si el arreglo toca archivos, ya validado.
+            let mut backup = None;
+            match self
                 .core
-                .apply_fix(&id, &fix)
+                .apply_fix_with_backup(&id, &fix, &mut backup)
                 .await
-                .map_err(Failed::after(&backup))?;
-            Ok(WithBackup {
-                backup: Some(backup),
-                result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
-            })
+            {
+                Ok(message) => Ok(WithBackup {
+                    backup,
+                    result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
+                }),
+                Err(error) => Err(Failed { error, backup }),
+            }
         }
         .await;
         done_after(r)
@@ -610,10 +618,6 @@ impl Shard {
         .await;
         done_after(r)
     }
-}
-
-fn parse_loader(s: &str) -> lcore::Result<LoaderKind> {
-    LoaderKind::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -666,5 +670,86 @@ impl ServerHandler for Shard {
             ResourceContents::text(SKILL_MD, SKILL_URI).with_mime_type("text/markdown"),
         ])
         .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed};
+
+    fn config() -> ProptestConfig {
+        Config {
+            cases: 128,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        }
+    }
+
+    /// Errores del núcleo con mensajes cualquiera.
+    fn error() -> impl Strategy<Value = Error> {
+        prop_oneof![
+            "\\PC{0,24}".prop_map(Error::InvalidInput),
+            "\\PC{0,24}".prop_map(Error::InstanceNotFound),
+            "\\PC{0,24}".prop_map(Error::VersionNotFound),
+            "\\PC{0,24}".prop_map(|url| Error::Offline { url }),
+            ("\\PC{0,24}", 400u16..600).prop_map(|(url, status)| Error::HttpStatus { status, url }),
+            ("\\PC{0,12}", prop::collection::vec("\\PC{0,8}", 2..4))
+                .prop_map(|(query, candidates)| Error::AmbiguousInstance { query, candidates }),
+            "\\PC{0,24}".prop_map(|p| Error::Io {
+                path: p.into(),
+                source: std::io::Error::other("fallo"),
+            }),
+        ]
+    }
+
+    fn entry() -> impl Strategy<Value = BackupEntry> {
+        (
+            "backup-[0-9]{1,12}",
+            any::<i64>(),
+            any::<u64>(),
+            any::<bool>(),
+            prop::option::of("\\PC{0,24}"),
+            any::<bool>(),
+        )
+            .prop_map(|(id, created_at, size_bytes, pinned, label, automatic)| {
+                BackupEntry {
+                    id,
+                    created_at,
+                    size_bytes,
+                    pinned,
+                    label,
+                    automatic,
+                }
+            })
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// Un fallo es siempre un resultado con `isError` y el JSON de la CLI;
+        /// lleva `backup` (entero) si y solo si se había hecho uno.
+        #[test]
+        fn el_error_lleva_el_backup_si_y_solo_si_lo_hubo(
+            e in error(),
+            backup in prop::option::of(entry()),
+        ) {
+            let esperado = super::super::error_body(&e);
+            let r = fail(Failed { error: e, backup: backup.clone() }).unwrap();
+            let v = serde_json::to_value(&r).unwrap();
+            prop_assert_eq!(&v["isError"], &serde_json::json!(true));
+            let body: serde_json::Value =
+                serde_json::from_str(v["content"][0]["text"].as_str().unwrap()).unwrap();
+            match &backup {
+                Some(b) => prop_assert_eq!(&body["backup"], &serde_json::json!(b)),
+                None => prop_assert!(body.get("backup").is_none(), "{body}"),
+            }
+            // Lo demás es lo mismo que da la CLI.
+            let mut sin_backup = body.clone();
+            sin_backup.as_object_mut().unwrap().remove("backup");
+            prop_assert_eq!(sin_backup, esperado);
+        }
     }
 }

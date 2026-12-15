@@ -107,11 +107,15 @@ impl ContentIndex {
         Some(self.files.remove(pos))
     }
 
-    /// ¿Hay algo instalado de ese proyecto?
-    pub fn has_project(&self, source: &str, project_id: &str) -> bool {
+    /// Las entradas de ese proyecto, estén o no sus archivos en disco.
+    pub fn files_of<'a>(
+        &'a self,
+        source: &'a str,
+        project_id: &'a str,
+    ) -> impl Iterator<Item = &'a ContentFile> {
         self.files
             .iter()
-            .any(|f| f.source == source && f.project_id.as_deref() == Some(project_id))
+            .filter(move |f| f.source == source && f.project_id.as_deref() == Some(project_id))
     }
 }
 
@@ -223,7 +227,8 @@ pub struct Content {
     pub(crate) core: Core,
     pub(crate) modrinth: Modrinth,
     pub(crate) curseforge: CurseForge,
-    /// Servidores extra permitidos al descargar archivos de modpacks (pruebas).
+    /// Servidores extra permitidos (también por http) al descargar archivos de
+    /// contenido y de modpacks (pruebas).
     pub(crate) extra_hosts: Vec<String>,
 }
 
@@ -251,8 +256,8 @@ impl Content {
         }
     }
 
-    /// Permite descargar archivos de modpacks también de estos hosts (además de
-    /// la lista fija). Pensado para las pruebas con un servidor local.
+    /// Permite descargar contenido y archivos de modpacks también de estos hosts
+    /// (además de la lista fija). Pensado para las pruebas con un servidor local.
     pub fn with_extra_download_hosts(mut self, hosts: Vec<String>) -> Self {
         self.extra_hosts = hosts;
         self
@@ -427,12 +432,25 @@ impl Core {
         self.content().check_updates(instance).await
     }
 
+    /// Actualiza un archivo con un backup antes (ver `Content::update`).
     pub async fn update_content(
         &self,
         instance: &str,
         file: &str,
     ) -> Result<Option<UpdatedContent>> {
         self.content().update(instance, file).await
+    }
+
+    /// Como `update_content`, para actualizar varios archivos con un solo backup.
+    pub async fn update_content_with_backup(
+        &self,
+        instance: &str,
+        file: &str,
+        backup: &mut Option<crate::backup::BackupEntry>,
+    ) -> Result<Option<UpdatedContent>> {
+        self.content()
+            .update_with_backup(instance, file, backup)
+            .await
     }
 
     pub async fn identify_content(&self, instance: &str) -> Result<IdentifyReport> {

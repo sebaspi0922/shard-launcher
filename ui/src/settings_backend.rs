@@ -149,10 +149,10 @@ impl SettingsActions for CoreSettings {
         });
     }
 
-    fn install_java(&self, major: u32) {
+    fn install_java(&self, major: u32, task_id: u64) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let r = core.install_java(major).await.map(Java::from).map_err(|e| Failure::new(&lang, &e));
+            let r = core.install_java_task(major, task_id).await.map(Java::from).map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.java_installed(major, r));
         });
     }
