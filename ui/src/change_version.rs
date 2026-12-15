@@ -12,7 +12,7 @@ use slint::ComponentHandle;
 
 use crate::accounts::fill;
 use crate::backend::Backend;
-use crate::create_instance::{LOADERS, Picker, Request, Version, core_loader_versions, core_versions, parse_loader, reload_instances, version_line};
+use crate::create_instance::{LOADERS, Picker, Request, Version, core_loader_versions, core_versions, reload_instances, version_line};
 use crate::errors::Failure;
 use crate::instance::{Detail, DetailEvent, InstanceDetail};
 use crate::{ChangeVersionState, MainWindow, i18n};
@@ -302,7 +302,7 @@ impl ChangeVersionActions for CoreChangeVersion {
 /// Copia previa (`backupsProvider.create`) y `change_instance_version` del
 /// bridge.
 pub async fn change_in_core(core: &lcore::Core, c: Change) -> lcore::Result<lcore::instance::Instance> {
-    let kind = parse_loader(&c.loader)?;
+    let kind = lcore::instance::LoaderKind::parse_or_err(&c.loader)?;
     if c.mc.trim().is_empty() {
         return Err(lcore::Error::InvalidInput("falta la versión de Minecraft".into()));
     }
