@@ -2,8 +2,9 @@
 //! (`list_datapacks`/`set_datapack_enabled`) y desde Contenido (`Content`).
 //!
 //! En disco hay dos formas de «desactivado»: `datapacks/.disabled/<nombre>`
-//! (la que escriben las dos vistas) y `datapacks/<nombre>.disabled` (la que
-//! escribía Contenido antes; se sigue leyendo y reactivando).
+//! (la que escriben las dos vistas) y el archivo `datapacks/<nombre>.disabled`
+//! (la que escribía Contenido antes; se sigue leyendo y reactivando). Una
+//! carpeta `<nombre>.disabled` no es esa forma: Minecraft la carga.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -189,32 +190,123 @@ async fn contenido_desactiva_en_la_subcarpeta_que_el_juego_ignora() {
     assert!(packs.join(".disabled/b/pack.mcmeta").is_file());
 }
 
-/// Lo que dejó desactivado el Contenido de antes (`<nombre>.disabled`) se ve
+/// Lo que dejó desactivado el Contenido de antes (`a.zip.disabled`) se ve
 /// desactivado en las dos vistas, y las dos lo reactivan.
 #[tokio::test]
 async fn la_forma_antigua_se_lee_y_se_reactiva_desde_las_dos_vistas() {
     let env = Env::new().await;
     let packs = env.packs_vacios();
     fs::write(packs.join("a.zip.disabled"), b"zip").unwrap();
-    carpeta(&packs.join("b.disabled"));
+    fs::write(packs.join("c.zip.disabled"), b"zip").unwrap();
     // Ni un `.disabled` suelto ni un archivo que no es pack cuentan.
     fs::write(packs.join("notas.txt.disabled"), b"txt").unwrap();
 
-    let apagados = vista(&[("a.zip", false), ("b", false)]);
+    let apagados = vista(&[("a.zip", false), ("c.zip", false)]);
     assert_eq!(env.mundos().await, apagados);
     assert_eq!(env.contenido().await, apagados);
     // Desactivar lo ya desactivado no lo duplica en la otra forma.
     env.por_mundos("a.zip", false).await.unwrap();
-    env.por_contenido("b", false).await.unwrap();
+    env.por_contenido("c.zip", false).await.unwrap();
     assert!(!packs.join(".disabled").exists());
 
-    env.por_mundos("b", true).await.unwrap();
+    env.por_mundos("c.zip", true).await.unwrap();
     env.por_contenido("a.zip", true).await.unwrap();
-    let activos = vista(&[("a.zip", true), ("b", true)]);
+    let activos = vista(&[("a.zip", true), ("c.zip", true)]);
     assert_eq!(env.mundos().await, activos);
     assert_eq!(env.contenido().await, activos);
-    assert!(packs.join("b/pack.mcmeta").is_file());
     assert!(packs.join("a.zip").is_file());
+    assert!(packs.join("c.zip").is_file());
+}
+
+/// Minecraft carga una carpeta `b.disabled/` con `pack.mcmeta` (la dejaba así
+/// el Contenido de antes), así que las dos vistas la enseñan activa y con su
+/// nombre, y la desactivan y reactivan como cualquier otra.
+#[tokio::test]
+async fn una_carpeta_con_sufijo_es_un_datapack_activo() {
+    let env = Env::new().await;
+    let packs = env.packs_vacios();
+    carpeta(&packs.join("b.disabled"));
+
+    let activo = vista(&[("b.disabled", true)]);
+    assert_eq!(env.mundos().await, activo);
+    assert_eq!(env.contenido().await, activo);
+
+    env.por_contenido("b.disabled", false).await.unwrap();
+    assert!(packs.join(".disabled/b.disabled/pack.mcmeta").is_file());
+    let apagado = vista(&[("b.disabled", false)]);
+    assert_eq!(env.mundos().await, apagado);
+    assert_eq!(env.contenido().await, apagado);
+    env.por_mundos("b.disabled", true).await.unwrap();
+    assert_eq!(env.mundos().await, activo);
+    env.por_mundos("b.disabled", false).await.unwrap();
+    env.por_contenido("b.disabled", true).await.unwrap();
+    assert_eq!(env.contenido().await, activo);
+    assert!(packs.join("b.disabled/pack.mcmeta").is_file());
+}
+
+/// Lo que dejaron las versiones anteriores al desactivar desde Mundos una
+/// carpeta `b.disabled/`: `.disabled/b.disabled/`. Se ve con su nombre, y las
+/// dos vistas lo reactivan y lo borran sin tocar `.disabled/b`.
+#[tokio::test]
+async fn lo_de_dentro_de_disabled_va_con_su_nombre() {
+    let env = Env::new().await;
+    let packs = env.packs_vacios();
+    carpeta(&packs.join(".disabled/b"));
+    carpeta(&packs.join(".disabled/b.disabled"));
+    fs::write(packs.join(".disabled/b.disabled/data/x"), b"12345").unwrap();
+    // Un archivo así no es un `.zip` (el juego no lo cargaría): no sale.
+    fs::write(packs.join(".disabled/c.zip.disabled"), b"zip").unwrap();
+
+    let apagados = vista(&[("b", false), ("b.disabled", false)]);
+    assert_eq!(env.mundos().await, apagados);
+    assert_eq!(env.contenido().await, apagados);
+
+    env.por_mundos("b.disabled", true).await.unwrap();
+    assert_eq!(fs::read(packs.join("b.disabled/data/x")).unwrap(), b"12345");
+    let uno_activo = vista(&[("b", false), ("b.disabled", true)]);
+    assert_eq!(env.mundos().await, uno_activo);
+    assert_eq!(env.contenido().await, uno_activo);
+    env.por_mundos("b.disabled", false).await.unwrap();
+    env.por_contenido("b.disabled", true).await.unwrap();
+    assert_eq!(env.mundos().await, uno_activo);
+    env.por_contenido("b.disabled", false).await.unwrap();
+    assert_eq!(env.contenido().await, apagados);
+
+    // Borrar desde cada vista quita solo el suyo.
+    env.core
+        .remove_datapack(&env.id, MUNDO, "b.disabled")
+        .await
+        .unwrap();
+    let queda_b = vista(&[("b", false)]);
+    assert_eq!(env.mundos().await, queda_b);
+    assert_eq!(env.contenido().await, queda_b);
+    carpeta(&packs.join(".disabled/b.disabled"));
+    env.content
+        .remove(&env.id, &format!("datapack/{MUNDO}/b.disabled"))
+        .await
+        .unwrap();
+    assert_eq!(env.mundos().await, queda_b);
+    assert_eq!(env.contenido().await, queda_b);
+    assert!(packs.join(".disabled/b/pack.mcmeta").is_file());
+    assert!(packs.join(".disabled/c.zip.disabled").is_file());
+}
+
+/// Una carpeta `a.zip.disabled/` es otro datapack activo, no una copia
+/// desactivada de `a.zip`: desactivar `a.zip` no choca con ella.
+#[tokio::test]
+async fn una_carpeta_con_sufijo_no_es_copia_de_otro() {
+    let env = Env::new().await;
+    let packs = env.packs_vacios();
+    fs::write(packs.join("a.zip"), b"zip").unwrap();
+    carpeta(&packs.join("a.zip.disabled"));
+
+    env.por_mundos("a.zip", false).await.unwrap();
+    env.por_mundos("a.zip", true).await.unwrap();
+    env.por_contenido("a.zip", false).await.unwrap();
+    let v = vista(&[("a.zip", false), ("a.zip.disabled", true)]);
+    assert_eq!(env.mundos().await, v);
+    assert_eq!(env.contenido().await, v);
+    assert!(packs.join("a.zip.disabled/pack.mcmeta").is_file());
 }
 
 /// Choque de nombre: con `a.zip` y `.disabled/a.zip` a la vez gana el activo
@@ -256,8 +348,14 @@ async fn con_activo_y_desactivado_a_la_vez_gana_el_activo() {
 #[derive(Debug, Clone, Copy)]
 enum Forma {
     Activo,
+    /// `.disabled/<n>`.
     Subcarpeta,
+    /// `<n>.disabled`: desactivado si es archivo; si es carpeta, el juego la
+    /// carga y es el datapack activo `<n>.disabled`.
     Sufijo,
+    /// `.disabled/<n>.disabled` (solo carpetas: así lo dejaban las versiones
+    /// anteriores al desactivar desde Mundos una carpeta `<n>.disabled`).
+    SubcarpetaSufijo,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -285,7 +383,8 @@ fn forma() -> impl Strategy<Value = Forma> {
     prop_oneof![
         Just(Forma::Activo),
         Just(Forma::Subcarpeta),
-        Just(Forma::Sufijo)
+        Just(Forma::Sufijo),
+        Just(Forma::SubcarpetaSufijo)
     ]
 }
 
@@ -302,7 +401,9 @@ fn op(n: usize) -> impl Strategy<Value = Op> {
 
 /// 1 a 3 packs (zip o carpeta, en cualquier forma) y 1 a 12 cambios.
 fn caso() -> impl Strategy<Value = (Vec<(bool, Forma)>, Vec<Op>)> {
-    prop::collection::vec((any::<bool>(), forma()), 1..=3).prop_flat_map(|packs| {
+    let pack =
+        (any::<bool>(), forma()).prop_map(|(c, f)| (c || matches!(f, Forma::SubcarpetaSufijo), f));
+    prop::collection::vec(pack, 1..=3).prop_flat_map(|packs| {
         let n = packs.len();
         (Just(packs), prop::collection::vec(op(n), 1..=12))
     })
@@ -329,10 +430,12 @@ fn mundos_y_contenido_ven_lo_mismo_tras_cualquier_cambio() {
             let mut modelo: Vec<(String, bool)> = Vec::new();
             for (i, (es_carpeta, f)) in packs_ini.iter().enumerate() {
                 let n = nombre(i, *es_carpeta);
+                let sufijo = format!("{n}.disabled");
                 let ruta = match f {
                     Forma::Activo => packs.join(&n),
                     Forma::Subcarpeta => packs.join(".disabled").join(&n),
-                    Forma::Sufijo => packs.join(format!("{n}.disabled")),
+                    Forma::Sufijo => packs.join(&sufijo),
+                    Forma::SubcarpetaSufijo => packs.join(".disabled").join(&sufijo),
                 };
                 fs::create_dir_all(ruta.parent().unwrap()).unwrap();
                 if *es_carpeta {
@@ -340,7 +443,12 @@ fn mundos_y_contenido_ven_lo_mismo_tras_cualquier_cambio() {
                 } else {
                     fs::write(&ruta, b"zip").unwrap();
                 }
-                modelo.push((n, matches!(f, Forma::Activo)));
+                modelo.push(match (f, es_carpeta) {
+                    (Forma::Activo, _) => (n, true),
+                    (Forma::Subcarpeta, _) | (Forma::Sufijo, false) => (n, false),
+                    (Forma::Sufijo, true) => (sufijo, true),
+                    (Forma::SubcarpetaSufijo, _) => (sufijo, false),
+                });
             }
             let poner = |api: Api, n: &str, enabled: bool| match api {
                 Api::Mundos => rt.block_on(env.por_mundos(n, enabled)),
@@ -385,22 +493,26 @@ fn mundos_y_contenido_ven_lo_mismo_tras_cualquier_cambio() {
         .unwrap();
 }
 
-/// Las dos formas desactivadas a la vez cuentan como un solo datapack, y
-/// activarlo saca primero el de `.disabled/`.
+/// Las dos formas desactivadas a la vez cuentan como un solo datapack: las
+/// dos vistas enseñan la de `.disabled/` y activarlo saca esa.
 #[tokio::test]
 async fn dos_copias_desactivadas_son_un_solo_datapack() {
     let env = Env::new().await;
     let packs = env.packs_vacios();
-    carpeta(&packs.join(".disabled/b"));
-    carpeta(&packs.join("b.disabled"));
-    let apagado = vista(&[("b", false)]);
+    fs::create_dir_all(packs.join(".disabled")).unwrap();
+    fs::write(packs.join(".disabled/a.zip"), b"sub").unwrap();
+    fs::write(packs.join("a.zip.disabled"), b"sufijo").unwrap();
+    let apagado = vista(&[("a.zip", false)]);
     assert_eq!(env.mundos().await, apagado);
     assert_eq!(env.contenido().await, apagado);
+    let tam_mundos = env.core.list_datapacks(&env.id, MUNDO).await.unwrap()[0].size_bytes;
+    let tam_contenido = env.content.list(&env.id).await.unwrap()[0].size;
+    assert_eq!((tam_mundos, tam_contenido), (3, 3));
 
-    env.por_contenido("b", true).await.unwrap();
-    assert!(packs.join("b/pack.mcmeta").is_file());
-    assert!(!packs.join(".disabled/b").exists());
-    let activo = vista(&[("b", true)]);
+    env.por_contenido("a.zip", true).await.unwrap();
+    assert_eq!(fs::read(packs.join("a.zip")).unwrap(), b"sub");
+    assert!(!packs.join(".disabled/a.zip").exists());
+    let activo = vista(&[("a.zip", true)]);
     assert_eq!(env.mundos().await, activo);
     assert_eq!(env.contenido().await, activo);
 }

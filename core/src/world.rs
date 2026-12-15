@@ -25,8 +25,8 @@ const LEVEL_DAT: &str = "level.dat";
 /// Subcarpeta de `datapacks/` donde viven los desactivados (también para Contenido).
 pub(crate) const DISABLED_DIR: &str = ".disabled";
 /// Forma antigua de un datapack desactivado (`<nombre>.disabled`), la que
-/// escribía Contenido. Se lee y se reactiva, pero no se escribe: Minecraft
-/// carga una carpeta llamada así.
+/// escribía Contenido. Solo cuenta en un archivo: Minecraft lo ignora, pero
+/// carga una carpeta llamada así, que por eso es un datapack activo más.
 const DISABLED_SUFFIX: &str = ".disabled";
 /// Tope de `level.dat` descomprimido (los reales pesan unos KB).
 const MAX_LEVEL_BYTES: u64 = 64 * 1024 * 1024;
@@ -294,7 +294,7 @@ impl Core {
     }
 
     /// Activa o desactiva un datapack moviéndolo desde/hacia `datapacks/.disabled/`.
-    /// Reactiva también la forma antigua `<nombre>.disabled`.
+    /// Reactiva también la forma antigua (el archivo `<nombre>.disabled`).
     pub async fn set_datapack_enabled(
         &self,
         instance_id: &str,
@@ -307,13 +307,11 @@ impl Core {
         let name = datapack_name(name)?;
         blocking(move || {
             let active = packs.join(&name);
-            let [subdir, suffix] = datapack_disabled_paths(&packs, &name);
-            let off = [&subdir, &suffix].into_iter().find(|p| exists(p));
-            match (enabled, exists(&active), off) {
+            match (enabled, exists(&active), datapack_off(&packs, &name)) {
                 // El activo gana: ya está en el estado pedido.
                 (true, true, _) => Ok(()),
                 (true, false, Some(from)) => {
-                    fs::rename(from, &active).map_err(|e| Error::io(from, e))
+                    fs::rename(&from, &active).map_err(|e| Error::io(&from, e))
                 }
                 (false, false, Some(_)) => Ok(()),
                 (_, false, None) => Err(no_datapack(&name)),
@@ -321,9 +319,10 @@ impl Core {
                     "ya existe una copia desactivada del datapack {name}"
                 ))),
                 (false, true, None) => {
+                    let [to, _] = datapack_disabled_paths(&packs, &name);
                     fs::create_dir_all(packs.join(DISABLED_DIR))
                         .map_err(|e| Error::io(&packs, e))?;
-                    fs::rename(&active, &subdir).map_err(|e| Error::io(&active, e))
+                    fs::rename(&active, &to).map_err(|e| Error::io(&active, e))
                 }
             }
         })
@@ -336,8 +335,8 @@ impl Core {
         self.ensure_instance_stopped(instance_id).await?;
         let name = datapack_name(name)?;
         blocking(move || {
-            let [subdir, suffix] = datapack_disabled_paths(&packs, &name);
-            for path in [packs.join(&name), subdir, suffix] {
+            let off = datapack_off(&packs, &name);
+            for path in std::iter::once(packs.join(&name)).chain(off) {
                 match fs::symlink_metadata(&path) {
                     Ok(m) if m.is_dir() => {
                         return fs::remove_dir_all(&path).map_err(|e| Error::io(&path, e));
@@ -380,8 +379,7 @@ impl Core {
                     source.display()
                 )));
             }
-            let [subdir, suffix] = datapack_disabled_paths(&packs, &name);
-            if exists(&packs.join(&name)) || exists(&subdir) || exists(&suffix) {
+            if exists(&packs.join(&name)) || datapack_off(&packs, &name).is_some() {
                 return Err(Error::InvalidInput(format!(
                     "ya existe un datapack llamado {name}"
                 )));
@@ -730,11 +728,23 @@ pub(crate) fn datapack_disabled_paths(packs: &Path, name: &str) -> [PathBuf; 2] 
     ]
 }
 
-/// Nombre de un datapack tal como se lista (sin `.disabled`), validado.
+/// La copia desactivada del datapack `name` que hay en disco, si la hay:
+/// primero `.disabled/<name>` y luego el archivo `<name>.disabled`, si es un
+/// `.zip` (lo mismo que enseña [`list_packs`]).
+pub(crate) fn datapack_off(packs: &Path, name: &str) -> Option<PathBuf> {
+    let [subdir, suffix] = datapack_disabled_paths(packs, name);
+    if exists(&subdir) {
+        return Some(subdir);
+    }
+    let old = name.to_ascii_lowercase().ends_with(".zip")
+        && fs::metadata(&suffix).is_ok_and(|m| m.is_file());
+    old.then_some(suffix)
+}
+
+/// Nombre de un datapack tal como se lista, validado.
 fn datapack_name(name: &str) -> Result<String> {
     let name = single_segment(name)?;
-    let name = name.strip_suffix(DISABLED_SUFFIX).unwrap_or(name);
-    if name.is_empty() || name.starts_with('.') {
+    if name.starts_with('.') {
         return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
     }
     Ok(name.to_owned())
@@ -763,6 +773,7 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// Datapacks de `dir`; `enabled` es `false` cuando `dir` es `datapacks/.disabled/`.
 fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -775,18 +786,20 @@ fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
         let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        // `<nombre>.disabled`: la forma antigua de desactivado.
-        let (name, enabled) = match file.strip_suffix(DISABLED_SUFFIX) {
-            Some(base) => (base.to_owned(), false),
-            None => (file, enabled),
-        };
-        if name.starts_with('.') || name.is_empty() {
-            continue;
-        }
         let Ok(meta) = fs::metadata(entry.path()) else {
             continue;
         };
         let is_dir = meta.is_dir();
+        // Un archivo `<nombre>.disabled` en `datapacks/` es la forma antigua de
+        // desactivado. Una carpeta así la carga el juego, y en `.disabled/`
+        // todo va con el nombre que tiene en disco.
+        let (name, enabled) = match file.strip_suffix(DISABLED_SUFFIX) {
+            Some(base) if enabled && !is_dir => (base.to_owned(), false),
+            _ => (file, enabled),
+        };
+        if name.starts_with('.') || name.is_empty() {
+            continue;
+        }
         if !is_dir && !(meta.is_file() && name.to_ascii_lowercase().ends_with(".zip")) {
             continue;
         }
