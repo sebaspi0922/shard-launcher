@@ -7,10 +7,13 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::*;
+
 use std::rc::Rc;
 
-use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
-use shard_ui::controller::{Actions, Controller};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
@@ -20,15 +23,6 @@ use shard_ui::worlds::Worlds;
 use shard_ui::{InstanceTab, MainWindow, ScreenshotsState, WorldsState};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 const ID: &str = "survival-amigos";
 
@@ -64,18 +58,6 @@ fn open(a: &App, tab: InstanceTab) {
     settle();
 }
 
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
-}
-
 /// Botón (o segmento) con ese nombre accesible.
 fn button(ui: &MainWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label)
@@ -93,13 +75,6 @@ fn key(ui: &MainWindow, text: impl Into<slint::SharedString>) {
     let t = text.into();
     ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
     ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
-}
-
-fn type_text(ui: &MainWindow, text: &str) {
-    for ch in text.chars() {
-        key(ui, ch.to_string());
-    }
-    settle();
 }
 
 fn fail(kind: &str, message: &str) -> Failure {
