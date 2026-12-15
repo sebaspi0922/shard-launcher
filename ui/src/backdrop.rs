@@ -54,68 +54,175 @@ fn box_sizes(sigma: f64) -> [usize; 3] {
     out
 }
 
-/// Una pasada de caja horizontal sobre `src` (canales RGB intercalados),
-/// con los bordes extendidos (`TileMode.clamp`).
-fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, radius: usize) {
-    let r = radius as isize;
+/// Una pasada de caja horizontal sobre una fila `src` (canales RGB
+/// intercalados), con los bordes extendidos (`TileMode.clamp`). Las sumas
+/// van en el mismo orden que siempre (la ventana inicial de izquierda a
+/// derecha y luego `acc += entra - sale`), así que el resultado no cambia
+/// ni un bit; solo los bordes llevan el recorte de índices.
+fn box_fila(src: &[f32], dst: &mut [f32], radius: usize) {
+    let w = src.len() / 3;
     let norm = 1.0 / (2 * radius + 1) as f32;
-    for y in 0..h {
-        let row = &src[y * w * 3..(y + 1) * w * 3];
-        let out = &mut dst[y * w * 3..(y + 1) * w * 3];
-        let at = |x: isize, c: usize| row[(x.clamp(0, w as isize - 1) as usize) * 3 + c];
-        let mut acc = [0f32; 3];
+    let mut acc = [0f32; 3];
+    for i in 0..=2 * radius {
+        let x = i.saturating_sub(radius).min(w - 1);
         for (c, a) in acc.iter_mut().enumerate() {
-            for x in -r..=r {
-                *a += at(x, c);
+            *a += src[x * 3 + c];
+        }
+    }
+    // Donde ni el que entra ni el que sale necesitan recorte: `a..b`.
+    let (a, b) = if w > 2 * radius + 1 { (radius, w - radius - 1) } else { (w, w) };
+    let borde = |x: usize, acc: &mut [f32; 3], out: &mut [f32]| {
+        let (hi, lo) = ((x + radius + 1).min(w - 1), x.saturating_sub(radius));
+        for c in 0..3 {
+            out[x * 3 + c] = acc[c] * norm;
+            acc[c] += src[hi * 3 + c] - src[lo * 3 + c];
+        }
+    };
+    for x in 0..a {
+        borde(x, &mut acc, dst);
+    }
+    if a < b {
+        let sale = src[(a - radius) * 3..].chunks_exact(3);
+        let entra = src[(a + radius + 1) * 3..].chunks_exact(3);
+        for ((o, e), s) in dst[a * 3..b * 3].chunks_exact_mut(3).zip(entra).zip(sale) {
+            for c in 0..3 {
+                o[c] = acc[c] * norm;
+                acc[c] += e[c] - s[c];
             }
         }
-        for x in 0..w as isize {
-            for c in 0..3 {
-                out[x as usize * 3 + c] = acc[c] * norm;
-                acc[c] += at(x + r + 1, c) - at(x - r, c);
-            }
+    }
+    for x in b..w {
+        borde(x, &mut acc, dst);
+    }
+}
+
+/// Pasada vertical de una franja de columnas, con un acumulador por columna
+/// y canal. Cada elemento suma en el mismo orden que la pasada horizontal
+/// sobre la imagen traspuesta, pero las filas se leen y se escriben seguidas.
+/// `src[y]` y `dst[y]` son el trozo de la franja en la fila `y`.
+fn box_columnas(src: &[&mut [f32]], dst: &mut [&mut [f32]], radius: usize) {
+    let h = src.len();
+    let norm = 1.0 / (2 * radius + 1) as f32;
+    let mut acc = vec![0f32; src[0].len()];
+    for i in 0..=2 * radius {
+        for (a, v) in acc.iter_mut().zip(src[i.saturating_sub(radius).min(h - 1)].iter()) {
+            *a += v;
+        }
+    }
+    for (y, out) in dst.iter_mut().enumerate() {
+        let entra = &*src[(y + radius + 1).min(h - 1)];
+        let sale = &*src[y.saturating_sub(radius)];
+        for (((o, a), e), s) in out.iter_mut().zip(acc.iter_mut()).zip(entra).zip(sale) {
+            *o = *a * norm;
+            *a += e - s;
         }
     }
 }
 
-fn transpose(src: &[f32], w: usize, h: usize) -> Vec<f32> {
-    let mut out = vec![0f32; src.len()];
-    for y in 0..h {
-        for x in 0..w {
-            for c in 0..3 {
-                out[(x * h + y) * 3 + c] = src[(y * w + x) * 3 + c];
+/// Las tres pasadas horizontales de las filas `px` (RGBA) de una imagen de
+/// ancho `w`, fila a fila (cada una cabe en la caché): `a` y `b` son
+/// búferes de trabajo de las mismas filas; el resultado queda en `b`.
+fn filas_horizontales(px: &[u8], a: &mut [f32], b: &mut [f32], w: usize, radios: [usize; 3]) {
+    for ((px, a), b) in px.chunks_exact(w * 4).zip(a.chunks_exact_mut(w * 3)).zip(b.chunks_exact_mut(w * 3)) {
+        for (c, a) in px.as_chunks::<4>().0.iter().zip(a.chunks_exact_mut(3)) {
+            a.copy_from_slice(&[c[0] as f32, c[1] as f32, c[2] as f32]);
+        }
+        box_fila(a, b, radios[0]);
+        box_fila(b, a, radios[1]);
+        box_fila(a, b, radios[2]);
+    }
+}
+
+/// Las tres pasadas verticales de una franja de columnas, que parten de `b`,
+/// y el paso de vuelta a bytes en `px`. Las columnas no dependen unas de
+/// otras, así que cada franja va por su cuenta. El resultado queda en `px`.
+fn franja_vertical(b: &mut [&mut [f32]], a: &mut [&mut [f32]], px: &mut [&mut [u8]], radios: [usize; 3]) {
+    box_columnas(b, a, radios[0]);
+    box_columnas(a, b, radios[1]);
+    box_columnas(b, a, radios[2]);
+    for (a, px) in a.iter().zip(px.iter_mut()) {
+        for (c, a) in px.as_chunks_mut::<4>().0.iter_mut().zip(a.chunks_exact(3)) {
+            for k in 0..3 {
+                c[k] = a[k].round().clamp(0.0, 255.0) as u8;
             }
+            c[3] = 255;
         }
     }
-    out
+}
+
+/// Parte las filas (de `w` píxeles de `n` elementos) de `buf` en `franjas`
+/// franjas de `ancho` píxeles: para cada una, su trozo de cada fila.
+fn en_franjas<T>(buf: &mut [T], w: usize, n: usize, franjas: usize, ancho: usize) -> Vec<Vec<&mut [T]>> {
+    let mut trozos: Vec<Vec<&mut [T]>> = (0..franjas).map(|_| Vec::new()).collect();
+    for fila in buf.chunks_exact_mut(w * n) {
+        let mut resto = fila;
+        for t in trozos.iter_mut() {
+            let (cabeza, cola) = resto.split_at_mut((ancho * n).min(resto.len()));
+            t.push(cabeza);
+            resto = cola;
+        }
+    }
+    trozos
+}
+
+/// Hilos que merece repartir el desenfoque de `w`×`h` píxeles: a una imagen
+/// chica no le compensa lanzar ninguno.
+fn hilos_para(w: usize, h: usize) -> usize {
+    if w * h < 1 << 16 {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(1, |n| n.get()).min(h / 8).min(w / 8).max(1)
 }
 
 /// Desenfoque gaussiano (aprox. de tres cajas) de una imagen opaca.
 pub fn blur(p: &mut Pixels, sigma: f64) {
-    if sigma <= 0.5 {
+    blur_con_hilos(p, sigma, hilos_para(p.w, p.h));
+}
+
+/// Como `blur`, con las filas y las franjas de columnas repartidas en
+/// `hilos` hilos. Cada elemento se suma en el mismo orden sea cual sea el
+/// reparto: el resultado no depende de `hilos`.
+fn blur_con_hilos(p: &mut Pixels, sigma: f64, hilos: usize) {
+    if sigma <= 0.5 || p.w == 0 || p.h == 0 {
         return;
     }
     let (w, h) = (p.w, p.h);
-    let mut a: Vec<f32> = p.px.as_chunks::<4>().0.iter().flat_map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
-    let mut b = vec![0f32; a.len()];
-    let sizes = box_sizes(sigma);
-    for s in sizes {
-        box_pass(&a, &mut b, w, h, (s - 1) / 2);
-        std::mem::swap(&mut a, &mut b);
-    }
-    let mut t = transpose(&a, w, h);
-    let mut u = vec![0f32; t.len()];
-    for s in sizes {
-        box_pass(&t, &mut u, h, w, (s - 1) / 2);
-        std::mem::swap(&mut t, &mut u);
-    }
-    let a = transpose(&t, h, w);
-    for (i, c) in p.px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        for k in 0..3 {
-            c[k] = a[i * 3 + k].round().clamp(0.0, 255.0) as u8;
+    let radios = box_sizes(sigma).map(|s| (s - 1) / 2);
+    // Solo dos búferes: cada pasada lee de uno y escribe en el otro.
+    let mut a = vec![0f32; w * h * 3];
+    let mut b = vec![0f32; w * h * 3];
+    let hilos = hilos.clamp(1, h.min(w));
+
+    // Horizontal: las filas son independientes; cada hilo, un grupo de filas.
+    let filas = h.div_ceil(hilos);
+    std::thread::scope(|sc| {
+        let trozos = p.px.chunks(filas * w * 4).zip(a.chunks_mut(filas * w * 3)).zip(b.chunks_mut(filas * w * 3));
+        for ((px, a), b) in trozos {
+            if hilos == 1 {
+                filas_horizontales(px, a, b, w, radios);
+            } else {
+                sc.spawn(move || filas_horizontales(px, a, b, w, radios));
+            }
         }
-        c[3] = 255;
-    }
+    });
+
+    // Vertical: las columnas son independientes; cada hilo, una franja.
+    let ancho = w.div_ceil(hilos);
+    let trozos_b = en_franjas(&mut b, w, 3, hilos, ancho);
+    let trozos_a = en_franjas(&mut a, w, 3, hilos, ancho);
+    let trozos_px = en_franjas(&mut p.px, w, 4, hilos, ancho);
+    std::thread::scope(|sc| {
+        for ((mut b, mut a), mut px) in trozos_b.into_iter().zip(trozos_a).zip(trozos_px) {
+            if b[0].is_empty() {
+                continue;
+            }
+            if hilos == 1 {
+                franja_vertical(&mut b, &mut a, &mut px, radios);
+            } else {
+                sc.spawn(move || franja_vertical(&mut b, &mut a, &mut px, radios));
+            }
+        }
+    });
 }
 
 /// Paisaje de fondo del estilo «landscape» a pantalla completa.
@@ -141,8 +248,8 @@ pub fn photo(path: &Path, w: f64, h: f64, scale: f64, sigma: f64) -> Result<Pixe
     let k = (pw as f64 / iw).max(ph as f64 / ih);
     let (cw, ch) = ((pw as f64 / k).round().max(1.0) as u32, (ph as f64 / k).round().max(1.0) as u32);
     let (cx, cy) = ((img.width().saturating_sub(cw)) / 2, (img.height().saturating_sub(ch)) / 2);
-    let crop = image::imageops::crop_imm(&img, cx, cy, cw.min(img.width()), ch.min(img.height())).to_image();
-    let out = image::imageops::resize(&crop, pw, ph, image::imageops::FilterType::Triangle);
+    let crop = image::imageops::crop_imm(&img, cx, cy, cw.min(img.width()), ch.min(img.height()));
+    let out = image::imageops::resize(&*crop, pw, ph, image::imageops::FilterType::Triangle);
     let mut p = Pixels { w: pw as usize, h: ph as usize, px: out.into_raw() };
     // Lo transparente se ve sobre el fondo profundo (aquí, negro).
     for c in p.px.as_chunks_mut::<4>().0.iter_mut() {
@@ -602,6 +709,173 @@ mod tests {
         assert_eq!(row[39], 255);
         assert!((100..156).contains(&row[19]) || (100..156).contains(&row[20]), "{row:?}");
         assert!(row.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    // --- Desenfoque: igual al bit que el de antes de repartirlo en hilos ---
+
+    /// El desenfoque de antes (cinco búferes, dos transposiciones, un
+    /// recorte de índices en cada lectura), tal cual: referencia para
+    /// comprobar que el nuevo da exactamente los mismos bytes.
+    fn box_pass_viejo(src: &[f32], dst: &mut [f32], w: usize, h: usize, radius: usize) {
+        let r = radius as isize;
+        let norm = 1.0 / (2 * radius + 1) as f32;
+        for y in 0..h {
+            let row = &src[y * w * 3..(y + 1) * w * 3];
+            let out = &mut dst[y * w * 3..(y + 1) * w * 3];
+            let at = |x: isize, c: usize| row[(x.clamp(0, w as isize - 1) as usize) * 3 + c];
+            let mut acc = [0f32; 3];
+            for (c, a) in acc.iter_mut().enumerate() {
+                for x in -r..=r {
+                    *a += at(x, c);
+                }
+            }
+            for x in 0..w as isize {
+                for c in 0..3 {
+                    out[x as usize * 3 + c] = acc[c] * norm;
+                    acc[c] += at(x + r + 1, c) - at(x - r, c);
+                }
+            }
+        }
+    }
+
+    fn transpose_viejo(src: &[f32], w: usize, h: usize) -> Vec<f32> {
+        let mut out = vec![0f32; src.len()];
+        for y in 0..h {
+            for x in 0..w {
+                for c in 0..3 {
+                    out[(x * h + y) * 3 + c] = src[(y * w + x) * 3 + c];
+                }
+            }
+        }
+        out
+    }
+
+    fn blur_viejo(p: &mut Pixels, sigma: f64) {
+        if sigma <= 0.5 {
+            return;
+        }
+        let (w, h) = (p.w, p.h);
+        let mut a: Vec<f32> = p.px.as_chunks::<4>().0.iter().flat_map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
+        let mut b = vec![0f32; a.len()];
+        let sizes = box_sizes(sigma);
+        for s in sizes {
+            box_pass_viejo(&a, &mut b, w, h, (s - 1) / 2);
+            std::mem::swap(&mut a, &mut b);
+        }
+        let mut t = transpose_viejo(&a, w, h);
+        let mut u = vec![0f32; t.len()];
+        for s in sizes {
+            box_pass_viejo(&t, &mut u, h, w, (s - 1) / 2);
+            std::mem::swap(&mut t, &mut u);
+        }
+        let a = transpose_viejo(&t, h, w);
+        for (i, c) in p.px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            for k in 0..3 {
+                c[k] = a[i * 3 + k].round().clamp(0.0, 255.0) as u8;
+            }
+            c[3] = 255;
+        }
+    }
+
+    /// La foto de antes (con la copia del recorte) y el desenfoque viejo.
+    fn photo_de_referencia(path: &Path, w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
+        let img = image::ImageReader::open(path).unwrap().with_guessed_format().unwrap().decode().unwrap().to_rgba8();
+        let (pw, ph) = (physical(w, scale) as u32, physical(h, scale) as u32);
+        let (iw, ih) = (img.width() as f64, img.height() as f64);
+        let k = (pw as f64 / iw).max(ph as f64 / ih);
+        let (cw, ch) = ((pw as f64 / k).round().max(1.0) as u32, (ph as f64 / k).round().max(1.0) as u32);
+        let (cx, cy) = ((img.width().saturating_sub(cw)) / 2, (img.height().saturating_sub(ch)) / 2);
+        let crop = image::imageops::crop_imm(&img, cx, cy, cw.min(img.width()), ch.min(img.height())).to_image();
+        let out = image::imageops::resize(&crop, pw, ph, image::imageops::FilterType::Triangle);
+        let mut p = Pixels { w: pw as usize, h: ph as usize, px: out.into_raw() };
+        for c in p.px.as_chunks_mut::<4>().0.iter_mut() {
+            let a = c[3] as u32;
+            for v in &mut c[..3] {
+                *v = (*v as u32 * a / 255) as u8;
+            }
+            c[3] = 255;
+        }
+        blur_viejo(&mut p, sigma * scale);
+        p
+    }
+
+    /// Píxeles RGBA (con alfa cualquiera) a partir de una semilla.
+    fn pixeles_al_azar(w: usize, h: usize, semilla: u64) -> Pixels {
+        let mut x = semilla | 1;
+        let px = (0..w * h * 4)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect();
+        Pixels { w, h, px }
+    }
+
+    fn config(cases: u32) -> proptest::test_runner::Config {
+        proptest::test_runner::Config {
+            cases,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Default::default()
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(config(48))]
+
+        /// Para cualquier tamaño, sigma, píxeles y reparto en hilos, el
+        /// desenfoque da los mismos bytes que el de referencia y es opaco.
+        #[test]
+        fn el_desenfoque_nuevo_es_el_viejo_al_bit(
+            w in 1usize..300,
+            h in 1usize..300,
+            sigma in 0.0f64..60.0,
+            semilla in proptest::prelude::any::<u64>(),
+            hilos in 1usize..9,
+        ) {
+            let base = pixeles_al_azar(w, h, semilla);
+            let mut viejo = Pixels { w, h, px: base.px.clone() };
+            blur_viejo(&mut viejo, sigma);
+            let mut nuevo = Pixels { w, h, px: base.px };
+            blur_con_hilos(&mut nuevo, sigma, hilos);
+            proptest::prop_assert!(viejo.px == nuevo.px, "{w}x{h} σ={sigma} hilos={hilos}");
+            if sigma > 0.5 {
+                proptest::prop_assert!(nuevo.px.as_chunks::<4>().0.iter().all(|c| c[3] == 255));
+            }
+        }
+    }
+
+    #[test]
+    fn el_desenfoque_publico_es_el_viejo_en_imagenes_grandes() {
+        // Por encima del umbral de hilos y con radios mayores que la imagen
+        // en una dimensión (la caja no cabe y se recorta por los dos lados).
+        for (w, h, sigma) in [(400, 300, 24.0), (700, 40, 30.0), (30, 700, 30.0), (1, 500, 5.0), (500, 1, 5.0), (301, 223, 9.5)] {
+            let base = pixeles_al_azar(w, h, (w * 31 + h) as u64);
+            let mut viejo = Pixels { w, h, px: base.px.clone() };
+            blur_viejo(&mut viejo, sigma);
+            let mut nuevo = Pixels { w, h, px: base.px };
+            blur(&mut nuevo, sigma);
+            assert!(viejo.px == nuevo.px, "{w}x{h} σ={sigma}");
+        }
+    }
+
+    #[test]
+    fn la_foto_es_la_de_antes_al_bit() {
+        let dir = tempfile::tempdir().unwrap();
+        // Varias formas de imagen: más ancha, más alta y menor que la ventana.
+        for (i, (iw, ih)) in [(640u32, 360u32), (200, 500), (50, 40)].into_iter().enumerate() {
+            let img = pixeles_al_azar(iw as usize, ih as usize, 7 + i as u64);
+            let ruta = dir.path().join(format!("foto{i}.png"));
+            image::RgbaImage::from_raw(iw, ih, img.px).unwrap().save(&ruta).unwrap();
+            for (w, h, scale, sigma) in [(320.0, 200.0, 1.0, 6.0), (150.0, 220.0, 1.5, 3.0), (400.0, 120.0, 1.0, 0.0)] {
+                let viejo = photo_de_referencia(&ruta, w, h, scale, sigma);
+                let nuevo = photo(&ruta, w, h, scale, sigma).unwrap();
+                assert_eq!((viejo.w, viejo.h), (nuevo.w, nuevo.h));
+                assert!(viejo.px == nuevo.px, "{iw}x{ih} en {w}x{h} a {scale}x σ={sigma}");
+            }
+        }
     }
 
     #[test]
