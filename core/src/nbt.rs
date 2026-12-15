@@ -12,12 +12,19 @@ const MAX_DEPTH: usize = 128;
 
 /// Elementos de lista y entradas de compuesto que se admiten en total. Cada
 /// elemento pasa a ser un `fastnbt::Value` (56 bytes) o, en `servers.dat`, un
-/// `DatServer` (también 56) y cada entrada, una clave y un valor (80 más la
-/// tabla): con este tope la mayor reserva es de unos 15 MB (el `Vec` de una
-/// lista crece al doble) o 45 MB (la tabla de un compuesto). Un level.dat real
-/// tiene unos miles de elementos; el de un mundo con muchos datapacks, algunas
-/// decenas de miles.
-const MAX_ELEMENTOS: u32 = 1 << 18;
+/// `DatServer` (también 56): una lista con el tope entero se reserva de una vez
+/// (medido con el fuzzer: `malloc(58720256)`, 56 MiB, por debajo de los 64 MB
+/// que se permiten por reserva). Un level.dat de vanilla tiene unos miles de
+/// elementos y uno con muchos datapacks, algunas decenas de miles; el de Forge
+/// (1.7.10 a 1.16) guarda cada id de cada registro como un compuesto `{K, V}`,
+/// 3 elementos por id: el tope da para unos 350 000 ids, y la prueba de
+/// `world.rs` lee un mundo con 100 000. No se ha medido con un pack real.
+const MAX_ELEMENTOS: u32 = 1 << 20;
+
+/// Entradas que admite un solo compuesto. Su tabla guarda cada clave y cada
+/// valor (80 bytes) y se reserva con huecos de más: con 2^18 entradas son unos
+/// 42 MB de una sola vez, con el doble serían 84.
+const MAX_ENTRADAS: u32 = 1 << 18;
 
 /// Por qué se deja de leer.
 enum Stop {
@@ -30,7 +37,7 @@ enum Stop {
 type Step<T> = Result<T, Stop>;
 
 enum Frame {
-    Compound,
+    Compound { entradas: u32 },
     List { tag: u8, left: u32 },
 }
 
@@ -92,7 +99,7 @@ impl Reader<'_> {
                 Ok(())
             }
             10 => {
-                stack.push(Frame::Compound);
+                stack.push(Frame::Compound { entradas: 0 });
                 Ok(())
             }
             11 => self.array(4),
@@ -123,11 +130,17 @@ fn walk(bytes: &[u8]) -> Step<()> {
     let mut elementos = 0u32;
     while let Some(top) = stack.last_mut() {
         let tag = match top {
-            Frame::Compound => {
+            Frame::Compound { entradas } => {
                 let tag = r.u8()?;
                 if tag == 0 {
                     stack.pop();
                     continue;
+                }
+                *entradas += 1;
+                if *entradas > MAX_ENTRADAS {
+                    return Err(Stop::Unsafe(format!(
+                        "compuesto NBT con más de {MAX_ENTRADAS} entradas"
+                    )));
                 }
                 r.string()?;
                 tag
@@ -215,8 +228,6 @@ mod tests {
         assert!(check(&lista_de_bytes(tope - 1)).is_ok());
         assert!(check(&lista_de_bytes(tope)).is_err());
         assert!(check(&lista_de_bytes(4_000_000)).is_err());
-        assert!(check(&campos_de_byte(tope)).is_ok());
-        assert!(check(&campos_de_byte(tope + 1)).is_err());
         // Una lista que declara más de lo que trae: lo mal formado no cuenta
         // como inseguro mientras no pase del tope.
         let mut corta = lista_de_bytes(10);
@@ -231,13 +242,35 @@ mod tests {
         // El total cuenta todos los contenedores, no cada uno por separado.
         let mitad = tope / 2 + 1;
         let mut b = vec![0x0a, 0, 0];
-        for nombre in [b'x', b'y'] {
+        for nombre in *b"xy" {
             b.extend_from_slice(&[0x09, 0, 1, nombre, 0x01]);
             b.extend_from_slice(&(mitad as i32).to_be_bytes());
             b.extend(std::iter::repeat_n(0, mitad));
         }
         b.push(0);
         assert!(check(&b).is_err());
+    }
+
+    /// La tabla de un compuesto se reserva entera: un solo compuesto con más de
+    /// `MAX_ENTRADAS` campos es error aunque el total quede lejos del tope, y
+    /// varios compuestos con menos sí se leen mientras el total no pase.
+    #[test]
+    fn un_compuesto_tiene_tope_de_entradas() {
+        let tope = MAX_ENTRADAS as usize;
+        assert!(check(&campos_de_byte(tope)).is_ok());
+        assert!(check(&campos_de_byte(tope + 1)).is_err());
+        // Tres compuestos hermanos con la mitad del tope cada uno: el total
+        // (3/2 del tope de entradas) cabe.
+        let mut b = vec![0x0a, 0, 0];
+        for nombre in *b"xyz" {
+            b.extend_from_slice(&[0x0a, 0, 1, nombre]);
+            for _ in 0..tope / 2 {
+                b.extend_from_slice(&[0x01, 0, 1, b'x', 0]);
+            }
+            b.push(0);
+        }
+        b.push(0);
+        assert!(check(&b).is_ok());
     }
 
     #[test]

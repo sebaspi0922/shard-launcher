@@ -1411,6 +1411,62 @@ mod tests {
         assert!(read_level(&path).is_ok());
     }
 
+    /// El `level.dat` de un mundo con Forge (1.7.10 a 1.16) guarda el mapa de
+    /// ids de cada registro como una lista de compuestos `{K, V}`: con un pack
+    /// grande son decenas de miles de ids, y se tiene que seguir leyendo, listar
+    /// y editar. 100 000 ids son 300 000 elementos para el tope de `nbt`.
+    #[tokio::test]
+    async fn level_dat_de_forge_con_muchos_ids_se_lee_y_se_edita() {
+        let ids = |prefijo: &str, n: usize| {
+            Value::List(
+                (0..n)
+                    .map(|i| nbt!({ "K": format!("{prefijo}:{i}"), "V": i as i32 }))
+                    .collect(),
+            )
+        };
+        let mut root = classic_level("Con Forge", 7);
+        let Value::Compound(raiz) = &mut root else {
+            unreachable!()
+        };
+        raiz.insert(
+            "FML".into(),
+            nbt!({
+                "LoadingModList": [{ "ModId": "forge", "ModVersion": "14.23.5.2860" }],
+                "Registries": {
+                    "minecraft:block": { "ids": ids("mod:bloque", 20_000) },
+                    "minecraft:item": { "ids": ids("mod:objeto", 80_000) }
+                }
+            }),
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core).await;
+        let saves = core.instance_game_dir(&id).unwrap().join("saves");
+        put_level(&saves.join("Forge"), &root);
+
+        let lista = core.list_worlds(&id).await.unwrap();
+        assert_eq!(lista.len(), 1);
+        assert_eq!(lista[0].error, None);
+        assert_eq!(lista[0].name, "Con Forge");
+        assert_eq!(
+            read_level(&saves.join("Forge").join(LEVEL_DAT)).unwrap(),
+            root
+        );
+        let editado = core
+            .update_world(
+                &id,
+                "Forge",
+                WorldPatch {
+                    difficulty: Some(Difficulty::Hard),
+                    ..WorldPatch::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(editado.error, None);
+        assert_eq!(editado.difficulty, Some(Difficulty::Hard));
+    }
+
     /// Un gzip de 17 MiB de ceros dentro de un array de bytes bien formado:
     /// descomprimido pasa de lo que se lee de un level.dat.
     #[test]

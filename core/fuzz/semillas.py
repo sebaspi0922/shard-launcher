@@ -37,13 +37,17 @@ for n,b in [("level_clasico",level),("servers",srv),("lista_end",mal_end),("long
 
 # gzip ya hecho, en modo 0 (mtime fijo: la semilla sale siempre igual).
 def gz(b): return gzip.compress(b, 9, mtime=0)
-TOPE = 1 << 18  # elementos que admite nbt::check (MAX_ELEMENTOS)
+TOPE = 1 << 20  # elementos que admite nbt::check en total (MAX_ELEMENTOS)
+ENTRADAS = 1 << 18  # entradas de un solo compuesto (MAX_ENTRADAS)
 def lista_bytes(n): return tag(10,"",comp([tag(9,"x",bytes([1])+i32(n)+bytes(n))]))
+def campos(n): return tag(10,"",comp([tag(1,"x",i8(0))]*n))
 def servidores_vacios(n): return tag(10,"",comp([tag(9,"servers",bytes([10])+i32(n)+bytes(n))]))
 for n,b in [("level_clasico",level),("servers",srv),
             ("bomba_lista",lista_bytes(4000000)),            # 4 M de bytes: 224 MB en Value
             ("bomba_servidores",servidores_vacios(4000000)),  # 4 M de DatServer
             ("lista_en_el_tope",lista_bytes(TOPE - 1)),       # lo más que se admite
             ("servidores_en_el_tope",servidores_vacios(TOPE - 1)),
+            ("campos_en_el_tope",campos(ENTRADAS)),           # la mayor tabla hash de un compuesto
+            ("bomba_campos",campos(ENTRADAS + 1)),            # una entrada de más
             ("bomba_ceros",bytes(64 * 1024 * 1024 + 1))]:     # 64 MiB: pasa del tope de MAX_LEVEL_BYTES
     open(os.path.join(out,n+"_gzip"),"wb").write(b"\0"+gz(b))

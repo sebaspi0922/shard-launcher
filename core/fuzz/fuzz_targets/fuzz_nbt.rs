@@ -9,12 +9,17 @@
 //! Eso solo lo prueban las semillas `*_gzip` (gzip de verdad en modo 0, con
 //! bombas incluidas): sin ellas el fuzzer no llega a un gzip válido.
 //!
-//! El tope de memoria lo ponen las banderas de libFuzzer, y coinciden con la
-//! ficha (una reserva de más de 64 MB es un fallo):
+//! El tope de memoria lo ponen las banderas de libFuzzer. Una reserva de más de
+//! 64 MB es un fallo (`-malloc_limit_mb`, como en la ficha). El límite de RSS
+//! es de 1024 y no de 512 porque este objetivo vive cerca de él sin que haya
+//! fuga: solo con cargar las semillas (las del tope descomprimen 1 MiB de NBT y
+//! levantan una lista de 56 MiB) ya pasa de 500 MB, y en una corrida larga el
+//! RSS sube todavía más. Con 512, una corrida larga da un falso
+//! `out-of-memory`.
 //!
 //! ```text
 //! cargo +nightly fuzz run fuzz_nbt corpus corpus_semilla/fuzz_nbt -- \
-//!     -max_total_time=600 -rss_limit_mb=512 -malloc_limit_mb=64 -max_len=65536
+//!     -max_total_time=600 -rss_limit_mb=1024 -malloc_limit_mb=64 -max_len=65536
 //! ```
 //!
 //! `corpus_semilla/fuzz_nbt` sale de `semillas.py` (el primer byte es el modo).
