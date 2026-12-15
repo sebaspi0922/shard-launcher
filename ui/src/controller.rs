@@ -725,7 +725,6 @@ impl Controller {
             status: home::status_line(&lang, st).into(),
             level: home::ping_level(st),
             online: st.is_some_and(|s| s.online),
-            has_favicon: favicon.is_some(),
             icon: favicon.unwrap_or_else(|| self.landscape(&s.address, 6.0, 34.0, 34.0)),
             can_join: instance.is_some() && !ls.busy() && !running,
             busy: ls.busy(),
