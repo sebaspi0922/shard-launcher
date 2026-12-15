@@ -345,15 +345,38 @@ impl Screenshots {
 /// [`ScreenshotActions`] contra el núcleo.
 pub struct CoreScreenshots(pub Backend);
 
+/// Lo máximo que se decodifica de una captura (RGBA): 8K UHD (7680×4320)
+/// cabe, un PNG de 601×65535 liso (157 MB) no.
+pub const MAX_CAPTURA: u64 = 128 << 20;
+
 /// Decodifica `path` y lo reduce a `max_width` de ancho (0 = sin reducir).
+/// `None` si no es una imagen o decodificada pasaría de [`MAX_CAPTURA`]. Una
+/// miniatura (`max_width` > 0) no pasa de
+/// [`MAX_DECODED`](crate::media::MAX_DECODED): una imagen muy alta se recorta
+/// por abajo.
 pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
-    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let img = if max_width > 0 && img.width() > max_width {
+    use image::ImageDecoder as _;
+    let mut dec = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let (w, h) = dec.dimensions();
+    if u64::from(w) * u64::from(h) * 4 > MAX_CAPTURA {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(2 * MAX_CAPTURA);
+    dec.set_limits(limits).ok()?;
+    let img = image::DynamicImage::from_decoder(dec).ok()?;
+    let mut img = if max_width > 0 && img.width() > max_width {
         let h = (u64::from(img.height()) * u64::from(max_width) / u64::from(img.width())).max(1) as u32;
         img.resize_exact(max_width, h, image::imageops::FilterType::Triangle)
     } else {
         img
     };
+    if max_width > 0 {
+        let rows = (crate::media::MAX_DECODED as u64 / (u64::from(img.width()) * 4)).max(1) as u32;
+        if img.height() > rows {
+            img = img.crop_imm(0, 0, img.width(), rows);
+        }
+    }
     let rgba = img.into_rgba8();
     Some(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()))
 }

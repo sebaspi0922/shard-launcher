@@ -87,6 +87,7 @@ fn los_favicons_tienen_tope() {
 
 /// Un favicon liso de 8192×8192 (1 bit) cabe en pocos KB pero ocuparía 256 MiB en
 /// RGBA: no se decodifica (o, si se decodificara, no pasaría de 16 MiB).
+/// Auxiliar (sin `#[test]`): la llama `las_caches_de_imagenes_tienen_tope`.
 fn un_favicon_enorme_no_se_decodifica() {
     let (_ui, ctl, _skins) = app();
     let mut png = Vec::new();
@@ -101,7 +102,11 @@ fn un_favicon_enorme_no_se_decodifica() {
     let bytes = ctl.favicon(&b64).map_or(0, |i| {
         i.size().width as usize * i.size().height as usize * 4
     });
-    assert!(bytes <= 16 << 20, "el favicon ocupa {bytes} bytes");
+    assert!(
+        bytes <= 16 << 20,
+        "el favicon ocupa {bytes} bytes (tope {})",
+        16 << 20
+    );
 }
 
 /// Fondos del visor de skins (`stage`): la caché guarda hasta 8 tamaños y no
