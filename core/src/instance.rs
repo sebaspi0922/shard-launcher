@@ -225,6 +225,11 @@ impl Core {
 
     /// Busca por id exacto, nombre (sin distinguir mayúsculas) o prefijo único de id.
     pub async fn find_instance(&self, query: &str) -> Result<Instance> {
+        // Todo id empieza por «»: con una consulta vacía (o solo espacios) la
+        // única instancia saldría como resuelta sin que nadie la haya pedido.
+        if query.trim().is_empty() {
+            return Err(Error::InstanceNotFound(query.to_owned()));
+        }
         // En discos que no distinguen mayúsculas (Windows, macOS) `Mismo` abre
         // la carpeta de `mismo`: solo cuenta como id si coincide tal cual.
         if single_segment(query).is_ok()
@@ -1335,6 +1340,42 @@ mod tests {
             }
         }
 
+        #[derive(Debug, Clone)]
+        enum ConsultaVacia {
+            Texto(&'static str),
+            Id(usize),
+            /// Los primeros `n` caracteres del id (`n = 0` es la consulta vacía).
+            Prefijo(usize, usize),
+            OtraCaja(usize),
+            Cualquiera(String),
+        }
+
+        fn consulta_vacia_o_parecida() -> impl Strategy<Value = ConsultaVacia> {
+            prop_oneof![
+                prop::sample::select(vec!["", " ", "  ", "\t", " \n ", "\u{a0}"])
+                    .prop_map(ConsultaVacia::Texto),
+                (0usize..6).prop_map(ConsultaVacia::Id),
+                ((0usize..6), 0usize..8).prop_map(|(i, n)| ConsultaVacia::Prefijo(i, n)),
+                (0usize..6).prop_map(ConsultaVacia::OtraCaja),
+                "\\PC{0,12}".prop_map(ConsultaVacia::Cualquiera),
+            ]
+        }
+
+        fn texto_vacio(c: &ConsultaVacia, todas: &[(String, String)]) -> String {
+            let elige = |i: &usize| (!todas.is_empty()).then(|| &todas[i % todas.len()]);
+            match c {
+                ConsultaVacia::Texto(t) => (*t).to_owned(),
+                ConsultaVacia::Id(i) => elige(i).map_or(String::new(), |(id, _)| id.clone()),
+                ConsultaVacia::Prefijo(i, n) => {
+                    elige(i).map_or(String::new(), |(id, _)| id.chars().take(*n).collect())
+                }
+                ConsultaVacia::OtraCaja(i) => {
+                    elige(i).map_or(String::new(), |(_, n)| n.to_uppercase())
+                }
+                ConsultaVacia::Cualquiera(t) => t.clone(),
+            }
+        }
+
         proptest! {
             #![proptest_config(config(48))]
 
@@ -1365,6 +1406,38 @@ mod tests {
                     (todas, q, real)
                 });
                 prop_assert_eq!(real, esperada(&todas, &q), "consulta {:?} entre {:?}", q, todas);
+            }
+
+            /// Una consulta vacía o de solo espacios nunca resuelve nada (todo id
+            /// empieza por «»). Cuando resuelve, es por id exacto, por nombre sin
+            /// distinguir mayúsculas o por un prefijo no vacío que solo encaja en una.
+            #[test]
+            fn consulta_vacia_no_resuelve_nada(
+                nombres in prop::collection::vec(nombre(), 0..5),
+                q in consulta_vacia_o_parecida(),
+            ) {
+                let (todas, q, real) = run(async {
+                    let dir = tempfile::tempdir().unwrap();
+                    let core = core(dir.path()).await;
+                    let todas = crear_todas(&core, &nombres).await;
+                    let q = texto_vacio(&q, &todas);
+                    let real = core.find_instance(&q).await;
+                    (todas, q, real)
+                });
+                if q.trim().is_empty() {
+                    prop_assert!(
+                        matches!(real, Err(Error::InstanceNotFound(_))),
+                        "consulta {:?} entre {:?}: {:?}", q, todas, real
+                    );
+                } else if let Ok(x) = real {
+                    let prefijos = todas.iter().filter(|(id, _)| id.starts_with(&q)).count();
+                    prop_assert!(
+                        q == x.id
+                            || x.name.eq_ignore_ascii_case(&q)
+                            || (x.id.starts_with(&q) && prefijos == 1),
+                        "consulta {:?} resolvió {:?} entre {:?}", q, x.id, todas
+                    );
+                }
             }
 
             /// B059: en un disco que no distingue mayúsculas, `Mismo` abre la carpeta de
