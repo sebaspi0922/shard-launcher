@@ -200,20 +200,9 @@ impl Core {
 
     pub async fn list_instances(&self) -> Result<Vec<Instance>> {
         let dir = self.paths().instances_dir();
-        let mut out = Vec::new();
-        let mut entries = match tokio::fs::read_dir(&dir).await {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-            Err(e) => return Err(Error::io(&dir, e)),
-        };
-        while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
-            let path = entry.path().join("instance.json");
-            match read_json::<Instance>(&path).await {
-                Ok(Some(i)) => out.push(i),
-                Ok(None) => {}
-                Err(e) => tracing::warn!(error = %e, "instancia ilegible"),
-            }
-        }
+        // Un solo salto al pool bloqueante: con cientos de instancias, un
+        // `await` de `tokio::fs` por archivo cuesta más que leerlo.
+        let mut out = blocking(move || leer_instancias(&dir)).await?;
         out.sort_by(|a, b| {
             b.last_played
                 .cmp(&a.last_played)
@@ -621,6 +610,33 @@ impl Core {
     }
 }
 
+/// Lee el `instance.json` de cada carpeta de `dir`, en el orden del disco.
+/// Sin carpeta o sin `instance.json`, se salta; uno ilegible se avisa y se salta.
+fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(Error::io(dir, e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(dir, e))?;
+        let path = entry.path().join("instance.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<Instance>(&bytes) {
+                Ok(i) => out.push(i),
+                Err(e) => {
+                    let e = Error::json(path.display().to_string(), e);
+                    tracing::warn!(error = %e, "instancia ilegible");
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(error = %Error::io(&path, e), "instancia ilegible"),
+        }
+    }
+    Ok(out)
+}
+
 /// Número desde el que seguir buscando id tras ver ocupado `candidate` (`base` o `base-N`).
 fn siguiente_n(base: &str, candidate: &str) -> u32 {
     candidate
@@ -742,6 +758,65 @@ mod tests {
             loader: LoaderKind::Fabric,
             loader_version: Some("0.19.3".into()),
         }
+    }
+
+    /// Guarda una instancia con nombre y última partida dadas.
+    async fn instancia(core: &Core, nombre: &str, jugada: Option<i64>) -> Instance {
+        let mut i = core
+            .create_instance(NewInstance {
+                name: nombre.into(),
+                game: fabric(),
+            })
+            .await
+            .unwrap();
+        i.last_played = jugada;
+        core.save_instance(&i).await.unwrap();
+        i
+    }
+
+    #[tokio::test]
+    async fn lista_sin_carpeta_de_instancias_es_vacia() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let _ = std::fs::remove_dir_all(core.paths().instances_dir());
+        assert!(core.list_instances().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn lista_ordena_por_ultima_partida_y_luego_por_nombre() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        instancia(&core, "zeta", None).await;
+        instancia(&core, "Beta", Some(10)).await;
+        instancia(&core, "alfa", Some(10)).await;
+        instancia(&core, "Reciente", Some(99)).await;
+        instancia(&core, "Árbol", None).await;
+        let nombres: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        // Más reciente primero; a igual fecha, por nombre sin mayúsculas (sin plegar tildes: «Árbol» va tras «zeta»).
+        assert_eq!(nombres, ["Reciente", "alfa", "Beta", "zeta", "Árbol"]);
+    }
+
+    #[tokio::test]
+    async fn lista_salta_lo_que_no_es_una_instancia_legible() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let buena = instancia(&core, "Buena", Some(5)).await;
+        let raiz = core.paths().instances_dir();
+        // JSON roto, carpeta vacía, archivo suelto y un `instance.json` que es una carpeta.
+        std::fs::create_dir_all(raiz.join("rota")).unwrap();
+        std::fs::write(raiz.join("rota/instance.json"), b"{ no es json").unwrap();
+        std::fs::create_dir_all(raiz.join("vacia")).unwrap();
+        std::fs::write(raiz.join("suelto.txt"), b"hola").unwrap();
+        std::fs::create_dir_all(raiz.join("carpeta/instance.json")).unwrap();
+        let lista = core.list_instances().await.unwrap();
+        assert_eq!(lista.len(), 1);
+        assert_eq!(lista[0].id, buena.id);
     }
 
     #[tokio::test]
