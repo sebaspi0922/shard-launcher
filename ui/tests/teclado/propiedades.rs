@@ -268,6 +268,9 @@ thread_local! {
 }
 
 /// El elemento cae dentro de la ventana (aunque ningún antepasado lo recorte).
+/// Red de seguridad: con un anillo desplazado a propósito (`x: -2000px`) en la
+/// página de Contenido, Tab no llegó a él y la propiedad pasó, así que esta
+/// comprobación no se ha visto fallar con una mutación.
 fn en_la_ventana(ui: &MainWindow, item: &ItemRc) -> bool {
     let p = i_slint_core::builtin_functions::item_absolute_position(item.clone());
     let g = item.geometry();
@@ -935,7 +938,7 @@ fn aviso(fase: u8, poner: impl Fn(bool)) {
 /// Componentes con botón accionable que aún no son parada de Tab: no se le
 /// piden a `comprobar_acciones`. Se quitan de aquí al arreglarse.
 const SIN_PARADA_DE_TAB: [&str; 1] = [
-    // Los botones «Java 8/17/21/25» de Ajustes: PR aparte (`lauren/ui-install-teclado`).
+    // Los botones «Java 8/17/21/25» de Ajustes: PR #181 (UI: se quita de aquí al fusionarlo).
     "InstallButton",
 ];
 
