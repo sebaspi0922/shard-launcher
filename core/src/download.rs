@@ -77,6 +77,24 @@ pub async fn sha1_file(path: &Path) -> Result<String> {
     .await
 }
 
+/// SHA-1 que un Maven publica en `<url>.sha1`. Solo un 404 vale como «no hay
+/// hash» (`None`); cualquier otra cosa (5xx, 403, una página de error con 200,
+/// un texto que no es un SHA-1) es un error: no se puede decir que el archivo
+/// no tenga hash si la respuesta no lo asegura.
+pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
+    let sha_url = format!("{url}.sha1");
+    let resp = http.send(|c| c.get(&sha_url)).await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let text = check_status(resp)?.text().await?;
+    text.split_whitespace()
+        .next()
+        .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .map(|h| Some(h.to_owned()))
+        .ok_or_else(|| Error::InvalidInput(format!("{sha_url}: la respuesta no es un SHA-1")))
+}
+
 /// Descarga un archivo verificando el hash al vuelo.
 pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
     retrying(http, &task.url, || {
