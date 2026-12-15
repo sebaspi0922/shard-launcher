@@ -9,6 +9,7 @@
 //! llevan el directorio entero de la instancia en la raíz (sin `game/`).
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -732,107 +733,149 @@ fn mode_of(_meta: &fs::Metadata) -> u32 {
     0o644
 }
 
-/// Lista ordenada de lo que entra en el backup bajo `game/`.
-fn collect_game_items(game_dir: &Path, items: &mut Vec<Item>) -> Result<()> {
+/// Lista ordenada de lo que entra en el backup bajo `game/`. Devuelve lo que
+/// deja fuera y está de verdad bajo `game/` (no tras un enlace), con su ruta.
+fn collect_game_items(game_dir: &Path, items: &mut Vec<Item>) -> Result<Vec<PathBuf>> {
     let root = match fs::canonicalize(game_dir) {
         Ok(r) => r,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(Error::io(game_dir, e)),
     };
-    let mut visited = HashSet::from([root.clone()]);
-    walk(game_dir, "", &root, &mut visited, items)
+    let mut walk = Walk {
+        root: &root,
+        visited: HashSet::from([root.clone()]),
+        items,
+        omitted: Vec::new(),
+    };
+    walk.dir(game_dir, "", false)?;
+    Ok(walk.omitted)
 }
 
-/// `visited`: carpetas canónicas ya recorridas, para no entrar en bucles por
-/// enlaces que apuntan a un antecesor.
-fn walk(
-    dir: &Path,
-    prefix: &str,
+/// Si el backup deja fuera esta entrada de `game/` (con lo que tenga dentro).
+/// Es el único criterio: lo usan el backup y la restauración completa, que
+/// devuelve a su sitio lo omitido en vez de borrarlo. `visited` (carpetas
+/// canónicas ya recorridas) gana las carpetas de fuera enlazadas que entran,
+/// para no entrar en bucles por enlaces que apuntan a un antecesor.
+fn omitted_by_backup(
+    name: &OsStr,
+    top_level: bool,
+    path: &Path,
+    meta: &fs::Metadata,
     root: &Path,
     visited: &mut HashSet<PathBuf>,
-    items: &mut Vec<Item>,
-) -> Result<()> {
-    let mut children = fs::read_dir(dir)
-        .map_err(|e| Error::io(dir, e))?
-        .collect::<io::Result<Vec<_>>>()
-        .map_err(|e| Error::io(dir, e))?;
-    children.sort_by_key(|c| c.file_name());
-    for child in children {
-        let file_name = child.file_name();
-        let Some(name) = file_name.to_str() else {
-            tracing::warn!(path = %child.path().display(), "nombre no UTF-8: se omite del backup");
-            continue;
-        };
-        let rel = if prefix.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{prefix}/{name}")
-        };
-        if (prefix.is_empty() && EXCLUDED_TOP_LEVEL.contains(&name)) || name.ends_with(".tmp") {
-            continue;
+) -> bool {
+    let Some(name) = name.to_str() else {
+        tracing::warn!(path = %path.display(), "nombre no UTF-8: se omite del backup");
+        return true;
+    };
+    if (top_level && EXCLUDED_TOP_LEVEL.contains(&name)) || name.ends_with(".tmp") {
+        return true;
+    }
+    if !meta.file_type().is_symlink() {
+        // Tuberías, sockets y dispositivos no entran.
+        return !meta.is_dir() && !meta.is_file();
+    }
+    // Enlace roto.
+    let (Ok(target), Ok(tmeta)) = (fs::canonicalize(path), fs::metadata(path)) else {
+        return true;
+    };
+    if tmeta.is_dir() {
+        // Dentro del juego su contenido ya entra por su ruta real.
+        if target.starts_with(root) {
+            return true;
         }
-        let path = child.path();
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(Error::io(&path, e)),
-        };
-        let zip_name = format!("game/{rel}");
-        if meta.file_type().is_symlink() {
-            let Ok(target) = fs::canonicalize(&path) else {
+        if root.starts_with(&target) || !visited.insert(target) {
+            tracing::warn!(path = %path.display(), "enlace repetido o en bucle: se omite del backup");
+            return true;
+        }
+        false
+    } else if tmeta.is_file() {
+        if !target.starts_with(root) {
+            tracing::warn!(path = %path.display(), "enlace a un archivo fuera de game/: se omite del backup");
+            return true;
+        }
+        false
+    } else {
+        true
+    }
+}
+
+struct Walk<'a> {
+    root: &'a Path,
+    visited: HashSet<PathBuf>,
+    items: &'a mut Vec<Item>,
+    omitted: Vec<PathBuf>,
+}
+
+impl Walk<'_> {
+    /// `via_link`: se llegó a `dir` por un enlace a una carpeta de fuera; lo
+    /// omitido ahí dentro no es de `game/` y no se apunta.
+    fn dir(&mut self, dir: &Path, prefix: &str, via_link: bool) -> Result<()> {
+        let mut children = fs::read_dir(dir)
+            .map_err(|e| Error::io(dir, e))?
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(|e| Error::io(dir, e))?;
+        children.sort_by_key(|c| c.file_name());
+        for child in children {
+            let path = child.path();
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(Error::io(&path, e)),
+            };
+            let file_name = child.file_name();
+            if omitted_by_backup(
+                &file_name,
+                prefix.is_empty(),
+                &path,
+                &meta,
+                self.root,
+                &mut self.visited,
+            ) {
+                if !via_link {
+                    self.omitted.push(path);
+                }
+                continue;
+            }
+            let Some(name) = file_name.to_str() else {
                 continue;
             };
-            let Ok(tmeta) = fs::metadata(&path) else {
-                continue;
+            let rel = if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}/{name}")
             };
-            if tmeta.is_dir() {
-                // Dentro del juego su contenido ya entra por su ruta real.
-                if target.starts_with(root) {
-                    continue;
+            let zip_name = format!("game/{rel}");
+            let is_link = meta.file_type().is_symlink();
+            let meta = if is_link {
+                // Lo que hay al otro lado; si desapareció, nada.
+                match fs::metadata(&path) {
+                    Ok(m) => m,
+                    Err(_) => continue,
                 }
-                if root.starts_with(&target) || !visited.insert(target.clone()) {
-                    tracing::warn!(path = %path.display(), "enlace repetido o en bucle: se omite del backup");
-                    continue;
-                }
-                items.push(Item {
+            } else {
+                meta
+            };
+            if meta.is_dir() {
+                self.items.push(Item {
                     abs: path.clone(),
                     name: format!("{zip_name}/"),
                     kind: ItemKind::Dir,
                 });
-                walk(&path, &rel, root, visited, items)?;
-            } else if tmeta.is_file() {
-                if !target.starts_with(root) {
-                    tracing::warn!(path = %path.display(), "enlace a un archivo fuera de game/: se omite del backup");
-                    continue;
-                }
-                items.push(Item {
+                self.dir(&path, &rel, via_link || is_link)?;
+            } else if meta.is_file() {
+                self.items.push(Item {
                     abs: path,
                     name: zip_name,
                     kind: ItemKind::File {
-                        size: tmeta.len(),
-                        mode: mode_of(&tmeta),
+                        size: meta.len(),
+                        mode: mode_of(&meta),
                     },
                 });
             }
-        } else if meta.is_dir() {
-            items.push(Item {
-                abs: path.clone(),
-                name: format!("{zip_name}/"),
-                kind: ItemKind::Dir,
-            });
-            walk(&path, &rel, root, visited, items)?;
-        } else if meta.is_file() {
-            items.push(Item {
-                abs: path,
-                name: zip_name,
-                kind: ItemKind::File {
-                    size: meta.len(),
-                    mode: mode_of(&meta),
-                },
-            });
         }
+        Ok(())
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -968,6 +1011,13 @@ impl RestoreJob {
             ));
         }
 
+        // Lo que el backup nunca guarda (logs, `*.tmp`, enlaces omitidos…) se
+        // mira antes del intercambio, con el mismo criterio que el backup.
+        let omitted = match self.mode {
+            RestoreMode::Full => Some(collect_game_items(&self.game_dir, &mut Vec::new())),
+            RestoreMode::WorldsOnly => None,
+        };
+
         // Intercambio: lo actual se aparta, lo restaurado entra y solo después se borra lo viejo.
         let old = swap_in(&target, &staging, epoch).inspect_err(|_| {
             let _ = fs::remove_dir_all(&staging);
@@ -982,16 +1032,20 @@ impl RestoreJob {
             content_restored = true;
         }
         if let Some(old) = &old {
-            if self.mode == RestoreMode::Full {
-                // Lo que el backup nunca guarda se conserva.
-                for keep in EXCLUDED_TOP_LEVEL {
-                    let (src, dst) = (old.join(keep), target.join(keep));
-                    if src.exists() && !dst.exists() {
-                        let _ = fs::rename(&src, &dst);
-                    }
-                }
-            }
-            if let Err(e) = fs::remove_dir_all(old) {
+            // Lo que el backup nunca guarda se conserva. Si algo no vuelve a su
+            // sitio, la copia previa se queda para no perderlo.
+            let failed = match &omitted {
+                Some(Ok(paths)) => bring_back_omitted(old, &target, &self.game_dir, paths),
+                Some(Err(e)) => vec![format!(
+                    "no se pudo ver qué deja fuera el backup en {}: {e}",
+                    self.game_dir.display()
+                )],
+                None => Vec::new(),
+            };
+            if !failed.is_empty() {
+                notes.extend(failed);
+                notes.push(format!("la copia previa se conserva en {}", old.display()));
+            } else if let Err(e) = fs::remove_dir_all(old) {
                 notes.push(format!(
                     "no se pudo borrar la copia previa {}: {e}",
                     old.display()
@@ -1045,6 +1099,38 @@ impl RestoreJob {
             java,
         ))
     }
+}
+
+/// Devuelve de `old` (el `game/` apartado) a `target` lo que el backup dejó
+/// fuera: `omitted` son rutas bajo `game_dir`, vistas antes del intercambio.
+/// Si ya hay algo en su sitio, gana lo restaurado. Devuelve los fallos.
+fn bring_back_omitted(
+    old: &Path,
+    target: &Path,
+    game_dir: &Path,
+    omitted: &[PathBuf],
+) -> Vec<String> {
+    let mut failed = Vec::new();
+    for path in omitted {
+        let Ok(rel) = path.strip_prefix(game_dir) else {
+            continue;
+        };
+        let (src, dst) = (old.join(rel), target.join(rel));
+        if fs::symlink_metadata(&src).is_err() || fs::symlink_metadata(&dst).is_ok() {
+            continue;
+        }
+        let moved = match dst.parent() {
+            Some(parent) => fs::create_dir_all(parent).and_then(|()| fs::rename(&src, &dst)),
+            None => Ok(()),
+        };
+        if let Err(e) = moved {
+            failed.push(format!(
+                "no se pudo devolver {} a su sitio: {e}",
+                dst.display()
+            ));
+        }
+    }
+    failed
 }
 
 /// El bloque `java` de un `instance.json`.
