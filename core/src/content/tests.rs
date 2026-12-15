@@ -3033,6 +3033,75 @@ fn sin_carpeta_de_backups(env: &Env, inst: &Instance) {
     assert!(!dir.exists(), "creó {}", dir.display());
 }
 
+/// Actualizar un datapack desactivado lo deja desactivado en la misma forma en
+/// que estaba: `.disabled/` (la de ahora) o `<nombre>.disabled` (la antigua).
+#[tokio::test]
+async fn actualizar_un_datapack_desactivado_lo_deja_en_su_forma() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    let mut respuesta = serde_json::Map::new();
+    for (p, v1, v2, mundo) in [("D", "D1", "D2", "Uno"), ("E", "E1", "E2", "Dos")] {
+        std::fs::create_dir_all(game.join("saves").join(mundo)).unwrap();
+        let viejo = format!("{}-1.zip", p.to_lowercase());
+        let nuevo = format!("{}-2.zip", p.to_lowercase());
+        mount_project(&env.server, p, "datapack").await;
+        let mut v = Ver::new(v1, p, &viejo, viejo.as_bytes());
+        v.loader = "datapack";
+        mount_versions(&env.server, p, vec![v.json(&env.server)]).await;
+        mount_file(&env.server, &viejo, viejo.as_bytes()).await;
+        env.content
+            .install(&inst.id, Source::Modrinth, p, None, Some(mundo))
+            .await
+            .unwrap();
+        let mut v = Ver::new(v2, p, &nuevo, nuevo.as_bytes());
+        v.loader = "datapack";
+        v.number = "2.0.0";
+        respuesta.insert(sha1_hex(viejo.as_bytes()), v.json(&env.server));
+        mount_file(&env.server, &nuevo, nuevo.as_bytes()).await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(Value::Object(respuesta)))
+        .mount(&env.server)
+        .await;
+    env.content
+        .set_enabled(&inst.id, "Uno/d-1.zip", false)
+        .await
+        .unwrap();
+    let uno = game.join("saves/Uno/datapacks");
+    assert!(uno.join(".disabled/d-1.zip").is_file());
+    let dos = game.join("saves/Dos/datapacks");
+    std::fs::rename(dos.join("e-1.zip"), dos.join("e-1.zip.disabled")).unwrap();
+
+    for (viejo, nuevo) in [
+        ("Uno/d-1.zip", "Uno/d-2.zip"),
+        ("Dos/e-1.zip", "Dos/e-2.zip"),
+    ] {
+        let done = env.content.update(&inst.id, viejo).await.unwrap().unwrap();
+        assert_eq!(done.file, nuevo);
+    }
+    assert!(uno.join(".disabled/d-2.zip").is_file());
+    assert!(!uno.join(".disabled/d-1.zip").exists());
+    assert!(dos.join("e-2.zip.disabled").is_file());
+    assert!(!dos.join("e-1.zip.disabled").exists());
+    let vista: Vec<_> = env
+        .content
+        .list(&inst.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.file, c.enabled))
+        .collect();
+    assert_eq!(
+        vista,
+        [
+            ("Dos/e-2.zip".to_owned(), false),
+            ("Uno/d-2.zip".to_owned(), false)
+        ]
+    );
+}
+
 #[tokio::test]
 async fn activar_o_desactivar_un_mod_no_hace_backup() {
     let env = env().await;

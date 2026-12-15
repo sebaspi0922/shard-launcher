@@ -22,8 +22,12 @@ use crate::paths::single_segment;
 use crate::{Error, Result};
 
 const LEVEL_DAT: &str = "level.dat";
-/// Subcarpeta de `datapacks/` donde viven los desactivados.
-const DISABLED_DIR: &str = ".disabled";
+/// Subcarpeta de `datapacks/` donde viven los desactivados (también para Contenido).
+pub(crate) const DISABLED_DIR: &str = ".disabled";
+/// Forma antigua de un datapack desactivado (`<nombre>.disabled`), la que
+/// escribía Contenido. Se lee y se reactiva, pero no se escribe: Minecraft
+/// carga una carpeta llamada así.
+const DISABLED_SUFFIX: &str = ".disabled";
 /// Tope de `level.dat` descomprimido (los reales pesan unos KB).
 const MAX_LEVEL_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -271,20 +275,26 @@ impl Core {
     ) -> Result<Vec<DatapackInfo>> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
         blocking(move || {
-            let mut out = list_packs(&packs, true)?;
-            out.extend(list_packs(&packs.join(DISABLED_DIR), false)?);
+            // Primero `.disabled/`: entre dos copias desactivadas gana esa, como en `disk_path`.
+            let mut out = list_packs(&packs.join(DISABLED_DIR), false)?;
+            out.extend(list_packs(&packs, true)?);
             out.sort_by(|a, b| {
                 a.name
                     .to_lowercase()
                     .cmp(&b.name.to_lowercase())
+                    .then(a.name.cmp(&b.name))
                     .then(b.enabled.cmp(&a.enabled))
             });
+            // El mismo nombre activo y desactivado: se queda el activo, que es
+            // el que carga el juego (igual que Contenido).
+            out.dedup_by(|b, a| a.name == b.name);
             Ok(out)
         })
         .await
     }
 
     /// Activa o desactiva un datapack moviéndolo desde/hacia `datapacks/.disabled/`.
+    /// Reactiva también la forma antigua `<nombre>.disabled`.
     pub async fn set_datapack_enabled(
         &self,
         instance_id: &str,
@@ -294,32 +304,28 @@ impl Core {
     ) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
         self.ensure_instance_stopped(instance_id).await?;
-        let name = single_segment(name)?.to_owned();
-        if name.starts_with('.') {
-            return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
-        }
+        let name = datapack_name(name)?;
         blocking(move || {
-            let disabled = packs.join(DISABLED_DIR);
-            let (from, to) = if enabled {
-                (disabled.join(&name), packs.join(&name))
-            } else {
-                (packs.join(&name), disabled.join(&name))
-            };
-            if exists(&to) && !exists(&from) {
-                return Ok(()); // ya estaba en el estado pedido
+            let active = packs.join(&name);
+            let [subdir, suffix] = datapack_disabled_paths(&packs, &name);
+            let off = [&subdir, &suffix].into_iter().find(|p| exists(p));
+            match (enabled, exists(&active), off) {
+                // El activo gana: ya está en el estado pedido.
+                (true, true, _) => Ok(()),
+                (true, false, Some(from)) => {
+                    fs::rename(from, &active).map_err(|e| Error::io(from, e))
+                }
+                (false, false, Some(_)) => Ok(()),
+                (_, false, None) => Err(no_datapack(&name)),
+                (false, true, Some(_)) => Err(Error::InvalidInput(format!(
+                    "ya existe una copia desactivada del datapack {name}"
+                ))),
+                (false, true, None) => {
+                    fs::create_dir_all(packs.join(DISABLED_DIR))
+                        .map_err(|e| Error::io(&packs, e))?;
+                    fs::rename(&active, &subdir).map_err(|e| Error::io(&active, e))
+                }
             }
-            if !exists(&from) {
-                return Err(no_datapack(&name));
-            }
-            if exists(&to) {
-                return Err(Error::InvalidInput(format!(
-                    "ya existe un datapack llamado {name} en el destino"
-                )));
-            }
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-            }
-            fs::rename(&from, &to).map_err(|e| Error::io(&from, e))
         })
         .await
     }
@@ -328,13 +334,10 @@ impl Core {
     pub async fn remove_datapack(&self, instance_id: &str, world: &str, name: &str) -> Result<()> {
         let packs = self.world_dir(instance_id, world).await?.join("datapacks");
         self.ensure_instance_stopped(instance_id).await?;
-        let name = single_segment(name)?.to_owned();
-        if name.starts_with('.') {
-            return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
-        }
+        let name = datapack_name(name)?;
         blocking(move || {
-            for dir in [packs.clone(), packs.join(DISABLED_DIR)] {
-                let path = dir.join(&name);
+            let [subdir, suffix] = datapack_disabled_paths(&packs, &name);
+            for path in [packs.join(&name), subdir, suffix] {
                 match fs::symlink_metadata(&path) {
                     Ok(m) if m.is_dir() => {
                         return fs::remove_dir_all(&path).map_err(|e| Error::io(&path, e));
@@ -377,7 +380,8 @@ impl Core {
                     source.display()
                 )));
             }
-            if exists(&packs.join(&name)) || exists(&packs.join(DISABLED_DIR).join(&name)) {
+            let [subdir, suffix] = datapack_disabled_paths(&packs, &name);
+            if exists(&packs.join(&name)) || exists(&subdir) || exists(&suffix) {
                 return Err(Error::InvalidInput(format!(
                     "ya existe un datapack llamado {name}"
                 )));
@@ -717,6 +721,25 @@ fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// Dónde puede estar desactivado el datapack `name` de `packs`: primero
+/// `.disabled/<name>` (donde se escribe) y luego `<name>.disabled` (la forma antigua).
+pub(crate) fn datapack_disabled_paths(packs: &Path, name: &str) -> [PathBuf; 2] {
+    [
+        packs.join(DISABLED_DIR).join(name),
+        packs.join(format!("{name}{DISABLED_SUFFIX}")),
+    ]
+}
+
+/// Nombre de un datapack tal como se lista (sin `.disabled`), validado.
+fn datapack_name(name: &str) -> Result<String> {
+    let name = single_segment(name)?;
+    let name = name.strip_suffix(DISABLED_SUFFIX).unwrap_or(name);
+    if name.is_empty() || name.starts_with('.') {
+        return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
+    }
+    Ok(name.to_owned())
+}
+
 fn no_datapack(name: &str) -> Error {
     Error::InvalidInput(format!("no existe el datapack {name}"))
 }
@@ -749,10 +772,15 @@ fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
     let mut out = Vec::new();
     for entry in rd {
         let entry = entry.map_err(|e| Error::io(dir, e))?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+        let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if name.starts_with('.') {
+        // `<nombre>.disabled`: la forma antigua de desactivado.
+        let (name, enabled) = match file.strip_suffix(DISABLED_SUFFIX) {
+            Some(base) => (base.to_owned(), false),
+            None => (file, enabled),
+        };
+        if name.starts_with('.') || name.is_empty() {
             continue;
         }
         let Ok(meta) = fs::metadata(entry.path()) else {
