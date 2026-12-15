@@ -374,6 +374,106 @@ proptest! {
     }
 }
 
+proptest! {
+    // Cada caso son 40 lotes (~0,5 s en debug).
+    #![proptest_config(config(10))]
+
+    /// Como `abortar_las_colgadas_no_deja_part` pero sin esperar a nada: una
+    /// tarea falla enseguida (404, 500, hash malo) y las demás responden con o
+    /// sin un retraso de 0 a 5 ms, así que el aborto llega en un instante
+    /// cualquiera, también mientras el pool de bloqueo crea su `.part`. Cada
+    /// lote se repite y, antes de mirar la carpeta, se espera a que el pool
+    /// acabe lo pendiente.
+    #[test]
+    fn abortar_en_cualquier_instante_no_deja_part(
+        n in 2usize..9,
+        fallo in prop::sample::select(&[Resp::NoExiste, Resp::Roto, Resp::HashMalo][..]),
+        puesto in 0usize..8,
+        retrasos in prop::collection::vec(prop::option::of(0u64..6), 8),
+        concurrencia in 1usize..9,
+    ) {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const VECES: usize = 40;
+        let puesto = puesto % n;
+        let dir = tempfile::tempdir().unwrap();
+        // Un solo hilo de bloqueo: lo encolado se hace en orden, así que un
+        // `spawn_blocking` vacío espera a todo lo anterior.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let lotes = rt.block_on(async {
+            let srv = MockServer::start().await;
+            for (i, retraso) in retrasos.iter().take(n).enumerate() {
+                let r = if i == puesto {
+                    match fallo {
+                        Resp::NoExiste => ResponseTemplate::new(404),
+                        Resp::Roto => ResponseTemplate::new(500),
+                        _ => ResponseTemplate::new(200).set_body_bytes("malo"),
+                    }
+                } else {
+                    let r = ResponseTemplate::new(200).set_body_bytes(cuerpo(i));
+                    match retraso {
+                        Some(ms) => r.set_delay(Duration::from_millis(*ms)),
+                        None => r,
+                    }
+                };
+                Mock::given(method("GET"))
+                    .and(path(format!("/f{i}")))
+                    .respond_with(r)
+                    .mount(&srv)
+                    .await;
+            }
+            let http = http(dir.path(), false);
+            let mut lotes = Vec::new();
+            for vez in 0..VECES {
+                let out = dir.path().join(format!("out{vez}"));
+                let tasks: Vec<DownloadTask> = (0..n)
+                    .map(|i| DownloadTask {
+                        url: format!("{}/f{i}", srv.uri()),
+                        dest: out.join(format!("c{i}/f{i}.jar")),
+                        sha1: Some(sha1_de(&cuerpo(i))),
+                        size: None,
+                    })
+                    .collect();
+                // Disco lento (antivirus, red): cada operación del pool espera
+                // un poco, así que el aborto puede llegar con un `create` en cola.
+                let lento = tokio::spawn(async {
+                    loop {
+                        let us = fastrand::u64(0..1000);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            std::thread::sleep(Duration::from_micros(us))
+                        })
+                        .await;
+                    }
+                });
+                let res = tokio::time::timeout(
+                    LIMITE,
+                    download_all(&http, tasks, concurrencia, Verify::Size, |_, _| {}),
+                )
+                .await;
+                lento.abort();
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+                lotes.push((res, partes(&out)));
+            }
+            lotes
+        });
+        let mut con_part = 0;
+        for (res, p) in &lotes {
+            prop_assert!(res.is_ok(), "download_all se colgó");
+            prop_assert!(res.as_ref().unwrap().is_err(), "{:?}", res);
+            if !p.is_empty() {
+                con_part += 1;
+            }
+        }
+        let ejemplo = lotes.iter().map(|(_, p)| p).find(|p| !p.is_empty());
+        prop_assert_eq!(con_part, 0, "{} de {} lotes dejaron un .part, p. ej. {:?}", con_part, VECES, ejemplo);
+    }
+}
+
 /// Cómo está en disco el destino de una tarea antes de la pasada de `stat`.
 #[derive(Debug, Clone, Copy)]
 enum EnDisco {
