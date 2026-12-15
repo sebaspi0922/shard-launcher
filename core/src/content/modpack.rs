@@ -504,34 +504,65 @@ impl Content {
         r
     }
 
+    /// Esqueleto común a los dos formatos: crea la instancia del plan, instala
+    /// (`armar` da las descargas y las entradas de `content.json` desde los
+    /// archivos planeados) y, si algo falla, la descarta entera.
+    async fn run_pack_install<T>(
+        &self,
+        plan: PackPlan<T>,
+        pack: &Path,
+        override_prefixes: Vec<String>,
+        armar: impl FnOnce(&Path, &[T]) -> Result<(Vec<DownloadTask>, Vec<(String, ContentFile)>)>,
+    ) -> Result<ModpackInstall> {
+        let PackPlan {
+            name,
+            game,
+            files: planned,
+            warnings,
+        } = plan;
+        let instance = self
+            .core
+            .create_instance(NewInstance { name, game })
+            .await?;
+        let game_dir = self.core.instance_game_dir(&instance.id)?;
+
+        let result = async {
+            let (tasks, entries) = armar(&game_dir, &planned)?;
+            self.finish_pack(&instance, pack, tasks, entries, override_prefixes)
+                .await
+        }
+        .await;
+
+        match result {
+            Ok((downloaded, overrides)) => Ok(ModpackInstall {
+                instance,
+                files_total: planned.len(),
+                files_downloaded: downloaded,
+                overrides_extracted: overrides,
+                warnings,
+            }),
+            Err(e) => {
+                self.discard_instance(&instance.id).await;
+                Err(e)
+            }
+        }
+    }
+
     async fn install_mrpack_file(
         &self,
         pack: PathBuf,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
-        let PackPlan {
-            name: display_name,
-            game,
-            files: planned,
-            warnings,
-        } = self.plan_mrpack(&pack, name).await?;
-        let instance = self
-            .core
-            .create_instance(NewInstance {
-                name: display_name,
-                game,
-            })
-            .await?;
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
-
-        let result = async {
+        let plan = self.plan_mrpack(&pack, name).await?;
+        let prefixes = vec!["overrides".to_owned(), "client-overrides".to_owned()];
+        self.run_pack_install(plan, &pack, prefixes, |game_dir, planned| {
             let mut tasks = Vec::new();
             let mut entries: Vec<(String, ContentFile)> = Vec::new();
-            for (path, f, url) in &planned {
+            for (path, f, url) in planned {
                 let sha1 = f.hashes.get("sha1").cloned();
                 tasks.push(DownloadTask {
                     url: url.clone(),
-                    dest: safe_join(&game_dir, path)?,
+                    dest: safe_join(game_dir, path)?,
                     sha1: sha1.clone(),
                     size: f.file_size,
                 });
@@ -558,25 +589,9 @@ impl Content {
                     ));
                 }
             }
-            let prefixes = vec!["overrides".to_owned(), "client-overrides".to_owned()];
-            self.finish_pack(&instance, &pack, tasks, entries, prefixes)
-                .await
-        }
-        .await;
-
-        match result {
-            Ok((downloaded, overrides)) => Ok(ModpackInstall {
-                instance,
-                files_total: planned.len(),
-                files_downloaded: downloaded,
-                overrides_extracted: overrides,
-                warnings,
-            }),
-            Err(e) => {
-                self.discard_instance(&instance.id).await;
-                Err(e)
-            }
-        }
+            Ok((tasks, entries))
+        })
+        .await
     }
 
     /// Instala un modpack de CurseForge (zip con `manifest.json`). Necesita la clave de API.
@@ -585,33 +600,15 @@ impl Content {
         path: &Path,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
-        let pack = path.to_path_buf();
-        let (
-            PackPlan {
-                name: display_name,
-                game,
-                files: planned,
-                warnings,
-            },
-            overrides_dir,
-        ) = self.plan_curseforge(path, name).await?;
-        let instance = self
-            .core
-            .create_instance(NewInstance {
-                name: display_name,
-                game,
-            })
-            .await?;
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
-
-        let result = async {
+        let (plan, overrides_dir) = self.plan_curseforge(path, name).await?;
+        self.run_pack_install(plan, path, vec![overrides_dir], |game_dir, planned| {
             let mut tasks = Vec::new();
             let mut entries = Vec::new();
-            for (rel, version, project) in &planned {
+            for (rel, version, project) in planned {
                 let file = version.primary_file().expect("comprobado antes");
                 tasks.push(DownloadTask {
                     url: file.url.clone(),
-                    dest: safe_join(&game_dir, rel)?,
+                    dest: safe_join(game_dir, rel)?,
                     sha1: file.sha1.clone(),
                     size: (file.size > 0).then_some(file.size),
                 });
@@ -634,30 +631,9 @@ impl Content {
                     ));
                 }
             }
-            self.finish_pack(
-                &instance,
-                &pack,
-                tasks,
-                entries,
-                vec![overrides_dir.clone()],
-            )
-            .await
-        }
-        .await;
-
-        match result {
-            Ok((downloaded, overrides)) => Ok(ModpackInstall {
-                instance,
-                files_total: planned.len(),
-                files_downloaded: downloaded,
-                overrides_extracted: overrides,
-                warnings,
-            }),
-            Err(e) => {
-                self.discard_instance(&instance.id).await;
-                Err(e)
-            }
-        }
+            Ok((tasks, entries))
+        })
+        .await
     }
 
     /// Lee y valida un `.mrpack` sin crear nada.
