@@ -282,21 +282,59 @@ impl Core {
 
     /// Reserva un id creando su carpeta (atómico: dos creaciones a la vez no comparten carpeta).
     async fn reserve_instance_id(&self, name: &str) -> Result<String> {
+        self.reserve_free_id(&slugify(name), 1).await
+    }
+
+    /// Reserva `planned` (el id que previó el plan de una importación) creando
+    /// su carpeta de forma atómica. Si entre el plan y ahora lo ocupó otro (su carpeta, o
+    /// `backups/<id>`), reserva el siguiente libre: nunca se escribe en una carpeta ajena.
+    ///
+    /// `base` es el slug del nombre del que salió `planned`: `planned` es `base` o `base-N`, y
+    /// el siguiente libre sigue desde ahí (`base-2`, `base-3`…), como al crear. La base no se deduce del
+    /// texto: `survival-2024` es una base entera, no `survival` en la entrega 2024.
+    pub(crate) async fn reserve_planned_id(&self, planned: &str, base: &str) -> Result<String> {
+        let dir = self.instance_dir(planned)?;
+        let backups = self.paths().backups_dir().join(planned);
         let instances = self.paths().instances_dir();
         tokio::fs::create_dir_all(&instances)
             .await
             .map_err(|e| Error::io(&instances, e))?;
-        let base = slugify(name);
-        let mut n = 1;
+        if !tokio::fs::try_exists(&backups)
+            .await
+            .map_err(|e| Error::io(&backups, e))?
+        {
+            match tokio::fs::create_dir(&dir).await {
+                Ok(()) => return Ok(planned.to_owned()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(Error::io(&dir, e)),
+            }
+        }
+        // `base-N` -> se sigue desde `N + 1`; `base` (o cualquier otra cosa) -> desde 2.
+        let desde = planned
+            .strip_prefix(base)
+            .and_then(|resto| resto.strip_prefix('-'))
+            .and_then(|k| k.parse::<u32>().ok())
+            .filter(|k| *k >= 2)
+            .and_then(|k| k.checked_add(1))
+            .unwrap_or(2);
+        self.reserve_free_id(base, desde).await
+    }
+
+    async fn reserve_free_id(&self, base: &str, mut n: u32) -> Result<String> {
+        let instances = self.paths().instances_dir();
+        tokio::fs::create_dir_all(&instances)
+            .await
+            .map_err(|e| Error::io(&instances, e))?;
         loop {
-            let candidate = self.free_id(&base, n).await?;
+            let candidate = self.free_id(base, n).await?;
             let dir = self.instance_dir(&candidate)?;
             match tokio::fs::create_dir(&dir).await {
                 Ok(()) => return Ok(candidate),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     n = candidate
-                        .rsplit_once('-')
-                        .and_then(|(_, k)| k.parse::<u32>().ok())
+                        .strip_prefix(base)
+                        .and_then(|resto| resto.strip_prefix('-'))
+                        .and_then(|k| k.parse::<u32>().ok())
                         .unwrap_or(1)
                         + 1;
                 }
@@ -897,6 +935,20 @@ mod tests {
         assert!(reciente.join("game/mundo.dat").exists());
         assert!(sin_fecha.join("game/mundo.dat").exists());
         assert!(viejo_sin_fecha.join("game/mundo.dat").exists());
+    }
+
+    /// Un sufijo en el tope de `u32` no desborda (antes: panic en debug, vuelta a 0 en release).
+    #[tokio::test]
+    async fn reservar_con_sufijo_en_el_tope_de_u32_no_desborda() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let previsto = "pack-4294967295";
+        std::fs::create_dir_all(core.instance_dir(previsto).unwrap()).unwrap();
+        // Previsto como `pack-N` de la base `pack`.
+        assert_eq!(core.reserve_planned_id(previsto, "pack").await.unwrap(), "pack-2");
+        // Previsto como base entera.
+        let id = core.reserve_planned_id(previsto, previsto).await.unwrap();
+        assert_eq!(id, "pack-4294967295-2");
     }
 
     /// Propiedades de resolución de ids, papelera y purga (B027, B059, B090-B092).
