@@ -23,6 +23,8 @@
 //! `fabric.mod.json`, `quilt.mod.json`, `mods.toml`, `neoforge.mods.toml`,
 //! `MANIFEST.MF` y `jarjar/metadata.json` válidos, mutados o en bruto, y jars
 //! dentro de jars (hasta 4 niveles, con copias para pasar el tope de 256).
+//! Con `FUZZ_JAR_NIVELES=1` y `-runs=0` sobre el corpus se ve hasta qué nivel
+//! salen mods anidados.
 //!
 //! Ejecución, desde `core/fuzz` (el corpus va en /home, no en /tmp):
 //!
@@ -39,6 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Cursor, Write};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use arbitrary::{Arbitrary, Unstructured};
 use lcore::doctor::metadata::{JarMeta, read_archive};
@@ -119,7 +122,7 @@ struct Hijo {
     declarado_por: u8,
 }
 
-#[derive(Debug, Arbitrary)]
+#[derive(Debug, Default, Arbitrary)]
 struct Jar {
     fabric: Option<Archivo>,
     quilt: Option<Archivo>,
@@ -134,6 +137,25 @@ struct Jar {
     /// `relleno × 64 KiB` de ceros sin comprimir dentro del jar (solo si es
     /// un jar anidado).
     relleno: u8,
+    /// Un hijo más: `cadena % 5` jars uno dentro de otro, cada uno declarado
+    /// por el `fabric.mod.json` del anterior. Sin esto, en 600 s el fuzz no
+    /// llegaba a sacar mods del nivel 3 (el borde de `MAX_NESTING`).
+    cadena: u8,
+}
+
+impl Jar {
+    /// `n` jars uno dentro de otro con solo su `fabric.mod.json`.
+    fn cadena(n: u8) -> Jar {
+        let hijo = (n > 1).then(|| Hijo {
+            jar: Jar::cadena(n - 1),
+            copias: 0,
+            declarado_por: 1,
+        });
+        Jar {
+            hijos: hijo.into_iter().collect(),
+            ..Jar::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -393,8 +415,13 @@ impl Jar {
     fn empaquetar(&self, nivel: u32, anidado: Option<&str>, ctx: &mut Ctx) -> Vec<u8> {
         // Hijos: (ruta, bytes) y quién los declara.
         let mut hijos: Vec<(String, Rc<Vec<u8>>, u8)> = Vec::new();
+        let cadena = (self.cadena % 5 > 0).then(|| Hijo {
+            jar: Jar::cadena(self.cadena % 5),
+            copias: 0,
+            declarado_por: 1,
+        });
         if nivel < MAX_NESTING + 1 {
-            for (i, h) in self.hijos.iter().take(6).enumerate() {
+            for (i, h) in self.hijos.iter().take(6).chain(&cadena).enumerate() {
                 let copias = 1 + h.copias as usize % 400;
                 let mut compartido: Option<Rc<Vec<u8>>> = None;
                 for c in 0..copias {
@@ -543,11 +570,12 @@ impl Jar {
 
 /// `generados`: los ids de los jars anidados que armó el objetivo y su nivel
 /// (vacío con la entrada que se lee tal cual como zip: ahí no se sabe cuáles
-/// son anidados).
-fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) {
+/// son anidados). Devuelve el nivel más hondo de los mods anidados que salen.
+fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) -> u32 {
     let JarMeta::Mods { mods, .. } = meta else {
-        return;
+        return 0;
     };
+    let mut hondo = 0;
     let tope = 3 * MAX_ENTRY_BYTES as usize;
     let mut anidados = BTreeSet::new();
     let mut salida = 0;
@@ -568,6 +596,7 @@ fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) {
             if let Some(&nivel) = generados.get(id) {
                 assert!(nivel <= MAX_NESTING, "mod anidado del nivel {nivel}: {id}");
                 anidados.insert(id.clone());
+                hondo = hondo.max(nivel);
             }
         }
     }
@@ -580,7 +609,14 @@ fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) {
         "{} mods anidados distintos (tope {MAX_NESTED_JARS})",
         anidados.len()
     );
+    hondo
 }
+
+/// Con `FUZZ_JAR_NIVELES` en el entorno, cada entrada armada escribe en stderr
+/// `niveles: salen N de M` (el nivel más hondo de los mods anidados que salen
+/// y el de los jars que armó): para ver si el corpus llega al borde de
+/// `MAX_NESTING`.
+static NIVELES: LazyLock<bool> = LazyLock::new(|| std::env::var_os("FUZZ_JAR_NIVELES").is_some());
 
 fuzz_target!(|data: &[u8]| {
     if data.starts_with(b"PK") {
@@ -606,5 +642,9 @@ fuzz_target!(|data: &[u8]| {
     };
     let bytes = jar.empaquetar(0, None, &mut ctx);
     let meta = read_archive(Cursor::new(bytes), "armado.jar", true);
-    revisar(&meta, &ctx.generados);
+    let hondo = revisar(&meta, &ctx.generados);
+    if *NIVELES {
+        let armado = ctx.generados.values().max().copied().unwrap_or(0);
+        eprintln!("niveles: salen {hondo} de {armado}");
+    }
 });

@@ -259,15 +259,6 @@ fn read_raw<R: Read + Seek>(
     })
 }
 
-/// Lee una entrada si no pasa de `limit` bytes descomprimida.
-fn read_entry<R: Read + Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    name: &str,
-    limit: u64,
-) -> Option<Vec<u8>> {
-    read_raw(zip, name, limit).and_then(|l| (l.cabe && l.completa).then_some(l.bytes))
-}
-
 /// Lee un archivo de metadatos; los de jars anidados (`depth > 0`) gastan del
 /// presupuesto de texto y, si no cabe en lo que queda, se ignoran. Un archivo
 /// rechazado, o que falla al leerlo (CRC roto), también gasta lo que se
@@ -349,11 +340,17 @@ fn mods_in<R: Read + Seek>(
                 break;
             }
             budget.jars -= 1;
-            let Some(bytes) = read_entry(zip, &p, budget.bytes) else {
+            let Some(lectura) = read_raw(zip, &p, budget.bytes) else {
                 continue;
             };
-            budget.bytes -= bytes.len() as u64;
-            let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(bytes)) else {
+            // Lo descomprimido gasta del tope aunque se rechace o falle (CRC
+            // roto): si no, 256 nombres que apuntan a los mismos datos
+            // enormes los descomprimían enteros 256 veces.
+            budget.bytes = budget.bytes.saturating_sub(lectura.bytes.len() as u64);
+            if !(lectura.cabe && lectura.completa) {
+                continue;
+            }
+            let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(lectura.bytes)) else {
                 continue;
             };
             for m in mods_in(&mut inner, depth + 1, budget) {

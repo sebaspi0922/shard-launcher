@@ -4,7 +4,7 @@
 //! metadatos que pasa de 1 MiB descomprimido se ignora (#46) y lo que sale
 //! de un jar tiene un tope aunque sus metadatos se copien en cada mod.
 
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 
 use proptest::prelude::*;
 use serde_json::json;
@@ -299,6 +299,76 @@ fn los_metadatos_con_crc_roto_de_los_anidados_gastan_del_tope() {
     let rutas: Vec<String> = hojas.iter().map(|(n, _)| n.clone()).collect();
     let j = leer("fuera.jar", con_anidados("fuera", &rutas, &hojas));
 
+    assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
+}
+
+/// Un jar con un anidado sano (`a.jar`), `n` nombres (`b00.jar`…) que
+/// apuntan a los mismos `tam` bytes de ceros, con el CRC roto si `roto`, y otro
+/// sano al final (`z.jar`). Los ceros se guardan una vez: el crate zip no mira
+/// que el nombre del encabezado local coincida con el del directorio central,
+/// así que un jar de pocos KB comprimido puede repetir un anidado enorme.
+fn con_anidados_compartidos(n: usize, tam: u64, roto: bool) -> Vec<u8> {
+    let b = |i: usize| format!("META-INF/jars/b{i:02}.jar");
+    let mut rutas = vec!["META-INF/jars/a.jar".to_owned(), "META-INF/jars/z.jar".to_owned()];
+    rutas.extend((0..n).map(b));
+    let meta = json!({
+        "id": "fuera", "version": "1",
+        "jars": rutas.iter().map(|r| json!({"file": r})).collect::<Vec<_>>(),
+    });
+    let sano = |id: &str| fabric_jar(json!({"id": id, "version": "1"}));
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (nombre, datos) in [
+        ("fabric.mod.json", meta.to_string().into_bytes()),
+        (&rutas[0], sano("primero")),
+        (&rutas[1], sano("ultimo")),
+    ] {
+        w.start_file(nombre, opts).unwrap();
+        w.write_all(&datos).unwrap();
+    }
+    w.start_file(b(0), opts).unwrap();
+    std::io::copy(&mut std::io::repeat(0).take(tam), &mut w).unwrap();
+    for i in 1..n {
+        w.shallow_copy_file(&b(0), &b(i)).unwrap();
+    }
+    let mut zip = w.finish().unwrap().into_inner();
+    if roto {
+        let inicio = {
+            let mut a = zip::ZipArchive::new(Cursor::new(&zip)).unwrap();
+            let i = a.index_for_name(&b(0)).unwrap();
+            a.by_index_raw(i).unwrap().data_start().unwrap() as usize
+        };
+        zip[inicio] = 1;
+    }
+    zip
+}
+
+/// Un anidado que no cabe en lo que queda del tope de bytes de los anidados
+/// se rechaza, pero lo descomprimido para saberlo gasta del tope: tras él no
+/// se abre nada más (sin esto, 256 nombres que apuntan a 200 MiB de ceros
+/// descomprimían unos 14 GiB en un jar de 230 KB; hallado en la revisión del fuzz).
+#[test]
+fn los_anidados_rechazados_gastan_del_tope_de_bytes() {
+    // El primero cabe y gasta la mitad; el segundo ya no cabe.
+    let j = leer(
+        "fuera.jar",
+        con_anidados_compartidos(3, super::MAX_NESTED_BYTES / 2 + 1, false),
+    );
+    assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
+}
+
+/// Un anidado con el CRC roto se descomprime entero y falla al final: gasta
+/// del tope de bytes de los anidados igual que si se leyera bien (sin esto,
+/// 256 nombres que apuntan a 128 MiB con el CRC roto descomprimían 32 GiB;
+/// hallado en la revisión del fuzz).
+#[test]
+fn los_anidados_con_crc_roto_gastan_del_tope_de_bytes() {
+    // Los cuatro primeros agotan el tope; el quinto ya no se lee.
+    let j = leer(
+        "fuera.jar",
+        con_anidados_compartidos(5, super::MAX_NESTED_BYTES / 4, true),
+    );
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
