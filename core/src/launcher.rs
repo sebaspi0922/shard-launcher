@@ -137,3 +137,26 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
         .await
         .map_err(|e| Error::Secrets(format!("tarea interrumpida: {e}")))?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::MemoryStore;
+
+    #[tokio::test]
+    async fn abrir_y_leer_sin_red_no_construye_el_cliente_http() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let _ = core.paths().libraries_dir();
+        let _ = core.settings().await;
+        assert!(core.list_instances().await.unwrap().is_empty());
+        assert!(!core.http().client_built());
+    }
+}
