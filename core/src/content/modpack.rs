@@ -524,18 +524,6 @@ impl Content {
         })
     }
 
-    /// Instala un `.mrpack` (ruta o URL) en una instancia nueva.
-    pub async fn install_mrpack(
-        &self,
-        source: &str,
-        name: Option<String>,
-    ) -> Result<ModpackInstall> {
-        let pack = self.fetch_pack(source).await?;
-        let r = self.install_mrpack_file(pack.path.clone(), name).await;
-        pack.done().await;
-        r
-    }
-
     /// Esqueleto común a los dos formatos: crea la instancia del plan, instala
     /// (`armar` da las descargas y las entradas de `content.json` desde los
     /// archivos planeados) y, si algo falla, la descarta entera.
