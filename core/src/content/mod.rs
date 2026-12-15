@@ -107,11 +107,15 @@ impl ContentIndex {
         Some(self.files.remove(pos))
     }
 
-    /// ¿Hay algo instalado de ese proyecto?
-    pub fn has_project(&self, source: &str, project_id: &str) -> bool {
+    /// Las entradas de ese proyecto, estén o no sus archivos en disco.
+    pub fn files_of<'a>(
+        &'a self,
+        source: &'a str,
+        project_id: &'a str,
+    ) -> impl Iterator<Item = &'a ContentFile> {
         self.files
             .iter()
-            .any(|f| f.source == source && f.project_id.as_deref() == Some(project_id))
+            .filter(move |f| f.source == source && f.project_id.as_deref() == Some(project_id))
     }
 }
 
