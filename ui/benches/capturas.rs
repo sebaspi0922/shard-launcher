@@ -7,10 +7,10 @@
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use shard_ui::screenshots::{THUMB_WIDTH, decode};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
+use shard_ui::screenshots::{THUMB_WIDTH, ThumbCache, decode, spawn_load};
 
 /// Capturas de la pestaña en el grupo `abrir` (más que las que caben en
 /// pantalla, como una instancia con historial).
@@ -47,15 +47,20 @@ fn escribir_png(path: &Path) {
 
 /// Pide todas las miniaturas a la vez, como `Screenshots::refresh`, y espera
 /// a que lleguen todas.
-fn abrir(rt: &tokio::runtime::Runtime, archivos: &[PathBuf]) {
+fn abrir(rt: &tokio::runtime::Runtime, cache: &Arc<ThumbCache>, archivos: &[PathBuf]) {
     let (tx, rx) = mpsc::channel();
     for p in archivos {
-        let (p, tx) = (p.clone(), tx.clone());
-        rt.spawn_blocking(move || {
-            let px = decode(&p, THUMB_WIDTH).expect("decodificar");
-            assert_eq!(px.width(), THUMB_WIDTH);
-            tx.send(()).unwrap();
-        });
+        let tx = tx.clone();
+        spawn_load(
+            rt.handle(),
+            Some(cache.clone()),
+            p.clone(),
+            THUMB_WIDTH,
+            move |px| {
+                assert_eq!(px.expect("decodificar").width(), THUMB_WIDTH);
+                tx.send(()).unwrap();
+            },
+        );
     }
     for _ in archivos {
         rx.recv().unwrap();
@@ -89,14 +94,33 @@ fn capturas(c: &mut Criterion) {
     group.finish();
 
     // Como la app: dos hilos de tokio y el pool bloqueante para decodificar.
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let cache_dir = dir.path().join("cache");
+    let cache = Arc::new(ThumbCache::new(cache_dir.clone()));
+    // Primera vez: sin miniaturas guardadas.
     let mut group = c.benchmark_group("capturas/abrir");
     group.sample_size(10);
-    group.bench_function(BenchmarkId::from_parameter(ABRIR), |b| b.iter(|| abrir(&rt, &archivos)));
+    group.bench_function(BenchmarkId::from_parameter(ABRIR), |b| {
+        b.iter_batched(
+            || {
+                let _ = fs::remove_dir_all(&cache_dir);
+            },
+            |()| abrir(&rt, &cache, &archivos),
+            BatchSize::PerIteration,
+        )
+    });
     group.finish();
+    // Reabrir: ya están guardadas.
+    abrir(&rt, &cache, &archivos);
     let mut group = c.benchmark_group("capturas/reabrir");
     group.sample_size(10);
-    group.bench_function(BenchmarkId::from_parameter(ABRIR), |b| b.iter(|| abrir(&rt, &archivos)));
+    group.bench_function(BenchmarkId::from_parameter(ABRIR), |b| {
+        b.iter(|| abrir(&rt, &cache, &archivos))
+    });
     group.finish();
 }
 
