@@ -841,6 +841,12 @@ impl Content {
                         file.filename
                     ));
                 }
+                if file.sha1.is_none() {
+                    warnings.push(format!(
+                        "{}: la API no da el hash; no se pudo verificar",
+                        file.filename
+                    ));
+                }
                 planned.push((
                     format!("{folder}/{}", file.filename),
                     version.clone(),

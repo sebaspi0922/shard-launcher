@@ -1786,6 +1786,60 @@ async fn instala_un_modpack_de_curseforge() {
     assert_eq!(env.core.list_instances().await.unwrap().len(), before);
 }
 
+/// Un archivo de un modpack de CurseForge sin hash en la API se descarga sin
+/// poder verificarse: el usuario tiene que verlo en los avisos, como al
+/// instalar contenido suelto.
+#[tokio::test]
+async fn curseforge_sin_hash_avisa_de_que_no_se_pudo_verificar() {
+    let env = env().await;
+    env.core.set_curseforge_key("clave").await.unwrap();
+    mount_file(&env.server, "con.jar", b"con").await;
+    mount_file(&env.server, "sin.jar", b"sin").await;
+    let url = |n: &str| Some(format!("{}/files/{n}", env.server.uri()));
+    let mut sin_hash = cf_file(200, 20, "sin.jar", url("sin.jar"), b"sin");
+    sin_hash["hashes"] = json!([{"value": "md5", "algo": 2}]);
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            cf_file(100, 10, "con.jar", url("con.jar"), b"con"),
+            sin_hash,
+        ]})))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": 10, "slug": "a", "name": "A", "summary": "", "classId": 6},
+            {"id": 20, "slug": "b", "name": "B", "summary": "", "classId": 6},
+        ]})))
+        .mount(&env.server)
+        .await;
+    let manifest = serde_json::to_vec(&json!({
+        "minecraft": {"version": "1.20.1", "modLoaders": [{"id": "forge-47.2.0", "primary": true}]},
+        "manifestType": "minecraftModpack", "manifestVersion": 1, "name": "Pack CF",
+        "files": [
+            {"projectID": 10, "fileID": 100, "required": true},
+            {"projectID": 20, "fileID": 200, "required": true},
+        ],
+    }))
+    .unwrap();
+    let zip_path = env.dir.path().join("cf.zip");
+    std::fs::write(&zip_path, build_zip(&[("manifest.json", &manifest)])).unwrap();
+
+    let out = env
+        .content
+        .install_curseforge_pack(&zip_path, None)
+        .await
+        .unwrap();
+    let sin: Vec<_> = out
+        .warnings
+        .iter()
+        .filter(|w| w.contains("no se pudo verificar"))
+        .collect();
+    assert_eq!(sin.len(), 1, "{:?}", out.warnings);
+    assert!(sin[0].contains("sin.jar"), "{:?}", out.warnings);
+}
+
 #[tokio::test]
 async fn curseforge_con_descarga_incorrecta_falla_y_limpia() {
     let env = env().await;
