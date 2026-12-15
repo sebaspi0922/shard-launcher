@@ -167,17 +167,6 @@ pub struct Backups {
     items: Rc<VecModel<BackupItem>>,
 }
 
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $b:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($b) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
-}
-
 impl Backups {
     pub fn new(ui: &MainWindow, detail: Rc<InstanceDetail>, actions: Box<dyn BackupActions>) -> Rc<Self> {
         let me = Rc::new(Self {
