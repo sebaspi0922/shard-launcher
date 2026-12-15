@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -460,11 +460,16 @@ enum Kind {
     Dir,
     File,
     Symlink {
-        /// Destino tal como está en el origen.
+        /// Destino con el que se recrea en la copia: el texto original si es
+        /// relativo, solo sube al principio, no pasa de la raíz y ninguno de
+        /// sus componentes es un enlace; si no, uno relativo recalculado. Un
+        /// enlace que sube por encima de la raíz y vuelve a entrar
+        /// (`../<raíz>/x`), que sube tras pasar por otro enlace (`r/../x`) o
+        /// que pasa por uno que no se recrea (`arriba/x`, con `arriba -> ..`),
+        /// no resolvería igual en la copia. Solo hay enlaces a lo que también
+        /// se copia: uno a algo que el filtro descarta (`logs/`, `backups/`)
+        /// quedaría roto y se omite.
         target: PathBuf,
-        /// Si el enlace era absoluto y apuntaba dentro de la raíz copiada:
-        /// ruta relativa a esa raíz, para reapuntarlo a la copia.
-        inside_abs: Option<PathBuf>,
     },
 }
 
@@ -479,8 +484,8 @@ struct Entry {
 enum Links {
     /// Ignora los enlaces simbólicos.
     Skip,
-    /// Los conserva si su destino queda dentro de la raíz; si no, los omite
-    /// con un aviso.
+    /// Los conserva si su destino queda dentro de la raíz y también se copia;
+    /// si no, los omite con un aviso.
     KeepInside,
 }
 
@@ -541,7 +546,7 @@ fn walk_dir(
         }
         if ft.is_symlink() {
             if links == Links::KeepInside {
-                symlink_entry(&path, &rel, canon_root, warnings, out)?;
+                symlink_entry(&path, &rel, canon_root, include, warnings, out)?;
             }
         } else if ft.is_dir() {
             out.push(Entry {
@@ -565,6 +570,7 @@ fn symlink_entry(
     path: &Path,
     rel: &Path,
     canon_root: &Path,
+    include: &dyn Fn(&Path, bool) -> bool,
     warnings: &mut Vec<String>,
     out: &mut Vec<Entry>,
 ) -> io::Result<()> {
@@ -576,14 +582,27 @@ fn symlink_entry(
     };
     match fs::canonicalize(&abs) {
         Ok(canon) => match canon.strip_prefix(canon_root) {
-            Ok(inside) => out.push(Entry {
-                rel: rel.to_path_buf(),
-                kind: Kind::Symlink {
-                    inside_abs: target.is_absolute().then(|| inside.to_path_buf()),
-                    target,
-                },
-                size: 0,
-            }),
+            Ok(inside) if !se_copia(&canon, inside, include) => warnings.push(format!(
+                "enlace simbólico roto, se omite: {} -> {}",
+                rel.display(),
+                target.display()
+            )),
+            Ok(inside) => {
+                let kept = !target.is_absolute()
+                    && stays_in_root(rel, &target)
+                    && sin_enlaces(rel, &target, inside);
+                out.push(Entry {
+                    rel: rel.to_path_buf(),
+                    kind: Kind::Symlink {
+                        target: if kept {
+                            target
+                        } else {
+                            relative_link(rel, inside)
+                        },
+                    },
+                    size: 0,
+                });
+            }
             Err(_) => warnings.push(format!(
                 "enlace simbólico fuera de la instancia, se omite: {} -> {}",
                 rel.display(),
@@ -597,6 +616,30 @@ fn symlink_entry(
         )),
     }
     Ok(())
+}
+
+/// Si el recorrido copia `inside` (relativo a la raíz; `canon`, su ruta
+/// absoluta): cada carpeta por la que pasa y él mismo tienen un nombre válido
+/// y pasan el filtro, y es un archivo o una carpeta.
+fn se_copia(canon: &Path, inside: &Path, include: &dyn Fn(&Path, bool) -> bool) -> bool {
+    let Ok(meta) = fs::metadata(canon) else {
+        return false;
+    };
+    if !meta.is_dir() && !meta.is_file() {
+        return false;
+    }
+    let total = inside.components().count();
+    let mut rel = PathBuf::new();
+    for (i, part) in inside.iter().enumerate() {
+        if part.to_str().is_none_or(|n| single_segment(n).is_err()) {
+            return false;
+        }
+        rel.push(part);
+        if !include(&rel, i + 1 < total || meta.is_dir()) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Archivos (enlaces incluidos) y bytes.
@@ -1107,6 +1150,76 @@ fn make_symlink(_target: &Path, _link: &Path) -> io::Result<()> {
     ))
 }
 
+/// Si el texto de `target` (relativo, desde la carpeta de `rel`) se resuelve
+/// igual en cualquier copia: solo `..` al principio y sin pasar por encima de
+/// la raíz. Los ancestros de `rel` son carpetas reales, así que esos `..` suben
+/// por ellas; un `..` después de un nombre sube desde donde esté ese nombre, y
+/// si es un enlace, desde su destino (`r -> .` o `a/b/q -> ../../c`), que puede
+/// quedar más arriba que el propio enlace y salirse de la raíz.
+fn stays_in_root(rel: &Path, target: &Path) -> bool {
+    let mut depth = rel.parent().map_or(0, |p| p.components().count());
+    let mut con_nombre = false;
+    for part in target.components() {
+        match part {
+            Component::Normal(_) => con_nombre = true,
+            Component::ParentDir if con_nombre => return false,
+            Component::ParentDir => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => return false,
+            },
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    true
+}
+
+/// Si el texto de `target`, que ya cumple `stays_in_root`, no pasa por ningún
+/// enlace: con los `..` solo al principio, sube por carpetas reales y luego
+/// baja por nombres, así que si su normalización léxica desde la carpeta de
+/// `rel` (quitando `.` y aplicando `..`) es justo `inside`, la ruta canónica a
+/// la que resuelve, esos nombres no son enlaces. Sin esa condición no basta:
+/// `x/r/../z`, con `x/r -> ../x/sub`, pasa por `r` y su forma léxica también
+/// es `x/z`. Si pasara por un enlace (que quizá el recorrido omita por apuntar
+/// fuera de la raíz), en la copia no existiría y el enlace quedaría roto.
+fn sin_enlaces(rel: &Path, target: &Path, inside: &Path) -> bool {
+    let mut partes: Vec<&std::ffi::OsStr> = rel
+        .parent()
+        .into_iter()
+        .flat_map(|p| p.components())
+        .filter_map(|c| match c {
+            Component::Normal(n) => Some(n),
+            _ => None,
+        })
+        .collect();
+    for part in target.components() {
+        match part {
+            Component::Normal(n) => partes.push(n),
+            Component::ParentDir => {
+                if partes.pop().is_none() {
+                    return false;
+                }
+            }
+            Component::CurDir => {}
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    partes.iter().copied().eq(inside.iter())
+}
+
+/// Destino relativo para que el enlace `rel` resuelva a `inside` (ambos
+/// relativos a la raíz): sube hasta la raíz y baja. Relativo y no absoluto,
+/// para que sobreviva a mover o renombrar la carpeta copiada.
+fn relative_link(rel: &Path, inside: &Path) -> PathBuf {
+    let ups = rel.parent().map_or(0, |p| p.components().count());
+    let mut target: PathBuf = std::iter::repeat_n("..", ups).collect();
+    target.push(inside);
+    if target.as_os_str().is_empty() {
+        target.push(".");
+    }
+    target
+}
+
 /// Copia las entradas de `src_root` a `dst_root`. Devuelve los archivos creados.
 fn copy_entries(
     src_root: &Path,
@@ -1126,31 +1239,14 @@ fn copy_entries(
                 copied += 1;
                 progress.tick(1);
             }
-            Kind::Symlink { target, inside_abs } => {
-                let target = match inside_abs {
-                    Some(inside) => desde_la_raiz(&entry.rel, inside),
-                    None => target.clone(),
-                };
-                make_symlink(&target, &dst).map_err(|e| Error::io(&dst, e))?;
+            Kind::Symlink { target } => {
+                make_symlink(target, &dst).map_err(|e| Error::io(&dst, e))?;
                 copied += 1;
                 progress.tick(1);
             }
         }
     }
     Ok(copied)
-}
-
-/// Destino relativo para que el enlace `rel` llegue a `inside` (ambos desde la raíz copiada):
-/// sube hasta la raíz y baja. Relativo y no absoluto porque la carpeta copiada se renombra
-/// después (la instancia al colocarla, Java al terminar).
-fn desde_la_raiz(rel: &Path, inside: &Path) -> PathBuf {
-    let subidas = rel.parent().map_or(0, |p| p.components().count());
-    let mut target: PathBuf = std::iter::repeat_n("..", subidas).collect();
-    target.push(inside);
-    if target.as_os_str().is_empty() {
-        target.push(".");
-    }
-    target
 }
 
 /// Copia `game/`, el icono y los backups de una instancia (todo menos los
@@ -1477,5 +1573,463 @@ mod props {
                 prop_assert!(p.starts_with(fs::canonicalize(&dir).unwrap()));
             }
         }
+    }
+}
+
+/// Los enlaces que se recrean en la copia se resuelven dentro de ella, en el
+/// mismo sitio relativo que en el origen, también tras renombrar la carpeta
+/// copiada; los que no podrían, se omiten.
+#[cfg(all(test, unix))]
+mod enlaces {
+    use std::cell::Cell;
+    use std::os::unix::fs::symlink;
+
+    use proptest::prelude::*;
+    use proptest::test_runner::TestRunner;
+
+    use super::*;
+    use crate::events::EventBus;
+    use crate::proptest_util::config;
+
+    const RAIZ: &str = "foo";
+
+    /// `<tmp>/instances/foo` con carpetas, un archivo, un enlace interno `s`,
+    /// lo que `instance_filter` descarta (`backups/`, `logs/`) y una carpeta
+    /// hermana `otro` (fuera de la raíz) con un enlace `vuelta` que vuelve a
+    /// entrar.
+    fn origen(tmp: &Path) -> PathBuf {
+        let root = tmp.join("instances").join(RAIZ);
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        fs::create_dir_all(root.join("backups/w")).unwrap();
+        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::write(root.join("logs/latest.log"), b"log").unwrap();
+        fs::create_dir_all(root.join("c")).unwrap();
+        fs::create_dir_all(root.join("mundos")).unwrap();
+        fs::create_dir_all(root.join("links")).unwrap();
+        fs::create_dir_all(tmp.join("instances/otro")).unwrap();
+        fs::write(root.join("a/b/f.txt"), b"x").unwrap();
+        symlink("a/b", root.join("s")).unwrap();
+        // Una entrada de la carpeta hermana que vuelve a entrar en la raíz.
+        symlink("../foo/mundos", tmp.join("instances/otro/vuelta")).unwrap();
+        root
+    }
+
+    /// Recorre `src` (con `instance_filter` si `filtra`), copia a una carpeta
+    /// oculta, la mueve a `dst` como hace la importación y comprueba cada
+    /// enlace recreado. Devuelve cuántos hay.
+    fn copia_y_comprueba(
+        src: &Path,
+        dst: &Path,
+        filtra: bool,
+    ) -> std::result::Result<usize, String> {
+        let mut warnings = Vec::new();
+        let (instancia, todo) = (instance_filter(true), |_: &Path, _: bool| true);
+        let filtro: &dyn Fn(&Path, bool) -> bool = if filtra { &instancia } else { &todo };
+        let entries = walk_tree(src, filtro, Links::KeepInside, &mut warnings).unwrap();
+        let oculta = dst.parent().unwrap().with_file_name(".importando-1-2-3");
+        let progress = Progress::new(EventBus::new(), 1);
+        copy_entries(src, &oculta.join("game"), &entries, &progress).unwrap();
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::rename(oculta.join("game"), dst).unwrap();
+        let canon_src = fs::canonicalize(src).unwrap();
+        let canon_dst = fs::canonicalize(dst).unwrap();
+        let mut n = 0;
+        for e in &entries {
+            if !matches!(e.kind, Kind::Symlink { .. }) {
+                continue;
+            }
+            n += 1;
+            let en_origen = fs::canonicalize(src.join(&e.rel)).unwrap();
+            let esperado = canon_dst.join(en_origen.strip_prefix(&canon_src).unwrap());
+            let en_copia = fs::canonicalize(dst.join(&e.rel)).map_err(|err| {
+                format!(
+                    "{} -> {:?} no se resuelve en la copia: {err}",
+                    e.rel.display(),
+                    fs::read_link(dst.join(&e.rel)).unwrap()
+                )
+            })?;
+            if en_copia != esperado {
+                return Err(format!(
+                    "{} resuelve a {} en vez de {}",
+                    e.rel.display(),
+                    en_copia.display(),
+                    esperado.display()
+                ));
+            }
+        }
+        // Lo que verifica `copy_instance`: la copia tiene lo planeado.
+        let copiado = walk_tree(dst, &|_, _| true, Links::KeepInside, &mut Vec::new()).unwrap();
+        if stats(&copiado) != stats(&entries) {
+            return Err(format!(
+                "la copia tiene {:?} y el plan {:?}",
+                stats(&copiado),
+                stats(&entries)
+            ));
+        }
+        Ok(n)
+    }
+
+    #[test]
+    fn enlace_relativo_que_sale_y_vuelve_a_entrar() {
+        // El caso de la ficha: `saves -> ../foo/mundos` (dentro, en el origen).
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("../foo/mundos", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(2));
+    }
+
+    #[test]
+    fn sube_tras_un_enlace_interno_a_la_raiz() {
+        // `r -> .` hace que `r/..` sea la carpeta que contiene a la raíz: el
+        // texto parece quedarse dentro, pero resuelve fuera de ella.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink(".", src.join("r")).unwrap();
+        symlink("r/../foo/mundos", src.join("saves")).unwrap();
+        // En la copia existe una carpeta `foo/mundos` hermana de `game/`.
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        fs::create_dir_all(dst.parent().unwrap().join("foo/mundos")).unwrap();
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(3));
+    }
+
+    #[test]
+    fn sube_tras_un_enlace_interno_a_una_carpeta_mas_alta() {
+        // `a/b/q -> ../../c` resuelve a `c`, dos niveles más arriba que el
+        // enlace; los dos `..` que siguen a `q` suben desde `c`, no desde `a/b`.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("../../c", src.join("a/b/q")).unwrap();
+        symlink("a/b/q/../../foo/mundos", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(3));
+    }
+
+    #[test]
+    fn pasa_por_un_enlace_que_sale_y_vuelve_a_entrar() {
+        // `ext` sale de la raíz y se omite; `saves` lo cruza sin ningún `..`
+        // en su texto, pero la copia no tiene `ext` ni `otro`.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("../otro", src.join("ext")).unwrap();
+        symlink("ext/vuelta", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(2)); // `s` y `saves`
+        assert!(fs::symlink_metadata(dst.join("ext")).is_err());
+    }
+
+    #[test]
+    fn pasa_por_un_enlace_a_la_carpeta_de_la_raiz() {
+        // `arriba -> ..` resuelve fuera de la raíz y se omite; `saves` pasa
+        // por él y vuelve a entrar.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("..", src.join("arriba")).unwrap();
+        symlink("arriba/foo/mundos", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(2));
+        assert!(fs::symlink_metadata(dst.join("arriba")).is_err());
+    }
+
+    #[test]
+    fn enlaces_simples_se_conservan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("mundos", src.join("saves")).unwrap();
+        symlink("../c", src.join("a/enlace")).unwrap();
+        symlink(src.join("c"), src.join("abs")).unwrap();
+        symlink(".", src.join("c/raiz")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(5));
+        // Los relativos que no salen de la raíz conservan su texto.
+        assert_eq!(
+            fs::read_link(dst.join("saves")).unwrap(),
+            Path::new("mundos")
+        );
+        assert_eq!(
+            fs::read_link(dst.join("a/enlace")).unwrap(),
+            Path::new("../c")
+        );
+    }
+
+    #[test]
+    fn enlace_fuera_de_la_raiz_se_omite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("../otro", src.join("fuera")).unwrap();
+        symlink("../../otro", src.join("a/fuera2")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(1)); // solo `s`
+        assert!(fs::symlink_metadata(dst.join("fuera")).is_err());
+    }
+
+    #[test]
+    fn sube_tras_una_carpeta_que_no_se_copia() {
+        // `backups/..` es la raíz en el origen, pero `backups/` no se copia.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("backups/../mundos", src.join("saves")).unwrap();
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, true), Ok(2));
+        assert_eq!(
+            fs::read_link(dst.join("saves")).unwrap(),
+            Path::new("mundos")
+        );
+    }
+
+    #[test]
+    fn enlace_a_lo_que_no_se_copia_se_omite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        symlink("logs/latest.log", src.join("ultimo")).unwrap();
+        symlink("../backups/w", src.join("a/copias")).unwrap();
+        let mut warnings = Vec::new();
+        let entries = walk_tree(
+            &src,
+            &instance_filter(true),
+            Links::KeepInside,
+            &mut warnings,
+        )
+        .unwrap();
+        assert!(!entries.iter().any(|e| e.rel == Path::new("ultimo")));
+        assert!(!entries.iter().any(|e| e.rel == Path::new("a/copias")));
+        for enlace in ["ultimo", "a/copias"] {
+            assert!(
+                warnings
+                    .iter()
+                    .any(|w| w.contains("roto") && w.contains(enlace)),
+                "{enlace}: {warnings:?}"
+            );
+        }
+        let dst = tmp.path().join("shard/instances/foo-2/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, true), Ok(1)); // solo `s`
+        // Sin filtro (`logs/` se copia) se conservan.
+        let dst = tmp.path().join("shard/instances/foo-3/game");
+        assert_eq!(copia_y_comprueba(&src, &dst, false), Ok(3));
+    }
+
+    #[test]
+    fn java_con_enlaces_sobrevive_al_renombrado() {
+        // Los enlaces se escriben en un temporal que luego se renombra.
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().join("shard"));
+        let jdk = tmp.path().join("roxy/java/17");
+        fs::create_dir_all(jdk.join("lib")).unwrap();
+        fs::create_dir_all(jdk.join("bin")).unwrap();
+        fs::write(jdk.join("lib/libjli.so"), b"x").unwrap();
+        symlink("../lib/libjli.so", jdk.join("bin/rel")).unwrap();
+        symlink(jdk.join("lib/libjli.so"), jdk.join("bin/abs")).unwrap();
+        let mut warnings = Vec::new();
+        let entries = walk_tree(&jdk, &|_, _| true, Links::KeepInside, &mut warnings).unwrap();
+        let shared = SharedWork {
+            links: Vec::new(),
+            java: vec![JavaJob {
+                major: 17,
+                src: jdk,
+                entries,
+            }],
+        };
+        let progress = Progress::new(EventBus::new(), 1);
+        run_shared(&shared, &paths, &progress).unwrap();
+        let destino = paths.java_dir().join("17");
+        for enlace in ["bin/rel", "bin/abs"] {
+            assert_eq!(
+                fs::read(destino.join(enlace)).unwrap(),
+                b"x",
+                "{enlace} debe resolverse tras el renombrado"
+            );
+        }
+    }
+
+    /// Enlaces internos que pueden existir en el origen: apuntan a la raíz, a
+    /// carpetas más altas que ellos mismos o a otro enlace, o salen de la raíz.
+    /// Es lo que hace que un `..` posterior suba desde un sitio distinto al
+    /// que dice el texto, o que el texto pase por un enlace que no se recrea.
+    const PREVIOS: [(&str, &str); 8] = [
+        ("r", "."),
+        ("a/b/q", "../../c"),
+        ("a/arriba", ".."),
+        ("links/h", "../a"),
+        ("c/m", "../mundos"),
+        ("a/cadena", "b"),
+        // Salen de la raíz: el recorrido los omite, pero los textos que
+        // pasan por ellos (`ext/vuelta`, `arriba/foo/mundos`) siguen
+        // resolviendo en el origen.
+        ("ext", "../otro"),
+        ("arriba", ".."),
+    ];
+
+    /// Dónde se pone el enlace que se prueba.
+    const DONDE: [&str; 5] = ["l", "links/l", "a/b/l", "c/l", "a/l"];
+
+    #[derive(Debug, Clone)]
+    struct Caso {
+        previos: Vec<bool>,
+        donde: usize,
+        /// Un destino absoluto (desde la raíz) o relativo (desde la carpeta
+        /// del enlace).
+        absoluto: bool,
+        /// Si se recorre con `instance_filter`, que descarta `backups/` y `logs/`.
+        filtra: bool,
+        /// Cada número elige un paso del recorrido que arma el texto.
+        pasos: Vec<usize>,
+        profundidad_copia: usize,
+    }
+
+    fn casos() -> impl Strategy<Value = Caso> {
+        (
+            prop::collection::vec(any::<bool>(), PREVIOS.len()),
+            0..DONDE.len(),
+            any::<bool>(),
+            any::<bool>(),
+            prop::collection::vec(0usize..64, 0..7),
+            0usize..3,
+        )
+            .prop_map(
+                |(previos, donde, absoluto, filtra, pasos, profundidad_copia)| Caso {
+                    previos,
+                    donde,
+                    absoluto,
+                    filtra,
+                    pasos,
+                    profundidad_copia,
+                },
+            )
+    }
+
+    /// Texto de un destino que resuelve: camina desde `inicio` por el disco
+    /// real, eligiendo en cada paso `..` o una entrada de la carpeta donde
+    /// está (siguiendo los enlaces, como el kernel), sin pasar de `techo`. Así
+    /// salen `..` tras enlaces, subidas por encima de la raíz y vueltas a
+    /// entrar, que un texto al azar casi nunca resuelve.
+    fn camina(inicio: &Path, techo: &Path, pasos: &[usize]) -> PathBuf {
+        let mut texto = PathBuf::new();
+        let mut actual = fs::canonicalize(inicio).unwrap();
+        for paso in pasos {
+            if !actual.is_dir() {
+                break;
+            }
+            // `..` pesa doble: es lo que más se parece a los casos de interés.
+            let mut opciones = if actual == techo {
+                Vec::new()
+            } else {
+                vec!["..".to_owned(); 2]
+            };
+            let mut nombres: Vec<String> = fs::read_dir(&actual)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            nombres.sort();
+            for nombre in nombres {
+                // Los enlaces pesan doble: es por donde se cuelan los `..`.
+                let es_enlace = fs::symlink_metadata(actual.join(&nombre))
+                    .is_ok_and(|m| m.file_type().is_symlink());
+                if es_enlace {
+                    opciones.push(nombre.clone());
+                }
+                opciones.push(nombre);
+            }
+            if opciones.is_empty() {
+                break;
+            }
+            let elegido = &opciones[paso % opciones.len()];
+            texto.push(elegido);
+            actual = fs::canonicalize(actual.join(elegido)).unwrap();
+        }
+        if texto.as_os_str().is_empty() {
+            texto.push(".");
+        }
+        texto
+    }
+
+    /// Qué pasó con el enlace probado.
+    #[derive(Debug, PartialEq)]
+    enum Destino {
+        /// El recorrido lo descartó (roto, fuera de la raíz o a algo que no se
+        /// copia).
+        Omitido,
+        /// Se recreó con su texto original.
+        Conservado,
+        /// Se recreó con otro texto.
+        Reescrito,
+    }
+
+    /// Arma el origen del caso, lo copia y comprueba todos sus enlaces.
+    fn ejecuta(caso: &Caso) -> std::result::Result<Destino, String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = origen(tmp.path());
+        for (previo, (rel, destino)) in caso.previos.iter().zip(PREVIOS) {
+            if *previo {
+                symlink(destino, src.join(rel)).unwrap();
+            }
+        }
+        let donde = DONDE[caso.donde];
+        let techo = fs::canonicalize(tmp.path()).unwrap();
+        let inicio = if caso.absoluto {
+            src.clone()
+        } else {
+            src.join(donde).parent().unwrap().to_path_buf()
+        };
+        let mut texto = camina(&inicio, &techo, &caso.pasos);
+        if caso.absoluto {
+            texto = src.join(texto);
+        }
+        symlink(&texto, src.join(donde)).unwrap();
+        // La copia cuelga de una ruta con otra profundidad y otros nombres;
+        // `foo` existe a su lado para que un enlace que se escapa encuentre algo.
+        let mut dst = tmp.path().join("shard/instances/foo-2");
+        for i in 0..caso.profundidad_copia {
+            dst = dst.join(format!("n{i}"));
+        }
+        fs::create_dir_all(dst.join("foo/mundos")).unwrap();
+        let dst = dst.join("game");
+        copia_y_comprueba(&src, &dst, caso.filtra)?;
+        Ok(match fs::read_link(dst.join(donde)) {
+            Ok(t) if t == texto => Destino::Conservado,
+            Ok(_) => Destino::Reescrito,
+            Err(_) => Destino::Omitido,
+        })
+    }
+
+    proptest! {
+        #![proptest_config(config(1000))]
+
+        /// Cualquier enlace (relativo o absoluto, con `..` tras otros enlaces
+        /// o tras lo que el filtro descarta) que el recorrido acepte queda, en
+        /// la copia ya renombrada, en el mismo sitio relativo que en el origen,
+        /// y la copia tiene lo planeado.
+        #[test]
+        fn enlaces_recreados_quedan_dentro(caso in casos()) {
+            let res = ejecuta(&caso);
+            prop_assert!(res.is_ok(), "{:?}: {:?}", caso, res);
+        }
+    }
+
+    /// La propiedad anterior no pasa en vacío: con su semilla, muchos casos
+    /// recrean el enlace, y de ellos varios conservan el texto y varios lo
+    /// reescriben, también con el filtro de la instancia.
+    #[test]
+    fn la_propiedad_ejercita_enlaces_conservados_y_reescritos() {
+        let (conservados, reescritos) = (Cell::new(0), Cell::new(0));
+        let filtrados = Cell::new(0);
+        TestRunner::new(config(1000))
+            .run(&casos(), |caso| {
+                match ejecuta(&caso) {
+                    Ok(Destino::Conservado) => conservados.set(conservados.get() + 1),
+                    Ok(Destino::Reescrito) => {
+                        reescritos.set(reescritos.get() + 1);
+                        if caso.filtra {
+                            filtrados.set(filtrados.get() + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(())
+            })
+            .unwrap();
+        let (conservados, reescritos) = (conservados.get(), reescritos.get());
+        assert!(conservados >= 100, "conservados: {conservados}");
+        assert!(reescritos >= 300, "reescritos: {reescritos}");
+        assert!(filtrados.get() >= 100, "con filtro: {}", filtrados.get());
     }
 }
