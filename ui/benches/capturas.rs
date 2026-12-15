@@ -1,13 +1,20 @@
 //! Pestaña Capturas: miniaturas (`screenshots::decode` a `THUMB_WIDTH`) de
 //! N capturas PNG de 1920×1080 generadas en un tempdir. La app las decodifica
 //! en hilos de fondo; aquí van una tras otra, o sea, el coste total de CPU.
+//! `capturas/abrir` mide lo que se nota al abrir la pestaña: de pedir todas
+//! las miniaturas a tenerlas todas, con el mismo pool que usa la app.
 
 use std::fs::{self, File};
 use std::io::BufWriter;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use shard_ui::screenshots::{THUMB_WIDTH, decode};
+
+/// Capturas de la pestaña en el grupo `abrir` (más que las que caben en
+/// pantalla, como una instancia con historial).
+const ABRIR: usize = 48;
 
 const W: u32 = 1920;
 const H: u32 = 1080;
@@ -38,11 +45,28 @@ fn escribir_png(path: &Path) {
         .unwrap();
 }
 
+/// Pide todas las miniaturas a la vez, como `Screenshots::refresh`, y espera
+/// a que lleguen todas.
+fn abrir(rt: &tokio::runtime::Runtime, archivos: &[PathBuf]) {
+    let (tx, rx) = mpsc::channel();
+    for p in archivos {
+        let (p, tx) = (p.clone(), tx.clone());
+        rt.spawn_blocking(move || {
+            let px = decode(&p, THUMB_WIDTH).expect("decodificar");
+            assert_eq!(px.width(), THUMB_WIDTH);
+            tx.send(()).unwrap();
+        });
+    }
+    for _ in archivos {
+        rx.recv().unwrap();
+    }
+}
+
 fn capturas(c: &mut Criterion) {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base.png");
     escribir_png(&base);
-    let archivos: Vec<_> = (0..24)
+    let archivos: Vec<_> = (0..ABRIR)
         .map(|i| {
             let p = dir.path().join(format!("2026-10-11_13.30.{i:02}.png"));
             fs::copy(&base, &p).unwrap();
@@ -62,6 +86,17 @@ fn capturas(c: &mut Criterion) {
             });
         });
     }
+    group.finish();
+
+    // Como la app: dos hilos de tokio y el pool bloqueante para decodificar.
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let mut group = c.benchmark_group("capturas/abrir");
+    group.sample_size(10);
+    group.bench_function(BenchmarkId::from_parameter(ABRIR), |b| b.iter(|| abrir(&rt, &archivos)));
+    group.finish();
+    let mut group = c.benchmark_group("capturas/reabrir");
+    group.sample_size(10);
+    group.bench_function(BenchmarkId::from_parameter(ABRIR), |b| b.iter(|| abrir(&rt, &archivos)));
     group.finish();
 }
 
