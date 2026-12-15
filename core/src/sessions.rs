@@ -251,6 +251,8 @@ impl Core {
             }
             // Puede haber cambiado desde la lectura de arriba (un lanzamiento no
             // toma el candado).
+            #[cfg(test)]
+            tests::pausa_antes_de_releer(&self.instance_dir(&id)?).await;
             let Some(mut record) = self.last_launch(&id).await? else {
                 continue;
             };
@@ -891,15 +893,56 @@ mod tests {
     /// Por carpeta de instancia: cada test usa la suya y no frena a los demás.
     static PAUSAS: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> = std::sync::Mutex::new(Vec::new());
 
-    pub(super) async fn pausa(dir: &Path) {
+    /// Igual que `PAUSAS`, pero antes de volver a leer el registro con el candado tomado.
+    static PAUSAS_ANTES: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> = std::sync::Mutex::new(Vec::new());
+
+    async fn parar(pausas: &std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>>, dir: &Path) {
         let pausa = {
-            let mut pausas = PAUSAS.lock().unwrap();
+            let mut pausas = pausas.lock().unwrap();
             pausas.iter().position(|(d, _)| d == dir).map(|i| pausas.swap_remove(i).1)
         };
         if let Some(p) = pausa {
             let _ = p.llego.send(());
             let _ = p.sigue.await;
         }
+    }
+
+    pub(super) async fn pausa(dir: &Path) {
+        parar(&PAUSAS, dir).await;
+    }
+
+    pub(super) async fn pausa_antes_de_releer(dir: &Path) {
+        parar(&PAUSAS_ANTES, dir).await;
+    }
+
+    /// Otro proceso cierra la partida entre la lectura en bloque y la relectura con
+    /// el candado: reconciliar no la suma otra vez ni pisa su registro.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_registro_cerrado_tras_la_lectura_en_bloque_no_se_suma_otra_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        log_con_mtime(&core, &id, started + 100);
+        let (llego, llego_rx) = tokio::sync::oneshot::channel();
+        let (sigue_tx, sigue) = tokio::sync::oneshot::channel();
+        PAUSAS_ANTES.lock().unwrap().push((core.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
+
+        let reconcilia = tokio::spawn({
+            let core = core.clone();
+            async move { core.reconcile_sessions().await.unwrap() }
+        });
+        llego_rx.await.unwrap();
+        let mut cerrado = abierta(started, Some(NO_EXISTE));
+        cerrado.running = false;
+        cerrado.ended_at = Some(started + 50);
+        core.write_launch_record(&id, &cerrado).await.unwrap();
+        sigue_tx.send(()).unwrap();
+
+        assert_eq!(reconcilia.await.unwrap(), 0);
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
+        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ended_at, Some(started + 50));
     }
 
     /// El vigilante cierra la partida y la saca de memoria justo después de que
@@ -1325,7 +1368,7 @@ mod tests {
         }
     }
 
-    // --- una partida recién lanzada no se cierra mientras arranca (#187) ------------------ ------------------
+    // --- una partida recién lanzada no se cierra mientras arranca (#187) ------------------
 
     /// Procesos simulados del sistema mientras vive: sustituyen a los reales.
     struct Mundo;

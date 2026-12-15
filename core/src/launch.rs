@@ -483,7 +483,8 @@ impl Core {
         // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
         // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
         // sumaría nada. Solo esta instancia: las demás las cierran el arranque de
-        // la app, el sondeo y `instance list`, sin hacer esperar a este lanzamiento.
+        // la app y `instance list`, y el sondeo de la UI las que llegó a ver vivas,
+        // sin hacer esperar a este lanzamiento.
         // Va antes de abrir el juego: su `latest.log` nuevo falsearía el final
         // estimado.
         if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
