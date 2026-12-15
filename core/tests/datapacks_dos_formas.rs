@@ -515,4 +515,93 @@ async fn dos_copias_desactivadas_son_un_solo_datapack() {
     let activo = vista(&[("a.zip", true)]);
     assert_eq!(env.mundos().await, activo);
     assert_eq!(env.contenido().await, activo);
+
+    // Una carpeta activa con copia en `.disabled/`: tamaño 0, como cualquier
+    // carpeta en Contenido (no el de la entrada de directorio, que varía por sistema).
+    carpeta(&packs.join("b"));
+    carpeta(&packs.join(".disabled/b"));
+    let b = env
+        .content
+        .list(&env.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.file == format!("{MUNDO}/b"))
+        .unwrap();
+    assert_eq!((b.enabled, b.is_dir, b.size), (true, true, 0));
+}
+
+/// Algo llamado `datapacks/.disabled` que no es una carpeta no tumba ninguna
+/// de las dos listas: Contenido sigue enseñando los mods y los datapacks.
+#[tokio::test]
+async fn un_disabled_que_no_es_carpeta_no_tumba_las_listas() {
+    let env = Env::new().await;
+    let packs = env.packs_vacios();
+    fs::write(packs.join(".disabled"), b"no soy una carpeta").unwrap();
+    fs::write(packs.join("a.zip"), b"zip").unwrap();
+    let mods = env.core.instance_game_dir(&env.id).unwrap().join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    fs::write(mods.join("m.jar"), b"jar").unwrap();
+
+    let lista = env.content.list(&env.id).await.unwrap();
+    assert!(
+        lista
+            .iter()
+            .any(|c| c.kind == ContentKind::Mod && c.file == "m.jar")
+    );
+    let activo = vista(&[("a.zip", true)]);
+    assert_eq!(env.contenido().await, activo);
+    assert_eq!(env.mundos().await, activo);
+}
+
+/// Lo mismo con una carpeta `.disabled/` sin permiso de lectura.
+#[cfg(unix)]
+#[tokio::test]
+async fn un_disabled_sin_permiso_no_tumba_las_listas() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new().await;
+    let packs = env.packs_vacios();
+    fs::write(packs.join("a.zip"), b"zip").unwrap();
+    let off = packs.join(".disabled");
+    fs::create_dir_all(&off).unwrap();
+    fs::write(off.join("b.zip"), b"zip").unwrap();
+    fs::set_permissions(&off, fs::Permissions::from_mode(0o000)).unwrap();
+    // Como root se puede leer igual: no hay nada que probar.
+    let legible = fs::read_dir(&off).is_ok();
+    let contenido = env.content.list(&env.id).await.map(|l| l.len());
+    let mundos = env
+        .core
+        .list_datapacks(&env.id, MUNDO)
+        .await
+        .map(|l| l.len());
+    fs::set_permissions(&off, fs::Permissions::from_mode(0o755)).unwrap();
+    if !legible {
+        assert_eq!(contenido.unwrap(), 1);
+        assert_eq!(mundos.unwrap(), 1);
+    }
+}
+
+/// En macOS y Windows `a.zip` y `.disabled/A.zip` son dos datapacks en las
+/// dos listas, pero activar `A.zip` pisaría `a.zip`: las dos vistas fallan
+/// sin tocar nada. En Linux no hay nada que probar.
+#[tokio::test]
+async fn activar_con_otras_mayusculas_falla_en_las_dos_vistas() {
+    let env = Env::new().await;
+    let packs = env.packs_vacios();
+    fs::write(packs.join("a.zip"), b"activo").unwrap();
+    if !packs.join("A.zip").exists() {
+        return;
+    }
+    fs::create_dir_all(packs.join(".disabled")).unwrap();
+    fs::write(packs.join(".disabled/A.zip"), b"apagado").unwrap();
+    let v = vista(&[("A.zip", false), ("a.zip", true)]);
+    assert_eq!(env.mundos().await, v);
+    assert_eq!(env.contenido().await, v);
+
+    assert!(env.por_mundos("A.zip", true).await.is_err());
+    assert!(env.por_contenido("A.zip", true).await.is_err());
+    assert_eq!(fs::read(packs.join("a.zip")).unwrap(), b"activo");
+    assert_eq!(fs::read(packs.join(".disabled/A.zip")).unwrap(), b"apagado");
+    assert_eq!(env.mundos().await, v);
+    assert_eq!(env.contenido().await, v);
 }

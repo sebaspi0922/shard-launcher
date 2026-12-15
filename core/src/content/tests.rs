@@ -3102,6 +3102,58 @@ async fn actualizar_un_datapack_desactivado_lo_deja_en_su_forma() {
     );
 }
 
+/// Una carpeta `<n>.disabled/` es otro datapack activo: instalar o actualizar
+/// a `<n>` no choca con ella (como en Mundos).
+#[tokio::test]
+async fn una_carpeta_con_sufijo_no_bloquea_instalar_ni_actualizar() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    let packs = game.join("saves/Uno/datapacks");
+    for n in ["d-1.zip.disabled", "d-2.zip.disabled"] {
+        std::fs::create_dir_all(packs.join(n).join("data")).unwrap();
+        std::fs::write(packs.join(n).join("pack.mcmeta"), b"{}").unwrap();
+    }
+    mount_project(&env.server, "D", "datapack").await;
+    let mut v = Ver::new("D1", "D", "d-1.zip", b"d-1.zip");
+    v.loader = "datapack";
+    mount_versions(&env.server, "D", vec![v.json(&env.server)]).await;
+    mount_file(&env.server, "d-1.zip", b"d-1.zip").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "D", None, Some("Uno"))
+        .await
+        .unwrap();
+    let mut v = Ver::new("D2", "D", "d-2.zip", b"d-2.zip");
+    v.loader = "datapack";
+    v.number = "2.0.0";
+    let respuesta = serde_json::json!({ sha1_hex(b"d-1.zip"): v.json(&env.server) });
+    mount_file(&env.server, "d-2.zip", b"d-2.zip").await;
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(respuesta))
+        .mount(&env.server)
+        .await;
+
+    let done = env.content.update(&inst.id, "Uno/d-1.zip").await.unwrap();
+    assert_eq!(done.unwrap().file, "Uno/d-2.zip");
+    assert_eq!(std::fs::read(packs.join("d-2.zip")).unwrap(), b"d-2.zip");
+    let mut vista: Vec<_> = env
+        .content
+        .list(&inst.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.file, c.enabled))
+        .collect();
+    vista.sort();
+    let esperado = [
+        "Uno/d-1.zip.disabled",
+        "Uno/d-2.zip",
+        "Uno/d-2.zip.disabled",
+    ];
+    assert_eq!(vista, esperado.map(|f| (f.to_owned(), true)));
+}
+
 #[tokio::test]
 async fn activar_o_desactivar_un_mod_no_hace_backup() {
     let env = env().await;

@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::manage::{InstalledContent, content_path, disabled_paths, disk_path, resolve_one};
+use super::manage::{
+    InstalledContent, content_path, disabled_paths, disk_path, existing_off, resolve_one,
+};
 use super::types::{
     ContentKind, ContentVersion, NON_MOD_LOADERS, ProjectHit, Source, VersionFile, loader_names,
 };
@@ -203,15 +205,16 @@ async fn check_update(game_dir: &Path, update: &UpdateAvailable) -> Result<Updat
             .clone()
     };
     let renamed = new_disk != old_disk;
-    if renamed {
-        for p in std::iter::once(&new_active).chain(&new_off) {
-            if tokio::fs::try_exists(p).await.unwrap_or(false) {
-                return Err(Error::InvalidInput(format!(
-                    "no se puede actualizar: ya existe {}",
-                    new_active.display()
-                )));
-            }
-        }
+    // Choca la copia activa o la desactivada que hay de verdad (una carpeta
+    // `<n>.disabled/` es otro datapack activo, no una copia de `<n>`).
+    if renamed
+        && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
+            || existing_off(update.kind, &new_active).is_some())
+    {
+        return Err(Error::InvalidInput(format!(
+            "no se puede actualizar: ya existe {}",
+            new_active.display()
+        )));
     }
     Ok(UpdatePlan {
         new_file,
@@ -228,7 +231,7 @@ async fn check_dest(
     dest: &Path,
     expected_sha1: Option<&str>,
 ) -> Result<DestState> {
-    let off = disabled_paths(kind, dest).into_iter().map(|p| (p, true));
+    let off = existing_off(kind, dest).map(|p| (p, true));
     for (path, disabled) in std::iter::once((dest.to_path_buf(), false)).chain(off) {
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
             continue;

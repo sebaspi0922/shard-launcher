@@ -83,7 +83,7 @@ pub(crate) fn disabled_paths(kind: ContentKind, active: &Path) -> Vec<PathBuf> {
 }
 
 /// La copia desactivada de `active` que hay en disco, si la hay.
-fn existing_off(kind: ContentKind, active: &Path) -> Option<PathBuf> {
+pub(crate) fn existing_off(kind: ContentKind, active: &Path) -> Option<PathBuf> {
     match (
         kind,
         active.parent(),
@@ -158,6 +158,9 @@ async fn scan_dir(
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        // Un `datapacks/.disabled` que no se puede leer (un archivo, sin
+        // permiso) no tumba la lista de toda la instancia: cuenta como vacío.
+        Err(_) if off => return Ok(()),
         Err(e) => return Err(Error::io(dir, e)),
     };
     while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(dir, e))? {
@@ -176,7 +179,7 @@ async fn scan_dir(
         if let Some(prev) = out.iter_mut().find(|d| d.kind == kind && d.file == file) {
             if enabled && !prev.enabled {
                 prev.enabled = true;
-                prev.size = meta.len();
+                prev.size = if meta.is_dir() { 0 } else { meta.len() };
                 prev.is_dir = meta.is_dir();
             }
             continue;

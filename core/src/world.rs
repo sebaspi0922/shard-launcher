@@ -309,7 +309,13 @@ impl Core {
             let active = packs.join(&name);
             match (enabled, exists(&active), datapack_off(&packs, &name)) {
                 // El activo gana: ya está en el estado pedido.
-                (true, true, _) => Ok(()),
+                (true, true, None) => Ok(()),
+                // Con el mismo nombre exacto la lista enseña el activo; con otras
+                // mayúsculas (macOS, Windows) son dos y no se puede activar sin pisar.
+                (true, true, Some(_)) if has_entry(&packs, &name) => Ok(()),
+                (true, true, Some(_)) => Err(Error::InvalidInput(format!(
+                    "ya existe un datapack llamado {name} en el destino"
+                ))),
                 (true, false, Some(from)) => {
                     fs::rename(&from, &active).map_err(|e| Error::io(&from, e))
                 }
@@ -741,6 +747,12 @@ pub(crate) fn datapack_off(packs: &Path, name: &str) -> Option<PathBuf> {
     old.then_some(suffix)
 }
 
+/// ¿Hay en `dir` una entrada que se llame exactamente `name`? (`exists` no
+/// distingue mayúsculas en macOS y Windows).
+fn has_entry(dir: &Path, name: &str) -> bool {
+    fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name() == name))
+}
+
 /// Nombre de un datapack tal como se lista, validado.
 fn datapack_name(name: &str) -> Result<String> {
     let name = single_segment(name)?;
@@ -778,6 +790,9 @@ fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // Un `.disabled` que no se puede leer (un archivo, sin permiso) cuenta
+        // como vacío, como en Contenido: no tapa los datapacks activos.
+        Err(_) if !enabled => return Ok(Vec::new()),
         Err(e) => return Err(Error::io(dir, e)),
     };
     let mut out = Vec::new();
