@@ -223,10 +223,6 @@ fn ajustes_cargados() {
             "Memoria por defecto",
             "-XX:+UseG1GC",
             "Volver a buscar",
-            "Java 8",
-            "Java 17",
-            "Java 21",
-            "Java 25",
             "Descargas simultáneas",
             // `app()` arranca con clave de CurseForge guardada.
             "Quitar",

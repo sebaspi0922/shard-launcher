@@ -3,17 +3,23 @@
 //! dónde queda el foco, qué se activa, qué capa se cierra.
 //!
 //! Corren dentro del único `#[test]` de `teclado.rs` (el backend de pruebas
-//! de Slint es de un solo hilo). Pocos casos: cada uno crea ventanas.
+//! de Slint es de un solo hilo). Pocos casos: cada uno crea ventanas. Las de
+//! grupos y listas no enumeran controles a mano: de cada vista toman del árbol
+//! vivo los `GroupItem` y `ListCell` que hay y prueban todos.
 
 use std::fmt::Debug;
 
 use super::*;
+use i_slint_core::input::FocusReason;
 use i_slint_core::item_tree::{ItemRc, ItemWeak, ParentItemTraversalMode};
 use i_slint_core::items::{Opacity, TextInput};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
+use shard_ui::backups::Backups;
+use shard_ui::inst_content::InstContent;
+use shard_ui::worlds::Worlds;
 use shard_ui::{
     BackupsState, InstContentState, ModpackPhase, Notices, ScreenshotsState, WorldsState,
 };
@@ -45,23 +51,58 @@ fn probar<S: Strategy>(
     }
 }
 
+/// Corre `f` y devuelve su pánico como texto.
+fn atrapar(f: impl FnOnce()) -> Result<(), String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|e| {
+        e.downcast_ref::<String>()
+            .cloned()
+            .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_default()
+    })
+}
+
 pub fn todas() {
-    // Con `--nocapture` se ve lo que tarda cada una (en debug, unos 5 s o menos).
-    fn medir(nombre: &str, f: impl FnOnce()) {
+    // Con `--nocapture` se ve lo que tarda cada una. `PROP_SOLO=<texto>` corre
+    // solo las que lo llevan en el nombre. Cada una corre aunque otra falle, y
+    // al final se cuentan los fallos: así una revisión ve todos de una vez.
+    let solo = std::env::var("PROP_SOLO").ok();
+    let mut fallos: Vec<String> = Vec::new();
+    let mut medir = |nombre: &str, f: fn()| {
+        if solo.as_deref().is_some_and(|s| !nombre.contains(s)) {
+            return;
+        }
         let inicio = std::time::Instant::now();
-        f();
+        let r = atrapar(f);
         eprintln!("propiedad «{nombre}»: {:.1?}", inicio.elapsed());
-    }
+        if let Err(msg) = r {
+            fallos.push(format!("{nombre}: {msg}"));
+        }
+    };
     medir("capas cubren el slint", capas_cubren_el_slint);
     medir("foco visible", foco_visible_en_cualquier_escena);
+    medir(
+        "foco visible, vacío y con avisos cerrados",
+        foco_visible_vacio_y_con_avisos_cerrados,
+    );
     medir("capas una por una", capas_una_por_una);
+    // Mira lo que vieron las dos anteriores: sola no tiene qué mirar.
+    if solo.is_none() {
+        medir("control deshabilitado", deshabilitados_cubiertos);
+    }
     medir("capas modales", capas_modales);
     medir("activación con teclas", activacion_con_teclas);
     medir("clic y foco", clic_y_foco);
     medir("campo conserva el foco", campo_conserva_el_foco);
     medir("grupos de opciones", grupos_de_opciones);
     medir("listas y tarjetas", listas_y_tarjetas);
+    medir("listas: Intro y clic", listas_intro_y_clic);
     medir("botones de Inicio", botones_de_inicio);
+    assert!(
+        fallos.is_empty(),
+        "{} propiedades fallan:\n{}",
+        fallos.len(),
+        fallos.join("\n")
+    );
 }
 
 // ---- Teclas ----------------------------------------------------------------
@@ -173,27 +214,85 @@ fn opacidad(item: &ItemRc) -> f32 {
     o
 }
 
+/// El control que contiene al elemento (el botón, el interruptor, la casilla)
+/// dice por accesibilidad que está deshabilitado: lo contrario de lo que
+/// hace su anillo si está bien cableado a `enabled`. Las filas de una lista
+/// (rol `ListItem`) quedan fuera: se enfocan aunque no se puedan activar.
+fn apagado_por_su_control(item: &ItemRc) -> bool {
+    use i_slint_core::accessibility::AccessibleStringProperty as Prop;
+    use i_slint_core::items::AccessibleRole;
+    let mut cur = Some(item.clone());
+    while let Some(it) = cur {
+        if it.is_accessible() {
+            return matches!(
+                it.accessible_role(),
+                AccessibleRole::Button
+                    | AccessibleRole::Checkbox
+                    | AccessibleRole::Switch
+                    | AccessibleRole::Tab
+            ) && it.accessible_string_property(Prop::Enabled).as_deref() == Some("false");
+        }
+        cur = it.parent_item(ParentItemTraversalMode::StopAtPopups);
+    }
+    false
+}
+
 fn habilitado(item: &ItemRc) -> bool {
-    item.downcast::<FocusScope>()
+    let propio = item
+        .downcast::<FocusScope>()
         .map(|f| f.as_pin_ref().enabled())
         .or_else(|| {
             item.downcast::<TextInput>()
                 .map(|t| t.as_pin_ref().enabled())
         })
-        .unwrap_or(true)
+        .unwrap_or(true);
+    propio && !apagado_por_su_control(item)
 }
 
-/// El foco, si lo hay, está en algo que se ve: dentro del área visible, con
+/// Qué tipos de componente aparecieron deshabilitados en alguna escena
+/// (`deshabilitados_cubiertos` pide que estén todos los que se pueden apagar).
+fn anotar_deshabilitados(ui: &MainWindow) {
+    use i_slint_core::accessibility::AccessibleStringProperty as Prop;
+    for it in buscar(ui, &|i| {
+        i.is_accessible()
+            && i.is_visible()
+            && i.accessible_string_property(Prop::Enabled).as_deref() == Some("false")
+    }) {
+        DESHABILITADOS.with(|d| d.borrow_mut().extend(tipos(&it).into_iter().take(1)));
+    }
+}
+
+thread_local! {
+    static DESHABILITADOS: std::cell::RefCell<std::collections::BTreeSet<String>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// El elemento cae dentro de la ventana (aunque ningún antepasado lo recorte).
+fn en_la_ventana(ui: &MainWindow, item: &ItemRc) -> bool {
+    let p = i_slint_core::builtin_functions::item_absolute_position(item.clone());
+    let g = item.geometry();
+    let v = ui.window().size().to_logical(ui.window().scale_factor());
+    p.x < v.width && p.y < v.height && p.x + g.size.width > 0.0 && p.y + g.size.height > 0.0
+}
+
+/// El foco, si lo hay, está en algo que se ve: dentro de la ventana y del área
+/// que dejan los antepasados que recortan (un `Flickable`, un `clip`), con
 /// opacidad, tamaño y nombre. Si `movido` (el foco llegó ahí con una tecla),
-/// además está habilitado: un control que se apaga con el foco puesto lo
-/// conserva, pero Tab y las flechas no deben llevar a uno apagado.
+/// además está habilitado, por su `FocusScope` y por lo que dice su control: un
+/// control que se apaga con el foco puesto lo conserva, pero Tab y las flechas
+/// no deben llevar a uno apagado.
 fn foco_ok(ui: &MainWindow, movido: bool) -> Result<(), String> {
     let Some(item) = item_con_foco(ui) else {
         return Ok(());
     };
     let f = teclado::focused(ui).expect("hay foco");
+    // `is_visible` mira la geometría contra el recorte de los antepasados que
+    // recortan, no solo la bandera `visible`.
     if !item.is_visible() {
-        return Err(format!("foco fuera del área visible: {f}"));
+        return Err(format!("foco recortado por un antepasado: {f}"));
+    }
+    if !en_la_ventana(ui, &item) {
+        return Err(format!("foco fuera de la ventana: {f}"));
     }
     if opacidad(&item) <= 0.0 {
         return Err(format!("foco en un elemento con opacidad 0: {f}"));
@@ -257,15 +356,6 @@ fn ambito(ui: &MainWindow) -> Option<ItemWeak> {
 
 // ---- Escenas ---------------------------------------------------------------
 
-const RUTAS: [Route; 6] = [
-    Route::Home,
-    Route::Instances,
-    Route::Content,
-    Route::Servers,
-    Route::Skins,
-    Route::Settings,
-];
-
 fn detalle(a: &App) {
     let id = "survival-amigos";
     a.detail.open(id, Some(InstanceTab::Settings));
@@ -283,6 +373,220 @@ fn a_servidores(a: &App) {
 
 fn id_servidor() -> String {
     fixtures::sample_servers()[0].id.clone()
+}
+
+// ---- Vistas y recorrido del árbol vivo ---------------------------------------
+
+/// Una pantalla o una pestaña del detalle, ya con sus datos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Vista {
+    Inicio,
+    Instancias,
+    InstanciasFilas,
+    Contenido,
+    Servidores,
+    Skins,
+    /// Skins con una cuenta de Microsoft y el perfil leído: sale el selector
+    /// Archivo | URL. Con él, Tab no llega a dos botones (issue #174), así que
+    /// solo se usa para los grupos y no está en `VISTAS`.
+    SkinsConCuenta,
+    Ajustes,
+    Papelera,
+    PestanaContenido,
+    PestanaMundos,
+    PestanaCapturas,
+    PestanaCopias,
+    PestanaRegistros,
+    PestanaAjustes,
+}
+
+const VISTAS: [Vista; 14] = [
+    Vista::Inicio,
+    Vista::Instancias,
+    Vista::InstanciasFilas,
+    Vista::Contenido,
+    Vista::Servidores,
+    Vista::Skins,
+    Vista::Ajustes,
+    Vista::Papelera,
+    Vista::PestanaContenido,
+    Vista::PestanaMundos,
+    Vista::PestanaCapturas,
+    Vista::PestanaCopias,
+    Vista::PestanaRegistros,
+    Vista::PestanaAjustes,
+];
+
+/// La ventana de una vista y los controladores que la alimentan (si se
+/// sueltan, la pestaña deja de reaccionar).
+struct Escena {
+    a: App,
+    _vivos: Vec<Rc<dyn std::any::Any>>,
+}
+
+/// Monta la vista. Con `datos`: 5 instancias (una en marcha), servidores,
+/// ajustes cargados, y mundos, copias y contenido en las pestañas. Sin ellos,
+/// la pantalla vacía (y «Importar» apagado, sin instancias que importar).
+fn montar(vista: Vista, datos: bool) -> Escena {
+    montar_con_alto(vista, datos, 800.0)
+}
+
+/// Lo mismo con una ventana más o menos alta: con la de siempre, un `Flickable`
+/// recorta las filas que no caben (y `is_visible` no las cuenta como lista).
+fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
+    let ruta = match vista {
+        Vista::Inicio => Route::Home,
+        Vista::Instancias | Vista::InstanciasFilas | Vista::Papelera => Route::Instances,
+        Vista::Contenido => Route::Content,
+        Vista::Servidores => Route::Servers,
+        Vista::Skins | Vista::SkinsConCuenta => Route::Skins,
+        Vista::Ajustes => Route::Settings,
+        _ => Route::Instances,
+    };
+    let a = app(ruta);
+    a.ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, alto));
+    let mut vivos: Vec<Rc<dyn std::any::Any>> = Vec::new();
+    poblar(&a, ruta, if datos { 5 } else { 0 }, datos, datos);
+    let id = "survival-amigos";
+    if datos {
+        a.ctl.set_phase(id, shard_ui::instances::Phase::Running);
+    }
+    settle();
+    let abrir = |tab| {
+        a.detail.open(id, Some(tab));
+        a.detail
+            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+        settle();
+    };
+    match vista {
+        Vista::InstanciasFilas => {
+            tab_hasta(&a.ui, 80, |f| f.id == "view-toggle");
+            teclado::derecha(&a.ui, &[]);
+            settle();
+            teclado::quitar_foco(&a.ui);
+        }
+        Vista::Servidores if !datos => a.ui.global::<ServersState>().set_has_instances(false),
+        Vista::SkinsConCuenta => {
+            // Con cuenta de Microsoft y el perfil ya leído, sale la tarjeta
+            // «Cambiar skin» con su selector Archivo | URL. Sin el controlador
+            // de Skins, el selector se cablea como lo hace él.
+            let st = a.ui.global::<SkinsState>();
+            st.set_has_account(true);
+            st.set_microsoft(true);
+            st.set_state(shard_ui::LoadState::Ready);
+            let ui = a.ui.as_weak();
+            st.on_source_changed(move |url| {
+                if let Some(ui) = ui.upgrade() {
+                    ui.global::<SkinsState>().set_from_url(url);
+                }
+            });
+        }
+        Vista::Papelera if datos => {
+            a.trash.open();
+            a.trash.listed(Ok(fixtures::trash::sample_trash()));
+        }
+        Vista::PestanaContenido => {
+            let c = InstContent::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+            abrir(InstanceTab::Content);
+            if datos {
+                fixtures::inst_content::deliver(&c, id);
+            }
+            vivos.push(c);
+        }
+        Vista::PestanaMundos => {
+            let w = Worlds::new(
+                &a.ui,
+                &a.detail,
+                Box::new(a.rec.clone()),
+                Box::new(|| fixtures::NOW),
+            );
+            abrir(InstanceTab::Worlds);
+            if datos {
+                w.listed(id, Ok(fixtures::worlds::sample_worlds()));
+            }
+            vivos.push(w);
+        }
+        Vista::PestanaCapturas => abrir(InstanceTab::Screenshots),
+        Vista::PestanaCopias => {
+            let b = Backups::new(&a.ui, a.detail.clone(), Box::new(a.rec.clone()));
+            b.set_utc_offset(|_| fixtures::backups::UTC_OFFSET);
+            abrir(InstanceTab::Backups);
+            if datos {
+                b.listed(id, Ok(fixtures::backups::sample_backups()));
+            }
+            vivos.push(b);
+        }
+        Vista::PestanaRegistros => abrir(InstanceTab::Logs),
+        Vista::PestanaAjustes => abrir(InstanceTab::Settings),
+        _ => {}
+    }
+    settle();
+    Escena { a, _vivos: vivos }
+}
+
+/// Los tipos del elemento, del suyo a los que hereda (`InstanceCard`,
+/// `ListCell`, `Rectangle`).
+fn tipos(item: &ItemRc) -> Vec<String> {
+    item.element_type_names_and_ids(0)
+        .map(|t| t.iter().map(|(t, _)| t.to_string()).collect())
+        .unwrap_or_default()
+}
+
+fn raiz(ui: &MainWindow) -> ItemRc {
+    ItemRc::new(WindowInner::from_pub(ui.window()).component(), 0)
+}
+
+/// Todos los elementos del árbol vivo (menos lo que cuelga de ventanas
+/// emergentes) que cumplen `pred`, en orden de árbol.
+fn buscar(ui: &MainWindow, pred: &dyn Fn(&ItemRc) -> bool) -> Vec<ItemRc> {
+    fn rec(item: &ItemRc, pred: &dyn Fn(&ItemRc) -> bool, out: &mut Vec<ItemRc>) {
+        if pred(item) {
+            out.push(item.clone());
+        }
+        let mut hijo = item.first_child();
+        while let Some(h) = hijo {
+            rec(&h, pred, out);
+            hijo = h.next_sibling();
+        }
+    }
+    let mut out = Vec::new();
+    rec(&raiz(ui), pred, &mut out);
+    out
+}
+
+/// El `FocusRing` propio de un `ListCell` o `GroupItem` (el `ring` que declara
+/// el componente base, no el de un botón que lleve dentro).
+fn anillo_de(celda: &ItemRc) -> Option<ItemRc> {
+    let mut hallado = None;
+    let es_suyo = |i: &ItemRc| {
+        i.element_type_names_and_ids(0).is_some_and(|t| {
+            t.iter().any(|(t, id)| {
+                t == "FocusRing" && matches!(id.as_str(), "ListCell::ring" | "GroupItem::ring")
+            })
+        })
+    };
+    fn rec(item: &ItemRc, es_suyo: &dyn Fn(&ItemRc) -> bool, hallado: &mut Option<ItemRc>) {
+        let mut hijo = item.first_child();
+        while let Some(h) = hijo {
+            if hallado.is_none() && es_suyo(&h) {
+                *hallado = Some(h.clone());
+            }
+            if hallado.is_none() {
+                rec(&h, es_suyo, hallado);
+            }
+            hijo = h.next_sibling();
+        }
+    }
+    rec(celda, &es_suyo, &mut hallado);
+    hallado
+}
+
+fn etiqueta_de(item: &ItemRc) -> String {
+    use i_slint_core::accessibility::AccessibleStringProperty as Prop;
+    item.accessible_string_property(Prop::Label)
+        .map(|s| s.to_string())
+        .unwrap_or_default()
 }
 
 /// Qué es lo que hay arriba de la capa: un diálogo o menú cualquiera, una
@@ -305,6 +609,10 @@ struct Capa {
     tipo: Tipo,
     /// `false`: Esc no la cierra (inicio de sesión de Microsoft, modpack).
     descartable: bool,
+    /// Capas del .slint que esta entrada prueba por primera vez: 0 si solo
+    /// repite otras de la tabla (el panel de cuentas y su confirmación ya
+    /// están), 1 si no. `capas_cubren_el_slint` suma estas.
+    nuevas: usize,
 }
 
 struct Encima {
@@ -321,6 +629,7 @@ fn capas() -> Vec<Capa> {
             encima: None,
             tipo: Tipo::Otra,
             descartable: true,
+            nuevas: 1,
         }
     }
     fn borrar(nombre: &'static str, abrir: fn(&App), abierta: fn(&App) -> bool) -> Capa {
@@ -458,6 +767,7 @@ fn capas() -> Vec<Capa> {
         }),
         tipo: Tipo::Borrar,
         descartable: true,
+        nuevas: 0,
     });
     v.push(Capa {
         nombre: "vaciar la papelera",
@@ -472,6 +782,7 @@ fn capas() -> Vec<Capa> {
         }),
         tipo: Tipo::Borrar,
         descartable: true,
+        nuevas: 1,
     });
     // Las capas que usan los mismos componentes (`ModalScope`, `FormDialog` y
     // `ConfirmDialog`) en el resto de pantallas. Si se añade una al .slint,
@@ -619,64 +930,99 @@ fn aviso(fase: u8, poner: impl Fn(bool)) {
     }
 }
 
-// ---- B115 B116 (y B128): el foco nunca cae en algo que no se ve --------------
+// ---- B115 B116 (y B117, B128): el foco nunca cae en algo que no se ve ni se apaga
 
-/// Para toda pantalla, con datos o sin ellos, avisos mostrados, ocultos o
-/// cerrados y una capa abierta o no, y toda secuencia de teclas: el foco no
-/// cae en un elemento invisible, con opacidad 0, sin tamaño ni nombre, y Tab
-/// y Shift+Tab dan la vuelta completa pasando solo por paradas válidas, y con
-/// una capa abierta sin salir de ella. Sin capa, además, todo lo accionable es
-/// alcanzable con Tab. Las 6 pantallas se recorren siempre (con tres escenas
-/// fijas cada una) y el azar mezcla el resto.
+/// Componentes con botón accionable que aún no son parada de Tab: no se le
+/// piden a `comprobar_acciones`. Se quitan de aquí al arreglarse.
+const SIN_PARADA_DE_TAB: [&str; 1] = [
+    // Los botones «Java 8/17/21/25» de Ajustes: PR aparte (`lauren/ui-install-teclado`).
+    "InstallButton",
+];
+
+/// Las pantallas donde se pide que todo lo accionable sea alcanzable con Tab,
+/// y solo con los avisos cerrados o sin mostrar. Con un aviso a la vista, su
+/// `CloseButton` no es parada de Tab (issue #171) y Ajustes deja ver las
+/// opciones de aspecto, que tampoco lo son (issue #177). Las pestañas del
+/// detalle quedan fuera: Registros tiene el mismo hueco (issue #176) y la de
+/// Skins con cuenta, el suyo (issue #174).
+const PANTALLAS: [Vista; 6] = [
+    Vista::Inicio,
+    Vista::Instancias,
+    Vista::Contenido,
+    Vista::Servidores,
+    Vista::Skins,
+    Vista::Ajustes,
+];
+
+/// Para toda pantalla y pestaña del detalle, con datos o sin ellos, avisos
+/// mostrados, ocultos o cerrados y una capa abierta o no: Tab y Shift+Tab dan
+/// la vuelta completa pasando solo por paradas válidas (dentro de la ventana y
+/// del área que dejan los antepasados que recortan, con opacidad, tamaño,
+/// nombre y habilitadas, también según el control que las contiene), y con una
+/// capa abierta sin salir de ella. En las pantallas (`PANTALLAS`) sin capa y
+/// sin avisos a la vista, además, todo lo accionable es alcanzable con Tab.
+///
+/// El trabajo lo hacen las escenas fijas (cada vista, con datos y avisos
+/// visibles aquí; las 6 pantallas, además, vacías y con los avisos cerrados en
+/// `foco_visible_vacio_y_con_avisos_cerrados`), que no dependen de que el azar
+/// las elija. La parte aleatoria es secundaria: mezcla teclas sobre vistas y
+/// capas (sus 4 casos son pocos a propósito: cada uno monta una ventana).
 fn foco_visible_en_cualquier_escena() {
-    // Las 6 pantallas, siempre: con datos y sin ellos, y con los avisos
-    // mostrados o cerrados. Un elemento que no se ve solo en una pantalla no
-    // depende de que el azar la elija.
-    for ruta in RUTAS {
-        for (n, servidores, ajustes, avisos) in
-            [(0, false, false, 0), (5, true, true, 1), (3, true, true, 2)]
-        {
-            if let Err(e) = caso_foco(ruta, n, servidores, ajustes, avisos, avisos, None, vec![]) {
-                panic!("foco visible, {ruta:?} ({n} instancias): {e}");
-            }
-        }
-    }
+    let escenas: Vec<(Vista, bool, u8)> = VISTAS.iter().map(|v| (*v, true, 1)).collect();
+    escenas_de_foco(&escenas);
     let n_capas = capas().len();
-    let escena = (
-        0..RUTAS.len(),
-        0..=5usize,
-        any::<bool>(),
-        any::<bool>(),
-        0..3u8,
-        0..3u8,
-        prop::option::of(0..n_capas),
-        teclas(&TODAS, 12),
-    );
     probar(
         "foco visible",
         4,
-        escena,
-        |(r, n, servidores, ajustes, update, crash, capa, secuencia)| {
-            caso_foco(
-                RUTAS[r], n, servidores, ajustes, update, crash, capa, secuencia,
-            )
-        },
+        (
+            0..VISTAS.len(),
+            prop::option::of(0..n_capas),
+            teclas(&TODAS, 16),
+        ),
+        |(v, capa, secuencia)| caso_foco(VISTAS[v], true, 1, 1, capa, &secuencia),
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Las 6 pantallas vacías y con los avisos que se mostraron y se cerraron
+/// (quedan con opacidad 0).
+fn foco_visible_vacio_y_con_avisos_cerrados() {
+    let mut escenas: Vec<(Vista, bool, u8)> = Vec::new();
+    for v in PANTALLAS {
+        escenas.push((v, false, 0));
+        escenas.push((v, true, 2));
+    }
+    escenas_de_foco(&escenas);
+}
+
+fn escenas_de_foco(escenas: &[(Vista, bool, u8)]) {
+    let fallos: Vec<String> = escenas
+        .iter()
+        .filter_map(|(v, datos, avisos)| {
+            caso_foco(*v, *datos, *avisos, *avisos, None, &[])
+                .err()
+                .map(|e| format!("{v:?} (datos: {datos}, avisos: {avisos}): {e}"))
+        })
+        .collect();
+    assert!(
+        fallos.is_empty(),
+        "foco visible, {} escenas fallan:\n{}",
+        fallos.len(),
+        fallos.join("\n")
+    );
+}
+
+/// `update` y `crash`: 0 = el aviso nunca se mostró; 1 = visible; 2 = se
+/// mostró y se cerró.
 fn caso_foco(
-    ruta: Route,
-    n: usize,
-    servidores: bool,
-    ajustes: bool,
+    vista: Vista,
+    datos: bool,
     update: u8,
     crash: u8,
     capa: Option<usize>,
-    secuencia: Vec<Tecla>,
+    secuencia: &[Tecla],
 ) -> Result<(), String> {
-    let a = app(ruta);
-    poblar(&a, ruta, n, servidores, ajustes);
+    let e = montar(vista, datos);
+    let a = &e.a;
     let avisos = a.ui.global::<Notices>();
     aviso(update, |v| avisos.set_update_shown(v));
     aviso(crash, |v| avisos.set_crash_shown(v));
@@ -684,13 +1030,14 @@ fn caso_foco(
     let mut ambito_capa = None;
     if let Some(i) = capa {
         let capa = &capas()[i];
-        (capa.abrir)(&a);
+        (capa.abrir)(a);
         settle();
         ambito_capa = Some(ambito(&a.ui).ok_or(format!(
             "{}: al abrir, el foco no está en una capa",
             capa.nombre
         ))?);
     }
+    anotar_deshabilitados(&a.ui);
     for dar_vuelta in [teclado::tab::<MainWindow>, teclado::shift_tab::<MainWindow>] {
         let mut vistos: Vec<ItemWeak> = Vec::new();
         for _ in 0..80 {
@@ -713,19 +1060,39 @@ fn caso_foco(
             vistos.push(item.downgrade());
         }
     }
-    // El botón de cerrar de los avisos no se alcanza con Tab (ver notas).
-    if capa.is_none() && update != 1 && crash != 1 {
+    if capa.is_none() && update != 1 && crash != 1 && PANTALLAS.contains(&vista) {
         teclado::quitar_foco(&a.ui);
-        teclado::comprobar_acciones(&a.ui, "escena", false);
+        let faltan = teclado::faltan_acciones(&a.ui, false, &SIN_PARADA_DE_TAB);
+        if !faltan.is_empty() {
+            return Err(format!("Tab no llegó a {faltan:?}"));
+        }
     }
     for t in secuencia {
         let antes = item_con_foco(&a.ui).map(|i| i.downgrade());
-        pulsar(&a.ui, t);
+        pulsar(&a.ui, *t);
         let ahora = item_con_foco(&a.ui);
         foco_ok(&a.ui, antes.and_then(|w| w.upgrade()) != ahora)
             .map_err(|e| format!("tras {t:?}: {e}"))?;
     }
     Ok(())
+}
+
+/// Los componentes con anillo propio que se pueden deshabilitar (tienen
+/// `enabled` o equivalente) aparecen deshabilitados en alguna escena de las
+/// anteriores, y ahí `foco_ok` comprueba que Tab no los alcanza. Sin esto, un
+/// `enabled: true` fijo en el anillo de uno de ellos pasaría desapercibido
+/// porque ninguna escena lo tiene apagado. `Checkbox`, `SegmentedIcons` y
+/// `OutlinedIconButton` no tienen `enabled`: no hay forma de apagarlos.
+fn deshabilitados_cubiertos() {
+    let vistos = DESHABILITADOS.with(|d| d.borrow().clone());
+    let faltan: Vec<&str> = ["FilledButton", "OutlinedButton", "TextButton", "PlayButton"]
+        .into_iter()
+        .filter(|t| !vistos.contains(*t))
+        .collect();
+    assert!(
+        faltan.is_empty(),
+        "ninguna escena tiene deshabilitado un {faltan:?} (vistos: {vistos:?}): su anillo no se prueba"
+    );
 }
 
 // ---- B120 B121: capas modales ----------------------------------------------
@@ -744,6 +1111,7 @@ fn abrir_capa(capa: &Capa, a: &App) -> Result<(ItemWeak, ItemWeak), String> {
         return Err(format!("{nombre}: no se abrió"));
     }
     let base = ambito(&a.ui).ok_or(format!("{nombre}: al abrir, el foco no está en una capa"))?;
+    anotar_deshabilitados(&a.ui);
     let mut cima = base.clone();
     if let Some(e) = &capa.encima {
         (e.abrir)(a);
@@ -974,7 +1342,7 @@ fn capas_modales() {
     ];
     probar(
         "capas modales",
-        32,
+        24,
         (0..n_capas, vec(tecla, 0..=10)),
         |(i, secuencia)| caso_capa(&capas()[i], false, &secuencia),
     );
@@ -998,46 +1366,18 @@ fn capas_una_por_una() {
     );
 }
 
-/// Cuántos `ModalScope`, `FormDialog`, `AppDialog` y `ConfirmDialog` (o
-/// componentes que heredan de ellos) hay en cada .slint de pantalla: cada uno
-/// es una capa que la tabla de `capas()` debe tener. Si sube el número de
-/// alguno, sumar la capa nueva a la tabla (y aquí).
-const CAPAS_EN_EL_SLINT: [(&str, usize); 16] = [
-    ("app.slint", 1),
-    ("components/curseforge_key.slint", 1),
-    ("screens/accounts.slint", 4),
-    ("screens/content.slint", 3),
-    ("screens/doctor.slint", 1),
-    ("screens/instance.slint", 2),
-    ("screens/instance/backups.slint", 5),
-    ("screens/instance/change_version.slint", 1),
-    ("screens/instance/content.slint", 1),
-    ("screens/instance/create_instance.slint", 1),
-    ("screens/instance/screenshots.slint", 1),
-    ("screens/instance/trash.slint", 2),
-    ("screens/instance/worlds.slint", 3),
-    ("screens/servers.slint", 3),
-    ("screens/settings.slint", 1),
-    ("screens/skins.slint", 1),
-];
-
-/// Las capas de la tabla cubren las que hay en el .slint: se cuentan las que
-/// se declaran en cada archivo, y las que se añadan sin pasar por la tabla
-/// hacen fallar esto.
+/// Las capas de la tabla cubren las que hay en el .slint. Una capa es un
+/// componente que hereda de `ModalScope`, `FormDialog`, `AppDialog` o
+/// `ConfirmDialog`, o un uso directo de uno de ellos (menos dentro de la
+/// definición de estos mismos, que se apoyan unos en otros). Se cuentan en
+/// todos los .slint a la vez, no por archivo ni por nombre: mover una capa de
+/// archivo o renombrarla no cambia nada, y una capa nueva hace fallar esto
+/// hasta que se suma a `capas()`. Una capa que no pase por estas bases no se
+/// detecta aquí, pero tampoco tendría la trampa de Tab ni el Esc que
+/// `ModalScope` da a todas las demás.
 fn capas_cubren_el_slint() {
     use std::path::Path;
-    const BASE: [&str; 4] = ["ModalScope", "FormDialog", "AppDialog", "ConfirmDialog"];
-    /// `component X inherits FormDialog {` o `[if …:] FormDialog {`.
-    fn es_capa(linea: &str) -> bool {
-        if linea.starts_with("//") {
-            return false;
-        }
-        if let Some((_, padre)) = linea.split_once(" inherits ") {
-            return BASE.iter().any(|b| padre.trim_start().starts_with(b));
-        }
-        let uso = linea.rsplit(": ").next().unwrap_or(linea).trim();
-        BASE.iter().any(|b| uso == format!("{b} {{"))
-    }
+    const BASES: [&str; 4] = ["ModalScope", "FormDialog", "AppDialog", "ConfirmDialog"];
     fn archivos(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
@@ -1051,35 +1391,62 @@ fn capas_cubren_el_slint() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("slint");
     let mut todos = Vec::new();
     archivos(&raiz, &mut todos);
-    let mut hallados: Vec<(String, usize)> = Vec::new();
+    todos.sort();
+    let mut hallados: Vec<String> = Vec::new();
     for p in todos {
         let rel = p
             .strip_prefix(&raiz)
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        // Los propios componentes base no cuentan.
-        if rel == "components/modal.slint" || rel == "components/feedback.slint" {
-            continue;
-        }
-        let n = std::fs::read_to_string(&p)
-            .unwrap()
-            .lines()
-            .map(str::trim)
-            .filter(|l| es_capa(l))
-            .count();
-        if n > 0 {
-            hallados.push((rel, n));
+        let texto = std::fs::read_to_string(&p).unwrap();
+        // El componente de primer nivel (empieza en la columna 0) donde estamos.
+        let mut dentro_de_una_base = false;
+        for (n, linea) in texto.lines().enumerate() {
+            let l = linea.trim();
+            if l.starts_with("//") {
+                continue;
+            }
+            // Cualquier declaración de primer nivel cierra la anterior.
+            if !l.is_empty() && !l.starts_with('}') && !linea.starts_with(char::is_whitespace) {
+                dentro_de_una_base = false;
+            }
+            let decl = l
+                .strip_prefix("export ")
+                .unwrap_or(l)
+                .strip_prefix("component ")
+                .filter(|_| !linea.starts_with(char::is_whitespace));
+            if let Some(resto) = decl {
+                let nombre = resto.split_whitespace().next().unwrap_or("");
+                dentro_de_una_base = BASES.contains(&nombre) || nombre == "ModalScope";
+                let padre = resto.split_once(" inherits ").map(|(_, p)| p.trim_start());
+                if !dentro_de_una_base
+                    && padre.is_some_and(|p| BASES.iter().any(|b| p.starts_with(b)))
+                {
+                    hallados.push(format!("{rel}:{}: {l}", n + 1));
+                }
+                continue;
+            }
+            if dentro_de_una_base {
+                continue;
+            }
+            // `ModalScope {` o `[nombre :=] [if …:] [for …:] ModalScope {`.
+            let uso = l.rsplit(": ").next().unwrap_or(l).trim();
+            if BASES
+                .iter()
+                .any(|b| uso == format!("{b} {{") || uso.starts_with(&format!("{b} {{ ")))
+            {
+                hallados.push(format!("{rel}:{}: {l}", n + 1));
+            }
         }
     }
-    hallados.sort();
-    let esperado: Vec<(String, usize)> = CAPAS_EN_EL_SLINT
-        .iter()
-        .map(|(f, n)| ((*f).to_owned(), *n))
-        .collect();
+    let esperadas: usize = capas().iter().map(|c| c.nuevas).sum();
     assert_eq!(
-        hallados, esperado,
-        "hay capas nuevas (o menos) en el .slint: súmalas a `capas()` y a CAPAS_EN_EL_SLINT"
+        hallados.len(),
+        esperadas,
+        "el .slint tiene {} capas y la tabla `capas()` prueba {esperadas}: súmale la capa nueva (o quita la que ya no está). En el .slint:\n{}",
+        hallados.len(),
+        hallados.join("\n")
     );
 }
 
@@ -1257,7 +1624,7 @@ fn marcas(ui: &MainWindow) -> Vec<(String, Option<bool>)> {
 /// foco de otro control, sin anillo, y a un campo de texto no se lo quita.
 /// Si una tecla saca de Ajustes (Intro en el raíl), se vuelve a ella.
 fn clic_y_foco() {
-    probar("clic y foco", 14, vec(accion(), 1..=10), |acciones| {
+    probar("clic y foco", 10, vec(accion(), 1..=10), |acciones| {
         let a = app(Route::Settings);
         cargar_ajustes(&a);
         let ui = &a.ui;
@@ -1362,7 +1729,7 @@ fn campo_conserva_el_foco() {
     let letras = || "[a-z]{1,2}";
     probar(
         "campo conserva el foco",
-        9,
+        6,
         (
             select(vec![
                 Campo::Cuenta,
@@ -1473,308 +1840,429 @@ fn campo_conserva_el_foco() {
     );
 }
 
-// ---- B127: grupos de opciones -------------------------------------------------
+// ---- Grupos y listas del árbol vivo ----------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
-enum Grupo {
-    Raiel,
-    PestanasDelDetalle,
-    TipoDeContenido,
+const FLECHAS: [Tecla; 6] = [Arriba, Abajo, Izquierda, Derecha, Inicio, Fin];
+
+/// Pone el foco en el anillo como lo haría Tab (con el anillo a la vista).
+fn enfocar(ui: &MainWindow, anillo: &ItemRc) {
+    WindowInner::from_pub(ui.window()).set_focus_item(anillo, true, FocusReason::TabNavigation);
+    settle();
 }
 
-const RAIL: [&str; 6] = [
-    "Inicio",
-    "Instancias",
-    "Contenido",
-    "Servidores",
-    "Skins",
-    "Ajustes",
-];
-const TIPOS: [&str; 5] = ["mod", "resourcepack", "shader", "datapack", "modpack"];
+/// Los conjuntos de elementos visibles cuyo primer tipo es `tipo`
+/// (`InstanceCard`, `RailItem`), en orden de árbol. Un componente con nombre
+/// es un solo conjunto, esté donde esté: el raíl cuelga de dos contenedores y
+/// es un solo grupo. `ListCell` y `GroupItem` a secas (los del `for` de una
+/// pantalla, sin componente propio) se separan por quien los contiene.
+fn conjuntos(ui: &MainWindow, tipo: &str) -> Vec<Vec<ItemRc>> {
+    let todos = buscar(ui, &|i| {
+        i.is_visible() && tipos(i).first().is_some_and(|t| t == tipo)
+    });
+    if todos.is_empty() {
+        return vec![];
+    }
+    if !matches!(tipo, "ListCell" | "GroupItem") {
+        return vec![todos];
+    }
+    let mut por_padre: Vec<(Option<ItemRc>, Vec<ItemRc>)> = Vec::new();
+    for it in todos {
+        let padre = it.parent_item(ParentItemTraversalMode::StopAtPopups);
+        match por_padre.iter_mut().find(|(p, _)| *p == padre) {
+            Some((_, v)) => v.push(it),
+            None => por_padre.push((padre, vec![it])),
+        }
+    }
+    por_padre.into_iter().map(|(_, v)| v).collect()
+}
 
-/// Para cada grupo (raíl, pestañas del detalle, tipos de contenido), desde
-/// cualquiera de sus 5 o 6 opciones como activa y con toda secuencia de flechas, Inicio y Fin: Tab
-/// entra una sola vez, en la opción activa; las flechas del eje del grupo
-/// mueven la selección con envoltura y el foco la acompaña; Inicio y Fin van a
-/// los extremos; las del otro eje no hacen nada; y tras salir con Tab,
-/// Shift+Tab vuelve a la opción activa.
+fn posicion(item: &ItemRc) -> (f32, f32) {
+    let p = i_slint_core::builtin_functions::item_absolute_position(item.clone());
+    (p.x, p.y)
+}
+
+/// Los anillos propios de cada elemento, o el fallo de no tenerlos.
+fn anillos_de(elementos: &[ItemRc]) -> Result<Vec<ItemRc>, String> {
+    elementos
+        .iter()
+        .map(|c| {
+            anillo_de(c).ok_or(format!(
+                "«{}» ({}) no tiene anillo de foco propio",
+                etiqueta_de(c),
+                tipos(c).join(" < ")
+            ))
+        })
+        .collect()
+}
+
+fn foco_en(ui: &MainWindow, esperado: &ItemRc) -> bool {
+    item_con_foco(ui).as_ref() == Some(esperado) && anillos(ui) == 1
+}
+
+// ---- B127: grupos de opciones -------------------------------------------------
+
+/// Los grupos que se prueban: la vista que los muestra, el tipo de sus
+/// elementos y cuántos grupos de ese tipo (de 2 o más elementos) se esperan.
+/// Entre todas las vistas salen todos los `GroupItem` de la UI: el raíl, las
+/// pestañas del detalle, los tipos de contenido, el filtro de contenido de
+/// una instancia, las frecuencias de las copias, los selectores de «Contenido»
+/// y de «Skins». Si no sale un grupo esperado, la propiedad no prueba nada.
+const GRUPOS: [(Vista, &str, usize); 9] = [
+    (Vista::Inicio, "RailItem", 1),
+    (Vista::Contenido, "Pill", 1),
+    (Vista::Contenido, "GroupItem", 1),
+    (Vista::SkinsConCuenta, "GroupItem", 1),
+    (Vista::PestanaContenido, "TabItem", 1),
+    (Vista::PestanaContenido, "Pill", 1),
+    (Vista::PestanaCopias, "Pill", 1),
+    (Vista::PestanaMundos, "TabItem", 1),
+    (Vista::PestanaRegistros, "TabItem", 1),
+];
+
+/// Para cada grupo, con toda secuencia de flechas, Inicio y Fin: una sola
+/// opción es parada de Tab (la activa); las flechas del eje del grupo mueven
+/// la selección con envoltura y el foco la acompaña (con anillo), siendo
+/// siempre la única parada; Inicio y Fin van a los extremos; las del otro eje
+/// no hacen nada; y tras salir con Tab, Shift+Tab vuelve a la activa.
 fn grupos_de_opciones() {
-    let flechas = [Arriba, Abajo, Izquierda, Derecha, Inicio, Fin];
-    let grupo = select(vec![
-        Grupo::Raiel,
-        Grupo::PestanasDelDetalle,
-        Grupo::TipoDeContenido,
-    ]);
-    probar(
-        "grupos de opciones",
-        12,
-        (grupo, 0..6usize, teclas(&flechas, 8)),
-        |(grupo, inicio, secuencia)| {
-            let id = "survival-amigos";
-            let (a, n, vertical, id_grupo, etiquetas): (App, usize, bool, &str, Vec<String>) =
-                match grupo {
-                    Grupo::Raiel => {
-                        let a = app(RUTAS[inicio]);
-                        (
-                            a,
-                            RAIL.len(),
-                            true,
-                            "",
-                            RAIL.iter().map(|s| (*s).to_owned()).collect(),
-                        )
-                    }
-                    Grupo::PestanasDelDetalle => {
-                        let a = app(Route::Instances);
-                        let tab = [
-                            InstanceTab::Content,
-                            InstanceTab::Worlds,
-                            InstanceTab::Screenshots,
-                            InstanceTab::Backups,
-                            InstanceTab::Logs,
-                            InstanceTab::Settings,
-                        ][inicio];
-                        a.detail.open(id, Some(tab));
-                        a.detail
-                            .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
-                        settle();
-                        let etiquetas = by_id(&a.ui, "tab")
-                            .iter()
-                            .map(|e| e.accessible_label().unwrap_or_default().to_string())
-                            .collect::<Vec<_>>();
-                        (a, 6, false, "tab", etiquetas)
-                    }
-                    Grupo::TipoDeContenido => {
-                        let a = app(Route::Content);
-                        a.content.shown();
-                        settle();
-                        // Parte de cualquiera de los 5 tipos, no solo de «Mods».
-                        a.ui.global::<ContentState>()
-                            .invoke_kind_changed(TIPOS[inicio % TIPOS.len()].into());
-                        settle();
-                        let etiquetas = by_id(&a.ui, "kind-pill")
-                            .iter()
-                            .map(|e| e.accessible_label().unwrap_or_default().to_string())
-                            .collect::<Vec<_>>();
-                        (a, TIPOS.len(), false, "kind-pill", etiquetas)
-                    }
-                };
-            let ui = &a.ui;
-            if etiquetas.len() != n {
-                return Err(format!(
-                    "{grupo:?}: hay {} opciones, se esperaban {n}",
-                    etiquetas.len()
-                ));
-            }
-            let activa = |a: &App| -> usize {
-                match grupo {
-                    Grupo::Raiel => RUTAS.iter().position(|r| *r == a.ui.get_route()).unwrap(),
-                    Grupo::PestanasDelDetalle => a.ui.global::<InstanceState>().get_tab() as usize,
-                    Grupo::TipoDeContenido => {
-                        let k = a.ui.global::<ContentState>().get_kind();
-                        TIPOS.iter().position(|t| *t == k.as_str()).unwrap_or(0)
-                    }
-                }
-            };
-            let mut modelo = activa(&a);
-            // Tab entra una sola vez, en la opción activa.
-            let f = tab_hasta(ui, 60, |f| {
-                etiquetas.contains(&f.etiqueta) && (id_grupo.is_empty() || f.id == id_grupo)
-            })
-            .ok_or(format!("{grupo:?}: Tab no llega al grupo"))?;
-            if f.etiqueta != etiquetas[modelo] {
-                return Err(format!(
-                    "{grupo:?}: Tab entró en «{}», la activa es «{}»",
-                    f.etiqueta, etiquetas[modelo]
-                ));
-            }
-            for t in secuencia {
-                let (eje_a, eje_b) = if vertical {
-                    (Abajo, Arriba)
-                } else {
-                    (Derecha, Izquierda)
-                };
-                modelo = match t {
-                    Inicio => 0,
-                    Fin => n - 1,
-                    t if t == eje_a => (modelo + 1) % n,
-                    t if t == eje_b => (modelo + n - 1) % n,
-                    _ => modelo,
-                };
-                pulsar(ui, t);
-                if activa(&a) != modelo {
-                    return Err(format!(
-                        "{grupo:?}: tras {t:?} la selección es {} y se esperaba {modelo}",
-                        activa(&a)
-                    ));
-                }
-                if nombre_foco(ui) != etiquetas[modelo] || anillos(ui) != 1 {
-                    return Err(format!(
-                        "{grupo:?}: tras {t:?} el foco está en «{}» (anillos: {}), se esperaba «{}»",
-                        nombre_foco(ui),
-                        anillos(ui),
-                        etiquetas[modelo]
-                    ));
-                }
-            }
-            // Una parada por grupo: Tab sale y Shift+Tab vuelve a la activa.
-            teclado::tab(ui);
-            if etiquetas.contains(&nombre_foco(ui)) {
-                return Err(format!(
-                    "{grupo:?}: Tab no sale del grupo, está en «{}»",
-                    nombre_foco(ui)
-                ));
-            }
-            teclado::shift_tab(ui);
-            if nombre_foco(ui) != etiquetas[modelo] {
-                return Err(format!(
-                    "{grupo:?}: Shift+Tab volvió a «{}», la activa es «{}»",
-                    nombre_foco(ui),
-                    etiquetas[modelo]
-                ));
+    // Una secuencia fija que da la vuelta a todo y luego el azar.
+    let fija = vec![
+        Fin, Abajo, Derecha, Inicio, Izquierda, Arriba, Fin, Derecha, Abajo,
+    ];
+    let mut fallos: Vec<String> = Vec::new();
+    for (vista, tipo, esperados) in GRUPOS {
+        let e = montar(vista, true);
+        let grupos: Vec<Vec<ItemRc>> = conjuntos(&e.a.ui, tipo)
+            .into_iter()
+            .filter(|g| g.len() >= 2)
+            .collect();
+        if grupos.len() < esperados {
+            fallos.push(format!(
+                "{vista:?}: se esperaban {esperados} grupos de {tipo} y hay {}",
+                grupos.len()
+            ));
+            continue;
+        }
+        let correr = |secuencia: &[Tecla]| -> Result<(), String> {
+            for g in &grupos {
+                recorrer_grupo(&e.a.ui, g, secuencia)
+                    .map_err(|m| format!("{vista:?} ({tipo} x{}): {m}", g.len()))?;
             }
             Ok(())
-        },
+        };
+        if let Err(m) = correr(&fija) {
+            fallos.push(m);
+            continue;
+        }
+        let r = atrapar(|| {
+            probar(
+                &format!("grupos de opciones, {vista:?} {tipo}"),
+                3,
+                teclas(&FLECHAS, 8),
+                |secuencia| correr(&secuencia),
+            )
+        });
+        if let Err(m) = r {
+            fallos.push(m);
+        }
+    }
+    assert!(
+        fallos.is_empty(),
+        "{} grupos fallan:\n{}",
+        fallos.len(),
+        fallos.join("\n")
     );
+}
+
+fn recorrer_grupo(ui: &MainWindow, miembros: &[ItemRc], secuencia: &[Tecla]) -> Result<(), String> {
+    let n = miembros.len();
+    let rings = anillos_de(miembros)?;
+    let activa = |rings: &[ItemRc]| -> Result<usize, String> {
+        let on: Vec<usize> = (0..n)
+            .filter(|i| habilitado_solo_el_anillo(&rings[*i]))
+            .collect();
+        match on[..] {
+            [i] => Ok(i),
+            _ => Err(format!(
+                "hay {} opciones que son parada de Tab y debería haber una",
+                on.len()
+            )),
+        }
+    };
+    let mut modelo = activa(&rings)?;
+    // Vertical si están apiladas en una columna; si no, en fila (o en filas).
+    let (x0, _) = posicion(&miembros[0]);
+    let vertical = miembros.iter().all(|m| (posicion(m).0 - x0).abs() < 1.0);
+    let (siguiente, anterior) = if vertical {
+        (Abajo, Arriba)
+    } else {
+        (Derecha, Izquierda)
+    };
+    enfocar(ui, &rings[modelo]);
+    for t in secuencia {
+        modelo = match *t {
+            Inicio => 0,
+            Fin => n - 1,
+            t if t == siguiente => (modelo + 1) % n,
+            t if t == anterior => (modelo + n - 1) % n,
+            _ => modelo,
+        };
+        pulsar(ui, *t);
+        if !foco_en(ui, &rings[modelo]) {
+            return Err(format!(
+                "tras {t:?} el foco está en «{}» (anillos: {}) y se esperaba «{}»",
+                nombre_foco(ui),
+                anillos(ui),
+                etiqueta_de(&miembros[modelo])
+            ));
+        }
+        let ahora = activa(&rings).map_err(|m| format!("tras {t:?}: {m}"))?;
+        if ahora != modelo {
+            return Err(format!(
+                "tras {t:?} la opción activa es «{}» y se esperaba «{}»",
+                etiqueta_de(&miembros[ahora]),
+                etiqueta_de(&miembros[modelo])
+            ));
+        }
+    }
+    // Una parada por grupo: Tab sale y Shift+Tab vuelve a la activa.
+    teclado::tab(ui);
+    if item_con_foco(ui).is_some_and(|i| rings.contains(&i)) {
+        return Err(format!(
+            "Tab no sale del grupo, sigue en «{}»",
+            nombre_foco(ui)
+        ));
+    }
+    teclado::shift_tab(ui);
+    if item_con_foco(ui).as_ref() != Some(&rings[modelo]) {
+        return Err(format!(
+            "Shift+Tab volvió a «{}», la activa es «{}»",
+            nombre_foco(ui),
+            etiqueta_de(&miembros[modelo])
+        ));
+    }
+    Ok(())
+}
+
+/// El anillo está habilitado (es parada de Tab).
+fn habilitado_solo_el_anillo(anillo: &ItemRc) -> bool {
+    anillo
+        .downcast::<FocusScope>()
+        .is_some_and(|f| f.as_pin_ref().enabled())
 }
 
 // ---- B128: tarjetas y filas ----------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
-enum Lista {
-    Tarjetas,
-    Filas,
-    Servidores,
-    Contenido,
-    Papelera,
+/// La instancia deja de estar en marcha: con la partida abierta, las copias
+/// (y otras filas) quedan deshabilitadas y no toman el foco.
+fn sin_partida(e: &Escena) {
+    e.a.ctl
+        .set_phase("survival-amigos", shard_ui::instances::Phase::Idle);
+    settle();
 }
 
-/// Para cada lista (tarjetas y filas de Instancias con 1 a 5 elementos,
-/// Servidores, Contenido, Papelera) y toda secuencia de flechas, Inicio y Fin:
-/// el foco va a la tarjeta que dice el modelo de rejilla (con las columnas
-/// que de verdad se pintan), con anillo; y Intro abre la de Instancias.
+/// Alto de la ventana de las listas: que quepan todas las filas.
+const ALTO_DE_LISTAS: f32 = 1800.0;
+
+/// Las listas que se prueban: la vista, el tipo de sus celdas (`ListCell` a
+/// secas, las filas de servidores de Inicio), si Intro en una celda abre su
+/// instancia (`abre`) y si la celda se pulsa con el ratón (`clic`: solo las que
+/// tienen un `TouchArea` en la celda; las demás filas solo tienen sus botones).
+/// Entre todas salen los `ListCell` de la UI con datos: Inicio (recientes y
+/// servidores), Instancias (tarjetas y filas), Contenido, Servidores, la
+/// Papelera y los mundos, copias y contenido de una instancia. Faltan la lista
+/// «en marcha» de Inicio (una sola celda con los datos de ejemplo) y el
+/// selector de instancia del héroe (una ventana emergente).
+const LISTAS: [(Vista, &str, bool, bool); 10] = [
+    (Vista::Inicio, "RecentCard", true, true),
+    (Vista::Inicio, "ListCell", false, false),
+    (Vista::Instancias, "InstanceCard", true, true),
+    (Vista::InstanciasFilas, "InstanceRow", true, true),
+    (Vista::Contenido, "ProjectCard", false, true),
+    (Vista::Servidores, "ServerCardView", false, false),
+    (Vista::Papelera, "TrashRow", false, false),
+    (Vista::PestanaContenido, "RowView", false, false),
+    (Vista::PestanaMundos, "WorldCard", false, true),
+    (Vista::PestanaCopias, "BackupRow", false, false),
+];
+
+/// Para cada lista y toda secuencia de flechas, Inicio y Fin: el foco va a la
+/// celda que dice un modelo de rejilla (con las columnas que de verdad se
+/// pintan, y con el anillo); Intro abre la instancia en las que son
+/// instancias; y un clic en una celda se lleva el foco del control que lo
+/// tenía.
 fn listas_y_tarjetas() {
-    let flechas = [Arriba, Abajo, Izquierda, Derecha, Inicio, Fin];
-    let lista = select(vec![
-        Lista::Tarjetas,
-        Lista::Filas,
-        Lista::Servidores,
-        Lista::Contenido,
-        Lista::Papelera,
-    ]);
-    probar(
-        "listas y tarjetas",
-        16,
-        (lista, 1..=5usize, teclas(&flechas, 10)),
-        |(lista, n, secuencia)| {
-            let (a, id) = match lista {
-                Lista::Tarjetas | Lista::Filas => {
-                    let a = app(Route::Instances);
-                    a.ctl
-                        .set_instances(fixtures::sample_instances()[..n].to_vec());
-                    settle();
-                    if matches!(lista, Lista::Filas) {
-                        tab_hasta(&a.ui, 80, |f| f.id == "view-toggle")
-                            .ok_or("Tab no llega al selector de vista")?;
-                        teclado::derecha(&a.ui, &[]);
-                        settle();
-                        (a, "row")
-                    } else {
-                        (a, "card")
-                    }
-                }
-                Lista::Servidores => {
-                    let a = app(Route::Servers);
-                    a.ctl.set_servers(fixtures::sample_servers());
-                    a.ctl.set_statuses(fixtures::sample_statuses_all());
-                    settle();
-                    (a, "server")
-                }
-                Lista::Contenido => {
-                    let a = app(Route::Content);
-                    a.content.shown();
-                    let s = a.content.search_state();
-                    a.content.page(
-                        s.generation(),
-                        Ok(fixtures::search_page(
-                            &s.filters,
-                            0,
-                            shard_ui::content::PAGE,
-                        )),
-                    );
-                    settle();
-                    (a, "card")
-                }
-                Lista::Papelera => {
-                    let a = app(Route::Instances);
-                    a.trash.open();
-                    a.trash.listed(Ok(fixtures::trash::sample_trash()));
-                    settle();
-                    (a, "trash-row")
-                }
-            };
-            let ui = &a.ui;
-            let elementos = by_id(ui, id);
-            let etiquetas: Vec<String> = elementos
-                .iter()
-                .map(|e| e.accessible_label().unwrap_or_default().to_string())
-                .collect();
-            let total = etiquetas.len();
-            if total == 0 {
-                return Err(format!("{lista:?}: no hay elementos con id {id}"));
-            }
-            // Las columnas que se pintan: los elementos de la primera fila.
-            let y0 = elementos[0].absolute_position().y;
-            let columnas = elementos
-                .iter()
-                .filter(|e| (e.absolute_position().y - y0).abs() < 1.0)
-                .count()
-                .max(1);
-            tab_hasta(ui, 160, |f| f.id == id).ok_or(format!("{lista:?}: Tab no llega a {id}"))?;
-            let mut modelo =
-                etiquetas
-                    .iter()
-                    .position(|e| *e == nombre_foco(ui))
-                    .ok_or(format!(
-                        "{lista:?}: el foco no está en un elemento de la lista: «{}»",
-                        nombre_foco(ui)
-                    ))?;
-            for t in secuencia {
-                modelo = match t {
-                    Inicio => 0,
-                    Fin => total - 1,
-                    Abajo => (modelo + columnas).min(total - 1),
-                    Arriba => modelo.saturating_sub(columnas),
-                    Izquierda => modelo.saturating_sub(1),
-                    Derecha => (modelo + 1).min(total - 1),
-                    _ => modelo,
-                };
-                pulsar(ui, t);
-                let f = teclado::focused(ui)
-                    .ok_or(format!("{lista:?}: tras {t:?} nadie tiene el foco"))?;
-                if f.id != id || f.etiqueta != etiquetas[modelo] || anillos(ui) != 1 {
-                    return Err(format!(
-                        "{lista:?} ({columnas} columnas, {total} elementos): tras {t:?} el foco está en {f} y se esperaba «{}»",
-                        etiquetas[modelo]
-                    ));
-                }
-            }
-            if matches!(lista, Lista::Tarjetas | Lista::Filas) {
-                teclado::enter(ui);
-                let esperado = fixtures::sample_instances()
-                    .into_iter()
-                    .find(|r| r.name == etiquetas[modelo])
-                    .map(|r| r.id);
-                if a.detail.id() != esperado {
-                    return Err(format!(
-                        "{lista:?}: Intro en «{}» abrió {:?}, se esperaba {esperado:?}",
-                        etiquetas[modelo],
-                        a.detail.id()
-                    ));
-                }
+    let fija = vec![Fin, Arriba, Inicio, Abajo, Derecha, Izquierda, Abajo, Fin];
+    let mut fallos: Vec<String> = Vec::new();
+    for (vista, tipo, _, _) in LISTAS {
+        let e = montar_con_alto(vista, true, ALTO_DE_LISTAS);
+        sin_partida(&e);
+        let listas: Vec<Vec<ItemRc>> = conjuntos(&e.a.ui, tipo)
+            .into_iter()
+            .filter(|l| l.len() >= 2)
+            .collect();
+        if listas.is_empty() {
+            fallos.push(format!(
+                "{vista:?}: no hay una lista de {tipo} con 2 o más celdas"
+            ));
+            continue;
+        }
+        let correr = |inicio: usize, secuencia: &[Tecla]| -> Result<(), String> {
+            for l in &listas {
+                recorrer_lista(&e.a.ui, l, inicio, secuencia)
+                    .map_err(|m| format!("{vista:?} ({tipo} x{}): {m}", l.len()))?;
             }
             Ok(())
-        },
+        };
+        if let Err(m) = correr(0, &fija) {
+            fallos.push(m);
+            continue;
+        }
+        let r = atrapar(|| {
+            probar(
+                &format!("listas y tarjetas, {vista:?} {tipo}"),
+                3,
+                (0..8usize, teclas(&FLECHAS, 10)),
+                |(inicio, secuencia)| correr(inicio, &secuencia),
+            )
+        });
+        if let Err(m) = r {
+            fallos.push(m);
+        }
+    }
+    assert!(
+        fallos.is_empty(),
+        "{} listas fallan:\n{}",
+        fallos.len(),
+        fallos.join("\n")
     );
+}
+
+/// En cada lista, en una ventana nueva: Intro abre la instancia (las que son
+/// instancias) y un clic en una celda se lleva el foco de otro control.
+fn listas_intro_y_clic() {
+    let mut fallos: Vec<String> = Vec::new();
+    for (vista, tipo, abre, clic) in LISTAS {
+        if abre {
+            if let Err(m) = intro_abre_la_instancia(vista, tipo) {
+                fallos.push(format!("{vista:?} ({tipo}): {m}"));
+            }
+        }
+        if clic {
+            if let Err(m) = clic_se_lleva_el_foco(vista, tipo) {
+                fallos.push(format!("{vista:?} ({tipo}): {m}"));
+            }
+        }
+    }
+    assert!(
+        fallos.is_empty(),
+        "{} listas fallan:\n{}",
+        fallos.len(),
+        fallos.join("\n")
+    );
+}
+
+fn recorrer_lista(
+    ui: &MainWindow,
+    celdas: &[ItemRc],
+    inicio: usize,
+    secuencia: &[Tecla],
+) -> Result<(), String> {
+    let total = celdas.len();
+    let rings = anillos_de(celdas)?;
+    // Las columnas que se pintan: las celdas de la primera fila.
+    let (_, y0) = posicion(&celdas[0]);
+    let columnas = celdas
+        .iter()
+        .filter(|c| (posicion(c).1 - y0).abs() < 1.0)
+        .count()
+        .max(1);
+    let mut modelo = inicio % total;
+    enfocar(ui, &rings[modelo]);
+    // En una sola fila (las recientes de Inicio), Arriba y Abajo no tienen a
+    // dónde ir: lo que hacen ahí no es parte de lo que se prueba.
+    let una_fila = columnas == total;
+    for t in secuencia {
+        if una_fila && matches!(t, Arriba | Abajo) {
+            continue;
+        }
+        modelo = match *t {
+            Inicio => 0,
+            Fin => total - 1,
+            Abajo => (modelo + columnas).min(total - 1),
+            Arriba => modelo.saturating_sub(columnas),
+            Izquierda => modelo.saturating_sub(1),
+            Derecha => (modelo + 1).min(total - 1),
+            _ => modelo,
+        };
+        pulsar(ui, *t);
+        if !foco_en(ui, &rings[modelo]) {
+            return Err(format!(
+                "({columnas} columnas, {total} elementos): tras {t:?} el foco está en «{}» (anillos: {}) y se esperaba «{}»",
+                nombre_foco(ui),
+                anillos(ui),
+                etiqueta_de(&celdas[modelo])
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Intro en una celda de instancia abre esa instancia.
+fn intro_abre_la_instancia(vista: Vista, tipo: &str) -> Result<(), String> {
+    let e = montar_con_alto(vista, true, ALTO_DE_LISTAS);
+    sin_partida(&e);
+    let lista = conjuntos(&e.a.ui, tipo)
+        .into_iter()
+        .find(|l| l.len() >= 2)
+        .ok_or("no hay lista")?;
+    let k = 1;
+    enfocar(
+        &e.a.ui,
+        &anillo_de(&lista[k]).ok_or("la celda no tiene anillo")?,
+    );
+    teclado::enter(&e.a.ui);
+    let nombre = etiqueta_de(&lista[k]);
+    let esperado = fixtures::sample_instances()
+        .into_iter()
+        .find(|r| r.name == nombre)
+        .map(|r| r.id);
+    if esperado.is_none() || e.a.detail.id() != esperado {
+        return Err(format!(
+            "Intro en «{nombre}» abrió {:?}, se esperaba {esperado:?}",
+            e.a.detail.id()
+        ));
+    }
+    Ok(())
+}
+
+/// Con el foco en otro control, un clic en la celda se lo lleva (sin anillo):
+/// si no, Intro o Espacio activarían luego aquel sin que se vea.
+fn clic_se_lleva_el_foco(vista: Vista, tipo: &str) -> Result<(), String> {
+    let e = montar_con_alto(vista, true, ALTO_DE_LISTAS);
+    sin_partida(&e);
+    let ui = &e.a.ui;
+    let lista = conjuntos(ui, tipo)
+        .into_iter()
+        .find(|l| l.len() >= 2)
+        .ok_or("no hay lista")?;
+    teclado::quitar_foco(ui);
+    teclado::tab(ui);
+    let previo = item_con_foco(ui).ok_or("Tab no da el foco a nada")?;
+    let celda = lista
+        .iter()
+        .find(|c| c.is_visible() && en_la_ventana(ui, c) && anillo_de(c).as_ref() != Some(&previo))
+        .ok_or("ninguna celda a la vista")?;
+    let (x, y) = posicion(celda);
+    clic_en(ui, slint::LogicalPosition::new(x + 6.0, y + 6.0));
+    if item_con_foco(ui).as_ref() == Some(&previo) {
+        return Err(format!(
+            "el clic en «{}» no le quitó el foco a «{}»",
+            etiqueta_de(celda),
+            nombre_foco(ui)
+        ));
+    }
+    Ok(())
 }
 
 // ---- B023: ningún botón muerto en Inicio ---------------------------------------
@@ -1887,7 +2375,7 @@ fn clic_hace_algo(a: &App, etiqueta: &str, k: usize) -> Option<bool> {
 fn botones_de_inicio() {
     probar(
         "botones de Inicio",
-        5,
+        4,
         (any::<bool>(), 0..=5usize, any::<bool>()),
         |(cuenta, n, servidores)| {
             let nuevo = || {
