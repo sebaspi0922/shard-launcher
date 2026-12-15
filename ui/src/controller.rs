@@ -473,9 +473,23 @@ impl Controller {
         self.refresh_notices();
     }
 
+    /// Lista nueva sin orden de lectura (tests y escenas).
     pub fn set_instances(&self, list: Vec<Record>) {
         let n = list.len();
         self.model.borrow_mut().set_all(list);
+        self.listed(n);
+    }
+
+    /// Lista que trajo la lectura número `seq` (ver `backend::begin_read`):
+    /// si ya se aplicó una lectura que arrancó después, esta se descarta.
+    pub fn set_instances_read(&self, seq: u64, list: Vec<Record>) {
+        let n = list.len();
+        if self.model.borrow_mut().set_all_read(seq, list) {
+            self.listed(n);
+        }
+    }
+
+    fn listed(&self, n: usize) {
         self.refresh();
         crate::timing::ready(n);
         // El nombre de la instancia del aviso puede haber llegado ahora.
@@ -485,6 +499,13 @@ impl Controller {
     pub fn set_failed(&self, message: String, detail: String) {
         self.model.borrow_mut().load = Load::Failed { message, detail };
         self.refresh();
+    }
+
+    /// Como `set_failed`, para el fallo de la lectura número `seq`.
+    pub fn set_failed_read(&self, seq: u64, message: String, detail: String) {
+        if self.model.borrow_mut().fail_read(seq, message, detail) {
+            self.refresh();
+        }
     }
 
     /// Fija la fase de una instancia (tests y escenas; `debugSet` en Flutter).
@@ -502,6 +523,14 @@ impl Controller {
     /// Partida abierta al arrancar la app.
     pub fn restore_game(&self, id: &str, game_id: u64) {
         self.model.borrow_mut().launches.restore(id, game_id);
+        self.refresh();
+    }
+
+    /// Tras perder eventos del núcleo: las partidas que siguen vivas (ver
+    /// `Launches::resync`).
+    pub fn resync_games(&self, live: &[(String, u64)]) {
+        let timers = self.model.borrow_mut().launches.resync(live);
+        self.timers(timers);
         self.refresh();
     }
 

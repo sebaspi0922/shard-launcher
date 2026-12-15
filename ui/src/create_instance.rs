@@ -17,7 +17,7 @@ use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::controller::Controller;
 use crate::errors::Failure;
-use crate::instances::{Record, loader_label};
+use crate::instances::loader_label;
 use crate::{CreateInstanceState, MainWindow, PickerData, SelectOption, VersionRow, i18n};
 
 /// Loaders que se pueden elegir al crear o cambiar de versión
@@ -524,13 +524,7 @@ pub(crate) fn parse_loader(loader: &str) -> lcore::Result<lcore::instance::Loade
 /// Recarga la lista de instancias del controlador principal (el `refresh()`
 /// de Flutter tras crear, cambiar de versión o recuperar).
 pub(crate) async fn reload_instances(core: &lcore::Core) {
-    match core.list_instances().await {
-        Ok(list) => {
-            let list: Vec<Record> = list.into_iter().map(Record::from).collect();
-            crate::backend::post(move |c| c.set_instances(list));
-        }
-        Err(e) => tracing::warn!(error = %e, "no se pudo recargar la lista de instancias"),
-    }
+    crate::backend::read_instances(core, false).await;
 }
 
 /// [`CreateActions`] contra el núcleo.

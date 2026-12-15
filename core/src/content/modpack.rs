@@ -29,6 +29,8 @@ pub const MRPACK_HOSTS: &[&str] = &[
 ];
 /// Dominios de los que se aceptan descargas de un modpack de CurseForge.
 pub const CURSEFORGE_HOST_SUFFIXES: &[&str] = &["forgecdn.net", "curseforge.com"];
+/// Servidor del que Modrinth sirve los archivos de sus versiones.
+pub const MODRINTH_FILE_HOSTS: &[&str] = &["cdn.modrinth.com"];
 
 /// Máximo de bytes que se leen de `modrinth.index.json` / `manifest.json`.
 const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
@@ -376,6 +378,36 @@ impl Content {
                 || suffixes
                     .iter()
                     .any(|s| host == *s || host.ends_with(&format!(".{s}"))))
+    }
+
+    /// Si un archivo de `source` se puede bajar de `url`: por https y de un
+    /// servidor de esa fuente. Si no, el motivo con el servidor, para poder
+    /// ampliar la lista si resulta ser uno legítimo.
+    pub(crate) fn check_origin(
+        &self,
+        source: Source,
+        url: &str,
+    ) -> std::result::Result<(), String> {
+        let (ok, fuente) = match source {
+            Source::Modrinth => (self.host_allowed(url, MODRINTH_FILE_HOSTS, &[]), "Modrinth"),
+            Source::CurseForge => (
+                self.host_allowed(url, &[], CURSEFORGE_HOST_SUFFIXES),
+                "CurseForge",
+            ),
+        };
+        if ok {
+            return Ok(());
+        }
+        let donde = match url::Url::parse(url) {
+            Ok(u) => match u.host_str() {
+                Some(h) => format!("{}://{}", u.scheme(), h.to_ascii_lowercase()),
+                None => format!("{}:", u.scheme()),
+            },
+            Err(_) => "URL no válida".into(),
+        };
+        Err(format!(
+            "la descarga no es por https de un servidor de {fuente} ({donde})"
+        ))
     }
 
     /// Trae el modpack a disco: una ruta se usa tal cual; una URL se descarga a
@@ -828,11 +860,8 @@ impl Content {
                     ));
                     continue;
                 };
-                if !self.host_allowed(&file.url, &[], CURSEFORGE_HOST_SUFFIXES) {
-                    warnings.push(format!(
-                        "{}: se omite, la descarga no es de un servidor de CurseForge",
-                        file.filename
-                    ));
+                if let Err(motivo) = self.check_origin(Source::CurseForge, &file.url) {
+                    warnings.push(format!("{}: se omite, {motivo}", file.filename));
                     continue;
                 }
                 if file.fallback_url {
