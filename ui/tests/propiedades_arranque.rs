@@ -4,23 +4,32 @@
 //! - `start_hidden` (B018): se arranca oculta solo con `--background`, sin
 //!   asistente pendiente y con bandeja; una ventana oculta siempre tiene
 //!   bandeja, y la bandeja solo se consulta cuando hace falta;
-//! - `registry_command` (B014): el valor del registro de Windows se parte, con
-//!   las reglas de `CommandLineToArgvW`, en [ruta, `--background`], sea cual
-//!   sea la ruta (unidad o UNC, espacios, paréntesis, `&`, unicode);
+//! - `registry_exe` (B014): el valor del registro de Windows (`ruta args`) se
+//!   parte, con las reglas de `CommandLineToArgvW`, en [ruta, `--background`],
+//!   sea cual sea la ruta (unidad o UNC, espacios, paréntesis, `&`, unicode).
+//!   En Windows se comprueba además con `autostart_for`, el que usa el
+//!   autoarranque de verdad, y lo que guarda `auto-launch`;
 //! - `APP_ID` (B078): es el nombre del `.desktop` del AppImage (con su
-//!   `Icon=` y `StartupWMClass=`), el `Icon=` del autoarranque de Linux y el
+//!   `Icon=`), el `Icon=` del autoarranque de Linux y el
 //!   `CFBundleIdentifier` de macOS;
 //! - `Failure::without_core` (B106): sin núcleo se ve el error real de
 //!   `Core::open`, no el genérico.
 //!
 //! Límites: del `.desktop` y del `Info.plist` se lee el texto de los scripts
-//! de release (`tools/release`), no el paquete ya construido; que `main.rs` use
-//! `APP_ID` se comprueba mirando su código.
+//! de release (`tools/release`), no el paquete ya construido. De `main.rs`
+//! solo se lee el texto (el cableado no se puede llamar desde un test):
+//! que ocultar la ventana pase por `start_hidden`, que `app_id` se enganche a
+//! la ventana y use `APP_ID`, y que las dos ramas sin núcleo pasen el error de
+//! `Core::open`. Las pruebas de `start_hidden` y `without_core` prueban la
+//! función, no su uso: ese uso es lo que mira el texto de `main.rs`. El valor
+//! que `auto-launch` escribe en el registro de verdad no se comprueba.
 
 use proptest::prelude::*;
+#[cfg(windows)]
+use proptest::test_runner::TestRunner;
 use proptest::test_runner::{Config, RngSeed};
 use shard_ui::errors::Failure;
-use shard_ui::settings_backend::{registry_command, registry_exe};
+use shard_ui::settings_backend::registry_exe;
 use shard_ui::window::{APP_ID, start_hidden};
 use std::cell::Cell;
 
@@ -51,6 +60,28 @@ fn arranque_oculto_es_la_conjuncion_en_las_8_combinaciones() {
             "oculta sin bandeja (background={background} primer_arranque={first_run})"
         );
     }
+}
+
+/// La función se prueba arriba; aquí, que `main` oculta la ventana por ella
+/// y no por su propia condición.
+#[test]
+fn main_oculta_la_ventana_con_start_hidden() {
+    let main = main_rs();
+    let llamada = main
+        .find(".to_background()")
+        .expect("main ya no oculta la ventana al arrancar");
+    let antes = &main[..llamada];
+    let si = antes
+        .rfind("if ")
+        .expect("`to_background` ya no está dentro de un `if`");
+    let condicion = antes[si + 3..]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        condicion.contains("start_hidden(args.background, first_run, "),
+        "la condición de ocultar ya no es `start_hidden(args.background, first_run, ..)`: «{condicion}»"
+    );
 }
 
 #[test]
@@ -166,6 +197,12 @@ fn caracter() -> impl Strategy<Value = char> {
     ]
 }
 
+/// El valor de `Run` que escribe `auto-launch`: `ruta args` unidos con un
+/// espacio, con la ruta como la deja `registry_exe`.
+fn valor_de_run(exe: &str, args: &[&str]) -> String {
+    format!("{} {}", registry_exe(exe), args.join(" "))
+}
+
 fn componente() -> impl Strategy<Value = String> {
     prop::collection::vec(caracter(), 1..12).prop_map(|v| v.into_iter().collect())
 }
@@ -194,7 +231,7 @@ proptest! {
     /// espacios en la ruta.
     #[test]
     fn el_valor_del_registro_parte_en_ruta_y_argumento(ruta in ruta_windows()) {
-        let valor = registry_command(&ruta, &["--background"]);
+        let valor = valor_de_run(&ruta, &["--background"]);
         prop_assert_eq!(partir(&valor), vec![ruta.clone(), "--background".to_owned()], "valor: {}", valor);
     }
 
@@ -212,12 +249,38 @@ proptest! {
 
 #[test]
 fn la_ruta_de_program_files_no_parte_en_dos() {
-    let valor = registry_command(r"C:\Program Files\Shard\shard-ui.exe", &["--background"]);
+    let valor = valor_de_run(r"C:\Program Files\Shard\shard-ui.exe", &["--background"]);
     assert_eq!(
         valor,
         r#""C:\Program Files\Shard\shard-ui.exe" --background"#
     );
     assert_eq!(partir(&valor).len(), 2);
+}
+
+/// El autoarranque que usa la aplicación en Windows (`autostart_for`, el de
+/// `autostart()` salvo por la ruta del ejecutable), con lo que guarda
+/// `auto-launch` para escribir en `Run`: `ruta args`. Construirlo no escribe
+/// en el registro.
+#[cfg(windows)]
+#[test]
+fn el_autoarranque_de_windows_parte_en_ruta_y_argumento() {
+    use shard_ui::settings_backend::autostart_for;
+    let valor = |exe: &str| {
+        let a = autostart_for(exe).expect("build no escribe en el registro");
+        format!("{} {}", a.get_app_path(), a.get_args().join(" "))
+    };
+    let exe = r"C:\Program Files\Shard\shard-ui.exe";
+    assert_eq!(partir(&valor(exe)), [exe, "--background"]);
+    let r = TestRunner::new(config(256)).run(&ruta_windows(), |ruta| {
+        prop_assert_eq!(
+            partir(&valor(&ruta)),
+            vec![ruta.clone(), "--background".to_owned()]
+        );
+        Ok(())
+    });
+    if let Err(e) = r {
+        panic!("{e}");
+    }
 }
 
 // ---------------------------------------------------------------- B078
@@ -248,7 +311,7 @@ fn el_id_de_la_ventana_es_el_del_desktop_del_appimage() {
     let sh = tools("linux.sh");
     let desktop = heredoc(&sh, "DESKTOP");
     // El archivo se llama como el id y el menú lo asocia con la ventana por
-    // `Icon=` y `StartupWMClass=`.
+    // `Icon=`.
     assert!(
         sh.lines()
             .any(|l| l.contains(&format!("cat > \"$app/{APP_ID}.desktop\""))),
@@ -257,10 +320,6 @@ fn el_id_de_la_ventana_es_el_del_desktop_del_appimage() {
     assert!(
         desktop.contains(&format!("Icon={APP_ID}").as_str()),
         "Icon= distinto de {APP_ID}: {desktop:?}"
-    );
-    assert!(
-        desktop.contains(&format!("StartupWMClass={APP_ID}").as_str()),
-        "falta StartupWMClass={APP_ID}: {desktop:?}"
     );
     assert!(
         sh.contains(&format!("/apps/{APP_ID}.png")),
@@ -290,10 +349,39 @@ fn el_id_de_la_ventana_es_el_icono_del_autoarranque() {
     assert!(d.lines().any(|l| l == format!("Icon={APP_ID}")), "{d}");
 }
 
+/// `main.rs`, con finales de línea normalizados.
+fn main_rs() -> String {
+    include_str!("../src/main.rs").replace("\r\n", "\n")
+}
+
+/// Texto sin saltos ni sangrías repetidas, para buscar una llamada aunque
+/// rustfmt la parta en líneas.
+fn compacto(texto: &str) -> String {
+    texto.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[test]
-fn main_usa_la_constante_y_no_su_propia_copia_del_id() {
-    let main = include_str!("../src/main.rs");
-    assert!(main.contains("APP_ID"), "main.rs ya no usa APP_ID");
+fn main_engancha_app_id_a_la_ventana_y_este_usa_la_constante() {
+    let main = main_rs();
+    // Sin el gancho winit no pone el nombre: la ventana no se une al .desktop.
+    assert!(
+        compacto(&main).contains(".with_winit_window_attributes_hook(app_id)"),
+        "main.rs ya no engancha `app_id` como gancho de atributos de la ventana"
+    );
+    let inicio = main
+        .find("\nfn app_id(")
+        .expect("main.rs ya no tiene `fn app_id`");
+    let cuerpo =
+        compacto(&main[inicio..][..main[inicio..].find("\n}\n").unwrap_or(main.len() - inicio)]);
+    // Wayland (app_id) y X11 (clase) reciben la constante, no su propia copia.
+    assert!(
+        cuerpo.contains("with_name(attrs, APP_ID, \"\")"),
+        "Wayland sin APP_ID: {cuerpo}"
+    );
+    assert!(
+        cuerpo.contains("with_name(attrs, APP_ID, APP_ID)"),
+        "X11 sin APP_ID: {cuerpo}"
+    );
     assert!(
         !main.contains(&format!("\"{APP_ID}\"")),
         "main.rs tiene el id escrito a mano"
@@ -350,4 +438,26 @@ fn una_carpeta_de_datos_imposible_enseña_su_motivo() {
         "se ve el aviso genérico y no «{}»",
         real.detail
     );
+}
+
+/// Las dos ramas de `main` sin núcleo (la página de Ajustes y Inicio) pasan el
+/// error que dejó `Core::open`; con `None` siempre saldría el genérico.
+#[test]
+fn main_pasa_el_error_de_core_open_en_las_dos_ramas_sin_nucleo() {
+    let main = main_rs();
+    let primeros: Vec<&str> = main
+        .match_indices("Failure::without_core(")
+        .map(|(i, p)| main[i + p.len()..].split(',').next().unwrap().trim())
+        .collect();
+    assert_eq!(
+        primeros.len(),
+        2,
+        "se esperaban las dos ramas sin núcleo: {primeros:?}"
+    );
+    for a in primeros {
+        assert!(
+            a.ends_with(".as_ref()"),
+            "una rama sin núcleo no pasa el error de `Core::open`: without_core({a}, ..)"
+        );
+    }
 }

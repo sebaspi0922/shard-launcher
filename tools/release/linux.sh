@@ -25,7 +25,6 @@ Exec=shard-ui
 Icon=dev.shard.Shard
 Categories=Game;
 Terminal=false
-StartupWMClass=dev.shard.Shard
 DESKTOP
 install -Dm644 "$app/dev.shard.Shard.desktop" "$app/usr/share/applications/dev.shard.Shard.desktop"
 # El AppImage abre la UI salvo con `--cli` delante o si se llama por un enlace
