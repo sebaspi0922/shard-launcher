@@ -66,11 +66,12 @@ impl Update {
 
     /// Resultado de una consulta. Un aviso cerrado vuelve a salir solo si
     /// hay otra versión (o si la consulta la pidió el usuario).
-    /// `false` si se descarta: una consulta automática no pisa una
-    /// instalación en curso o lista (Flutter ni la lanza en esos estados;
-    /// esta pudo salir antes).
+    /// `false` si se descarta: una consulta no pisa una instalación en curso
+    /// o lista, tampoco la manual (el manifiesto no va firmado: uno viejo
+    /// ofrecería una versión menor que la ya instalada, que sigue en disco
+    /// aunque no corra hasta reiniciar).
     pub fn checked(&mut self, info: Option<UpdateView>, manual: bool) -> bool {
-        if !manual && matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
+        if matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
             return false;
         }
         *self = match info {
@@ -85,6 +86,9 @@ impl Update {
 
     /// Falló una consulta: las automáticas no se muestran.
     pub fn check_failed(&mut self, error: (String, String), manual: bool) {
+        if matches!(self.status, UpdateStatus::Installing | UpdateStatus::Ready) {
+            return;
+        }
         if manual {
             self.status = UpdateStatus::Failed;
             self.error = Some(error);
@@ -195,6 +199,29 @@ mod tests {
         u.path = Some("/x".into());
         u.checked(None, false);
         assert_eq!((u.status, u.path.as_deref()), (UpdateStatus::Ready, Some(std::path::Path::new("/x"))));
+    }
+
+    // Instalada la 0.2, un manifiesto viejo (no va firmado) no puede ofrecer
+    // la 0.1.9 ni siquiera con una consulta manual: lo instalado sigue en disco.
+    #[test]
+    fn ni_la_consulta_manual_pisa_lo_instalado() {
+        let mut u = Update::default();
+        u.checked(Some(info("0.2")), false);
+        u.begin_install();
+        u.status = UpdateStatus::Ready;
+        u.path = Some("/x".into());
+        for resultado in [Some(info("0.1.9")), Some(info("0.3")), None] {
+            assert!(!u.checked(resultado, true), "se descarta");
+            assert_eq!(u.status, UpdateStatus::Ready);
+            assert_eq!(u.info.as_ref().map(|i| i.version.as_str()), Some("0.2"));
+            assert_eq!(u.path.as_deref(), Some(std::path::Path::new("/x")));
+        }
+        u.check_failed(("sin red".into(), "network".into()), true);
+        assert_eq!((u.status, u.error.as_ref()), (UpdateStatus::Ready, None));
+        // Con la instalación en marcha, igual.
+        u.status = UpdateStatus::Installing;
+        assert!(!u.checked(Some(info("0.1.9")), true));
+        assert_eq!(u.status, UpdateStatus::Installing);
     }
 
     #[test]

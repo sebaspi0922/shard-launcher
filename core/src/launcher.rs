@@ -1,6 +1,6 @@
 //! Fachada `Core`: la usan la CLI y el puente de Flutter (D7).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -52,6 +52,9 @@ pub(crate) struct Inner {
     pub sessions_lock: Mutex<()>,
     /// Instancias con una bisección en marcha en este proceso.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
+    /// Versión más alta que el actualizador dejó en cada AppImage desde que
+    /// arrancó este proceso: hasta reiniciar, `current` sigue siendo la vieja.
+    pub instaladas: std::sync::Mutex<BTreeMap<PathBuf, crate::update::Version>>,
 }
 
 impl Core {
@@ -84,6 +87,7 @@ impl Core {
                 games: Mutex::new(HashMap::new()),
                 sessions_lock: Mutex::new(()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
+                instaladas: std::sync::Mutex::new(BTreeMap::new()),
             }),
         };
         core.purge_stale_imports().await;

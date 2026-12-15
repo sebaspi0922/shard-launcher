@@ -155,7 +155,8 @@ enum Command {
     Horizon(HorizonCmd),
     /// Busca una versión nueva de la app en el manifiesto de releases.
     Update {
-        /// Versión con la que comparar (por defecto, la del núcleo).
+        /// Versión con la que comparar (por defecto, la del núcleo). Con
+        /// `--install` no puede ser menor que la de este programa.
         #[arg(long)]
         current: Option<String>,
         /// Con un AppImage (variable `APPIMAGE`), la descarga, verifica e instala.
@@ -995,7 +996,21 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         Command::Launch(args) => launch(&core, out, args).await?,
         Command::Horizon(cmd) => horizon(&core, out, cmd).await?,
         Command::Update { current, install } => {
-            let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+            let running = env!("CARGO_PKG_VERSION");
+            let current = current.unwrap_or_else(|| running.to_owned());
+            // El manifiesto no va firmado: declarar una versión más baja que la
+            // que corre dejaría instalar una bajada.
+            if install
+                && let (Some(declared), Some(own)) = (
+                    lcore::update::Version::parse(&current),
+                    lcore::update::Version::parse(running),
+                )
+                && declared < own
+            {
+                return Err(Error::InvalidInput(format!(
+                    "--current {current} es menor que la versión de este programa ({running}); con --install no puede serlo"
+                )));
+            }
             let package = lcore::update::Package::detect();
             let info = core.check_update(&current, &package).await?;
             if install && let Some(i) = &info {

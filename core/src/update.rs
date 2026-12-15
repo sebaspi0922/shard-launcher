@@ -215,9 +215,19 @@ impl Core {
         current: &str,
         package: &Package,
     ) -> Result<Option<UpdateInfo>> {
+        self.check_update_from(&manifest_url(), current, package)
+            .await
+    }
+
+    async fn check_update_from(
+        &self,
+        url: &str,
+        current: &str,
+        package: &Package,
+    ) -> Result<Option<UpdateInfo>> {
         let current_v = Version::parse(current)
             .ok_or_else(|| Error::InvalidInput(format!("versión actual no válida: {current}")))?;
-        let manifest: Manifest = self.http().get_json(&manifest_url()).await?;
+        let manifest: Manifest = self.http().get_json(url).await?;
         if manifest.schema != MANIFEST_SCHEMA {
             return Err(Error::UpdateRejected(format!(
                 "formato de manifiesto desconocido ({})",
@@ -227,7 +237,7 @@ impl Core {
         let latest = Version::parse(&manifest.version).ok_or_else(|| {
             Error::UpdateRejected(format!("versión no válida: {}", manifest.version))
         })?;
-        if latest <= current_v {
+        if latest <= self.version_minima(package, current_v) {
             return Ok(None);
         }
         let artifact = package
@@ -242,6 +252,18 @@ impl Core {
             package: package.clone(),
             artifact,
         }))
+    }
+
+    /// La versión que hay que superar para ofrecer o instalar algo: la que
+    /// corre (`current`) o, si es mayor, la que este proceso ya dejó en el
+    /// AppImage de `package` (hasta reiniciar no corre, pero ya está en
+    /// disco). Así un manifiesto viejo no baja lo recién instalado.
+    fn version_minima(&self, package: &Package, current: Version) -> Version {
+        let Package::AppImage { path } = package else {
+            return current;
+        };
+        let instaladas = self.inner.instaladas.lock().expect("candado de instaladas");
+        instaladas.get(path).map_or(current, |v| current.max(*v))
     }
 
     /// Descarga, verifica y pone el AppImage nuevo en lugar del actual.
@@ -267,16 +289,18 @@ impl Core {
         };
         // `UpdateInfo` tiene campos públicos y no tiene por qué venir de
         // `check_update`: no se baja de versión ni se reinstala la misma.
+        // Se compara con la que corre y con la que este proceso ya instaló
+        // en esa ruta sin reiniciar.
         let (new, current) = (Version::parse(&info.version), Version::parse(&info.current));
-        match (new, current) {
-            (Some(new), Some(current)) if new > current => {}
+        let new = match (new, current) {
+            (Some(new), Some(current)) if new > self.version_minima(&info.package, current) => new,
             _ => {
                 return Err(Error::UpdateRejected(format!(
                     "la versión {} no es mayor que la instalada ({})",
                     info.version, info.current
                 )));
             }
-        }
+        };
         // Firma y comentario se comprueban antes de descargar nada.
         let signature = parse_signature(&artifact.signature, &info.version, &key)?;
         let name = path
@@ -317,7 +341,11 @@ impl Core {
             let file = tmp.clone();
             blocking(move || verify_file(&file, &key, &signature)).await?;
             make_executable(&tmp)?;
-            std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
+            std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))?;
+            let mut instaladas = self.inner.instaladas.lock().expect("candado de instaladas");
+            let v = instaladas.entry(path.clone()).or_insert(new);
+            *v = (*v).max(new);
+            Ok::<(), Error>(())
         }
         .await;
         if result.is_err() {
@@ -866,16 +894,121 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&app).unwrap(), "versión vieja");
         assert_eq!(restos(tmp.path()), Vec::<String>::new());
 
-        // Control: desde una menor, la misma firma sí instala.
+        // Control: desde una menor, la misma firma sí instala. Un `Core` por
+        // caso: el mismo recordaría la 0.1.9 recién puesta.
         for actual in ["0.1.8", "0.1.8.r99", "0.0.1"] {
+            let nuevo = Core::open(Options {
+                data_dir: Some(tmp.path().join(format!("datos-{actual}"))),
+                secrets: Some(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
+                ..Options::default()
+            })
+            .await
+            .unwrap();
             let mut info = appimage_info(app.clone(), url.clone(), "payload-0.1.9.minisig");
             info.version = "0.1.9".into();
             info.current = actual.into();
-            core.install_update_with_key(&info, &test_key())
+            nuevo
+                .install_update_with_key(&info, &test_key())
                 .await
                 .unwrap_or_else(|e| panic!("desde {actual}: {e}"));
             assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
             std::fs::write(&app, "versión vieja").unwrap();
+        }
+    }
+
+    // Sin reiniciar, `current` sigue siendo la versión que corre, no la que
+    // hay en disco: tras instalar la 0.2.0, una 0.1.9 bien firmada (mayor que
+    // la que corre) no puede sustituirla.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn no_baja_de_lo_que_acaba_de_instalar_sin_reiniciar() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(url_path("/Shard.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "versión vieja").unwrap();
+        let url = format!("{}/Shard.AppImage", server.uri());
+
+        let mut nueva = appimage_info(app.clone(), url.clone(), "payload.minisig");
+        nueva.current = "0.1.0".into();
+        core.install_update_with_key(&nueva, &test_key())
+            .await
+            .unwrap();
+        assert_eq!(peticiones(&server).await, 1);
+        assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+
+        // Misma ejecución: la 0.1.9 sube sobre la 0.1.0 que corre, pero ya
+        // está la 0.2.0 en disco. Tampoco se reinstala la misma 0.2.0.
+        let mut baja = appimage_info(app.clone(), url.clone(), "payload-0.1.9.minisig");
+        baja.version = "0.1.9".into();
+        baja.current = "0.1.0".into();
+        let misma = nueva.clone();
+        for info in [baja, misma] {
+            match core.install_update_with_key(&info, &test_key()).await {
+                Err(Error::UpdateRejected(_)) => {}
+                otro => panic!("{}: se esperaba rechazo: {otro:?}", info.version),
+            }
+        }
+        assert_eq!(peticiones(&server).await, 1, "no debía pedir nada más");
+        assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+        assert_eq!(restos(tmp.path()), Vec::<String>::new());
+
+        // Otro AppImage (otra ruta) no hereda lo recordado.
+        let otro = tmp.path().join("Otro.AppImage");
+        std::fs::write(&otro, "versión vieja").unwrap();
+        let mut info = appimage_info(otro.clone(), url, "payload-0.1.9.minisig");
+        info.version = "0.1.9".into();
+        info.current = "0.1.0".into();
+        core.install_update_with_key(&info, &test_key())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&otro).unwrap(), fixture("payload.AppImage"));
+    }
+
+    // `check_update` tampoco ofrece lo que no supera lo ya instalado.
+    #[tokio::test]
+    async fn la_consulta_no_ofrece_lo_que_no_supera_lo_instalado() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let app = Package::AppImage {
+            path: tmp.path().join("Shard.AppImage"),
+        };
+        let otro = Package::AppImage {
+            path: tmp.path().join("Otro.AppImage"),
+        };
+        core.inner.instaladas.lock().unwrap().insert(
+            tmp.path().join("Shard.AppImage"),
+            Version::parse("0.2.0").unwrap(),
+        );
+
+        let url = format!("{}/latest.json", server.uri());
+        for (manifiesto, avisa) in [
+            ("0.1.9", false),
+            ("0.2.0", false),
+            ("0.2.0.r1", true),
+            ("0.3.0", true),
+        ] {
+            server.reset().await;
+            Mock::given(method("GET"))
+                .and(url_path("/latest.json"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"schema": 1, "version": manifiesto, "files": {}}),
+                ))
+                .mount(&server)
+                .await;
+            let r = core.check_update_from(&url, "0.1.0", &app).await.unwrap();
+            assert_eq!(r.is_some(), avisa, "{manifiesto} sobre lo instalado");
+            // Sin paquete instalable por la app o en otra ruta, solo cuenta la que corre.
+            for p in [&otro, &Package::Unpackaged] {
+                let r = core.check_update_from(&url, "0.1.0", p).await.unwrap();
+                assert!(r.is_some(), "{manifiesto} en {p:?}");
+            }
         }
     }
 }
