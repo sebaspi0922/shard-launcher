@@ -1,11 +1,7 @@
-//! Invariantes de la lectura de metadatos de jars del Doctor
-//! (`doctor::metadata::read_archive`), con entradas de hasta `-max_len`:
+//! Lectura de metadatos de jars del Doctor (`doctor::metadata::read_archive`).
+//! En cada entrada el objetivo comprueba que:
 //!
-//! - no hay pánico y cada entrada acaba en menos de 10 s con menos de 1 GB
-//!   (lo vigilan `-timeout=10` y `-rss_limit_mb=1024`). Con entradas mucho
-//!   mayores no está garantizado: un jar de 18 MB con un anidado de 257 MB
-//!   (dentro de `MAX_NESTED_BYTES`) y millones de entradas vacías pasa de
-//!   1 GB, porque no hay tope al número de entradas de un anidado;
+//! - no hay pánico;
 //! - un id o una versión nunca pasa de 3 × `MAX_ENTRY_BYTES`: la entrada se
 //!   lee hasta ese tope en bytes y `from_utf8_lossy` cambia cada byte inválido
 //!   por 3 bytes (U+FFFD);
@@ -18,13 +14,29 @@
 //!   cuentan los ids que puso el propio objetivo: llevan una marca con un
 //!   hash de la entrada, así que el texto del fuzzer no puede imitarlos).
 //!
+//! Los topes de lo que se lee de los anidados (`MAX_NESTED_BYTES`,
+//! `MAX_NESTED_TEXT` y `MAX_NESTED_ENTRIES`) no se ven en lo que sale: los
+//! prueban los tests de `doctor::metadata::props_topes`. `-timeout=10` y
+//! `-rss_limit_mb=1024` paran la entrada lenta o que gasta mucha memoria, pero
+//! que una pasada no los dispare no demuestra que ninguna entrada los pase: lo
+//! que acota el tiempo y la memoria son esos topes, no un número de segundos.
+//! Lo que un jar exterior gasta al abrirlo crece con su tamaño (el crate zip
+//! guarda unos 200 bytes por cada registro de 46 del directorio central), y
+//! no tiene tope.
+//!
 //! La entrada que empieza por `PK` se lee tal cual como zip (sirven de
 //! semilla los jars de `core/tests/doctor_corpus`); el resto arma un jar con
 //! `fabric.mod.json`, `quilt.mod.json`, `mods.toml`, `neoforge.mods.toml`,
 //! `MANIFEST.MF` y `jarjar/metadata.json` válidos, mutados o en bruto, y jars
-//! dentro de jars (hasta 4 niveles, con copias para pasar el tope de 256).
-//! Con `FUZZ_JAR_NIVELES=1` y `-runs=0` sobre el corpus se ve hasta qué nivel
-//! salen mods anidados.
+//! dentro de jars (hasta 4 niveles, con copias para pasar el tope de 256;
+//! `Jar::cadena` añade una cadena de 1 a 4 jars para llegar al nivel 3 y
+//! pasarlo). Con `FUZZ_JAR_NIVELES=1` y `-runs=0` sobre el corpus se ve hasta
+//! qué nivel salen mods anidados y de qué formatos:
+//!
+//! ```text
+//! FUZZ_JAR_NIVELES=1 cargo +nightly fuzz run fuzz_jar ~/fuzz-jar/corpus -- -runs=0 2>&1 \
+//!     | grep -E '^(niveles|formatos):' | sort | uniq -c
+//! ```
 //!
 //! Ejecución, desde `core/fuzz` (el corpus va en /home, no en /tmp):
 //!
@@ -612,18 +624,33 @@ fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) -> u32 {
     hondo
 }
 
-/// Con `FUZZ_JAR_NIVELES` en el entorno, cada entrada armada escribe en stderr
-/// `niveles: salen N de M` (el nivel más hondo de los mods anidados que salen
-/// y el de los jars que armó): para ver si el corpus llega al borde de
-/// `MAX_NESTING`.
+/// Con `FUZZ_JAR_NIVELES` en el entorno, cada entrada escribe en stderr
+/// `niveles: salen N de M` (solo las armadas: el nivel más hondo de los mods
+/// anidados que salen y el de los jars que armó) y `formatos: …` (los de los
+/// mods que salen): para ver si el corpus llega al borde de `MAX_NESTING` y
+/// pasa por los cuatro formatos.
 static NIVELES: LazyLock<bool> = LazyLock::new(|| std::env::var_os("FUZZ_JAR_NIVELES").is_some());
+
+/// Escribe en stderr los formatos de los mods que salen (ver [`NIVELES`]).
+fn contar_formatos(meta: &JarMeta) {
+    let JarMeta::Mods { mods, .. } = meta else {
+        eprintln!("formatos:");
+        return;
+    };
+    let formatos: BTreeSet<String> = mods.iter().map(|m| format!("{:?}", m.format)).collect();
+    eprintln!(
+        "formatos: {}",
+        formatos.into_iter().collect::<Vec<_>>().join(" ")
+    );
+}
 
 fuzz_target!(|data: &[u8]| {
     if data.starts_with(b"PK") {
-        revisar(
-            &read_archive(Cursor::new(data), "crudo.jar", true),
-            &BTreeMap::new(),
-        );
+        let meta = read_archive(Cursor::new(data), "crudo.jar", true);
+        revisar(&meta, &BTreeMap::new());
+        if *NIVELES {
+            contar_formatos(&meta);
+        }
         return;
     }
     let mut u = Unstructured::new(data);
@@ -646,5 +673,6 @@ fuzz_target!(|data: &[u8]| {
     if *NIVELES {
         let armado = ctx.generados.values().max().copied().unwrap_or(0);
         eprintln!("niveles: salen {hondo} de {armado}");
+        contar_formatos(&meta);
     }
 });

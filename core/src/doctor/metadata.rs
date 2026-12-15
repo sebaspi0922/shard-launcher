@@ -25,6 +25,11 @@ const MAX_NESTED_BYTES: u64 = 256 << 20;
 /// Bytes de archivos de metadatos que se leen en total de los jars anidados
 /// (256 jars con 6 archivos de 1 MiB cada uno se parsearían durante minutos).
 const MAX_NESTED_TEXT: u64 = 16 << 20;
+/// Registros del directorio central que se leen en total de los jars
+/// anidados. El crate zip guarda cada registro (unos 200 bytes) antes de
+/// quitar los repetidos, y un anidado comprimido de pocos KB puede declarar
+/// millones (zip64).
+const MAX_NESTED_ENTRIES: u64 = 1 << 18;
 /// Bytes que ocupan como mucho los mods que salen de un jar, anidados
 /// incluidos (texto y estructuras, ver [`Budget::cobrar`]). Los metadatos se
 /// copian: `${file.jarVersion}` pone la versión del manifiesto (hasta 1 MiB)
@@ -38,6 +43,7 @@ struct Budget {
     jars: u32,
     bytes: u64,
     text: u64,
+    entries: u64,
     output: u64,
     /// Si algo no cupo en `output` y se dejó fuera.
     recortado: bool,
@@ -49,6 +55,7 @@ impl Budget {
             jars: MAX_NESTED_JARS,
             bytes: MAX_NESTED_BYTES,
             text: MAX_NESTED_TEXT,
+            entries: MAX_NESTED_ENTRIES,
             output: MAX_OUTPUT_BYTES,
             recortado: false,
         }
@@ -350,6 +357,14 @@ fn mods_in<R: Read + Seek>(
             if !(lectura.cabe && lectura.completa) {
                 continue;
             }
+            // Los registros que declara gastan de su tope antes de abrirlo,
+            // y también si no caben: desde ahí no se abre nada más.
+            let registros = registros_declarados(&lectura.bytes);
+            let caben = registros <= budget.entries;
+            budget.entries = budget.entries.saturating_sub(registros);
+            if !caben {
+                continue;
+            }
             let Ok(mut inner) = zip::ZipArchive::new(Cursor::new(lectura.bytes)) else {
                 continue;
             };
@@ -362,6 +377,29 @@ fn mods_in<R: Read + Seek>(
         out[0].provides.extend(provided);
     }
     out
+}
+
+/// Registros del directorio central que el crate zip puede guardar al abrir
+/// `bytes`: el mayor número que declara cualquier fin de directorio, zip32 o
+/// zip64 (el crate prueba todos los que encuentra si los primeros fallan),
+/// sin pasar de los que caben en `bytes` (46 bytes cada uno, como mínimo).
+fn registros_declarados(bytes: &[u8]) -> u64 {
+    let leer = |i: usize, n: usize| {
+        bytes.get(i..i + n).map_or(0, |b| {
+            b.iter().rev().fold(0u64, |v, &x| (v << 8) | u64::from(x))
+        })
+    };
+    let mut max = 0;
+    for i in 0..bytes.len().saturating_sub(3) {
+        if bytes[i] == b'P' && bytes[i + 1] == b'K' {
+            match (bytes[i + 2], bytes[i + 3]) {
+                (5, 6) => max = max.max(leer(i + 8, 2)).max(leer(i + 10, 2)),
+                (6, 6) => max = max.max(leer(i + 24, 8)).max(leer(i + 32, 8)),
+                _ => {}
+            }
+        }
+    }
+    max.min(bytes.len() as u64 / 46)
 }
 
 fn new_meta(format: MetaFormat, id: &str, version: &str) -> ModMeta {

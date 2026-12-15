@@ -1,8 +1,10 @@
 //! Propiedades de los topes al leer jars: los anidados repetidos se abren una
 //! sola vez, se abren como mucho 256 por jar, el trabajo no
 //! depende de cuántas veces se repita un nombre (#46), un archivo de
-//! metadatos que pasa de 1 MiB descomprimido se ignora (#46) y lo que sale
-//! de un jar tiene un tope aunque sus metadatos se copien en cada mod.
+//! metadatos que pasa de 1 MiB descomprimido se ignora (#46), lo que se lee
+//! de los anidados (bytes, texto y registros del directorio central) tiene
+//! tope aunque la lectura falle, y lo que sale de un jar tiene un tope aunque
+//! sus metadatos se copien en cada mod.
 
 use std::io::{Cursor, Read, Write};
 
@@ -372,6 +374,96 @@ fn los_anidados_con_crc_roto_gastan_del_tope_de_bytes() {
         "fuera.jar",
         con_anidados_compartidos(5, super::MAX_NESTED_BYTES / 4, true),
     );
+    assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
+}
+
+/// Un zip con un solo archivo vacío (`a`) y `n` registros del directorio
+/// central que apuntan a él, en zip64 si `zip64` (si no, `n` cabe en 16 bits).
+/// El crate zip guarda cada registro antes de quitar los repetidos.
+fn con_registros_repetidos(n: u64, zip64: bool) -> Vec<u8> {
+    let mut z = Vec::new();
+    // Encabezado local: firma, versión, flags, método, hora, fecha, CRC,
+    // tamaños, largo del nombre y del extra.
+    z.extend(b"PK\x03\x04\x14\0\0\0\0\0\0\0\x21\0");
+    z.extend([0; 12]);
+    z.extend(b"\x01\0\0\0a");
+    let inicio = z.len() as u64;
+    for _ in 0..n {
+        z.extend(b"PK\x01\x02\x14\0\x14\0\0\0\0\0\0\0\x21\0");
+        z.extend([0; 12]);
+        z.extend(b"\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0a");
+    }
+    let tam = z.len() as u64 - inicio;
+    let fin64 = z.len() as u64;
+    let (n16, tam32, inicio32) = if zip64 {
+        z.extend(b"PK\x06\x06");
+        z.extend(44u64.to_le_bytes());
+        z.extend(b"\x2d\0\x2d\0\0\0\0\0\0\0\0\0");
+        for v in [n, n, tam, inicio] {
+            z.extend(v.to_le_bytes());
+        }
+        z.extend(b"PK\x06\x07\0\0\0\0");
+        z.extend(fin64.to_le_bytes());
+        z.extend(1u32.to_le_bytes());
+        (u16::MAX, u32::MAX, u32::MAX)
+    } else {
+        (n as u16, tam as u32, inicio as u32)
+    };
+    z.extend(b"PK\x05\x06\0\0\0\0");
+    z.extend(n16.to_le_bytes());
+    z.extend(n16.to_le_bytes());
+    z.extend(tam32.to_le_bytes());
+    z.extend(inicio32.to_le_bytes());
+    z.extend([0, 0]);
+    z
+}
+
+/// Un jar con un anidado sano (`a.jar`), los `malos` y otro sano al final
+/// (`z.jar`).
+fn con_anidados_malos(malos: &[Vec<u8>]) -> Vec<u8> {
+    let sano = |id: &str| fabric_jar(json!({"id": id, "version": "1"}));
+    let mut extra = vec![
+        ("META-INF/jars/a.jar".to_owned(), sano("primero")),
+        ("META-INF/jars/z.jar".to_owned(), sano("ultimo")),
+    ];
+    extra.extend(
+        malos
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (format!("META-INF/jars/b{i:02}.jar"), b.clone())),
+    );
+    let rutas: Vec<String> = extra.iter().map(|(n, _)| n.clone()).collect();
+    con_anidados("fuera", &rutas, &extra)
+}
+
+#[test]
+fn el_zip_de_prueba_con_registros_repetidos_se_abre() {
+    for zip64 in [false, true] {
+        let a = zip::ZipArchive::new(Cursor::new(con_registros_repetidos(3, zip64))).unwrap();
+        assert_eq!(a.len(), 1, "zip64: {zip64}");
+    }
+}
+
+/// Un anidado de pocos KB comprimido puede declarar millones de registros
+/// repetidos en zip64, y el crate zip los guarda todos antes de quitar los
+/// repetidos (más de 1 GiB con un jar de 2,3 KB; hallado en la revisión del
+/// fuzz). Si los registros no caben en el tope, el anidado no se abre y desde
+/// ahí no se abre nada más.
+#[test]
+fn los_registros_de_un_anidado_tienen_tope() {
+    let malo = con_registros_repetidos(super::MAX_NESTED_ENTRIES + 1, true);
+    let j = leer("fuera.jar", con_anidados_malos(&[malo]));
+    assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
+}
+
+/// El tope de registros es para todos los anidados del jar: cada uno cabe en
+/// zip32, pero juntos lo agotan y el último sano ya no se lee.
+#[test]
+fn los_registros_de_los_anidados_tienen_tope_total() {
+    let n = u64::from(u16::MAX);
+    let malos =
+        vec![con_registros_repetidos(n, false); (super::MAX_NESTED_ENTRIES / n + 1) as usize];
+    let j = leer("fuera.jar", con_anidados_malos(&malos));
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
