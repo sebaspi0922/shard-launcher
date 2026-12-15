@@ -5,11 +5,11 @@
 //! hash de cada archivo mientras no cambie, y lo que falta se calcula en
 //! paralelo. El resultado es siempre el SHA-1 del contenido actual del archivo:
 //! la caché solo vale si coinciden la ruta canónica, el tamaño, la fecha de
-//! modificación en nanosegundos y (en Unix) el inodo; y no se guarda un hash de
+//! modificación en nanosegundos y (en Unix) el inodo; y no se guarda el hash de
 //! un archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con poca
-//! resolución no distinguiría una segunda escritura del mismo tamaño) ni de uno
-//! que cambió mientras se leía. Lo único que no se nota es reescribir un archivo
-//! en el sitio con el mismo tamaño y restaurándole a mano la misma fecha.
+//! resolución no distinguiría una segunda escritura del mismo tamaño, ni la que
+//! llega mientras se lee). Lo único que no se nota es reescribir un archivo en
+//! el sitio con el mismo tamaño y restaurándole a mano la misma fecha.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -141,11 +141,11 @@ impl Core {
             tareas.spawn(async move {
                 let _permiso = permisos.acquire().await;
                 let hash = sha1_file(&ruta).await;
-                (i, ruta, sello, hash)
+                (i, sello, hash)
             });
         }
         while let Some(res) = tareas.join_next().await {
-            let (i, ruta, sello, hash) = match res {
+            let (i, sello, hash) = match res {
                 Ok(t) => t,
                 Err(e) => {
                     // Un pánico en una tarea: el resto de huecos se rellena abajo.
@@ -154,8 +154,8 @@ impl Core {
                 }
             };
             if let (Ok(h), Some(antes)) = (&hash, sello) {
-                // Solo se recuerda si el archivo es el mismo tras leerlo.
-                if antes.es_estable() && sello_ahora(ruta).await.as_ref() == Some(&antes) {
+                // Si cambia mientras se lee, su sello (hecho antes) ya no coincidirá.
+                if antes.es_estable() {
                     cache.guardar(antes, h.clone());
                 }
             }
@@ -190,10 +190,6 @@ async fn sellos(paths: &[PathBuf]) -> Vec<(PathBuf, Option<Sello>)> {
         .unwrap_or_else(|_| paths.iter().map(|p| (p.clone(), None)).collect())
 }
 
-async fn sello_ahora(ruta: PathBuf) -> Option<Sello> {
-    blocking(move || Ok(Sello::de(&ruta))).await.ok().flatten()
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::Ordering;
@@ -223,9 +219,10 @@ mod tests {
         .unwrap()
     }
 
-    /// Fecha de modificación de hace una hora más `segundos` (fuera del margen reciente).
+    /// Una fecha antigua (fuera del margen reciente) más `segundos`; la misma
+    /// en cada llamada, para poder repetirla en dos archivos.
     fn fecha(segundos: u64) -> SystemTime {
-        SystemTime::now() - Duration::from_secs(3600) + Duration::from_secs(segundos)
+        UNIX_EPOCH + Duration::from_secs(1_700_000_000 + segundos)
     }
 
     fn poner_fecha(ruta: &Path, t: SystemTime) {
@@ -303,9 +300,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
+        // Misma fecha (de ahora) y mismo tamaño en las dos escrituras.
+        let ahora = SystemTime::now();
         std::fs::write(&a, b"aaaa").unwrap();
+        poner_fecha(&a, ahora);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
         std::fs::write(&a, b"bbbb").unwrap();
+        poner_fecha(&a, ahora);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"bbbb"));
         assert_eq!(leidos(&core), 2);
     }
