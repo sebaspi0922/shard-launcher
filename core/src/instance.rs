@@ -632,12 +632,25 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     // `rename` sustituye la carpeta vacía propia: en Linux, macOS y Windows 10+ sobre NTFS.
     let r = std::fs::rename(from, to);
-    // FAT, exFAT o un Windows viejo no pisan una carpeta: se quita la reserva y se prueba otra
-    // vez. Si en ese hueco otro la reserva, el `rename` choca y se pasa al siguiente id.
+    // FAT, exFAT o un Windows viejo no pisan una carpeta, y un antivirus o el indexador con un
+    // archivo recién copiado abierto hacen fallar el `rename` un momento: se quita la reserva y
+    // se prueba otra vez, con unas esperas cortas. Si en ese hueco otro la reserva, el `rename`
+    // choca y se pasa al siguiente id.
     #[cfg(windows)]
     if r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
         std::fs::remove_dir(to)?;
-        return std::fs::rename(from, to).map_err(|e| {
+        let mut r = std::fs::rename(from, to);
+        for ms in [50, 100, 200, 400, 800] {
+            let denegado = r
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+            if !denegado || to.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            r = std::fs::rename(from, to);
+        }
+        return r.map_err(|e| {
             if to.exists() && from.exists() {
                 std::io::ErrorKind::AlreadyExists.into()
             } else {

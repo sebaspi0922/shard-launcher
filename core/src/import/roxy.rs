@@ -1128,7 +1128,7 @@ fn copy_entries(
             }
             Kind::Symlink { target, inside_abs } => {
                 let target = match inside_abs {
-                    Some(rel) => dst_root.join(rel),
+                    Some(inside) => desde_la_raiz(&entry.rel, inside),
                     None => target.clone(),
                 };
                 make_symlink(&target, &dst).map_err(|e| Error::io(&dst, e))?;
@@ -1138,6 +1138,19 @@ fn copy_entries(
         }
     }
     Ok(copied)
+}
+
+/// Destino relativo para que el enlace `rel` llegue a `inside` (ambos desde la raíz copiada):
+/// sube hasta la raíz y baja. Relativo y no absoluto porque la carpeta copiada se renombra
+/// después (la instancia al colocarla, Java al terminar).
+fn desde_la_raiz(rel: &Path, inside: &Path) -> PathBuf {
+    let subidas = rel.parent().map_or(0, |p| p.components().count());
+    let mut target: PathBuf = std::iter::repeat_n("..", subidas).collect();
+    target.push(inside);
+    if target.as_os_str().is_empty() {
+        target.push(".");
+    }
+    target
 }
 
 /// Copia `game/`, el icono y los backups de una instancia (todo menos los

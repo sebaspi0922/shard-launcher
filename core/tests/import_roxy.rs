@@ -528,6 +528,33 @@ async fn importa_instancias_y_contenido() {
     assert!(src.join("instance.json").exists());
 }
 
+/// Un enlace absoluto que apunta dentro de la instancia sigue funcionando en la copia y no
+/// depende del origen: se puede borrar Roxy después de importar.
+#[tokio::test]
+async fn enlace_absoluto_interior_apunta_a_la_copia() {
+    let env = env().await;
+    let src = env
+        .roxy
+        .join("game/accounts/acc-a/instances/principal-1700000000");
+    std::os::unix::fs::symlink(src.join("config/sodium.json"), src.join("config/abs.json"))
+        .unwrap();
+    std::os::unix::fs::symlink(src.join("options.txt"), src.join("saves/Mundo1/abs.txt")).unwrap();
+    env.core.import_roxy(&opts(&env)).await.unwrap();
+    fs::remove_dir_all(&env.roxy).unwrap();
+
+    let game = env.core.instance_game_dir("principal").unwrap();
+    assert!(
+        fs::symlink_metadata(game.join("config/abs.json"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(game.join("config/abs.json")).unwrap(), b"{}");
+    assert_eq!(
+        fs::read(game.join("saves/Mundo1/abs.txt")).unwrap(),
+        b"fov:70"
+    );
+}
+
 #[tokio::test]
 async fn la_importacion_emite_progreso_y_termina_con_un_solo_id() {
     use lcore::events::Event;

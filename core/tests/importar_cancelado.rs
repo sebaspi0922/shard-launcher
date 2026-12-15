@@ -220,6 +220,100 @@ fn roxy_cortado_no_deja_carpetas_sin_instancia() {
     });
 }
 
+/// Crea una instancia ajena `principal` con su `backups/principal`, como las dejaría Shard, si
+/// el id está libre (otro proceso no podría quitárselo a una instancia). `true` si la creó.
+fn ocupar_principal(datos: &Path) -> bool {
+    let d = datos.join("instances/principal");
+    fs::create_dir_all(datos.join("instances")).unwrap();
+    if fs::create_dir(&d).is_err() {
+        return false;
+    }
+    write(d.join("game/saves/Ajeno/level.dat"), b"ajeno");
+    write(datos.join("backups/principal/backup-1.zip"), b"zip-ajeno");
+    write(
+        d.join("instance.json"),
+        json!({"schema": 1, "id": "principal", "name": "Ajena", "created_at": 1,
+               "game": {"mc": "1.20.1", "loader": "vanilla"}})
+        .to_string(),
+    );
+    true
+}
+
+/// Lo ajeno (`instances/principal` y `backups/principal`), byte a byte.
+fn ajeno(datos: &Path) -> [BTreeMap<String, Vec<u8>>; 2] {
+    [
+        contenido(&datos.join("instances/principal")),
+        contenido(&datos.join("backups/principal")),
+    ]
+}
+
+/// Roxy con el id `principal` de otra instancia: ya ocupado al empezar (`antes`) o, si no,
+/// ocupado a mitad, justo antes del despertar `cortes / 2` de la importación. Tras cada corte
+/// lo ajeno sigue igual byte a byte y, al terminar, la importada está en `principal-2`.
+fn roxy_con_el_id_ocupado(antes: bool) {
+    let referencia = tempfile::tempdir().unwrap();
+    assert!(ocupar_principal(referencia.path()));
+    let esperado = ajeno(referencia.path());
+    for cortes in 0..800 {
+        let tmp = tempfile::tempdir().unwrap();
+        let (origen, datos) = (tmp.path().join("origen"), tmp.path().join("datos"));
+        construir_roxy(&origen);
+        let ocupada = std::cell::Cell::new(antes && ocupar_principal(&datos));
+        let ocupar_en = (!antes).then_some(cortes / 2);
+        let (datos_ref, ocupada_ref) = (&datos, &ocupada);
+        let terminada = cortar_tras(&datos, cortes, |core| async move {
+            let opts = RoxyImportOptions {
+                source_root: origen.clone(),
+                link_shared: false,
+                ..RoxyImportOptions::default()
+            };
+            let mut importar = std::pin::pin!(core.import_roxy(&opts));
+            let mut despertares = 0;
+            std::future::poll_fn(|cx| {
+                if Some(despertares) == ocupar_en && ocupar_principal(datos_ref) {
+                    ocupada_ref.set(true);
+                }
+                despertares += 1;
+                importar.as_mut().poll(cx)
+            })
+            .await
+            .unwrap();
+        });
+        let ids = instancias_coherentes(&datos, cortes);
+        if ocupada.get() {
+            assert_eq!(ajeno(&datos), esperado, "corte {cortes}: cambió lo ajeno");
+        }
+        match (terminada, ocupada.get()) {
+            (true, true) => {
+                assert_eq!(ids, ["principal", "principal-2"], "corte {cortes}");
+                let nuestra = datos.join("backups/principal-2/backup-1700000100.zip");
+                assert_eq!(fs::read(nuestra).unwrap(), b"zip-1", "corte {cortes}");
+                if antes {
+                    return;
+                }
+            }
+            // Se ocupa después de terminar: ya se probaron todos los momentos.
+            (true, false) => return,
+            (false, _) => assert!(
+                ids.iter()
+                    .all(|id| ["principal", "principal-2"].contains(&id.as_str())),
+                "corte {cortes}: {ids:?}"
+            ),
+        }
+    }
+    panic!("la importación no terminó en 800 despertares");
+}
+
+#[test]
+fn roxy_cortado_con_el_id_ya_ocupado_no_toca_lo_ajeno() {
+    roxy_con_el_id_ocupado(true);
+}
+
+#[test]
+fn roxy_cortado_con_el_id_ocupado_a_mitad_no_toca_lo_ajeno() {
+    roxy_con_el_id_ocupado(false);
+}
+
 fn construir_dot_minecraft(root: &Path) {
     write(
         root.join("versions/1.20.1/1.20.1.json"),
