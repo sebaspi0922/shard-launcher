@@ -253,8 +253,24 @@ pub async fn download_sha256(
     .await
 }
 
+/// Si `task.dest` se da por válido solo mirando el disco (un `stat`): existe,
+/// es un archivo y, si se conoce, coincide el tamaño. Con `Verify::Full` y un
+/// SHA-1 conocido no basta: hay que leerlo (lo hace [`is_valid`]).
+fn valido_por_stat(task: &DownloadTask, verify: Verify) -> bool {
+    let Ok(meta) = std::fs::metadata(&task.dest) else {
+        return false;
+    };
+    meta.is_file()
+        && task.size.is_none_or(|size| meta.len() == size)
+        && !(verify == Verify::Full && task.sha1.is_some())
+}
+
 /// Descarga lo que falte de `tasks` con `concurrency` descargas a la vez.
-/// `progress(hechas, total)` se llama tras cada archivo (incluidos los que ya estaban).
+/// Primero mira el disco de una vez (un solo salto al pool de bloqueo, no una
+/// tarea por archivo) y solo crea tareas para lo que falta o hay que hashear.
+/// `progress(hechas, total)` se llama tras cada archivo descargado o
+/// comprobado con hash y, si algunos ya estaban bien, una vez al principio con
+/// todos ellos juntos (si ya estaba todo: una sola vez, `total/total`).
 /// Devuelve el número de archivos descargados.
 pub async fn download_all(
     http: &Http,
@@ -267,12 +283,21 @@ pub async fn download_all(
     tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
     tasks.dedup_by(|a, b| a.dest == b.dest);
     let total = tasks.len() as u64;
-    let done = Arc::new(AtomicU64::new(0));
+    let pendientes = blocking(move || {
+        tasks.retain(|t| !valido_por_stat(t, verify));
+        Ok(tasks)
+    })
+    .await?;
+    let ya_estaban = total - pendientes.len() as u64;
+    if ya_estaban > 0 {
+        progress(ya_estaban, total);
+    }
+    let done = Arc::new(AtomicU64::new(ya_estaban));
     let progress = Arc::new(progress);
     let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
     let mut set = JoinSet::new();
 
-    for task in tasks {
+    for task in pendientes {
         let http = http.clone();
         let semaphore = semaphore.clone();
         let done = done.clone();
@@ -367,6 +392,119 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    /// `n` tareas de archivos de 5 bytes, `d0000`, `d0001`…, repartidas en carpetas.
+    fn tareas_de(server_uri: &str, dir: &Path, n: usize) -> Vec<DownloadTask> {
+        (0..n)
+            .map(|i| DownloadTask {
+                url: format!("{server_uri}/f{i}"),
+                dest: dir.join(format!("o/{:02}/f{i}", i % 7)),
+                sha1: Some(sha1_hex(format!("d{i:04}").as_bytes())),
+                size: Some(5),
+            })
+            .collect()
+    }
+
+    type Vistos = Arc<std::sync::Mutex<Vec<(u64, u64)>>>;
+
+    /// Anota cada aviso de progreso `(hechas, total)`.
+    fn avisos() -> (Vistos, impl Fn(u64, u64) + Send + Sync + 'static) {
+        let v = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let w = v.clone();
+        (v, move |d, t| w.lock().unwrap().push((d, t)))
+    }
+
+    #[tokio::test]
+    async fn si_ya_esta_todo_avisa_una_sola_vez_y_no_toca_la_red() {
+        let dir = tempfile::tempdir().unwrap();
+        // Sin red: si intentara bajar algo fallaría con «sin conexión».
+        let http = Http::new(dir.path().join("cache"), true);
+        let tasks = tareas_de("http://127.0.0.1:9", dir.path(), 40);
+        for t in &tasks {
+            std::fs::create_dir_all(t.dest.parent().unwrap()).unwrap();
+            std::fs::write(&t.dest, b"xxxxx").unwrap();
+        }
+        let (visto, progress) = avisos();
+        let n = download_all(&http, tasks, 4, Verify::Size, progress)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(*visto.lock().unwrap(), vec![(40, 40)]);
+    }
+
+    #[tokio::test]
+    async fn sin_tareas_no_avisa() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), true);
+        let (visto, progress) = avisos();
+        let n = download_all(&http, vec![], 4, Verify::Size, progress)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+        assert!(visto.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn baja_solo_lo_que_falta_y_el_progreso_acaba_en_el_total() {
+        let server = MockServer::start().await;
+        for i in 0..10 {
+            Mock::given(method("GET"))
+                .and(path(format!("/f{i}")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(format!("d{i:04}")))
+                .expect(if i % 3 == 0 { 1 } else { 0 })
+                .mount(&server)
+                .await;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
+        let tasks = tareas_de(&server.uri(), dir.path(), 10);
+        for (i, t) in tasks.iter().enumerate() {
+            std::fs::create_dir_all(t.dest.parent().unwrap()).unwrap();
+            match i % 3 {
+                // Falta (se baja).
+                0 if i % 2 == 0 => {}
+                // Con otro tamaño (se baja).
+                0 => std::fs::write(&t.dest, b"demasiado largo").unwrap(),
+                _ => std::fs::write(&t.dest, format!("d{i:04}")).unwrap(),
+            }
+        }
+        let (visto, progress) = avisos();
+        let n = download_all(&http, tasks, 3, Verify::Size, progress)
+            .await
+            .unwrap();
+        assert_eq!(n, 4);
+        let visto = visto.lock().unwrap();
+        assert_eq!(visto.first(), Some(&(6, 10)), "los que ya estaban, juntos");
+        assert_eq!(visto.last(), Some(&(10, 10)));
+        assert_eq!(visto.len(), 5, "uno por archivo bajado más el primero");
+        assert!(visto.windows(2).all(|w| w[0].0 < w[1].0), "{visto:?}");
+    }
+
+    #[tokio::test]
+    async fn con_hash_completo_rebaja_lo_corrupto_del_mismo_tamano() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/f0"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("d0000"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
+        let tasks = tareas_de(&server.uri(), dir.path(), 1);
+        std::fs::create_dir_all(tasks[0].dest.parent().unwrap()).unwrap();
+        std::fs::write(&tasks[0].dest, b"XXXXX").unwrap();
+        // Por tamaño se da por bueno; con el hash completo, no.
+        let n = download_all(&http, tasks.clone(), 1, Verify::Size, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+        let n = download_all(&http, tasks.clone(), 1, Verify::Full, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(std::fs::read(&tasks[0].dest).unwrap(), b"d0000");
     }
 
     #[tokio::test]
