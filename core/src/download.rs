@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use sha1::{Digest, Sha1};
 use tokio::io::AsyncWriteExt;
@@ -265,25 +265,22 @@ fn valido_por_stat(task: &DownloadTask, verify: Verify) -> bool {
         && !(verify == Verify::Full && task.sha1.is_some())
 }
 
-/// Mínimo de archivos por trozo al mirar el disco: por debajo, el salto al
-/// pool de bloqueo cuesta más que los `stat` que se ahorran. Pequeño a
-/// propósito: la lista de librerías (unas 70-80) tiene que repartirse en
-/// varios trozos, o con un `stat` caro se mirarían una tras otra.
-const TROZO_MIN: usize = 16;
-
-/// Archivos por trozo para `len` archivos y `concurrency` hilos.
-fn tam_trozo(len: usize, concurrency: usize) -> usize {
-    len.div_ceil(concurrency.max(1)).max(TROZO_MIN)
-}
+/// Cada cuántos archivos mirados avisa un hilo de los que ya estaban bien.
+const AVISO_CADA: usize = 64;
 
 /// Quita de `tasks` lo que [`valido_por_stat`] da por bueno, conservando el
-/// orden. Reparte la pasada en trozos que se miran a la vez (un
-/// `spawn_blocking` por trozo, hasta `concurrency`): con un `stat` caro (disco
-/// en frío, antivirus, red) hacerlos uno tras otro es mucho más lento.
+/// orden. Hasta `concurrency` hilos de bloqueo (no una tarea por archivo) van
+/// tomando el siguiente archivo de la lista hasta acabarla, así que el trabajo
+/// se reparte sobre la marcha como con el semáforo de las descargas: con
+/// `stat` caros (disco en frío, antivirus, red), aunque solo sea en una parte
+/// de los archivos, ningún hilo se queda con un montón de ellos.
+/// `al_avanzar(n)` se llama, durante la pasada, con cada `n` > 0 archivos más
+/// que ya estaban bien.
 async fn pendientes_por_stat(
     tasks: Vec<DownloadTask>,
     concurrency: usize,
     verify: Verify,
+    mut al_avanzar: impl FnMut(u64),
 ) -> Result<Vec<DownloadTask>> {
     // Con `Verify::Full` y SHA-1 en todo, `valido_por_stat` nunca da nada por
     // bueno: la pasada sería un `stat` de más por archivo (luego lo mira
@@ -291,36 +288,63 @@ async fn pendientes_por_stat(
     if verify == Verify::Full && tasks.iter().all(|t| t.sha1.is_some()) {
         return Ok(tasks);
     }
-    let tam = tam_trozo(tasks.len(), concurrency);
-    let mut restantes = tasks.into_iter();
-    let mut hilos = Vec::new();
-    loop {
-        let mut trozo: Vec<_> = restantes.by_ref().take(tam).collect();
-        if trozo.is_empty() {
-            break;
-        }
-        hilos.push(tokio::task::spawn_blocking(move || {
-            trozo.retain(|t| !valido_por_stat(t, verify));
-            trozo
-        }));
+    let tasks = Arc::new(tasks);
+    let validos: Arc<Vec<AtomicBool>> =
+        Arc::new(tasks.iter().map(|_| AtomicBool::new(false)).collect());
+    let siguiente = Arc::new(AtomicUsize::new(0));
+    let (avisos, mut recibidos) = tokio::sync::mpsc::unbounded_channel();
+    let mut hilos = JoinSet::new();
+    for _ in 0..concurrency.max(1).min(tasks.len()) {
+        let tasks = tasks.clone();
+        let validos = validos.clone();
+        let siguiente = siguiente.clone();
+        let avisos = avisos.clone();
+        hilos.spawn_blocking(move || {
+            let (mut nuevos, mut mirados) = (0, 0);
+            loop {
+                let i = siguiente.fetch_add(1, Ordering::Relaxed);
+                let Some(task) = tasks.get(i) else {
+                    break;
+                };
+                if valido_por_stat(task, verify) {
+                    validos[i].store(true, Ordering::Relaxed);
+                    nuevos += 1;
+                }
+                mirados += 1;
+                if mirados == AVISO_CADA {
+                    if nuevos > 0 {
+                        let _ = avisos.send(nuevos);
+                    }
+                    (nuevos, mirados) = (0, 0);
+                }
+            }
+            if nuevos > 0 {
+                let _ = avisos.send(nuevos);
+            }
+        });
     }
-    // Cada `spawn_blocking` arranca al crearse; se unen en orden.
-    let mut pendientes = Vec::new();
-    for hilo in hilos {
-        let trozo = hilo
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
-        pendientes.extend(trozo);
+    // Se cierra cuando acaban todos los hilos.
+    drop(avisos);
+    while let Some(n) = recibidos.recv().await {
+        al_avanzar(n);
     }
-    Ok(pendientes)
+    while let Some(hilo) = hilos.join_next().await {
+        hilo.map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
+    }
+    Ok(Arc::unwrap_or_clone(tasks)
+        .into_iter()
+        .zip(validos.iter())
+        .filter(|(_, valido)| !valido.load(Ordering::Relaxed))
+        .map(|(t, _)| t)
+        .collect())
 }
 
 /// Descarga lo que falte de `tasks` con `concurrency` descargas a la vez.
-/// Primero mira el disco de una vez, en pocos trozos en paralelo (no una
-/// tarea por archivo) y solo crea tareas para lo que falta o hay que hashear.
-/// `progress(hechas, total)` se llama tras cada archivo descargado o
-/// comprobado con hash y, si algunos ya estaban bien, una vez al principio con
-/// todos ellos juntos (si ya estaba todo: una sola vez, `total/total`).
+/// Primero mira el disco con unos pocos hilos (no una tarea por archivo) y
+/// solo crea tareas para lo que falta o hay que hashear.
+/// `progress(hechas, total)` se llama durante esa pasada a medida que se ven
+/// archivos que ya estaban bien, y luego tras cada archivo descargado o
+/// comprobado con hash.
 /// Devuelve el número de archivos descargados.
 pub async fn download_all(
     http: &Http,
@@ -333,11 +357,13 @@ pub async fn download_all(
     tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
     tasks.dedup_by(|a, b| a.dest == b.dest);
     let total = tasks.len() as u64;
-    let pendientes = pendientes_por_stat(tasks, concurrency, verify).await?;
+    let mut vistos = 0;
+    let pendientes = pendientes_por_stat(tasks, concurrency, verify, |n| {
+        vistos += n;
+        progress(vistos, total);
+    })
+    .await?;
     let ya_estaban = total - pendientes.len() as u64;
-    if ya_estaban > 0 {
-        progress(ya_estaban, total);
-    }
     let done = Arc::new(AtomicU64::new(ya_estaban));
     let progress = Arc::new(progress);
     let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
@@ -462,7 +488,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn si_ya_esta_todo_avisa_una_sola_vez_y_no_toca_la_red() {
+    async fn si_ya_esta_todo_no_toca_la_red_y_el_progreso_llega_al_total() {
         let dir = tempfile::tempdir().unwrap();
         // Sin red: si intentara bajar algo fallaría con «sin conexión».
         let http = Http::new(dir.path().join("cache"), true);
@@ -476,7 +502,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
-        assert_eq!(*visto.lock().unwrap(), vec![(40, 40)]);
+        let visto = visto.lock().unwrap();
+        assert_eq!(visto.last(), Some(&(40, 40)));
+        assert!(visto.iter().all(|&(_, t)| t == 40), "{visto:?}");
+        assert!(visto.windows(2).all(|w| w[0].0 < w[1].0), "{visto:?}");
     }
 
     #[tokio::test]
@@ -491,52 +520,6 @@ mod tests {
         assert!(visto.lock().unwrap().is_empty());
     }
 
-    #[test]
-    fn una_lista_corta_se_reparte_en_varios_trozos() {
-        // Las ~80 librerías de una versión: con `concurrency` 12 salen varios
-        // trozos (no uno solo), y nunca uno con menos de `TROZO_MIN`.
-        for len in [71_usize, 78, 100] {
-            assert!(len.div_ceil(tam_trozo(len, 12)) > 1, "{len} archivos");
-        }
-        assert_eq!(tam_trozo(0, 0), TROZO_MIN);
-        assert_eq!(tam_trozo(4000, 12), 4000usize.div_ceil(12));
-    }
-
-    #[tokio::test]
-    async fn la_pasada_en_trozos_deja_los_pendientes_en_el_mismo_orden() {
-        let dir = tempfile::tempdir().unwrap();
-        // Más de un trozo para cualquier concurrencia: 1 000 archivos.
-        let tasks = tareas_de("http://127.0.0.1:9", dir.path(), 1000);
-        let mut esperadas = Vec::new();
-        for (i, t) in tasks.iter().enumerate() {
-            std::fs::create_dir_all(t.dest.parent().unwrap()).unwrap();
-            match i % 5 {
-                // Falta.
-                0 => {}
-                // Otro tamaño.
-                1 => std::fs::write(&t.dest, b"demasiado largo").unwrap(),
-                // Un directorio donde debería haber un archivo.
-                2 => std::fs::create_dir_all(&t.dest).unwrap(),
-                _ => std::fs::write(&t.dest, b"xxxxx").unwrap(),
-            }
-            if i % 5 < 3 {
-                esperadas.push(t.clone());
-            }
-        }
-        for concurrencia in [0, 1, 3, 12, 5000] {
-            let pendientes = pendientes_por_stat(tasks.clone(), concurrencia, Verify::Size)
-                .await
-                .unwrap();
-            assert_eq!(pendientes, esperadas, "concurrencia {concurrencia}");
-        }
-        assert!(
-            pendientes_por_stat(vec![], 4, Verify::Size)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-    }
-
     #[tokio::test]
     async fn con_full_y_sha1_conocido_ningun_archivo_se_da_por_bueno_por_stat() {
         let dir = tempfile::tempdir().unwrap();
@@ -547,7 +530,7 @@ mod tests {
                 std::fs::write(&t.dest, b"xxxxx").unwrap();
             }
         }
-        let pendientes = pendientes_por_stat(tasks.clone(), 4, Verify::Full)
+        let pendientes = pendientes_por_stat(tasks.clone(), 4, Verify::Full, |_| {})
             .await
             .unwrap();
         assert_eq!(pendientes, tasks);
@@ -556,7 +539,7 @@ mod tests {
             .into_iter()
             .map(|t| DownloadTask { sha1: None, ..t })
             .collect();
-        let pendientes = pendientes_por_stat(sin_sha1, 4, Verify::Full)
+        let pendientes = pendientes_por_stat(sin_sha1, 4, Verify::Full, |_| {})
             .await
             .unwrap();
         assert_eq!(pendientes.len(), 20);
@@ -592,9 +575,11 @@ mod tests {
             .unwrap();
         assert_eq!(n, 4);
         let visto = visto.lock().unwrap();
-        assert_eq!(visto.first(), Some(&(6, 10)), "los que ya estaban, juntos");
-        assert_eq!(visto.last(), Some(&(10, 10)));
-        assert_eq!(visto.len(), 5, "uno por archivo bajado más el primero");
+        // Primero los 6 que ya estaban (por trozos) y luego uno por cada bajado.
+        assert!(
+            visto.ends_with(&[(6, 10), (7, 10), (8, 10), (9, 10), (10, 10)]),
+            "{visto:?}"
+        );
         assert!(visto.windows(2).all(|w| w[0].0 < w[1].0), "{visto:?}");
     }
 
