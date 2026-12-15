@@ -190,6 +190,12 @@ pub fn decode_icon(bytes: &[u8], width: u32) -> Option<SharedPixelBuffer<Rgba8Pi
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
+/// [`decode_icon`] en el pool de hilos de bloqueo de tokio: un icono grande
+/// no ocupa uno de los pocos workers async, que atienden el resto de peticiones.
+pub async fn decode_icon_blocking(bytes: Vec<u8>, width: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    tokio::task::spawn_blocking(move || decode_icon(&bytes, width)).await.ok().flatten()
+}
+
 /// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve al
 /// controlador con el mismo `id` de instancia.
 pub trait ContentActions {
@@ -270,6 +276,8 @@ pub struct InstContent {
     updating: RefCell<HashSet<String>>,
     updating_all: Cell<bool>,
     identifying: Cell<bool>,
+    /// Veces que se rehízo toda la vista (`refresh`). Solo para benches y tests.
+    refreshes: Cell<u64>,
     rows: Rc<VecModel<ContentRow>>,
 }
 
@@ -296,6 +304,7 @@ impl InstContent {
             updating: RefCell::default(),
             updating_all: Cell::new(false),
             identifying: Cell::new(false),
+            refreshes: Cell::new(0),
             rows: Rc::new(VecModel::default()),
         });
         CONTENT.with(|c| *c.borrow_mut() = Some(me.clone()));
@@ -345,6 +354,11 @@ impl InstContent {
     /// Lo que hay en la lista (sin filtrar).
     pub fn items(&self) -> Vec<Item> {
         self.items.borrow().clone()
+    }
+
+    /// Veces que se ha rehecho toda la vista (benches y tests).
+    pub fn refresh_count(&self) -> u64 {
+        self.refreshes.get()
     }
 
     fn lang(&self) -> String {
@@ -475,11 +489,27 @@ impl InstContent {
 
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
-        self.images.borrow_mut().insert(url.to_owned(), px.map(Image::from_rgba8));
-        self.refresh();
+        let image = px.map(Image::from_rgba8);
+        self.images.borrow_mut().insert(url.to_owned(), image.clone());
+        self.paint_icon(url, image);
         if crate::timing::enabled() {
             self.inflight.borrow_mut().remove(url);
             self.stamp_loaded();
+        }
+    }
+
+    /// Pone la imagen de `url` en las filas visibles que la usan. Un icono
+    /// solo cambia eso: no hace falta rehacer toda la lista por cada uno (con
+    /// 150 archivos llegan 150 seguidos).
+    fn paint_icon(&self, url: &str, image: Option<Image>) {
+        let icons = self.icons.borrow();
+        for i in 0..self.rows.row_count() {
+            let Some(mut row) = self.rows.row_data(i) else { continue };
+            if icons.get(row.key.as_str()).is_some_and(|u| u == url) {
+                row.has_icon = image.is_some();
+                row.icon = image.clone().unwrap_or_default();
+                self.rows.set_row_data(i, row);
+            }
         }
     }
 
@@ -704,6 +734,7 @@ impl InstContent {
     /// Copia el estado a `InstContentState`. Las filas se actualizan en su
     /// sitio (sin recrear elementos ni perder el hover).
     fn refresh(&self) {
+        self.refreshes.set(self.refreshes.get() + 1);
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<InstContentState>();
         let lang = self.lang();
@@ -801,7 +832,10 @@ impl ContentActions for CoreContent {
     fn icon_image(&self, url: &str) {
         let (core, url) = (self.0.core.clone(), url.to_owned());
         self.0.rt.spawn(async move {
-            let px = crate::media::cached_image(&core, &url).await.and_then(|b| decode_icon(&b, ICON_PX));
+            let px = match crate::media::cached_image(&core, &url).await {
+                Some(b) => decode_icon_blocking(b, ICON_PX).await,
+                None => None,
+            };
             post(move |c| c.icon_loaded(&url, px));
         });
     }

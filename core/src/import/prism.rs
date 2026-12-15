@@ -376,33 +376,31 @@ impl Core {
         outcome.map(|()| report)
     }
 
-    /// Reserva la carpeta de la instancia (atómico) y la rellena; devuelve su id y los
-    /// archivos copiados. Si falla borra lo creado, que es solo lo suyo: el `instance.json` va
-    /// el último, así que una importación a medias nunca aparece en el listado.
+    /// Copia la instancia a una carpeta oculta y la coloca con el id previsto (o el siguiente
+    /// libre); devuelve su id y los archivos copiados. Si se corta o falla a medias no queda
+    /// ninguna carpeta que ocupe el id. Al fallar borra la oculta, que es solo suya.
     async fn import_prism_instance(
         &self,
         iw: &InstWork,
         progress: &Arc<Progress>,
     ) -> Result<(String, u64)> {
-        let id = self.reserve_planned_id(&iw.new_id, &iw.base).await?;
-        let inst_dir = self.paths().instance_dir(&id)?;
+        let staged = self.import_staging_dir().await?;
         let result = self
-            .import_prism_instance_inner(iw, &id, progress, &inst_dir)
+            .import_prism_instance_inner(iw, progress, &staged)
             .await;
         if result.is_err() {
-            let _ = tokio::fs::remove_dir_all(&inst_dir).await;
+            let _ = tokio::fs::remove_dir_all(&staged).await;
         }
-        result.map(|copied| (id, copied))
+        result
     }
 
     async fn import_prism_instance_inner(
         &self,
         iw: &InstWork,
-        id: &str,
         progress: &Arc<Progress>,
-        inst_dir: &Path,
-    ) -> Result<u64> {
-        let game_dst = inst_dir.join("game");
+        staged: &Path,
+    ) -> Result<(String, u64)> {
+        let game_dst = staged.join("game");
         let copied = match &iw.info.game_dir {
             Some(src) => {
                 let (src, tree, dst, prog) = (
@@ -424,7 +422,7 @@ impl Core {
         let info = &iw.info;
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
-            id: id.to_owned(),
+            id: String::new(),
             name: info.name.clone(),
             game: info.game.clone().ok_or_else(|| {
                 Error::InvalidInput(format!("{}: sin versión de Minecraft", info.folder))
@@ -449,8 +447,10 @@ impl Core {
                 original_id: iw.original_id.clone(),
             }),
         };
-        self.save_instance(&instance).await?;
-        Ok(copied)
+        let instance = self
+            .place_imported(staged, &iw.new_id, &iw.base, instance)
+            .await?;
+        Ok((instance.id, copied))
     }
 }
 

@@ -1,5 +1,5 @@
 //! Lista y lectura de instancias (Inicio e Instancias de la UI, `shard instance list`).
-//! Con 17 (el caso típico) y con 200 instancias en un tempdir, sin red.
+//! Con 17 (el caso típico), 200 y 1000 instancias en un tempdir, sin red.
 
 mod comun;
 
@@ -8,7 +8,7 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 fn instancias(c: &mut Criterion) {
     let rt = comun::runtime();
     let mut group = c.benchmark_group("instancias");
-    for n in [17usize, 200] {
+    for n in [17usize, 200, 1000] {
         let dir = tempfile::tempdir().unwrap();
         let core = rt.block_on(comun::core_en(dir.path(), true));
         let ids = rt.block_on(comun::crear_instancias(&core, n));
