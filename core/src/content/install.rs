@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::manage::{InstalledContent, content_path, disabled_path, disk_path, resolve_one};
+use super::manage::{
+    InstalledContent, content_path, disabled_paths, disk_path, existing_off, resolve_one,
+};
 use super::types::{
     ContentKind, ContentVersion, NON_MOD_LOADERS, ProjectHit, Source, VersionFile, loader_names,
 };
@@ -183,12 +185,7 @@ async fn check_update(game_dir: &Path, update: &UpdateAvailable) -> Result<Updat
         .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
     validate_filename(&new_file.filename)?;
 
-    let old_active = content_path(game_dir, update.kind, &update.file)?;
-    let old_disk = if update.enabled {
-        old_active.clone()
-    } else {
-        disabled_path(&old_active)
-    };
+    let old_disk = disk_path(game_dir, update.kind, &update.file, update.enabled)?;
     let new_entry_file = match update.file.split_once('/') {
         Some((world, _)) if update.kind == ContentKind::Datapack => {
             format!("{world}/{}", new_file.filename)
@@ -196,17 +193,23 @@ async fn check_update(game_dir: &Path, update: &UpdateAvailable) -> Result<Updat
         _ => new_file.filename.clone(),
     };
     let new_active = content_path(game_dir, update.kind, &new_entry_file)?;
+    let new_off = disabled_paths(update.kind, &new_active);
     let new_disk = if update.enabled {
         new_active.clone()
     } else {
-        disabled_path(&new_active)
+        // Desactivado en la misma forma que el viejo (su carpeta ya existe).
+        new_off
+            .iter()
+            .find(|p| p.parent() == old_disk.parent())
+            .unwrap_or(&new_off[0])
+            .clone()
     };
     let renamed = new_disk != old_disk;
+    // Choca la copia activa o la desactivada que hay de verdad (una carpeta
+    // `<n>.disabled/` es otro datapack activo, no una copia de `<n>`).
     if renamed
         && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
-            || tokio::fs::try_exists(&disabled_path(&new_active))
-                .await
-                .unwrap_or(false))
+            || existing_off(update.kind, &new_active).is_some())
     {
         return Err(Error::InvalidInput(format!(
             "no se puede actualizar: ya existe {}",
@@ -231,12 +234,8 @@ async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
     let Ok(path) = content_path(game_dir, kind, &entry.file) else {
         return false;
     };
-    for p in [path.clone(), disabled_path(&path)] {
-        if tokio::fs::try_exists(&p).await.unwrap_or(false) {
-            return true;
-        }
-    }
-    false
+    // Un datapack desactivado puede estar en `.disabled/` o como `<n>.disabled`.
+    tokio::fs::try_exists(&path).await.unwrap_or(false) || existing_off(kind, &path).is_some()
 }
 
 /// ¿Está el proyecto instalado de verdad? No basta la entrada de `content.json`:
@@ -273,8 +272,13 @@ async fn orphan_entries(
     orphans
 }
 
-async fn check_dest(dest: &Path, expected_sha1: Option<&str>) -> Result<DestState> {
-    for (path, disabled) in [(dest.to_path_buf(), false), (disabled_path(dest), true)] {
+async fn check_dest(
+    kind: ContentKind,
+    dest: &Path,
+    expected_sha1: Option<&str>,
+) -> Result<DestState> {
+    let off = existing_off(kind, dest).map(|p| (p, true));
+    for (path, disabled) in std::iter::once((dest.to_path_buf(), false)).chain(off) {
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
             continue;
         }
@@ -687,7 +691,7 @@ impl Content {
             None => file.filename.clone(),
         };
         let dest = content_path(game_dir, kind, &entry_file)?;
-        let state = check_dest(&dest, file.sha1.as_deref()).await?;
+        let state = check_dest(kind, &dest, file.sha1.as_deref()).await?;
         if file.fallback_url {
             plan.warnings.push(format!(
                 "{}: el autor no da URL de descarga; se usa la del CDN, que puede fallar",
