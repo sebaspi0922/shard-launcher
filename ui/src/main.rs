@@ -57,9 +57,9 @@ fn app_id(attrs: slint::winit_030::winit::window::WindowAttributes) -> slint::wi
     #[cfg(target_os = "linux")]
     {
         use slint::winit_030::winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
-        const ID: &str = "dev.shard.Shard";
-        let attrs = WindowAttributesExtWayland::with_name(attrs, ID, "");
-        WindowAttributesExtX11::with_name(attrs, ID, ID)
+        use shard_ui::window::APP_ID;
+        let attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, "");
+        WindowAttributesExtX11::with_name(attrs, APP_ID, APP_ID)
     }
     #[cfg(not(target_os = "linux"))]
     attrs
@@ -307,7 +307,7 @@ fn main() {
     let data_dir = backend.as_ref().map(|b| b.core.paths().root().display().to_string()).unwrap_or_default();
     let settings_actions: Box<dyn shard_ui::settings::SettingsActions> = match (&backend, &open_failure) {
         (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
-        (None, f) => Box::new(NoCoreSettings(f.clone().unwrap_or_else(|| unopened(lang)))),
+        (None, f) => Box::new(NoCoreSettings(shard_ui::errors::Failure::without_core(f.as_ref(), lang))),
     };
     let _doctor = backend.as_ref().map(|b| {
         shard_ui::doctor::Doctor::new(&ui, ctl.clone(), Box::new(shard_ui::doctor::CoreDoctor { backend: b.clone(), lang: lang.to_owned() }))
@@ -334,7 +334,7 @@ fn main() {
             }
         }
         None => {
-            let f = open_failure.unwrap_or_else(|| unopened(lang));
+            let f = shard_ui::errors::Failure::without_core(open_failure.as_ref(), lang);
             ctl.set_failed(f.message, f.detail)
         }
     }
@@ -369,7 +369,7 @@ fn main() {
     }
     // Con el asistente pendiente no se arranca oculta.
     // Oculta solo con bandeja (como Flutter): si no, no habría forma de volver.
-    if args.background && !first_run && shard_ui::window::tray_host_available() {
+    if shard_ui::window::start_hidden(args.background, first_run, shard_ui::window::tray_host_available) {
         shell.to_background();
     } else {
         ui.show().expect("mostrar la ventana");
@@ -482,16 +482,6 @@ impl shard_ui::trash::TrashActions for NoCore {
     }
     fn restore(&self, _: &str) {}
     fn purge(&self, _: &[String]) {}
-}
-
-/// Fallo sin `lcore::Error` (no debería pasar: sin núcleo siempre lo hay).
-fn unopened(lang: &str) -> shard_ui::errors::Failure {
-    shard_ui::errors::Failure {
-        kind: "io".into(),
-        cause: None,
-        message: i18n::text(lang, "errGeneric"),
-        detail: "lcore: no se pudo abrir la carpeta de datos".into(),
-    }
 }
 
 /// Ajustes sin núcleo: la página muestra por qué no se pudo abrir.
