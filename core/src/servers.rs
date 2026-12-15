@@ -281,7 +281,9 @@ async fn read_servers_dat(path: &std::path::Path) -> Result<Vec<(String, String)
     })
 }
 
-fn parse_servers_dat(bytes: &[u8]) -> std::result::Result<Vec<(String, String)>, String> {
+pub(crate) fn parse_servers_dat(
+    bytes: &[u8],
+) -> std::result::Result<Vec<(String, String)>, String> {
     // Lo normal es NBT sin comprimir; por si acaso, se admite gzip.
     let unzipped;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {

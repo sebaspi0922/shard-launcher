@@ -1,0 +1,34 @@
+# Genera las semillas de fuzz_nbt: python3 semillas.py corpus_semilla/fuzz_nbt
+# (NBT a mano: un level.dat, un servers.dat y dos entradas hostiles; con el
+# byte de modo delante: 0 = tal cual, 1 = lo comprime el objetivo).
+import struct, os, sys
+out = sys.argv[1]
+os.makedirs(out, exist_ok=True)
+def s(x): b=x.encode(); return struct.pack(">H",len(b))+b
+def tag(t,name,payload): return bytes([t])+s(name)+payload
+def comp(items): return b"".join(items)+b"\0"
+def lst(t,items): return bytes([t])+struct.pack(">i",len(items))+b"".join(items)
+i8=lambda v:struct.pack(">b",v); i32=lambda v:struct.pack(">i",v); i64=lambda v:struct.pack(">q",v)
+f32=lambda v:struct.pack(">f",v); f64=lambda v:struct.pack(">d",v)
+data = comp([
+ tag(8,"LevelName",s("Mundo")), tag(3,"GameType",i32(0)), tag(1,"Difficulty",i8(2)),
+ tag(4,"LastPlayed",i64(1000)), tag(3,"DataVersion",i32(3953)),
+ tag(10,"Version",comp([tag(8,"Name",s("1.21")),tag(3,"Id",i32(3953)),tag(1,"Snapshot",i8(0))])),
+ tag(6,"BorderSize",f64(59999968.0)), tag(5,"Chance",f32(25.5)),
+ tag(10,"GameRules",comp([tag(8,"keepInventory",s("true"))])),
+ tag(9,"ServerBrands",lst(8,[s("vanilla"),s("fabric")])),
+ tag(10,"Player",comp([tag(9,"Pos",lst(6,[f64(1.5),f64(64.0),f64(-3.25)])),
+   tag(9,"Inventory",lst(10,[comp([tag(8,"id",s("minecraft:stone")),tag(1,"Count",i8(3))])])),
+   tag(11,"UUID",i32(4)+i32(1)+i32(2)+i32(3)+i32(4))])),
+ tag(7,"Blob",i32(3)+bytes([1,254,3])), tag(12,"Longs",i32(2)+i64(9000000000)+i64(-1)),
+ tag(9,"Vacia",lst(0,[])),
+])
+level = tag(10,"",comp([tag(10,"Data",data), tag(8,"Extra",s("fuera"))]))
+srv = tag(10,"",comp([tag(9,"servers",lst(10,[
+  comp([tag(8,"name",s("Mi servidor")),tag(8,"ip",s("mc.ejemplo.org:25565"))]),
+  comp([tag(8,"name",s("")),tag(8,"ip",s("localhost")),tag(1,"hidden",i8(1))])]))]))
+mal_end = tag(10,"",comp([tag(9,"x",bytes([0])+i32(3))]))
+largo = tag(10,"",comp([tag(7,"x",i32(2147483647))]))
+for n,b in [("level_clasico",level),("servers",srv),("lista_end",mal_end),("longitud_enorme",largo)]:
+    open(os.path.join(out,n),"wb").write(b"\0"+b)  # modo 0 = tal cual
+    open(os.path.join(out,n+"_gz"),"wb").write(b"\1"+b)  # modo 1 = el objetivo lo comprime
