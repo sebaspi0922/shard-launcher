@@ -121,6 +121,14 @@ fn intenta(
         .await
         .unwrap();
         let paths = core.paths();
+        // `base` no hereda de nada y se resuelve como vanilla: con el manifiesto
+        // en caché no sale a Mojang y el test no depende de la red.
+        core.http()
+            .seed_cache(
+                crate::meta::MANIFEST_URL,
+                r#"{"latest":{"release":"x","snapshot":"x"},"versions":[]}"#,
+            )
+            .await;
 
         // Base completa en disco (cliente e índice de assets con hash): lo único
         // que puede pedir la red es la librería.

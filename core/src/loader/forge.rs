@@ -454,7 +454,8 @@ fn log_path(core: &Core, src: &Source, full: &str) -> PathBuf {
 /// Deja el instalador en `installers/`, comprobado con el SHA-1 que publica
 /// Maven. Si ya estaba, se vuelve a comprobar (uno bajado sin verificar, o
 /// sustituido después, no se ejecuta): si no coincide se borra y se baja otra
-/// vez. Sin red se usa el que haya.
+/// vez. Solo con `--offline` se usa el que haya sin comprobarlo; si la red
+/// falla sin ese modo, el error de red de `maven_sha1` se propaga.
 async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathBuf> {
     let dest = core.paths().installers_dir().join(src.installer_name(full));
     let existing = tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() > 0);
