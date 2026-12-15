@@ -7,15 +7,20 @@
 #
 # Variables: INSTANCIAS (17 por defecto, las que tendrá la carpeta de datos),
 # ESTILO (grafito o paisaje; grafito por defecto), CPUS (4-7), CARGA_MAX
-# (8: con más carga de 1 min espera), SEMILLA (carpeta de datos ya sembrada).
+# (8: con más carga de 1 min espera), SEMILLA (carpeta de datos ya sembrada),
+# LIMITE (segundos que se espera a `primer_frame`; 5 por defecto: con datos
+# pesados súbelo).
 #
 # Cada corrida lanza A y B en orden alterno (A,B / B,A / …) sobre una copia
 # nueva de la misma carpeta de datos, anota la carga y mata la app en cuanto
 # sale `primer_frame`. Escribe SALIDA/runs.csv (una fila por corrida y fase)
 # y SALIDA/resumen.txt (mediana, MAD, p95, mínimo y máximo por binario).
+# La corrida que no llega a `primer_frame` dentro de LIMITE no entra en las
+# estadísticas (ni sus otras fases): queda en runs.csv como fase FALLO y el
+# resumen dice cuántas corridas válidas tiene cada binario.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-[ $# -ge 3 ] || { sed -n 2,14p "$0" >&2; exit 2; }
+[ $# -ge 3 ] || { sed -n 2,20p "$0" >&2; exit 2; }
 for arg in "$1" "$2"; do
   case $arg in [AB]=*) ;; *) echo "esperaba A=ruta o B=ruta, no «$arg»" >&2; exit 2 ;; esac
 done
@@ -28,6 +33,7 @@ cpus=${CPUS:-4-7}
 carga_max=${CARGA_MAX:-8}
 n_inst=${INSTANCIAS:-17}
 estilo=${ESTILO:-grafito}
+limite=${LIMITE:-5}
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
 sock=shard-arranque-$$
@@ -81,7 +87,7 @@ una() { # corrida binario
   env -u DISPLAY WAYLAND_DISPLAY="$sock" WINIT_UNIX_BACKEND=wayland SHARD_TIMING=1 SLINT_SCALE_FACTOR=1 \
     taskset -c "$cpus" "${bin[$k]}" --data-dir "$d" > "$log" 2>&1 &
   pid=$!
-  for _ in $(seq 1 1000); do grep -q 'fase=primer_frame' "$log" 2>/dev/null && break; sleep 0.005; done
+  for _ in $(seq 1 $((limite * 200))); do grep -q 'fase=primer_frame' "$log" 2>/dev/null && break; sleep 0.005; done
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
   rm -rf "$d"
   python3 - "$log" "$t0" "$run" "$k" "$load" >> "$out/runs.csv" <<'PY'
@@ -94,7 +100,8 @@ for line in open(log, errors='replace'):
         seen.add(m[1])
         print(f'{run},{k},{load},{m[1]},{(int(m[2]) - t0) / 1000:.3f}')
 if 'primer_frame' not in seen:
-    print(f'{run},{k},{load},FALLO,', file=sys.stderr)
+    print(f'{run},{k},{load},FALLO,')
+    print(f'corrida {run} de {k}: sin primer_frame, se descarta', file=sys.stderr)
 PY
   sleep 0.3
 }
@@ -106,7 +113,10 @@ done
 
 python3 - "$out/runs.csv" > "$out/resumen.txt" <<'PY'
 import csv, statistics, sys
-rows = [r for r in csv.DictReader(open(sys.argv[1])) if r['corrida'] != '0']
+todas = [r for r in csv.DictReader(open(sys.argv[1])) if r['corrida'] != '0']
+fallos = [r for r in todas if r['fase'] == 'FALLO']
+malas = {(r['corrida'], r['binario']) for r in fallos}
+rows = [r for r in todas if (r['corrida'], r['binario']) not in malas]
 fases = []
 for r in rows:
     if r['fase'] not in fases:
@@ -128,7 +138,11 @@ for f in fases:
         print(f"{f:<16}{k:<4}{len(v):>3}{s[0]:>10.1f}{s[1]:>8.1f}{s[2]:>9.1f}{s[3]:>9.1f}{s[4]:>9.1f}")
     if (f, 'A') in res and (f, 'B') in res:
         print(f"{'':<16}A/B = {res[f, 'A'][0] / res[f, 'B'][0]:.3f}")
-cargas = sorted({float(r['load1']) for r in rows})
+cargas = sorted({float(r['load1']) for r in todas})
 print(f"\nload1 por corrida: min {cargas[0]}, max {cargas[-1]}")
+total = len({r['corrida'] for r in todas})
+for k in 'AB':
+    n = len([1 for m in malas if m[1] == k])
+    print(f"corridas válidas {k}: {total - n} de {total}" + (f"  (¡{n} sin primer_frame, descartadas!)" if n else ""))
 PY
 cat "$out/resumen.txt"

@@ -67,9 +67,12 @@ fn app_id(attrs: slint::winit_030::winit::window::WindowAttributes) -> slint::wi
 
 /// No se pudo crear el bucle de eventos o la ventana. En Linux, los errores
 /// conocidos de winit (sin sesión, faltan bibliotecas) salen con el mensaje
-/// de `libs_linux`; el resto, tal cual.
-fn sin_ventana(error: &str) -> ! {
+/// de `libs_linux`; el resto, tal cual. `nucleo` espera a que termine de abrirse
+/// el núcleo (que corre en otro hilo): salir antes podría cortar `reconcile`
+/// entre sumar el tiempo de juego y marcar la partida como cerrada.
+fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
     eprintln!("no se pudo iniciar la ventana: {error}");
+    nucleo();
     #[cfg(target_os = "linux")]
     if let Some(d) = shard_ui::libs_linux::diagnosticar_error(error, shard_ui::libs_linux::sonda) {
         shard_ui::libs_linux::avisar_y_salir(&d)
@@ -110,7 +113,7 @@ fn main() {
     // otro tanto en conectar con la sesión: se hacen a la vez, en un hilo del
     // runtime, y se unen justo antes de necesitar el idioma y los ajustes.
     let data_dir = args.data_dir;
-    let abrir = rt.spawn(async move {
+    let mut abrir = rt.spawn(async move {
         let core = Core::open(Options { data_dir, ..Default::default() }).await;
         stamp!("core_open");
         match core {
@@ -143,15 +146,18 @@ fn main() {
                 tracing::warn!("falta libwayland-client.so.0: se abre con X11");
                 selector = selector.with_winit_event_loop_builder(libs_linux::bucle_x11());
             }
-            d => libs_linux::avisar_y_salir(&d),
+            d => {
+                let _ = rt.block_on(&mut abrir);
+                libs_linux::avisar_y_salir(&d)
+            }
         }
     }
     if let Err(e) = selector.select() {
-        sin_ventana(&e.to_string())
+        sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir)))
     }
     stamp!("select");
 
-    let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string()));
+    let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir))));
     stamp!("ventana");
     // Con el primer fotograma ya con idioma y ajustes.
     let (core, settings) = rt.block_on(abrir).expect("abrir el núcleo");
