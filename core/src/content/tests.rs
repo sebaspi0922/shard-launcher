@@ -3102,6 +3102,39 @@ async fn actualizar_un_datapack_desactivado_lo_deja_en_su_forma() {
     );
 }
 
+/// Un datapack desactivado en `.disabled/` sigue instalado: volver a pedirlo
+/// no lo trata como entrada huérfana ni lo instala otra vez.
+#[tokio::test]
+async fn un_datapack_desactivado_sigue_instalado() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    std::fs::create_dir_all(game_dir(&env, &inst).join("saves/Uno")).unwrap();
+    mount_project(&env.server, "D", "datapack").await;
+    let mut v = Ver::new("D1", "D", "d.zip", b"d.zip");
+    v.loader = "datapack";
+    mount_versions(&env.server, "D", vec![v.json(&env.server)]).await;
+    mount_file(&env.server, "d.zip", b"d.zip").await;
+    let instalar = || {
+        env.content
+            .install(&inst.id, Source::Modrinth, "D", None, Some("Uno"))
+    };
+    instalar().await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "Uno/d.zip", false)
+        .await
+        .unwrap();
+
+    let otra = instalar().await.unwrap();
+    assert!(otra.installed.is_empty(), "{:?}", otra.installed);
+    assert_eq!(otra.skipped.len(), 1, "{:?}", otra.skipped);
+    let packs = game_dir(&env, &inst).join("saves/Uno/datapacks");
+    assert!(!packs.join("d.zip").exists());
+    assert!(packs.join(".disabled/d.zip").is_file());
+    let files = index_of(&env, &inst).await.files;
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(!files[0].enabled);
+}
+
 /// Una carpeta `<n>.disabled/` es otro datapack activo: instalar o actualizar
 /// a `<n>` no choca con ella (como en Mundos).
 #[tokio::test]
@@ -3372,4 +3405,5 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+mod indice_huerfano;
 mod props;
