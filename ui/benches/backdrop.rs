@@ -64,7 +64,7 @@ fn fondo(c: &mut Criterion) {
             b.iter_batched_ref(
                 || Pixels { w: base.w, h: base.h, px: base.px.clone() },
                 |p| backdrop::blur(p, 24.0 * escala),
-                BatchSize::LargeInput,
+                BatchSize::PerIteration,
             );
         });
     }

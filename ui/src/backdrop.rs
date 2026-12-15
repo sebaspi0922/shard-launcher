@@ -82,9 +82,9 @@ fn box_fila(src: &[f32], dst: &mut [f32], radius: usize) {
         borde(x, &mut acc, dst);
     }
     if a < b {
-        let sale = src[(a - radius) * 3..].chunks_exact(3);
-        let entra = src[(a + radius + 1) * 3..].chunks_exact(3);
-        for ((o, e), s) in dst[a * 3..b * 3].chunks_exact_mut(3).zip(entra).zip(sale) {
+        let sale = src[(a - radius) * 3..].as_chunks::<3>().0.iter();
+        let entra = src[(a + radius + 1) * 3..].as_chunks::<3>().0.iter();
+        for ((o, e), s) in dst[a * 3..b * 3].as_chunks_mut::<3>().0.iter_mut().zip(entra).zip(sale) {
             for c in 0..3 {
                 o[c] = acc[c] * norm;
                 acc[c] += e[c] - s[c];
@@ -124,7 +124,7 @@ fn box_columnas(src: &[&mut [f32]], dst: &mut [&mut [f32]], radius: usize) {
 /// búferes de trabajo de las mismas filas; el resultado queda en `b`.
 fn filas_horizontales(px: &[u8], a: &mut [f32], b: &mut [f32], w: usize, radios: [usize; 3]) {
     for ((px, a), b) in px.chunks_exact(w * 4).zip(a.chunks_exact_mut(w * 3)).zip(b.chunks_exact_mut(w * 3)) {
-        for (c, a) in px.as_chunks::<4>().0.iter().zip(a.chunks_exact_mut(3)) {
+        for (c, a) in px.as_chunks::<4>().0.iter().zip(a.as_chunks_mut::<3>().0.iter_mut()) {
             a.copy_from_slice(&[c[0] as f32, c[1] as f32, c[2] as f32]);
         }
         box_fila(a, b, radios[0]);
@@ -141,7 +141,7 @@ fn franja_vertical(b: &mut [&mut [f32]], a: &mut [&mut [f32]], px: &mut [&mut [u
     box_columnas(a, b, radios[1]);
     box_columnas(b, a, radios[2]);
     for (a, px) in a.iter().zip(px.iter_mut()) {
-        for (c, a) in px.as_chunks_mut::<4>().0.iter_mut().zip(a.chunks_exact(3)) {
+        for (c, a) in px.as_chunks_mut::<4>().0.iter_mut().zip(a.as_chunks::<3>().0.iter()) {
             for k in 0..3 {
                 c[k] = a[k].round().clamp(0.0, 255.0) as u8;
             }
