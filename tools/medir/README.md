@@ -12,9 +12,13 @@ SHARD_T fase=<fase> ms=<desde main> unix_us=<µs desde epoch> [clave=valor …]
 SHARD_READY ms=… unix_us=… n=<instancias>          el modelo de Inicio ya tiene las instancias
 ```
 
-Fases del arranque: `tracing args runtime libs select core_open ventana
-reconcile ajustes prefs controladores shell sysinfo ajustes_ui load
-primer_arranque show primer_frame`. Después: `instancia_abre`,
+Fases del arranque: `tracing args runtime libs select ventana union ajustes
+prefs controladores shell sysinfo ajustes_ui load primer_arranque show
+primer_frame`, más `core_open` y `reconcile`, que salen del hilo del runtime
+mientras el principal está en `libs`/`select`/`ventana`: pueden aparecer antes
+de `select` o después de `ventana`, según quién tarde más. `union` es cuando el
+hilo principal ya tiene el núcleo y los ajustes (espera lo que falte de
+`reconcile`). Después: `instancia_abre`,
 `instancia_cargada`, `pestana`, `listed`/`loaded` (con `tab=`; en Contenido,
 `icons_list` es la lista de iconos y `loaded` que ya no queda ninguna imagen por
 llegar; en Capturas, `loaded` sale también sin capturas o si fallan), `search_filters`,
@@ -25,9 +29,15 @@ Los sellos marcan cuándo el dato llega al modelo de la UI, no cuándo se ve:
 `SHARD_READY` es `set_instances` (el primer `SHARD_FRAME` posterior, mismo reloj
 `unix_us`, es el pintado real; en una corrida salió 28 ms después), y
 `SHARD_T fase=primer_frame aprox=1` sale justo tras `show`, sin esperar a un
-fotograma. `listed` (Mundos y Copias) sale con la lista ya aplicada al modelo y
+fotograma (con el renderer por software es la primera vuelta del bucle tras
+`show`, no el pintado). `listed` (Mundos y Copias) sale con la lista ya aplicada al modelo y
 esas pestañas no tienen `loaded`; solo Contenido y Capturas lo tienen. Para
 «tiempo hasta verlo», cruzar el sello con el siguiente `SHARD_FRAME`.
+
+`tools/medir-arranque.sh A=<binario> B=<binario> <salida> [corridas]` compara
+dos binarios (A/B intercalado) hasta `primer_frame`, es decir hasta `show` y no
+hasta un fotograma pintado. Las corridas que no llegan a `primer_frame` dentro de
+`LIMITE` segundos (5) se descartan y el resumen dice cuántas válidas quedan.
 
 ## Compositor propio (nunca `DISPLAY=:1`)
 

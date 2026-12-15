@@ -455,3 +455,294 @@ mod tests {
         assert!(!sonda("libshard-no-existe.so.9"));
     }
 }
+
+/// Propiedades del diagnóstico: entorno y sonda arbitrarios (cualquier
+/// subconjunto de `X11` ∪ `WAYLAND` presente), sin tocar el sistema.
+#[cfg(test)]
+mod propiedades {
+    use super::*;
+    use proptest::prelude::*;
+    use proptest::sample::{select, subsequence};
+    use proptest::test_runner::{Config, RngSeed};
+    use std::collections::{HashMap, HashSet};
+
+    const LIBWAYLAND: &str = "libwayland-client.so.0";
+
+    fn config(cases: u32) -> Config {
+        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    }
+
+    /// X11 ∪ WAYLAND sin repetir, en el orden de las constantes.
+    fn todas() -> Vec<&'static str> {
+        let mut v = X11.to_vec();
+        for s in WAYLAND {
+            if !v.contains(&s) {
+                v.push(s);
+            }
+        }
+        v
+    }
+
+    /// Valor de WAYLAND_DISPLAY, WAYLAND_SOCKET o DISPLAY: ausente, vacío,
+    /// típico o texto arbitrario.
+    fn valor() -> impl Strategy<Value = Option<String>> {
+        prop_oneof![
+            2 => Just(None),
+            2 => Just(Some(String::new())),
+            3 => select(vec![":0", ":1", "wayland-0", "5"]).prop_map(|s| Some(s.to_owned())),
+            1 => any::<String>().prop_map(Some),
+        ]
+    }
+
+    /// SLINT_BACKEND y si winit lo atiende: ausente, winit y sus alias (con
+    /// mayúsculas y sufijo), backends ajenos o texto que no puede ser winit.
+    fn backend() -> impl Strategy<Value = (Option<String>, bool)> {
+        let winit = (select(vec!["", "winit", "gl", "femtovg", "skia", "sw", "software", "vello"]), any::<bool>(), prop::option::of(any::<String>()))
+            .prop_map(|(base, mayus, sufijo)| {
+                let b = match sufijo {
+                    Some(x) => format!("{base}-{x}"),
+                    None => base.to_owned(),
+                };
+                (Some(if mayus { b.to_ascii_uppercase() } else { b }), true)
+            });
+        let ajeno = (select(vec!["testing", "qt", "linuxkms"]), any::<bool>(), prop::option::of("[a-z]{0,6}")).prop_map(|(base, mayus, sufijo)| {
+            let b = match sufijo {
+                Some(x) => format!("{base}-{x}"),
+                None => base.to_owned(),
+            };
+            (Some(if mayus { b.to_ascii_uppercase() } else { b }), false)
+        });
+        // Empieza por «x»: ningún alias de winit lo hace.
+        let texto = any::<String>().prop_map(|t| (Some(format!("x{t}")), false));
+        prop_oneof![2 => Just((None, true)), 4 => winit, 2 => ajeno, 1 => texto]
+    }
+
+    #[derive(Clone, Debug)]
+    struct Entorno {
+        wayland_display: Option<String>,
+        wayland_socket: Option<String>,
+        display: Option<String>,
+        backend: Option<String>,
+        winit: bool,
+    }
+
+    impl Entorno {
+        fn var(&self) -> impl Fn(&str) -> Option<String> + use<> {
+            let mut m = HashMap::new();
+            for (k, v) in [
+                ("WAYLAND_DISPLAY", &self.wayland_display),
+                ("WAYLAND_SOCKET", &self.wayland_socket),
+                ("DISPLAY", &self.display),
+                ("SLINT_BACKEND", &self.backend),
+            ] {
+                if let Some(v) = v {
+                    m.insert(k.to_owned(), v.clone());
+                }
+            }
+            move |k| m.get(k).cloned()
+        }
+
+        /// Regla de winit: Wayland si hay display o socket no vacíos; si no, X11
+        /// si DISPLAY no está vacía.
+        fn sesion(&self) -> Sesion {
+            let puesta = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.is_empty());
+            if puesta(&self.wayland_display) || puesta(&self.wayland_socket) {
+                Sesion::Wayland
+            } else if puesta(&self.display) {
+                Sesion::X11
+            } else {
+                Sesion::Ninguna
+            }
+        }
+
+        fn display_puesta(&self) -> bool {
+            self.display.as_deref().is_some_and(|v| !v.is_empty())
+        }
+    }
+
+    fn entorno() -> impl Strategy<Value = Entorno> {
+        (valor(), valor(), valor(), backend())
+            .prop_map(|(wayland_display, wayland_socket, display, (backend, winit))| Entorno { wayland_display, wayland_socket, display, backend, winit })
+    }
+
+    /// Sonames que NO están en la sonda. Mezcla subconjuntos cualquiera con
+    /// pocas ausencias y con solo libwayland-client ausente, para llegar a
+    /// `ForzarX11`.
+    fn ausentes() -> impl Strategy<Value = HashSet<&'static str>> {
+        let t = todas();
+        prop_oneof![
+            3 => subsequence(t.clone(), 0..=t.len()),
+            3 => subsequence(t, 0..=2),
+            2 => Just(vec![LIBWAYLAND]),
+        ]
+        .prop_map(|v| v.into_iter().collect())
+    }
+
+    fn faltan_de(sonames: &[&'static str], ausentes: &HashSet<&'static str>) -> Vec<&'static str> {
+        sonames.iter().copied().filter(|s| ausentes.contains(s)).collect()
+    }
+
+    fn constante(s: Sesion) -> &'static [&'static str] {
+        match s {
+            Sesion::X11 => &X11,
+            Sesion::Wayland => &WAYLAND,
+            Sesion::Ninguna => &[],
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(1024))]
+
+        // (1) Ok si y solo si no es winit o la sesión elegida está completa.
+        #[test]
+        fn ok_si_y_solo_si_no_es_winit_o_sesion_completa(e in entorno(), aus in ausentes()) {
+            let d = diagnosticar(e.var(), |s| !aus.contains(s));
+            let completa = e.sesion() != Sesion::Ninguna && faltan_de(constante(e.sesion()), &aus).is_empty();
+            prop_assert_eq!(d == Diagnostico::Ok, !e.winit || completa, "{:?}", d);
+            if !e.winit {
+                prop_assert_eq!(&d, &Diagnostico::Ok);
+            } else if e.sesion() == Sesion::Ninguna {
+                prop_assert_eq!(&d, &Diagnostico::SinSesion);
+            }
+        }
+
+        // (2) Faltan: lista no vacía, de la sesión elegida y exactamente lo
+        // que falta, en el orden de la constante.
+        #[test]
+        fn faltan_es_el_complemento_en_orden(e in entorno(), aus in ausentes()) {
+            if let Diagnostico::Faltan { sesion, faltan } = diagnosticar(e.var(), |s| !aus.contains(s)) {
+                prop_assert!(e.winit);
+                prop_assert_eq!(sesion, e.sesion());
+                prop_assert!(!faltan.is_empty());
+                prop_assert!(faltan.iter().all(|f| constante(sesion).contains(f)), "{:?}", faltan);
+                prop_assert_eq!(faltan, faltan_de(constante(sesion), &aus));
+            }
+        }
+
+        // (3) ForzarX11 solo en Wayland con únicamente libwayland-client
+        // ausente, DISPLAY puesta y X11 completo (y entonces siempre).
+        #[test]
+        fn forzar_x11_solo_si_hay_a_donde_ir(e in entorno(), aus in ausentes()) {
+            let d = diagnosticar(e.var(), |s| !aus.contains(s));
+            let cae_a_x11 = e.winit
+                && e.sesion() == Sesion::Wayland
+                && faltan_de(&WAYLAND, &aus) == [LIBWAYLAND]
+                && e.display_puesta()
+                && faltan_de(&X11, &aus).is_empty();
+            prop_assert_eq!(d == Diagnostico::ForzarX11, cae_a_x11, "{:?}", d);
+        }
+
+        // (4) Los mensajes nombran las bibliotecas y el paquete de la distro,
+        // en español y en inglés.
+        #[test]
+        fn mensaje_nombra_bibliotecas_y_paquetes(
+            faltan in subsequence(todas(), 1..=todas().len()),
+            sesion in select(vec![Sesion::X11, Sesion::Wayland]),
+            distro in select(vec![Distro::Debian, Distro::Fedora, Distro::Arch, Distro::Suse, Distro::Desconocida]),
+            en in any::<bool>(),
+            cli in "[A-Za-z/.]{1,12}( --cli)?",
+        ) {
+            let m = mensaje_faltan(sesion, &faltan, distro, en, &cli);
+            let s = if sesion == Sesion::Wayland { "Wayland" } else { "X11" };
+            let lista = faltan.join(", ");
+            let intro = if en { format!("missing system libraries for {s}: {lista}.") } else { format!("faltan bibliotecas del sistema para {s}: {lista}.") };
+            prop_assert!(m.contains(&intro), "{m}");
+            prop_assert!(m.ends_with(&cli), "{m}");
+            // Un idioma no se cuela en el otro.
+            prop_assert_eq!(m.contains("missing system libraries"), en, "{}", m);
+            prop_assert_eq!(m.contains("faltan bibliotecas"), !en, "{}", m);
+            // Una orden de instalación por distro, con los paquetes de la
+            // columna que le toca, sin repetir y en el orden de `faltan`.
+            let ordenes: Vec<(usize, &str)> = match distro {
+                Distro::Debian => vec![(0, "sudo apt install")],
+                Distro::Fedora => vec![(1, "sudo dnf install")],
+                Distro::Arch => vec![(2, "sudo pacman -S")],
+                Distro::Suse => vec![(3, "sudo zypper install")],
+                Distro::Desconocida => vec![(0, "sudo apt install"), (1, "sudo dnf install"), (2, "sudo pacman -S")],
+            };
+            for (col, cmd) in ordenes {
+                let mut paquetes: Vec<&str> = Vec::new();
+                for f in &faltan {
+                    let (_, p) = PAQUETES.iter().find(|(so, _)| so == f).expect("soname sin paquete");
+                    if !paquetes.contains(&p[col]) {
+                        paquetes.push(p[col]);
+                    }
+                }
+                let linea = format!("{cmd} {}", paquetes.join(" "));
+                // Con distro desconocida cada línea lleva el nombre de la distro delante.
+                let con_nombre = format!(": {linea}");
+                prop_assert!(m.lines().any(|l| l.trim() == linea || l.trim().ends_with(&con_nombre)), "falta «{linea}» en:\n{m}");
+            }
+            // Nunca una orden sin paquetes ni de otra distro.
+            let otras: &[(&str, bool)] = &[
+                ("sudo apt install", matches!(distro, Distro::Debian | Distro::Desconocida)),
+                ("sudo dnf install", matches!(distro, Distro::Fedora | Distro::Desconocida)),
+                ("sudo pacman -S", matches!(distro, Distro::Arch | Distro::Desconocida)),
+                ("sudo zypper install", distro == Distro::Suse),
+            ];
+            for (cmd, debe) in otras {
+                prop_assert_eq!(m.contains(cmd), *debe, "{} en:\n{}", cmd, m);
+            }
+            prop_assert!(m.lines().all(|l| !l.trim_end().ends_with(" install") && !l.trim_end().ends_with(" -S")), "{m}");
+        }
+
+        // (5) Texto arbitrario: ni pánico ni diagnósticos vacíos.
+        #[test]
+        fn distro_no_entra_en_panico(os_release in any::<String>()) {
+            let _ = distro(&os_release);
+        }
+
+        #[test]
+        fn distro_no_entra_en_panico_con_lineas(lineas in prop::collection::vec("[A-Za-z_]{0,8}=?[\"' A-Za-z0-9ñ-]{0,12}", 0..8)) {
+            let _ = distro(&lineas.join("\n"));
+        }
+
+        #[test]
+        fn error_arbitrario_nunca_da_faltan_vacio(error in any::<String>(), aus in ausentes()) {
+            if let Some(Diagnostico::Faltan { sesion, faltan }) = diagnosticar_error(&error, |s| !aus.contains(s)) {
+                prop_assert!(!faltan.is_empty());
+                prop_assert!(faltan.iter().all(|f| constante(sesion).contains(f)), "{:?}", faltan);
+            }
+        }
+
+        // Los errores conocidos de winit se reconocen con texto alrededor.
+        #[test]
+        fn errores_conocidos_con_ruido(antes in "[^n]{0,20}", despues in "[^n]{0,20}", aus in ausentes()) {
+            let sonda = |s: &str| !aus.contains(s);
+            let con = |frase: &str| format!("{antes}{frase}{despues}");
+            prop_assert_eq!(
+                diagnosticar_error(&con("neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set"), sonda),
+                Some(Diagnostico::SinSesion)
+            );
+            prop_assert_eq!(
+                diagnosticar_error(&con("wayland library could not be loaded"), sonda),
+                Some(Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: vec![LIBWAYLAND] })
+            );
+            let falta_x11 = faltan_de(&X11, &aus);
+            prop_assert_eq!(
+                diagnosticar_error(&con("Failed to load one of xlib's shared libraries"), sonda),
+                (!falta_x11.is_empty()).then_some(Diagnostico::Faltan { sesion: Sesion::X11, faltan: falta_x11 })
+            );
+        }
+    }
+
+    // (4) Toda biblioteca tiene su paquete en las cuatro distros y no sobran.
+    #[test]
+    fn paquetes_cubren_exactamente_las_constantes() {
+        for lista in [&X11[..], &WAYLAND[..]] {
+            let unicas: HashSet<_> = lista.iter().collect();
+            assert_eq!(unicas.len(), lista.len(), "sonames repetidos en {lista:?}");
+        }
+        let todas = todas();
+        for s in &todas {
+            let filas: Vec<_> = PAQUETES.iter().filter(|(so, _)| so == s).collect();
+            assert_eq!(filas.len(), 1, "{s}: {} filas en PAQUETES", filas.len());
+            assert!(filas[0].1.iter().all(|p| !p.is_empty()), "{s}: paquete vacío");
+        }
+        // Una fila sin biblioteca delata que se quitó un soname de la constante.
+        for (so, _) in PAQUETES {
+            assert!(todas.contains(&so), "{so} está en PAQUETES pero no en X11 ni WAYLAND");
+        }
+        assert_eq!(PAQUETES.len(), todas.len());
+    }
+}

@@ -53,6 +53,9 @@ impl Core {
         started_at: i64,
         seconds: u64,
     ) {
+        // Con el candado tomado `reconcile` aún la ve en memoria (se saca después)
+        // o ya encuentra el registro cerrado.
+        let _cierre = self.inner.sessions_lock.lock().await;
         let por_sumar = match self.close_launch_record(instance_id, pid, started_at, seconds).await {
             Ok(s) => s,
             Err(e) => {
@@ -147,7 +150,10 @@ impl Core {
         let Ok(game_dir) = self.instance_game_dir(instance_id) else {
             return false;
         };
-        record.running && record.pid.is_some_and(|pid| process_alive(pid, &game_dir))
+        record.running
+            && record
+                .pid
+                .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
     }
 
     /// Suma el tiempo de las partidas que quedaron abiertas en el registro y cuyo
@@ -166,6 +172,10 @@ impl Core {
     }
 
     async fn reconcile(&self, only: Option<&[String]>) -> Result<usize> {
+        // Entero bajo el candado: otra reconciliación o el vigilante que cierren
+        // la misma partida a la vez la sumarían dos veces. Cada registro se lee ya
+        // con él tomado.
+        let _cierre = self.inner.sessions_lock.lock().await;
         let mut closed = 0;
         for instance in self.list_instances().await? {
             if only.is_some_and(|ids| !ids.contains(&instance.id)) {
@@ -177,6 +187,8 @@ impl Core {
             if !record.running {
                 continue;
             }
+            #[cfg(test)]
+            tests::pausa(&self.instance_dir(&instance.id)?).await;
             // Las que vigila este proceso las cierra su tarea al terminar.
             if self
                 .inner
@@ -189,7 +201,10 @@ impl Core {
                 continue;
             }
             let game_dir = self.instance_game_dir(&instance.id)?;
-            if record.pid.is_some_and(|pid| process_alive(pid, &game_dir)) {
+            if record
+                .pid
+                .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
+            {
                 continue;
             }
             let ended_at = log_mtime(&game_dir.join("logs").join("latest.log"))
@@ -215,9 +230,52 @@ async fn log_mtime(path: &Path) -> Option<i64> {
     mtime_secs(&tokio::fs::metadata(path).await.ok()?)
 }
 
-/// `true` si el proceso existe y es el juego de esa instancia (el pid pudo reutilizarse).
-fn process_alive(pid: u32, game_dir: &Path) -> bool {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+/// Lo que el sistema deja ver de un pid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Proceso {
+    /// No existe o es un zombie.
+    NoExiste,
+    /// Existe y se leen sus argumentos; `juego`: llevan el `game_dir` de la instancia.
+    ConArgumentos { juego: bool },
+    /// Existe pero el sistema no da sus argumentos. Solo en macOS: los niega
+    /// (EIO de `KERN_PROCARGS2`) mientras el proceso arranca o hace fork, hasta
+    /// 58 ms tras abrirlo (#184). `inicio`: cuándo arrancó, en segundos Unix.
+    SinArgumentos { inicio: i64 },
+}
+
+/// `true` si el proceso es el juego de esa instancia que se abrió en
+/// `started_at` (el pid pudo reutilizarse).
+fn process_alive(pid: u32, game_dir: &Path, started_at: i64) -> bool {
+    match sondear(pid, game_dir) {
+        Proceso::NoExiste => false,
+        Proceso::ConArgumentos { juego } => juego,
+        // Sin argumentos que mirar se reconoce por la hora de arranque: el
+        // registro se escribe justo después de abrir el juego, y otro proceso que
+        // reutilice el pid arrancó después. Por abajo basta un margen holgado,
+        // que descarta un `inicio` desconocido (0): nada con ese pid pudo
+        // arrancar antes que el juego y seguir vivo.
+        Proceso::SinArgumentos { inicio } => {
+            (started_at - MARGEN_ARRANQUE..=started_at).contains(&inicio)
+        }
+    }
+}
+
+/// Segundos que pueden pasar entre abrir el juego y fechar su registro.
+const MARGEN_ARRANQUE: i64 = 60;
+
+#[cfg(test)]
+thread_local! {
+    /// Procesos que ven los tests en lugar de los del sistema (`None`: los reales).
+    static SIMULADOS: std::cell::RefCell<Option<std::collections::HashMap<u32, Proceso>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn sondear(pid: u32, game_dir: &Path) -> Proceso {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+    #[cfg(test)]
+    if let Some(p) = SIMULADOS.with(|s| s.borrow().as_ref().map(|m| m.get(&pid).copied())) {
+        return p.unwrap_or(Proceso::NoExiste);
+    }
     let pid = Pid::from_u32(pid);
     let mut sys = System::new();
     sys.refresh_processes_specifics(
@@ -226,10 +284,22 @@ fn process_alive(pid: u32, game_dir: &Path) -> bool {
         ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
     );
     let Some(process) = sys.process(pid) else {
-        return false;
+        return Proceso::NoExiste;
     };
+    if process.status() == ProcessStatus::Zombie {
+        return Proceso::NoExiste;
+    }
+    // En Linux y Windows una línea vacía es la de un zombie, un hilo del
+    // kernel o un proceso de otro usuario: nunca el juego.
+    if cfg!(target_os = "macos") && process.cmd().is_empty() {
+        return Proceso::SinArgumentos {
+            inicio: process.start_time() as i64,
+        };
+    }
     let needle = game_dir.as_os_str();
-    process.cmd().iter().any(|arg| arg == needle)
+    Proceso::ConArgumentos {
+        juego: process.cmd().iter().any(|arg| arg == needle),
+    }
 }
 
 #[cfg(test)]
@@ -311,7 +381,10 @@ mod tests {
         });
         let linea = listo.recv_timeout(std::time::Duration::from_secs(30)).expect("el juego no arrancó");
         assert_eq!(linea.trim(), "listo");
-        assert!(process_alive(hijo.0.id(), game_dir), "el juego listo se ve vivo");
+        assert!(
+            process_alive(hijo.0.id(), game_dir, now_secs()),
+            "el juego listo se ve vivo"
+        );
         hijo
     }
 
@@ -687,6 +760,167 @@ mod tests {
         }
     }
 
+    /// Dos reconciliaciones a la vez en este proceso (el sondeo de la UI y un
+    /// lanzamiento) ven la misma partida muerta: su tiempo entra una sola vez.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn dos_reconciliaciones_a_la_vez_suman_una_sola_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        for n in 0..50 {
+            let id = nueva_instancia(&core, &format!("X{n}")).await;
+            let started = now_secs() - 600;
+            core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+            log_con_mtime(&core, &id, started + 100);
+
+            let ids = [id.clone()];
+            let (a, b) = tokio::join!(core.reconcile_sessions(), core.reconcile_instances(&ids));
+            assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100, "vuelta {n}");
+            assert_eq!(a.unwrap() + b.unwrap(), 1, "vuelta {n}: se cierra una vez");
+        }
+    }
+
+    /// Parada de un test en `reconcile`, tras leer el registro abierto de la
+    /// instancia y antes de mirar si su partida sigue en memoria.
+    struct Pausa {
+        llego: tokio::sync::oneshot::Sender<()>,
+        sigue: tokio::sync::oneshot::Receiver<()>,
+    }
+
+    /// Por carpeta de instancia: cada test usa la suya y no frena a los demás.
+    static PAUSAS: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) async fn pausa(dir: &Path) {
+        let pausa = {
+            let mut pausas = PAUSAS.lock().unwrap();
+            pausas.iter().position(|(d, _)| d == dir).map(|i| pausas.swap_remove(i).1)
+        };
+        if let Some(p) = pausa {
+            let _ = p.llego.send(());
+            let _ = p.sigue.await;
+        }
+    }
+
+    /// El vigilante cierra la partida y la saca de memoria justo después de que
+    /// una reconciliación lea su registro abierto: el tiempo entra una sola vez.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn el_vigilante_y_una_reconciliacion_a_la_vez_suman_una_sola_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        log_con_mtime(&core, &id, started + 100);
+        en_memoria(&core, 1, &id).await;
+        let (llego, llego_rx) = tokio::sync::oneshot::channel();
+        let (sigue_tx, sigue) = tokio::sync::oneshot::channel();
+        PAUSAS.lock().unwrap().push((core.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
+
+        let reconcilia = tokio::spawn({
+            let (core, ids) = (core.clone(), [id.clone()]);
+            async move { core.reconcile_instances(&ids).await.unwrap() }
+        });
+        llego_rx.await.unwrap();
+        let mut vigilante = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move {
+                core.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+                core.inner.games.lock().await.remove(&1);
+            }
+        });
+        // Si nada lo frena, el vigilante termina aquí; si espera a la
+        // reconciliación, termina después.
+        let termino = tokio::time::timeout(std::time::Duration::from_millis(300), &mut vigilante).await;
+        sigue_tx.send(()).unwrap();
+        reconcilia.await.unwrap();
+        match termino {
+            Ok(r) => r.unwrap(),
+            Err(_) => vigilante.await.unwrap(),
+        }
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
+        assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
+    }
+
+    /// Quién cierra la partida en este proceso.
+    #[derive(Debug, Clone, Copy)]
+    enum Cierre {
+        /// `reconcile_sessions` (arranque, lanzamiento).
+        Todas,
+        /// `reconcile_instances` (sondeo de la UI, lanzamiento).
+        Instancia,
+        /// La tarea que vigila el juego: cierra y luego lo saca de memoria.
+        Vigilante,
+    }
+
+    /// De 2 a 6 cierres; como mucho un vigilante, que solo hay uno por partida.
+    fn cierres() -> impl proptest::strategy::Strategy<Value = Vec<Cierre>> {
+        use proptest::prelude::*;
+        (proptest::collection::vec(any::<bool>(), 2..=6), proptest::option::of(0..6usize)).prop_map(
+            |(todas, vigilante)| {
+                let mut v: Vec<_> =
+                    todas.into_iter().map(|t| if t { Cierre::Todas } else { Cierre::Instancia }).collect();
+                if let Some(k) = vigilante {
+                    let k = k % v.len();
+                    v[k] = Cierre::Vigilante;
+                }
+                v
+            },
+        )
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(32))]
+
+        /// Varias tareas de este proceso cierran a la vez la misma partida
+        /// muerta: el tiempo de juego sube una sola vez.
+        #[test]
+        fn cierres_a_la_vez_suman_una_sola_vez(cierres in cierres()) {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core_vacio(dir.path()).await;
+                let id = nueva_instancia(&core, "X").await;
+                let started = now_secs() - 600;
+                core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+                log_con_mtime(&core, &id, started + 100);
+                if cierres.iter().any(|c| matches!(c, Cierre::Vigilante)) {
+                    en_memoria(&core, 1, &id).await;
+                }
+                let salida = Arc::new(tokio::sync::Barrier::new(cierres.len()));
+                let tareas: Vec<_> = cierres
+                    .iter()
+                    .map(|&c| {
+                        let (core, id, salida) = (core.clone(), id.clone(), salida.clone());
+                        tokio::spawn(async move {
+                            salida.wait().await;
+                            match c {
+                                Cierre::Todas => {
+                                    core.reconcile_sessions().await.unwrap();
+                                }
+                                Cierre::Instancia => {
+                                    core.reconcile_instances(&[id]).await.unwrap();
+                                }
+                                Cierre::Vigilante => {
+                                    core.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+                                    core.inner.games.lock().await.remove(&1);
+                                }
+                            }
+                        })
+                    })
+                    .collect();
+                for t in tareas {
+                    t.await.unwrap();
+                }
+                proptest::prop_assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
+                proptest::prop_assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
+                Ok(())
+            })?;
+        }
+    }
+
     #[tokio::test]
     async fn el_vigilante_suma_y_cierra_su_partida() {
         let dir = tempfile::tempdir().unwrap();
@@ -795,5 +1029,307 @@ mod tests {
         std::fs::write(core.paths().instances_dir().join("suelto.txt"), "x").unwrap();
 
         assert_eq!(core.external_running_instances().await.unwrap(), [viva]);
+    }
+
+    // --- una partida recién lanzada no se cierra mientras arranca (#187) ------------------
+
+    /// Procesos simulados del sistema mientras vive: sustituyen a los reales.
+    struct Mundo;
+
+    impl Mundo {
+        fn nuevo() -> Self {
+            SIMULADOS.with(|s| *s.borrow_mut() = Some(Default::default()));
+            Mundo
+        }
+
+        fn pon(&self, pid: u32, p: Proceso) {
+            SIMULADOS.with(|s| s.borrow_mut().as_mut().unwrap().insert(pid, p));
+        }
+
+        fn quita(&self, pid: u32) {
+            SIMULADOS.with(|s| s.borrow_mut().as_mut().unwrap().remove(&pid));
+        }
+    }
+
+    impl Drop for Mundo {
+        fn drop(&mut self) {
+            SIMULADOS.with(|s| *s.borrow_mut() = None);
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum Evento {
+        /// El proceso `p` (la app, otra CLI o el MCP) lanza la instancia si la ve
+        /// libre. El juego abre sin argumentos legibles y después se escribe el registro.
+        Lanza(usize),
+        /// El juego vivo ya deja leer sus argumentos.
+        Arranca,
+        /// El juego vivo hace fork: un momento sin argumentos.
+        Bifurca,
+        Muere,
+        /// Los vigilantes cierran las partidas que vieron terminar.
+        Vigila,
+        Reconcilia(usize),
+        /// Un ciclo del sondeo de la UI en `p` (`ui::launch::Vigilante`).
+        Sondea(usize),
+        /// Otro programa ocupa el pid del último juego muerto; `legible`: con
+        /// argumentos que se leen. Arrancó después que ese juego.
+        Reutiliza(bool),
+    }
+
+    fn evento() -> impl proptest::strategy::Strategy<Value = Evento> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (0..2usize).prop_map(Evento::Lanza),
+            Just(Evento::Arranca),
+            Just(Evento::Bifurca),
+            Just(Evento::Muere),
+            Just(Evento::Vigila),
+            (0..2usize).prop_map(Evento::Reconcilia),
+            (0..2usize).prop_map(Evento::Sondea),
+            any::<bool>().prop_map(Evento::Reutiliza),
+        ]
+    }
+
+    struct Juego {
+        pid: u32,
+        started_at: i64,
+        inicio: i64,
+        de: usize,
+        vivo: bool,
+        cerrado: bool,
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(48))]
+
+        /// Dos procesos sobre los mismos datos lanzan, reconcilian y sondean en
+        /// cualquier orden mientras el juego arranca, vive y muere. En todo
+        /// momento hay como mucho un juego vivo, su registro sigue abierto y cada
+        /// proceso lo ve en marcha si y solo si vive o lo vigila él (I20, I26).
+        #[test]
+        fn la_partida_viva_no_se_cierra_ni_se_duplica(
+            eventos in proptest::collection::vec(evento(), 0..16),
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let mundo = Mundo::nuevo();
+                let dir = tempfile::tempdir().unwrap();
+                // Con varias partidas permitidas solo frena que la instancia esté en marcha.
+                let a = core_vacio(dir.path()).await;
+                a.update_settings(|s| s.allow_multiple_games = true).await.unwrap();
+                let cores = [a, otro_proceso(dir.path()).await];
+                let id = nueva_instancia(&cores[0], "X").await;
+                let mut juegos: Vec<Juego> = Vec::new();
+                let mut sondeos: [(Vec<String>, Vec<String>); 2] = Default::default();
+                for (n, e) in eventos.iter().enumerate() {
+                    let vivo = juegos.iter().position(|j| j.vivo);
+                    match *e {
+                        Evento::Lanza(p) => {
+                            // `launch` de verdad hasta preparar (falla sin cuenta); después,
+                            // lo que hace `launch_now` al abrir el juego.
+                            if lanzar(&cores[p], &id).await != "instance_running" {
+                                cores[p].reconcile_instances(std::slice::from_ref(&id)).await.unwrap();
+                                let pid = 40_000 + n as u32;
+                                let inicio = now_secs();
+                                mundo.pon(pid, Proceso::SinArgumentos { inicio });
+                                let started_at = now_secs();
+                                let info = GameInfo { game_id: n as u64, instance_id: id.clone(), pid: Some(pid), started_at };
+                                cores[p].inner.games.lock().await.insert(n as u64, info);
+                                cores[p].write_launch_record(&id, &abierta(started_at, Some(pid))).await.unwrap();
+                                juegos.push(Juego { pid, started_at, inicio, de: p, vivo: true, cerrado: false });
+                            }
+                        }
+                        Evento::Arranca => {
+                            if let Some(j) = vivo {
+                                mundo.pon(juegos[j].pid, Proceso::ConArgumentos { juego: true });
+                            }
+                        }
+                        Evento::Bifurca => {
+                            if let Some(j) = vivo {
+                                mundo.pon(juegos[j].pid, Proceso::SinArgumentos { inicio: juegos[j].inicio });
+                            }
+                        }
+                        Evento::Muere => {
+                            if let Some(j) = vivo {
+                                mundo.quita(juegos[j].pid);
+                                juegos[j].vivo = false;
+                            }
+                        }
+                        Evento::Vigila => {
+                            for j in juegos.iter_mut().filter(|j| !j.vivo && !j.cerrado) {
+                                let core = &cores[j.de];
+                                core.end_watched_session(&id, Some(j.pid), j.started_at, 1).await;
+                                core.inner.games.lock().await.retain(|_, g| g.pid != Some(j.pid));
+                                j.cerrado = true;
+                            }
+                        }
+                        Evento::Reconcilia(p) => {
+                            cores[p].reconcile_sessions().await.unwrap();
+                        }
+                        Evento::Sondea(p) => {
+                            let ahora = cores[p].external_running_instances().await.unwrap();
+                            let (vivas, muertas) = &mut sondeos[p];
+                            let toca: Vec<String> = std::mem::take(muertas).into_iter().filter(|i| !ahora.contains(i)).collect();
+                            *muertas = vivas.iter().filter(|i| !ahora.contains(i)).cloned().collect();
+                            *vivas = ahora;
+                            if !toca.is_empty() {
+                                cores[p].reconcile_instances(&toca).await.unwrap();
+                            }
+                        }
+                        Evento::Reutiliza(legible) => {
+                            if let Some(j) = juegos.iter().rev().find(|j| !j.vivo) {
+                                let otro = if legible {
+                                    Proceso::ConArgumentos { juego: false }
+                                } else {
+                                    Proceso::SinArgumentos { inicio: j.started_at + 1 }
+                                };
+                                mundo.pon(j.pid, otro);
+                            }
+                        }
+                    }
+                    let vivos: Vec<&Juego> = juegos.iter().filter(|j| j.vivo).collect();
+                    proptest::prop_assert!(vivos.len() <= 1, "dos juegos sobre la misma carpeta tras {:?}", &eventos[..=n]);
+                    if let Some(j) = vivos.first() {
+                        let r = cores[0].last_launch(&id).await.unwrap().unwrap();
+                        proptest::prop_assert!(
+                            r.running && r.pid == Some(j.pid),
+                            "registro {:?} con el juego {} vivo tras {:?}", r, j.pid, &eventos[..=n]
+                        );
+                    }
+                    for (p, core) in cores.iter().enumerate() {
+                        let vigila = juegos.iter().any(|j| j.de == p && !j.cerrado);
+                        proptest::prop_assert_eq!(
+                            core.is_instance_running(&id).await,
+                            !vivos.is_empty() || vigila,
+                            "proceso {} tras {:?}", p, &eventos[..=n]
+                        );
+                    }
+                }
+                Ok(())
+            })?;
+        }
+    }
+
+    /// Otro proceso reconcilia y lanza justo después de abrirse el juego, cuando
+    /// macOS aún no da sus argumentos: ni cierra el registro ni abre otro juego.
+    #[tokio::test]
+    async fn otro_proceso_no_cierra_ni_relanza_la_partida_que_arranca() {
+        let mundo = Mundo::nuevo();
+        let dir = tempfile::tempdir().unwrap();
+        let a = core_vacio(dir.path()).await;
+        let b = otro_proceso(dir.path()).await;
+        let id = nueva_instancia(&a, "X").await;
+        let started = now_secs();
+        mundo.pon(4242, Proceso::SinArgumentos { inicio: started });
+        let registro = abierta(started, Some(4242));
+        a.write_launch_record(&id, &registro).await.unwrap();
+
+        assert_eq!(
+            b.reconcile_sessions().await.unwrap(),
+            0,
+            "cerró la partida que arranca"
+        );
+        assert_eq!(b.last_launch(&id).await.unwrap().unwrap(), registro);
+        assert!(b.is_instance_running(&id).await);
+        assert_eq!(
+            b.external_running_instances().await.unwrap(),
+            std::slice::from_ref(&id)
+        );
+        assert_eq!(lanzar(&b, &id).await, "instance_running");
+
+        // El mismo pid sin argumentos, pero arrancado después o sin hora de
+        // arranque, es otro programa.
+        for inicio in [started + 1, 0] {
+            mundo.pon(4242, Proceso::SinArgumentos { inicio });
+            assert!(!b.is_instance_running(&id).await, "inicio {inicio}");
+        }
+        assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
+    }
+
+    /// Un juego que terminó y nadie recogió (zombie) no cuenta, aunque arrancara
+    /// a la hora de su registro.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn el_juego_zombie_no_esta_en_marcha() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let game_dir = core.instance_game_dir(&id).unwrap();
+        // Termina enseguida y, sin `wait`, queda zombie hasta soltar `hijo`.
+        let hijo = Hijo(
+            std::process::Command::new("sh")
+                .args(["-c", "exit 0"])
+                .arg(&game_dir)
+                .spawn()
+                .unwrap(),
+        );
+        core.write_launch_record(&id, &abierta(now_secs(), Some(hijo.0.id())))
+            .await
+            .unwrap();
+
+        let hasta = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while core.is_instance_running(&id).await {
+            assert!(
+                std::time::Instant::now() < hasta,
+                "el zombie sigue contando como el juego"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        drop(hijo);
+    }
+
+    /// Con procesos de verdad: el juego abre y hace fork enseguida (en macOS, un
+    /// rato sin argumentos legibles, #184) mientras otro proceso reconcilia y
+    /// consulta en bucle. Nunca cierra el registro ni lo da por terminado.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn el_juego_que_arranca_de_verdad_no_se_cierra() {
+        use std::os::unix::process::CommandExt;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let a = core_vacio(dir.path()).await;
+        let b = otro_proceso(dir.path()).await;
+        let id = nueva_instancia(&a, "X").await;
+        let game_dir = a.instance_game_dir(&id).unwrap();
+        /// Mata el grupo entero (`sh` y su `sleep`) al soltarlo, aunque falle
+        /// una aserción.
+        struct Grupo(Hijo);
+        impl Drop for Grupo {
+            fn drop(&mut self) {
+                // El grupo es el que creó este test.
+                unsafe { libc::kill(-(self.0.0.id() as i32), libc::SIGKILL) };
+            }
+        }
+        for vuelta in 0..5 {
+            let hijo = Grupo(Hijo(
+                std::process::Command::new("sh")
+                    .args(["-c", "sleep 60; :"])
+                    .arg(&game_dir)
+                    .process_group(0)
+                    .spawn()
+                    .unwrap(),
+            ));
+            let registro = abierta(now_secs(), Some(hijo.0.0.id()));
+            a.write_launch_record(&id, &registro).await.unwrap();
+
+            let hasta = Instant::now() + Duration::from_millis(150);
+            let mut consultas = 0;
+            while Instant::now() < hasta {
+                assert_eq!(
+                    b.reconcile_sessions().await.unwrap(),
+                    0,
+                    "cerró la partida que arranca (vuelta {vuelta}, consulta {consultas})"
+                );
+                assert!(
+                    b.is_instance_running(&id).await,
+                    "la dio por terminada (vuelta {vuelta}, consulta {consultas})"
+                );
+                consultas += 1;
+            }
+            assert_eq!(b.last_launch(&id).await.unwrap().unwrap(), registro);
+            drop(hijo);
+        }
     }
 }

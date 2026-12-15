@@ -11,7 +11,9 @@
 
 #![cfg(unix)]
 
-use std::sync::Arc;
+use std::io::{BufRead, BufReader};
+use std::process::Stdio;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
@@ -68,22 +70,38 @@ impl Drop for Juego {
 
 /// Abre un juego «de otro proceso»: vivo, con el `game_dir` en su línea de
 /// comandos y registrado como abierto en `.last_launch.json`, desde hace `hace` segundos.
+///
+/// El ayudante dice «listo» y se queda leyendo su entrada, sin hijos ni exec
+/// pendientes, y el test espera ese aviso en vez de sondear. En macOS, mientras
+/// un proceso arranca o hace fork, el kernel puede negar sus argumentos (EIO) y
+/// `sysinfo` lo ve sin línea de comandos, es decir, «muerto»; un `sleep` en
+/// primer plano lo hacía a ratos, incluso tras haberlo visto vivo.
 fn abrir_juego_ajeno(rt: &tokio::runtime::Runtime, core: &Core, id: &str, hace: u64) -> Juego {
     let game_dir = core.instance_game_dir(id).unwrap();
-    // `; :` evita que el shell haga exec de sleep y pierda el argumento.
-    let juego = Juego(std::process::Command::new("sh").args(["-c", "sleep 60; :"]).arg(&game_dir).spawn().unwrap());
+    let mut hijo = std::process::Command::new("sh")
+        .args(["-c", "echo listo; read _"])
+        .arg(&game_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let salida = hijo.stdout.take().unwrap();
+    let juego = Juego(hijo);
+    let (avisa, listo) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut linea = String::new();
+        let _ = BufReader::new(salida).read_line(&mut linea);
+        let _ = avisa.send(linea);
+    });
+    let linea = listo.recv_timeout(Duration::from_secs(30)).expect("el juego ajeno no arrancó");
+    assert_eq!(linea.trim(), "listo");
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - hace;
     // El final de una partida que nadie vigiló se estima con la última escritura del log.
     std::fs::create_dir_all(game_dir.join("logs")).unwrap();
     std::fs::write(game_dir.join("logs/latest.log"), "[Render thread/INFO]: listo\n").unwrap();
     let record = format!(r#"{{"started_at":{started},"pid":{},"running":true}}"#, juego.0.id());
     std::fs::write(core.instance_dir(id).unwrap().join(".last_launch.json"), record).unwrap();
-    // `spawn` vuelve antes de que el kernel publique los argumentos del exec.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !rt.block_on(core.is_instance_running(id)) {
-        assert!(Instant::now() < deadline, "el juego de prueba no llegó a verse vivo");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(rt.block_on(core.is_instance_running(id)), "el juego ajeno está vivo y su registro lo dice");
     juego
 }
 
