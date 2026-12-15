@@ -265,6 +265,18 @@ impl Core {
                 "el manifiesto no trae AppImage para esta plataforma".into(),
             ));
         };
+        // `UpdateInfo` tiene campos públicos y no tiene por qué venir de
+        // `check_update`: no se baja de versión ni se reinstala la misma.
+        let (new, current) = (Version::parse(&info.version), Version::parse(&info.current));
+        match (new, current) {
+            (Some(new), Some(current)) if new > current => {}
+            _ => {
+                return Err(Error::UpdateRejected(format!(
+                    "la versión {} no es mayor que la instalada ({})",
+                    info.version, info.current
+                )));
+            }
+        }
         // Firma y comentario se comprueban antes de descargar nada.
         let signature = parse_signature(&artifact.signature, &info.version, &key)?;
         let name = path
@@ -737,5 +749,117 @@ mod tests {
             })
             .count();
         assert_eq!(leftovers, 0);
+    }
+
+    /// Cuenta cuántas peticiones llegaron al servidor.
+    async fn peticiones(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    /// Restos del archivo temporal junto al AppImage.
+    fn restos(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".update"))
+            .collect()
+    }
+
+    // Las firmas de los fixtures son de `linux-x86_64-appimage`.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn solo_instala_la_version_que_la_firma_nombra() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(url_path("/Shard.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "versión vieja").unwrap();
+        let url = format!("{}/Shard.AppImage", server.uri());
+
+        // La firma es de la 0.2.0: ninguna otra forma de escribir la versión
+        // (ni otra versión, mayor o menor) la hace valer, y se rechaza antes
+        // de descargar.
+        for otra in [
+            "v0.2.0",
+            "0.2.0+x",
+            "0.2.0.r0",
+            "0.2.1",
+            "0.2.0 ",
+            " 0.2.0",
+            "0.3.0",
+            "0.1.9",
+            "0.2.0-beta",
+            "0.2",
+            "",
+        ] {
+            let mut info = appimage_info(app.clone(), url.clone(), "payload.minisig");
+            info.version = otra.into();
+            match core.install_update_with_key(&info, &test_key()).await {
+                Err(Error::UpdateRejected(_)) => {}
+                other => panic!("{otra:?}: se esperaba rechazo: {other:?}"),
+            }
+        }
+        assert_eq!(peticiones(&server).await, 0, "no debía descargar nada");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "versión vieja");
+        assert_eq!(restos(tmp.path()), Vec::<String>::new());
+
+        // Control: con la versión que nombra la firma sí se instala.
+        let info = appimage_info(app.clone(), url, "payload.minisig");
+        core.install_update_with_key(&info, &test_key())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+    }
+
+    // Una firma buena de una versión que no es mayor que la instalada no
+    // vale: nunca se baja de versión, aunque llegue una `UpdateInfo` que no
+    // salió de `check_update` (sus campos son públicos).
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn no_instala_una_version_que_no_sube() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(url_path("/Shard.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "versión vieja").unwrap();
+        let url = format!("{}/Shard.AppImage", server.uri());
+
+        // Firma de la 0.1.9 (válida), pero ya se tiene la 0.1.9 o una mayor.
+        for actual in [
+            "0.1.9", "0.1.9.r0", "v0.1.9+x", "0.1.9.r1", "0.2.0", "0.2.0.r7", "1.0.0",
+        ] {
+            let mut info = appimage_info(app.clone(), url.clone(), "payload-0.1.9.minisig");
+            info.version = "0.1.9".into();
+            info.current = actual.into();
+            match core.install_update_with_key(&info, &test_key()).await {
+                Err(Error::UpdateRejected(_)) => {}
+                other => panic!("desde {actual}: se esperaba rechazo: {other:?}"),
+            }
+        }
+        assert_eq!(peticiones(&server).await, 0, "no debía descargar nada");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "versión vieja");
+        assert_eq!(restos(tmp.path()), Vec::<String>::new());
+
+        // Control: desde una menor, la misma firma sí instala.
+        for actual in ["0.1.8", "0.1.8.r99", "0.0.1"] {
+            let mut info = appimage_info(app.clone(), url.clone(), "payload-0.1.9.minisig");
+            info.version = "0.1.9".into();
+            info.current = actual.into();
+            core.install_update_with_key(&info, &test_key())
+                .await
+                .unwrap_or_else(|e| panic!("desde {actual}: {e}"));
+            assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+            std::fs::write(&app, "versión vieja").unwrap();
+        }
     }
 }
