@@ -1,8 +1,11 @@
 //! Invariantes de la lectura de metadatos de jars del Doctor
-//! (`doctor::metadata::read_archive`), con cualquier entrada:
+//! (`doctor::metadata::read_archive`), con entradas de hasta `-max_len`:
 //!
 //! - no hay pánico y cada entrada acaba en menos de 10 s con menos de 1 GB
-//!   (lo vigilan `-timeout=10` y `-rss_limit_mb=1024`);
+//!   (lo vigilan `-timeout=10` y `-rss_limit_mb=1024`). Con entradas mucho
+//!   mayores no está garantizado: un jar de 18 MB con un anidado de 257 MB
+//!   (dentro de `MAX_NESTED_BYTES`) y millones de entradas vacías pasa de
+//!   1 GB, porque no hay tope al número de entradas de un anidado;
 //! - un id o una versión nunca pasa de 3 × `MAX_ENTRY_BYTES`: la entrada se
 //!   lee hasta ese tope en bytes y `from_utf8_lossy` cambia cada byte inválido
 //!   por 3 bytes (U+FFFD);

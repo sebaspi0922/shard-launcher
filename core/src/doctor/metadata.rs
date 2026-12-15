@@ -175,19 +175,33 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     out
 }
 
-/// Lee una entrada descomprimiendo como mucho `limit + 1` bytes. Devuelve lo
-/// leído y si cabe en `limit`; `None` si la entrada no existe o no se puede
-/// leer.
+/// Lo que dio la lectura de una entrada.
+struct Lectura {
+    /// Lo descomprimido, también cuando la lectura falló a medias.
+    bytes: Vec<u8>,
+    /// Si lo leído cabe en el tope.
+    cabe: bool,
+    /// Si se leyó hasta el final sin error (un CRC roto falla en el último byte).
+    completa: bool,
+}
+
+/// Lee una entrada descomprimiendo como mucho `limit + 1` bytes. `None` si la
+/// entrada no existe o no se puede abrir. Si la lectura falla, devuelve igual
+/// lo que descomprimió antes de fallar para que quien llama lo cobre.
 fn read_raw<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
     limit: u64,
-) -> Option<(Vec<u8>, bool)> {
+) -> Option<Lectura> {
     let f = zip.by_name(name).ok()?;
-    let mut buf = Vec::new();
-    f.take(limit + 1).read_to_end(&mut buf).ok()?;
-    let cabe = buf.len() as u64 <= limit;
-    Some((buf, cabe))
+    let mut bytes = Vec::new();
+    let completa = f.take(limit + 1).read_to_end(&mut bytes).is_ok();
+    let cabe = bytes.len() as u64 <= limit;
+    Some(Lectura {
+        bytes,
+        cabe,
+        completa,
+    })
 }
 
 /// Lee una entrada si no pasa de `limit` bytes descomprimida.
@@ -196,13 +210,14 @@ fn read_entry<R: Read + Seek>(
     name: &str,
     limit: u64,
 ) -> Option<Vec<u8>> {
-    read_raw(zip, name, limit).and_then(|(buf, cabe)| cabe.then_some(buf))
+    read_raw(zip, name, limit).and_then(|l| (l.cabe && l.completa).then_some(l.bytes))
 }
 
 /// Lee un archivo de metadatos; los de jars anidados (`depth > 0`) gastan del
 /// presupuesto de texto y, si no cabe en lo que queda, se ignoran. Un archivo
-/// rechazado también gasta lo que se descomprimió para saberlo (`limit + 1`),
-/// o un jar con cientos de archivos enormes se descomprimiría entero.
+/// rechazado, o que falla al leerlo (CRC roto), también gasta lo que se
+/// descomprimió, o un jar con cientos de archivos enormes se descomprimiría
+/// entero.
 fn read_text<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
@@ -217,11 +232,11 @@ fn read_text<R: Read + Seek>(
     if limit == 0 {
         return None;
     }
-    let (bytes, cabe) = read_raw(zip, name, limit)?;
+    let lectura = read_raw(zip, name, limit)?;
     if depth > 0 {
-        budget.text = budget.text.saturating_sub(bytes.len() as u64);
+        budget.text = budget.text.saturating_sub(lectura.bytes.len() as u64);
     }
-    cabe.then(|| String::from_utf8_lossy(&bytes).into_owned())
+    (lectura.cabe && lectura.completa).then(|| String::from_utf8_lossy(&lectura.bytes).into_owned())
 }
 
 fn mods_in<R: Read + Seek>(

@@ -255,6 +255,49 @@ fn los_metadatos_rechazados_de_los_anidados_gastan_del_tope() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
+/// Rompe el CRC de todas las entradas de un zip (en el encabezado local y en
+/// el directorio central) sin tocar los datos.
+fn con_crc_roto(mut zip: Vec<u8>, entradas: usize) -> Vec<u8> {
+    let mut rotos = 0;
+    for i in 0..zip.len().saturating_sub(20) {
+        // El CRC está a 14 bytes del inicio del encabezado local y a 16 del
+        // central.
+        let desplazamiento = match &zip[i..i + 4] {
+            b"PK\x03\x04" => 14,
+            b"PK\x01\x02" => 16,
+            _ => continue,
+        };
+        for b in &mut zip[i + desplazamiento..i + desplazamiento + 4] {
+            *b ^= 0xff;
+        }
+        rotos += 1;
+    }
+    assert_eq!(rotos, entradas * 2, "no se pudo romper el CRC");
+    zip
+}
+
+/// Un metadato de justo 1 MiB con el CRC roto se descomprime entero y falla
+/// al llegar al final: lo descomprimido gasta del tope igual que si se
+/// rechazara (sin esto, 256 anidados con 6 archivos así descomprimían 1,5 GiB
+/// sin gastar nada del tope; hallado en la revisión del fuzz).
+#[test]
+fn los_metadatos_con_crc_roto_de_los_anidados_gastan_del_tope() {
+    let justo = vec![b' '; ENTRADA as usize];
+    let roto = con_crc_roto(jar(&[("fabric.mod.json", &justo)]), 1);
+    let sano = |id: &str| fabric_jar(json!({"id": id, "version": "1"}));
+
+    // Por orden de nombre: uno sano, 20 con el CRC roto y otro sano.
+    let mut hojas: Vec<(String, Vec<u8>)> = vec![("META-INF/jars/a.jar".into(), sano("primero"))];
+    for i in 0..20 {
+        hojas.push((format!("META-INF/jars/b{i:02}.jar"), roto.clone()));
+    }
+    hojas.push(("META-INF/jars/z.jar".into(), sano("ultimo")));
+    let rutas: Vec<String> = hojas.iter().map(|(n, _)| n.clone()).collect();
+    let j = leer("fuera.jar", con_anidados("fuera", &rutas, &hojas));
+
+    assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
+}
+
 /// Qué archivo de metadatos se llena hasta pasar el tope.
 #[derive(Debug, Clone, Copy)]
 enum Archivo {
