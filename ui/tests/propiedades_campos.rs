@@ -6,6 +6,27 @@
 //! de Slint (no píxeles) y su árbol de elementos, que no es el AT-SPI real:
 //! lo que lee Orca de verdad no se automatiza.
 //!
+//! Qué cubre cada una y qué no:
+//!
+//! - «Jugar» a la vista: solo la posición del botón dentro de la ventana. No
+//!   se mide que Inicio se pueda desplazar (su `Flickable` es una red de
+//!   seguridad): la UI se escala con la ventana y en el tamaño mínimo
+//!   (960 × 600 lógicos) todo Inicio cabe sin scroll con los datos de
+//!   ejemplo, así que dejarlo sin scroll no cambia nada medible aquí.
+//! - El texto sigue al cursor: se mide dónde queda el texto del campo
+//!   (sin hueco a la derecha, en su sitio con el cursor al principio, con su
+//!   final al borde con el cursor al final), no dónde está el cursor. Un
+//!   `follow` cuya rama izquierda solo actúe al llegar al 0 (cursor oculto
+//!   por la izquierda en mitad del texto) no se detecta: el backend de
+//!   pruebas no dice dónde está el cursor a mitad.
+//! - El árbol de accesibilidad: «cualquier ruta» son las 6 de la barra
+//!   (Inicio, Instancias, Contenido, Servidores, Skins, Ajustes) y los 4
+//!   diálogos con campos de abajo (más el buscador con texto). No se visitan
+//!   las pantallas de detalle de una instancia, ni otros campos fuera de esas
+//!   rutas: los `TextInput` sueltos de instance/settings.slint,
+//!   instance/logs.slint y accounts.slint hoy son `accessible-role: none` o
+//!   llevan etiqueta, pero una regresión ahí no la vería esta propiedad.
+//!
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
 //! por proceso; cada caso usa una ventana nueva y los de proptest corren en
 //! este mismo hilo.

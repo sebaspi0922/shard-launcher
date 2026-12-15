@@ -1,14 +1,24 @@
 //! Propiedades de la ventana: cerrar a la bandeja con y sin bandeja en el
 //! sistema, y fondos animados quietos con la ventana oculta o sin foco.
 //!
-//! Laguna aceptada: el arranque con `--background` (la decisión de `main`,
-//! que ocultar la ventana solo con bandeja y sin asistente de primer
-//! arranque) no tiene test, porque está en línea en `main` y no se puede
-//! llamar desde aquí. Quitar `tray_host_available()` o `!first_run` de esa
-//! condición no rompe ninguna prueba. Cubrirlo pide extraer la decisión a una
-//! función pura (`start_hidden(background, first_run, tray)`), que es un
-//! cambio de producción y va en un PR aparte. Lo que sí se comprueba es el
-//! `Shell::to_background` que usa.
+//! Con qué se hace y qué queda fuera:
+//!
+//! - El arranque con `--background` (ocultar la ventana solo con bandeja y
+//!   sin asistente de primer arranque) está en línea en `main` y no se puede
+//!   llamar desde aquí: su condición se comprueba por estructura en
+//!   `identidad_ventana.rs`. Lo que sí se prueba aquí es el
+//!   `Shell::to_background` que usa.
+//! - La detección real de la bandeja (el `StatusNotifierWatcher` de D-Bus en
+//!   Linux) no se prueba: los tests fuerzan `SHARD_TRAY=0|1`. Asumir que
+//!   siempre hay bandeja no rompería nada aquí.
+//! - El fondo se oculta con `Shell::to_background` y avisa al fondo por el
+//!   cableado de `Shell::pause_background`, como en `main`. La vuelta (clic en
+//!   el icono de la bandeja, que muestra la ventana y avisa `shown(true)`) no
+//!   se puede pulsar desde un test: se muestra la ventana y se avisa a mano.
+//! - El oráculo del fondo va atado al periodo de su temporizador: 100 ms en
+//!   Grafito (`shell.slint`) y `1000 / SPHERE_FPS` en Sebaspi (`paso_de`).
+//!   Cambiar ese periodo sin cambiar el comportamiento pide cambiar también
+//!   `paso_de`.
 //!
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
 //! por proceso; cada caso usa una ventana nueva. Los casos de proptest corren
@@ -366,7 +376,12 @@ fn paso_de(style: Style) -> u64 {
 fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
     let paso = paso_de(style);
     avanzar(5, 250);
+    // SAFETY: un solo hilo de test.
+    unsafe { std::env::set_var("SHARD_TRAY", "1") };
     let (ui, ctl) = ventana_con_fondo(style, true);
+    // El mismo cableado que `main`: ocultar en la bandeja avisa al fondo.
+    let shell = Shell::new(&ui, CloseBehavior::Ask, None);
+    shell.pause_background(&ctl.appearance);
     let (mut oculta, mut sin_foco, mut tapada) = (false, false, false);
     let mut en_marcha = 0u64;
     for ev in secuencia {
@@ -376,7 +391,15 @@ fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
                 sin_foco = !f;
             }
             Ev::Oculta(o) => {
-                ctl.appearance.set_hidden(o);
+                if o {
+                    shell.to_background();
+                    prop_assert!(!ui.window().is_visible(), "no se ocultó en la bandeja");
+                } else {
+                    // La vuelta la hace el icono de la bandeja (`show` y el
+                    // aviso `shown(true)`), que desde aquí no se puede pulsar.
+                    ui.show().unwrap();
+                    ctl.appearance.set_hidden(false);
+                }
                 oculta = o;
                 if !o {
                     sin_foco = false;
@@ -407,6 +430,7 @@ fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
     }
     let vivo = captura(&ui);
     ui.hide().unwrap();
+    drop(shell);
     drop(ctl);
     prop_assert!(
         vivo == fondo_quieto_en(style, en_marcha * paso),

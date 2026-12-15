@@ -215,8 +215,9 @@ proptest! {
     }
 
     /// Para cualquier lista no vacía de bibliotecas, en cualquier distro e
-    /// idioma, el mensaje nombra cada biblioteca y su paquete en la orden
-    /// de instalación de esa distro (y de las otras tres si no se conoce).
+    /// idioma, el mensaje nombra cada biblioteca y su paquete (una vez y en
+    /// orden) en la orden de instalación de esa distro (y de las otras tres
+    /// si no se conoce), en el idioma pedido.
     #[test]
     fn el_mensaje_nombra_el_paquete_de_cada_distro(
         faltan in proptest::sample::subsequence(&TODAS[..], 1..=TODAS.len()),
@@ -227,6 +228,10 @@ proptest! {
         let sesion = if wayland { Sesion::Wayland } else { Sesion::X11 };
         let m = mensaje_faltan(sesion, &faltan, d, en, "shard");
         prop_assert!(m.contains(&faltan.join(", ")), "{m}");
+        // El idioma: el inglés pide «Install» y nunca «Instálalas», y al revés.
+        let (propio, ajeno) = if en { ("Install", "Instálalas") } else { ("Instálalas", "Install") };
+        prop_assert!(m.contains(propio), "sin «{propio}» (en = {en}) en:\n{m}");
+        prop_assert!(!m.contains(ajeno), "«{ajeno}» en un mensaje con en = {en}:\n{m}");
         prop_assert!(m.contains(if wayland { "Wayland" } else { "X11" }), "{m}");
         let distros = if d == Distro::Desconocida { vec![Distro::Debian, Distro::Fedora, Distro::Arch] } else { vec![d] };
         for d in distros {
@@ -234,8 +239,15 @@ proptest! {
             let linea = m.lines().find(|l| l.trim_start().starts_with(cmd) || l.contains(&format!(": {cmd}")));
             let linea = linea.unwrap_or_else(|| panic!("sin orden «{cmd}» en:\n{m}"));
             let tras = &linea[linea.find(cmd).unwrap() + cmd.len()..];
-            let puestos: BTreeSet<&str> = tras.split_whitespace().collect();
-            let debidos: BTreeSet<&str> = faltan.iter().map(|s| paquete(s, d)).collect();
+            // Cada paquete una vez y en el orden en que faltan (libx11 sirve
+            // a dos bibliotecas en Arch: no se repite).
+            let puestos: Vec<&str> = tras.split_whitespace().collect();
+            let mut debidos: Vec<&str> = Vec::new();
+            for p in faltan.iter().map(|s| paquete(s, d)) {
+                if !debidos.contains(&p) {
+                    debidos.push(p);
+                }
+            }
             prop_assert_eq!(puestos, debidos, "paquetes de {:?} en:\n{}", d, m);
         }
     }
