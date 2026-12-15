@@ -85,6 +85,25 @@ fn los_favicons_tienen_tope() {
     );
 }
 
+/// Un favicon liso de 8192×8192 (1 bit) cabe en pocos KB pero ocuparía 256 MiB en
+/// RGBA: no se decodifica (o, si se decodificara, no pasaría de 16 MiB).
+fn un_favicon_enorme_no_se_decodifica() {
+    let (_ui, ctl, _skins) = app();
+    let mut png = Vec::new();
+    let mut enc = png::Encoder::new(&mut png, 8192, 8192);
+    enc.set_color(png::ColorType::Grayscale);
+    enc.set_depth(png::BitDepth::One);
+    enc.set_compression(png::Compression::Fast);
+    let mut w = enc.write_header().unwrap();
+    w.write_image_data(&vec![0u8; 8192 / 8 * 8192]).unwrap();
+    w.finish().unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+    let bytes = ctl.favicon(&b64).map_or(0, |i| {
+        i.size().width as usize * i.size().height as usize * 4
+    });
+    assert!(bytes <= 16 << 20, "el favicon ocupa {bytes} bytes");
+}
+
 /// Fondos del visor de skins (`stage`): la caché guarda hasta 8 tamaños y no
 /// más, aunque la ventana se redimensione sin parar.
 fn los_fondos_del_visor_tienen_tope() {
@@ -180,6 +199,7 @@ fn las_caches_de_imagenes_tienen_tope() {
     )))
     .unwrap();
     los_favicons_tienen_tope();
+    un_favicon_enorme_no_se_decodifica();
     los_fondos_del_visor_tienen_tope();
     las_vistas_previas_de_capas_tienen_tope();
 }
