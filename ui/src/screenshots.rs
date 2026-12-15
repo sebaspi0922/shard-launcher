@@ -9,8 +9,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -376,16 +376,15 @@ pub struct ThumbCache {
     dir: PathBuf,
 }
 
-/// Cabecera de una miniatura guardada: marca, ancho y alto.
-const THUMB_MAGIC: &[u8; 4] = b"SHT1";
-const THUMB_HEADER: usize = 12;
-
-fn fnv(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
-}
+/// Cabecera de una miniatura guardada: marca, ancho, alto y bytes del PNG que
+/// la sigue (comprimida pesa una fracción de los píxeles en bruto).
+const THUMB_MAGIC: &[u8; 4] = b"SHT2";
+const THUMB_HEADER: usize = 16;
+/// Tope de píxeles que se acepta al leer una miniatura guardada.
+const THUMB_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 fn prefix(file: &str) -> String {
-    format!("{:016x}-", fnv(file))
+    format!("{:016x}-", crate::media::fnv64(file))
 }
 
 impl ThumbCache {
@@ -393,9 +392,12 @@ impl ThumbCache {
         Self { dir }
     }
 
-    /// Carpeta de las miniaturas de la instancia `id` (`<datos>/cache/thumbs/<id>`).
-    pub fn instance_dir(paths: &lcore::paths::Paths, id: &str) -> PathBuf {
-        paths.root().join("cache").join("thumbs").join(id)
+    /// Carpeta de las miniaturas de la instancia `id` (`<datos>/cache/thumbs/<id>`);
+    /// `None` si `id` no es un nombre de una sola pieza (`..`, `a/b`, vacío…),
+    /// para que nunca apunte fuera de `thumbs`.
+    pub fn instance_dir(paths: &lcore::paths::Paths, id: &str) -> Option<PathBuf> {
+        let id = lcore::paths::single_segment(id).ok()?;
+        Some(paths.root().join("cache").join("thumbs").join(id))
     }
 
     /// La caché de la instancia a la que pertenece la captura `path`
@@ -404,7 +406,12 @@ impl ThumbCache {
     pub fn for_screenshot(paths: &lcore::paths::Paths, path: &Path) -> Option<Self> {
         let rel = path.strip_prefix(paths.instances_dir()).ok()?;
         let id = rel.components().next()?.as_os_str().to_str()?;
-        Some(Self::new(Self::instance_dir(paths, id)))
+        Self::for_instance(paths, id)
+    }
+
+    /// La caché de la instancia `id`; `None` si el id no es válido.
+    pub fn for_instance(paths: &lcore::paths::Paths, id: &str) -> Option<Self> {
+        Some(Self::new(Self::instance_dir(paths, id)?))
     }
 
     /// Nombre de la entrada de `path` con su estado actual en disco.
@@ -416,36 +423,51 @@ impl ThumbCache {
     }
 
     fn read(entry: &Path) -> Option<Pixels> {
-        let mut f = File::open(entry).ok()?;
-        let mut head = [0u8; THUMB_HEADER];
-        f.read_exact(&mut head).ok()?;
+        let data = fs::read(entry).ok()?;
+        let head = data.get(..THUMB_HEADER)?;
         if &head[..4] != THUMB_MAGIC {
             return None;
         }
-        let (w, h) = (u32::from_le_bytes(head[4..8].try_into().ok()?), u32::from_le_bytes(head[8..].try_into().ok()?));
-        let len = u64::from(w).checked_mul(u64::from(h))?.checked_mul(4)?;
-        if w == 0 || h == 0 || f.metadata().ok()?.len() != THUMB_HEADER as u64 + len {
+        let word = |i: usize| head[i..i + 4].try_into().ok().map(u32::from_le_bytes);
+        let (w, h, len) = (word(4)?, word(8)?, word(12)?);
+        let bytes = u64::from(w).checked_mul(u64::from(h))?.checked_mul(4)?;
+        if w == 0 || h == 0 || bytes > THUMB_MAX_BYTES || data.len() as u64 != THUMB_HEADER as u64 + u64::from(len) {
+            return None;
+        }
+        let mut reader = png::Decoder::new(Cursor::new(&data[THUMB_HEADER..])).read_info().ok()?;
+        let info = reader.info();
+        if (info.width, info.height) != (w, h) || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight) {
             return None;
         }
         let mut px = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
-        f.read_exact(px.make_mut_bytes()).ok()?;
+        reader.next_frame(px.make_mut_bytes()).ok()?;
         Some(px)
+    }
+
+    fn encode(px: &Pixels) -> Result<Vec<u8>, png::EncodingError> {
+        let mut out = Vec::new();
+        out.extend_from_slice(THUMB_MAGIC);
+        out.extend_from_slice(&px.width().to_le_bytes());
+        out.extend_from_slice(&px.height().to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        let mut enc = png::Encoder::new(&mut out, px.width(), px.height());
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        // Rápida: se guarda en la primera carga y pesa casi lo mismo que la mejor.
+        enc.set_compression(png::Compression::Fast);
+        enc.write_header()?.write_image_data(px.as_bytes())?;
+        let len = u32::try_from(out.len() - THUMB_HEADER).map_err(|_| png::EncodingError::LimitsExceeded)?;
+        out[12..THUMB_HEADER].copy_from_slice(&len.to_le_bytes());
+        Ok(out)
     }
 
     fn write(&self, entry: &Path, px: &Pixels) -> std::io::Result<()> {
         static N: AtomicU64 = AtomicU64::new(0);
+        let data = Self::encode(px).map_err(std::io::Error::other)?;
         fs::create_dir_all(&self.dir)?;
         // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
         let tmp = self.dir.join(format!(".tmp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let r = (|| {
-            let mut f = File::create(&tmp)?;
-            f.write_all(THUMB_MAGIC)?;
-            f.write_all(&px.width().to_le_bytes())?;
-            f.write_all(&px.height().to_le_bytes())?;
-            f.write_all(px.as_bytes())?;
-            drop(f);
-            fs::rename(&tmp, entry)
-        })();
+        let r = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, entry));
         if r.is_err() {
             let _ = fs::remove_file(&tmp);
         }
@@ -478,8 +500,8 @@ impl ThumbCache {
 
     /// Borra la carpeta de la instancia `id` (se borró o se fue a la papelera).
     pub fn forget_instance(paths: &lcore::paths::Paths, id: &str) {
-        if !id.is_empty() {
-            let _ = fs::remove_dir_all(Self::instance_dir(paths, id));
+        if let Some(dir) = Self::instance_dir(paths, id) {
+            let _ = fs::remove_dir_all(dir);
         }
     }
 }
@@ -541,9 +563,10 @@ impl ScreenshotActions for CoreScreenshots {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
             let r = core.list_screenshots(&id).await;
-            if let Ok(list) = &r {
+            if let Ok(list) = &r
+                && let Some(cache) = ThumbCache::for_instance(core.paths(), &id)
+            {
                 // Las miniaturas de capturas que ya no están (borradas fuera de Shard).
-                let cache = ThumbCache::new(ThumbCache::instance_dir(core.paths(), &id));
                 let files: Vec<String> = list.iter().map(|s| s.file.clone()).collect();
                 tokio::task::spawn_blocking(move || cache.keep_only(&files.iter().map(String::as_str).collect::<Vec<_>>()));
             }
@@ -562,8 +585,12 @@ impl ScreenshotActions for CoreScreenshots {
         let (core, id, file) = (self.0.core.clone(), instance.to_owned(), file.to_owned());
         self.0.rt.spawn(async move {
             let r = core.delete_screenshot(&id, &file).await;
-            if r.is_ok() {
-                ThumbCache::new(ThumbCache::instance_dir(core.paths(), &id)).forget(&file);
+            if r.is_ok()
+                && let Some(cache) = ThumbCache::for_instance(core.paths(), &id)
+            {
+                // E/S de disco: fuera de los hilos de tokio.
+                let file = file.clone();
+                tokio::task::spawn_blocking(move || cache.forget(&file));
             }
             post(move |s| s.deleted(&id, &file, r.map_err(|e| Failure::new(&s.lang(), &e))));
         });

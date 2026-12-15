@@ -1,7 +1,7 @@
 //! Miniaturas de capturas con caché en disco: la imagen que se ve es la misma
 //! con caché y sin ella, la guardada se reutiliza mientras la captura no
 //! cambie (ruta, fecha y tamaño), se descarta cuando cambia o está danada, y
-//! se borra con la captura y con la instancia.
+//! se borra con la captura y con la instancia. Se guarda comprimida.
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -109,6 +109,19 @@ fn la_miniatura_es_la_misma_con_cache_y_sin_ella() {
 }
 
 #[test]
+fn la_miniatura_guardada_pesa_menos_que_los_pixeles_en_bruto() {
+    let dir = tempfile::tempdir().unwrap();
+    let cap = dir.path().join("a.png");
+    png(&cap, 1200, 800, 7);
+    let cache = ThumbCache::new(dir.path().join("cache"));
+    let px = thumbnail(Some(&cache), &cap, THUMB_WIDTH).unwrap();
+    let en_bruto = u64::from(px.width()) * u64::from(px.height()) * 4;
+    let guardada = entradas(&dir.path().join("cache")).remove(0);
+    let peso = fs::metadata(&guardada).unwrap().len();
+    assert!(peso < en_bruto / 2, "{peso} bytes guardados para {en_bruto} en bruto");
+}
+
+#[test]
 fn una_captura_pequena_no_se_agranda() {
     let dir = tempfile::tempdir().unwrap();
     let cap = dir.path().join("p.png");
@@ -183,6 +196,13 @@ fn una_miniatura_danada_se_rehace() {
         completa[..completa.len() / 2].to_vec(),
         vec![0xFF; completa.len()],
         [&completa[..], &[1, 2, 3]].concat(),
+        // Misma longitud, un byte cambiado en medio de los datos.
+        {
+            let mut v = completa.clone();
+            let m = v.len() / 2;
+            v[m] ^= 0xFF;
+            v
+        },
     ] {
         fs::write(&guardada, danada).unwrap();
         assert_eq!(
@@ -281,18 +301,39 @@ fn cada_instancia_tiene_su_carpeta_y_se_borra_con_ella() {
         png(&cap, 800, 400, 4);
         let cache = ThumbCache::for_screenshot(&paths, &cap).expect("cuelga de instancias");
         thumbnail(Some(&cache), &cap, THUMB_WIDTH).unwrap();
-        assert_eq!(entradas(&ThumbCache::instance_dir(&paths, id)).len(), 1);
+        assert_eq!(entradas(&ThumbCache::instance_dir(&paths, id).unwrap()).len(), 1);
     }
     // Una captura de fuera de las instancias no usa caché.
     assert!(ThumbCache::for_screenshot(&paths, &dir.path().join("suelta").join("a.png")).is_none());
 
     ThumbCache::forget_instance(&paths, "uno");
-    assert!(!ThumbCache::instance_dir(&paths, "uno").exists());
-    assert_eq!(entradas(&ThumbCache::instance_dir(&paths, "dos")).len(), 1);
+    assert!(!ThumbCache::instance_dir(&paths, "uno").unwrap().exists());
+    assert_eq!(entradas(&ThumbCache::instance_dir(&paths, "dos").unwrap()).len(), 1);
     // Borrarla otra vez, o con un id vacío, no toca nada más.
     ThumbCache::forget_instance(&paths, "uno");
     ThumbCache::forget_instance(&paths, "");
-    assert_eq!(entradas(&ThumbCache::instance_dir(&paths, "dos")).len(), 1);
+    assert_eq!(entradas(&ThumbCache::instance_dir(&paths, "dos").unwrap()).len(), 1);
+}
+
+#[test]
+fn un_id_que_se_sale_de_su_carpeta_no_borra_nada() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    // Otra caché de los datos (la de http, por ejemplo) y la de una instancia.
+    let otra = dir.path().join("cache").join("http");
+    fs::create_dir_all(&otra).unwrap();
+    fs::write(otra.join("x"), b"x").unwrap();
+    let mia = ThumbCache::instance_dir(&paths, "uno").unwrap();
+    fs::create_dir_all(&mia).unwrap();
+    fs::write(mia.join("m"), b"m").unwrap();
+
+    for id in ["..", ".", "../http", "a/b", "a\\b", "uno/..", ""] {
+        assert!(ThumbCache::instance_dir(&paths, id).is_none(), "{id:?}");
+        assert!(ThumbCache::for_instance(&paths, id).is_none(), "{id:?}");
+        ThumbCache::forget_instance(&paths, id);
+    }
+    assert!(otra.join("x").exists());
+    assert!(mia.join("m").exists());
 }
 
 #[test]
@@ -326,8 +367,10 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
             );
         }
         drop(tx);
-        let mut llegadas: Vec<_> = rx.iter().collect();
-        assert_eq!(llegadas.len(), archivos.len());
+        // Con plazo: si alguna nunca llama a `done`, el test falla en vez de colgarse.
+        let mut llegadas: Vec<_> = (0..archivos.len())
+            .map(|_| rx.recv_timeout(Duration::from_secs(30)).expect("llega cada miniatura"))
+            .collect();
         llegadas.sort_by(|a, b| a.0.cmp(&b.0));
         for (p, px) in llegadas {
             assert_eq!(
