@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Pruebas de propiedades de `licencias.compatible` (el filtro de licencias
+frente a GPLv3): `python3 -I tools/test_licencias.py`. Solo biblioteca estándar,
+sin red y con semilla fija.
+
+El oráculo evalúa un árbol que se construye antes de imprimir la expresión (AND
+pesa más que OR), así que no repite el analizador de licencias.py. Las
+expresiones mal formadas salen de estropear una bien formada de una forma que
+siempre la invalida.
+"""
+import importlib.util
+import random
+import unittest
+from pathlib import Path
+
+# Con `-I` la carpeta del script no está en sys.path: se carga por ruta.
+_spec = importlib.util.spec_from_file_location("licencias", Path(__file__).resolve().parent / "licencias.py")
+lic = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(lic)
+
+SEMILLA = 20260215
+CASOS = 3000  # cada propiedad: unos pocos segundos como mucho
+
+# Licencias del filtro (sin las que ya llevan excepción) y pares «licencia WITH excepción».
+COMPATIBLES = [x for x in sorted(lic.OK) if " WITH " not in x]
+CON_EXCEPCION = [tuple(x.split(" WITH ")) for x in sorted(lic.OK) if " WITH " in x]
+# Bien formadas pero fuera del filtro.
+INCOMPATIBLES = [
+    "GPL-2.0-only", "GPL-2.0-or-later", "AGPL-3.0-only", "LGPL-2.1-only", "Apache-1.1", "BUSL-1.1",
+    "SSPL-1.0", "LicenseRef-Incompatible", "LicenseRef-Slint-Royalty-free-2.0", "DocumentRef-x:LicenseRef-y",
+]
+EXCEPCIONES = ["LLVM-exception", "Classpath-exception-2.0", "GCC-exception-3.1", "Bison-exception-2.2"]
+# Un token en lugar de un identificador (o de una excepción) invalida toda la expresión.
+TOKENS_MALOS = [
+    "MIT$", "-MIT", "Apache_2.0", "MIT,Apache-2.0", "**", "?", ":", "DocumentRef-x:", "DocumentRef-:LicenseRef-y",
+    "DocumentRef-x:LicenseRef-", "LicenseRef-a:b", "DocumentRef-x:LicenseRef-y:z", "AND", "OR", "WITH", "MIT;",
+]
+OPERADORES = ["AND", "OR", "/"]
+
+
+# --- Oráculo: evalúa el árbol, nunca el texto -------------------------------
+
+def evaluar(nodo) -> bool:
+    tipo = nodo[0]
+    if tipo == "id":
+        return nodo[1] in lic.OK
+    if tipo == "con":
+        return f"{nodo[1]} WITH {nodo[2]}" in lic.OK
+    hijos = [evaluar(h) for h in nodo[1]]
+    return all(hijos) if tipo == "and" else any(hijos)
+
+
+# --- Generador: árbol -> lista de tokens (tipo, texto) -> texto ------------------
+
+def hoja(r: random.Random):
+    x = r.random()
+    if x < 0.45:
+        return ("id", r.choice(COMPATIBLES))
+    if x < 0.65:
+        return ("id", r.choice(INCOMPATIBLES))
+    if x < 0.75:
+        return ("con", *r.choice(CON_EXCEPCION))
+    if x < 0.85:
+        return ("con", r.choice(COMPATIBLES + INCOMPATIBLES[:6]), r.choice(EXCEPCIONES))
+    if x < 0.93:
+        return ("id", "LicenseRef-" + "".join(r.choices("abcXYZ019.-", k=r.randint(1, 8))))
+    return ("id", f"DocumentRef-{r.choice(['x', 'ext', 'a.b'])}:LicenseRef-{r.choice(['y', 'z-1'])}")
+
+
+def arbol(r: random.Random, prof: int):
+    if prof == 0 or r.random() < 0.3:
+        return hoja(r)
+    return (r.choice(["and", "or"]), [arbol(r, prof - 1) for _ in range(r.choice([2, 2, 3]))])
+
+
+def tokens(nodo, padre, r: random.Random, sal: list) -> None:
+    """Imprime el árbol: paréntesis donde hacen falta (un OR dentro de un AND) y,
+    al azar, otros de más."""
+    n = 1 if (nodo[0] == "or" and padre == "and") else 0
+    while r.random() < 0.2:
+        n += 1
+    sal.extend(("(", "(") for _ in range(n))
+    if nodo[0] == "id":
+        sal.append(("id", nodo[1]))
+    elif nodo[0] == "con":
+        sal += [("id", nodo[1]), ("with", "WITH"), ("exc", nodo[2])]
+    else:
+        for i, h in enumerate(nodo[1]):
+            if i:
+                if nodo[0] == "and":
+                    sal.append(("and", "AND"))
+                else:
+                    sal.append(r.choice([("or", "OR"), ("barra", "/")]))
+            tokens(h, nodo[0], r, sal)
+    sal.extend((")", ")") for _ in range(n))
+
+
+def profundidad(toks) -> int:
+    p = m = 0
+    for tipo, _ in toks:
+        p += (tipo == "(") - (tipo == ")")
+        m = max(m, p)
+    return m
+
+
+def imprimir(toks, r: random.Random, pegar: int = -1) -> str:
+    """Une los tokens con espacios, tabuladores o saltos de línea al azar y,
+    junto a paréntesis y `/`, a veces sin separación. `pegar`: el hueco que se
+    deja sin separación (token pegado al vecino)."""
+    sal = [r.choice(["", " "])]
+    for i, (tipo, texto) in enumerate(toks):
+        if i:
+            ant = toks[i - 1][0]
+            if i == pegar:
+                sep = ""
+            elif ant in ("(", ")", "barra") or tipo in ("(", ")", "barra"):
+                sep = r.choice(["", "", " ", "  ", "\t"])
+            else:
+                sep = r.choice([" ", " ", "  ", "\t", "\n"])
+            sal.append(sep)
+        sal.append(texto)
+    sal.append(r.choice(["", "", " ", "\n"]))
+    return "".join(sal)
+
+
+def bien_formada(r: random.Random):
+    """(árbol, lista de tokens) con como mucho 4 niveles de paréntesis."""
+    while True:
+        t = arbol(r, r.randint(1, 5))
+        toks: list = []
+        tokens(t, None, r, toks)
+        if profundidad(toks) <= 4:
+            return t, toks
+
+
+def incompatible(r: random.Random):
+    while True:
+        t = arbol(r, r.randint(0, 3))
+        if not evaluar(t):
+            return t
+
+
+# --- Estropear tokens de forma que siempre queda mal formada ----------------
+
+def con_parentesis(r: random.Random, toks):
+    """Los tokens con al menos un paréntesis (si no, envuelve todo en uno)."""
+    if any(t in ("(", ")") for t, _ in toks):
+        return list(toks)
+    return [("(", "(")] + list(toks) + [(")", ")")]
+
+
+def quitar_parentesis(r, toks):
+    toks = con_parentesis(r, toks)
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("(", ")")])
+    return toks[:i] + toks[i + 1:], -1
+
+
+def anadir_parentesis(r, toks):
+    i = r.randint(0, len(toks))
+    p = r.choice([("(", "("), (")", ")")])
+    return list(toks[:i]) + [p] + list(toks[i:]), -1
+
+
+def operador_repetido(r, toks):
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("and", "or", "barra")] or [None])
+    if i is None:
+        return operador_al_final(r, toks)
+    return list(toks[:i + 1]) + [r.choice([toks[i], ("and", "AND"), ("or", "OR")])] + list(toks[i + 1:]), -1
+
+
+def operador_al_inicio(r, toks):
+    return [r.choice([("and", "AND"), ("or", "OR"), ("barra", "/"), ("with", "WITH")])] + list(toks), -1
+
+
+def operador_al_final(r, toks):
+    return list(toks) + [r.choice([("and", "AND"), ("or", "OR"), ("barra", "/"), ("with", "WITH")])], -1
+
+
+def operando_sin_operador(r, toks):
+    """Un identificador pegado (en el sentido de la gramática) tras un operando."""
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("id", "exc", ")")])
+    return list(toks[:i + 1]) + [("id", r.choice(COMPATIBLES))] + list(toks[i + 1:]), -1
+
+
+def quitar_operador(r, toks):
+    idx = [i for i, (t, _) in enumerate(toks) if t in ("and", "or", "barra")]
+    if not idx:
+        return operando_sin_operador(r, toks)
+    i = r.choice(idx)
+    return list(toks[:i]) + list(toks[i + 1:]), -1
+
+
+def quitar_operando(r, toks):
+    """Quita una hoja entera (con su WITH y su excepción)."""
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t == "id"])
+    j = i + 3 if i + 1 < len(toks) and toks[i + 1][0] == "with" else i + 1
+    return list(toks[:i]) + list(toks[j:]), -1
+
+
+def parentesis_vacios(r, toks):
+    i = r.randint(0, len(toks))
+    return list(toks[:i]) + [("(", "("), (")", ")")] + list(toks[i:]), -1
+
+
+def with_sin_excepcion(r, toks):
+    idx = [i for i, (t, _) in enumerate(toks) if t == "exc"]
+    if not idx:
+        i = r.choice([i for i, (t, _) in enumerate(toks) if t == "id"])
+        return list(toks[:i + 1]) + [("with", "WITH")] + list(toks[i + 1:]), -1
+    i = r.choice(idx)
+    return list(toks[:i]) + list(toks[i + 1:]), -1
+
+
+def with_encadenado(r, toks):
+    """`A WITH B WITH C`, o `(A) WITH B`: WITH solo cuelga de una licencia."""
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("exc", ")")] or [None])
+    if i is None:
+        return operador_al_final(r, toks)
+    nuevo = [("with", "WITH"), ("exc", r.choice(EXCEPCIONES))]
+    return list(toks[:i + 1]) + nuevo + list(toks[i + 1:]), -1
+
+
+def palabra_pegada(r, toks):
+    """`MITAND Apache-2.0`: una palabra clave sin separar de su vecino."""
+    idx = [i for i in range(1, len(toks))
+           if {toks[i - 1][0], toks[i][0]} & {"and", "or", "with"} and {toks[i - 1][0], toks[i][0]} & {"id", "exc"}]
+    if not idx:
+        return operador_al_final(r, toks)
+    return list(toks), r.choice(idx)
+
+
+def token_malo(r, toks):
+    """Un token que no es un identificador donde iría una licencia o una excepción."""
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("id", "exc")])
+    return list(toks[:i]) + [("id", r.choice(TOKENS_MALOS))] + list(toks[i + 1:]), -1
+
+
+def docref_con_licencia(r, toks):
+    """`DocumentRef-x:<licencia SPDX>` en lugar de un identificador o de una excepción."""
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t in ("id", "exc")])
+    malo = f"DocumentRef-{r.choice(['x', 'ext', 'a.b'])}:{r.choice(COMPATIBLES + INCOMPATIBLES[:6] + EXCEPCIONES)}"
+    return list(toks[:i]) + [("id", malo)] + list(toks[i + 1:]), -1
+
+
+def docref_como_excepcion(r, toks):
+    """`DocumentRef-x:LicenseRef-y` como excepción de un WITH: una excepción es un
+    idstring, no una referencia a otro documento."""
+    malo = f"DocumentRef-{r.choice(['x', 'ext', 'a.b'])}:LicenseRef-{r.choice(['y', 'z-1'])}"
+    idx = [i for i, (t, _) in enumerate(toks) if t == "exc"]
+    if idx:
+        i = r.choice(idx)
+        return list(toks[:i]) + [("exc", malo)] + list(toks[i + 1:]), -1
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t == "id"])
+    return list(toks[:i + 1]) + [("with", "WITH"), ("exc", malo)] + list(toks[i + 1:]), -1
+
+
+def cierre_de_menos_y_operando_suelto(r, toks):
+    """Dos defectos a la vez: falta un `)` y queda un operando suelto donde se espera
+    (`(MIT Apache-2.0`). Un solo defecto de paréntesis no puede dar esto."""
+    toks = con_parentesis(r, toks)
+    cierres = [i for i, (t, _) in enumerate(toks) if t == ")"]
+    if not cierres:
+        toks = toks + [("(", "(")]
+        return operando_sin_operador(r, toks)
+    i = r.choice(cierres)
+    return operando_sin_operador(r, toks[:i] + toks[i + 1:])
+
+
+ESTRAGOS_SIN_PARENTESIS = [
+    operador_repetido, operador_al_inicio, operador_al_final, operando_sin_operador, quitar_operador,
+    quitar_operando, parentesis_vacios, with_sin_excepcion, with_encadenado, palabra_pegada, token_malo,
+    docref_con_licencia,
+]
+
+
+class Licencias(unittest.TestCase):
+    def rng(self, nombre: str) -> random.Random:
+        return random.Random(f"{SEMILLA}:{nombre}")
+
+    def test_ejemplos_de_precedencia(self):
+        # Que el generador y el oráculo entienden lo mismo que el filtro.
+        self.assertTrue(lic.compatible("MIT OR GPL-2.0-only AND GPL-2.0-only"))
+        self.assertFalse(lic.compatible("(MIT OR GPL-2.0-only) AND GPL-2.0-only"))
+        self.assertTrue(lic.compatible("GPL-2.0-only AND GPL-2.0-only OR MIT"))
+        self.assertTrue(lic.compatible("GPL-2.0-only/MIT"))
+
+    def test_igual_al_oraculo(self):
+        r = self.rng("oraculo")
+        for _ in range(CASOS):
+            t, toks = bien_formada(r)
+            texto = imprimir(toks, r)
+            self.assertEqual(lic.compatible(texto), evaluar(t), repr(texto))
+
+    def test_ambos_resultados_ocurren(self):
+        # Sin esto, un generador que solo da falsos pasaría todo lo demás.
+        r = self.rng("reparto")
+        valores = [evaluar(bien_formada(r)[0]) for _ in range(500)]
+        self.assertTrue(200 < sum(valores) < 450, sum(valores))
+
+    def test_docref_con_licencia_spdx_nunca_compatible(self):
+        for x in COMPATIBLES + INCOMPATIBLES[:6]:
+            for texto in (f"DocumentRef-x:{x}", f"MIT OR DocumentRef-x:{x}", f"(DocumentRef-ext:{x}) OR MIT"):
+                self.assertFalse(lic.compatible(texto), texto)
+        for x in EXCEPCIONES:
+            self.assertFalse(lic.compatible(f"MIT WITH DocumentRef-x:{x}"), x)
+        r = self.rng("docref")
+        for _ in range(CASOS):
+            _, toks = bien_formada(r)
+            malos, _ = docref_con_licencia(r, toks)
+            texto = imprimir(malos, r)
+            self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_parentesis_de_mas_o_de_menos(self):
+        r = self.rng("parentesis")
+        for _ in range(CASOS):
+            _, toks = bien_formada(r)
+            for estrago in (quitar_parentesis, anadir_parentesis):
+                malos, _ = estrago(r, toks)
+                texto = imprimir(malos, r)
+                self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_parentesis_sin_cerrar_con_operando_suelto(self):
+        # Al faltar el `)`, el operando suelto ocupa su sitio: no se puede tragar.
+        for texto in ("(MIT Apache-2.0", "((MIT MIT)", "(MIT OR MIT MIT", "(MIT) AND (MIT MIT"):
+            self.assertFalse(lic.compatible(texto), texto)
+        r = self.rng("parentesis-y-operando")
+        for _ in range(CASOS):
+            _, toks = bien_formada(r)
+            malos, _ = cierre_de_menos_y_operando_suelto(r, toks)
+            texto = imprimir(malos, r)
+            self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_docref_como_excepcion_nunca_compatible(self):
+        # Con otra alternativa buena, solo el defecto de la excepción puede hundir la expresión.
+        for texto in (
+            "MIT OR MIT WITH DocumentRef-x:LicenseRef-y",
+            "MIT WITH DocumentRef-x:LicenseRef-custom",
+            "(MIT OR Apache-2.0 WITH DocumentRef-ext:LicenseRef-z-1) AND ISC",
+            "MIT OR Apache-2.0 WITH DocumentRef-a.b:LicenseRef-y",
+        ):
+            self.assertFalse(lic.compatible(texto), texto)
+        r = self.rng("docref-excepcion")
+        for _ in range(CASOS):
+            t, toks = bien_formada(r)
+            malos, _ = docref_como_excepcion(r, toks)
+            if evaluar(t):
+                # Una alternativa buena más, suelta al final: aun así falla la expresión entera.
+                malos = malos + [("or", "OR"), ("id", r.choice(COMPATIBLES)), ("with", "WITH"),
+                                 ("exc", "DocumentRef-x:LicenseRef-y")]
+            texto = imprimir(malos, r)
+            self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_mayusculas_importan(self):
+        # Decisión de diseño: ni las licencias ni los operadores se igualan sin mirar las
+        # mayúsculas. Ante la duda se falla hacia «REVISAR», nunca hacia «compatible».
+        for x in sorted(lic.OK):
+            for v in {x.lower(), x.upper(), x.swapcase()} - {x}:
+                self.assertFalse(lic.compatible(v), v)
+        self.assertFalse(lic.compatible("Apache-2.0 WITH llvm-exception"))
+        for texto in ("MIT and Apache-2.0", "MIT or Apache-2.0", "MIT And Apache-2.0",
+                      "Apache-2.0 with LLVM-exception", "(MIT or MIT)"):
+            self.assertFalse(lic.compatible(texto), texto)
+        r = self.rng("mayusculas")
+        for _ in range(CASOS):
+            _, toks = bien_formada(r)
+            idx = [i for i, (t, _) in enumerate(toks) if t in ("and", "or", "with")]
+            if not idx:
+                continue
+            i = r.choice(idx)
+            tipo, texto = toks[i]
+            minus = list(toks[:i]) + [(tipo, r.choice([texto.lower(), texto.capitalize()]))] + list(toks[i + 1:])
+            self.assertFalse(lic.compatible(imprimir(minus, r)), repr(minus[i]))
+
+    def test_mal_formadas_nunca_compatibles(self):
+        r = self.rng("malformadas")
+        for _ in range(CASOS):
+            _, toks = bien_formada(r)
+            estrago = r.choice(ESTRAGOS_SIN_PARENTESIS)
+            malos, pegar = estrago(r, toks)
+            texto = imprimir(malos, r, pegar)
+            self.assertFalse(lic.compatible(texto), f"{estrago.__name__}: {texto!r}")
+
+    def test_and_incompatible_nunca_la_hace_verdadera(self):
+        r = self.rng("and")
+        for _ in range(CASOS):
+            t, toks = bien_formada(r)
+            malo = incompatible(r)
+            malo_toks: list = []
+            tokens(malo, "and", r, malo_toks)
+            # Árbol: AND con el incompatible, impreso con los paréntesis que pida la precedencia.
+            conjunto = ("and", [t, malo] if r.random() < 0.5 else [malo, t])
+            toks_and: list = []
+            tokens(conjunto, None, r, toks_and)
+            texto = imprimir(toks_and, r)
+            self.assertFalse(lic.compatible(texto), repr(texto))
+            # Texto: la expresión entre paréntesis (también si está mal formada) más AND <incompatible>.
+            for e in (toks, ESTRAGOS_SIN_PARENTESIS[r.randrange(len(ESTRAGOS_SIN_PARENTESIS))](r, toks)[0]):
+                para = [("(", "(")] + list(e) + [(")", ")"), ("and", "AND")] + malo_toks
+                texto = imprimir(para, r)
+                self.assertFalse(lic.compatible(texto), repr(texto))
+
+
+if __name__ == "__main__":
+    unittest.main()

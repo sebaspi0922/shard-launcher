@@ -49,6 +49,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// Lista de releases de Horizon (API de GitHub); `None` = la oficial.
     pub horizon_releases_url: Option<String>,
+    /// Ajustes que esta versión no conoce (los escribió una Shard más nueva): se guardan tal cual
+    /// al reescribir el archivo, para que una versión vieja no los borre.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -67,6 +71,7 @@ impl Default for Settings {
             discord_rpc: true,
             check_updates: true,
             horizon_releases_url: None,
+            extra: serde_json::Map::new(),
         }
     }
 }
