@@ -23,7 +23,7 @@ use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
 use slint::{ComponentHandle, Model};
 use slint::platform::PointerEventButton;
 
-fn click(ui: &MainWindow, label: &str) {
+fn click_label(ui: &MainWindow, label: &str) {
     by_label(ui, label).mock_single_click(PointerEventButton::Left);
 }
 
@@ -92,13 +92,13 @@ fn cuentas_con_el_nucleo_real() {
     open_dialog(&ui);
     type_line(&ui, "no vale");
     assert!(ui.global::<AccountsState>().get_offline_open());
-    click(&ui, "Cancelar");
+    click_label(&ui, "Cancelar");
     assert_eq!(rt.block_on(core.accounts()).unwrap().accounts.len(), 2);
 
     // Cambiar a la otra desde el panel.
     let other = if active == "Alex" { "Steve_01" } else { "Alex" };
     ui.global::<AccountsState>().set_panel_open(true);
-    click(&ui, other);
+    click_label(&ui, other);
     let (w, o) = (ui.as_weak(), other.to_owned());
     wait("cuenta activa", move || w.unwrap().get_account().name == o.as_str());
     assert_eq!(rt.block_on(core.accounts()).unwrap().active_account().unwrap().name, other);
@@ -121,7 +121,7 @@ fn cuentas_con_el_nucleo_real() {
     } else {
         assert!(!ui.global::<AccountsState>().get_user_code().is_empty());
     }
-    click(&ui, "Cancelar");
+    click_label(&ui, "Cancelar");
     assert!(!ui.global::<AccountsState>().get_login_open());
 
     // Quitar con confirmación.
