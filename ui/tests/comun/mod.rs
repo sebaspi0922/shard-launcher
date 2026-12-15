@@ -79,6 +79,25 @@ pub fn click(e: &ElementHandle) {
     e.mock_single_click(PointerEventButton::Left);
 }
 
+/// Deja pasar 500 ms de reloj simulado (animaciones, avisos, temporizadores).
+pub fn settle() {
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
+}
+
+/// Pulsa y suelta una tecla (o un carácter) sobre el foco de la ventana.
+pub fn key(ui: &MainWindow, text: slint::SharedString) {
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// Teclea `text` carácter a carácter y deja pasar un [`settle`].
+pub fn type_text(ui: &MainWindow, text: &str) {
+    for ch in text.chars() {
+        key(ui, ch.to_string().into());
+    }
+    settle();
+}
+
 /// Teclea `text` y Intro, carácter a carácter, sobre el foco de la ventana.
 pub fn type_line(ui: &MainWindow, text: &str) {
     for ch in text.chars().chain(['\n']) {
