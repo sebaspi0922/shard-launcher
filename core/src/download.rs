@@ -266,8 +266,15 @@ fn valido_por_stat(task: &DownloadTask, verify: Verify) -> bool {
 }
 
 /// Mínimo de archivos por trozo al mirar el disco: por debajo, el salto al
-/// pool de bloqueo cuesta más que los `stat` que se ahorran.
-const TROZO_MIN: usize = 256;
+/// pool de bloqueo cuesta más que los `stat` que se ahorran. Pequeño a
+/// propósito: la lista de librerías (unas 70-80) tiene que repartirse en
+/// varios trozos, o con un `stat` caro se mirarían una tras otra.
+const TROZO_MIN: usize = 16;
+
+/// Archivos por trozo para `len` archivos y `concurrency` hilos.
+fn tam_trozo(len: usize, concurrency: usize) -> usize {
+    len.div_ceil(concurrency.max(1)).max(TROZO_MIN)
+}
 
 /// Quita de `tasks` lo que [`valido_por_stat`] da por bueno, conservando el
 /// orden. Reparte la pasada en trozos que se miran a la vez (un
@@ -278,7 +285,13 @@ async fn pendientes_por_stat(
     concurrency: usize,
     verify: Verify,
 ) -> Result<Vec<DownloadTask>> {
-    let tam = tasks.len().div_ceil(concurrency.max(1)).max(TROZO_MIN);
+    // Con `Verify::Full` y SHA-1 en todo, `valido_por_stat` nunca da nada por
+    // bueno: la pasada sería un `stat` de más por archivo (luego lo mira
+    // `is_valid`).
+    if verify == Verify::Full && tasks.iter().all(|t| t.sha1.is_some()) {
+        return Ok(tasks);
+    }
+    let tam = tam_trozo(tasks.len(), concurrency);
     let mut restantes = tasks.into_iter();
     let mut hilos = Vec::new();
     loop {
@@ -478,6 +491,17 @@ mod tests {
         assert!(visto.lock().unwrap().is_empty());
     }
 
+    #[test]
+    fn una_lista_corta_se_reparte_en_varios_trozos() {
+        // Las ~80 librerías de una versión: con `concurrency` 12 salen varios
+        // trozos (no uno solo), y nunca uno con menos de `TROZO_MIN`.
+        for len in [71_usize, 78, 100] {
+            assert!(len.div_ceil(tam_trozo(len, 12)) > 1, "{len} archivos");
+        }
+        assert_eq!(tam_trozo(0, 0), TROZO_MIN);
+        assert_eq!(tam_trozo(4000, 12), 4000usize.div_ceil(12));
+    }
+
     #[tokio::test]
     async fn la_pasada_en_trozos_deja_los_pendientes_en_el_mismo_orden() {
         let dir = tempfile::tempdir().unwrap();
@@ -511,6 +535,31 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn con_full_y_sha1_conocido_ningun_archivo_se_da_por_bueno_por_stat() {
+        let dir = tempfile::tempdir().unwrap();
+        let tasks = tareas_de("http://127.0.0.1:9", dir.path(), 40);
+        for (i, t) in tasks.iter().enumerate() {
+            std::fs::create_dir_all(t.dest.parent().unwrap()).unwrap();
+            if i % 2 == 0 {
+                std::fs::write(&t.dest, b"xxxxx").unwrap();
+            }
+        }
+        let pendientes = pendientes_por_stat(tasks.clone(), 4, Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(pendientes, tasks);
+        // Sin SHA-1 conocido, el tamaño sí basta.
+        let sin_sha1: Vec<_> = tasks
+            .into_iter()
+            .map(|t| DownloadTask { sha1: None, ..t })
+            .collect();
+        let pendientes = pendientes_por_stat(sin_sha1, 4, Verify::Full)
+            .await
+            .unwrap();
+        assert_eq!(pendientes.len(), 20);
     }
 
     #[tokio::test]
