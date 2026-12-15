@@ -122,7 +122,8 @@ impl Launches {
     /// la UI las alcanza tras perder eventos (`Lagged`). Una viva sin fase de
     /// partida pasa a «Iniciando», como si llegara su `GameStarted`, y una
     /// instancia «Iniciando» o «En juego» por una partida que ya no está se
-    /// da por terminada, como si llegara su `GameExited`. No toca lo que no
+    /// da por terminada, como si llegara su `GameExited` con código 0 (sin
+    /// `Failure::Crash`: el código de salida no se conoce). No toca lo que no
     /// depende de una partida (preparando, descargando, error, otro proceso).
     pub fn resync(&mut self, live: &[(String, u64)]) -> Vec<Timer> {
         let mut timers = Vec::new();

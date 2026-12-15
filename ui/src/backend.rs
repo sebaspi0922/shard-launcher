@@ -240,9 +240,9 @@ fn send_logs(batches: Vec<console::Batch>) {
 ///
 /// El bus tiene 1024 plazas y comparte `GameLog` con los eventos de estado: si
 /// esta tarea se retrasa, `recv` devuelve `Lagged` y se pierden eventos, entre
-/// ellos quizá un `GameStarted` o un `GameExited`. Ante eso se vuelve a leer
-/// qué partidas siguen vivas y se ponen la consola y las fases al día
-/// (`resync`).
+/// ellos quizá un `GameStarted`, un `GameExited` o un `AccountsChanged`. Ante
+/// eso se vuelve a leer qué partidas siguen vivas, se ponen la consola y las
+/// fases al día (`resync`) y se recargan la lista de instancias y las cuentas.
 pub async fn relay<F, Fut>(mut rx: tokio::sync::broadcast::Receiver<Event>, running: F, reload: impl Fn())
 where
     F: Fn() -> Fut,
@@ -303,8 +303,16 @@ where
             }
             Err(RecvError::Lagged(n)) => {
                 tracing::debug!(n, "eventos omitidos hacia la UI");
-                send_logs(logs.take());
+                // Primero se registran las consolas de las partidas vivas y
+                // después se entregan las líneas pendientes: las de una
+                // partida cuyo `GameStarted` se perdió no tendrían dónde caer.
                 resync(&running().await);
+                send_logs(logs.take());
+                // Lo que habrían disparado un `GameExited`, un `GameCrashed` o
+                // un `AccountsChanged` perdidos: tiempo jugado, última partida
+                // y cuenta. Ambas recargas son baratas e idempotentes.
+                crate::accounts::post(|a| a.reload());
+                reload();
             }
             Err(RecvError::Closed) => break,
         }
@@ -313,6 +321,9 @@ where
 
 /// Pone la UI al día con las partidas que el núcleo dice vivas: la consola
 /// registra cada una (sin vaciarla si ya la tenía) y las fases se ajustan.
+/// Una partida que terminó sin que llegara su `GameExited` pasa a inactiva,
+/// pero sin fallo aunque hubiera acabado mal: el código de salida solo viaja
+/// en el evento y aquí no se conoce.
 fn resync(live: &[lcore::launch::GameInfo]) {
     let games: Vec<(String, u64)> = live.iter().map(|g| (g.instance_id.clone(), g.game_id)).collect();
     for (id, game) in games.clone() {
