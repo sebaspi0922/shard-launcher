@@ -118,6 +118,41 @@ impl Launches {
         self.set(id, State { phase: Phase::Running, game_id: Some(game_id), failure: None });
     }
 
+    /// El núcleo dice qué partidas siguen vivas (`live`: instancia y partida):
+    /// la UI las alcanza tras perder eventos (`Lagged`). Una viva sin fase de
+    /// partida pasa a «Iniciando», como si llegara su `GameStarted`, y una
+    /// instancia «Iniciando» o «En juego» por una partida que ya no está se
+    /// da por terminada, como si llegara su `GameExited`. No toca lo que no
+    /// depende de una partida (preparando, descargando, error, otro proceso).
+    pub fn resync(&mut self, live: &[(String, u64)]) -> Vec<Timer> {
+        let mut timers = Vec::new();
+        for (id, game_id) in live {
+            self.games.insert(*game_id, id.clone());
+            let s = self.state(id);
+            match (s.phase, s.game_id) {
+                (Phase::Starting | Phase::Running, Some(g)) if g == *game_id => {}
+                // Ya «En juego» (de otro proceso o por una partida anterior): sigue así, con esta partida.
+                (Phase::Running, _) => self.set(id, State { phase: Phase::Running, game_id: Some(*game_id), failure: None }),
+                _ => timers.extend(self.starting(id, *game_id)),
+            }
+        }
+        let gone: Vec<String> = self
+            .states
+            .iter()
+            .filter(|(_, s)| matches!(s.phase, Phase::Starting | Phase::Running))
+            .filter(|(_, s)| s.game_id.is_some_and(|g| !live.iter().any(|(_, l)| *l == g)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            if let Some(g) = self.state(&id).game_id {
+                self.games.remove(&g);
+            }
+            self.set(&id, State::default());
+            timers.push(Timer::Cancel(id));
+        }
+        timers
+    }
+
     /// Partidas vivas que no lanzó esta sesión (otro proceso o una sesión anterior
     /// de la app), según el núcleo. Las pasa a «En juego» y, cuando una deja de
     /// estar viva, la devuelve a inactiva: de las que viven en otro proceso no
