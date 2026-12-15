@@ -85,6 +85,10 @@ tempfile = "3.27.0"
 
 # Mediciones del paso 0 del plan de rendimiento (no las corre CI).
 [[bench]]
+name = "inst_contenido"
+harness = false
+
+[[bench]]
 name = "skin"
 harness = false
 

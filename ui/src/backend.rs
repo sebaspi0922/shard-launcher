@@ -278,6 +278,25 @@ async fn ping(addresses: Vec<String>) {
     post(move |c| c.set_statuses(st));
 }
 
+/// Cuenta con la que se lanza: la pedida, si no la activa y si no la primera,
+/// sin contar las de Shard (el lanzador aún no las usa). Es la que la UI
+/// marca como activa (`accounts::active`).
+pub async fn launch_account(core: &Core, wanted: Option<&str>) -> lcore::Result<lcore::auth::Account> {
+    let file = core.accounts().await?;
+    let supported = || file.accounts.iter().filter(|a| a.kind != lcore::auth::AccountKind::Shard);
+    let find = |id: &str| supported().find(|a| a.id == id);
+    let account = wanted.and_then(find)
+        .or_else(|| file.active.as_deref().and_then(find))
+        .or_else(|| supported().next())
+        .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
+    // Lo que el núcleo resuelva por ese id tiene que ser esta cuenta.
+    let resolved = core.find_account(&account.id).await?;
+    if resolved.id != account.id || resolved.kind != account.kind {
+        return Err(lcore::Error::AccountNotFound(account.id.clone()));
+    }
+    Ok(resolved)
+}
+
 /// Acciones de la UI contra el núcleo.
 pub struct CoreActions(pub Backend);
 
@@ -287,19 +306,7 @@ impl CoreActions {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let result = async {
-                let file = core.accounts().await?;
-                let supported = || file.accounts.iter()
-                    .filter(|a| a.kind != lcore::auth::AccountKind::Shard);
-                let find = |id: &str| supported().find(|a| a.id == id);
-                let account = opts.account.as_deref().and_then(find)
-                    .or_else(|| file.active.as_deref().and_then(find))
-                    .or_else(|| supported().next())
-                    .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
-                // El núcleo busca por nombre antes que por ID.
-                let resolved = core.find_account(&account.id).await?;
-                if resolved.id != account.id || resolved.kind != account.kind {
-                    return Err(lcore::Error::AccountNotFound(account.id.clone()));
-                }
+                let account = launch_account(&core, opts.account.as_deref()).await?;
                 opts.account = Some(account.id.clone());
                 core.launch(&id, opts).await
             }.await;
@@ -316,11 +323,6 @@ impl CoreActions {
 }
 
 impl Actions for CoreActions {
-    fn open_instance(&self, id: &str) {
-        // El detalle de la instancia llega en la fase 3.
-        tracing::info!(id, "abrir instancia: pendiente (fase 3)");
-    }
-
     fn play(&self, id: &str) {
         self.launch(id, LaunchOptions::default());
     }
@@ -330,26 +332,6 @@ impl Actions for CoreActions {
             instance_id,
             LaunchOptions { server: Some(address.to_owned()), account: account.map(str::to_owned), ..Default::default() },
         );
-    }
-
-    fn new_instance(&self) {
-        tracing::info!("nueva instancia: pendiente (fase 3)");
-    }
-
-    fn show_trash(&self) {
-        tracing::info!("papelera: pendiente (fase 3)");
-    }
-
-    fn accounts(&self) {
-        tracing::info!("cuentas: pendiente (fase 2)");
-    }
-
-    fn add_microsoft_account(&self) {
-        tracing::info!("cuenta de Microsoft: pendiente (fase 2)");
-    }
-
-    fn add_offline_account(&self) {
-        tracing::info!("cuenta offline: pendiente (fase 2)");
     }
 
     fn add_server(&self) {

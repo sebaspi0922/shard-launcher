@@ -1786,6 +1786,60 @@ async fn instala_un_modpack_de_curseforge() {
     assert_eq!(env.core.list_instances().await.unwrap().len(), before);
 }
 
+#[tokio::test]
+async fn curseforge_con_descarga_incorrecta_falla_y_limpia() {
+    let env = env().await;
+    env.core.set_curseforge_key("clave").await.unwrap();
+    mount_file(&env.server, "bueno.jar", b"bueno").await;
+    // Sirve más bytes de los que anuncia el manifiesto.
+    mount_file(&env.server, "malo.jar", b"contenido distinto").await;
+    let url = |n: &str| Some(format!("{}/files/{n}", env.server.uri()));
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            cf_file(100, 10, "bueno.jar", url("bueno.jar"), b"bueno"),
+            cf_file(200, 20, "malo.jar", url("malo.jar"), b"malo"),
+        ]})))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": 10, "slug": "a", "name": "A", "summary": "", "classId": 6},
+            {"id": 20, "slug": "b", "name": "B", "summary": "", "classId": 6},
+        ]})))
+        .mount(&env.server)
+        .await;
+    let manifest = serde_json::to_vec(&json!({
+        "minecraft": {"version": "1.20.1", "modLoaders": []},
+        "manifestType": "minecraftModpack", "manifestVersion": 1,
+        "name": "Pack CF", "overrides": "overrides",
+        "files": [
+            {"projectID": 10, "fileID": 100, "required": true},
+            {"projectID": 20, "fileID": 200, "required": true},
+        ],
+    }))
+    .unwrap();
+    let zip_path = env.dir.path().join("cf.zip");
+    std::fs::write(
+        &zip_path,
+        build_zip(&[("manifest.json", &manifest), ("overrides/a.txt", b"a")]),
+    )
+    .unwrap();
+
+    let err = env
+        .content
+        .install_curseforge_pack(&zip_path, None)
+        .await
+        .unwrap_err();
+    assert!(!err.to_string().is_empty());
+    assert!(env.core.list_instances().await.unwrap().is_empty());
+    let leftovers: Vec<_> = std::fs::read_dir(env.dir.path().join("instances"))
+        .map(|d| d.map(|e| e.unwrap().file_name()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
 // ---- Red real ----
 
 async fn real_endpoints_core() -> (Core, tempfile::TempDir) {
@@ -3198,4 +3252,5 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
 }
 
 mod hash_instalado;
+mod indice_huerfano;
 mod props;

@@ -53,6 +53,9 @@ impl Core {
         started_at: i64,
         seconds: u64,
     ) {
+        // Con el candado tomado `reconcile` aún la ve en memoria (se saca después)
+        // o ya encuentra el registro cerrado.
+        let _cierre = self.inner.sessions_lock.lock().await;
         let por_sumar = match self.close_launch_record(instance_id, pid, started_at, seconds).await {
             Ok(s) => s,
             Err(e) => {
@@ -166,6 +169,10 @@ impl Core {
     }
 
     async fn reconcile(&self, only: Option<&[String]>) -> Result<usize> {
+        // Entero bajo el candado: otra reconciliación o el vigilante que cierren
+        // la misma partida a la vez la sumarían dos veces. Cada registro se lee ya
+        // con él tomado.
+        let _cierre = self.inner.sessions_lock.lock().await;
         let mut closed = 0;
         for instance in self.list_instances().await? {
             if only.is_some_and(|ids| !ids.contains(&instance.id)) {
@@ -177,6 +184,8 @@ impl Core {
             if !record.running {
                 continue;
             }
+            #[cfg(test)]
+            tests::pausa(&self.instance_dir(&instance.id)?).await;
             // Las que vigila este proceso las cierra su tarea al terminar.
             if self
                 .inner
@@ -288,15 +297,31 @@ mod tests {
 
     #[cfg(unix)]
     fn juego_vivo(game_dir: &Path) -> Hijo {
-        // `; :` evita que el shell haga exec de sleep y pierda el argumento.
-        let child = Hijo(std::process::Command::new("sh").args(["-c", "sleep 30; :"]).arg(game_dir).spawn().unwrap());
-        // `spawn` vuelve antes de que el kernel publique los argumentos del exec:
-        // durante un instante la línea de comandos del hijo sale vacía.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !process_alive(child.0.id(), game_dir) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        child
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+        // Dice «listo» y se queda leyendo su entrada: sin hijos ni exec pendientes.
+        // En macOS, mientras un proceso arranca o hace fork, el kernel puede negar
+        // sus argumentos (EIO) y `process_alive` lo da por muerto; un `sleep` en
+        // primer plano lo provocaba a ratos, incluso tras haberlo visto vivo.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "echo listo; read _"])
+            .arg(game_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let salida = child.stdout.take().unwrap();
+        let hijo = Hijo(child);
+        let (avisa, listo) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut linea = String::new();
+            let _ = BufReader::new(salida).read_line(&mut linea);
+            let _ = avisa.send(linea);
+        });
+        let linea = listo.recv_timeout(std::time::Duration::from_secs(30)).expect("el juego no arrancó");
+        assert_eq!(linea.trim(), "listo");
+        assert!(process_alive(hijo.0.id(), game_dir), "el juego listo se ve vivo");
+        hijo
     }
 
     /// Escribe `logs/latest.log` con la fecha de modificación indicada.
@@ -668,6 +693,167 @@ mod tests {
             let i = a.get_instance(&id).await.unwrap();
             assert_eq!(i.playtime_seconds, 100, "vigilante_primero={vigilante_primero}");
             assert!(!a.last_launch(&id).await.unwrap().unwrap().running);
+        }
+    }
+
+    /// Dos reconciliaciones a la vez en este proceso (el sondeo de la UI y un
+    /// lanzamiento) ven la misma partida muerta: su tiempo entra una sola vez.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn dos_reconciliaciones_a_la_vez_suman_una_sola_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        for n in 0..50 {
+            let id = nueva_instancia(&core, &format!("X{n}")).await;
+            let started = now_secs() - 600;
+            core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+            log_con_mtime(&core, &id, started + 100);
+
+            let ids = [id.clone()];
+            let (a, b) = tokio::join!(core.reconcile_sessions(), core.reconcile_instances(&ids));
+            assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100, "vuelta {n}");
+            assert_eq!(a.unwrap() + b.unwrap(), 1, "vuelta {n}: se cierra una vez");
+        }
+    }
+
+    /// Parada de un test en `reconcile`, tras leer el registro abierto de la
+    /// instancia y antes de mirar si su partida sigue en memoria.
+    struct Pausa {
+        llego: tokio::sync::oneshot::Sender<()>,
+        sigue: tokio::sync::oneshot::Receiver<()>,
+    }
+
+    /// Por carpeta de instancia: cada test usa la suya y no frena a los demás.
+    static PAUSAS: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) async fn pausa(dir: &Path) {
+        let pausa = {
+            let mut pausas = PAUSAS.lock().unwrap();
+            pausas.iter().position(|(d, _)| d == dir).map(|i| pausas.swap_remove(i).1)
+        };
+        if let Some(p) = pausa {
+            let _ = p.llego.send(());
+            let _ = p.sigue.await;
+        }
+    }
+
+    /// El vigilante cierra la partida y la saca de memoria justo después de que
+    /// una reconciliación lea su registro abierto: el tiempo entra una sola vez.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn el_vigilante_y_una_reconciliacion_a_la_vez_suman_una_sola_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        log_con_mtime(&core, &id, started + 100);
+        en_memoria(&core, 1, &id).await;
+        let (llego, llego_rx) = tokio::sync::oneshot::channel();
+        let (sigue_tx, sigue) = tokio::sync::oneshot::channel();
+        PAUSAS.lock().unwrap().push((core.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
+
+        let reconcilia = tokio::spawn({
+            let (core, ids) = (core.clone(), [id.clone()]);
+            async move { core.reconcile_instances(&ids).await.unwrap() }
+        });
+        llego_rx.await.unwrap();
+        let mut vigilante = tokio::spawn({
+            let (core, id) = (core.clone(), id.clone());
+            async move {
+                core.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+                core.inner.games.lock().await.remove(&1);
+            }
+        });
+        // Si nada lo frena, el vigilante termina aquí; si espera a la
+        // reconciliación, termina después.
+        let termino = tokio::time::timeout(std::time::Duration::from_millis(300), &mut vigilante).await;
+        sigue_tx.send(()).unwrap();
+        reconcilia.await.unwrap();
+        match termino {
+            Ok(r) => r.unwrap(),
+            Err(_) => vigilante.await.unwrap(),
+        }
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
+        assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
+    }
+
+    /// Quién cierra la partida en este proceso.
+    #[derive(Debug, Clone, Copy)]
+    enum Cierre {
+        /// `reconcile_sessions` (arranque, lanzamiento).
+        Todas,
+        /// `reconcile_instances` (sondeo de la UI, lanzamiento).
+        Instancia,
+        /// La tarea que vigila el juego: cierra y luego lo saca de memoria.
+        Vigilante,
+    }
+
+    /// De 2 a 6 cierres; como mucho un vigilante, que solo hay uno por partida.
+    fn cierres() -> impl proptest::strategy::Strategy<Value = Vec<Cierre>> {
+        use proptest::prelude::*;
+        (proptest::collection::vec(any::<bool>(), 2..=6), proptest::option::of(0..6usize)).prop_map(
+            |(todas, vigilante)| {
+                let mut v: Vec<_> =
+                    todas.into_iter().map(|t| if t { Cierre::Todas } else { Cierre::Instancia }).collect();
+                if let Some(k) = vigilante {
+                    let k = k % v.len();
+                    v[k] = Cierre::Vigilante;
+                }
+                v
+            },
+        )
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(32))]
+
+        /// Varias tareas de este proceso cierran a la vez la misma partida
+        /// muerta: el tiempo de juego sube una sola vez.
+        #[test]
+        fn cierres_a_la_vez_suman_una_sola_vez(cierres in cierres()) {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core_vacio(dir.path()).await;
+                let id = nueva_instancia(&core, "X").await;
+                let started = now_secs() - 600;
+                core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+                log_con_mtime(&core, &id, started + 100);
+                if cierres.iter().any(|c| matches!(c, Cierre::Vigilante)) {
+                    en_memoria(&core, 1, &id).await;
+                }
+                let salida = Arc::new(tokio::sync::Barrier::new(cierres.len()));
+                let tareas: Vec<_> = cierres
+                    .iter()
+                    .map(|&c| {
+                        let (core, id, salida) = (core.clone(), id.clone(), salida.clone());
+                        tokio::spawn(async move {
+                            salida.wait().await;
+                            match c {
+                                Cierre::Todas => {
+                                    core.reconcile_sessions().await.unwrap();
+                                }
+                                Cierre::Instancia => {
+                                    core.reconcile_instances(&[id]).await.unwrap();
+                                }
+                                Cierre::Vigilante => {
+                                    core.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+                                    core.inner.games.lock().await.remove(&1);
+                                }
+                            }
+                        })
+                    })
+                    .collect();
+                for t in tareas {
+                    t.await.unwrap();
+                }
+                proptest::prop_assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
+                proptest::prop_assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
+                Ok(())
+            })?;
         }
     }
 

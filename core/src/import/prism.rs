@@ -19,7 +19,7 @@ use super::common::{
 use crate::fsutil::{blocking, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings,
+    WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -323,6 +323,8 @@ pub struct PrismReport {
 struct InstWork {
     info: PrismInstanceInfo,
     new_id: String,
+    /// Slug del nombre, del que salió `new_id` (`base` o `base-N`).
+    base: String,
     original_id: String,
     tree: Tree,
 }
@@ -352,9 +354,17 @@ impl Core {
         let mut outcome = Ok(());
         for iw in work {
             match self.import_prism_instance(&iw, &progress).await {
-                Ok(copied) => {
+                Ok((id, copied)) => {
                     report.copied_files += copied;
-                    report.imported.push(iw.new_id.clone());
+                    // El id puede diferir del previsto si otro lo ocupó mientras tanto.
+                    if let Some(p) = report
+                        .instances
+                        .iter_mut()
+                        .find(|p| p.skipped_reason.is_none() && p.source_dir == iw.info.dir)
+                    {
+                        p.new_id.clone_from(&id);
+                    }
+                    report.imported.push(id);
                 }
                 Err(e) => {
                     outcome = Err(e);
@@ -366,15 +376,20 @@ impl Core {
         outcome.map(|()| report)
     }
 
-    /// Si falla borra lo creado: el `instance.json` va el último, así que una
-    /// importación a medias nunca aparece en el listado.
-    async fn import_prism_instance(&self, iw: &InstWork, progress: &Arc<Progress>) -> Result<u64> {
-        let inst_dir = self.paths().instance_dir(&iw.new_id)?;
+    /// Copia la instancia a una carpeta oculta y la coloca con el id previsto (o el siguiente
+    /// libre); devuelve su id y los archivos copiados. Si se corta o falla a medias no queda
+    /// ninguna carpeta que ocupe el id. Al fallar borra la oculta, que es solo suya.
+    async fn import_prism_instance(
+        &self,
+        iw: &InstWork,
+        progress: &Arc<Progress>,
+    ) -> Result<(String, u64)> {
+        let staged = self.import_staging_dir().await?;
         let result = self
-            .import_prism_instance_inner(iw, progress, &inst_dir)
+            .import_prism_instance_inner(iw, progress, &staged)
             .await;
         if result.is_err() {
-            let _ = tokio::fs::remove_dir_all(&inst_dir).await;
+            let _ = tokio::fs::remove_dir_all(&staged).await;
         }
         result
     }
@@ -383,9 +398,9 @@ impl Core {
         &self,
         iw: &InstWork,
         progress: &Arc<Progress>,
-        inst_dir: &Path,
-    ) -> Result<u64> {
-        let game_dst = inst_dir.join("game");
+        staged: &Path,
+    ) -> Result<(String, u64)> {
+        let game_dst = staged.join("game");
         let copied = match &iw.info.game_dir {
             Some(src) => {
                 let (src, tree, dst, prog) = (
@@ -407,7 +422,7 @@ impl Core {
         let info = &iw.info;
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
-            id: iw.new_id.clone(),
+            id: String::new(),
             name: info.name.clone(),
             game: info.game.clone().ok_or_else(|| {
                 Error::InvalidInput(format!("{}: sin versión de Minecraft", info.folder))
@@ -432,8 +447,10 @@ impl Core {
                 original_id: iw.original_id.clone(),
             }),
         };
-        self.save_instance(&instance).await?;
-        Ok(copied)
+        let instance = self
+            .place_imported(staged, &iw.new_id, &iw.base, instance)
+            .await?;
+        Ok((instance.id, copied))
     }
 }
 
@@ -527,6 +544,7 @@ fn plan(
         planned.bytes = tree.bytes;
         work.push(InstWork {
             new_id: planned.new_id.clone(),
+            base: slugify(&inst.name),
             original_id,
             info: inst,
             tree,
@@ -534,6 +552,205 @@ fn plan(
         report.instances.push(planned);
     }
     Ok((report, work))
+}
+
+#[cfg(test)]
+mod no_pisa {
+    //! Una importación solo escribe (y solo borra) en la carpeta que reservó
+    //! ella misma. El plan se calcula antes de copiar y la copia puede tardar
+    //! minutos: mientras tanto el usuario puede crear una instancia con el id
+    //! que el plan tenía previsto.
+
+    use std::collections::BTreeMap;
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::Options;
+    use crate::instance::NewInstance;
+    use crate::proptest_util::config;
+    use crate::secrets::MemoryStore;
+
+    fn escribir(path: &Path, contenido: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contenido).unwrap();
+    }
+
+    /// Origen de Prism con una instancia por carpeta; cada una con un mod.
+    fn origen(raiz: &Path, carpetas: &[&str]) {
+        for c in carpetas {
+            let dir = raiz.join("instances").join(c);
+            escribir(&dir.join("instance.cfg"), &format!("name={c}\n"));
+            escribir(
+                &dir.join("mmc-pack.json"),
+                r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}],"formatVersion":1}"#,
+            );
+            escribir(&dir.join(".minecraft/mods/a.jar"), "a");
+            escribir(&dir.join(".minecraft/options.txt"), "fov:70");
+        }
+    }
+
+    async fn abrir(dir: &Path) -> Core {
+        Core::open(Options {
+            data_dir: Some(dir.to_path_buf()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap()
+    }
+
+    fn game() -> GameVersion {
+        GameVersion {
+            mc: "1.21".into(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+        }
+    }
+
+    fn run<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    /// Plan hecho; luego el usuario crea instancias con `nombres` (con una marca
+    /// propia en `game/`); después se ejecuta la importación con el plan viejo.
+    /// Con `rompe`, a la última instancia le falta un archivo que el plan daba
+    /// por bueno, así que su copia falla.
+    ///
+    /// Comprueba que las instancias del usuario no cambian, que los ids
+    /// resultantes no se repiten y que cada importada existe con su contenido.
+    async fn caso(carpetas: &[&str], nombres: &[String], rompe: bool) -> Result<(), String> {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join("origen"), tmp.path().join("data"));
+        origen(&src, carpetas);
+        let core = abrir(&data).await;
+
+        let opts = PrismImport {
+            source: src.clone(),
+            instances: Vec::new(),
+            force: false,
+            dry_run: false,
+        };
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (_, work) = blocking(move || plan(&job, &paths, &HashMap::new()))
+            .await
+            .unwrap();
+        if rompe {
+            let ultima = work.last().unwrap();
+            fs::remove_file(ultima.info.game_dir.as_ref().unwrap().join("mods/a.jar")).unwrap();
+        }
+
+        // Lo que el usuario crea mientras tanto.
+        let mut suyas: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for n in nombres {
+            let i = core
+                .create_instance(NewInstance {
+                    name: n.clone(),
+                    game: game(),
+                })
+                .await
+                .unwrap();
+            escribir(
+                &core.instance_dir(&i.id).unwrap().join("game/marca.txt"),
+                &i.id,
+            );
+            let json = fs::read(core.instance_dir(&i.id).unwrap().join("instance.json")).unwrap();
+            suyas.insert(i.id, json);
+        }
+
+        let progress = Arc::new(Progress::new(core.inner.events.clone(), 0));
+        let mut importadas = Vec::new();
+        let mut fallo = false;
+        for iw in &work {
+            match core.import_prism_instance(iw, &progress).await {
+                Ok((id, _)) => importadas.push(id),
+                Err(_) => {
+                    fallo = true;
+                    break;
+                }
+            }
+        }
+        if fallo != rompe {
+            return Err(format!("fallo={fallo}, se esperaba {rompe}"));
+        }
+
+        for (id, json) in &suyas {
+            let dir = core.instance_dir(id).unwrap();
+            if fs::read(dir.join("instance.json")).ok().as_ref() != Some(json) {
+                return Err(format!("instance.json de {id} cambió o desapareció"));
+            }
+            if fs::read_to_string(dir.join("game/marca.txt"))
+                .ok()
+                .as_deref()
+                != Some(id)
+            {
+                return Err(format!("la marca de {id} cambió o desapareció"));
+            }
+            if dir.join("game/mods/a.jar").exists() || dir.join("game/options.txt").exists() {
+                return Err(format!("{id} recibió archivos de la importación"));
+            }
+        }
+        let ids: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        let unicos: HashSet<_> = ids.iter().collect();
+        if unicos.len() != ids.len() {
+            return Err(format!("ids repetidos: {ids:?}"));
+        }
+        if ids.len() != suyas.len() + importadas.len() {
+            return Err(format!("{ids:?} no son {} + {importadas:?}", suyas.len()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn el_id_del_plan_ya_lo_tiene_otra_instancia() {
+        run(async {
+            caso(&["Mundo", "Otra"], &["Mundo".to_owned()], false)
+                .await
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
+        run(async {
+            caso(&["Mundo"], &["Mundo".to_owned()], true).await.unwrap();
+        });
+    }
+
+    proptest! {
+        #![proptest_config(config(12))]
+
+        /// Nombres que chocan al pasar a id (`Mi Mundo`, `mi-mundo`, `MI_MUNDO`):
+        /// con cualquier mezcla de instancias creadas entre el plan y la copia,
+        /// ninguna cambia y no hay ids repetidos.
+        #[test]
+        fn creadas_entre_el_plan_y_la_copia(
+            carpetas in prop::sample::subsequence(
+                vec!["Mi Mundo", "mi-mundo", "MI_MUNDO", "Otra", "Mundo 2"], 1..=4),
+            nombres in prop::collection::vec(
+                prop::sample::select(vec![
+                    "Mi Mundo", "mi-mundo", "MI_MUNDO", "mi mundo 2", "otra", "Mundo-2", "Mundo",
+                ]),
+                0..4,
+            ),
+            rompe in any::<bool>(),
+        ) {
+            let nombres: Vec<String> = nombres.into_iter().map(str::to_owned).collect();
+            let r = run(caso(&carpetas, &nombres, rompe));
+            prop_assert!(r.is_ok(), "{}", r.unwrap_err());
+        }
+    }
 }
 
 #[cfg(test)]

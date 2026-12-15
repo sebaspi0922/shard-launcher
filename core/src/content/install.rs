@@ -223,6 +223,56 @@ async fn check_update(game_dir: &Path, update: &UpdateAvailable) -> Result<Updat
     })
 }
 
+/// ¿Está el archivo de la entrada en disco, activo o `.disabled`?
+async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
+    let Some(kind) = ContentKind::parse(&entry.kind) else {
+        return false;
+    };
+    let Ok(path) = content_path(game_dir, kind, &entry.file) else {
+        return false;
+    };
+    for p in [path.clone(), disabled_path(&path)] {
+        if tokio::fs::try_exists(&p).await.unwrap_or(false) {
+            return true;
+        }
+    }
+    false
+}
+
+/// ¿Está el proyecto instalado de verdad? No basta la entrada de `content.json`:
+/// su archivo (activo o `.disabled`) tiene que estar en disco. Una entrada
+/// huérfana (archivo borrado a mano) se ignora y la instalación la sustituye.
+async fn installed_on_disk(
+    game_dir: &Path,
+    index: &super::ContentIndex,
+    source: &str,
+    project_id: &str,
+) -> bool {
+    for entry in index.files_of(source, project_id) {
+        if entry_on_disk(game_dir, entry).await {
+            return true;
+        }
+    }
+    false
+}
+
+/// Entradas (tipo, archivo) del proyecto cuyo archivo no está en disco: al
+/// instalarlo se quitan para que no queden dos entradas del mismo proyecto.
+async fn orphan_entries(
+    game_dir: &Path,
+    index: &super::ContentIndex,
+    source: &str,
+    project_id: &str,
+) -> Vec<(String, String)> {
+    let mut orphans = Vec::new();
+    for entry in index.files_of(source, project_id) {
+        if !entry_on_disk(game_dir, entry).await {
+            orphans.push((entry.kind.clone(), entry.file.clone()));
+        }
+    }
+    orphans
+}
+
 async fn check_dest(dest: &Path, expected_sha1: Option<&str>) -> Result<DestState> {
     for (path, disabled) in [(dest.to_path_buf(), false), (disabled_path(dest), true)] {
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
@@ -424,7 +474,18 @@ impl Content {
                         )
                     })
                     .collect();
+                // Las entradas huérfanas de esos proyectos (otro nombre de archivo
+                // que la versión nueva) se quitan; `upsert` solo sustituye por nombre.
+                let mut orphans = Vec::new();
+                for p in &plan.planned {
+                    orphans.extend(
+                        orphan_entries(&game_dir, &index, source.as_str(), &p.project.id).await,
+                    );
+                }
                 update_index(&index_path, |idx| {
+                    for (kind, file) in &orphans {
+                        idx.remove(kind, file);
+                    }
                     for e in entries {
                         idx.upsert(e);
                     }
@@ -485,7 +546,7 @@ impl Content {
             });
             return Ok(());
         }
-        if index.has_project(source.as_str(), &project.id) {
+        if installed_on_disk(game_dir, index, source.as_str(), &project.id).await {
             let reason = if root {
                 "ya instalado; para cambiar de versión usa las actualizaciones"
             } else {
