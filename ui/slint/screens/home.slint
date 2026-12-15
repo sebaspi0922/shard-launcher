@@ -10,7 +10,7 @@ import { Fmt } from "../fmt.slint";
 import { Txt, Para, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { EmptyState, ErrorNote, LaunchFailureNote, LaunchFailure } from "../components/feedback.slint";
-import { Panel, Tag, Overline, TonalIconButton, TipArea, TipSide } from "../components/common.slint";
+import { Panel, Tag, Overline, TonalIconButton, TipArea, TipSide, PingBars } from "../components/common.slint";
 import { PlayerAvatar, AccountChip } from "../components/shell.slint";
 import { InstanceIcon, InstanceItem, LoadState } from "instances.slint";
 
@@ -25,7 +25,6 @@ export struct ServerItem {
     online: bool,
     // Favicon del servidor o, si no hay, paisaje generado con la dirección.
     icon: image,
-    has-favicon: bool,
     // Entrar: tiene instancia, no está ocupada ni en juego.
     can-join: bool,
     busy: bool,
@@ -127,23 +126,6 @@ component RecentCard inherits ListCell {
             alignment: center;
             MiniPlay { state: root.item.launch; clicked => { root.play(); } }
         }
-    }
-}
-
-// Barras de señal (PingBars).
-component PingBars inherits Rectangle {
-    in property <int> level;
-    in property <bool> online;
-    property <color> on: !online ? Palette.text-muted : level >= 3 ? Palette.success : level == 2 ? Palette.warning : Palette.danger;
-    width: 4 * 3.5px + 3 * 2px;
-    height: 14px;
-    for i in 4: Rectangle {
-        x: i * 5.5px;
-        y: parent.height - self.height;
-        width: 3.5px;
-        height: 5px + i * 3px;
-        border-radius: 1px;
-        background: i < root.level ? root.on : Palette.surface3;
     }
 }
 
