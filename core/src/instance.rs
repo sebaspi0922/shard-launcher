@@ -727,6 +727,9 @@ fn trash_deleted_at(trash_id: &str) -> Option<i64> {
 }
 
 #[cfg(test)]
+mod ida_y_vuelta;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Options;
