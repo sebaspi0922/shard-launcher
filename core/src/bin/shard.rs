@@ -3759,16 +3759,61 @@ mod codigos_de_salida {
         ]
     }
 
+    /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
+    /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
+    /// `errores()` (o en el test de `auth`).
+    const VARIANTES: usize = 22;
+
+    fn numero(e: &Error) -> usize {
+        match e {
+            Error::Io { .. } => 0,
+            Error::Json { .. } => 1,
+            Error::Network(_) => 2,
+            Error::HttpStatus { .. } => 3,
+            Error::Offline { .. } => 4,
+            Error::InvalidPath(_) => 5,
+            Error::Secrets(_) => 6,
+            Error::Auth(_) => 7,
+            Error::HashMismatch { .. } => 8,
+            Error::VersionNotFound(_) => 9,
+            Error::JavaRequired { .. } => 10,
+            Error::GameAlreadyRunning => 11,
+            Error::InstanceRunning(_) => 12,
+            Error::InstanceNotFound(_) => 13,
+            Error::AmbiguousInstance { .. } => 14,
+            Error::AccountNotFound(_) => 15,
+            Error::CurseForgeKeyMissing => 16,
+            Error::UpdateRejected(_) => 17,
+            Error::InvalidInput(_) => 18,
+            Error::SignatureInvalid { .. } => 19,
+            Error::HorizonIncompatible(_) => 20,
+            Error::HorizonPrepareFailed(_) => 21,
+        }
+    }
+
     #[test]
     fn el_codigo_de_salida_de_cada_error_es_el_de_la_tabla() {
         let tabla = tabla();
         let mut vistos = Vec::new();
+        // `Auth` se prueba aparte, con una instancia de cada error de cuenta.
+        let mut numeros =
+            std::collections::BTreeSet::from([numero(&Error::Auth(AuthError::MicrosoftRequired))]);
         for e in errores() {
+            assert!(
+                numeros.insert(numero(&e)),
+                "variante repetida: {}",
+                e.kind()
+            );
             // Los de `auth` van juntos en una fila (con `microsoft_required`).
             let esperado = tabla.get(e.kind()).copied();
             assert_eq!(esperado, Some(exit_code(&e)), "{}: {e}", e.kind());
             vistos.push(e.kind().to_owned());
         }
+        assert_eq!(
+            numeros,
+            (0..VARIANTES).collect(),
+            "falta una variante de Error en errores()"
+        );
         // La tabla no nombra errores que no existan (salvo `auth` y `clap`, que son familias).
         for nombre in tabla.keys() {
             let familia = matches!(nombre.as_str(), "auth" | "clap" | "microsoft_required");

@@ -299,6 +299,13 @@ fn actualizar_hace_backup_antes_de_tocar_los_mods() {
                 }
             }
             prop_assert_eq!(a.resultado.is_ok(), fallo.is_none());
+            if let Ok(informe) = &a.resultado {
+                // El informe (lo que enseña la CLI) nombra el backup que se hizo.
+                prop_assert_eq!(
+                    informe.backup.as_ref().map(|b| &b.id),
+                    a.backup.as_ref().map(|b| &b.id)
+                );
+            }
             Ok(())
         })
         .unwrap();
@@ -351,13 +358,39 @@ const ULTIMOS: [&str; 10] = [
     "CON.mrpack",
 ];
 
-fn url() -> impl Strategy<Value = String> {
+/// Ruta de la URL (con `/` delante): el último trozo puede ser raro.
+fn ruta() -> impl Strategy<Value = String> {
     (
         prop::sample::select(&["p", "a/b", "x%20y", "ñ"][..]),
         prop::sample::select(&ULTIMOS[..]),
-        prop::sample::select(&["", "?v=1", "?v=2"][..]),
     )
-        .prop_map(|(a, b, q)| format!("/{a}/{b}{q}"))
+        .prop_map(|(a, b)| format!("/{a}/{b}"))
+}
+
+/// Parámetros de la URL: sin ellos, con otro valor o con un token firmado.
+const QUERIES: [&str; 4] = ["", "?v=1", "?v=2", "?token=abc"];
+
+fn query() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(&QUERIES[..])
+}
+
+fn url() -> impl Strategy<Value = String> {
+    (ruta(), query()).prop_map(|(r, q)| format!("{r}{q}"))
+}
+
+/// De una a tres rutas, cada una con de una a cuatro queries: casi siempre hay
+/// URL que solo se distinguen por la query.
+fn urls() -> impl Strategy<Value = Vec<String>> {
+    (
+        prop::collection::btree_set(ruta(), 1..3),
+        prop::collection::btree_set(query(), 1..4),
+    )
+        .prop_map(|(rutas, queries)| {
+            rutas
+                .iter()
+                .flat_map(|r| queries.iter().map(move |q| format!("{r}{q}")))
+                .collect()
+        })
 }
 
 fn paquete_valido() -> Vec<u8> {
@@ -379,14 +412,15 @@ enum Paso {
 }
 
 /// Con cualquier secuencia de vistas previas e instalaciones de varias URL (que
-/// pueden acabar en el mismo nombre de archivo): cada URL se baja una sola vez
+/// pueden acabar en el mismo nombre de archivo o distinguirse solo por la query,
+/// como las firmadas con `?token=`): cada URL se baja una sola vez
 /// mientras no se instale, y lo instalado no deja nada en la caché.
 #[test]
 fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
     let rt = runtime();
     let estrategia = (
-        prop::collection::btree_set(url(), 1..4),
-        prop::collection::vec((0usize..3, any::<bool>()), 1..7),
+        urls(),
+        prop::collection::vec((0usize..6, any::<bool>()), 1..9),
     );
     TestRunner::new(config(16))
         .run(&estrategia, |(urls, pasos)| {
@@ -479,9 +513,12 @@ fn la_cache_de_modpacks_solo_borra_lo_que_pasa_de_24_horas() {
     let rt = runtime();
     // Minutos; sin el margen de ±10 min alrededor de las 24 h, que el reloj no perdona.
     let edad = prop_oneof![0u64..1430, 1450u64..14_400];
+    // Nombres válidos en Windows: sin punto ni espacio al final (Win32 los recorta) y
+    // sin los reservados (con, nul, aux, prn, com1, lpt1…), que no empiezan por «m».
+    let nombre = "m[a-z0-9_-]{0,5}[a-z0-9](\\.[a-z0-9]{1,3})?";
     let estrategia = (
-        prop::collection::btree_map("[a-z0-9][a-z0-9._-]{0,7}", edad, 0..8),
-        prop::collection::btree_map("[a-z0-9][a-z0-9._-]{0,7}", 0u64..14_400, 0..3),
+        prop::collection::btree_map(nombre, edad, 0..8),
+        prop::collection::btree_map(nombre, 0u64..14_400, 0..3),
     );
     TestRunner::new(config(16))
         .run(&estrategia, |(en_cache, fuera)| {

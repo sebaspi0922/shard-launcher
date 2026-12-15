@@ -52,7 +52,8 @@ async fn instance(core: &Core, name: &str) -> String {
 
 #[cfg(unix)]
 mod enlaces {
-    use std::collections::{BTreeSet, HashSet};
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
+    use std::io::Read;
     use std::os::unix::fs::symlink;
 
     use super::*;
@@ -61,6 +62,7 @@ mod enlaces {
     /// la raíz, `*.tmp` en cualquier sitio.
     const DIRS: [&str; 6] = ["a", "b", "c", "logs", "crash-reports", "x.tmp"];
     const FILES: [&str; 4] = ["f", "g", "h.tmp", "logs"];
+    const EXCLUIDOS: [&str; 2] = ["logs", "crash-reports"];
 
     fn ruta(nombres: &'static [&'static str]) -> impl Strategy<Value = String> {
         prop::collection::vec(prop::sample::select(nombres), 1..=3).prop_map(|v| v.join("/"))
@@ -80,8 +82,12 @@ mod enlaces {
 
     #[derive(Debug, Clone)]
     enum Destino {
-        /// Una carpeta real de cualquier árbol (la raíz de `game/`, un antecesor, un hermano, otro árbol).
+        /// Una carpeta real de `game/` (la raíz incluida) o de un árbol externo.
         Dir(usize),
+        /// Una carpeta de un árbol fuera de `game/` (la que da más juego).
+        Externo(usize),
+        /// Un antecesor de `game/`: la carpeta de la instancia, `instances/` o la de datos.
+        Antecesor(usize),
         /// Un archivo real de cualquier árbol.
         Archivo(usize),
         Roto,
@@ -91,7 +97,9 @@ mod enlaces {
 
     fn destino() -> impl Strategy<Value = Destino> {
         prop_oneof![
-            5 => (0usize..64).prop_map(Destino::Dir),
+            2 => (0usize..64).prop_map(Destino::Dir),
+            5 => (0usize..64).prop_map(Destino::Externo),
+            2 => (0usize..3).prop_map(Destino::Antecesor),
             2 => (0usize..64).prop_map(Destino::Archivo),
             1 => Just(Destino::Roto),
             2 => (0usize..64).prop_map(Destino::Enlace),
@@ -136,18 +144,20 @@ mod enlaces {
         (dirs, files)
     }
 
-    /// Lo que el backup tiene que contener, sin recorrer como él: la clausura de
-    /// carpetas alcanzables desde la raíz (carpetas reales y enlaces a carpetas
-    /// fuera de `game/`, que no sean un antecesor de la raíz) y sus archivos.
-    fn esperados(root: &Path) -> BTreeSet<PathBuf> {
+    /// Contenido de los archivos que tiene que llevar el backup, sin recorrer como
+    /// él: la clausura de carpetas alcanzables desde la raíz (carpetas reales y
+    /// enlaces a carpetas fuera de `game/` que no sean un antecesor de la raíz) y
+    /// sus archivos (los enlaces a archivos, solo si apuntan dentro de `game/`).
+    /// Cada archivo del test tiene un contenido propio (su ruta), así que el
+    /// contenido lo identifica.
+    fn esperados(root: &Path) -> BTreeSet<Vec<u8>> {
         let mut vistas: HashSet<PathBuf> = HashSet::from([root.to_path_buf()]);
         let mut pendientes = vec![root.to_path_buf()];
         let mut archivos = BTreeSet::new();
         while let Some(dir) = pendientes.pop() {
             for h in fs::read_dir(&dir).unwrap().flatten() {
                 let nombre = h.file_name().to_string_lossy().into_owned();
-                if (dir == root && EXCLUDED_TOP_LEVEL.contains(&nombre.as_str()))
-                    || nombre.ends_with(".tmp")
+                if (dir == root && EXCLUIDOS.contains(&nombre.as_str())) || nombre.ends_with(".tmp")
                 {
                     continue;
                 }
@@ -167,115 +177,195 @@ mod enlaces {
                         pendientes.push(destino);
                     }
                 } else if meta.is_file() && (!es_enlace || destino.starts_with(root)) {
-                    archivos.insert(destino);
+                    archivos.insert(fs::read(&destino).unwrap());
                 }
             }
         }
         archivos
     }
 
-    proptest! {
-        #![proptest_config(config(48))]
-
-        /// Con cualquier mezcla de enlaces (a carpetas de otros discos, a antecesores y
-        /// a la raíz, a hermanos, a otros enlaces, rotos, a archivos dentro y fuera, repetidos)
-        /// recoger `game/` termina bien, solo da nombres únicos bajo `game/`, no se
-        /// deja ningún archivo alcanzable (los mundos de un `saves` enlazado a otro disco),
-        /// no entra dos veces en la misma carpeta enlazada y no lleva enlaces a archivos de fuera.
-        #[test]
-        fn recoger_game_sigue_los_enlaces_a_carpetas_externas(
-            juego in arbol(),
-            externos in prop::collection::vec(arbol(), 0..4),
-            enlaces in prop::collection::vec((0usize..64, destino()), 0..8),
-        ) {
-            let tmp = tempfile::tempdir().unwrap();
-            let tmp_real = fs::canonicalize(tmp.path()).unwrap();
-            let game = tmp_real.join("game");
-            let (mut dirs, mut files) = crear(&game, &juego.0, &juego.1);
-            for (i, (d, f)) in externos.iter().enumerate() {
-                let (d, f) = crear(&tmp_real.join(format!("ext{i}")), d, f);
-                dirs.extend(d);
-                files.extend(f);
-            }
-            let mut creados: Vec<PathBuf> = Vec::new();
-            for (n, (donde, dest)) in enlaces.iter().enumerate() {
-                let sitio = dirs[donde % dirs.len()].join(format!("lk{n}"));
-                let objetivo = match dest {
-                    Destino::Dir(i) => dirs[i % dirs.len()].clone(),
-                    Destino::Archivo(i) if !files.is_empty() => files[i % files.len()].clone(),
-                    Destino::Enlace(i) if !creados.is_empty() => creados[i % creados.len()].clone(),
-                    _ => tmp_real.join("no-existe"),
-                };
-                symlink(objetivo, &sitio).unwrap();
-                creados.push(sitio);
-            }
-
-            let mut items = Vec::new();
-            let r = collect_game_items(&game, &mut items);
-            prop_assert!(r.is_ok(), "{:?}", r.err());
-
-            // Nombres únicos, bajo `game/`, limpios.
-            let mut nombres = HashSet::new();
-            for it in &items {
-                prop_assert!(nombres.insert(it.name.clone()), "nombre repetido: {}", it.name);
-                let sin = it.name.trim_end_matches('/');
-                let segs: Vec<&str> = sin.split('/').collect();
-                prop_assert_eq!(segs[0], "game");
-                prop_assert!(segs.len() > 1, "{}", it.name);
-                for s in &segs {
-                    prop_assert!(!s.is_empty() && *s != "..", "segmento raro en {}", it.name);
-                    prop_assert!(!s.ends_with(".tmp"), "{}", it.name);
-                }
-                prop_assert!(!EXCLUDED_TOP_LEVEL.contains(&segs[1]), "{}", it.name);
-            }
-
-            // Todo lo real de `game/` (salvo lo excluido) entra con su nombre.
-            for d in &dirs {
-                let Ok(rel) = d.strip_prefix(&game) else { continue };
-                let rel = path_to_slash(rel);
-                if rel.is_empty() || rel.split('/').any(|s| s.ends_with(".tmp")) || EXCLUDED_TOP_LEVEL.contains(&rel.split('/').next().unwrap()) {
-                    continue;
-                }
-                prop_assert!(nombres.contains(&format!("game/{rel}/")), "falta la carpeta {rel}");
-            }
-
-            // Cada archivo alcanzable está, y no hay archivos fuera de game/ que no se alcancen por carpeta.
-            let tiene: BTreeSet<PathBuf> = items
-                .iter()
-                .filter(|i| matches!(i.kind, ItemKind::File { .. }))
-                .map(|i| fs::canonicalize(&i.abs).unwrap())
-                .collect();
-            for f in esperados(&game) {
-                prop_assert!(tiene.contains(&f), "falta {}", f.display());
-            }
-            let esperado = esperados(&game);
-            for f in &tiene {
-                prop_assert!(
-                    esperado.contains(f) || f.starts_with(&game),
-                    "sobra {}", f.display()
-                );
-            }
-
-            // Un enlace a archivo solo entra si apunta dentro de `game/`; una carpeta enlazada, una vez.
-            let mut destinos = HashSet::new();
-            for it in &items {
-                let es_enlace = fs::symlink_metadata(&it.abs).unwrap().file_type().is_symlink();
-                if !es_enlace {
-                    continue;
-                }
-                let destino = fs::canonicalize(&it.abs).unwrap();
-                match it.kind {
-                    ItemKind::File { .. } => {
-                        prop_assert!(destino.starts_with(&game), "enlace a un archivo de fuera: {}", it.name)
-                    }
-                    ItemKind::Dir => {
-                        prop_assert!(!destino.starts_with(&game), "enlace a una carpeta de game/: {}", it.name);
-                        prop_assert!(!game.starts_with(&destino), "enlace a un antecesor: {}", it.name);
-                        prop_assert!(destinos.insert(destino), "carpeta enlazada dos veces: {}", it.name);
-                    }
-                }
-            }
+    /// Lo que trae el zip del backup: nombre → contenido (`None` = carpeta).
+    fn leer_zip(zip: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+        let mut zip = zip::ZipArchive::new(fs::File::open(zip).unwrap()).unwrap();
+        let mut out = BTreeMap::new();
+        for i in 0..zip.len() {
+            let mut f = zip.by_index(i).unwrap();
+            let nombre = f.name().unwrap().into_owned();
+            let contenido = f.is_file().then(|| {
+                let mut buf = Vec::new();
+                f.read_to_end(&mut buf).unwrap();
+                buf
+            });
+            assert!(
+                out.insert(nombre.clone(), contenido).is_none(),
+                "{nombre} dos veces"
+            );
         }
+        out
+    }
+
+    /// Con cualquier mezcla de enlaces (a carpetas de otros discos, a antecesores de
+    /// `game/`, a la raíz, a hermanos, a otros enlaces, rotos, a archivos dentro y fuera,
+    /// repetidos) hacer un backup termina bien y el zip: solo tiene nombres limpios bajo
+    /// `game/`, trae todo lo alcanzable (los mundos de un `saves` enlazado a otro disco)
+    /// y nada más, no entra dos veces en la misma carpeta enlazada y no lleva enlaces a
+    /// archivos de fuera.
+    #[test]
+    fn el_backup_sigue_los_enlaces_a_carpetas_externas() {
+        let rt = runtime();
+        let datos = tempfile::tempdir().unwrap();
+        let core = rt.block_on(core(datos.path()));
+        let estrategia = (
+            arbol(),
+            prop::collection::vec(arbol(), 1..4),
+            prop::collection::vec((0usize..64, destino()), 1..10),
+        );
+        TestRunner::new(config(96))
+            .run(&estrategia, |(juego, externos, enlaces)| {
+                let id = rt.block_on(instance(&core, "Enlaces"));
+                let game = fs::canonicalize(core.instance_game_dir(&id).unwrap()).unwrap();
+                let fuera = tempfile::tempdir().unwrap();
+                let fuera = fs::canonicalize(fuera.path()).unwrap();
+                // Instancia, `instances/` y carpeta de datos.
+                let antecesores: Vec<PathBuf> = game
+                    .ancestors()
+                    .skip(1)
+                    .take(3)
+                    .map(Path::to_path_buf)
+                    .collect();
+
+                let (dirs_game, mut files) = crear(&game, &juego.0, &juego.1);
+                let mut dirs_ext = Vec::new();
+                for (i, (d, f)) in externos.iter().enumerate() {
+                    let (d, f) = crear(&fuera.join(format!("ext{i}")), d, f);
+                    dirs_ext.extend(d);
+                    files.extend(f);
+                }
+                let todas: Vec<PathBuf> = dirs_game.iter().chain(&dirs_ext).cloned().collect();
+                let mut creados: Vec<PathBuf> = Vec::new();
+                for (n, (donde, dest)) in enlaces.iter().enumerate() {
+                    let sitio = todas[donde % todas.len()].join(format!("lk{n}"));
+                    let objetivo = match dest {
+                        Destino::Dir(i) => todas[i % todas.len()].clone(),
+                        Destino::Externo(i) => dirs_ext[i % dirs_ext.len()].clone(),
+                        Destino::Antecesor(i) => antecesores[i % antecesores.len()].clone(),
+                        Destino::Archivo(i) if !files.is_empty() => files[i % files.len()].clone(),
+                        Destino::Enlace(i) if !creados.is_empty() => {
+                            creados[i % creados.len()].clone()
+                        }
+                        _ => fuera.join("no-existe"),
+                    };
+                    symlink(objetivo, &sitio).unwrap();
+                    creados.push(sitio);
+                }
+
+                let backup = rt.block_on(core.create_backup(&id, BackupRequest::default()));
+                let backup = backup.map_err(|e| TestCaseError::fail(e.to_string()))?;
+                let zip = leer_zip(
+                    &datos
+                        .path()
+                        .join("backups")
+                        .join(&id)
+                        .join(format!("{}.zip", backup.id)),
+                );
+
+                // Nombres limpios, bajo `game/`.
+                for nombre in zip
+                    .keys()
+                    .filter(|n| *n != "instance.json" && *n != "content.json")
+                {
+                    let segs: Vec<&str> = nombre.trim_end_matches('/').split('/').collect();
+                    prop_assert_eq!(segs[0], "game", "{}", nombre);
+                    for s in &segs {
+                        prop_assert!(!s.is_empty() && *s != "..", "segmento raro en {}", nombre);
+                        prop_assert!(!s.ends_with(".tmp"), "{}", nombre);
+                    }
+                    if let Some(primero) = segs.get(1) {
+                        prop_assert!(!EXCLUIDOS.contains(primero), "{}", nombre);
+                    }
+                }
+
+                // Todo lo real de `game/` (salvo lo excluido) entra con su nombre.
+                for d in &dirs_game {
+                    let Ok(rel) = d.strip_prefix(&game) else {
+                        continue;
+                    };
+                    let rel = path_to_slash(rel);
+                    let mut segs = rel.split('/');
+                    if rel.is_empty()
+                        || rel.split('/').any(|s| s.ends_with(".tmp"))
+                        || EXCLUIDOS.contains(&segs.next().unwrap())
+                    {
+                        continue;
+                    }
+                    prop_assert!(
+                        zip.contains_key(&format!("game/{rel}/")),
+                        "falta la carpeta {rel}"
+                    );
+                }
+
+                // Cada archivo alcanzable está y no hay otros (contenido por ruta, único por archivo).
+                let tiene: BTreeSet<Vec<u8>> = zip
+                    .iter()
+                    .filter(|(n, _)| n.starts_with("game/"))
+                    .filter_map(|(_, c)| c.clone())
+                    .collect();
+                let esperado = esperados(&game);
+                for f in esperado.difference(&tiene) {
+                    prop_assert!(false, "falta {}", String::from_utf8_lossy(f));
+                }
+                for f in tiene.difference(&esperado) {
+                    prop_assert!(false, "sobra {}", String::from_utf8_lossy(f));
+                }
+
+                // Los enlaces de `game/` (sus nombres se conocen): una carpeta de fuera
+                // entra con su nombre y una sola vez; los demás destinos, no.
+                let mut metidas = HashSet::new();
+                for sitio in creados.iter().filter(|s| s.starts_with(&game)) {
+                    let rel = path_to_slash(sitio.strip_prefix(&game).unwrap());
+                    let (dir, archivo) = (format!("game/{rel}/"), format!("game/{rel}"));
+                    let destino = fs::canonicalize(sitio).ok();
+                    let meta = fs::metadata(sitio).ok();
+                    match (destino, meta) {
+                        (Some(d), Some(m)) if m.is_dir() => {
+                            prop_assert!(!zip.contains_key(&archivo));
+                            let propia = !d.starts_with(&game) && !game.starts_with(&d);
+                            if !propia {
+                                prop_assert!(
+                                    !zip.contains_key(&dir),
+                                    "enlace a {} (dentro de game/ o un antecesor): {}",
+                                    d.display(),
+                                    dir
+                                );
+                            } else if zip.contains_key(&dir) {
+                                prop_assert!(
+                                    metidas.insert(d),
+                                    "carpeta enlazada dos veces: {}",
+                                    dir
+                                );
+                            }
+                        }
+                        (Some(d), Some(_)) if !d.starts_with(&game) => {
+                            prop_assert!(
+                                !zip.contains_key(&archivo),
+                                "enlace a un archivo de fuera: {}",
+                                archivo
+                            );
+                            prop_assert!(!zip.contains_key(&dir));
+                        }
+                        (None, _) | (_, None) => {
+                            prop_assert!(
+                                !zip.contains_key(&archivo) && !zip.contains_key(&dir),
+                                "enlace roto: {}",
+                                archivo
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 }
 
