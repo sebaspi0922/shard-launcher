@@ -98,3 +98,7 @@ harness = false
 [[bench]]
 name = "java"
 harness = false
+
+[[bench]]
+name = "doctor"
+harness = false

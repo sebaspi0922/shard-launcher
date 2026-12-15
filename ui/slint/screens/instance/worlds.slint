@@ -12,7 +12,7 @@ import { Txt, Para, Icon, Spinner } from "../../components/base.slint";
 import { TextButton, FilledButton } from "../../components/buttons.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../../components/feedback.slint";
 import { Tag, TipArea } from "../../components/common.slint";
-import { Switch, SegmentedButton } from "../../components/controls.slint";
+import { Switch, SegmentedButton, Divider } from "../../components/controls.slint";
 import { LabeledField } from "../../components/inputs.slint";
 
 export struct WorldItem {
@@ -221,11 +221,6 @@ component SettingRow inherits Rectangle {
         height: self.preferred-height;
         @children
     }
-}
-
-component Divider inherits Rectangle {
-    height: 1px;
-    background: Palette.border;
 }
 
 // Aviso informativo (_Note): «el juego está abierto».
