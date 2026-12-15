@@ -240,6 +240,10 @@ impl Content {
         let Some(sha1) = f.sha1.clone() else {
             return Ok(None);
         };
+        if let Err(motivo) = self.check_origin(v.source, &f.url) {
+            tracing::warn!(version = %v.id, "candidata omitida: {motivo}");
+            return Ok(None);
+        }
         let dest = self.candidates_dir().join(format!("{sha1}.jar"));
         if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
             download_one(
