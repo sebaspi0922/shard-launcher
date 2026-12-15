@@ -288,15 +288,31 @@ mod tests {
 
     #[cfg(unix)]
     fn juego_vivo(game_dir: &Path) -> Hijo {
-        // `; :` evita que el shell haga exec de sleep y pierda el argumento.
-        let child = Hijo(std::process::Command::new("sh").args(["-c", "sleep 30; :"]).arg(game_dir).spawn().unwrap());
-        // `spawn` vuelve antes de que el kernel publique los argumentos del exec:
-        // durante un instante la línea de comandos del hijo sale vacía.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !process_alive(child.0.id(), game_dir) && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        child
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+        // Dice «listo» y se queda leyendo su entrada: sin hijos ni exec pendientes.
+        // En macOS, mientras un proceso arranca o hace fork, el kernel puede negar
+        // sus argumentos (EIO) y `process_alive` lo da por muerto; un `sleep` en
+        // primer plano lo provocaba a ratos, incluso tras haberlo visto vivo.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "echo listo; read _"])
+            .arg(game_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let salida = child.stdout.take().unwrap();
+        let hijo = Hijo(child);
+        let (avisa, listo) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut linea = String::new();
+            let _ = BufReader::new(salida).read_line(&mut linea);
+            let _ = avisa.send(linea);
+        });
+        let linea = listo.recv_timeout(std::time::Duration::from_secs(30)).expect("el juego no arrancó");
+        assert_eq!(linea.trim(), "listo");
+        assert!(process_alive(hijo.0.id(), game_dir), "el juego listo se ve vivo");
+        hijo
     }
 
     /// Escribe `logs/latest.log` con la fecha de modificación indicada.
