@@ -88,9 +88,12 @@ impl Drop for Juego {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    // Después del servidor: si el test falla antes de dar paso, `dar_paso` se suelta
+    // primero (se destruye en orden inverso), el respondedor ve el canal cerrado y
+    // el servidor no espera sus 60 s.
     let (dar_paso, senal) = mpsc::channel();
     let (llegada, descarga_empezada) = mpsc::channel();
-    let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/cliente.jar"))
         .respond_with(JarTrasLaSenal { senal: Mutex::new(senal), llegada })
