@@ -30,7 +30,7 @@ fn fondo(c: &mut Criterion) {
             |b, &s| {
                 b.iter(|| {
                     t += 1.0 / f64::from(SPHERE_FPS);
-                    esfera.frame(t, W, H, s, ACENTO).pixels.image()
+                    esfera.frame(t, W, H, s, ACENTO).image()
                 });
             },
         );

@@ -687,7 +687,7 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
         Style::Sebaspi => {
             let mut base = backdrop::sebaspi_base(c.accent.accent, 1280.0, 800.0, s);
             let f = backdrop::Sphere::new().frame(0.0, 1280.0, 800.0, s, c.accent.accent);
-            over(&mut base, &f.pixels, (f.x * s).round() as i64, (f.y * s).round() as i64);
+            over(&mut base, (f.width(), f.height(), f.bytes()), (f.x * s).round() as i64, (f.y * s).round() as i64);
             Some(base.image())
         }
         Style::Landscape => Some(backdrop::landscape(1280.0, 800.0, s, 0.0).image()),
@@ -714,18 +714,19 @@ fn style_key(style: Style) -> &'static str {
 }
 
 /// Pinta `top` (RGBA sin premultiplicar) sobre `base` en (x, y) físicos.
-fn over(base: &mut backdrop::Pixels, top: &backdrop::Pixels, x: i64, y: i64) {
-    for ty in 0..top.h {
+fn over(base: &mut backdrop::Pixels, top: (usize, usize, &[u8]), x: i64, y: i64) {
+    let (top_w, top_h, top_px) = top;
+    for ty in 0..top_h {
         let by = y + ty as i64;
         if by < 0 || by >= base.h as i64 {
             continue;
         }
-        for tx in 0..top.w {
+        for tx in 0..top_w {
             let bx = x + tx as i64;
             if bx < 0 || bx >= base.w as i64 {
                 continue;
             }
-            let t = &top.px[(ty * top.w + tx) * 4..][..4];
+            let t = &top_px[(ty * top_w + tx) * 4..][..4];
             let a = t[3] as f32 / 255.0;
             if a == 0.0 {
                 continue;
