@@ -31,10 +31,9 @@ export global InstSettingsState {
     in property <int> global-memory-mb: 4096;
     in property <string> global-jvm;
     in property <int> total-mb;
-    // Hay cambios sin guardar / guardando / nombre no vacío.
+    // Hay cambios sin guardar / guardando.
     in property <bool> dirty;
     in property <bool> saving;
-    in property <bool> can-save;
     // Error al guardar ("" = ninguno).
     in property <string> error;
     in property <string> error-detail;

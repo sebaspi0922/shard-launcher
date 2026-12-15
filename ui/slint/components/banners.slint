@@ -2,6 +2,7 @@
 // doctor/crash_banner.dart): versión nueva y cierre inesperado del juego.
 
 import { Palette, Theme, Type } from "../theme.slint";
+import { Icons } from "../icons.slint";
 import { Txt, Wrapped, Icon } from "base.slint";
 import { FilledButton, TextButton } from "buttons.slint";
 import { CloseButton } from "feedback.slint";
@@ -92,15 +93,14 @@ component BannerBox inherits Rectangle {
     }
 }
 
-export component UpdateBanner inherits BannerBox {
-    shown: Notices.update-shown;
-    tint: Palette.accent;
-    tint-alpha: 0.08;
-    border-alpha: 0.40;
-    glyph: "\u{e8d7}";
-    accessible-role: groupbox;
-    accessible-label: @tr("updateAvailableTitle", Notices.update-version);
-    dismissed => { Notices.update-dismiss(); }
+// Cuerpo del aviso de versión nueva: título, estado, progreso y botones. Lo
+// usan el banner y Ajustes (que lo pide con 12 de relleno vertical).
+// `install-id` es el id accesible del botón Instalar.
+export component UpdateDetails inherits VerticalLayout {
+    in property <length> pad-v: 0px;
+    in property <string> install-id;
+    padding-top: root.pad-v;
+    padding-bottom: root.pad-v;
     Txt { text: @tr("updateAvailableTitle", Notices.update-version); style: Type.title-small; }
     Rectangle { height: 2px; }
     Wrapped {
@@ -126,20 +126,20 @@ export component UpdateBanner inherits BannerBox {
         spacing: 8px;
         if Notices.update-phase == UpdatePhase.ready: FilledButton {
             text: @tr("updateRestart");
-            icon: "\u{f053}";
+            icon: Icons.restart-alt;
             icon-size: 18px;
             clicked => { Notices.update-restart(); }
         }
         if Notices.update-phase != UpdatePhase.ready && Notices.update-can-install: FilledButton {
             text: @tr("updateInstall");
-            icon: "\u{f090}";
+            icon: Icons.download;
             icon-size: 18px;
-            accessible-id: "update-install";
+            accessible-id: root.install-id;
             clicked => { Notices.update-install(); }
         }
         if Notices.update-phase != UpdatePhase.ready && !Notices.update-can-install: FilledButton {
             text: @tr("updateDownload");
-            icon: "\u{e89e}";
+            icon: Icons.open-in-new;
             icon-size: 18px;
             clicked => { Notices.update-download(); }
         }
@@ -150,12 +150,24 @@ export component UpdateBanner inherits BannerBox {
     }
 }
 
+export component UpdateBanner inherits BannerBox {
+    shown: Notices.update-shown;
+    tint: Palette.accent;
+    tint-alpha: 0.08;
+    border-alpha: 0.40;
+    glyph: Icons.system-update-alt;
+    accessible-role: groupbox;
+    accessible-label: @tr("updateAvailableTitle", Notices.update-version);
+    dismissed => { Notices.update-dismiss(); }
+    UpdateDetails { install-id: "update-install"; }
+}
+
 export component CrashBanner inherits BannerBox {
     shown: Notices.crash-shown;
     tint: Palette.danger;
     tint-alpha: 0.10;
     border-alpha: 0.45;
-    glyph: "\u{eac2}";
+    glyph: Icons.heart-broken;
     accessible-role: groupbox;
     accessible-label: @tr("crashBannerTitle");
     dismissed => { Notices.crash-dismiss(); }
