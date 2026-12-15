@@ -389,17 +389,15 @@ fn registros_declarados(bytes: &[u8]) -> u64 {
             b.iter().rev().fold(0u64, |v, &x| (v << 8) | u64::from(x))
         })
     };
-    let mut max = 0;
-    for i in 0..bytes.len().saturating_sub(3) {
-        if bytes[i] == b'P' && bytes[i + 1] == b'K' {
-            match (bytes[i + 2], bytes[i + 3]) {
-                (5, 6) => max = max.max(leer(i + 8, 2)).max(leer(i + 10, 2)),
-                (6, 6) => max = max.max(leer(i + 24, 8)).max(leer(i + 32, 8)),
-                _ => {}
-            }
-        }
-    }
-    max.min(bytes.len() as u64 / 46)
+    let zip32 = memchr::memmem::find_iter(bytes, b"PK\x05\x06")
+        .map(|i| leer(i + 8, 2).max(leer(i + 10, 2)));
+    let zip64 = memchr::memmem::find_iter(bytes, b"PK\x06\x06")
+        .map(|i| leer(i + 24, 8).max(leer(i + 32, 8)));
+    zip32
+        .chain(zip64)
+        .max()
+        .unwrap_or(0)
+        .min(bytes.len() as u64 / 46)
 }
 
 fn new_meta(format: MetaFormat, id: &str, version: &str) -> ModMeta {
