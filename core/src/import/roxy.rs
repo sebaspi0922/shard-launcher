@@ -25,7 +25,7 @@ pub use crate::content::{ContentFile, ContentIndex};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings, slugify,
+    TRASH_BACKUPS, WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::paths::{Paths, safe_join, single_segment};
@@ -212,44 +212,39 @@ impl Core {
         Ok(())
     }
 
-    /// Importa una instancia y devuelve su id. Reserva la carpeta (atómico; si otro ocupó el
-    /// id previsto, usa el siguiente libre) y, si falla, borra lo que se hubiera creado, que es
-    /// solo lo suyo: el `instance.json` se escribe el último, así que una importación a medias
-    /// nunca aparece en el listado.
+    /// Importa una instancia y devuelve su id. La copia (con sus backups) a una carpeta oculta y
+    /// la coloca con el id previsto (si otro lo ocupó, con el siguiente libre). Si se corta o falla
+    /// a medias no queda ninguna carpeta que ocupe el id. Al fallar borra la oculta, que es solo
+    /// suya.
     async fn import_one(
         &self,
         iw: &Arc<InstWork>,
         opts: &RoxyImportOptions,
         progress: &Arc<Progress>,
     ) -> Result<(String, Done)> {
-        // `reserve_planned_id` también exige que `backups/<id>` no exista: lo que haya ahí
-        // tras reservar es de esta importación.
-        let id = self.reserve_planned_id(&iw.new_id, &iw.base).await?;
-        let inst_dir = self.paths().instance_dir(&id)?;
-        let backups_dst = self.paths().backups_dir().join(single_segment(&id)?);
-        let result = self
-            .import_one_inner(iw, &id, opts, progress, &inst_dir, &backups_dst)
-            .await;
+        let staged = self.import_staging_dir().await?;
+        let result = self.import_one_inner(iw, opts, progress, &staged).await;
         if result.is_err() {
-            let _ = tokio::fs::remove_dir_all(&inst_dir).await;
-            let _ = tokio::fs::remove_dir_all(&backups_dst).await;
+            let _ = tokio::fs::remove_dir_all(&staged).await;
         }
-        result.map(|done| (id, done))
+        result
     }
 
     async fn import_one_inner(
         &self,
         iw: &Arc<InstWork>,
-        id: &str,
         opts: &RoxyImportOptions,
         progress: &Arc<Progress>,
-        inst_dir: &Path,
-        backups_dst: &Path,
-    ) -> Result<Done> {
+        staged: &Path,
+    ) -> Result<(String, Done)> {
+        // Los backups van con la instancia y `place_imported` los pasa a `backups/<id>`.
+        let backups_dst = staged.join(TRASH_BACKUPS);
+        // Los avisos llevan el id previsto: el definitivo se sabe al colocarla.
+        let id = iw.new_id.as_str();
         let job = iw.clone();
         let (idir, bdst, prog, id_owned) = (
-            inst_dir.to_path_buf(),
-            backups_dst.to_path_buf(),
+            staged.to_path_buf(),
+            backups_dst.clone(),
             progress.clone(),
             id.to_owned(),
         );
@@ -260,7 +255,7 @@ impl Core {
         let sources = iw.src_dir.join(".modrinth_sources.json");
         match tokio::fs::read(&sources).await {
             Ok(bytes) => match convert_sources(&bytes) {
-                Ok(index) => write_json(&inst_dir.join("content.json"), &index).await?,
+                Ok(index) => write_json(&staged.join("content.json"), &index).await?,
                 Err(e) => done.warnings.push(format!(
                     "{id}: .modrinth_sources.json no es válido ({e}); no se genera content.json"
                 )),
@@ -279,8 +274,10 @@ impl Core {
         }
 
         let instance = map_instance(&iw.raw, &iw.original_id, id, &iw.src_dir);
-        self.save_instance(&instance).await?;
-        Ok(done)
+        let instance = self
+            .place_imported(staged, &iw.new_id, &iw.base, instance)
+            .await?;
+        Ok((instance.id, done))
     }
 }
 
@@ -1131,7 +1128,7 @@ fn copy_entries(
             }
             Kind::Symlink { target, inside_abs } => {
                 let target = match inside_abs {
-                    Some(rel) => dst_root.join(rel),
+                    Some(inside) => desde_la_raiz(&entry.rel, inside),
                     None => target.clone(),
                 };
                 make_symlink(&target, &dst).map_err(|e| Error::io(&dst, e))?;
@@ -1141,6 +1138,19 @@ fn copy_entries(
         }
     }
     Ok(copied)
+}
+
+/// Destino relativo para que el enlace `rel` llegue a `inside` (ambos desde la raíz copiada):
+/// sube hasta la raíz y baja. Relativo y no absoluto porque la carpeta copiada se renombra
+/// después (la instancia al colocarla, Java al terminar).
+fn desde_la_raiz(rel: &Path, inside: &Path) -> PathBuf {
+    let subidas = rel.parent().map_or(0, |p| p.components().count());
+    let mut target: PathBuf = std::iter::repeat_n("..", subidas).collect();
+    target.push(inside);
+    if target.as_os_str().is_empty() {
+        target.push(".");
+    }
+    target
 }
 
 /// Copia `game/`, el icono y los backups de una instancia (todo menos los

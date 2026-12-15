@@ -46,6 +46,10 @@ pub(crate) struct Inner {
     pub instances_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
     pub games: Mutex<HashMap<u64, GameInfo>>,
+    /// Serializa el cierre de partidas (`reconcile_*`, `end_watched_session`):
+    /// así el tiempo de cada una se suma una sola vez en este proceso. Se toma
+    /// antes que `games` e `instances_lock`, nunca después.
+    pub sessions_lock: Mutex<()>,
     /// Instancias con una bisección en marcha en este proceso.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
 }
@@ -67,7 +71,7 @@ impl Core {
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
         }
-        Ok(Self {
+        let core = Self {
             inner: Arc::new(Inner {
                 paths,
                 settings: RwLock::new(settings),
@@ -78,9 +82,12 @@ impl Core {
                 accounts_lock: Mutex::new(()),
                 instances_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
+                sessions_lock: Mutex::new(()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
             }),
-        })
+        };
+        core.purge_stale_imports().await;
+        Ok(core)
     }
 
     pub fn paths(&self) -> &Paths {
@@ -134,4 +141,27 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| Error::Secrets(format!("tarea interrumpida: {e}")))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::MemoryStore;
+
+    #[tokio::test]
+    async fn abrir_y_leer_sin_red_no_construye_el_cliente_http() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let _ = core.paths().libraries_dir();
+        let _ = core.settings().await;
+        assert!(core.list_instances().await.unwrap().is_empty());
+        assert!(!core.http().client_built());
+    }
 }
