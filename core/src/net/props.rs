@@ -4,6 +4,8 @@
 use std::time::Duration;
 
 use proptest::prelude::*;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::servidor::servidor;
 use super::*;
@@ -40,6 +42,20 @@ fn cuerpo_que_no_encaja() -> impl Strategy<Value = String> {
     .prop_filter("tiene que no encajar", |c| {
         serde_json::from_str::<Vec<u32>>(c).is_err()
     })
+}
+
+/// Estados de error HTTP: los que importan fijos (408, 429, 403, 404, 500,
+/// 503) y el resto del rango 400..600.
+fn estado_de_error() -> impl Strategy<Value = u16> {
+    prop_oneof![
+        Just(408u16),
+        Just(429),
+        Just(403),
+        Just(404),
+        Just(500),
+        Just(503),
+        400u16..600,
+    ]
 }
 
 /// Un error de TLS (https contra un servidor en texto plano) cuesta una
@@ -142,4 +158,144 @@ proptest! {
             prop_assert!(e.to_string().contains("se cortó a medias"), "{e}");
         }
     }
+
+    /// Con una copia que sirve, un fallo pasajero del servidor (408, 429 o
+    /// 5xx) nunca es peor que no tener red: se devuelve la copia y se
+    /// conserva en disco. Los demás errores (403, 404…) siguen siendo error.
+    #[test]
+    fn con_copia_un_fallo_pasajero_sirve_la_copia(
+        estado in estado_de_error(),
+        copia in proptest::collection::vec(any::<u32>(), 0..6),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let cuerpo = serde_json::to_string(&copia).unwrap();
+        let (res, guardado) = rt().block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(estado))
+                .mount(&server)
+                .await;
+            let url = format!("{}/x.json", server.uri());
+            let http = Http::new(dir.path().join("cache"), false).with_retry(politica(2));
+            http.seed_cache(&url, &cuerpo).await;
+            let res = http.get_json_cached::<Vec<u32>>(&url, Duration::ZERO).await;
+            (res, cuerpo_en_cache(&http, &url))
+        });
+        if estado == 408 || estado == 429 || estado >= 500 {
+            prop_assert_eq!(res.unwrap(), copia, "estado {}", estado);
+        } else {
+            prop_assert!(
+                matches!(res, Err(Error::HttpStatus { status, .. }) if status == estado),
+                "estado {estado}: {res:?}"
+            );
+        }
+        prop_assert_eq!(guardado.as_deref(), Some(cuerpo.as_str()));
+    }
+
+    /// Una copia que ya no encaja con el tipo (cambió la estructura entre
+    /// versiones) no bloquea nada: con red sana se vuelve a pedir y la caché
+    /// queda reparada, aunque su TTL no haya vencido.
+    #[test]
+    fn una_copia_ilegible_se_repara_con_red(viejo in cuerpo_que_no_encaja()) {
+        let dir = tempfile::tempdir().unwrap();
+        let (res, peticiones, guardado) = rt().block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_string("[1,2,3]"))
+                .mount(&server)
+                .await;
+            let url = format!("{}/x.json", server.uri());
+            let http = Http::new(dir.path().join("cache"), false).with_retry(politica(2));
+            http.seed_cache(&url, &viejo).await;
+            let res = http
+                .get_json_cached::<Vec<u32>>(&url, Duration::from_secs(3600))
+                .await;
+            let peticiones = server.received_requests().await.unwrap().len();
+            (res, peticiones, cuerpo_en_cache(&http, &url))
+        });
+        prop_assert_eq!(res.unwrap(), vec![1, 2, 3]);
+        prop_assert_eq!(peticiones, 1);
+        prop_assert_eq!(guardado.as_deref(), Some("[1,2,3]"));
+    }
+
+    /// Una copia ilegible sin red (offline o conexión rechazada) da el error
+    /// de red, no un `Json` que no dice nada de lo que pasa; y con un
+    /// servidor que falla no se cambia por el error de la copia.
+    #[test]
+    fn una_copia_ilegible_sin_red_da_error_de_red(
+        viejo in cuerpo_que_no_encaja(),
+        estado in estado_de_error(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (offline, rechazada, con_estado) = rt().block_on(async {
+            let cache = dir.path().join("cache");
+            let puerto = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let caida = format!("http://127.0.0.1:{puerto}/x.json");
+            let sin_red = Http::new(cache.clone(), true);
+            sin_red.seed_cache(&caida, &viejo).await;
+            let offline = sin_red
+                .get_json_cached::<Vec<u32>>(&caida, Duration::from_secs(3600))
+                .await;
+            let con_red = Http::new(cache.clone(), false).with_retry(politica(1));
+            let rechazada = con_red
+                .get_json_cached::<Vec<u32>>(&caida, Duration::ZERO)
+                .await;
+
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(estado))
+                .mount(&server)
+                .await;
+            let url = format!("{}/y.json", server.uri());
+            con_red.seed_cache(&url, &viejo).await;
+            let con_estado = con_red.get_json_cached::<Vec<u32>>(&url, Duration::ZERO).await;
+            (offline, rechazada, con_estado)
+        });
+        prop_assert!(matches!(offline, Err(Error::Offline { .. })), "{offline:?}");
+        prop_assert!(
+            matches!(&rechazada, Err(e) if e.kind() == "network"),
+            "{rechazada:?}"
+        );
+        prop_assert!(
+            matches!(con_estado, Err(Error::HttpStatus { status, .. }) if status == estado),
+            "{con_estado:?}"
+        );
+    }
+
+    /// Nunca se guarda en caché un cuerpo que no encaja: ni sin copia previa
+    /// (no se crea el archivo) ni con ella (se queda la de antes).
+    #[test]
+    fn un_cuerpo_que_no_encaja_no_llega_a_la_cache(nuevo in cuerpo_que_no_encaja()) {
+        let dir = tempfile::tempdir().unwrap();
+        let (sin_copia, guardado_sin, con_copia, guardado_con) = rt().block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(nuevo.clone()))
+                .mount(&server)
+                .await;
+            let http = Http::new(dir.path().join("cache"), false).with_retry(politica(2));
+            let a = format!("{}/a.json", server.uri());
+            let sin_copia = http.get_json_cached::<Vec<u32>>(&a, Duration::ZERO).await;
+            let guardado_sin = cuerpo_en_cache(&http, &a);
+            let b = format!("{}/b.json", server.uri());
+            http.seed_cache(&b, "[7]").await;
+            let con_copia = http.get_json_cached::<Vec<u32>>(&b, Duration::ZERO).await;
+            (sin_copia, guardado_sin, con_copia, cuerpo_en_cache(&http, &b))
+        });
+        prop_assert!(matches!(sin_copia, Err(Error::Json { .. })), "{sin_copia:?}");
+        prop_assert_eq!(guardado_sin, None);
+        prop_assert!(matches!(con_copia, Err(Error::Json { .. })), "{con_copia:?}");
+        prop_assert_eq!(guardado_con.as_deref(), Some("[7]"));
+    }
+}
+
+/// El cuerpo guardado en la caché de `url`, si hay entrada legible.
+fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
+    let texto = std::fs::read_to_string(http.cache_path(url)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&texto).ok()?;
+    v["body"].as_str().map(str::to_owned)
 }
