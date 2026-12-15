@@ -139,8 +139,10 @@ pub struct Instance {
     pub dev_console: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_from: Option<ImportedFrom>,
-    /// Campos que esta versión no conoce (los escribió una Shard más nueva). Se guardan tal cual
-    /// al reescribir el archivo, para que una versión vieja no los borre.
+    /// Campos de primer nivel que esta versión no conoce (los escribió una Shard más nueva). Se
+    /// guardan tal cual al reescribir el archivo, para que una versión vieja no los borre. Solo
+    /// primer nivel: dentro de `game`, `java`, `window`, `backups` e `imported_from` un campo
+    /// desconocido sigue perdiéndose al reescribir.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -465,8 +467,10 @@ impl Core {
         let mut instance = self.get_instance(id).await?;
         f(&mut instance);
         instance.id = id.to_owned();
-        // Un archivo de una versión más nueva conserva su `schema`: bajarlo lo haría pasar por
-        // uno de esta.
+        // Un archivo de una versión más nueva conserva su `schema` (bajarlo lo haría pasar por
+        // uno de esta) y sus campos de primer nivel desconocidos. No se rechaza la escritura: esta
+        // versión guarda el archivo entero con los campos que conoce, y eso es una decisión
+        // consciente, no un descuido.
         instance.schema = instance.schema.max(INSTANCE_SCHEMA);
         self.save_instance(&instance).await?;
         Ok(instance)

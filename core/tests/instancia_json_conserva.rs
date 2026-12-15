@@ -1,6 +1,8 @@
 //! I22: leer y reescribir `instance.json` / `settings.json` no pierde datos. Una Shard vieja que
 //! guarda el tiempo de juego sobre un archivo escrito por una más nueva debe dejar intactos los
-//! campos que no conoce y no bajar el `schema`.
+//! campos que no conoce y no bajar el `schema`. Alcance: campos de primer nivel; los que una versión
+//! nueva añada dentro de `game`, `java`, `window`, `backups` o `imported_from`, y `content.json`,
+//! quedan fuera (ver el issue de seguimiento en el PR).
 
 use std::path::Path;
 use std::sync::Arc;
