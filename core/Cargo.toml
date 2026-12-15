@@ -102,3 +102,7 @@ harness = false
 [[bench]]
 name = "red"
 harness = false
+
+[[bench]]
+name = "doctor"
+harness = false

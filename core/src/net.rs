@@ -552,6 +552,8 @@ mod tests {
         assert_eq!(v, vec![7]);
     }
 
+    // Los tests de `client()` necesitan que reqwest pueda construir el cliente
+    // (certificados raíz del sistema); en CI de las tres plataformas los hay.
     #[test]
     fn un_http_nuevo_no_ha_construido_el_cliente() {
         let dir = tempfile::tempdir().unwrap();
