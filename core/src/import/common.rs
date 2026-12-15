@@ -181,7 +181,7 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
 
 /// Id libre: como `unique_instance_id`, pero además descarta los ya reservados
 /// en este mismo plan (todavía no existen en disco). Es solo la previsión del
-/// plan: al copiar, `Core::reserve_planned_id` reserva la carpeta de verdad y, si
+/// plan: al colocar la instancia, `Core::place_imported` reserva la carpeta de verdad y, si
 /// otro se quedó con el id mientras tanto, da otro.
 pub(crate) fn alloc_id(
     paths: &Paths,
