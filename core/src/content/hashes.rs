@@ -8,8 +8,14 @@
 //! modificación en nanosegundos y (en Unix) el inodo; y no se guarda el hash de
 //! un archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con poca
 //! resolución no distinguiría una segunda escritura del mismo tamaño, ni la que
-//! llega mientras se lee). Lo único que no se nota es reescribir un archivo en
-//! el sitio con el mismo tamaño y restaurándole a mano la misma fecha.
+//! llega mientras se lee).
+//!
+//! Límite conocido: no se nota un archivo que cambia de contenido sin cambiar
+//! de tamaño, de fecha ni de inodo. Pasa al reescribirlo en el sitio
+//! restaurándole a mano la misma fecha, y también al borrarlo y crear otro con
+//! el mismo nombre, tamaño y fecha: en Windows siempre (no hay inodo) y en
+//! Unix cuando el sistema de archivos reutiliza el inodo recién liberado (ext4
+//! lo hace). Lo normal, copiar o actualizar un jar, cambia al menos la fecha.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -296,7 +302,10 @@ mod tests {
     #[tokio::test]
     async fn un_archivo_recien_escrito_no_se_recuerda() {
         // Con fechas de poca resolución, dos escrituras seguidas del mismo
-        // tamaño parecerían la misma: se lee siempre.
+        // tamaño parecerían la misma: se lee siempre. Depende del reloj: solo
+        // pasa si entre escribir y hashear hay menos de MARGEN_RECIENTE, así
+        // que en una máquina muy cargada podría fallar; el rechazo estable
+        // (fecha futura) lo cubre el test de al lado.
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -307,6 +316,22 @@ mod tests {
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
         std::fs::write(&a, b"bbbb").unwrap();
         poner_fecha(&a, ahora);
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"bbbb"));
+        assert_eq!(leidos(&core), 2);
+    }
+
+    #[tokio::test]
+    async fn un_archivo_con_fecha_en_el_futuro_no_se_recuerda() {
+        // No depende del reloj de pared: una fecha futura nunca es estable.
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        let futuro = SystemTime::now() + Duration::from_secs(3600);
+        std::fs::write(&a, b"aaaa").unwrap();
+        poner_fecha(&a, futuro);
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+        std::fs::write(&a, b"bbbb").unwrap();
+        poner_fecha(&a, futuro);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"bbbb"));
         assert_eq!(leidos(&core), 2);
     }
@@ -349,7 +374,10 @@ mod tests {
         assert!(uno(&core, &a).await.is_ok());
         std::fs::remove_file(&a).unwrap();
         assert!(uno(&core, &a).await.is_err());
-        escribir_viejo(&a, b"dos", 0);
+        // Con fecha distinta, como en la realidad: con la misma, el mismo
+        // tamaño y un inodo reutilizado (o sin inodo, en Windows) el sello
+        // coincidiría y no habría forma de notarlo.
+        escribir_viejo(&a, b"dos", 1);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"dos"));
     }
 
