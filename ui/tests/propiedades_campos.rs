@@ -1,0 +1,528 @@
+//! Propiedades de pantallas y campos: «Jugar» a la vista en cualquier
+//! tamaño de ventana, el texto de los campos siguiendo al cursor y el árbol
+//! de accesibilidad sin glifos de iconos ni campos sin nombre.
+//!
+//! Solo se mira posición y tamaño de los elementos con el backend de pruebas
+//! de Slint (no píxeles) y su árbol de elementos, que no es el AT-SPI real:
+//! lo que lee Orca de verdad no se automatiza.
+//!
+//! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
+//! por proceso; cada caso usa una ventana nueva y los de proptest corren en
+//! este mismo hilo.
+
+use std::rc::Rc;
+
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
+use shard_ui::accounts::Accounts;
+use shard_ui::content::Content;
+use shard_ui::controller::Controller;
+use shard_ui::curseforge::Keys;
+use shard_ui::fixtures::{self, Recorder};
+use shard_ui::servers::Servers;
+use shard_ui::{MainWindow, Route};
+use slint::ComponentHandle;
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+
+/// Semilla fija y sin persistencia: CI es determinista.
+fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        max_shrink_iters: 300,
+        ..Config::default()
+    }
+}
+
+/// Corre la propiedad y, si falla, entra en pánico con el caso mínimo.
+fn comprobar<S: Strategy>(
+    cases: u32,
+    strategy: S,
+    test: impl Fn(S::Value) -> Result<(), TestCaseError>,
+) where
+    S::Value: std::fmt::Debug,
+{
+    if let Err(e) = TestRunner::new(config(cases)).run(&strategy, test) {
+        panic!("{e}");
+    }
+}
+
+struct App {
+    ui: MainWindow,
+    ctl: Rc<Controller>,
+    // Los controladores viven mientras viva la ventana.
+    _acc: Rc<Accounts>,
+    _content: Rc<Content>,
+    _servers: Rc<Servers>,
+    _keys: Rc<Keys>,
+}
+
+/// La app con los controladores de Cuentas, Contenido y Servidores sobre
+/// datos de ejemplo (o sin datos si `datos` es falso).
+fn app(lang: &str, datos: bool) -> App {
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let rec = Recorder::default();
+    let ctl = Controller::new(&ui, lang, Box::new(|| fixtures::NOW), Box::new(rec.clone()));
+    if datos {
+        ctl.set_instances(fixtures::sample_instances());
+        ctl.set_account(Some(fixtures::ACTIVE_ACCOUNT));
+        ctl.set_servers(fixtures::sample_servers());
+        ctl.set_statuses(fixtures::sample_statuses());
+    }
+    ui.set_animate_background(false);
+    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
+    if datos {
+        acc.set_accounts(Ok(fixtures::sample_accounts()));
+    }
+    let keys = Keys::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
+    {
+        let (c, s) = (content.clone(), servers.clone());
+        ctl.on_refresh(move |_| {
+            c.refresh();
+            s.refresh();
+        });
+        let c = content.clone();
+        keys.on_change(move |has| c.key_state(has));
+    }
+    keys.state(true);
+    ui.show().unwrap();
+    settle();
+    rec.take();
+    App {
+        ui,
+        ctl,
+        _acc: acc,
+        _content: content,
+        _servers: servers,
+        _keys: keys,
+    }
+}
+
+fn settle() {
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
+}
+
+fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
+    let id = id.to_owned();
+    ui.root_element()
+        .query_descendants()
+        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
+        .find_all()
+}
+
+fn click(e: &ElementHandle) {
+    e.mock_single_click(PointerEventButton::Left);
+    settle();
+}
+
+fn click_label(ui: &MainWindow, label: &str) {
+    let e = ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .unwrap_or_else(|| panic!("no hay elemento «{label}»"));
+    click(&e);
+}
+
+fn type_text(ui: &MainWindow, text: &str) {
+    for ch in text.chars() {
+        let t: slint::SharedString = ch.to_string().into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t });
+    }
+    settle();
+}
+
+fn key_times(ui: &MainWindow, k: Key, n: usize) {
+    let t: slint::SharedString = k.into();
+    for _ in 0..n {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t.clone() });
+    }
+    settle();
+}
+
+/// Cambio de tamaño como lo manda winit: tamaño físico convertido con la
+/// escala actual de la ventana.
+fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
+    let sf = ui.window().scale_factor();
+    ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(w / sf, h / sf),
+    });
+    settle();
+}
+
+// ---- «Jugar» a la vista --------------------------------------------------
+
+/// Para cualquier escala del sistema y cualquier secuencia de tamaños de
+/// ventana, del mínimo (960 × 600 lógicos, 768 × 480 físicos) a ultrawide, el
+/// botón «Jugar» de Inicio queda dentro de la ventana, también en pantallas
+/// bajas como 1366 × 768. Y la ventana nueva arranca con un tamaño que cabe
+/// en el área útil de la pantalla más baja habitual (1280 × 720 menos una
+/// barra de 40).
+///
+/// El tope es 3440 × 1440 (ultrawide): con 4K cada caso tarda varios segundos
+/// en pintar el paisaje de Inicio en la CPU.
+fn jugar_siempre_a_la_vista() {
+    let nueva = MainWindow::new().unwrap();
+    nueva.show().unwrap();
+    settle();
+    let inicial = nueva.window().size();
+    assert!(
+        inicial.width <= 1280 && inicial.height <= 680,
+        "la ventana arranca de {} × {}",
+        inicial.width,
+        inicial.height
+    );
+    nueva.hide().unwrap();
+    drop(nueva);
+
+    let tamano = (768.0f32..=3440.0, 480.0f32..=1440.0);
+    // Una sola ventana para todos los casos: cada uno parte de donde dejó
+    // la anterior, como un usuario que la va redimensionando.
+    let a = app("es", true);
+    click_label(&a.ui, "Inicio");
+    comprobar(
+        12,
+        (
+            proptest::sample::select(vec![1.0f32, 1.25, 1.5, 2.0]),
+            proptest::collection::vec(tamano, 1..3),
+        ),
+        |(sistema, tamanos)| {
+            a.ui.window()
+                .dispatch_event(WindowEvent::ScaleFactorChanged {
+                    scale_factor: sistema,
+                });
+            for (w, h) in tamanos {
+                let (w, h) = (w.round(), h.round());
+                resize_physical(&a.ui, w, h);
+                let sf = a.ui.window().scale_factor();
+                let jugar = by_id(&a.ui, "hero-play-btn");
+                prop_assert!(
+                    !jugar.is_empty(),
+                    "no hay botón Jugar a {w} × {h} (sistema {sistema})"
+                );
+                let jugar = &jugar[0];
+                let (p, s) = (jugar.absolute_position(), jugar.size());
+                let (izq, arriba, der, abajo) = (
+                    p.x * sf,
+                    p.y * sf,
+                    (p.x + s.width) * sf,
+                    (p.y + s.height) * sf,
+                );
+                prop_assert!(
+                    izq >= 0.0 && arriba >= 0.0 && der <= w + 0.5 && abajo <= h + 0.5,
+                    "Jugar queda fuera a {w} × {h} (sistema {sistema}): [{izq}, {arriba}] a [{der}, {abajo}]"
+                );
+            }
+            Ok(())
+        },
+    );
+}
+
+// ---- El texto sigue al cursor --------------------------------------------
+
+/// Cómo se mueve el cursor.
+#[derive(Clone, Copy, Debug)]
+enum Tecla {
+    Izquierda(u8),
+    Derecha(u8),
+    Retroceso(u8),
+}
+
+fn teclas() -> impl Strategy<Value = Tecla> {
+    prop_oneof![
+        (1u8..40).prop_map(Tecla::Izquierda),
+        (1u8..40).prop_map(Tecla::Derecha),
+        (1u8..6).prop_map(Tecla::Retroceso),
+    ]
+}
+
+/// Texto de 0 a 120 caracteres de un punto de código cada uno (cada uno es
+/// una tecla y un paso del cursor): ASCII, acentos, CJK, emoji y espacios.
+fn texto() -> impl Strategy<Value = String> {
+    let car = prop_oneof![
+        4 => proptest::char::range('a', 'z'),
+        1 => proptest::char::range('A', 'Z'),
+        1 => proptest::char::range('0', '9'),
+        1 => Just(' '),
+        1 => proptest::sample::select(vec!['ñ', 'á', 'é', 'í', 'ó', 'ú', 'ü', 'ç']),
+        1 => proptest::char::range('\u{4e00}', '\u{4e60}'),
+        1 => proptest::sample::select(vec!['😀', '🎮', '🚀', '🧱']),
+    ];
+    proptest::collection::vec(car, 0..120).prop_map(|v| v.into_iter().collect())
+}
+
+/// Con `n` caracteres y el cursor en `cursor`, el TextInput queda donde debe
+/// dentro del recuadro visible [`x0`, `right`]: si cabe, en su sitio; si es
+/// más ancho, nunca más a la derecha de su origen, sin hueco a la derecha, en
+/// su sitio con el cursor al principio y con su final pegado al borde derecho
+/// con el cursor al final.
+fn texto_en_su_sitio(
+    input: &ElementHandle,
+    x0: f32,
+    right: f32,
+    n: usize,
+    cursor: usize,
+    que: &str,
+) -> Result<(), TestCaseError> {
+    let x = input.absolute_position().x;
+    let ancho = input.size().width;
+    let end = x + ancho;
+    let ancho_visible = right - x0;
+    prop_assert!(
+        x <= x0 + 0.01,
+        "{que}: el texto pasó del origen ({x} > {x0})"
+    );
+    // Si se corrió, no deja hueco a la derecha: el final (con el cursor) se ve.
+    prop_assert!(
+        x >= x0 - 0.01 || end >= right - 4.0,
+        "{que}: hueco a la derecha, final {end}, visible hasta {right}"
+    );
+    if ancho <= ancho_visible - 4.0 {
+        prop_assert!(
+            (x - x0).abs() < 0.01,
+            "{que}: el texto cabe y está corrido ({x} vs {x0})"
+        );
+    }
+    if cursor == 0 {
+        prop_assert!(
+            (x - x0).abs() < 0.01,
+            "{que}: cursor al principio y el texto en {x} (origen {x0})"
+        );
+    }
+    if cursor == n && n > 0 && ancho > ancho_visible + 1.0 {
+        prop_assert!(
+            end <= right + 0.5 && end > right - 4.0,
+            "{que}: cursor al final de un texto largo ({ancho} de {ancho_visible}): final {end}, visible hasta {right}"
+        );
+    }
+    Ok(())
+}
+
+/// Escribe `texto` y mueve el cursor con las teclas: tras cada paso el texto
+/// sigue al cursor. `margen_der(n)`: lo que ocupa a la derecha un campo con
+/// `n` caracteres.
+fn campo_sigue_al_cursor(
+    ui: &MainWindow,
+    campo: &ElementHandle,
+    input: &ElementHandle,
+    margen_der: impl Fn(usize) -> f32,
+    texto: &str,
+    pasos: &[Tecla],
+    que: &str,
+) -> Result<(), TestCaseError> {
+    let x0 = input.absolute_position().x;
+    let right = |n: usize| campo.absolute_position().x + campo.size().width - margen_der(n);
+    type_text(ui, texto);
+    let (mut n, mut cursor) = (texto.chars().count(), texto.chars().count());
+    texto_en_su_sitio(input, x0, right(n), n, cursor, que)?;
+    for paso in pasos {
+        match *paso {
+            Tecla::Izquierda(k) => {
+                key_times(ui, Key::LeftArrow, k as usize);
+                cursor = cursor.saturating_sub(k as usize);
+            }
+            Tecla::Derecha(k) => {
+                key_times(ui, Key::RightArrow, k as usize);
+                cursor = (cursor + k as usize).min(n);
+            }
+            Tecla::Retroceso(k) => {
+                key_times(ui, Key::Backspace, k as usize);
+                let quita = (k as usize).min(cursor);
+                cursor -= quita;
+                n -= quita;
+            }
+        }
+        texto_en_su_sitio(
+            input,
+            x0,
+            right(n),
+            n,
+            cursor,
+            &format!("{que} tras {paso:?}"),
+        )?;
+    }
+    // Y de punta a punta: al principio todo vuelve a su sitio y al final se ve el final.
+    key_times(ui, Key::LeftArrow, n);
+    texto_en_su_sitio(input, x0, right(n), n, 0, &format!("{que} al principio"))?;
+    key_times(ui, Key::RightArrow, n);
+    texto_en_su_sitio(input, x0, right(n), n, n, &format!("{que} al final"))?;
+    Ok(())
+}
+
+/// Buscador de Instancias (TextField): su ✕ ocupa 48 px a la derecha cuando
+/// hay texto, y 14 de margen cuando no.
+fn buscador_sigue_al_cursor() {
+    let a = app("es", true);
+    a.ui.set_route(Route::Instances);
+    settle();
+    let campo = by_id(&a.ui, "search").into_iter().next().unwrap();
+    let input = campo
+        .query_descendants()
+        .match_id("TextField::input")
+        .find_first()
+        .expect("TextInput del campo");
+    let x0 = input.absolute_position().x;
+    comprobar(
+        12,
+        (texto(), proptest::collection::vec(teclas(), 0..3)),
+        |(texto, pasos)| {
+            // Cada caso parte del campo vacío y en su sitio (como tras «Limpiar»).
+            campo.set_accessible_value("");
+            settle();
+            click(&campo);
+            prop_assert!(
+                (input.absolute_position().x - x0).abs() < 0.01,
+                "el campo vacío no está en su sitio"
+            );
+            campo_sigue_al_cursor(
+                &a.ui,
+                &campo,
+                &input,
+                |n| if n > 0 { 48.0 } else { 14.0 },
+                &texto,
+                &pasos,
+                "buscador",
+            )?;
+            // «Limpiar» deja el campo vacío y el texto en su sitio.
+            if let Some(limpiar) = ElementHandle::find_by_accessible_label(&a.ui, "Limpiar").next()
+            {
+                click(&limpiar);
+                prop_assert_eq!(a.ctl.model.borrow().query.clone(), "");
+                prop_assert!(
+                    (input.absolute_position().x - x0).abs() < 0.01,
+                    "Limpiar no devolvió el texto a su sitio"
+                );
+            }
+            Ok(())
+        },
+    );
+}
+
+/// Campo con etiqueta (nombre de la cuenta sin conexión): margen de 14 px.
+fn campo_con_etiqueta_sigue_al_cursor() {
+    let a = app("en", true);
+    click_label(&a.ui, "NadiaK");
+    click_label(&a.ui, "Add offline account");
+    let campo = by_id(&a.ui, "field").into_iter().next().unwrap();
+    let input = campo
+        .query_descendants()
+        .match_id("LabeledField::input")
+        .find_first()
+        .expect("TextInput del campo");
+    let x0 = input.absolute_position().x;
+    comprobar(
+        12,
+        (texto(), proptest::collection::vec(teclas(), 0..3)),
+        |(texto, pasos)| {
+            campo.set_accessible_value("");
+            settle();
+            click(&campo);
+            prop_assert!(
+                (input.absolute_position().x - x0).abs() < 0.01,
+                "el campo vacío no está en su sitio"
+            );
+            campo_sigue_al_cursor(
+                &a.ui,
+                &campo,
+                &input,
+                |_| 14.0,
+                &texto,
+                &pasos,
+                "campo con etiqueta",
+            )?;
+            Ok(())
+        },
+    );
+}
+
+// ---- Accesibilidad -------------------------------------------------------
+
+fn es_glifo(l: &str) -> bool {
+    !l.is_empty() && l.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))
+}
+
+/// En cualquier pantalla, idioma, tamaño y con o sin datos: ningún elemento
+/// del árbol se llama como el glifo de un icono (zona de uso privado) y todo
+/// campo de texto tiene nombre.
+fn arbol_sin_glifos_y_campos_con_nombre() {
+    let rutas = vec![
+        Route::Home,
+        Route::Instances,
+        Route::Content,
+        Route::Servers,
+        Route::Skins,
+        Route::Settings,
+    ];
+    comprobar(
+        24,
+        (
+            proptest::sample::select(rutas),
+            proptest::sample::select(vec!["es", "en"]),
+            any::<bool>(),
+            proptest::sample::select(vec![
+                (1280.0f32, 800.0f32),
+                (768.0, 480.0),
+                (1920.0, 1080.0),
+            ]),
+        ),
+        |(ruta, idioma, datos, (w, h))| {
+            let a = app(idioma, datos);
+            a.ui.set_route(ruta);
+            resize_physical(&a.ui, w, h);
+            let todos = a.ui.root_element().query_descendants().find_all();
+            prop_assert!(
+                todos.len() > 20,
+                "{ruta:?}: el árbol está casi vacío ({})",
+                todos.len()
+            );
+            for e in todos {
+                let l = e.accessible_label();
+                if let Some(l) = l.as_deref().filter(|l| es_glifo(l)) {
+                    prop_assert!(
+                        false,
+                        "{ruta:?}/{idioma}: elemento {:?} ({:?}) con el glifo {:?} por nombre",
+                        e.id(),
+                        e.type_name(),
+                        l
+                    );
+                }
+                if e.accessible_role() == Some(AccessibleRole::TextInput) {
+                    prop_assert!(
+                        e.accessible_label().is_some_and(|l| !l.is_empty()),
+                        "{ruta:?}/{idioma}: campo {:?} ({:?}) sin nombre accesible",
+                        e.id(),
+                        e.type_name()
+                    );
+                }
+            }
+            a.ui.hide().unwrap();
+            Ok(())
+        },
+    );
+}
+
+#[test]
+fn campos_y_pantallas() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+    jugar_siempre_a_la_vista();
+    buscador_sigue_al_cursor();
+    campo_con_etiqueta_sigue_al_cursor();
+    arbol_sin_glifos_y_campos_con_nombre();
+}
