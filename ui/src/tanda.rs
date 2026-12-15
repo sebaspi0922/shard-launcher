@@ -1,7 +1,7 @@
 //! Tanda de eventos `Progress`: los que llegan mientras el hilo de la UI aún
 //! no atendió el primero se juntan y se entregan de una vez, así la UI
-//! repinta una vez por tanda y no una por archivo descargado (un `1.21` en
-//! frío son ~4000).
+//! repinta una vez por tanda y no una por `Progress` (con la UI al día llegan
+//! de uno en uno y no se juntan; solo se agrupan si la UI se retrasa).
 //!
 //! Lo que ve la UI no cambia: de cada clave (tarea y etapa) se entrega su
 //! primer evento (con él una tarea nueva reclama su instancia, en el mismo

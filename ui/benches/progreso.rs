@@ -1,15 +1,28 @@
-//! Progreso de una descarga larga: lo que cae en el hilo de la UI cuando el
-//! núcleo emite 4000 `Progress` seguidos (los ~4000 assets de un 1.21 en frío,
-//! uno por archivo, también por los que ya estaban bien). El núcleo emite en
-//! un hilo, el relé (`backend::relay`) los pasa a la UI y se mide hasta que
-//! el hilo de la UI atiende el último: el cierre es un `AccountsChanged`, que
-//! el relé entrega después de todo lo anterior y tras el cual llama a la
-//! recarga (ahí se avisa a la UI de que acabó).
+//! Progreso de una descarga: lo que cae en el hilo de la UI según cómo emite
+//! el núcleo (`download_all`) sus `Progress`. El núcleo emite en un hilo, el
+//! relé (`backend::relay`) los pasa a la UI y se mide hasta que el hilo de la
+//! UI atiende el último: el cierre es un `AccountsChanged`, que el relé
+//! entrega después de todo lo anterior y tras el cual llama a la recarga (ahí
+//! se avisa a la UI de que acabó).
 //!
-//! Se mide el reloj de pared (lo que tarda la UI en quedar al día) y, en
-//! Linux, la CPU del hilo de la UI (`/proc/thread-self/schedstat`), que no
-//! incluye la espera al productor: es el trabajo de la UI. Una descarga en la
-//! que el relé se retrasa más de 1024 eventos (`Lagged`) se repite.
+//! Patrones de emisión de `download_all`, tal como están hoy en main:
+//! - `stat_64`: lanzamiento normal (`Verify::Size`) con los 4000 assets ya en
+//!   disco. La pasada de `stat` avisa cada 64 archivos (`AVISO_CADA`): unos 63
+//!   `Progress` seguidos en pocos ms, no 4000.
+//! - `ritmo_250` y `ritmo_1000`: un `Progress` por archivo descargado, o por
+//!   cada 128 KiB de una descarga grande (el runtime de Java, el cliente), a
+//!   250 o 1000 por segundo (unos 31 o 125 MB/s). Es lo que deja una descarga
+//!   en frío limitada por la red.
+//! - `rafaga_4000`: 4000 `Progress` en ~7 ms, uno por archivo, sin red: lo que
+//!   hace `Verify::Full` (reparar con hash) sobre archivos buenos. Solo lo
+//!   llama la CLI (`shard launch --verify`); la app no. Es el techo de lo que
+//!   puede ganar la mejora, no un flujo de la app.
+//!
+//! Se mide el reloj de pared, la latencia del cierre (cuánto tarda la UI en
+//! atenderlo tras emitirse) y, en Linux, la CPU del hilo de la UI
+//! (`/proc/thread-self/schedstat`), que no incluye la espera al productor: es
+//! el trabajo de la UI. Una descarga en la que el relé se retrasa más de 1024
+//! eventos (`Lagged`) se repite.
 //!
 //! La app tiene los controladores de `main.rs` que escuchan el refresco
 //! (Inicio con `N` instancias, Contenido, Servidores, Ajustes, Detalle) y una
@@ -36,9 +49,64 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use slint::ComponentHandle;
 
-const EVENTOS: u64 = 4000;
-/// Cuántos emite el hilo del núcleo antes de ceder (el bus guarda 1024).
+/// Archivos de una descarga con los 4000 assets de un 1.21.
+const ARCHIVOS: u64 = 4000;
+/// Cuántos emite el hilo del núcleo antes de ceder en la ráfaga (el bus guarda 1024).
 const RAFAGA: u64 = 64;
+
+/// Cómo emite el núcleo sus `Progress` (ver arriba).
+#[derive(Clone, Copy)]
+enum Patron {
+    /// Pasada de `stat`: un aviso cada 64 archivos, con un respiro corto.
+    Stat64,
+    /// Un `Progress` por archivo, `n` archivos a `por_segundo`.
+    Ritmo { n: u64, por_segundo: u64 },
+    /// 4000 `Progress` seguidos.
+    Rafaga,
+}
+
+impl Patron {
+    fn nombre(self) -> String {
+        match self {
+            Patron::Stat64 => "stat_64".into(),
+            Patron::Ritmo { por_segundo, .. } => format!("ritmo_{por_segundo}"),
+            Patron::Rafaga => "rafaga_4000".into(),
+        }
+    }
+
+    /// Emite el patrón en el bus.
+    fn emitir(self, bus: &EventBus, task_id: u64) {
+        let progreso = |done: u64, total: u64| {
+            bus.emit(Event::Progress { task_id, stage: "assets".into(), done, total, unit: ProgressUnit::Files });
+        };
+        match self {
+            Patron::Stat64 => {
+                for done in (64..=ARCHIVOS).step_by(64).chain([ARCHIVOS]) {
+                    progreso(done, ARCHIVOS);
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+            }
+            Patron::Ritmo { n, por_segundo } => {
+                let t0 = Instant::now();
+                for done in 1..=n {
+                    let toca = t0 + Duration::from_secs_f64(done as f64 / por_segundo as f64);
+                    while let Some(falta) = toca.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(falta.min(Duration::from_micros(200)));
+                    }
+                    progreso(done, n);
+                }
+            }
+            Patron::Rafaga => {
+                for done in 1..=ARCHIVOS {
+                    progreso(done, ARCHIVOS);
+                    if done % RAFAGA == 0 {
+                        std::thread::sleep(Duration::from_micros(50));
+                    }
+                }
+            }
+        }
+    }
+}
 
 fn registros(n: usize) -> Vec<Record> {
     (0..n)
@@ -70,6 +138,8 @@ struct App {
     repintados: Cell<u64>,
     /// CPU del hilo de la UI de cada descarga medida (ns).
     cpu: std::cell::RefCell<Vec<u64>>,
+    /// Latencia del cierre de cada descarga medida (ns).
+    latencia: std::cell::RefCell<Vec<u64>>,
     refrescos: Rc<Cell<u64>>,
     tarea: Cell<u64>,
     _resto: Vec<Box<dyn std::any::Any>>,
@@ -132,6 +202,7 @@ fn app(n: usize) -> App {
         lagged: Cell::new(0),
         repintados: Cell::new(0),
         cpu: Default::default(),
+        latencia: Default::default(),
         refrescos,
         tarea: Cell::new(1000),
         _resto: vec![Box::new(acc), Box::new(content), Box::new(servers), Box::new(settings), Box::new(detail)],
@@ -144,26 +215,24 @@ fn cpu_del_hilo() -> Option<u64> {
 }
 
 impl App {
-    /// Una descarga: `EVENTOS` progresos de assets, su fin y el cierre.
+    /// Una descarga con el patrón `p`: sus progresos, el fin y el cierre.
     /// Devuelve lo que tardó el hilo de la UI en atender el cierre (se repite
-    /// si el relé perdió eventos) y apunta la CPU de ese hilo.
-    fn descarga(&self) -> Duration {
+    /// si el relé perdió eventos) y apunta la CPU de ese hilo y la latencia.
+    fn descarga(&self, p: Patron) -> Duration {
         loop {
             let task_id = self.tarea.get() + 1;
             self.tarea.set(task_id);
             let antes = self.recargas.load(Ordering::SeqCst);
             let (bus, cierre) = (self.bus.clone(), self.cierre.clone());
+            let fin = Arc::new(std::sync::Mutex::new(None));
+            let fin2 = fin.clone();
             let (cpu0, r0) = (cpu_del_hilo(), self.refrescos.get());
             let t0 = Instant::now();
             let hilo = std::thread::spawn(move || {
-                for done in 1..=EVENTOS {
-                    bus.emit(Event::Progress { task_id, stage: "assets".into(), done, total: EVENTOS, unit: ProgressUnit::Files });
-                    if done % RAFAGA == 0 {
-                        std::thread::sleep(Duration::from_micros(50));
-                    }
-                }
+                p.emitir(&bus, task_id);
                 bus.emit(Event::TaskFinished { task_id, ok: true, message: None });
                 cierre.store(true, Ordering::SeqCst);
+                *fin2.lock().unwrap() = Some(Instant::now());
                 bus.emit(Event::AccountsChanged);
             });
             slint::run_event_loop().unwrap();
@@ -178,16 +247,24 @@ impl App {
             if let (Some(a), Some(b)) = (cpu0, cpu1) {
                 self.cpu.borrow_mut().push(b - a);
             }
+            let fin = fin.lock().unwrap().expect("el productor terminó");
+            self.latencia.borrow_mut().push((t0 + t).saturating_duration_since(fin).as_nanos() as u64);
             return t;
         }
     }
 
-    /// Mediana, mínimo y máximo de la CPU del hilo de la UI por descarga (ms).
-    fn cpu_ms(&self) -> Option<(f64, f64, f64)> {
-        let mut v = self.cpu.borrow().clone();
+    /// Mediana, mínimo y máximo (ms) de las medidas en ns de `v`.
+    fn resumen(v: &std::cell::RefCell<Vec<u64>>) -> Option<(f64, f64, f64)> {
+        let mut v = v.borrow().clone();
         v.sort_unstable();
         let ms = |ns: u64| ns as f64 / 1e6;
         Some((ms(*v.get(v.len() / 2)?), ms(v[0]), ms(*v.last()?)))
+    }
+
+    fn vaciar(&self) {
+        self.cpu.borrow_mut().clear();
+        self.latencia.borrow_mut().clear();
+        self.lagged.set(0);
     }
 }
 
@@ -196,21 +273,35 @@ fn progreso(c: &mut Criterion) {
         i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
     )))
     .unwrap();
-    let mut group = c.benchmark_group("progreso/descarga_4000");
-    group.sample_size(20);
+    let patrones = [
+        Patron::Stat64,
+        Patron::Ritmo { n: 500, por_segundo: 250 },
+        Patron::Ritmo { n: 1000, por_segundo: 1000 },
+        Patron::Rafaga,
+    ];
+    let mut group = c.benchmark_group("progreso");
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_millis(500));
     for n in [17usize, 200] {
         let a = app(n);
-        a.descarga(); // calienta
-        a.cpu.borrow_mut().clear();
-        a.descarga();
-        eprintln!("progreso/descarga_4000 ({n} instancias): refrescos de Inicio por descarga = {}", a.repintados.get());
-        assert_eq!(a.ctl.model.borrow().phase("inst-000"), Phase::Preparing);
-        group.bench_function(BenchmarkId::from_parameter(format!("{n}_instancias")), |b| {
-            b.iter_custom(|iters| (0..iters).map(|_| a.descarga()).sum());
-        });
-        eprintln!("progreso/descarga_4000 ({n} instancias): descargas repetidas por Lagged = {}", a.lagged.get());
-        if let Some((mediana, min, max)) = a.cpu_ms() {
-            eprintln!("progreso/descarga_4000 ({n} instancias): CPU del hilo de la UI por descarga = {mediana:.2} ms (mín {min:.2}, máx {max:.2})");
+        for p in patrones {
+            let nombre = format!("{} ({n} instancias)", p.nombre());
+            a.descarga(p); // calienta
+            a.vaciar();
+            a.descarga(p);
+            eprintln!("progreso/{nombre}: refrescos de Inicio por descarga = {}", a.repintados.get());
+            assert_eq!(a.ctl.model.borrow().phase("inst-000"), Phase::Preparing);
+            group.bench_function(BenchmarkId::new(p.nombre(), format!("{n}_instancias")), |b| {
+                b.iter_custom(|iters| (0..iters).map(|_| a.descarga(p)).sum());
+            });
+            eprintln!("progreso/{nombre}: descargas repetidas por Lagged = {}", a.lagged.get());
+            if let Some((m, lo, hi)) = App::resumen(&a.cpu) {
+                eprintln!("progreso/{nombre}: CPU del hilo de la UI por descarga = {m:.2} ms (mín {lo:.2}, máx {hi:.2})");
+            }
+            if let Some((m, lo, hi)) = App::resumen(&a.latencia) {
+                eprintln!("progreso/{nombre}: latencia del cierre = {m:.2} ms (mín {lo:.2}, máx {hi:.2})");
+            }
+            a.vaciar();
         }
     }
     group.finish();
