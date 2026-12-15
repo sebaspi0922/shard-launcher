@@ -34,8 +34,8 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
   `-v` como una línea `detalle: …` tras `error: …`.
 - `candidates` solo aparece en `ambiguous_instance`.
 - `backup` aparece si la orden hizo un backup y falló después (`content updates
-  --apply`, `content enable|disable`, `doctor --fix` de `install_dependency` o
-  `update_mod`): sirve para `shard backup restore`.
+  --apply`, `doctor --fix` de `install_dependency` o `update_mod`): sirve para
+  `shard backup restore`.
 - `warnings` aparece si hubo avisos antes del error.
 - Los errores de uso de los argumentos los imprime `clap` en texto, no en JSON
   (código 2).
@@ -158,26 +158,12 @@ actualización falla después del backup, el JSON de error lo lleva en `backup`.
 
 ### `content enable|disable <inst> <archivo>`
 
-Renombra el archivo (`<f>` y `<f>.disabled`) y devuelve el contenido con su
-`backup`. Si es un mod y cambia algo, hace antes un backup completo de la
-instancia (con mundos, puede pesar varios GB; no se poda solo) con la etiqueta
-«antes de activar|desactivar <archivo>», y en texto dice «Backup previo: <id>».
-Exige el juego cerrado y, si no lo está, no cambia nada. Si el archivo ya estaba
-así no hace backup y `backup` es `null`. Los packs, shaders y datapacks no viven
-en `mods/`, `config/` ni `options.txt` y no hacen backup.
-
-```json
-{
-  "kind": "mod", "file": "sodium-fabric-0.8.13+mc1.21.1.jar", "enabled": false,
-  "source": "modrinth", "...": "...",
-  "backup": {"id": "backup-1796386251", "created_at": 1796386252,
-             "size_bytes": 3821726, "pinned": false,
-             "label": "antes de desactivar sodium-fabric-0.8.13+mc1.21.1.jar",
-             "automatic": false}
-}
-```
-
-Para volver atrás: `shard backup restore <inst> <backup.id>`.
+Renombra el archivo (`<f>` y `<f>.disabled`) y devuelve el contenido, sin más
+campos. No hace backup ni exige el juego cerrado: es un renombrado reversible
+y sin pérdida de datos, y es la acción más frecuente; un backup completo (con
+mundos, varios GB) por cada cambio llenaría el disco. Es la excepción a «backup
+antes de tocar `mods/`»: actualizar y los arreglos del doctor sí lo hacen. Para
+deshacer, la orden contraria.
 
 ### `modpack install <archivo|url> [--name N] [--dry-run]`
 
@@ -455,11 +441,12 @@ resto del CLI. Configuración típica de un cliente:
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
-| `set_content_enabled` | activa o desactiva un archivo | backup antes (solo mods), destructiva |
-| `apply_fix` | aplica el arreglo de un diagnóstico | backup antes, destructiva |
+| `set_content_enabled` | activa o desactiva un archivo | backup antes si cambia algo, destructiva |
+| `apply_fix` | aplica el arreglo de un diagnóstico | backup antes si toca archivos, destructiva |
 | `restore_backup` | vuelve a un backup | guarda el estado actual antes, destructiva |
 
 Cada resultado es el mismo JSON que da la CLI con `--json`. Las herramientas
-que hacen backup devuelven también su `backup`. Un error del núcleo llega como
-resultado con `isError: true` y el cuerpo de arriba (`error`, `message`,
-`detail` y, si se reconoce, `cause`), sin `exit_code`.
+que hacen backup devuelven también su `backup`; `set_content_enabled` lo hace
+aunque `content enable|disable` no, porque lo llama un agente y no un clic. Un
+error del núcleo llega como resultado con `isError: true` y el cuerpo de arriba
+(`error`, `message`, `detail` y, si se reconoce, `cause`), sin `exit_code`.

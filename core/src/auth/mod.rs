@@ -11,33 +11,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::secrets::Secret;
 
-/// Bases de los servicios; se sustituyen en las pruebas.
+/// Base del servicio de Minecraft; se sustituye en las pruebas.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
-    pub login: String,
-    pub xbl_user: String,
-    pub xsts: String,
     pub minecraft: String,
 }
 
 impl Default for Endpoints {
     fn default() -> Self {
         Self {
-            login: "https://login.microsoftonline.com".into(),
-            xbl_user: "https://user.auth.xboxlive.com".into(),
-            xsts: "https://xsts.auth.xboxlive.com".into(),
             minecraft: "https://api.minecraftservices.com".into(),
         }
     }
 }
 
 impl Endpoints {
-    /// Todas las bases apuntando al mismo servidor (pruebas con wiremock).
+    /// Base apuntando al servidor dado (pruebas con wiremock).
     pub fn all(base: &str) -> Self {
         Self {
-            login: base.into(),
-            xbl_user: base.into(),
-            xsts: base.into(),
             minecraft: base.into(),
         }
     }

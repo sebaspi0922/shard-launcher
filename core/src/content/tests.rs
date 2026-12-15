@@ -2971,43 +2971,40 @@ async fn con_el_juego_abierto_los_arreglos_que_bajan_archivos_no_tocan_nada() {
     }
 }
 
-// ---- Activar o desactivar renombra: backup solo si algo cambia ----
+// ---- Activar o desactivar renombra: excepción, nunca hace backup ----
+
+/// Que no exista ni la carpeta de backups de la instancia: «sin tocar backups/».
+fn sin_carpeta_de_backups(env: &Env, inst: &Instance) {
+    let dir = env.dir.path().join("backups").join(&inst.id);
+    assert!(!dir.exists(), "creó {}", dir.display());
+}
 
 #[tokio::test]
-async fn desactivar_un_archivo_deja_un_backup_con_lo_anterior() {
+async fn activar_o_desactivar_un_mod_no_hace_backup() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
     let game = game_dir(&env, &inst);
-    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    let antes = std::fs::read(game.join("mods/a-1.jar")).unwrap();
 
     env.content
         .set_enabled(&inst.id, "a-1.jar", false)
         .await
         .unwrap();
-
     assert!(game.join("mods/a-1.jar.disabled").is_file());
-    let backups = env.core.list_backups(&inst.id).await.unwrap();
-    assert_eq!(backups.len(), 1, "falta el backup previo");
-    assert_eq!(
-        bytes_del_zip(&env, &inst, &backups[0].id, "mods/a-1.jar"),
-        b"a-1.jar"
-    );
-    assert_eq!(
-        bytes_del_zip(&env, &inst, &backups[0].id, "options.txt"),
-        b"fov:70\n"
-    );
+    assert!(!game.join("mods/a-1.jar").exists());
 
-    // Y al volver a activarlo, otro con el estado desactivado.
     env.content
         .set_enabled(&inst.id, "a-1.jar", true)
         .await
         .unwrap();
-    assert!(game.join("mods/a-1.jar").is_file());
-    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 2);
+    // Reversible y sin pérdida: el mismo contenido de vuelta.
+    assert_eq!(std::fs::read(game.join("mods/a-1.jar")).unwrap(), antes);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    sin_carpeta_de_backups(&env, &inst);
 }
 
 #[tokio::test]
-async fn activar_o_desactivar_sin_cambio_no_hace_backup() {
+async fn activar_o_desactivar_sin_cambio_ni_con_error_no_toca_backups() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
     let game = game_dir(&env, &inst);
@@ -3029,7 +3026,7 @@ async fn activar_o_desactivar_sin_cambio_no_hace_backup() {
         .unwrap_err();
 
     assert_eq!(e.kind(), "invalid_input", "{e}");
-    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    sin_carpeta_de_backups(&env, &inst);
 }
 
 #[tokio::test]
@@ -3048,43 +3045,43 @@ async fn si_ya_existe_el_destino_no_desactiva_ni_deja_backup() {
 
     assert_eq!(e.kind(), "invalid_input", "{e}");
     assert_eq!(mods_con_bytes(&env, &inst), antes);
-    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    sin_carpeta_de_backups(&env, &inst);
 }
 
+/// Como antes de exigir backups: renombrar no pide el juego cerrado (sería un
+/// backup completo de varios GB por clic) y no deja ningún backup.
 #[tokio::test]
-async fn con_el_juego_abierto_no_se_activa_ni_se_desactiva() {
+async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
     con_el_juego_abierto(&env, &inst);
-    let antes = mods_con_bytes(&env, &inst);
 
-    let e = env
-        .content
+    env.content
         .set_enabled(&inst.id, "a-1.jar", false)
         .await
-        .unwrap_err();
+        .unwrap();
+    assert!(game.join("mods/a-1.jar.disabled").is_file());
+    assert!(!game.join("mods/a-1.jar").exists());
 
-    assert_eq!(e.kind(), "instance_running", "{e}");
-    assert_eq!(mods_con_bytes(&env, &inst), antes, "tocó mods/");
-    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", true)
+        .await
+        .unwrap();
+    assert!(game.join("mods/a-1.jar").is_file());
+    sin_carpeta_de_backups(&env, &inst);
 }
 
 /// Con el backup ya hecho no se salta la comprobación del juego cerrado: el
 /// juego pudo abrirse entre el backup y el cambio.
 #[tokio::test]
-async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_toca_nada() {
+async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_actualiza_nada() {
     let env = env().await;
     let inst = instancia_con_dos_actualizaciones(&env).await;
     let mut backup = Some(env.content.backup_before(&inst.id, "previo").await.unwrap());
     con_el_juego_abierto(&env, &inst);
     let antes = mods_con_bytes(&env, &inst);
 
-    let e = env
-        .content
-        .set_enabled_with_backup(&inst.id, "a-1.jar", false, &mut backup)
-        .await
-        .unwrap_err();
-    assert_eq!(e.kind(), "instance_running", "{e}");
     let e = env
         .content
         .update_with_backup(&inst.id, "a-1.jar", &mut backup)
@@ -3094,24 +3091,6 @@ async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_toca_nada() {
 
     assert_eq!(mods_con_bytes(&env, &inst), antes, "tocó mods/");
     assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn set_enabled_con_backup_comparte_el_que_ya_hay() {
-    let env = env().await;
-    let inst = instancia_con_dos_actualizaciones(&env).await;
-
-    let mut backup = None;
-    for f in ["a-1.jar", "b-1.jar"] {
-        env.content
-            .set_enabled_with_backup(&inst.id, f, false, &mut backup)
-            .await
-            .unwrap();
-    }
-
-    let backups = env.core.list_backups(&inst.id).await.unwrap();
-    assert_eq!(backups.len(), 1);
-    assert_eq!(backup.unwrap().id, backups[0].id);
 }
 
 /// Un pack o un shader no vive en `mods/`, `config/` ni `options.txt`:
