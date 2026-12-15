@@ -73,6 +73,9 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
             "size": CLIENTE.len()
         } },
         "assetIndex": { "id": "vacio", "url": format!("{}/vacio.json", server.uri()), "sha1": sha1_hex(&index), "size": index.len() },
+        // Como en un juego real: sin `--gameDir` el «Java» vivo no se reconoce
+        // por sus argumentos y no se espera de verdad a que muera.
+        "minecraftArguments": "--gameDir ${game_directory}",
         "libraries": []
     });
     write(&paths.versions_dir().join("falsa/falsa.json"), &serde_json::to_vec(&version).unwrap());
