@@ -2,25 +2,126 @@
 //! `.desktop` que se empaqueta: si no, GNOME, KDE y las barras no unen la
 //! ventana con su acceso (icono genérico, sin agrupar).
 //!
-//! `app_id` vive en el binario y solo se ve con un compositor delante, así
-//! que aquí se comprueba lo que sí se puede: que el nombre que pone
-//! `main.rs` es el del `.desktop`, el del icono y el del autoarranque, y que
-//! el gancho que lo pone sigue enchufado. Lo que no se prueba es qué hace
-//! winit con él (se midió con `swaymsg -t get_tree` al arreglarlo).
+//! `app_id` vive en el binario y solo se ve con un compositor delante: desde
+//! un test no se puede llamarla, y winit no deja leer el nombre que guarda
+//! (`platform_specific` es privado). Así que se lee el texto de `main.rs`,
+//! pero por su estructura y no por sus nombres: el gancho que se enchufa a la
+//! ventana, la función a la que apunta, la constante de texto que tiene y que
+//! `with_name` de Wayland y de X11 reciben esa constante y no otro texto. Se
+//! puede renombrar la función o la constante sin romper nada. Lo que no se
+//! prueba es qué hace winit con el nombre (se midió con `swaymsg -t get_tree`
+//! al arreglarlo).
 //!
 //! El `.desktop` del AppImage sale de `tools/release/linux.sh` (no de `app/`,
 //! que desaparece en el plan F7).
 
 use std::path::Path;
 
-/// El nombre que `main.rs` da a la ventana (constante local de `app_id`).
+/// `main.rs`, con finales de línea normalizados.
+fn main_rs() -> String {
+    include_str!("../src/main.rs").replace("\r\n", "\n")
+}
+
+/// Lo que va entre los paréntesis que abren en `desde` (que apunta justo
+/// tras el `(`), sin entrar en cadenas ni en paréntesis anidados.
+fn argumentos(texto: &str, desde: usize) -> &str {
+    let mut prof = 1;
+    let mut en_cadena = false;
+    for (i, c) in texto[desde..].char_indices() {
+        match c {
+            '"' => en_cadena = !en_cadena,
+            '(' if !en_cadena => prof += 1,
+            ')' if !en_cadena => {
+                prof -= 1;
+                if prof == 0 {
+                    return &texto[desde..desde + i];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("paréntesis sin cerrar");
+}
+
+/// La función que se engancha como gancho de atributos de la ventana: su
+/// nombre es lo último de la ruta que recibe `with_winit_window_attributes_hook`
+/// (`app_id`, `crate::app_id`...) y devuelve su texto, de `fn` al final del
+/// fichero.
+fn funcion_del_gancho(main: &str) -> &str {
+    let gancho = ".with_winit_window_attributes_hook(";
+    let i = main
+        .find(gancho)
+        .expect("el selector de backend no pone ningún gancho de atributos de ventana");
+    let arg = argumentos(main, i + gancho.len()).trim();
+    let nombre = arg.rsplit("::").next().unwrap().trim();
+    assert!(
+        !nombre.is_empty() && nombre.chars().all(|c| c.is_alphanumeric() || c == '_'),
+        "el gancho «{arg}» no es una función con nombre"
+    );
+    let decl = format!("fn {nombre}");
+    let f = main
+        .find(&decl)
+        .unwrap_or_else(|| panic!("no hay `{decl}` en main.rs"));
+    &main[f..]
+}
+
+/// El nombre que `main.rs` da a la ventana: la constante de texto de la
+/// función del gancho y las llamadas a `with_name` (Wayland y X11) con las
+/// que se la pasa a winit, sea cual sea el nombre de la función y de la
+/// constante. Devuelve el id.
 fn id_de_main() -> String {
-    let main = include_str!("../src/main.rs");
-    let resto = main
-        .split("const ID: &str = \"")
-        .nth(1)
-        .expect("main.rs ya no declara el id de la ventana");
-    resto.split('"').next().unwrap().to_owned()
+    let main = main_rs();
+    let cuerpo = funcion_del_gancho(&main);
+    let ini = cuerpo
+        .find("const ")
+        .expect("la función del gancho ya no declara el id de la ventana");
+    let decl = &cuerpo[ini + "const ".len()..];
+    let nombre = decl.split(':').next().unwrap().trim().to_owned();
+    let tras_igual = decl.split_once("= \"").expect("el id no es un texto").1;
+    let id = tras_igual.split('"').next().unwrap().to_owned();
+
+    // Cada `with_name` recibe la constante, nunca otro texto: un `"shard"`
+    // suelto dejaría la clase de X11 o el app_id de Wayland sin el id.
+    let fin_fn = cuerpo.find("\n}\n").unwrap_or(cuerpo.len());
+    let cuerpo = &cuerpo[..fin_fn];
+    let mut llamadas = 0;
+    for (i, _) in cuerpo.match_indices("with_name(") {
+        llamadas += 1;
+        let args: Vec<&str> = argumentos(cuerpo, i + "with_name(".len())
+            .split(',')
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            args.get(1).copied(),
+            Some(nombre.as_str()),
+            "with_name({args:?}) no recibe {nombre} (el id) como nombre"
+        );
+        for a in &args[2..] {
+            assert!(
+                *a == nombre || *a == "\"\"",
+                "with_name({args:?}) recibe «{a}» en vez del id"
+            );
+        }
+    }
+    assert!(
+        llamadas >= 2,
+        "hacen falta with_name de Wayland y de X11, hay {llamadas}"
+    );
+    // Y no hay más textos que el id (y el vacío de Wayland).
+    let sin_atributos: String = cuerpo
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("#["))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (i, t) in sin_atributos.split('"').enumerate() {
+        if i % 2 == 1 {
+            assert!(
+                t.is_empty() || t == id,
+                "texto suelto «{t}» en la función del gancho"
+            );
+        }
+    }
+    id
 }
 
 /// El script de release, con finales de línea normalizados.
@@ -71,11 +172,9 @@ fn el_id_de_la_ventana_es_el_del_desktop_y_el_icono() {
 #[test]
 fn la_ventana_se_crea_con_ese_id() {
     // Sin este gancho winit no pone app_id y en X11 la clase es «shard-ui».
-    let main = include_str!("../src/main.rs");
-    assert!(
-        main.contains(".with_winit_window_attributes_hook(app_id)"),
-        "el selector de backend no usa app_id"
-    );
+    // `id_de_main` ya exige el gancho, su función y que `with_name` reciba el
+    // id en las dos plataformas.
+    let _ = id_de_main();
 }
 
 /// El autoarranque (`~/.config/autostart/Shard.desktop`) usa el mismo icono.

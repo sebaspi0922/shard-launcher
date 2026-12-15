@@ -18,10 +18,11 @@ use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use shard_ui::accounts::Accounts;
 use shard_ui::content::Content;
 use shard_ui::controller::Controller;
+use shard_ui::create_instance::CreateInstance;
 use shard_ui::curseforge::Keys;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::servers::Servers;
-use shard_ui::{MainWindow, Route};
+use shard_ui::{AccountsState, CreateInstanceState, CurseforgeKey, MainWindow, Route};
 use slint::ComponentHandle;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 
@@ -55,8 +56,9 @@ struct App {
     // Los controladores viven mientras viva la ventana.
     _acc: Rc<Accounts>,
     _content: Rc<Content>,
-    _servers: Rc<Servers>,
-    _keys: Rc<Keys>,
+    servers: Rc<Servers>,
+    keys: Rc<Keys>,
+    create: Rc<CreateInstance>,
 }
 
 /// La app con los controladores de Cuentas, Contenido y Servidores sobre
@@ -91,6 +93,7 @@ fn app(lang: &str, datos: bool) -> App {
         keys.on_change(move |has| c.key_state(has));
     }
     keys.state(true);
+    let create = CreateInstance::new(&ui, ctl.clone(), Box::new(rec.clone()));
     ui.show().unwrap();
     settle();
     rec.take();
@@ -99,8 +102,9 @@ fn app(lang: &str, datos: bool) -> App {
         ctl,
         _acc: acc,
         _content: content,
-        _servers: servers,
-        _keys: keys,
+        servers,
+        keys,
+        create,
     }
 }
 
@@ -451,9 +455,41 @@ fn es_glifo(l: &str) -> bool {
     !l.is_empty() && l.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))
 }
 
+/// El árbol de accesibilidad visible ahora: ningún elemento se llama como el
+/// glifo de un icono (zona de uso privado) y todo campo de texto tiene nombre.
+fn revisar_arbol(ui: &MainWindow, donde: &str) -> Result<(), TestCaseError> {
+    let todos = ui.root_element().query_descendants().find_all();
+    prop_assert!(
+        todos.len() > 20,
+        "{donde}: el árbol está casi vacío ({})",
+        todos.len()
+    );
+    for e in todos {
+        let l = e.accessible_label();
+        if let Some(l) = l.as_deref().filter(|l| es_glifo(l)) {
+            prop_assert!(
+                false,
+                "{donde}: elemento {:?} ({:?}) con el glifo {:?} por nombre",
+                e.id(),
+                e.type_name(),
+                l
+            );
+        }
+        if e.accessible_role() == Some(AccessibleRole::TextInput) {
+            prop_assert!(
+                e.accessible_label().is_some_and(|l| !l.is_empty()),
+                "{donde}: campo {:?} ({:?}) sin nombre accesible",
+                e.id(),
+                e.type_name()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// En cualquier pantalla, idioma, tamaño y con o sin datos: ningún elemento
-/// del árbol se llama como el glifo de un icono (zona de uso privado) y todo
-/// campo de texto tiene nombre.
+/// del árbol se llama como el glifo de un icono y todo campo de texto tiene
+/// nombre.
 fn arbol_sin_glifos_y_campos_con_nombre() {
     let rutas = vec![
         Route::Home,
@@ -479,36 +515,77 @@ fn arbol_sin_glifos_y_campos_con_nombre() {
             let a = app(idioma, datos);
             a.ui.set_route(ruta);
             resize_physical(&a.ui, w, h);
-            let todos = a.ui.root_element().query_descendants().find_all();
-            prop_assert!(
-                todos.len() > 20,
-                "{ruta:?}: el árbol está casi vacío ({})",
-                todos.len()
-            );
-            for e in todos {
-                let l = e.accessible_label();
-                if let Some(l) = l.as_deref().filter(|l| es_glifo(l)) {
-                    prop_assert!(
-                        false,
-                        "{ruta:?}/{idioma}: elemento {:?} ({:?}) con el glifo {:?} por nombre",
-                        e.id(),
-                        e.type_name(),
-                        l
-                    );
-                }
-                if e.accessible_role() == Some(AccessibleRole::TextInput) {
-                    prop_assert!(
-                        e.accessible_label().is_some_and(|l| !l.is_empty()),
-                        "{ruta:?}/{idioma}: campo {:?} ({:?}) sin nombre accesible",
-                        e.id(),
-                        e.type_name()
-                    );
-                }
-            }
+            revisar_arbol(&a.ui, &format!("{ruta:?}/{idioma}"))?;
             a.ui.hide().unwrap();
             Ok(())
         },
     );
+}
+
+/// Los diálogos con campos (crear instancia, clave de CurseForge, cuenta sin
+/// conexión, añadir servidor) y el buscador con texto (con su ✕ de borrar,
+/// que solo existe entonces) también cumplen lo mismo, en los dos idiomas.
+/// Exhaustivo: son pocos y las rutas de arriba no los abren.
+fn dialogos_con_campos_con_nombre() {
+    for idioma in ["es", "en"] {
+        let a = app(idioma, true);
+        let acc = a.ui.global::<AccountsState>();
+
+        a.ui.set_route(Route::Instances);
+        settle();
+        click(&by_id(&a.ui, "search")[0]);
+        type_text(&a.ui, "mundo");
+        assert!(
+            ElementHandle::find_by_accessible_label(
+                &a.ui,
+                if idioma == "es" { "Limpiar" } else { "Clear" }
+            )
+            .next()
+            .is_some(),
+            "{idioma}: con texto el buscador no tiene su botón de borrar"
+        );
+        if let Err(e) = revisar_arbol(&a.ui, &format!("{idioma}/buscador con texto")) {
+            panic!("{e}");
+        }
+        a.ctl.model.borrow_mut().query.clear();
+        a.ui.set_route(Route::Home);
+        settle();
+
+        a.create.open();
+        settle();
+        assert!(a.ui.global::<CreateInstanceState>().get_open());
+        if let Err(e) = revisar_arbol(&a.ui, &format!("{idioma}/crear instancia")) {
+            panic!("{e}");
+        }
+        a.create.close();
+
+        a.keys.open_dialog();
+        settle();
+        assert!(a.ui.global::<CurseforgeKey>().get_dialog_open());
+        if let Err(e) = revisar_arbol(&a.ui, &format!("{idioma}/clave de CurseForge")) {
+            panic!("{e}");
+        }
+        a.ui.global::<CurseforgeKey>().set_dialog_open(false);
+
+        acc.invoke_add_offline();
+        settle();
+        assert!(acc.get_offline_open());
+        if let Err(e) = revisar_arbol(&a.ui, &format!("{idioma}/cuenta sin conexión")) {
+            panic!("{e}");
+        }
+        acc.set_offline_open(false);
+
+        a.ui.set_route(Route::Servers);
+        a.ui.invoke_route_changed(Route::Servers);
+        settle();
+        a.servers.open_dialog(None);
+        settle();
+        assert!(a.servers.dialog_open());
+        if let Err(e) = revisar_arbol(&a.ui, &format!("{idioma}/añadir servidor")) {
+            panic!("{e}");
+        }
+        a.ui.hide().unwrap();
+    }
 }
 
 #[test]
@@ -525,4 +602,5 @@ fn campos_y_pantallas() {
     buscador_sigue_al_cursor();
     campo_con_etiqueta_sigue_al_cursor();
     arbol_sin_glifos_y_campos_con_nombre();
+    dialogos_con_campos_con_nombre();
 }

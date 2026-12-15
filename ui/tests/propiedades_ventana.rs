@@ -1,10 +1,14 @@
 //! Propiedades de la ventana: cerrar a la bandeja con y sin bandeja en el
 //! sistema, y fondos animados quietos con la ventana oculta o sin foco.
 //!
-//! El arranque con `--background` (la decisión de `main`, que ocultar la
-//! ventana solo con bandeja y sin asistente de primer arranque) no se puede
-//! llamar desde aquí: lo que sí se comprueba es el `Shell::to_background`
-//! que usa.
+//! Laguna aceptada: el arranque con `--background` (la decisión de `main`,
+//! que ocultar la ventana solo con bandeja y sin asistente de primer
+//! arranque) no tiene test, porque está en línea en `main` y no se puede
+//! llamar desde aquí. Quitar `tray_host_available()` o `!first_run` de esa
+//! condición no rompe ninguna prueba. Cubrirlo pide extraer la decisión a una
+//! función pura (`start_hidden(background, first_run, tray)`), que es un
+//! cambio de producción y va en un PR aparte. Lo que sí se comprueba es el
+//! `Shell::to_background` que usa.
 //!
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
 //! por proceso; cada caso usa una ventana nueva. Los casos de proptest corren
@@ -101,11 +105,111 @@ fn ops() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// Para cualquier secuencia de cierres, elecciones del diálogo y reaperturas,
-/// con y sin bandeja en el sistema: la ventana nunca queda oculta si no hay
-/// quien dibuje el icono para volver (queda minimizada) y, con bandeja, cerrar
-/// la oculta de verdad; tras «Recordar» ya no pregunta.
-fn cierre_a_la_bandeja_siempre_deja_volver() {
+/// Una secuencia de operaciones sobre una ventana nueva, con o sin bandeja en
+/// el sistema y con «preguntar» o «bandeja» como comportamiento al cerrar: la
+/// ventana nunca queda oculta si no hay quien dibuje el icono para volver
+/// (queda minimizada) y, con bandeja, cerrar la oculta de verdad; tras
+/// «Recordar» ya no pregunta.
+fn cierre_a_la_bandeja(
+    bandeja: bool,
+    pregunta: bool,
+    secuencia: &[Op],
+) -> Result<(), TestCaseError> {
+    // SAFETY: un solo hilo de test.
+    unsafe { std::env::set_var("SHARD_TRAY", if bandeja { "1" } else { "0" }) };
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let _ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let inicial = if pregunta {
+        CloseBehavior::Ask
+    } else {
+        CloseBehavior::Tray
+    };
+    let shell = Shell::new(&ui, inicial, None);
+    ui.show().unwrap();
+    settle();
+
+    let mut pregunta = pregunta;
+    for &op in secuencia {
+        let oculta = !ui.window().is_visible();
+        let dialogo = ui.get_close_dialog_open();
+        let minimizada = ui.window().is_minimized();
+        match op {
+            // Una ventana oculta no recibe más que la reapertura.
+            _ if oculta && !matches!(op, Op::Reabrir) => continue,
+            Op::CierreDelSistema | Op::BotonCerrar => {
+                if matches!(op, Op::CierreDelSistema) {
+                    ui.window().dispatch_event(WindowEvent::CloseRequested);
+                } else {
+                    ui.invoke_close_requested();
+                }
+                settle();
+                if pregunta {
+                    prop_assert!(
+                        ui.get_close_dialog_open(),
+                        "con «preguntar» el cierre abre el diálogo"
+                    );
+                    prop_assert_eq!(ui.window().is_visible(), true);
+                } else if bandeja {
+                    prop_assert!(
+                        !ui.window().is_visible(),
+                        "con bandeja, cerrar oculta la ventana"
+                    );
+                } else {
+                    prop_assert!(ui.window().is_minimized(), "sin bandeja, cerrar minimiza");
+                }
+            }
+            Op::DejarEnSegundoPlano { recordar } if dialogo => {
+                if recordar {
+                    click(&ui, "Recordar mi elección");
+                }
+                click(&ui, "Dejar en segundo plano");
+                prop_assert!(!ui.get_close_dialog_open());
+                if recordar {
+                    pregunta = false;
+                }
+                prop_assert_eq!(!ui.window().is_visible(), bandeja);
+                // Sin bandeja, «dejar en segundo plano» minimiza, no oculta.
+                prop_assert!(
+                    bandeja || ui.window().is_minimized(),
+                    "sin bandeja, «dejar en segundo plano» no minimizó"
+                );
+            }
+            Op::DejarEnSegundoPlano { .. } => {}
+            Op::CancelarDialogo => {
+                if dialogo {
+                    click(&ui, "Cancelar");
+                }
+                prop_assert!(!ui.get_close_dialog_open());
+                prop_assert!(ui.window().is_visible());
+            }
+            Op::Reabrir => {
+                if oculta {
+                    ui.show().unwrap();
+                }
+                ui.window().set_minimized(false);
+                settle();
+                prop_assert!(ui.window().is_visible() && !ui.window().is_minimized());
+            }
+            Op::Minimizar => {
+                ui.invoke_minimize();
+                prop_assert!(ui.window().is_minimized() || minimizada);
+            }
+        }
+        // La invariante: sin bandeja en el sistema, la ventana siempre
+        // está a la vista (visible, aunque sea minimizada).
+        prop_assert!(
+            bandeja || ui.window().is_visible(),
+            "sin bandeja la ventana quedó oculta tras {op:?}"
+        );
+    }
+    drop(shell);
+    ui.hide().unwrap();
+    Ok(())
+}
+
+/// Secuencias largas al azar.
+fn cierre_a_la_bandeja_al_azar() {
     comprobar(
         48,
         (
@@ -113,98 +217,64 @@ fn cierre_a_la_bandeja_siempre_deja_volver() {
             any::<bool>(),
             proptest::collection::vec(ops(), 1..10),
         ),
-        |(bandeja, pregunta, secuencia)| {
-            // SAFETY: un solo hilo de test.
-            unsafe { std::env::set_var("SHARD_TRAY", if bandeja { "1" } else { "0" }) };
-            let ui = MainWindow::new().unwrap();
-            ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
-            let _ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
-            let inicial = if pregunta {
-                CloseBehavior::Ask
-            } else {
-                CloseBehavior::Tray
-            };
-            let shell = Shell::new(&ui, inicial, None);
-            ui.show().unwrap();
-            settle();
-
-            let mut pregunta = pregunta;
-            for op in secuencia {
-                let oculta = !ui.window().is_visible();
-                let dialogo = ui.get_close_dialog_open();
-                let minimizada = ui.window().is_minimized();
-                match op {
-                    // Una ventana oculta no recibe más que la reapertura.
-                    _ if oculta && !matches!(op, Op::Reabrir) => continue,
-                    Op::CierreDelSistema | Op::BotonCerrar => {
-                        if matches!(op, Op::CierreDelSistema) {
-                            ui.window().dispatch_event(WindowEvent::CloseRequested);
-                        } else {
-                            ui.invoke_close_requested();
-                        }
-                        settle();
-                        if pregunta {
-                            prop_assert!(
-                                ui.get_close_dialog_open(),
-                                "con «preguntar» el cierre abre el diálogo"
-                            );
-                            prop_assert_eq!(ui.window().is_visible(), true);
-                        } else if bandeja {
-                            prop_assert!(
-                                !ui.window().is_visible(),
-                                "con bandeja, cerrar oculta la ventana"
-                            );
-                        } else {
-                            prop_assert!(
-                                ui.window().is_minimized(),
-                                "sin bandeja, cerrar minimiza"
-                            );
-                        }
-                    }
-                    Op::DejarEnSegundoPlano { recordar } if dialogo => {
-                        if recordar {
-                            click(&ui, "Recordar mi elección");
-                        }
-                        click(&ui, "Dejar en segundo plano");
-                        prop_assert!(!ui.get_close_dialog_open());
-                        if recordar {
-                            pregunta = false;
-                        }
-                        prop_assert_eq!(!ui.window().is_visible(), bandeja);
-                    }
-                    Op::DejarEnSegundoPlano { .. } => {}
-                    Op::CancelarDialogo => {
-                        if dialogo {
-                            click(&ui, "Cancelar");
-                        }
-                        prop_assert!(!ui.get_close_dialog_open());
-                        prop_assert!(ui.window().is_visible());
-                    }
-                    Op::Reabrir => {
-                        if oculta {
-                            ui.show().unwrap();
-                        }
-                        ui.window().set_minimized(false);
-                        settle();
-                        prop_assert!(ui.window().is_visible() && !ui.window().is_minimized());
-                    }
-                    Op::Minimizar => {
-                        ui.invoke_minimize();
-                        prop_assert!(ui.window().is_minimized() || minimizada);
-                    }
-                }
-                // La invariante: sin bandeja en el sistema, la ventana siempre
-                // está a la vista (visible, aunque sea minimizada).
-                prop_assert!(
-                    bandeja || ui.window().is_visible(),
-                    "sin bandeja la ventana quedó oculta tras {op:?}"
-                );
-            }
-            drop(shell);
-            ui.hide().unwrap();
-            Ok(())
-        },
+        |(bandeja, pregunta, secuencia)| cierre_a_la_bandeja(bandeja, pregunta, &secuencia),
     );
+}
+
+/// Todas las secuencias de hasta `largo` operaciones de `alfabeto`.
+fn secuencias(alfabeto: &[Op], largo: usize) -> Vec<Vec<Op>> {
+    let mut todas: Vec<Vec<Op>> = vec![vec![]];
+    let mut ultimas = todas.clone();
+    for _ in 0..largo {
+        ultimas = ultimas
+            .iter()
+            .flat_map(|s| {
+                alfabeto.iter().map(move |&o| {
+                    let mut n = s.clone();
+                    n.push(o);
+                    n
+                })
+            })
+            .collect();
+        todas.extend(ultimas.iter().cloned());
+    }
+    todas.remove(0);
+    todas
+}
+
+/// Y, sin azar, todas las secuencias de hasta 3 operaciones, con y sin
+/// bandeja en el sistema: con «preguntar» (la única donde sale el diálogo;
+/// sin minimizar, que no lo toca y ya sale en las otras) y con «bandeja». El azar no daba con
+/// «cierre y elegir dejar en segundo plano» cuando esa vía ocultaba sin pasar
+/// por `to_background`.
+fn cierre_a_la_bandeja_exhaustivo() {
+    let con_dialogo = [
+        Op::CierreDelSistema,
+        Op::BotonCerrar,
+        Op::DejarEnSegundoPlano { recordar: false },
+        Op::DejarEnSegundoPlano { recordar: true },
+        Op::CancelarDialogo,
+        Op::Reabrir,
+    ];
+    // Sin diálogo, elegir y cancelar no hacen nada: se omiten.
+    let sin_dialogo = [
+        Op::CierreDelSistema,
+        Op::BotonCerrar,
+        Op::Reabrir,
+        Op::Minimizar,
+    ];
+    for bandeja in [true, false] {
+        for s in secuencias(&con_dialogo, 3) {
+            if let Err(e) = cierre_a_la_bandeja(bandeja, true, &s) {
+                panic!("bandeja={bandeja}, preguntar, {s:?}: {e}");
+            }
+        }
+        for s in secuencias(&sin_dialogo, 3) {
+            if let Err(e) = cierre_a_la_bandeja(bandeja, false, &s) {
+                panic!("bandeja={bandeja}, bandeja al cerrar, {s:?}: {e}");
+            }
+        }
+    }
 }
 
 // ---- Fondo animado -------------------------------------------------------
@@ -266,7 +336,7 @@ fn captura(ui: &MainWindow) -> Vec<u8> {
 }
 
 /// El fondo quieto en el instante `ms` de su propio reloj.
-fn fondo_quieto(style: Style, ms: u64) -> Vec<u8> {
+fn fondo_quieto_en(style: Style, ms: u64) -> Vec<u8> {
     let (ui, ctl) = ventana_con_fondo(style, false);
     if style == Style::Sebaspi {
         ctl.appearance.set_sphere_time(Some(ms as f64 / 1000.0));
@@ -279,71 +349,140 @@ fn fondo_quieto(style: Style, ms: u64) -> Vec<u8> {
     s
 }
 
-/// Para cualquier secuencia de tiempo, foco, ocultar y tapar: el fondo no
-/// pide fotogramas a cada vsync, se queda quieto mientras la ventana está
-/// oculta, sin foco o tapada, y al final va justo por donde lo dejaría la
-/// escena quieta tras el tiempo que estuvo en marcha. Reglas de pausa: sin
-/// foco solo vale hasta que la ventana vuelve de la bandeja.
-fn fondo_quieto_si_no_se_ve(style: Style, casos: u32) {
-    let paso = if style == Style::Sebaspi {
+/// Paso del reloj del fondo (un tic de su temporizador) según el estilo.
+fn paso_de(style: Style) -> u64 {
+    if style == Style::Sebaspi {
         1000 / backdrop::SPHERE_FPS as u64
     } else {
         100
-    };
+    }
+}
+
+/// Una secuencia de tiempo, foco, ocultar y tapar: el fondo no pide
+/// fotogramas a cada vsync, se queda quieto mientras la ventana está oculta,
+/// sin foco o tapada, y al final va justo por donde lo dejaría la escena
+/// quieta tras el tiempo que estuvo en marcha. Reglas de pausa: sin foco solo
+/// vale hasta que la ventana vuelve de la bandeja.
+fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
+    let paso = paso_de(style);
+    avanzar(5, 250);
+    let (ui, ctl) = ventana_con_fondo(style, true);
+    let (mut oculta, mut sin_foco, mut tapada) = (false, false, false);
+    let mut en_marcha = 0u64;
+    for ev in secuencia {
+        match *ev {
+            Ev::Foco(f) => {
+                ctl.appearance.set_focused(f);
+                sin_foco = !f;
+            }
+            Ev::Oculta(o) => {
+                ctl.appearance.set_hidden(o);
+                oculta = o;
+                if !o {
+                    sin_foco = false;
+                }
+            }
+            Ev::Tapada(t) => {
+                ctl.appearance.set_occluded(t);
+                tapada = t;
+            }
+            Ev::Avanzar(n) => {
+                let quieta = oculta || sin_foco || tapada;
+                let antes = captura(&ui);
+                avanzar(n as u64, paso);
+                prop_assert!(
+                    !ui.window().has_active_animations(),
+                    "el fondo no debe redibujar en cada vuelta"
+                );
+                if quieta {
+                    prop_assert!(
+                        captura(&ui) == antes,
+                        "el fondo se movió con la ventana quieta ({ev:?})"
+                    );
+                } else {
+                    en_marcha += n as u64;
+                }
+            }
+        }
+    }
+    let vivo = captura(&ui);
+    ui.hide().unwrap();
+    drop(ctl);
+    prop_assert!(
+        vivo == fondo_quieto_en(style, en_marcha * paso),
+        "tras {en_marcha} pasos en marcha el fondo no va por donde debe"
+    );
+    Ok(())
+}
+
+/// Secuencias al azar (pocas: cada caso tarda cerca de un segundo en debug).
+fn fondo_quieto_al_azar(style: Style, casos: u32) {
     comprobar(
         casos,
         proptest::collection::vec(eventos(), 1..7),
-        |secuencia| {
-            avanzar(5, 250);
-            let (ui, ctl) = ventana_con_fondo(style, true);
-            let (mut oculta, mut sin_foco, mut tapada) = (false, false, false);
-            let mut en_marcha = 0u64;
-            for ev in &secuencia {
-                match *ev {
-                    Ev::Foco(f) => {
-                        ctl.appearance.set_focused(f);
-                        sin_foco = !f;
-                    }
-                    Ev::Oculta(o) => {
-                        ctl.appearance.set_hidden(o);
-                        oculta = o;
-                        if !o {
-                            sin_foco = false;
-                        }
-                    }
-                    Ev::Tapada(t) => {
-                        ctl.appearance.set_occluded(t);
-                        tapada = t;
-                    }
-                    Ev::Avanzar(n) => {
-                        let quieta = oculta || sin_foco || tapada;
-                        let antes = captura(&ui);
-                        avanzar(n as u64, paso);
-                        prop_assert!(
-                            !ui.window().has_active_animations(),
-                            "el fondo no debe redibujar en cada vuelta"
-                        );
-                        if quieta {
-                            prop_assert!(
-                                captura(&ui) == antes,
-                                "el fondo se movió con la ventana quieta ({ev:?})"
-                            );
-                        } else {
-                            en_marcha += n as u64;
-                        }
-                    }
-                }
-            }
-            let vivo = captura(&ui);
-            ui.hide().unwrap();
-            drop(ctl);
-            prop_assert!(
-                vivo == fondo_quieto(style, en_marcha * paso),
-                "tras {en_marcha} pasos en marcha el fondo no va por donde debe"
-            );
-            Ok(())
-        },
+        |secuencia| fondo_quieto(style, &secuencia),
     );
+}
+
+/// Cada causa de pausa por separado y la vuelta de la bandeja, sin azar: el
+/// azar casi nunca aísla una causa, y quitar una de las tres (o la limpieza
+/// del foco al volver) pasaba con pocos casos. Tras cada pausa la ventana
+/// vuelve y el fondo tiene que seguir moviéndose.
+fn fondo_quieto_por_causas(style: Style) {
+    use Ev::*;
+    let casos: [(&str, &[Ev]); 5] = [
+        (
+            "oculta en la bandeja",
+            &[
+                Avanzar(3),
+                Oculta(true),
+                Avanzar(3),
+                Oculta(false),
+                Avanzar(3),
+            ],
+        ),
+        (
+            "sin foco",
+            &[Avanzar(3), Foco(false), Avanzar(3), Foco(true), Avanzar(3)],
+        ),
+        (
+            "tapada o minimizada",
+            &[
+                Avanzar(3),
+                Tapada(true),
+                Avanzar(3),
+                Tapada(false),
+                Avanzar(3),
+            ],
+        ),
+        (
+            "oculta sin foco, y de vuelta de la bandeja",
+            &[
+                Foco(false),
+                Avanzar(3),
+                Oculta(true),
+                Avanzar(3),
+                Oculta(false),
+                Avanzar(3),
+            ],
+        ),
+        (
+            "oculta y tapada: basta con una para seguir quieta",
+            &[
+                Oculta(true),
+                Tapada(true),
+                Oculta(false),
+                Avanzar(3),
+                Tapada(false),
+                Avanzar(3),
+            ],
+        ),
+    ];
+    for (que, secuencia) in casos {
+        if let Err(e) = fondo_quieto(style, secuencia) {
+            panic!("{style:?}, {que}: {e}");
+        }
+    }
 }
 
 #[test]
@@ -356,7 +495,11 @@ fn ventana() {
         },
     )))
     .unwrap();
-    cierre_a_la_bandeja_siempre_deja_volver();
-    fondo_quieto_si_no_se_ve(Style::Graphite, 8);
-    fondo_quieto_si_no_se_ve(Style::Sebaspi, 5);
+    cierre_a_la_bandeja_al_azar();
+    cierre_a_la_bandeja_exhaustivo();
+    for style in [Style::Graphite, Style::Sebaspi] {
+        fondo_quieto_por_causas(style);
+    }
+    fondo_quieto_al_azar(Style::Graphite, 8);
+    fondo_quieto_al_azar(Style::Sebaspi, 5);
 }

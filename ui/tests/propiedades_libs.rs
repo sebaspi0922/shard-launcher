@@ -262,4 +262,61 @@ proptest! {
         let id = if mayusculas { id.to_ascii_uppercase() } else { id.to_owned() };
         prop_assert_eq!(distro(&format!("{antes}ID={comillas}{id}{comillas}\n")), esperada);
     }
+
+    /// Los otros errores conocidos de winit se reconocen con cualquier texto
+    /// alrededor y con cualquier sonda: sin sesión y sin libwayland.
+    #[test]
+    fn los_errores_de_sesion_y_de_wayland_se_reconocen(
+        antes in "\\PC{0,40}",
+        despues in "\\PC{0,40}",
+        hay in presentes(),
+        sin_sesion in any::<bool>(),
+    ) {
+        let (frase, esperado) = if sin_sesion {
+            (
+                "neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set",
+                Diagnostico::SinSesion,
+            )
+        } else {
+            (
+                "wayland library could not be loaded",
+                Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: vec!["libwayland-client.so.0"] },
+            )
+        };
+        let error = format!("{antes}{frase}{despues}");
+        prop_assert_eq!(diagnosticar_error(&error, |s| hay.contains(s)), Some(esperado));
+    }
+
+    /// Un ID desconocido toma la distro del primer término conocido de
+    /// `ID_LIKE` (con o sin comillas); y un ID conocido gana sobre `ID_LIKE`.
+    #[test]
+    fn id_like_decide_cuando_el_id_no_se_conoce(
+        id in proptest::sample::select(vec!["linuxmint", "rocky", "endeavouros", "nixos", ""]),
+        like in proptest::collection::vec(
+            proptest::sample::select(vec![
+                ("debian", Some(Distro::Debian)), ("ubuntu", Some(Distro::Debian)),
+                ("fedora", Some(Distro::Fedora)), ("rhel", Some(Distro::Fedora)),
+                ("centos", Some(Distro::Fedora)), ("arch", Some(Distro::Arch)),
+                ("suse", Some(Distro::Suse)), ("opensuse", Some(Distro::Suse)),
+                ("otro", None), ("nixos", None),
+            ]),
+            0..4,
+        ),
+        comillas in proptest::sample::select(vec!["", "\"", "'"]),
+        conocido in proptest::option::of(proptest::sample::select(vec![
+            ("debian", Distro::Debian), ("fedora", Distro::Fedora),
+            ("arch", Distro::Arch), ("sles", Distro::Suse),
+        ])),
+    ) {
+        let terminos: Vec<&str> = like.iter().map(|(t, _)| *t).collect();
+        let linea_like = format!("ID_LIKE={comillas}{}{comillas}\n", terminos.join(" "));
+        let (linea_id, esperada) = match conocido {
+            Some((c, d)) => (format!("ID={c}\n"), d),
+            None => (
+                format!("ID={id}\n"),
+                like.iter().find_map(|(_, d)| *d).unwrap_or(Distro::Desconocida),
+            ),
+        };
+        prop_assert_eq!(distro(&format!("{linea_id}{linea_like}")), esperada);
+    }
 }
