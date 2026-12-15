@@ -4,11 +4,11 @@
 //! que el núcleo lo viera (launcher cerrado durante la partida o `--detach`) y
 //! que Doctor mire solo los crash reports de la última partida.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
+use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
 use crate::{Error, Result};
 use crate::launcher::Core;
 
@@ -114,23 +114,68 @@ impl Core {
     /// carpetas y su `.last_launch.json`, sin leer ni parsear los `instance.json`
     /// (y sin avisar de los que estén rotos).
     pub async fn external_running_instances(&self) -> Result<Vec<String>> {
-        let dir = self.paths().instances_dir();
-        let mut entries = match tokio::fs::read_dir(&dir).await {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(Error::io(&dir, e)),
-        };
+        let abiertas = self.registros_abiertos().await?;
+        if abiertas.is_empty() {
+            return Ok(Vec::new());
+        }
+        let propias = self.ids_vigilados().await;
         let mut ids = Vec::new();
-        while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
-            let Ok(id) = entry.file_name().into_string() else {
+        for (id, record) in abiertas {
+            if propias.contains(&id) {
+                continue;
+            }
+            let Ok(game_dir) = self.instance_game_dir(&id) else {
                 continue;
             };
-            if !self.watched_here(&id).await && self.recorded_running(&id).await {
+            if record
+                .pid
+                .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
+            {
                 ids.push(id);
             }
         }
         ids.sort();
         Ok(ids)
+    }
+
+    /// Los registros abiertos (`running`) de todas las carpetas de `instances/`,
+    /// leídos en un solo salto al pool bloqueante: con cientos de instancias un
+    /// `await` de `tokio::fs` por archivo cuesta más que leerlo. Un registro
+    /// ausente o ilegible no cuenta como abierto.
+    async fn registros_abiertos(&self) -> Result<Vec<(String, LaunchRecord)>> {
+        let dir = self.paths().instances_dir();
+        let leidos = blocking(move || leer_registros_de(&dir)).await?;
+        Ok(leidos
+            .into_iter()
+            .filter_map(|(id, r)| Some((id, r.ok().flatten().filter(|r| r.running)?)))
+            .collect())
+    }
+
+    /// Ids de las instancias con una partida vigilada por este proceso.
+    async fn ids_vigilados(&self) -> std::collections::HashSet<String> {
+        self.inner
+            .games
+            .lock()
+            .await
+            .values()
+            .map(|g| g.instance_id.clone())
+            .collect()
+    }
+
+    /// Los `.last_launch.json` de varias instancias, en el orden de `ids`, leídos
+    /// en un solo salto al pool bloqueante. Cada uno como lo daría `last_launch`.
+    pub(crate) async fn last_launch_all(&self, ids: &[String]) -> Result<Vec<Result<Option<LaunchRecord>>>> {
+        let rutas: Vec<Result<PathBuf>> = ids
+            .iter()
+            .map(|id| Ok(self.instance_dir(id)?.join(RECORD_FILE)))
+            .collect();
+        blocking(move || {
+            Ok(rutas
+                .into_iter()
+                .map(|r| r.and_then(|ruta| leer_registro(&ruta)))
+                .collect())
+        })
+        .await
     }
 
     async fn watched_here(&self, instance_id: &str) -> bool {
@@ -173,22 +218,47 @@ impl Core {
 
     async fn reconcile(&self, only: Option<&[String]>) -> Result<usize> {
         // Entero bajo el candado: otra reconciliación o el vigilante que cierren
-        // la misma partida a la vez la sumarían dos veces. Cada registro se lee ya
-        // con él tomado.
+        // la misma partida a la vez la sumarían dos veces. Cada registro se vuelve
+        // a leer ya con él tomado.
         let _cierre = self.inner.sessions_lock.lock().await;
+        // Un solo salto al pool bloqueante para mirar todos los registros; solo los
+        // abiertos (pocos) pasan por el camino lento de abajo.
+        let lectura = match only {
+            None => {
+                let dir = self.paths().instances_dir();
+                blocking(move || leer_registros_de(&dir)).await?
+            }
+            Some(ids) => {
+                let mut ids = ids.to_vec();
+                ids.sort();
+                ids.dedup();
+                let registros = self.last_launch_all(&ids).await?;
+                ids.into_iter().zip(registros).collect()
+            }
+        };
         let mut closed = 0;
-        for instance in self.list_instances().await? {
-            if only.is_some_and(|ids| !ids.contains(&instance.id)) {
+        for (id, leido) in lectura {
+            match leido {
+                Ok(Some(r)) if r.running => {}
+                Ok(_) => continue,
+                // Solo importa si es una instancia legible: las demás carpetas
+                // (sueltas, a medio importar, con el `instance.json` roto) no cuentan.
+                Err(e) if self.get_instance(&id).await.is_ok() => return Err(e),
+                Err(_) => continue,
+            }
+            if self.get_instance(&id).await.is_err() {
                 continue;
             }
-            let Some(mut record) = self.last_launch(&instance.id).await? else {
+            // Puede haber cambiado desde la lectura de arriba (un lanzamiento no
+            // toma el candado).
+            let Some(mut record) = self.last_launch(&id).await? else {
                 continue;
             };
             if !record.running {
                 continue;
             }
             #[cfg(test)]
-            tests::pausa(&self.instance_dir(&instance.id)?).await;
+            tests::pausa(&self.instance_dir(&id)?).await;
             // Las que vigila este proceso las cierra su tarea al terminar.
             if self
                 .inner
@@ -196,11 +266,11 @@ impl Core {
                 .lock()
                 .await
                 .values()
-                .any(|g| g.instance_id == instance.id)
+                .any(|g| g.instance_id == id)
             {
                 continue;
             }
-            let game_dir = self.instance_game_dir(&instance.id)?;
+            let game_dir = self.instance_game_dir(&id)?;
             if record
                 .pid
                 .is_some_and(|pid| process_alive(pid, &game_dir, record.started_at))
@@ -212,18 +282,50 @@ impl Core {
                 .filter(|t| *t >= record.started_at)
                 .unwrap_or(record.started_at);
             let seconds = (ended_at - record.started_at).max(0) as u64;
-            self.update_instance(&instance.id, |i| {
+            self.update_instance(&id, |i| {
                 i.playtime_seconds += seconds;
                 i.last_played = Some(ended_at.max(i.last_played.unwrap_or(0)));
             })
             .await?;
             record.running = false;
             record.ended_at = Some(ended_at);
-            self.write_launch_record(&instance.id, &record).await?;
+            self.write_launch_record(&id, &record).await?;
             closed += 1;
         }
         Ok(closed)
     }
+}
+
+/// `.last_launch.json` de una ruta, como `read_json` pero bloqueante.
+fn leer_registro(path: &Path) -> Result<Option<LaunchRecord>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| Error::json(path.display().to_string(), e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::io(path, e)),
+    }
+}
+
+/// El registro de cada carpeta de `instances/`, ordenado por nombre. Sin la
+/// carpeta, sin resultados; los nombres que no son texto se saltan.
+fn leer_registros_de(dir: &Path) -> Result<Vec<(String, Result<Option<LaunchRecord>>)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Error::io(dir, e)),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(dir, e))?;
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        let registro = leer_registro(&entry.path().join(RECORD_FILE));
+        out.push((id, registro));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
 }
 
 async fn log_mtime(path: &Path) -> Option<i64> {
@@ -1031,7 +1133,199 @@ mod tests {
         assert_eq!(core.external_running_instances().await.unwrap(), [viva]);
     }
 
-    // --- una partida recién lanzada no se cierra mientras arranca (#187) ------------------
+    /// Una carpeta sin `instance.json` (a medio importar, suelta) no es una
+    /// instancia: su registro ilegible no frena a las demás.
+    #[tokio::test]
+    async fn reconciliar_ignora_las_carpetas_que_no_son_instancias() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let started = now_secs() - 600;
+        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        log_con_mtime(&core, &id, started + 100);
+        let raiz = core.paths().instances_dir();
+        std::fs::create_dir_all(raiz.join("huerfana")).unwrap();
+        std::fs::write(raiz.join("huerfana/.last_launch.json"), "{ no es json").unwrap();
+        std::fs::write(raiz.join("suelto.txt"), "x").unwrap();
+
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+    }
+
+    /// Lanzar una instancia no cierra las partidas huérfanas de las demás: eso
+    /// lo hacen el arranque de la app, el sondeo y `instance list`, sin hacer
+    /// esperar el lanzamiento.
+    #[tokio::test]
+    async fn lanzar_no_reconcilia_las_otras_instancias() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_vacio(dir.path()).await;
+        let x = nueva_instancia(&core, "X").await;
+        let otra = nueva_instancia(&core, "Otra").await;
+        let started = now_secs() - 600;
+        core.write_launch_record(&otra, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        log_con_mtime(&core, &otra, started + 100);
+
+        assert_ne!(lanzar(&core, &x).await, "instance_running");
+        assert!(core.last_launch(&otra).await.unwrap().unwrap().running);
+        assert_eq!(core.get_instance(&otra).await.unwrap().playtime_seconds, 0);
+        // El arranque o el sondeo sí la cierran, una sola vez.
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+        assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
+        assert_eq!(core.get_instance(&otra).await.unwrap().playtime_seconds, 100);
+    }
+
+    /// Cómo está el registro de una instancia en los tests de propiedades.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Registro {
+        Ausente,
+        Ilegible,
+        Cerrado,
+        /// Abierto, sin pid.
+        SinPid,
+        /// Abierto, su proceso ya no existe.
+        Muerto,
+        /// Abierto, el pid lo usa otro programa.
+        PidReutilizado,
+        /// Abierto y su juego vive en otro proceso.
+        Vivo,
+        /// Abierto y su juego lo vigila este proceso.
+        Propio,
+    }
+
+    impl Registro {
+        /// Abierto y sin juego detrás: `reconcile` lo cierra.
+        fn huerfano(self) -> bool {
+            matches!(self, Registro::SinPid | Registro::Muerto | Registro::PidReutilizado)
+        }
+    }
+
+    fn registro() -> impl proptest::strategy::Strategy<Value = Registro> {
+        use proptest::prelude::*;
+        prop_oneof![
+            Just(Registro::Ausente),
+            Just(Registro::Ilegible),
+            Just(Registro::Cerrado),
+            Just(Registro::SinPid),
+            Just(Registro::Muerto),
+            Just(Registro::PidReutilizado),
+            Just(Registro::Vivo),
+            Just(Registro::Propio),
+        ]
+    }
+
+    /// Una instancia por registro, con procesos simulados (valen en todos los
+    /// sistemas). Los huérfanos terminaron 100 s después de empezar.
+    async fn instancias_con_registros(core: &Core, mundo: &Mundo, registros: &[Registro]) -> Vec<String> {
+        let started = now_secs() - 600;
+        let mut ids = Vec::new();
+        for (n, r) in registros.iter().enumerate() {
+            let id = nueva_instancia(core, &format!("I{n}")).await;
+            let pid = 50_000 + n as u32;
+            match r {
+                Registro::Ausente => {}
+                Registro::Ilegible => {
+                    std::fs::write(core.instance_dir(&id).unwrap().join(".last_launch.json"), "{ no es json").unwrap();
+                }
+                Registro::Cerrado => {
+                    let fin = LaunchRecord { running: false, ended_at: Some(started + 5), ..abierta(started, Some(pid)) };
+                    core.write_launch_record(&id, &fin).await.unwrap();
+                }
+                Registro::SinPid => core.write_launch_record(&id, &abierta(started, None)).await.unwrap(),
+                Registro::Muerto => core.write_launch_record(&id, &abierta(started, Some(pid))).await.unwrap(),
+                Registro::PidReutilizado => {
+                    mundo.pon(pid, Proceso::ConArgumentos { juego: false });
+                    core.write_launch_record(&id, &abierta(started, Some(pid))).await.unwrap();
+                }
+                Registro::Vivo | Registro::Propio => {
+                    mundo.pon(pid, Proceso::ConArgumentos { juego: true });
+                    core.write_launch_record(&id, &abierta(started, Some(pid))).await.unwrap();
+                    if *r == Registro::Propio {
+                        en_memoria(core, n as u64, &id).await;
+                    }
+                }
+            }
+            if r.huerfano() {
+                log_con_mtime(core, &id, started + 100);
+            }
+            ids.push(id);
+        }
+        ids
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(24))]
+
+        /// El sondeo de la UI da exactamente las instancias con partida viva que
+        /// este proceso no vigila, sea cual sea el estado de los registros
+        /// (vivo, muerto, ilegible, ausente...).
+        #[test]
+        fn el_sondeo_devuelve_solo_las_partidas_vivas_ajenas(
+            registros in proptest::collection::vec(registro(), 0..8),
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let mundo = Mundo::nuevo();
+                let dir = tempfile::tempdir().unwrap();
+                let core = core_vacio(dir.path()).await;
+                let ids = instancias_con_registros(&core, &mundo, &registros).await;
+                let mut esperadas: Vec<String> = ids
+                    .iter()
+                    .zip(&registros)
+                    .filter(|(_, r)| **r == Registro::Vivo)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                esperadas.sort();
+                assert_eq!(core.external_running_instances().await.unwrap(), esperadas);
+            });
+        }
+
+        /// Reconciliar cierra cada partida huérfana una sola vez y no toca las
+        /// vivas, las propias ni las cerradas. Con un registro ilegible
+        /// `reconcile_sessions` falla (como siempre) y las demás se cierran
+        /// pidiéndolas por su id.
+        #[test]
+        fn reconciliar_suma_cada_partida_huerfana_una_sola_vez(
+            registros in proptest::collection::vec(registro(), 0..8),
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let mundo = Mundo::nuevo();
+                let dir = tempfile::tempdir().unwrap();
+                let core = core_vacio(dir.path()).await;
+                let ids = instancias_con_registros(&core, &mundo, &registros).await;
+                let huerfanas = registros.iter().filter(|r| r.huerfano()).count();
+                let legibles: Vec<String> = ids
+                    .iter()
+                    .zip(&registros)
+                    .filter(|(_, r)| **r != Registro::Ilegible)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+
+                if registros.contains(&Registro::Ilegible) {
+                    assert!(core.reconcile_sessions().await.is_err());
+                    core.reconcile_instances(&legibles).await.unwrap();
+                } else {
+                    assert_eq!(core.reconcile_sessions().await.unwrap(), huerfanas);
+                }
+                // Nada más que cerrar, ni por todas ni por su id.
+                assert_eq!(core.reconcile_instances(&legibles).await.unwrap(), 0);
+
+                for (id, r) in ids.iter().zip(&registros) {
+                    let jugado = core.get_instance(id).await.unwrap().playtime_seconds;
+                    let abierta = core.last_launch(id).await.ok().flatten().is_some_and(|r| r.running);
+                    let esperado = if r.huerfano() {
+                        (100, false)
+                    } else {
+                        (0, matches!(r, Registro::Vivo | Registro::Propio))
+                    };
+                    assert_eq!((jugado, abierta), esperado, "{id}: {r:?}");
+                }
+            });
+        }
+    }
+
+    // --- una partida recién lanzada no se cierra mientras arranca (#187) ------------------ ------------------
 
     /// Procesos simulados del sistema mientras vive: sustituyen a los reales.
     struct Mundo;
