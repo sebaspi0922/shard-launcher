@@ -5,7 +5,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use lcore::Core;
@@ -22,6 +23,34 @@ use crate::home::{Server, Status};
 use crate::instances::Record;
 use crate::launch::{Failure, is_ready_line};
 use crate::notices::UpdateView;
+use crate::tanda::Tanda;
+
+/// Cuántas lecturas de la lista de instancias han arrancado.
+static READS: AtomicU64 = AtomicU64::new(0);
+
+/// Número de una lectura de la lista que arranca ahora (el primero es 1). Las
+/// respuestas llegan en cualquier orden: la UI se queda con la de número más
+/// alto (la iniciada más tarde), no con la que llega más tarde.
+pub(crate) fn begin_read() -> u64 {
+    READS.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Lee la lista de instancias y la entrega a la UI. Con `show_error`, un fallo
+/// se muestra en pantalla; si no, solo se anota.
+pub(crate) async fn read_instances(core: &Core, show_error: bool) {
+    let seq = begin_read();
+    match core.list_instances().await {
+        Ok(list) => {
+            let list: Vec<Record> = list.into_iter().map(Record::from).collect();
+            post(move |c| c.set_instances_read(seq, list));
+        }
+        Err(e) if show_error => post(move |c| {
+            let (msg, detail) = errors::describe(&c.lang(), &e);
+            c.set_failed_read(seq, msg, detail);
+        }),
+        Err(e) => tracing::warn!(error = %e, "no se pudo recargar la lista de instancias"),
+    }
+}
 
 thread_local! {
     static CONTROLLER: RefCell<Option<Rc<Controller>>> = const { RefCell::new(None) };
@@ -75,16 +104,7 @@ impl Backend {
         let core = self.core.clone();
         let me = self.clone();
         self.rt.spawn(async move {
-            match core.list_instances().await {
-                Ok(list) => {
-                    let list: Vec<Record> = list.into_iter().map(Record::from).collect();
-                    post(move |c| c.set_instances(list));
-                }
-                Err(e) => post(move |c| {
-                    let (msg, detail) = errors::describe(&c.lang(), &e);
-                    c.set_failed(msg, detail);
-                }),
-            }
+            read_instances(&core, true).await;
             me.load_servers();
         });
     }
@@ -117,7 +137,7 @@ impl Backend {
     /// la misma tarea y ya suscrita: un cierre posterior llega a la UI
     /// después y no lo pisa la lista vieja.
     pub fn pump_events(&self) {
-        let mut rx = self.core.subscribe();
+        let rx = self.core.subscribe();
         let me = self.clone();
         let core = self.core.clone();
         let reloader = self.clone();
@@ -144,65 +164,12 @@ impl Backend {
                 tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;
             }
         });
-        self.rt.spawn(async move {
-            for g in me.core.running_games().await {
-                let (game, id) = (g.game_id, g.instance_id.clone());
-                console::post(move |k| k.started(game, &id));
-                post(move |c| c.restore_game(&g.instance_id, g.game_id));
-            }
-            let mut logs = console::Batcher::default();
-            loop {
-                // Sin líneas pendientes no hay temporizador (CPU en reposo).
-                let ev = match logs.deadline() {
-                    Some(at) => match tokio::time::timeout_at(at.into(), rx.recv()).await {
-                        Ok(ev) => ev,
-                        Err(_) => {
-                            send_logs(logs.take());
-                            continue;
-                        }
-                    },
-                    None => rx.recv().await,
-                };
-                match ev {
-                    Ok(Event::GameLog { game_id, stream, line }) => {
-                        if is_ready_line(&line) {
-                            let e = Event::GameLog { game_id, stream, line: line.clone() };
-                            post(move |c| c.on_event(&e));
-                        }
-                        if let Some(batch) = logs.push(game_id, stream, line, std::time::Instant::now()) {
-                            send_logs(vec![batch]);
-                        }
-                    }
-                    Ok(e) => {
-                        // Antes de un fin de partida, sus líneas pendientes.
-                        send_logs(logs.take());
-                        if let Event::GameStarted { game_id, ref instance_id, .. } = e {
-                            let id = instance_id.clone();
-                            console::post(move |k| k.started(game_id, &id));
-                        }
-                        let reload = matches!(e, Event::GameExited { .. } | Event::GameCrashed { .. } | Event::AccountsChanged);
-                        if matches!(e, Event::AccountsChanged) {
-                            crate::accounts::post(|a| a.reload());
-                        }
-                        if matches!(e, Event::Progress { .. }) {
-                            let ev = e.clone();
-                            let content_event = ev.clone();
-                            crate::content::post(move |c| c.on_event(&content_event));
-                            let ev2 = ev.clone();
-                            crate::settings::post(move |s| s.on_event(&ev));
-                            crate::first_run::post(move |f| f.on_event(&ev2));
-                        }
-                        post(move |c| c.on_event(&e));
-                        if reload {
-                            // Tiempo jugado, última partida o cuenta cambiaron.
-                            me.load();
-                        }
-                    }
-                    Err(RecvError::Lagged(n)) => tracing::debug!(n, "eventos omitidos hacia la UI"),
-                    Err(RecvError::Closed) => break,
-                }
-            }
-        });
+        let games = self.core.clone();
+        let running = move || {
+            let core = games.clone();
+            async move { core.running_games().await }
+        };
+        self.rt.spawn(relay(rx, running, move || me.load()));
     }
 
     /// Consultas automáticas de versión nueva, solo en una app empaquetada
@@ -266,6 +233,146 @@ fn send_logs(batches: Vec<console::Batch>) {
     for (game, lines) in batches {
         console::post(move |k| k.lines(game, lines));
     }
+}
+
+/// Bucle de eventos del núcleo hacia la UI (el cuerpo de `pump_events`, con
+/// las partidas vivas y la recarga de la lista inyectadas para poder probarlo
+/// con un bus propio). Lo primero, restaurar las partidas ya abiertas.
+///
+/// El bus tiene 1024 plazas y comparte `GameLog` con los eventos de estado: si
+/// esta tarea se retrasa, `recv` devuelve `Lagged` y se pierden eventos, entre
+/// ellos quizá un `GameStarted`, un `GameExited` o un `AccountsChanged`. Ante
+/// eso se vuelve a leer qué partidas siguen vivas, se ponen la consola y las
+/// fases al día (`resync`) y se recargan la lista de instancias y las cuentas.
+pub async fn relay<F, Fut>(mut rx: tokio::sync::broadcast::Receiver<Event>, running: F, reload: impl Fn())
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Vec<lcore::launch::GameInfo>>,
+{
+    for g in running().await {
+        let (game, id) = (g.game_id, g.instance_id.clone());
+        console::post(move |k| k.started(game, &id));
+        post(move |c| c.restore_game(&g.instance_id, g.game_id));
+    }
+    let mut logs = console::Batcher::default();
+    let mut tandas = Tandas::default();
+    loop {
+        // Sin líneas pendientes no hay temporizador (CPU en reposo).
+        let ev = match logs.deadline() {
+            Some(at) => match tokio::time::timeout_at(at.into(), rx.recv()).await {
+                Ok(ev) => ev,
+                Err(_) => {
+                    send_logs(logs.take());
+                    continue;
+                }
+            },
+            None => rx.recv().await,
+        };
+        match ev {
+            Ok(Event::GameLog { game_id, stream, line }) => {
+                if is_ready_line(&line) {
+                    tandas.cerrar();
+                    let e = Event::GameLog { game_id, stream, line: line.clone() };
+                    post(move |c| c.on_event(&e));
+                }
+                if let Some(batch) = logs.push(game_id, stream, line, std::time::Instant::now()) {
+                    send_logs(vec![batch]);
+                }
+            }
+            Ok(e) => {
+                // Antes de un fin de partida, sus líneas pendientes.
+                send_logs(logs.take());
+                if let Event::GameStarted { game_id, ref instance_id, .. } = e {
+                    let id = instance_id.clone();
+                    console::post(move |k| k.started(game_id, &id));
+                }
+                let recargar = matches!(e, Event::GameExited { .. } | Event::GameCrashed { .. } | Event::AccountsChanged);
+                if matches!(e, Event::AccountsChanged) {
+                    crate::accounts::post(|a| a.reload());
+                }
+                // Los `Progress` seguidos van a la UI en una sola tanda; cualquier
+                // otro evento la cierra, así el orden entre tipos se conserva.
+                if matches!(e, Event::Progress { .. }) {
+                    tandas.sumar(e);
+                    continue;
+                }
+                tandas.cerrar();
+                post(move |c| c.on_event(&e));
+                if recargar {
+                    // Tiempo jugado, última partida o cuenta cambiaron.
+                    reload();
+                }
+            }
+            Err(RecvError::Lagged(n)) => {
+                tracing::debug!(n, "eventos omitidos hacia la UI");
+                tandas.cerrar();
+                // Primero se registran las consolas de las partidas vivas y
+                // después se entregan las líneas pendientes: las de una
+                // partida cuyo `GameStarted` se perdió no tendrían dónde caer.
+                resync(&running().await);
+                send_logs(logs.take());
+                // Lo que habrían disparado un `GameExited`, un `GameCrashed` o
+                // un `AccountsChanged` perdidos: tiempo jugado, última partida
+                // y cuenta. Ambas recargas son baratas e idempotentes.
+                crate::accounts::post(|a| a.reload());
+                reload();
+            }
+            Err(RecvError::Closed) => break,
+        }
+    }
+}
+
+/// Los `Progress` que el relé va entregando a la UI. La tanda abierta es la
+/// que la UI aún no atendió: cada `Progress` nuevo se suma a ella (no manda
+/// otro aviso a la UI); si ya se atendió, abre una y avisa una vez.
+///
+/// La tanda abierta se guarda como `Weak`: solo el aviso a la UI la mantiene
+/// viva. Si ese aviso se descarta sin ejecutarse (aún no hay controlador, o la
+/// UI ya no está), la tanda deja de existir y el siguiente `Progress` abre otra
+/// en vez de caer en una que nadie va a entregar.
+#[derive(Default)]
+struct Tandas {
+    abierta: Option<Weak<Mutex<Tanda>>>,
+}
+
+impl Tandas {
+    fn sumar(&mut self, mut e: Event) {
+        if let Some(t) = self.abierta.as_ref().and_then(Weak::upgrade) {
+            match t.lock().expect("candado de tanda").sumar(e) {
+                Ok(()) => return,
+                Err(vuelve) => e = vuelve,
+            }
+        }
+        let mut tanda = Tanda::default();
+        let _ = tanda.sumar(e);
+        let tanda = Arc::new(Mutex::new(tanda));
+        self.abierta = Some(Arc::downgrade(&tanda));
+        post(move |c| {
+            let events = tanda.lock().expect("candado de tanda").entregar();
+            crate::content::with(|x| events.iter().for_each(|e| x.on_event(e)));
+            crate::settings::with(|x| events.iter().for_each(|e| x.on_event(e)));
+            crate::first_run::with(|x| events.iter().for_each(|e| x.on_event(e)));
+            c.on_progress(&events);
+        });
+    }
+
+    /// Lo que llegue desde ahora va a otra tanda.
+    fn cerrar(&mut self) {
+        self.abierta = None;
+    }
+}
+
+/// Pone la UI al día con las partidas que el núcleo dice vivas: la consola
+/// registra cada una (sin vaciarla si ya la tenía) y las fases se ajustan.
+/// Una partida que terminó sin que llegara su `GameExited` pasa a inactiva,
+/// pero sin fallo aunque hubiera acabado mal: el código de salida solo viaja
+/// en el evento y aquí no se conoce.
+fn resync(live: &[lcore::launch::GameInfo]) {
+    let games: Vec<(String, u64)> = live.iter().map(|g| (g.instance_id.clone(), g.game_id)).collect();
+    for (id, game) in games.clone() {
+        console::post(move |k| k.started(game, &id));
+    }
+    post(move |c| c.resync_games(&games));
 }
 
 /// Pide el estado de las direcciones y lo entrega a la UI.

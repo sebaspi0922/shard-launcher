@@ -109,10 +109,15 @@ impl Core {
         self.inner.settings.read().await.clone()
     }
 
-    /// Modifica los ajustes y los guarda.
+    /// Modifica los ajustes y los guarda. Parte de lo que hay en `settings.json` en este momento,
+    /// no de lo leído al abrir: otra Shard (una CLI, una versión más nueva) pudo reescribirlo, y
+    /// guardar la copia en memoria borraría sus cambios y sus campos desconocidos. Si el archivo
+    /// no existe, parte de la copia en memoria.
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
-        let mut next = guard.clone();
+        let mut next = read_json::<Settings>(&self.inner.paths.settings_file())
+            .await?
+            .unwrap_or_else(|| guard.clone());
         f(&mut next);
         write_json(&self.inner.paths.settings_file(), &next).await?;
         *guard = next.clone();

@@ -6,10 +6,13 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::*;
+
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
-use shard_ui::controller::{Actions, Controller};
+use i_slint_backend_testing::ElementHandle;
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
 use shard_ui::inst_content::InstContent;
@@ -17,15 +20,6 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow, Route};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 const ID: &str = "survival-amigos";
 
@@ -68,18 +62,6 @@ fn loaded(lang: &str) -> App {
     assert_eq!(asked.len(), 8, "{asked:?}");
     assert!(asked.iter().all(|s| s.starts_with("content-icon https://cdn.modrinth.com/data/test/")));
     a
-}
-
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
 }
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {

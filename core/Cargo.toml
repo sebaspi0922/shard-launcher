@@ -84,6 +84,10 @@ name = "instancias"
 harness = false
 
 [[bench]]
+name = "sesiones"
+harness = false
+
+[[bench]]
 name = "lanzamiento"
 harness = false
 
