@@ -146,9 +146,11 @@ async fn stream_to_part<D: Digest>(
     let mut resp = check_status(resp)?;
     let total = size.or(resp.content_length()).unwrap_or(0);
 
-    let mut out = tokio::fs::File::create(&part)
-        .await
-        .map_err(|e| Error::io(&part, e))?;
+    // Sin `.await` entre el guardia y la creación: con `tokio::fs::File::create`
+    // un aborto mientras el pool creaba el archivo borraba antes de que
+    // existiera y el `.part` quedaba huérfano.
+    let out = std::fs::File::create(&part).map_err(|e| Error::io(&part, e))?;
+    let mut out = tokio::fs::File::from_std(out);
     let mut hasher = D::new();
     let mut written = 0u64;
     let mut reported = 0u64;
