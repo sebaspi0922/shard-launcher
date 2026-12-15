@@ -229,59 +229,49 @@ impl Settings {
         st.set_core_version(core_version.into());
         st.set_autostart_supported(me.actions.autostart_supported());
 
-        macro_rules! on {
-            ($set:ident, | $s:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($s) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_language_changed, |s, i| s.edit(false, |v| {
+        on!(me, st, on_language_changed, |s, i| s.edit(false, |v| {
             v.language = match i {
                 1 => Some("es".into()),
                 2 => Some("en".into()),
                 _ => None,
             }
         }));
-        on!(on_close_changed, |s, i| s.edit(false, |v| {
+        on!(me, st, on_close_changed, |s, i| s.edit(false, |v| {
             v.close = match i {
                 1 => CloseBehavior::Tray,
                 2 => CloseBehavior::Quit,
                 _ => CloseBehavior::Ask,
             }
         }));
-        on!(on_multiple_changed, |s, b| s.edit(false, |v| v.multiple = b));
-        on!(on_memory_changed, |s, mb| s.edit(true, |v| v.memory_mb = mb.max(0) as u32));
-        on!(on_jvm_changed, |s, t| s.edit(true, |v| v.jvm_args = split_args(&t)));
-        on!(on_concurrency_changed, |s, n| s.edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
-        on!(on_discord_changed, |s, b| s.edit(false, |v| v.discord = b));
-        on!(on_auto_updates_changed, |s, b| s.edit(false, |v| v.check_updates = b));
-        on!(on_autostart_changed, |s, b| {
+        on!(me, st, on_multiple_changed, |s, b| s.edit(false, |v| v.multiple = b));
+        on!(me, st, on_memory_changed, |s, mb| s.edit(true, |v| v.memory_mb = mb.max(0) as u32));
+        on!(me, st, on_jvm_changed, |s, t| s.edit(true, |v| v.jvm_args = split_args(&t)));
+        on!(me, st, on_concurrency_changed, |s, n| s.edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
+        on!(me, st, on_discord_changed, |s, b| s.edit(false, |v| v.discord = b));
+        on!(me, st, on_auto_updates_changed, |s, b| s.edit(false, |v| v.check_updates = b));
+        on!(me, st, on_autostart_changed, |s, b| {
             s.set_state(|st| st.set_autostart(b));
             s.actions.set_autostart(b);
         });
 
-        on!(on_style_changed, |s, i| s.prefs(false, |p| p.style = Style::ALL[(i.clamp(0, 3)) as usize]));
-        on!(on_background_style, |s| s.prefs(false, |p| p.background_image = false));
-        on!(on_background_image, |s| s.prefs(false, |p| p.background_image = true));
-        on!(on_pick_image, |s| s.actions.pick_background());
-        on!(on_accent_style, |s| s.prefs(false, |p| p.accent = AccentMode::Style));
-        on!(on_accent_auto, |s| s.prefs(false, |p| p.accent = AccentMode::Auto));
-        on!(on_accent_preset, |s, i| s.prefs(false, |p| {
+        on!(me, st, on_style_changed, |s, i| s.prefs(false, |p| p.style = Style::ALL[(i.clamp(0, 3)) as usize]));
+        on!(me, st, on_background_style, |s| s.prefs(false, |p| p.background_image = false));
+        on!(me, st, on_background_image, |s| s.prefs(false, |p| p.background_image = true));
+        on!(me, st, on_pick_image, |s| s.actions.pick_background());
+        on!(me, st, on_accent_style, |s| s.prefs(false, |p| p.accent = AccentMode::Style));
+        on!(me, st, on_accent_auto, |s| s.prefs(false, |p| p.accent = AccentMode::Auto));
+        on!(me, st, on_accent_preset, |s, i| s.prefs(false, |p| {
             p.accent = AccentMode::Preset;
             p.accent_preset = ACCENT_PRESETS[(i.clamp(0, 7)) as usize];
         }));
-        on!(on_blur_changed, |s, x| s.prefs(true, |p| p.blur = (x as f64).clamp(0.0, 1.0) * BLUR_MAX));
-        on!(on_dim_changed, |s, x| s.prefs(true, |p| p.dim = (x as f64).clamp(0.0, 1.0) * DIM_MAX));
-        on!(on_performance_changed, |s, b| s.prefs(false, |p| p.performance = b));
+        on!(me, st, on_blur_changed, |s, x| s.prefs(true, |p| p.blur = (x as f64).clamp(0.0, 1.0) * BLUR_MAX));
+        on!(me, st, on_dim_changed, |s, x| s.prefs(true, |p| p.dim = (x as f64).clamp(0.0, 1.0) * DIM_MAX));
+        on!(me, st, on_performance_changed, |s, b| s.prefs(false, |p| p.performance = b));
 
-        on!(on_java_rescan, |s| s.rescan_java());
-        on!(on_java_install, |s, major| s.install_java(major.max(0) as u32));
-        on!(on_check_updates, |s| s.actions.check_update());
-        on!(on_copy_data_dir, |s| {
+        on!(me, st, on_java_rescan, |s| s.rescan_java());
+        on!(me, st, on_java_install, |s, major| s.install_java(major.max(0) as u32));
+        on!(me, st, on_check_updates, |s| s.actions.check_update());
+        on!(me, st, on_copy_data_dir, |s| {
             let dir = s.ui.upgrade().map(|u| u.global::<SettingsState>().get_data_dir().to_string()).unwrap_or_default();
             if s.actions.copy_text(&dir) {
                 s.toast(&i18n::text(&s.shell.lang(), "copied"), false);

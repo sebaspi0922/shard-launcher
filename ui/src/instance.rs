@@ -85,17 +85,6 @@ pub struct InstanceDetail {
     listeners: RefCell<Vec<Listener>>,
 }
 
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $d:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($d) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
-}
-
 impl InstanceDetail {
     pub fn new(ui: &MainWindow, ctl: Rc<Controller>, actions: Box<dyn InstanceActions>) -> Rc<Self> {
         let me = Rc::new(Self {
