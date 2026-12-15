@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lcore::world::ScreenshotInfo;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
+use crate::controller::sync;
 use crate::errors::Failure;
 use crate::i18n;
 use crate::instance::{DetailEvent, InstanceDetail};
@@ -89,17 +90,6 @@ pub struct Screenshots {
     /// Captura del visor y su imagen completa, si ya llegó.
     viewing: RefCell<Option<PathBuf>>,
     running: Cell<bool>,
-}
-
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $s:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($s) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Screenshots {
@@ -255,15 +245,7 @@ impl Screenshots {
         }
         let missing: Vec<PathBuf> = list.iter().filter(|s| !self.thumbs.borrow().contains_key(&s.path)).map(|s| s.path.clone()).collect();
         drop(list);
-        if self.items.row_count() == items.len() {
-            for (i, it) in items.into_iter().enumerate() {
-                if self.items.row_data(i).as_ref() != Some(&it) {
-                    self.items.set_row_data(i, it);
-                }
-            }
-        } else {
-            self.items.set_vec(items);
-        }
+        sync(&self.items, items);
         for p in missing {
             self.request(&p, THUMB_WIDTH);
         }

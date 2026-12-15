@@ -14,9 +14,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo, WorldPatch};
-use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
 
 use crate::backend::Backend;
+use crate::controller::sync;
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
@@ -95,17 +96,6 @@ pub struct Worlds {
     packs: Rc<VecModel<DatapackItem>>,
     /// icon.png ya leídos (`None` = no se pudo: paisaje).
     icons: RefCell<HashMap<PathBuf, Option<Image>>>,
-}
-
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $w:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($w) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Worlds {
@@ -262,15 +252,7 @@ impl Worlds {
         let folder = list.get(sel).map(|w| w.folder.clone());
         drop(list);
         *self.selected.borrow_mut() = folder.clone();
-        if self.items.row_count() == items.len() {
-            for (i, it) in items.into_iter().enumerate() {
-                if self.items.row_data(i).as_ref() != Some(&it) {
-                    self.items.set_row_data(i, it);
-                }
-            }
-        } else {
-            self.items.set_vec(items);
-        }
+        sync(&self.items, items);
         st.set_selected(sel as i32);
         self.bump();
         if packs {

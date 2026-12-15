@@ -489,7 +489,7 @@ impl Shard {
 
     #[tool(
         description = "Activa o desactiva un archivo de contenido (un mod que estorba se \
-                       desactiva, no se borra). Hace un backup antes.",
+                       desactiva, no se borra). Si cambia algo, hace un backup antes.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -500,7 +500,10 @@ impl Shard {
     async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
         let r = async {
             let id = self.id(&a.instance).await?;
-            // Antes del backup: un archivo que no existe o que ya está así no cambia nada.
+            // El núcleo no hace backup al activar o desactivar (la UI y la CLI
+            // lo hacen a cada clic); aquí sí, porque lo pide un agente. Antes
+            // del backup: un archivo que no existe o que ya está así no cambia
+            // nada.
             let current = self.core.find_content(&id, &a.file).await?;
             if current.enabled == a.enabled {
                 return Ok(WithBackup {
@@ -528,7 +531,7 @@ impl Shard {
 
     #[tool(
         description = "Aplica el arreglo automático de un diagnóstico de `diagnose` (campo fix). \
-                       Hace un backup antes.",
+                       Si toca archivos, hace un backup antes.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -554,27 +557,19 @@ impl Shard {
                         a.diagnosis_id
                     ))
                 })?;
-            // Los arreglos de contenido resuelven (red) antes de respaldar y
-            // hacen su propio backup; con los demás, se respalda aquí.
+            // El núcleo hace el backup si el arreglo toca archivos, ya validado.
             let mut backup = None;
-            if !fix.needs_backup() {
-                backup = Some(
-                    self.backup(&id, &format!("antes de arreglar {}", a.diagnosis_id))
-                        .await?,
-                );
-            }
-            let message = self
+            match self
                 .core
                 .apply_fix_with_backup(&id, &fix, &mut backup)
                 .await
-                .map_err(|error| Failed {
-                    error,
-                    backup: backup.clone(),
-                })?;
-            Ok(WithBackup {
-                backup,
-                result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
-            })
+            {
+                Ok(message) => Ok(WithBackup {
+                    backup,
+                    result: serde_json::json!({ "applied": a.diagnosis_id, "fix": fix, "message": message }),
+                }),
+                Err(error) => Err(Failed { error, backup }),
+            }
         }
         .await;
         done_after(r)

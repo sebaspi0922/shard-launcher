@@ -5,6 +5,7 @@ use std::path::Component;
 use serde::{Deserialize, Serialize};
 
 use crate::backup::BackupEntry;
+use crate::content::Content;
 use crate::launcher::Core;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -67,15 +68,6 @@ pub enum FixAction {
 }
 
 impl FixAction {
-    /// Si [`Core::apply_fix_with_backup`] hace un backup antes de aplicarlo
-    /// (los que instalan o cambian mods de Modrinth); los demás no.
-    pub fn needs_backup(&self) -> bool {
-        matches!(
-            self,
-            FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. }
-        )
-    }
-
     /// Descripción corta para mostrar al usuario antes de aplicar el arreglo.
     pub fn describe(&self) -> String {
         match self {
@@ -166,6 +158,31 @@ async fn inside_game_dir(
     Ok(parent.join(name))
 }
 
+/// El backup de un arreglo que toca archivos del juego. Se hace con
+/// `before_touching`, justo antes de la primera modificación y con los datos
+/// del arreglo ya validados: uno inválido o que no cambia nada no deja copias.
+struct PreBackup<'a> {
+    content: &'a Content,
+    instance_id: &'a str,
+    made: &'a mut Option<BackupEntry>,
+    /// Este arreglo ha hecho el backup (no venía hecho).
+    created: bool,
+}
+
+impl PreBackup<'_> {
+    /// Hace el backup si aún no hay uno; falla (sin que se haya tocado nada)
+    /// si no se puede, p. ej. con el juego abierto. Si ya venía hecho, solo
+    /// comprueba que el juego siga cerrado.
+    async fn before_touching(&mut self) -> Result<()> {
+        let hecho = self.made.is_some();
+        self.content
+            .backup_once(self.instance_id, "antes del doctor", self.made)
+            .await?;
+        self.created |= !hecho;
+        Ok(())
+    }
+}
+
 impl Core {
     /// Aplica un arreglo y devuelve un mensaje para el usuario.
     pub async fn apply_fix(&self, instance_id: &str, fix: &FixAction) -> Result<String> {
@@ -173,15 +190,50 @@ impl Core {
             .await
     }
 
-    /// Como [`Core::apply_fix`], pero el backup que hacen los arreglos de
-    /// contenido (ver [`FixAction::needs_backup`]) queda en `backup` aunque el
-    /// arreglo falle después, para poder decir cómo volver atrás. Si `backup`
-    /// ya trae uno, no se hace otro. Los demás arreglos no hacen backup.
+    /// Como [`Core::apply_fix`], pero el backup que hacen los arreglos que tocan
+    /// archivos («antes del doctor», justo antes del primer cambio y ya
+    /// validado el arreglo) queda en `backup` aunque el arreglo falle después,
+    /// para poder decir cómo volver atrás. Si `backup` ya trae uno (el autofix
+    /// hace uno para todos), se usa ese y no se hace otro. Falla sin tocar nada
+    /// si no se puede respaldar, p. ej. con el juego abierto. Los arreglos de
+    /// ajustes no hacen backup. Si lo hace este arreglo, el mensaje dice su id.
     pub async fn apply_fix_with_backup(
         &self,
         instance_id: &str,
         fix: &FixAction,
         backup: &mut Option<BackupEntry>,
+    ) -> Result<String> {
+        self.apply_fix_with(&self.content(), instance_id, fix, backup)
+            .await
+    }
+
+    /// `apply_fix_with_backup` con el `Content` que baja los archivos (los tests
+    /// lo apuntan a un servidor simulado).
+    pub(crate) async fn apply_fix_with(
+        &self,
+        content: &Content,
+        instance_id: &str,
+        fix: &FixAction,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<String> {
+        let mut pre = PreBackup {
+            content,
+            instance_id,
+            made: backup,
+            created: false,
+        };
+        let msg = self.apply_fix_inner(&mut pre, instance_id, fix).await?;
+        Ok(match (pre.created, pre.made.as_ref()) {
+            (true, Some(b)) => format!("{msg} Copia previa: {} (shard backup restore).", b.id),
+            _ => msg,
+        })
+    }
+
+    async fn apply_fix_inner(
+        &self,
+        pre: &mut PreBackup<'_>,
+        instance_id: &str,
+        fix: &FixAction,
     ) -> Result<String> {
         let instance = self.get_instance(instance_id).await?;
         let game_dir = self.instance_game_dir(instance_id)?;
@@ -201,6 +253,7 @@ impl Core {
                 if tokio::fs::try_exists(&to).await.unwrap_or(false) {
                     return Err(Error::InvalidInput(format!("ya existe {name}.disabled")));
                 }
+                pre.before_touching().await?;
                 tokio::fs::rename(&from, &to)
                     .await
                     .map_err(|e| Error::io(&from, e))?;
@@ -254,6 +307,7 @@ impl Core {
                     }
                     Err(e) => return Err(Error::io(&path, e)),
                 };
+                pre.before_touching().await?;
                 if meta.is_dir() {
                     tokio::fs::remove_dir_all(&path).await
                 } else {
@@ -320,6 +374,7 @@ impl Core {
                     .map_err(|e| Error::io(&path, e))?;
                 let entry = format!("file/{name}");
                 let mut found = false;
+                let mut changes = false;
                 let mut lines: Vec<String> = Vec::new();
                 for line in text.lines() {
                     if let Some(list) = line.strip_prefix("resourcePacks:") {
@@ -327,6 +382,7 @@ impl Core {
                         let mut packs: Vec<String> = serde_json::from_str(list).unwrap_or_default();
                         if !packs.contains(&entry) {
                             packs.push(entry.clone());
+                            changes = true;
                         }
                         lines.push(format!(
                             "resourcePacks:{}",
@@ -342,7 +398,12 @@ impl Core {
                         serde_json::to_string(&["vanilla", entry.as_str()]).unwrap_or_default()
                     ));
                 }
-                crate::fsutil::write_atomic(&path, (lines.join("\n") + "\n").as_bytes()).await?;
+                // Ya activado (un diagnóstico viejo): no hay nada que respaldar.
+                if changes || !found {
+                    pre.before_touching().await?;
+                    crate::fsutil::write_atomic(&path, (lines.join("\n") + "\n").as_bytes())
+                        .await?;
+                }
                 Ok(format!("Resource pack {name} activado en options.txt."))
             }
             FixAction::SetShaderPack { file } => {
@@ -366,17 +427,27 @@ impl Core {
                         .replace('\\', "\\\\")
                         .replace(':', "\\:")
                         .replace('=', "\\=");
-                    let new: Vec<String> = text
+                    let wanted = format!("shaderPack={escaped}");
+                    // Ya elegido (un diagnóstico viejo): no hay nada que respaldar.
+                    if text
                         .lines()
-                        .map(|l| {
-                            if l.trim().starts_with("shaderPack=") {
-                                format!("shaderPack={escaped}")
-                            } else {
-                                l.to_owned()
-                            }
-                        })
-                        .collect();
-                    crate::fsutil::write_atomic(&path, (new.join("\n") + "\n").as_bytes()).await?;
+                        .filter(|l| l.trim().starts_with("shaderPack="))
+                        .any(|l| l.trim() != wanted)
+                    {
+                        let new: Vec<String> = text
+                            .lines()
+                            .map(|l| {
+                                if l.trim().starts_with("shaderPack=") {
+                                    wanted.clone()
+                                } else {
+                                    l.to_owned()
+                                }
+                            })
+                            .collect();
+                        pre.before_touching().await?;
+                        crate::fsutil::write_atomic(&path, (new.join("\n") + "\n").as_bytes())
+                            .await?;
+                    }
                     changed.push(rel);
                 }
                 if changed.is_empty() {
@@ -387,14 +458,15 @@ impl Core {
                 Ok(format!("Shader {name} elegido en {}.", changed.join(" y ")))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
-                let msg = self
-                    .content()
-                    .apply_content_fix_with_backup(instance_id, fix, backup)
-                    .await?;
-                Ok(match backup {
-                    Some(b) => format!("{msg} Copia previa: {} (shard backup restore).", b.id),
-                    None => msg,
-                })
+                // Con el juego abierto no vale la pena ni consultar la red.
+                self.ensure_instance_stopped(instance_id).await?;
+                let hecho = pre.made.is_some();
+                let msg = pre
+                    .content
+                    .apply_content_fix_with_backup(instance_id, fix, &mut *pre.made)
+                    .await;
+                pre.created = !hecho && pre.made.is_some();
+                msg
             }
             FixAction::ReinstallLoader => {
                 let removed = match self.installed_loader_id(&instance.game).await {

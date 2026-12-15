@@ -46,6 +46,10 @@ pub fn post(f: impl FnOnce(&Controller) + Send + 'static) {
 pub const UPDATE_FIRST_CHECK: Duration = Duration::from_secs(20);
 pub const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
+/// Cada cuánto se miran las partidas vivas de otros procesos (`--detach`, otra
+/// CLI o una sesión anterior de la app): no mandan eventos a esta ventana.
+pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
+
 /// Versión del paquete (`0.1.0.r23`), la pone el empaquetado al compilar;
 /// vacía en las compilaciones propias (como `kPackageVersion`).
 pub const PACKAGE_VERSION: &str = match option_env!("SHARD_VERSION") {
@@ -115,6 +119,31 @@ impl Backend {
     pub fn pump_events(&self) {
         let mut rx = self.core.subscribe();
         let me = self.clone();
+        let core = self.core.clone();
+        let reloader = self.clone();
+        self.rt.spawn(async move {
+            let mut vigilante = crate::launch::Vigilante::default();
+            loop {
+                match core.external_running_instances().await {
+                    Ok(ids) => {
+                        // Murió una partida de otro proceso: nadie suma aquí su tiempo
+                        // ni avisa con un evento. Se cierra su registro un sondeo después
+                        // (ver `Vigilante`) y se recarga para que la lista muestre el
+                        // tiempo y la última partida.
+                        let toca = vigilante.sondeo(&ids);
+                        if !toca.is_empty() {
+                            if let Err(e) = core.reconcile_instances(&toca).await {
+                                tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
+                            }
+                            reloader.load();
+                        }
+                        post(move |c| c.sync_external_games(&ids));
+                    }
+                    Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),
+                }
+                tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;
+            }
+        });
         self.rt.spawn(async move {
             for g in me.core.running_games().await {
                 let (game, id) = (g.game_id, g.instance_id.clone());
@@ -287,11 +316,6 @@ impl CoreActions {
 }
 
 impl Actions for CoreActions {
-    fn open_instance(&self, id: &str) {
-        // El detalle de la instancia llega en la fase 3.
-        tracing::info!(id, "abrir instancia: pendiente (fase 3)");
-    }
-
     fn play(&self, id: &str) {
         self.launch(id, LaunchOptions::default());
     }
@@ -301,26 +325,6 @@ impl Actions for CoreActions {
             instance_id,
             LaunchOptions { server: Some(address.to_owned()), account: account.map(str::to_owned), ..Default::default() },
         );
-    }
-
-    fn new_instance(&self) {
-        tracing::info!("nueva instancia: pendiente (fase 3)");
-    }
-
-    fn show_trash(&self) {
-        tracing::info!("papelera: pendiente (fase 3)");
-    }
-
-    fn accounts(&self) {
-        tracing::info!("cuentas: pendiente (fase 2)");
-    }
-
-    fn add_microsoft_account(&self) {
-        tracing::info!("cuenta de Microsoft: pendiente (fase 2)");
-    }
-
-    fn add_offline_account(&self) {
-        tracing::info!("cuenta offline: pendiente (fase 2)");
     }
 
     fn add_server(&self) {

@@ -3,6 +3,8 @@
 
 use proptest::test_runner::{Config, RngSeed};
 
+pub mod extraccion;
+
 pub fn config(cases: u32) -> Config {
     Config {
         cases,
