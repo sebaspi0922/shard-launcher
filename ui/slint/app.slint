@@ -138,7 +138,6 @@ export component MainWindow inherits Window {
     callback resized(length, length);
     // Empieza a redimensionar desde un borde (ventana sin marco).
     callback resize-start(ResizeEdge);
-    in property <bool> resizable: true;
 
     // Ventana estrecha: el raíl (que ya es solo de iconos) cede 16 px.
     property <length> rail-width: root.width < 1100px ? 60px : 76px;
@@ -304,7 +303,7 @@ export component MainWindow inherits Window {
     SelectMenuLayer { }
     TipLayer { }
     // Bordes para redimensionar (sin marco no los pone el sistema).
-    if root.resizable && !root.is-maximized: Rectangle {
+    if !root.is-maximized: Rectangle {
         ResizeHandle { edge: ResizeEdge.n; x: 8px; y: 0; width: parent.width - 16px; height: 4px; start(e) => { root.resize-start(e); } }
         ResizeHandle { edge: ResizeEdge.s; x: 8px; y: parent.height - 4px; width: parent.width - 16px; height: 4px; start(e) => { root.resize-start(e); } }
         ResizeHandle { edge: ResizeEdge.w; x: 0; y: 8px; width: 4px; height: parent.height - 16px; start(e) => { root.resize-start(e); } }

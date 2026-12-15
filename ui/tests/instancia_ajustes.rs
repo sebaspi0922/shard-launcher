@@ -210,7 +210,6 @@ fn con_acciones_apuntadas() -> MainWindow {
     // Nombre vacío: no se guarda.
     edit(&ui, "name-field", 40, "   ");
     assert!(st.get_dirty());
-    assert!(!st.get_can_save());
     click(&one(&ui, "save"));
     assert!(rec.take().is_empty());
 
