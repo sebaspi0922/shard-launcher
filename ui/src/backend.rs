@@ -23,6 +23,7 @@ use crate::home::{Server, Status};
 use crate::instances::Record;
 use crate::launch::{Failure, is_ready_line};
 use crate::notices::UpdateView;
+use crate::tanda::Tanda;
 
 /// Cuántas lecturas de la lista de instancias han arrancado.
 static READS: AtomicU64 = AtomicU64::new(0);
@@ -254,6 +255,7 @@ where
         post(move |c| c.restore_game(&g.instance_id, g.game_id));
     }
     let mut logs = console::Batcher::default();
+    let mut tandas = Tandas::default();
     loop {
         // Sin líneas pendientes no hay temporizador (CPU en reposo).
         let ev = match logs.deadline() {
@@ -269,6 +271,7 @@ where
         match ev {
             Ok(Event::GameLog { game_id, stream, line }) => {
                 if is_ready_line(&line) {
+                    tandas.cerrar();
                     let e = Event::GameLog { game_id, stream, line: line.clone() };
                     post(move |c| c.on_event(&e));
                 }
@@ -287,14 +290,13 @@ where
                 if matches!(e, Event::AccountsChanged) {
                     crate::accounts::post(|a| a.reload());
                 }
+                // Los `Progress` seguidos van a la UI en una sola tanda; cualquier
+                // otro evento la cierra, así el orden entre tipos se conserva.
                 if matches!(e, Event::Progress { .. }) {
-                    let ev = e.clone();
-                    let content_event = ev.clone();
-                    crate::content::post(move |c| c.on_event(&content_event));
-                    let ev2 = ev.clone();
-                    crate::settings::post(move |s| s.on_event(&ev));
-                    crate::first_run::post(move |f| f.on_event(&ev2));
+                    tandas.sumar(e);
+                    continue;
                 }
+                tandas.cerrar();
                 post(move |c| c.on_event(&e));
                 if recargar {
                     // Tiempo jugado, última partida o cuenta cambiaron.
@@ -303,6 +305,7 @@ where
             }
             Err(RecvError::Lagged(n)) => {
                 tracing::debug!(n, "eventos omitidos hacia la UI");
+                tandas.cerrar();
                 // Primero se registran las consolas de las partidas vivas y
                 // después se entregan las líneas pendientes: las de una
                 // partida cuyo `GameStarted` se perdió no tendrían dónde caer.
@@ -316,6 +319,41 @@ where
             }
             Err(RecvError::Closed) => break,
         }
+    }
+}
+
+/// Los `Progress` que el relé va entregando a la UI. La tanda abierta es la
+/// que la UI aún no atendió: cada `Progress` nuevo se suma a ella (no manda
+/// otro aviso a la UI); si ya se atendió, abre una y avisa una vez.
+#[derive(Default)]
+struct Tandas {
+    abierta: Option<Arc<Mutex<Tanda>>>,
+}
+
+impl Tandas {
+    fn sumar(&mut self, mut e: Event) {
+        if let Some(t) = &self.abierta {
+            match t.lock().expect("candado de tanda").sumar(e) {
+                Ok(()) => return,
+                Err(vuelve) => e = vuelve,
+            }
+        }
+        let mut tanda = Tanda::default();
+        let _ = tanda.sumar(e);
+        let tanda = Arc::new(Mutex::new(tanda));
+        self.abierta = Some(tanda.clone());
+        post(move |c| {
+            let events = tanda.lock().expect("candado de tanda").entregar();
+            crate::content::with(|x| events.iter().for_each(|e| x.on_event(e)));
+            crate::settings::with(|x| events.iter().for_each(|e| x.on_event(e)));
+            crate::first_run::with(|x| events.iter().for_each(|e| x.on_event(e)));
+            c.on_progress(&events);
+        });
+    }
+
+    /// Lo que llegue desde ahora va a otra tanda.
+    fn cerrar(&mut self) {
+        self.abierta = None;
     }
 }
 
