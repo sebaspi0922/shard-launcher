@@ -106,6 +106,23 @@ mod enlaces {
         ]
     }
 
+    /// `a` como ruta relativa a la carpeta `desde`: `..` hasta el antecesor común y de
+    /// ahí hacia abajo (así se enlaza `saves` en la práctica: `../../shared/saves`).
+    /// Las dos son absolutas y `desde` es una carpeta real, sin enlaces en medio.
+    fn relativa(desde: &Path, a: &Path) -> PathBuf {
+        let (d, a): (Vec<_>, Vec<_>) = (desde.components().collect(), a.components().collect());
+        let comunes = d.iter().zip(&a).take_while(|(x, y)| x == y).count();
+        let mut ruta = PathBuf::new();
+        for _ in comunes..d.len() {
+            ruta.push("..");
+        }
+        ruta.extend(&a[comunes..]);
+        if ruta.as_os_str().is_empty() {
+            ruta.push(".");
+        }
+        ruta
+    }
+
     /// Crea el árbol y devuelve sus carpetas (la raíz incluida) y archivos reales.
     fn crear(
         raiz: &Path,
@@ -204,7 +221,7 @@ mod enlaces {
         out
     }
 
-    /// Con cualquier mezcla de enlaces (a carpetas de otros discos, a antecesores de
+    /// Con cualquier mezcla de enlaces (absolutos o relativos, a carpetas de otros discos, a antecesores de
     /// `game/`, a la raíz, a hermanos, a otros enlaces, rotos, a archivos dentro y fuera,
     /// repetidos) hacer un backup termina bien y el zip: solo tiene nombres limpios bajo
     /// `game/`, trae todo lo alcanzable (los mundos de un `saves` enlazado a otro disco)
@@ -218,7 +235,7 @@ mod enlaces {
         let estrategia = (
             arbol(),
             prop::collection::vec(arbol(), 1..4),
-            prop::collection::vec((0usize..64, destino()), 1..10),
+            prop::collection::vec((0usize..64, destino(), any::<bool>()), 1..10),
         );
         TestRunner::new(config(96))
             .run(&estrategia, |(juego, externos, enlaces)| {
@@ -243,8 +260,9 @@ mod enlaces {
                 }
                 let todas: Vec<PathBuf> = dirs_game.iter().chain(&dirs_ext).cloned().collect();
                 let mut creados: Vec<PathBuf> = Vec::new();
-                for (n, (donde, dest)) in enlaces.iter().enumerate() {
-                    let sitio = todas[donde % todas.len()].join(format!("lk{n}"));
+                for (n, (donde, dest, relativo)) in enlaces.iter().enumerate() {
+                    let carpeta = &todas[donde % todas.len()];
+                    let sitio = carpeta.join(format!("lk{n}"));
                     let objetivo = match dest {
                         Destino::Dir(i) => todas[i % todas.len()].clone(),
                         Destino::Externo(i) => dirs_ext[i % dirs_ext.len()].clone(),
@@ -255,7 +273,12 @@ mod enlaces {
                         }
                         _ => fuera.join("no-existe"),
                     };
-                    symlink(objetivo, &sitio).unwrap();
+                    // Absoluto o relativo a la carpeta del enlace.
+                    if *relativo {
+                        symlink(relativa(carpeta, &objetivo), &sitio).unwrap();
+                    } else {
+                        symlink(objetivo, &sitio).unwrap();
+                    }
                     creados.push(sitio);
                 }
 

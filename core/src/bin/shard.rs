@@ -9,7 +9,7 @@ use lcore::auth::{Account, AccountKind};
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
 use lcore::content::{
     ContentKind, ContentQuery, ContentVersion, InstallOutcome, InstalledContent, SortOrder, Source,
-    UpdateAvailable,
+    UpdateAvailable, UpdatesReport,
 };
 use lcore::download::Verify;
 use lcore::events::Event;
@@ -1407,25 +1407,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 });
                 return Ok(());
             }
-            let mut backup = None;
-            let report = match core
-                .content()
-                .apply_updates(&instance, dry_run, &mut backup)
-                .await
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    if let Some(b) = backup {
-                        out.warn(format!(
-                            "actualización a medias; para volver atrás: \
-                             `shard backup restore {instance} {}`",
-                            b.id
-                        ));
-                        out.set_backup(b);
-                    }
-                    return Err(e);
-                }
-            };
+            let report = aplicar_actualizaciones(&core.content(), out, &instance, dry_run).await?;
             let r = &report;
             out.value(r, || {
                 if r.updates.is_empty() {
@@ -1465,6 +1447,31 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `content updates --apply`. Si falla a medias, el backup que ya se hizo va en el
+/// error (`--json`) y el aviso dice cómo volver atrás.
+async fn aplicar_actualizaciones(
+    content: &lcore::content::Content,
+    out: &Out,
+    instance: &str,
+    dry_run: bool,
+) -> Result<UpdatesReport> {
+    let mut backup = None;
+    match content.apply_updates(instance, dry_run, &mut backup).await {
+        Ok(report) => Ok(report),
+        Err(e) => {
+            if let Some(b) = backup {
+                out.warn(format!(
+                    "actualización a medias; para volver atrás: \
+                     `shard backup restore {instance} {}`",
+                    b.id
+                ));
+                out.set_backup(b);
+            }
+            Err(e)
+        }
+    }
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -3824,6 +3831,32 @@ mod codigos_de_salida {
         }
     }
 
+    /// Número de variantes de `AuthError`. Igual que `VARIANTES`: una variante nueva no
+    /// compila hasta que se añade a `numero_auth`, y entonces hay que subir esto y
+    /// ponerla en la lista del test.
+    const VARIANTES_AUTH: usize = 16;
+
+    fn numero_auth(e: &AuthError) -> usize {
+        match e {
+            AuthError::MissingClientId => 0,
+            AuthError::DeviceCodeExpired => 1,
+            AuthError::DeviceCodeDeclined => 2,
+            AuthError::Msa { .. } => 3,
+            AuthError::SessionExpired => 4,
+            AuthError::LegacyMsaSession => 5,
+            AuthError::InvalidCredentials => 6,
+            AuthError::Xbox { .. } => 7,
+            AuthError::AppNotApproved => 8,
+            AuthError::NotEntitled => 9,
+            AuthError::NoProfile => 10,
+            AuthError::RefreshTokenMissing => 11,
+            AuthError::InvalidOfflineName(_) => 12,
+            AuthError::OfflineAccount => 13,
+            AuthError::MicrosoftRequired => 14,
+            AuthError::Unexpected { .. } => 15,
+        }
+    }
+
     #[test]
     fn los_errores_de_cuenta_salen_con_el_codigo_de_cuentas() {
         let esperado = tabla()["auth"];
@@ -3854,10 +3887,141 @@ mod codigos_de_salida {
                 detail: "x".into(),
             },
         ];
+        let mut numeros = std::collections::BTreeSet::new();
         for v in variantes {
+            assert!(numeros.insert(numero_auth(&v)), "variante repetida: {v}");
             let e = Error::Auth(v);
             assert_eq!(exit_code(&e), esperado, "{}", e.kind());
         }
+        assert_eq!(
+            numeros,
+            (0..VARIANTES_AUTH).collect(),
+            "falta una variante de AuthError en la lista"
+        );
         assert_eq!(tabla()["microsoft_required"], esperado);
+    }
+}
+
+/// `content updates --apply` con un fallo a medias: la CLI de verdad (su rama de error),
+/// contra un Modrinth simulado.
+#[cfg(test)]
+mod actualizar_a_medias {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+    use sha1::{Digest, Sha1};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    fn sha1(datos: &[u8]) -> String {
+        hex::encode(Sha1::digest(datos))
+    }
+
+    fn version(server: &MockServer, id: &str, numero: &str, archivo: &str, datos: &[u8]) -> Value {
+        json!({
+            "id": id, "project_id": "P0", "name": numero, "version_number": numero,
+            "game_versions": ["1.21.1"], "loaders": ["fabric"], "version_type": "release",
+            "date_published": "2024-06-01T00:00:00Z",
+            "files": [{
+                "hashes": {"sha1": sha1(datos), "sha512": "x"},
+                "url": format!("{}/files/{archivo}", server.uri()),
+                "filename": archivo, "primary": true, "size": datos.len(),
+            }],
+            "dependencies": [],
+        })
+    }
+
+    /// Con un mod instalado y su versión nueva sin archivo que bajar, `--apply` falla
+    /// después del backup: el error con `--json` trae ese backup y el aviso cómo volver.
+    #[tokio::test]
+    async fn si_falla_la_descarga_el_error_lleva_el_backup() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let content = core
+            .content()
+            .with_endpoints(lcore::content::ContentEndpoints {
+                modrinth: format!("{}/v2", server.uri()),
+                curseforge: format!("{}/cf/v1", server.uri()),
+            })
+            .with_extra_download_hosts(vec!["127.0.0.1".into()]);
+        let inst = core
+            .create_instance(NewInstance {
+                name: "Prueba".into(),
+                game: GameVersion {
+                    mc: "1.21.1".into(),
+                    loader: LoaderKind::Fabric,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        // Se instala la 1.0.0 y la 2.0.0 existe en la API pero su archivo da 404.
+        let (viejo, nuevo) = (b"viejo".as_slice(), b"nuevo".as_slice());
+        let respuesta = |c: u16, cuerpo: Value| ResponseTemplate::new(c).set_body_json(cuerpo);
+        Mock::given(method("GET"))
+            .and(path("/v2/project/P0"))
+            .respond_with(respuesta(
+                200,
+                json!({
+                    "id": "P0", "slug": "p0", "title": "Proyecto", "description": "d",
+                    "project_type": "mod", "downloads": 5, "followers": 1,
+                    "categories": [], "icon_url": null,
+                }),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/project/P0/version"))
+            .respond_with(respuesta(
+                200,
+                json!([version(&server, "v1", "1.0.0", "m-1.jar", viejo)]),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/m-1.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(viejo.to_vec()))
+            .mount(&server)
+            .await;
+        content
+            .install(&inst.id, Source::Modrinth, "P0", None, None)
+            .await
+            .unwrap();
+        Mock::given(method("POST"))
+            .and(path("/v2/version_files/update"))
+            .respond_with(respuesta(
+                200,
+                json!({ sha1(viejo): version(&server, "v2", "2.0.0", "m-2.jar", nuevo) }),
+            ))
+            .mount(&server)
+            .await;
+
+        let out = Out::new(true);
+        let e = aplicar_actualizaciones(&content, &out, &inst.id, false)
+            .await
+            .expect_err("la descarga debía fallar");
+        let hechos = core.list_backups(&inst.id).await.unwrap();
+        assert_eq!(hechos.len(), 1, "debía haber un backup previo: {hechos:?}");
+
+        let cuerpo = error_json(&e, &out);
+        assert_eq!(cuerpo["backup"]["id"], json!(hechos[0].id), "{cuerpo}");
+        let avisos = cuerpo["warnings"].to_string();
+        assert!(
+            avisos.contains(&format!(
+                "shard backup restore {} {}",
+                inst.id, hechos[0].id
+            )),
+            "el aviso no dice cómo volver atrás: {avisos}"
+        );
     }
 }

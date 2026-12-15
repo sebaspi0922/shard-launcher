@@ -408,20 +408,21 @@ async fn servir_cualquier_pack(env: &Env) {
 #[derive(Debug, Clone, Copy)]
 enum Paso {
     VistaPrevia(usize),
+    /// `install_modpack` (lo que usan la CLI y MCP).
     Instalar(usize),
+    /// `install_mrpack`, el otro punto de entrada que baja el pack.
+    InstalarMrpack(usize),
 }
 
 /// Con cualquier secuencia de vistas previas e instalaciones de varias URL (que
 /// pueden acabar en el mismo nombre de archivo o distinguirse solo por la query,
 /// como las firmadas con `?token=`): cada URL se baja una sola vez
-/// mientras no se instale, y lo instalado no deja nada en la caché.
+/// mientras no se instale (por cualquiera de las dos vías), y lo instalado no deja
+/// nada en la caché.
 #[test]
 fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
     let rt = runtime();
-    let estrategia = (
-        urls(),
-        prop::collection::vec((0usize..6, any::<bool>()), 1..9),
-    );
+    let estrategia = (urls(), prop::collection::vec((0usize..6, 0u8..3), 1..9));
     TestRunner::new(config(16))
         .run(&estrategia, |(urls, pasos)| {
             let env = rt.block_on(async {
@@ -435,31 +436,36 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
                 .collect();
             let pasos: Vec<Paso> = pasos
                 .into_iter()
-                .map(|(i, instalar)| {
-                    if instalar {
-                        Paso::Instalar(i % urls.len())
-                    } else {
-                        Paso::VistaPrevia(i % urls.len())
-                    }
+                .map(|(i, que)| match que {
+                    0 => Paso::VistaPrevia(i % urls.len()),
+                    1 => Paso::Instalar(i % urls.len()),
+                    _ => Paso::InstalarMrpack(i % urls.len()),
                 })
                 .collect();
             let (mut en_cache, mut bajadas) = (vec![false; urls.len()], 0);
             for paso in &pasos {
-                let (i, instalar) = match *paso {
-                    Paso::VistaPrevia(i) => (i, false),
-                    Paso::Instalar(i) => (i, true),
+                let i = match *paso {
+                    Paso::VistaPrevia(i) | Paso::Instalar(i) | Paso::InstalarMrpack(i) => i,
                 };
                 if !en_cache[i] {
                     bajadas += 1;
                     en_cache[i] = true;
                 }
-                if instalar {
-                    rt.block_on(env.content.install_modpack(&urls[i], None))
-                        .unwrap();
-                    en_cache[i] = false;
-                } else {
-                    rt.block_on(env.content.preview_modpack(&urls[i], None))
-                        .unwrap();
+                match paso {
+                    Paso::VistaPrevia(_) => {
+                        rt.block_on(env.content.preview_modpack(&urls[i], None))
+                            .unwrap();
+                    }
+                    Paso::Instalar(_) => {
+                        rt.block_on(env.content.install_modpack(&urls[i], None))
+                            .unwrap();
+                        en_cache[i] = false;
+                    }
+                    Paso::InstalarMrpack(_) => {
+                        rt.block_on(env.content.install_mrpack(&urls[i], None))
+                            .unwrap();
+                        en_cache[i] = false;
+                    }
                 }
             }
             let peticiones = rt.block_on(env.server.received_requests()).unwrap().len();
@@ -477,12 +483,13 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
         .unwrap();
 }
 
-/// Un pack por URL que no se puede instalar (no es un pack) tampoco se queda en la caché.
+/// Un pack por URL que no se puede instalar (no es un pack) tampoco se queda en la
+/// caché, se instale con `install_modpack` o con `install_mrpack`.
 #[test]
 fn el_modpack_por_url_que_falla_al_instalar_no_deja_rastro() {
     let rt = runtime();
     TestRunner::new(config(8))
-        .run(&url(), |u| {
+        .run(&(url(), any::<bool>()), |(u, mrpack)| {
             let env = rt.block_on(async {
                 let env = env().await;
                 Mock::given(method("GET"))
@@ -495,10 +502,12 @@ fn el_modpack_por_url_que_falla_al_instalar_no_deja_rastro() {
                 env
             });
             let url = format!("{}{u}", env.server.uri());
-            prop_assert!(
+            let r = if mrpack {
+                rt.block_on(env.content.install_mrpack(&url, None))
+            } else {
                 rt.block_on(env.content.install_modpack(&url, None))
-                    .is_err()
-            );
+            };
+            prop_assert!(r.is_err());
             prop_assert_eq!(cached_packs(&env), Vec::<String>::new());
             Ok(())
         })
