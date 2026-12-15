@@ -783,20 +783,15 @@ mod tests {
 
         // La firma es de la 0.2.0: ninguna otra forma de escribir la versión
         // (ni otra versión, mayor o menor) la hace valer, y se rechaza antes
-        // de descargar.
-        for otra in [
-            "v0.2.0",
-            "0.2.0+x",
-            "0.2.0.r0",
-            "0.2.1",
-            "0.2.0 ",
-            " 0.2.0",
-            "0.3.0",
-            "0.1.9",
-            "0.2.0-beta",
-            "0.2",
-            "",
-        ] {
+        // de descargar. Estas se leen y suben sobre la instalada (0.1.0.r5):
+        // quien las rechaza es la firma, que no las nombra.
+        let firma_no_la_nombra = [
+            "v0.2.0", "0.2.0+x", "0.2.0.r0", "0.2.1", "0.2.0 ", " 0.2.0", "0.3.0",
+        ];
+        // Estas ni se leen o no suben: las frena antes la guarda de versión.
+        // Se dejan aquí para que no se instalen por ningún camino.
+        let versiones_que_no_valen = ["0.1.9", "0.2.0-beta", "0.2", ""];
+        for otra in firma_no_la_nombra.into_iter().chain(versiones_que_no_valen) {
             let mut info = appimage_info(app.clone(), url.clone(), "payload.minisig");
             info.version = otra.into();
             match core.install_update_with_key(&info, &test_key()).await {
@@ -844,6 +839,27 @@ mod tests {
             match core.install_update_with_key(&info, &test_key()).await {
                 Err(Error::UpdateRejected(_)) => {}
                 other => panic!("desde {actual}: se esperaba rechazo: {other:?}"),
+            }
+        }
+
+        // Si la instalada no se lee, no se puede saber si la nueva sube: se
+        // rechaza. «0.3.0-beta» es una prerrelease de la 0.3.0, y la 0.1.9
+        // sería una bajada.
+        for actual in [
+            "0.3.0-beta",
+            "",
+            "dev",
+            "1.0",
+            "1.0.0-rc.1",
+            "0.1.8.x",
+            "0.1.8.r",
+        ] {
+            let mut info = appimage_info(app.clone(), url.clone(), "payload-0.1.9.minisig");
+            info.version = "0.1.9".into();
+            info.current = actual.into();
+            match core.install_update_with_key(&info, &test_key()).await {
+                Err(Error::UpdateRejected(_)) => {}
+                other => panic!("desde {actual:?}: se esperaba rechazo: {other:?}"),
             }
         }
         assert_eq!(peticiones(&server).await, 0, "no debía descargar nada");
