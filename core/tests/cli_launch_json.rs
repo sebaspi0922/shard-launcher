@@ -6,8 +6,9 @@
 
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -67,6 +68,27 @@ fn espera(mut cond: impl FnMut() -> bool, que: &str) {
     }
 }
 
+/// Pase lo que pase en el test, ni la CLI ni el Java falso se quedan vivos.
+struct Procesos {
+    cli: Child,
+    pidfile: PathBuf,
+}
+
+impl Drop for Procesos {
+    fn drop(&mut self) {
+        if let Some(juego) = std::fs::read_to_string(&self.pidfile)
+            .ok()
+            .and_then(|t| t.trim().parse::<i32>().ok())
+        {
+            // SAFETY: señal al pid que escribió el juego falso; si ya no
+            // existe, kill falla sin más efecto.
+            unsafe { libc::kill(juego, libc::SIGKILL) };
+        }
+        let _ = self.cli.kill();
+        let _ = self.cli.wait();
+    }
+}
+
 #[test]
 fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
     let dir = tempfile::tempdir().unwrap();
@@ -100,40 +122,45 @@ fn ctrl_c_mientras_el_juego_sigue_deja_un_documento() {
         ],
     );
 
-    let mut cli = shard(&data)
-        .args(["launch", "falsa"])
+    let mut cmd = shard(&data);
+    cmd.args(["launch", "falsa"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::piped());
+    // SAFETY: solo llama a signal(2), seguro entre fork y exec. Con SIGINT
+    // ignorado desde el principio, uno que llegue antes de que la CLI
+    // instale su manejador de Ctrl+C no la mata: se reintenta hasta que salga.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let mut procesos = Procesos {
+        cli: cmd.spawn().unwrap(),
+        pidfile: pidfile.clone(),
+    };
     espera(|| pidfile.exists(), "a que arranque el juego");
-    // La CLI instala el manejador de Ctrl+C justo después de lanzar.
-    std::thread::sleep(Duration::from_secs(1));
-    // SAFETY: señal a un proceso hijo nuestro, aún vivo.
-    unsafe { libc::kill(cli.id() as i32, libc::SIGINT) };
     let mut estado = None;
     espera(
         || {
-            estado = cli.try_wait().unwrap();
+            estado = procesos.cli.try_wait().unwrap();
+            if estado.is_none() {
+                // SAFETY: señal a un hijo nuestro que aún no hemos recogido.
+                unsafe { libc::kill(procesos.cli.id() as i32, libc::SIGINT) };
+            }
             estado.is_some()
         },
         "a que la CLI salga",
     );
 
     let mut stdout = String::new();
-    cli.stdout
+    procesos
+        .cli
+        .stdout
         .take()
         .unwrap()
         .read_to_string(&mut stdout)
         .unwrap();
-    let juego: i32 = std::fs::read_to_string(&pidfile)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    // SAFETY: el pid lo escribió el juego falso, que sigue dormido.
-    unsafe { libc::kill(juego, libc::SIGKILL) };
-
     assert_eq!(estado.and_then(|e| e.code()), Some(0));
     let docs: Vec<Value> = serde_json::Deserializer::from_str(&stdout)
         .into_iter::<Value>()

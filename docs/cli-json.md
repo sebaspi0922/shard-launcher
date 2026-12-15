@@ -12,11 +12,14 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
   `account login` escribe ahí, en una línea, el código que hay que introducir
   (`{"verification_uri": "…", "user_code": "…"}`) en cuanto lo tiene, porque
   stdout no sale hasta que termina el inicio de sesión.
-- `launch` sin `--detach` espera a que se cierre el juego y da
-  `{"code", "seconds_played"}`. Si con Ctrl+C la CLI deja de esperar, da la
-  ficha del juego (la misma que `--detach`: `game_id`, `instance_id`, `pid`,
-  `started_at`) y sale con 0; el juego sigue abierto.
 - El resultado es un objeto o una lista, según la orden.
+
+### `launch`
+
+`launch` sin `--detach` espera a que se cierre el juego y da
+`{"code", "seconds_played"}`. Si con Ctrl+C la CLI deja de esperar, da la
+ficha del juego (la misma que `--detach`: `game_id`, `instance_id`, `pid`,
+`started_at`) y sale con 0; el juego sigue abierto.
 
 ## Errores
 

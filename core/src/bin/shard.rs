@@ -1929,11 +1929,8 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     tracing::debug!(n, "eventos omitidos");
                 }
-                // La CLI deja de seguir al juego: se da su ficha, como con `--detach`.
-                Err(_) => {
-                    out.value(&info, || {});
-                    return Ok(());
-                }
+                // Inalcanzable: el Core guarda el emisor mientras dura la orden.
+                Err(_) => return Ok(()),
             },
             _ = tokio::signal::ctrl_c() => {
                 eprintln!("La CLI se cierra; el juego sigue abierto.");
@@ -2439,13 +2436,13 @@ fn print_report(name: &str, id: &str, report: &lcore::doctor::DoctorReport) {
 /// stderr como una línea JSON (como los avisos de las listas): stdout se
 /// queda con un único documento, la cuenta o el error.
 fn announce_device_code(
-    json: bool,
+    out: &Out,
     verification_uri: &str,
     user_code: &str,
     stdout: &mut impl std::io::Write,
     stderr: &mut impl std::io::Write,
 ) {
-    if json {
+    if out.json {
         let line =
             serde_json::json!({ "verification_uri": verification_uri, "user_code": user_code });
         let _ = writeln!(stderr, "{line}");
@@ -2475,7 +2472,7 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
         AccountCmd::Login => {
             let code = core.begin_msa_login().await?;
             announce_device_code(
-                out.json,
+                out,
                 &code.verification_uri,
                 &code.user_code,
                 &mut std::io::stdout(),
@@ -3500,6 +3497,8 @@ mod tests {
             .build()
             .unwrap_err();
         let io = || std::io::Error::other("x");
+        // Al añadir una variante de `Error`, añádela aquí: `exit_code` te
+        // obliga a clasificarla, pero nada obliga a probarla en esta lista.
         let errores = vec![
             Error::Io {
                 path: "p".into(),
@@ -3566,7 +3565,13 @@ mod tests {
     #[test]
     fn el_codigo_del_login_no_va_a_stdout_con_json() {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        announce_device_code(true, "https://ms/link", "AB-CD", &mut stdout, &mut stderr);
+        announce_device_code(
+            &Out::new(true),
+            "https://ms/link",
+            "AB-CD",
+            &mut stdout,
+            &mut stderr,
+        );
         assert!(stdout.is_empty(), "{}", String::from_utf8_lossy(&stdout));
         let linea: serde_json::Value = serde_json::from_slice(&stderr).unwrap();
         assert_eq!(linea["user_code"], "AB-CD");
@@ -3574,7 +3579,13 @@ mod tests {
 
         // En texto sí se lee en stdout.
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        announce_device_code(false, "https://ms/link", "AB-CD", &mut stdout, &mut stderr);
+        announce_device_code(
+            &Out::new(false),
+            "https://ms/link",
+            "AB-CD",
+            &mut stdout,
+            &mut stderr,
+        );
         let texto = String::from_utf8(stdout).unwrap();
         assert!(texto.contains("AB-CD") && texto.contains("https://ms/link"));
         assert!(stderr.is_empty());
