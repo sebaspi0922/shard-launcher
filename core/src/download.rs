@@ -265,8 +265,45 @@ fn valido_por_stat(task: &DownloadTask, verify: Verify) -> bool {
         && !(verify == Verify::Full && task.sha1.is_some())
 }
 
+/// Mínimo de archivos por trozo al mirar el disco: por debajo, el salto al
+/// pool de bloqueo cuesta más que los `stat` que se ahorran.
+const TROZO_MIN: usize = 256;
+
+/// Quita de `tasks` lo que [`valido_por_stat`] da por bueno, conservando el
+/// orden. Reparte la pasada en trozos que se miran a la vez (un
+/// `spawn_blocking` por trozo, hasta `concurrency`): con un `stat` caro (disco
+/// en frío, antivirus, red) hacerlos uno tras otro es mucho más lento.
+async fn pendientes_por_stat(
+    tasks: Vec<DownloadTask>,
+    concurrency: usize,
+    verify: Verify,
+) -> Result<Vec<DownloadTask>> {
+    let tam = tasks.len().div_ceil(concurrency.max(1)).max(TROZO_MIN);
+    let mut restantes = tasks.into_iter();
+    let mut hilos = Vec::new();
+    loop {
+        let mut trozo: Vec<_> = restantes.by_ref().take(tam).collect();
+        if trozo.is_empty() {
+            break;
+        }
+        hilos.push(tokio::task::spawn_blocking(move || {
+            trozo.retain(|t| !valido_por_stat(t, verify));
+            trozo
+        }));
+    }
+    // Cada `spawn_blocking` arranca al crearse; se unen en orden.
+    let mut pendientes = Vec::new();
+    for hilo in hilos {
+        let trozo = hilo
+            .await
+            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
+        pendientes.extend(trozo);
+    }
+    Ok(pendientes)
+}
+
 /// Descarga lo que falte de `tasks` con `concurrency` descargas a la vez.
-/// Primero mira el disco de una vez (un solo salto al pool de bloqueo, no una
+/// Primero mira el disco de una vez, en pocos trozos en paralelo (no una
 /// tarea por archivo) y solo crea tareas para lo que falta o hay que hashear.
 /// `progress(hechas, total)` se llama tras cada archivo descargado o
 /// comprobado con hash y, si algunos ya estaban bien, una vez al principio con
@@ -283,11 +320,7 @@ pub async fn download_all(
     tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
     tasks.dedup_by(|a, b| a.dest == b.dest);
     let total = tasks.len() as u64;
-    let pendientes = blocking(move || {
-        tasks.retain(|t| !valido_por_stat(t, verify));
-        Ok(tasks)
-    })
-    .await?;
+    let pendientes = pendientes_por_stat(tasks, concurrency, verify).await?;
     let ya_estaban = total - pendientes.len() as u64;
     if ya_estaban > 0 {
         progress(ya_estaban, total);
@@ -443,6 +476,41 @@ mod tests {
             .unwrap();
         assert_eq!(n, 0);
         assert!(visto.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn la_pasada_en_trozos_deja_los_pendientes_en_el_mismo_orden() {
+        let dir = tempfile::tempdir().unwrap();
+        // Más de un trozo para cualquier concurrencia: 1 000 archivos.
+        let tasks = tareas_de("http://127.0.0.1:9", dir.path(), 1000);
+        let mut esperadas = Vec::new();
+        for (i, t) in tasks.iter().enumerate() {
+            std::fs::create_dir_all(t.dest.parent().unwrap()).unwrap();
+            match i % 5 {
+                // Falta.
+                0 => {}
+                // Otro tamaño.
+                1 => std::fs::write(&t.dest, b"demasiado largo").unwrap(),
+                // Un directorio donde debería haber un archivo.
+                2 => std::fs::create_dir_all(&t.dest).unwrap(),
+                _ => std::fs::write(&t.dest, b"xxxxx").unwrap(),
+            }
+            if i % 5 < 3 {
+                esperadas.push(t.clone());
+            }
+        }
+        for concurrencia in [0, 1, 3, 12, 5000] {
+            let pendientes = pendientes_por_stat(tasks.clone(), concurrencia, Verify::Size)
+                .await
+                .unwrap();
+            assert_eq!(pendientes, esperadas, "concurrencia {concurrencia}");
+        }
+        assert!(
+            pendientes_por_stat(vec![], 4, Verify::Size)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
