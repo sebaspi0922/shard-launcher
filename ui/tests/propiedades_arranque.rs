@@ -63,7 +63,8 @@ fn arranque_oculto_es_la_conjuncion_en_las_8_combinaciones() {
 }
 
 /// La función se prueba arriba; aquí, que `main` oculta la ventana por ella
-/// y no por su propia condición.
+/// y no por su propia condición: la condición del `if` es exactamente la
+/// llamada (sin `args.background ||`, sin `!`, sin otra cosa alrededor).
 #[test]
 fn main_oculta_la_ventana_con_start_hidden() {
     let main = main_rs();
@@ -74,13 +75,19 @@ fn main_oculta_la_ventana_con_start_hidden() {
     let si = antes
         .rfind("if ")
         .expect("`to_background` ya no está dentro de un `if`");
-    let condicion = antes[si + 3..]
+    let hasta = antes[si..]
+        .find('{')
+        .expect("el `if` de `to_background` no abre bloque");
+    // Sin espacios ni saltos y sin la coma final que pone rustfmt al partir
+    // la llamada en líneas.
+    let condicion: String = antes[si + 3..si + hasta]
         .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(
-        condicion.contains("start_hidden(args.background, first_run, "),
-        "la condición de ocultar ya no es `start_hidden(args.background, first_run, ..)`: «{condicion}»"
+        .collect::<String>()
+        .replace(",)", ")");
+    assert_eq!(
+        condicion,
+        "shard_ui::window::start_hidden(args.background,first_run,shard_ui::window::tray_host_available)",
+        "la condición de ocultar ya no es solo `start_hidden(args.background, first_run, tray_host_available)`"
     );
 }
 
