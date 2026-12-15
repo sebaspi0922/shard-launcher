@@ -1,3 +1,5 @@
+mod props;
+
 use std::sync::Arc;
 
 use super::*;
@@ -254,6 +256,80 @@ async fn jugar_no_arranca_con_la_biseccion_a_medias() {
     assert_eq!(
         listing(&game.join("mods")),
         ["a.jar", "apagado.jar.disabled", "b.jar", "malo.jar"]
+    );
+}
+
+/// Si el dueño de la bisección murió pero el juego de prueba sigue vivo (la app
+/// cayó y el juego quedó suelto), `launch` se niega sin tocar nada: restaurar
+/// mods y `options.txt` bajo un juego vivo lo corrompería.
+#[cfg(unix)]
+#[tokio::test]
+async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
+    let (_tmp, core, id, game) = setup().await;
+    let enabled: Vec<String> = ["a.jar", "b.jar", "malo.jar"].map(String::from).to_vec();
+    core.take_bisect_snapshot(&id, &enabled).await.unwrap();
+    as_if_owner_died(&core, &id);
+    std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
+    std::fs::write(game.join("options.txt"), "de la prueba\n").unwrap();
+    // El juego de prueba, vivo y con su `game_dir` en la línea de comandos. Dice
+    // «listo» y se queda leyendo su entrada, sin hijos ni exec pendientes: en
+    // macOS, mientras un proceso arranca o hace fork, el kernel puede negar sus
+    // argumentos (EIO) y se vería «muerto» justo antes de `launch`.
+    struct Vivo(std::process::Child);
+    impl Drop for Vivo {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut hijo = std::process::Command::new("sh")
+        .args(["-c", "echo listo; read _"])
+        .arg(&game)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let salida = hijo.stdout.take().unwrap();
+    let juego = Vivo(hijo);
+    let (avisa, listo) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut linea = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(salida), &mut linea);
+        let _ = avisa.send(linea);
+    });
+    let linea = listo
+        .recv_timeout(Duration::from_secs(30))
+        .expect("el juego de prueba no arrancó");
+    assert_eq!(linea.trim(), "listo");
+    let registro = crate::sessions::LaunchRecord {
+        started_at: crate::fsutil::now_secs(),
+        pid: Some(juego.0.id()),
+        running: true,
+        ended_at: None,
+    };
+    core.write_launch_record(&id, &registro).await.unwrap();
+    assert!(
+        core.is_instance_running(&id).await,
+        "el juego de prueba está vivo y su registro lo dice"
+    );
+
+    let err = core
+        .launch(&id, LaunchOptions::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InstanceRunning(_)), "{err:?}");
+    assert_eq!(
+        listing(&game.join("mods")),
+        ["a.jar.disabled", "apagado.jar.disabled", "b.jar", "malo.jar"],
+        "no se reactivó nada"
+    );
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "de la prueba\n"
+    );
+    assert!(
+        core.bisect_dir(&id).unwrap().exists(),
+        "la instantánea sigue ahí"
     );
 }
 

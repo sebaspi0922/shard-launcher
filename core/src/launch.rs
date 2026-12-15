@@ -435,6 +435,10 @@ impl Core {
     /// Lanza la instancia. Devuelve al arrancar el proceso; el fin de la
     /// partida llega como `Event::GameExited`.
     pub async fn launch(&self, instance_id: &str, opts: LaunchOptions) -> Result<GameInfo> {
+        // Si la instancia ya tiene una partida viva (p. ej. el juego de prueba de una
+        // bisección cuyo dueño murió), restaurar mods y `options.txt` bajo ese juego
+        // vivo es peor que negarse: se comprueba antes de tocar nada.
+        self.check_instance_free(instance_id).await?;
         // Una bisección interrumpida deja mods desactivados: jugar así un mundo
         // le quita sus bloques. Primero se deshace.
         crate::doctor::bisect::warn_restored(
@@ -444,20 +448,49 @@ impl Core {
         self.launch_now(instance_id, opts).await
     }
 
+    /// Ni otra partida si «varias partidas» está desactivado, ni dos sobre la misma
+    /// instancia: dos juegos sobre la misma carpeta `game/` se pisan `options.txt`,
+    /// `config/` y los registros, aunque se permitan varias partidas o la abriera
+    /// otro proceso (`--detach`, otra CLI, una sesión anterior de la app).
+    async fn check_instance_free(&self, instance_id: &str) -> Result<()> {
+        let allow_multiple = self.settings().await.allow_multiple_games;
+        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
+            return Err(Error::GameAlreadyRunning);
+        }
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
+        Ok(())
+    }
+
     /// `launch` sin tocar la instantánea de la bisección (la usa la propia bisección).
     pub(crate) async fn launch_now(
         &self,
         instance_id: &str,
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
-        let allow_multiple = self.settings().await.allow_multiple_games;
-        if !allow_multiple && !self.inner.games.lock().await.is_empty() {
-            return Err(Error::GameAlreadyRunning);
-        }
+        self.check_instance_free(instance_id).await?;
         if let Err(e) = self.reconcile_sessions().await {
             tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
         }
         let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
+        // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
+        // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
+        // de abrir el juego, así la ventana pasa de minutos a milisegundos. Entre esta
+        // comprobación y el `.last_launch.json` de más abajo queda una ventana entre
+        // procesos (dos lanzamientos que lleguen aquí a la vez); cerrarla del todo
+        // pide un candado de archivo por instancia.
+        if self.is_instance_running(instance_id).await {
+            return Err(Error::InstanceRunning(instance_id.to_owned()));
+        }
+        // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
+        // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
+        // sumaría nada. No basta el `reconcile_sessions` de arriba, que se rinde
+        // entero si otra instancia tiene el registro ilegible. Va antes de abrir
+        // el juego: su `latest.log` nuevo falsearía el final estimado.
+        if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
+            tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
+        }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 
         let logs_dir = self.instance_dir(&instance.id)?.join("logs");
@@ -539,6 +572,7 @@ impl Core {
 
         let core = self.clone();
         let pid = info.pid;
+        let started_at = info.started_at;
         let secret = cmd.secret.clone();
         let instance_id = instance.id.clone();
         tokio::spawn(async move {
@@ -566,12 +600,7 @@ impl Core {
             let code = child.wait().await.ok().and_then(|s| s.code());
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
-            if let Err(e) = core.finish_launch_record(&instance_id, pid).await {
-                tracing::warn!(error = %e, "no se pudo cerrar el registro de la partida");
-            }
-            if let Err(e) = core.record_play_session(&instance_id, seconds).await {
-                tracing::warn!(error = %e, "no se pudo guardar el tiempo de juego");
-            }
+            core.end_watched_session(&instance_id, pid, started_at, seconds).await;
             core.inner.games.lock().await.remove(&game_id);
             if crash_report.is_some() || code.is_some_and(|c| c != 0) {
                 core.inner.events.emit(Event::GameCrashed {
@@ -700,6 +729,21 @@ fn detach(command: &mut Command) {
     }
 }
 
+/// `(segundo, sufijo)` de un `launch-<dígitos>[-<dígitos>].log`; `None` si el nombre no encaja.
+fn launch_log_key(name: &str) -> Option<(u64, u64)> {
+    let rest = name.strip_prefix("launch-")?.strip_suffix(".log")?;
+    let (secs, n) = match rest.split_once('-') {
+        Some((secs, n)) => (secs, n),
+        None => (rest, "0"),
+    };
+    let num = |t: &str| {
+        (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse().ok())
+            .flatten()
+    };
+    Some((num(secs)?, num(n)?))
+}
+
 /// Rota `logs/latest.log` y abre uno nuevo; conserva los últimos `KEPT_LOGS`.
 async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
     tokio::fs::create_dir_all(dir)
@@ -717,20 +761,21 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
         }
         let _ = tokio::fs::rename(&latest, target).await;
     }
-    let mut old: Vec<PathBuf> = std::fs::read_dir(dir)
+    // Solo `launch-<segundo>[-<n>].log`: lo ajeno (`launch-notas.txt`) ni cuenta ni se borra.
+    let mut old: Vec<((u64, u64), PathBuf)> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| {
-                    p.file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with("launch-"))
+                .filter_map(|p| {
+                    let key = launch_log_key(&p.file_name()?.to_string_lossy())?;
+                    Some((key, p))
                 })
                 .collect()
         })
         .unwrap_or_default();
-    // Por nombre sin `.log`, para que `launch-S` quede antes que `launch-S-1`.
-    old.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
+    // Por número (segundo y sufijo, ausente = 0): `-2` va antes que `-10`.
+    old.sort();
     while old.len() > KEPT_LOGS {
-        let _ = tokio::fs::remove_file(old.remove(0)).await;
+        let _ = tokio::fs::remove_file(old.remove(0).1).await;
     }
     Ok(tokio::fs::File::create(&latest).await.ok())
 }
@@ -1037,6 +1082,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn open_new_log_ordena_los_sufijos_por_numero() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // Doce archivados del mismo segundo (`S`, `S-1` … `S-11`) y el `latest.log` que se archiva
+        // ahora: sobran tres, y son los de número más bajo (no `-10` y `-11`, que son más nuevos).
+        std::fs::write(dir.join("launch-1000000000.log"), "").unwrap();
+        for n in 1..=11 {
+            std::fs::write(dir.join(format!("launch-1000000000-{n}.log")), "").unwrap();
+        }
+        std::fs::write(dir.join("latest.log"), "nuevo").unwrap();
+        open_new_log(dir).await.unwrap();
+        let quedan = launch_logs(dir);
+        assert_eq!(quedan.len(), KEPT_LOGS);
+        for n in ["", "-1", "-2"] {
+            assert!(!quedan.contains(&format!("launch-1000000000{n}.log")), "{n} debía borrarse");
+        }
+        for n in 3..=11 {
+            assert!(quedan.contains(&format!("launch-1000000000-{n}.log")), "-{n} debía quedarse");
+        }
+    }
+
+    #[tokio::test]
+    async fn open_new_log_ignora_lo_que_no_es_un_log_de_lanzamiento() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for i in 0..KEPT_LOGS - 1 {
+            std::fs::write(dir.join(format!("launch-10000000{i:02}.log")), "").unwrap();
+        }
+        // Con el archivado hay justo `KEPT_LOGS`: los ajenos no deben empujar el borrado de un log real.
+        for ajeno in ["launch-notas.txt", "launch-x.log"] {
+            std::fs::write(dir.join(ajeno), "ajeno").unwrap();
+        }
+        std::fs::write(dir.join("latest.log"), "").unwrap();
+        open_new_log(dir).await.unwrap();
+        assert_eq!(launch_logs(dir).len(), KEPT_LOGS + 2);
+        assert!(dir.join("launch-1000000000.log").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("launch-notas.txt")).unwrap(), "ajeno");
+        assert_eq!(std::fs::read_to_string(dir.join("launch-x.log")).unwrap(), "ajeno");
+    }
+
+    #[tokio::test]
     async fn open_new_log_rota_primero_el_sin_sufijo() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -1061,6 +1147,116 @@ mod props {
 
     use super::*;
     use crate::proptest_util::{config, weird_string};
+
+    /// Nombres que empiezan por `launch-` pero no son un log de lanzamiento.
+    const AJENOS: [&str; 7] = [
+        "launch-notas.txt", "launch-x.log", "launch-.log", "launch--1.log",
+        "launch-1000000000-a.log", "launch-1000000000-1-2.log", "launch-1000000000.log.bak",
+    ];
+
+    /// Entrega los bytes en trozos de los tamaños dados (rotando), como un pipe.
+    struct Chunked<'a> {
+        data: &'a [u8],
+        pos: usize,
+        sizes: &'a [usize],
+        turn: usize,
+    }
+
+    impl std::io::Read for Chunked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let size = self.sizes[self.turn % self.sizes.len()];
+            self.turn += 1;
+            let n = size.min(buf.len()).min(self.data.len() - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    /// Trozo de la salida del juego: el token entero, un prefijo o un sufijo
+    /// propios suyos, caracteres sacados de él (formen o no el token) o bytes
+    /// cualquiera. Los índices se resuelven contra el token en `armar`.
+    #[derive(Debug, Clone)]
+    enum Pieza {
+        Token,
+        Prefijo(prop::sample::Index),
+        Sufijo(prop::sample::Index),
+        DelToken(Vec<prop::sample::Index>),
+        Bytes(Vec<u8>),
+    }
+
+    impl Arbitrary for Pieza {
+        type Parameters = ();
+        type Strategy = BoxedStrategy<Pieza>;
+
+        fn arbitrary_with((): ()) -> Self::Strategy {
+            prop_oneof![
+                3 => Just(Pieza::Token),
+                3 => any::<prop::sample::Index>().prop_map(Pieza::Prefijo),
+                1 => any::<prop::sample::Index>().prop_map(Pieza::Sufijo),
+                3 => prop::collection::vec(any::<prop::sample::Index>(), 0..8).prop_map(Pieza::DelToken),
+                2 => prop::collection::vec(any::<u8>(), 0..12).prop_map(Pieza::Bytes),
+            ]
+            .boxed()
+        }
+    }
+
+    /// Tokens: hexadecimales cortos (con repeticiones fáciles de pegar entre
+    /// sí), de alfabeto JWT (base64url y `.`) y a veces tan largos como un
+    /// JWT de verdad, que ninguna ventana ni arrastre de tamaño fijo cubre.
+    fn token() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => "[0-9a-f]{6,40}",
+            3 => "[A-Za-z0-9._-]{6,40}",
+            1 => "[A-Za-z0-9._-]{300,1500}",
+        ]
+    }
+
+    fn armar(pieces: &[Pieza], secret: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for p in pieces {
+            match p {
+                Pieza::Token => out.extend_from_slice(secret),
+                // Propios: de 1 a len-1 bytes.
+                Pieza::Prefijo(i) => {
+                    out.extend_from_slice(&secret[..1 + i.index(secret.len() - 1)]);
+                }
+                Pieza::Sufijo(i) => {
+                    out.extend_from_slice(&secret[1 + i.index(secret.len() - 1)..]);
+                }
+                Pieza::DelToken(ix) => {
+                    out.extend(ix.iter().map(|i| secret[i.index(secret.len())]));
+                }
+                Pieza::Bytes(b) => out.extend_from_slice(b),
+            }
+        }
+        out
+    }
+
+    /// Oráculo: cada aparición del token, de izquierda a derecha y sin solapes,
+    /// por `***`. Como el token no tiene `\n`, da lo mismo hacerlo por líneas.
+    fn reemplazar(input: &[u8], secret: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut rest = input;
+        while let Some(at) = rest.windows(secret.len()).position(|w| w == secret) {
+            out.extend_from_slice(&rest[..at]);
+            out.extend_from_slice(b"***");
+            rest = &rest[at + secret.len()..];
+        }
+        out.extend_from_slice(rest);
+        out
+    }
+
+    /// Nombres `launch-*` de `dir`, ordenados.
+    fn launch_logs(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("launch-"))
+            .collect();
+        names.sort();
+        names
+    }
 
     proptest! {
         #![proptest_config(config(256))]
@@ -1091,6 +1287,115 @@ mod props {
             prop_assert!(!masked.windows(secret.len()).any(|w| w == secret.as_bytes()));
             let text = String::from_utf8_lossy(&line).into_owned();
             prop_assert!(!mask(&text, &secret).contains(&secret));
+        }
+
+        /// El relé de las partidas desacopladas escribe la salida del juego con el
+        /// token cambiado por `***` y nada más, sea cual sea el troceo de las
+        /// lecturas, haya bytes que no son UTF-8 o falte el salto final. El
+        /// resultado se compara con un reemplazo de izquierda a derecha, sin
+        /// solapes, sobre toda la entrada; entre medias hay prefijos y sufijos
+        /// del token y ruido con sus mismos caracteres (`aaab123` con `aab123`).
+        #[test]
+        fn el_rele_solo_cambia_el_token(
+            secret in token(),
+            pieces in prop::collection::vec(any::<Pieza>(), 0..24),
+            cap in 1usize..9,
+            read_sizes in prop::collection::vec(1usize..9, 1..6),
+        ) {
+            let input = armar(&pieces, secret.as_bytes());
+            let reader = std::io::BufReader::with_capacity(cap, Chunked { data: &input, pos: 0, sizes: &read_sizes, turn: 0 });
+            let mut out = Vec::new();
+            relay_masked(reader, &mut out, &secret).unwrap();
+            prop_assert!(!out.windows(secret.len()).any(|w| w == secret.as_bytes()));
+            prop_assert_eq!(out, reemplazar(&input, secret.as_bytes()));
+        }
+
+        /// `launch-<stamp>[-<n>].log` que ya existían (también los del mismo
+        /// segundo, `now`) más varios lanzamientos seguidos: ningún log anterior
+        /// se pierde mientras no se rote (menos de `KEPT_LOGS`).
+        /// Los nombres usan el reloj real (`now_secs`): si el segundo cambia a
+        /// mitad del caso la propiedad se sigue cumpliendo, pero ese caso no
+        /// ejercita las colisiones creadas de antemano.
+        #[test]
+        fn los_lanzamientos_seguidos_no_pierden_logs(
+            had_latest in any::<bool>(),
+            same_second in prop::collection::btree_set(0u32..6, 0..6),
+            launches in 1usize..5,
+        ) {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path();
+            let now = crate::fsutil::now_secs();
+            let mut expected = Vec::new();
+            for n in &same_second {
+                let name = if *n == 0 { format!("launch-{now}.log") } else { format!("launch-{now}-{n}.log") };
+                std::fs::write(dir.join(name), format!("previo-{n}")).unwrap();
+                expected.push(format!("previo-{n}"));
+            }
+            if had_latest {
+                std::fs::write(dir.join("latest.log"), "inicial").unwrap();
+                expected.push("inicial".to_owned());
+            }
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            for i in 0..launches {
+                prop_assert!(rt.block_on(open_new_log(dir)).unwrap().is_some());
+                // El nuevo `latest.log` empieza vacío.
+                prop_assert_eq!(std::fs::read(dir.join("latest.log")).unwrap(), b"");
+                std::fs::write(dir.join("latest.log"), format!("lanzamiento-{i}")).unwrap();
+                if i + 1 < launches {
+                    expected.push(format!("lanzamiento-{i}"));
+                }
+            }
+            let mut archived: Vec<String> = launch_logs(dir)
+                .iter()
+                .map(|n| std::fs::read_to_string(dir.join(n)).unwrap())
+                .collect();
+            archived.sort();
+            expected.sort();
+            prop_assert_eq!(archived, expected);
+        }
+
+        /// Con más de `KEPT_LOGS` archivados se borran los más antiguos según el
+        /// orden real (segundo, y dentro del segundo el sin sufijo primero y
+        /// luego `-1`, `-2`… como números); el recién archivado y lo que no
+        /// encaja con `launch-<segundo>[-<n>].log` (aunque empiece por
+        /// `launch-`) ni cuenta ni se borra.
+        #[test]
+        fn la_rotacion_borra_los_mas_antiguos(
+            // (segundo, sufijo): 0 = sin sufijo. Pocos segundos y sufijos hasta 40
+            // para que haya más de 10 archivos en el mismo segundo.
+            old in prop::collection::btree_set((0u32..4, 0u32..40), 0..45),
+            ajenos in prop::collection::btree_set(0usize..AJENOS.len(), 0..AJENOS.len()),
+        ) {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path();
+            let name = |(s, n): (u32, u32)| {
+                let stamp = 1_000_000_000 + s;
+                if n == 0 { format!("launch-{stamp}.log") } else { format!("launch-{stamp}-{n}.log") }
+            };
+            for key in &old {
+                std::fs::write(dir.join(name(*key)), "").unwrap();
+            }
+            std::fs::write(dir.join("otro.txt"), "ajeno").unwrap();
+            for i in &ajenos {
+                std::fs::write(dir.join(AJENOS[*i]), "ajeno").unwrap();
+            }
+            std::fs::write(dir.join("latest.log"), "nuevo").unwrap();
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(open_new_log(dir)).unwrap();
+
+            // El archivado es de ahora: más nuevo que cualquiera de `old`.
+            let keep = (KEPT_LOGS - 1).min(old.len());
+            let mut expected: Vec<String> = old.iter().rev().take(keep).map(|k| name(*k)).collect();
+            let archived: Vec<String> = launch_logs(dir)
+                .into_iter()
+                .filter(|n| std::fs::read_to_string(dir.join(n)).unwrap() == "nuevo")
+                .collect();
+            prop_assert_eq!(archived.len(), 1, "el recién archivado debe sobrevivir");
+            expected.extend(archived);
+            expected.extend(ajenos.iter().map(|i| AJENOS[*i].to_owned()));
+            expected.sort();
+            prop_assert_eq!(launch_logs(dir), expected);
+            prop_assert_eq!(std::fs::read_to_string(dir.join("otro.txt")).unwrap(), "ajeno");
         }
 
         #[test]

@@ -46,6 +46,10 @@ pub fn post(f: impl FnOnce(&Controller) + Send + 'static) {
 pub const UPDATE_FIRST_CHECK: Duration = Duration::from_secs(20);
 pub const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
+/// Cada cuánto se miran las partidas vivas de otros procesos (`--detach`, otra
+/// CLI o una sesión anterior de la app): no mandan eventos a esta ventana.
+pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
+
 /// Versión del paquete (`0.1.0.r23`), la pone el empaquetado al compilar;
 /// vacía en las compilaciones propias (como `kPackageVersion`).
 pub const PACKAGE_VERSION: &str = match option_env!("SHARD_VERSION") {
@@ -115,6 +119,31 @@ impl Backend {
     pub fn pump_events(&self) {
         let mut rx = self.core.subscribe();
         let me = self.clone();
+        let core = self.core.clone();
+        let reloader = self.clone();
+        self.rt.spawn(async move {
+            let mut vigilante = crate::launch::Vigilante::default();
+            loop {
+                match core.external_running_instances().await {
+                    Ok(ids) => {
+                        // Murió una partida de otro proceso: nadie suma aquí su tiempo
+                        // ni avisa con un evento. Se cierra su registro un sondeo después
+                        // (ver `Vigilante`) y se recarga para que la lista muestre el
+                        // tiempo y la última partida.
+                        let toca = vigilante.sondeo(&ids);
+                        if !toca.is_empty() {
+                            if let Err(e) = core.reconcile_instances(&toca).await {
+                                tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
+                            }
+                            reloader.load();
+                        }
+                        post(move |c| c.sync_external_games(&ids));
+                    }
+                    Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),
+                }
+                tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;
+            }
+        });
         self.rt.spawn(async move {
             for g in me.core.running_games().await {
                 let (game, id) = (g.game_id, g.instance_id.clone());
@@ -249,6 +278,25 @@ async fn ping(addresses: Vec<String>) {
     post(move |c| c.set_statuses(st));
 }
 
+/// Cuenta con la que se lanza: la pedida, si no la activa y si no la primera,
+/// sin contar las de Shard (el lanzador aún no las usa). Es la que la UI
+/// marca como activa (`accounts::active`).
+pub async fn launch_account(core: &Core, wanted: Option<&str>) -> lcore::Result<lcore::auth::Account> {
+    let file = core.accounts().await?;
+    let supported = || file.accounts.iter().filter(|a| a.kind != lcore::auth::AccountKind::Shard);
+    let find = |id: &str| supported().find(|a| a.id == id);
+    let account = wanted.and_then(find)
+        .or_else(|| file.active.as_deref().and_then(find))
+        .or_else(|| supported().next())
+        .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
+    // Lo que el núcleo resuelva por ese id tiene que ser esta cuenta.
+    let resolved = core.find_account(&account.id).await?;
+    if resolved.id != account.id || resolved.kind != account.kind {
+        return Err(lcore::Error::AccountNotFound(account.id.clone()));
+    }
+    Ok(resolved)
+}
+
 /// Acciones de la UI contra el núcleo.
 pub struct CoreActions(pub Backend);
 
@@ -258,19 +306,7 @@ impl CoreActions {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let result = async {
-                let file = core.accounts().await?;
-                let supported = || file.accounts.iter()
-                    .filter(|a| a.kind != lcore::auth::AccountKind::Shard);
-                let find = |id: &str| supported().find(|a| a.id == id);
-                let account = opts.account.as_deref().and_then(find)
-                    .or_else(|| file.active.as_deref().and_then(find))
-                    .or_else(|| supported().next())
-                    .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
-                // El núcleo busca por nombre antes que por ID.
-                let resolved = core.find_account(&account.id).await?;
-                if resolved.id != account.id || resolved.kind != account.kind {
-                    return Err(lcore::Error::AccountNotFound(account.id.clone()));
-                }
+                let account = launch_account(&core, opts.account.as_deref()).await?;
                 opts.account = Some(account.id.clone());
                 core.launch(&id, opts).await
             }.await;
@@ -287,11 +323,6 @@ impl CoreActions {
 }
 
 impl Actions for CoreActions {
-    fn open_instance(&self, id: &str) {
-        // El detalle de la instancia llega en la fase 3.
-        tracing::info!(id, "abrir instancia: pendiente (fase 3)");
-    }
-
     fn play(&self, id: &str) {
         self.launch(id, LaunchOptions::default());
     }
@@ -301,26 +332,6 @@ impl Actions for CoreActions {
             instance_id,
             LaunchOptions { server: Some(address.to_owned()), account: account.map(str::to_owned), ..Default::default() },
         );
-    }
-
-    fn new_instance(&self) {
-        tracing::info!("nueva instancia: pendiente (fase 3)");
-    }
-
-    fn show_trash(&self) {
-        tracing::info!("papelera: pendiente (fase 3)");
-    }
-
-    fn accounts(&self) {
-        tracing::info!("cuentas: pendiente (fase 2)");
-    }
-
-    fn add_microsoft_account(&self) {
-        tracing::info!("cuenta de Microsoft: pendiente (fase 2)");
-    }
-
-    fn add_offline_account(&self) {
-        tracing::info!("cuenta offline: pendiente (fase 2)");
     }
 
     fn add_server(&self) {

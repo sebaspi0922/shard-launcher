@@ -24,26 +24,25 @@ use crate::{
     Notices, Route, ServerItem, SettingsState, UpdatePhase, art, errors, face, i18n,
 };
 
-/// Lo que la UI pide hacer fuera de ella (núcleo, diálogos de otras fases).
+/// Lo que la UI pide hacer fuera de ella (núcleo, diálogos).
 /// La app real usa el núcleo; los tests, un registro. Los métodos con cuerpo
-/// por defecto son de fases posteriores o de la fase 1 (compatibles).
+/// por defecto no hacen nada: quien los quiera los sobrescribe.
 pub trait Actions {
-    fn open_instance(&self, id: &str);
+    /// Detalle de la instancia (si no hay `Opener`; ver `set_opener`).
+    fn open_instance(&self, _id: &str) {}
     /// Lanzar (el controlador ya marcó la instancia como «Preparando»).
     fn play(&self, id: &str);
-    fn new_instance(&self);
-    fn show_trash(&self);
+    /// «Nueva instancia» (si no hay hooks de diálogo).
+    fn new_instance(&self) {}
+    /// Papelera (si no hay hooks de diálogo).
+    fn show_trash(&self) {}
     /// Lanzar entrando directo a un servidor, con su cuenta si tiene.
     fn join_server(&self, instance_id: &str, _address: &str, _account: Option<&str>) {
         self.play(instance_id)
     }
-    /// Panel de cuentas (fase 2).
-    fn accounts(&self) {}
-    fn add_microsoft_account(&self) {}
-    fn add_offline_account(&self) {}
-    /// Añadir servidor (fase 4).
+    /// Añadir servidor.
     fn add_server(&self) {}
-    /// Doctor (fase 5).
+    /// Doctor.
     fn diagnose(&self, _instance_id: &str) {}
     /// Registros de la instancia (fase 3: detalle, pestaña Registros).
     fn show_logs(&self, instance_id: &str) {
@@ -140,20 +139,8 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 }
 
 /// `{nombre}` → valor en un texto del ARB.
-fn fill(text: String, args: &[(&str, &str)]) -> String {
+pub(crate) fn fill(text: String, args: &[(&str, &str)]) -> String {
     args.iter().fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
-}
-
-/// Conecta un callback de Slint con el controlador (referencia débil).
-macro_rules! on {
-    ($ctl:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$ctl);
-        $st.$set(move |$($arg),*| {
-            if let Some($c) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Controller {
@@ -223,9 +210,6 @@ impl Controller {
         on!(ctl, hs, on_see_all_servers, |c| c.navigate(Route::Servers));
         on!(ctl, hs, on_join, |c, id| c.join(&id));
         on!(ctl, hs, on_new_instance, |c| c.new_instance());
-        on!(ctl, hs, on_change_account, |c| c.actions.accounts());
-        on!(ctl, hs, on_add_microsoft, |c| c.actions.add_microsoft_account());
-        on!(ctl, hs, on_add_offline, |c| c.actions.add_offline_account());
         on!(ctl, hs, on_add_server, |c| c.actions.add_server());
         on!(ctl, hs, on_diagnose, |c, id| c.actions.diagnose(&id));
         on!(ctl, hs, on_show_logs, |c, id| c.show_logs(&id));
@@ -287,7 +271,6 @@ impl Controller {
             }
         });
 
-        on!(ctl, ui, on_account_clicked, |c| c.actions.accounts());
         on!(ctl, ui, on_activity_clicked, |c, id| c.open_instance(&id, None));
         on!(ctl, ui, on_route_changed, |c, r| {
             if r == Route::Home {
@@ -522,6 +505,14 @@ impl Controller {
         self.refresh();
     }
 
+    /// Instancias con una partida viva de otro proceso (ver `Launches::sync_external`).
+    /// Solo repinta si cambió algo: se llama cada pocos segundos para siempre.
+    pub fn sync_external_games(&self, running: &[String]) {
+        if self.model.borrow_mut().launches.sync_external(running) {
+            self.refresh();
+        }
+    }
+
     /// Aviso breve abajo (SnackBar), 4 s.
     pub fn toast(&self, message: &str, error: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -729,7 +720,6 @@ impl Controller {
             status: home::status_line(&lang, st).into(),
             level: home::ping_level(st),
             online: st.is_some_and(|s| s.online),
-            has_favicon: favicon.is_some(),
             icon: favicon.unwrap_or_else(|| self.landscape(&s.address, 6.0, 34.0, 34.0)),
             can_join: instance.is_some() && !ls.busy() && !running,
             busy: ls.busy(),
@@ -878,6 +868,28 @@ impl Controller {
         drop(m);
         if hero_changed {
             self.refresh_hero_art();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed};
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(Config { cases: 256, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() })]
+
+        /// Lo que pinta la tarjeta: fracción de 0 a 1 (o -1 sin total) y bytes
+        /// que caben en el `int` de Slint, con cualquier `done` y `total`.
+        #[test]
+        fn el_progreso_pintado_es_una_fraccion_o_menos_uno(done in any::<u64>(), total in any::<u64>()) {
+            let s = phase_state(Phase::Downloading { done, total });
+            prop_assert!(s.progress == -1.0 || (0.0..=1.0).contains(&s.progress), "{}", s.progress);
+            prop_assert_eq!(s.progress == -1.0, total == 0);
+            prop_assert!(s.done >= 0 && s.total >= 0);
         }
     }
 }

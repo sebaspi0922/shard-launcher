@@ -1786,6 +1786,60 @@ async fn instala_un_modpack_de_curseforge() {
     assert_eq!(env.core.list_instances().await.unwrap().len(), before);
 }
 
+#[tokio::test]
+async fn curseforge_con_descarga_incorrecta_falla_y_limpia() {
+    let env = env().await;
+    env.core.set_curseforge_key("clave").await.unwrap();
+    mount_file(&env.server, "bueno.jar", b"bueno").await;
+    // Sirve más bytes de los que anuncia el manifiesto.
+    mount_file(&env.server, "malo.jar", b"contenido distinto").await;
+    let url = |n: &str| Some(format!("{}/files/{n}", env.server.uri()));
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            cf_file(100, 10, "bueno.jar", url("bueno.jar"), b"bueno"),
+            cf_file(200, 20, "malo.jar", url("malo.jar"), b"malo"),
+        ]})))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": 10, "slug": "a", "name": "A", "summary": "", "classId": 6},
+            {"id": 20, "slug": "b", "name": "B", "summary": "", "classId": 6},
+        ]})))
+        .mount(&env.server)
+        .await;
+    let manifest = serde_json::to_vec(&json!({
+        "minecraft": {"version": "1.20.1", "modLoaders": []},
+        "manifestType": "minecraftModpack", "manifestVersion": 1,
+        "name": "Pack CF", "overrides": "overrides",
+        "files": [
+            {"projectID": 10, "fileID": 100, "required": true},
+            {"projectID": 20, "fileID": 200, "required": true},
+        ],
+    }))
+    .unwrap();
+    let zip_path = env.dir.path().join("cf.zip");
+    std::fs::write(
+        &zip_path,
+        build_zip(&[("manifest.json", &manifest), ("overrides/a.txt", b"a")]),
+    )
+    .unwrap();
+
+    let err = env
+        .content
+        .install_curseforge_pack(&zip_path, None)
+        .await
+        .unwrap_err();
+    assert!(!err.to_string().is_empty());
+    assert!(env.core.list_instances().await.unwrap().is_empty());
+    let leftovers: Vec<_> = std::fs::read_dir(env.dir.path().join("instances"))
+        .map(|d| d.map(|e| e.unwrap().file_name()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
 // ---- Red real ----
 
 async fn real_endpoints_core() -> (Core, tempfile::TempDir) {
@@ -2266,7 +2320,11 @@ async fn doctor_resuelve_el_caso_real_sodium_iris_en_bloque() {
         ]
     );
 
-    let msg = env.content.apply_content_fix(&inst.id, &fix).await.unwrap();
+    let msg = env
+        .content
+        .apply_content_fix_with_backup(&inst.id, &fix, &mut None)
+        .await
+        .unwrap();
     assert!(msg.contains("sodium-0.9.3-beta.3.jar"), "{msg}");
     let mut on_disk: Vec<String> = std::fs::read_dir(&mods)
         .unwrap()
@@ -2532,6 +2590,8 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
     assert!(plan.backup.is_some());
     assert!(plan.results.iter().all(|r| r.ok), "{:?}", plan.results);
+    // Un solo backup para todo el plan, no uno por arreglo.
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
     assert!(mods.join("fabric-api.jar").exists());
     assert!(mods.join("lithium-0.15.jar.disabled").exists());
     assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_some());
@@ -2545,4 +2605,651 @@ async fn doctor_identifica_y_arregla_con_backup_y_deshacer() {
     assert!(env.core.doctor_undo_info(&inst.id).await.unwrap().is_none());
 }
 
+// ---- Invariante: hay respaldo antes de tocar mods, config u options.txt ----
+
+/// Instancia con los mods `a-1.jar` y `b-1.jar` de Modrinth, ambos con una
+/// versión nueva disponible, y `config/` y `options.txt` sembrados.
+async fn instancia_con_dos_actualizaciones(env: &Env) -> Instance {
+    let inst = instance(env, "1.21.1", LoaderKind::Fabric).await;
+    let mut respuesta = serde_json::Map::new();
+    for (p, viejo, nuevo) in [("A", "a-1.jar", "a-2.jar"), ("B", "b-1.jar", "b-2.jar")] {
+        mount_simple(&env.server, p, "mod", viejo, viejo.as_bytes()).await;
+        env.content
+            .install(&inst.id, Source::Modrinth, p, None, None)
+            .await
+            .unwrap();
+        let id = format!("{p}2");
+        let mut v = Ver::new(&id, p, nuevo, nuevo.as_bytes());
+        v.number = "2.0.0";
+        respuesta.insert(sha1_hex(viejo.as_bytes()), v.json(&env.server));
+        mount_file(&env.server, nuevo, nuevo.as_bytes()).await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(Value::Object(respuesta)))
+        .mount(&env.server)
+        .await;
+    let game = game_dir(env, &inst);
+    std::fs::create_dir_all(game.join("config")).unwrap();
+    std::fs::write(game.join("config/a.toml"), "a = 1\n").unwrap();
+    std::fs::write(game.join("options.txt"), "fov:70\n").unwrap();
+    inst
+}
+
+fn nombres_del_zip(env: &Env, inst: &Instance, backup: &str) -> Vec<String> {
+    let zip = std::fs::File::open(
+        env.dir
+            .path()
+            .join("backups")
+            .join(&inst.id)
+            .join(format!("{backup}.zip")),
+    )
+    .unwrap();
+    zip::ZipArchive::new(zip)
+        .unwrap()
+        .file_names()
+        .filter_map(|n| n.ok().map(|n| n.into_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn actualizar_un_archivo_deja_un_backup_con_lo_anterior() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    env.content
+        .update(&inst.id, "a-1.jar")
+        .await
+        .unwrap()
+        .expect("había actualización");
+
+    assert!(game.join("mods/a-2.jar").is_file() && !game.join("mods/a-1.jar").exists());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "falta el backup previo");
+    let nombres = nombres_del_zip(&env, &inst, &backups[0].id);
+    for rel in [
+        "mods/a-1.jar",
+        "mods/b-1.jar",
+        "config/a.toml",
+        "options.txt",
+    ] {
+        assert!(
+            nombres.iter().any(|n| n.ends_with(rel)),
+            "{rel} en {nombres:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sin_actualizacion_no_hace_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    // Ya está al día: el servidor devuelve la misma versión.
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .with_priority(1)
+        .mount(&env.server)
+        .await;
+    assert!(
+        env.content
+            .update(&inst.id, "a-1.jar")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actualizar_con_el_juego_abierto_falla_sin_tocar_nada() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    env.core.inner.games.lock().await.insert(
+        1,
+        crate::launch::GameInfo {
+            game_id: 1,
+            instance_id: inst.id.clone(),
+            pid: None,
+            started_at: 0,
+        },
+    );
+
+    let e = env.content.update(&inst.id, "a-1.jar").await.unwrap_err();
+
+    assert_eq!(e.kind(), "instance_running", "{e}");
+    assert_eq!(
+        std::fs::read(game.join("mods/a-1.jar")).unwrap(),
+        b"a-1.jar"
+    );
+    assert!(!game.join("mods/a-2.jar").exists());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actualizar_varios_archivos_comparte_un_solo_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+
+    let mut backup = None;
+    for f in ["a-1.jar", "b-1.jar"] {
+        env.content
+            .update_with_backup(&inst.id, f, &mut backup)
+            .await
+            .unwrap()
+            .expect("había actualización");
+    }
+
+    assert!(game.join("mods/a-2.jar").is_file() && game.join("mods/b-2.jar").is_file());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(
+        backups.len(),
+        1,
+        "un backup por actualización llena el disco"
+    );
+    // Es el de antes de la primera: trae los dos jars viejos.
+    let nombres = nombres_del_zip(&env, &inst, &backups[0].id);
+    for rel in ["mods/a-1.jar", "mods/b-1.jar"] {
+        assert!(
+            nombres.iter().any(|n| n.ends_with(rel)),
+            "{rel} en {nombres:?}"
+        );
+    }
+}
+
+// ---- Lo mismo para los arreglos del doctor que bajan archivos ----
+
+/// Bytes del archivo `rel` dentro del zip del backup.
+fn bytes_del_zip(env: &Env, inst: &Instance, backup: &str, rel: &str) -> Vec<u8> {
+    use std::io::Read;
+    let zip = std::fs::File::open(
+        env.dir
+            .path()
+            .join("backups")
+            .join(&inst.id)
+            .join(format!("{backup}.zip")),
+    )
+    .unwrap();
+    let mut zip = zip::ZipArchive::new(zip).unwrap();
+    let nombre = zip
+        .file_names()
+        .filter_map(|n| n.ok().map(|n| n.into_owned()))
+        .find(|n| n.ends_with(rel))
+        .unwrap_or_else(|| panic!("{rel} no está en el backup"));
+    let mut bytes = Vec::new();
+    zip.by_name(&nombre)
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    bytes
+}
+
+/// Los archivos de `mods/` con su contenido.
+fn mods_con_bytes(env: &Env, inst: &Instance) -> std::collections::BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(game_dir(env, inst).join("mods"))
+        .unwrap()
+        .map(|e| {
+            let p = e.unwrap().path();
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read(&p).unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn con_el_juego_abierto(env: &Env, inst: &Instance) {
+    env.core.inner.games.try_lock().unwrap().insert(
+        1,
+        crate::launch::GameInfo {
+            game_id: 1,
+            instance_id: inst.id.clone(),
+            pid: None,
+            started_at: 0,
+        },
+    );
+}
+
+/// `modmenu.jar` pide `fabric-screen-api-v1` y Fabric API está en el servidor.
+async fn instancia_con_dependencia_por_instalar(
+    env: &Env,
+) -> (Instance, crate::doctor::FixAction, Vec<u8>) {
+    let inst = instance(env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let modmenu = fabric_mod(
+        "modmenu",
+        "17.0.0",
+        json!({"depends": {"fabric-screen-api-v1": "*"}}),
+    );
+    std::fs::write(mods.join("modmenu.jar"), &modmenu).unwrap();
+    std::fs::create_dir_all(game_dir(env, &inst).join("config")).unwrap();
+    std::fs::write(game_dir(env, &inst).join("config/a.toml"), "a = 1\n").unwrap();
+    std::fs::write(game_dir(env, &inst).join("options.txt"), "fov:70\n").unwrap();
+    let api = Cand {
+        id: "fa-1",
+        project: "P7dR8mSH",
+        file: "fabric-api.jar",
+        date: "2026-11-01T00:00:00Z",
+        beta: false,
+        jar: fabric_mod(
+            "fabric-api",
+            "0.140.0",
+            json!({"provides": ["fabric-screen-api-v1"]}),
+        ),
+    };
+    Mock::given(method("GET"))
+        .and(path("/v2/project/fabric-api/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([api.json(&env.server)])))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/version/fa-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(api.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_project(&env.server, "P7dR8mSH", "mod").await;
+    mount_file(&env.server, api.file, &api.jar).await;
+    let fix = crate::doctor::FixAction::InstallDependency {
+        mod_id: "fabric-screen-api-v1".into(),
+    };
+    (inst, fix, modmenu)
+}
+
+/// Sodium beta 2 rompe Iris: el arreglo lo baja a la beta 3.
+async fn instancia_con_mod_por_bajar(env: &Env) -> (Instance, crate::doctor::FixAction, Vec<u8>) {
+    let inst = instance(env, "26.3", LoaderKind::Fabric).await;
+    let game = game_dir(env, &inst);
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::create_dir_all(game.join("config")).unwrap();
+    std::fs::write(game.join("config/a.toml"), "a = 1\n").unwrap();
+    std::fs::write(game.join("options.txt"), "fov:70\n").unwrap();
+    let sodium_now = fabric_mod(
+        "sodium",
+        "0.9.4-beta.2+mc26.3",
+        json!({"breaks": {"iris": "<=1.12.0"}}),
+    );
+    let iris = fabric_mod(
+        "iris",
+        "1.11.7+mc26.3",
+        json!({"depends": {"sodium": ">=0.9.3-beta.3"}}),
+    );
+    std::fs::write(game.join("mods/sodium-now.jar"), &sodium_now).unwrap();
+    std::fs::write(game.join("mods/iris.jar"), &iris).unwrap();
+    let sodium = [
+        Cand {
+            id: "s-b2",
+            project: "PS",
+            file: "sodium-now.jar",
+            date: "2026-11-20T00:00:00Z",
+            beta: true,
+            jar: sodium_now.clone(),
+        },
+        Cand {
+            id: "s-b3",
+            project: "PS",
+            file: "sodium-0.9.3-beta.3.jar",
+            date: "2026-11-01T00:00:00Z",
+            beta: true,
+            jar: fabric_mod("sodium", "0.9.3-beta.3", json!({})),
+        },
+    ];
+    let iris_v = Cand {
+        id: "i-1",
+        project: "PI",
+        file: "iris.jar",
+        date: "2026-10-01T00:00:00Z",
+        beta: false,
+        jar: iris,
+    };
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            sha1_hex(&sodium_now): sodium[0].json(&env.server),
+            sha1_hex(&iris_v.jar): iris_v.json(&env.server),
+        })))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/projects"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&env.server)
+        .await;
+    let body: Vec<Value> = sodium.iter().map(|c| c.json(&env.server)).collect();
+    Mock::given(method("GET"))
+        .and(path("/v2/project/PS/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&env.server)
+        .await;
+    for c in &sodium {
+        mount_file(&env.server, c.file, &c.jar).await;
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/version/{}", c.id)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(c.json(&env.server)))
+            .mount(&env.server)
+            .await;
+    }
+    let fix = crate::doctor::FixAction::UpdateMod {
+        mod_id: "sodium".into(),
+        file_name: Some("sodium-now.jar".into()),
+    };
+    (inst, fix, sodium_now)
+}
+
+#[tokio::test]
+async fn el_arreglo_que_instala_una_dependencia_deja_un_backup_con_lo_anterior() {
+    let env = env().await;
+    let (inst, fix, modmenu) = instancia_con_dependencia_por_instalar(&env).await;
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    let msg = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut None)
+        .await;
+
+    let msg = msg.unwrap();
+    assert!(game_dir(&env, &inst).join("mods/fabric-api.jar").is_file());
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "falta el backup previo");
+    assert!(msg.contains(&backups[0].id), "{msg}");
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "mods/modmenu.jar"),
+        modmenu
+    );
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "options.txt"),
+        b"fov:70\n"
+    );
+    // El backup es de antes: no trae el mod nuevo.
+    assert!(
+        !nombres_del_zip(&env, &inst, &backups[0].id)
+            .iter()
+            .any(|n| n.ends_with("fabric-api.jar"))
+    );
+}
+
+#[tokio::test]
+async fn el_arreglo_que_actualiza_un_mod_deja_un_backup_con_el_jar_viejo() {
+    let env = env().await;
+    let (inst, fix, viejo) = instancia_con_mod_por_bajar(&env).await;
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+
+    let msg = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut None)
+        .await
+        .unwrap();
+
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(
+        mods.join("sodium-0.9.3-beta.3.jar").is_file() && !mods.join("sodium-now.jar").exists()
+    );
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1, "falta el backup previo");
+    assert!(msg.contains(&backups[0].id), "{msg}");
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "mods/sodium-now.jar"),
+        viejo
+    );
+    assert_eq!(
+        bytes_del_zip(&env, &inst, &backups[0].id, "config/a.toml"),
+        b"a = 1\n"
+    );
+}
+
+#[tokio::test]
+async fn con_el_juego_abierto_los_arreglos_que_bajan_archivos_no_tocan_nada() {
+    for con_dependencia in [true, false] {
+        let env = env().await;
+        let (inst, fix, _) = if con_dependencia {
+            instancia_con_dependencia_por_instalar(&env).await
+        } else {
+            instancia_con_mod_por_bajar(&env).await
+        };
+        con_el_juego_abierto(&env, &inst);
+        let antes = mods_con_bytes(&env, &inst);
+
+        let e = env
+            .core
+            .apply_fix_with(&env.content, &inst.id, &fix, &mut None)
+            .await
+            .unwrap_err();
+
+        assert_eq!(e.kind(), "instance_running", "{fix:?}: {e}");
+        assert_eq!(mods_con_bytes(&env, &inst), antes, "{fix:?}: tocó mods/");
+        assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    }
+}
+
+// ---- Activar o desactivar renombra: excepción, nunca hace backup ----
+
+/// Que no exista ni la carpeta de backups de la instancia: «sin tocar backups/».
+fn sin_carpeta_de_backups(env: &Env, inst: &Instance) {
+    let dir = env.dir.path().join("backups").join(&inst.id);
+    assert!(!dir.exists(), "creó {}", dir.display());
+}
+
+#[tokio::test]
+async fn activar_o_desactivar_un_mod_no_hace_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    let antes = std::fs::read(game.join("mods/a-1.jar")).unwrap();
+
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", false)
+        .await
+        .unwrap();
+    assert!(game.join("mods/a-1.jar.disabled").is_file());
+    assert!(!game.join("mods/a-1.jar").exists());
+
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", true)
+        .await
+        .unwrap();
+    // Reversible y sin pérdida: el mismo contenido de vuelta.
+    assert_eq!(std::fs::read(game.join("mods/a-1.jar")).unwrap(), antes);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    sin_carpeta_de_backups(&env, &inst);
+}
+
+#[tokio::test]
+async fn activar_o_desactivar_sin_cambio_ni_con_error_no_toca_backups() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    std::fs::write(game.join("mods/off.jar.disabled"), b"o").unwrap();
+
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", true)
+        .await
+        .unwrap();
+    env.content
+        .set_enabled(&inst.id, "off.jar", false)
+        .await
+        .unwrap();
+    // Un archivo que no existe tampoco deja nada.
+    let e = env
+        .content
+        .set_enabled(&inst.id, "no-esta.jar", false)
+        .await
+        .unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    sin_carpeta_de_backups(&env, &inst);
+}
+
+#[tokio::test]
+async fn si_ya_existe_el_destino_no_desactiva_ni_deja_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    std::fs::write(game.join("mods/a-1.jar.disabled"), b"otro").unwrap();
+    let antes = mods_con_bytes(&env, &inst);
+
+    let e = env
+        .content
+        .set_enabled(&inst.id, "a-1.jar", false)
+        .await
+        .unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(mods_con_bytes(&env, &inst), antes);
+    sin_carpeta_de_backups(&env, &inst);
+}
+
+/// Como antes de exigir backups: renombrar no pide el juego cerrado (sería un
+/// backup completo de varios GB por clic) y no deja ningún backup.
+#[tokio::test]
+async fn con_el_juego_abierto_se_activa_y_se_desactiva_sin_backup() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let game = game_dir(&env, &inst);
+    con_el_juego_abierto(&env, &inst);
+
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", false)
+        .await
+        .unwrap();
+    assert!(game.join("mods/a-1.jar.disabled").is_file());
+    assert!(!game.join("mods/a-1.jar").exists());
+
+    env.content
+        .set_enabled(&inst.id, "a-1.jar", true)
+        .await
+        .unwrap();
+    assert!(game.join("mods/a-1.jar").is_file());
+    sin_carpeta_de_backups(&env, &inst);
+}
+
+/// Con el backup ya hecho no se salta la comprobación del juego cerrado: el
+/// juego pudo abrirse entre el backup y el cambio.
+#[tokio::test]
+async fn con_un_backup_ya_hecho_y_el_juego_abierto_no_se_actualiza_nada() {
+    let env = env().await;
+    let inst = instancia_con_dos_actualizaciones(&env).await;
+    let mut backup = Some(env.content.backup_before(&inst.id, "previo").await.unwrap());
+    con_el_juego_abierto(&env, &inst);
+    let antes = mods_con_bytes(&env, &inst);
+
+    let e = env
+        .content
+        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "instance_running", "{e}");
+
+    assert_eq!(mods_con_bytes(&env, &inst), antes, "tocó mods/");
+    assert_eq!(env.core.list_backups(&inst.id).await.unwrap().len(), 1);
+}
+
+/// Un pack o un shader no vive en `mods/`, `config/` ni `options.txt`:
+/// activarlo o desactivarlo (la acción más frecuente) no copia la instancia.
+#[tokio::test]
+async fn activar_y_desactivar_un_pack_o_un_shader_no_deja_backup() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    for (dir, f) in [("resourcepacks", "p.zip"), ("shaderpacks", "s.zip")] {
+        std::fs::create_dir_all(game.join(dir)).unwrap();
+        std::fs::write(game.join(dir).join(f), b"zip").unwrap();
+    }
+
+    for (clave, ruta) in [
+        ("resourcepack/p.zip", "resourcepacks/p.zip"),
+        ("shader/s.zip", "shaderpacks/s.zip"),
+    ] {
+        env.content
+            .set_enabled(&inst.id, clave, false)
+            .await
+            .unwrap();
+        assert!(game.join(format!("{ruta}.disabled")).is_file(), "{ruta}");
+        env.content
+            .set_enabled(&inst.id, &format!("{clave}.disabled"), true)
+            .await
+            .unwrap();
+        assert!(game.join(ruta).is_file(), "{ruta}");
+    }
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actualizar_un_archivo_invalido_falla_antes_del_backup() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo-a").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let a = Ver::new("va2", "A", "a-2.exe", b"nuevo-a");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ sha1_hex(b"viejo-a"): a.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.exe", b"nuevo-a").await;
+
+    let mut backup = None;
+    let err = env
+        .content
+        .update_with_backup(&inst.id, "a-1.jar", &mut backup)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::InvalidPath(_)), "{err:?}");
+    assert!(backup.is_none(), "backup antes de validar");
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    assert!(game_dir(&env, &inst).join("mods/a-1.jar").is_file());
+}
+
+// ---- Un arreglo que falla antes de tocar algo no deja backup ----
+
+/// Por `Core` (CLI, MCP): si el arreglo falla ya hecho el backup, `backup` lo
+/// lleva, y el aviso de la copia no se pierde.
+#[tokio::test]
+async fn el_arreglo_del_doctor_que_falla_tras_el_backup_lo_deja_en_backup() {
+    let env = env().await;
+    let (inst, fix) = falta_libx(&env, true, false).await;
+
+    let mut backup = None;
+    env.core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut backup)
+        .await
+        .unwrap_err();
+
+    let backups = env.core.list_backups(&inst.id).await.unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backup.expect("backup").id, backups[0].id);
+}
+
+#[tokio::test]
+async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
+    let env = env().await;
+    let (inst, _, _) = instancia_con_mod_por_bajar(&env).await;
+    let antes = mods_con_bytes(&env, &inst);
+    let fix = crate::doctor::FixAction::UpdateMod {
+        mod_id: "sodium".into(),
+        file_name: Some("no-esta.jar".into()),
+    };
+
+    let e = env
+        .core
+        .apply_fix_with(&env.content, &inst.id, &fix, &mut None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(e.kind(), "invalid_input", "{e}");
+    assert_eq!(mods_con_bytes(&env, &inst), antes);
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+}
+
+mod indice_huerfano;
 mod props;

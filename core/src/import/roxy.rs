@@ -25,7 +25,7 @@ pub use crate::content::{ContentFile, ContentIndex};
 use crate::fsutil::{blocking, mtime_secs, now_secs, write_json};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings,
+    TRASH_BACKUPS, WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::paths::{Paths, safe_join, single_segment};
@@ -186,8 +186,16 @@ impl Core {
         progress: &Arc<Progress>,
     ) -> Result<()> {
         for iw in &work.instances {
-            let done = self.import_one(iw, opts, progress).await?;
-            report.imported.push(iw.new_id.clone());
+            let (id, done) = self.import_one(iw, opts, progress).await?;
+            // El id puede diferir del previsto si otro lo ocupó mientras tanto.
+            if let Some(p) = plan
+                .instances
+                .iter_mut()
+                .find(|p| p.skipped_reason.is_none() && p.source_dir == iw.src_dir)
+            {
+                p.new_id.clone_from(&id);
+            }
+            report.imported.push(id);
             report.copied_files += done.copied;
             report.linked_files += done.linked;
             plan.warnings.extend(done.warnings);
@@ -204,23 +212,20 @@ impl Core {
         Ok(())
     }
 
-    /// Importa una instancia. Si falla, borra lo que se hubiera creado: el
-    /// `instance.json` se escribe el último, así que una importación a medias
-    /// nunca aparece en el listado.
+    /// Importa una instancia y devuelve su id. La copia (con sus backups) a una carpeta oculta y
+    /// la coloca con el id previsto (si otro lo ocupó, con el siguiente libre). Si se corta o falla
+    /// a medias no queda ninguna carpeta que ocupe el id. Al fallar borra la oculta, que es solo
+    /// suya.
     async fn import_one(
         &self,
         iw: &Arc<InstWork>,
         opts: &RoxyImportOptions,
         progress: &Arc<Progress>,
-    ) -> Result<Done> {
-        let inst_dir = self.paths().instance_dir(&iw.new_id)?;
-        let backups_dst = self.paths().backups_dir().join(single_segment(&iw.new_id)?);
-        let result = self
-            .import_one_inner(iw, opts, progress, &inst_dir, &backups_dst)
-            .await;
+    ) -> Result<(String, Done)> {
+        let staged = self.import_staging_dir().await?;
+        let result = self.import_one_inner(iw, opts, progress, &staged).await;
         if result.is_err() {
-            let _ = tokio::fs::remove_dir_all(&inst_dir).await;
-            let _ = tokio::fs::remove_dir_all(&backups_dst).await;
+            let _ = tokio::fs::remove_dir_all(&staged).await;
         }
         result
     }
@@ -230,25 +235,29 @@ impl Core {
         iw: &Arc<InstWork>,
         opts: &RoxyImportOptions,
         progress: &Arc<Progress>,
-        inst_dir: &Path,
-        backups_dst: &Path,
-    ) -> Result<Done> {
+        staged: &Path,
+    ) -> Result<(String, Done)> {
+        // Los backups van con la instancia y `place_imported` los pasa a `backups/<id>`.
+        let backups_dst = staged.join(TRASH_BACKUPS);
+        // Los avisos llevan el id previsto: el definitivo se sabe al colocarla.
+        let id = iw.new_id.as_str();
         let job = iw.clone();
-        let (idir, bdst, prog) = (
-            inst_dir.to_path_buf(),
-            backups_dst.to_path_buf(),
+        let (idir, bdst, prog, id_owned) = (
+            staged.to_path_buf(),
+            backups_dst.clone(),
             progress.clone(),
+            id.to_owned(),
         );
-        let mut done = blocking(move || copy_instance(&job, &idir, &bdst, &prog)).await?;
+        let mut done =
+            blocking(move || copy_instance(&job, &id_owned, &idir, &bdst, &prog)).await?;
 
         // Procedencia: `.modrinth_sources.json` -> `content.json`.
         let sources = iw.src_dir.join(".modrinth_sources.json");
         match tokio::fs::read(&sources).await {
             Ok(bytes) => match convert_sources(&bytes) {
-                Ok(index) => write_json(&inst_dir.join("content.json"), &index).await?,
+                Ok(index) => write_json(&staged.join("content.json"), &index).await?,
                 Err(e) => done.warnings.push(format!(
-                    "{}: .modrinth_sources.json no es válido ({e}); no se genera content.json",
-                    iw.new_id
+                    "{id}: .modrinth_sources.json no es válido ({e}); no se genera content.json"
                 )),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -264,9 +273,11 @@ impl Core {
             write_json(&backups_dst.join("backups.json"), &index).await?;
         }
 
-        let instance = map_instance(&iw.raw, &iw.original_id, &iw.new_id, &iw.src_dir);
-        self.save_instance(&instance).await?;
-        Ok(done)
+        let instance = map_instance(&iw.raw, &iw.original_id, id, &iw.src_dir);
+        let instance = self
+            .place_imported(staged, &iw.new_id, &iw.base, instance)
+            .await?;
+        Ok((instance.id, done))
     }
 }
 
@@ -635,6 +646,8 @@ struct InstWork {
     raw: RoxyInstance,
     original_id: String,
     new_id: String,
+    /// Slug del que salió `new_id` (`base` o `base-N`).
+    base: String,
     entries: Vec<Entry>,
     backups: Vec<BackupFile>,
     icon_src: Option<PathBuf>,
@@ -826,7 +839,8 @@ fn scan_instance(
         return Ok(());
     }
 
-    let new_id = alloc_id(paths, strip_epoch(&original_id), reserved)?;
+    let base = slugify(strip_epoch(&original_id));
+    let new_id = alloc_id(paths, &base, reserved)?;
     let filter = instance_filter(opts.skip_logs);
     let entries = walk_tree(dir, &filter, Links::KeepInside, &mut plan.warnings)
         .map_err(|e| Error::io(dir, e))?;
@@ -848,6 +862,7 @@ fn scan_instance(
         raw,
         original_id,
         new_id,
+        base,
         entries,
         backups,
         icon_src,
@@ -1203,6 +1218,7 @@ fn copy_entries(
 /// JSON, que escribe quien llama).
 fn copy_instance(
     iw: &InstWork,
+    id: &str,
     inst_dir: &Path,
     backups_dst: &Path,
     progress: &Progress,
@@ -1220,8 +1236,7 @@ fn copy_instance(
         let (pf, pb) = stats(&iw.entries);
         let (cf, cb) = stats(&copied);
         done.warnings.push(format!(
-            "{}: la copia no coincide con el origen ({cf} archivos/{cb} bytes frente a {pf}/{pb})",
-            iw.new_id
+            "{id}: la copia no coincide con el origen ({cf} archivos/{cb} bytes frente a {pf}/{pb})"
         ));
     }
 
@@ -1229,7 +1244,7 @@ fn copy_instance(
         let dst = inst_dir.join("icon.png");
         if let Err(e) = fs::copy(icon, &dst) {
             done.warnings
-                .push(format!("{}: no se pudo copiar el icono: {e}", iw.new_id));
+                .push(format!("{id}: no se pudo copiar el icono: {e}"));
         }
     }
 
@@ -1324,6 +1339,159 @@ mod tests {
         );
         assert_eq!(by_file["s.zip"].kind, "shader");
         assert_eq!(by_file["s.zip"].source, "modrinth");
+    }
+}
+
+#[cfg(test)]
+mod no_pisa {
+    //! La importación solo escribe (y solo borra) en lo que reservó ella: si
+    //! entre el plan y la copia el usuario crea una instancia con el id previsto
+    //! (o aparecen sus backups), nada de eso se toca, ni al terminar ni al fallar.
+
+    use super::*;
+    use crate::Options;
+    use crate::instance::NewInstance;
+    use crate::secrets::MemoryStore;
+
+    fn escribir(path: &Path, contenido: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contenido).unwrap();
+    }
+
+    /// Qué aparece en el destino después del plan.
+    #[derive(Clone, Copy)]
+    enum Ajeno {
+        /// Una instancia con el id previsto.
+        Instancia,
+        /// Solo `backups/<id>` (restos de una instancia borrada).
+        SoloBackups,
+    }
+
+    async fn caso(ajeno: Ajeno, rompe: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (roxy, data) = (tmp.path().join(".roxy"), tmp.path().join("data"));
+        let dir = roxy.join("game/accounts/acc/instances/mundo-1700000000");
+        escribir(
+            &dir.join("instance.json"),
+            r#"{"id":"mundo-1700000000","name":"Mundo","mcVersion":"1.20.1","loaderType":"fabric","loaderVersion":"0.15.0"}"#,
+        );
+        escribir(&dir.join("mods/a.jar"), "a");
+        escribir(&dir.join("options.txt"), "fov:70");
+        escribir(&dir.join("backups/backup-1.zip"), "zip");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let opts = RoxyImportOptions {
+            source_root: roxy,
+            link_shared: false,
+            ..RoxyImportOptions::default()
+        };
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (mut plan, work) = blocking(move || scan(&job, &paths, &HashMap::new()))
+            .await
+            .unwrap();
+        assert_eq!(work.instances[0].new_id, "mundo");
+        if rompe {
+            fs::remove_file(dir.join("mods/a.jar")).unwrap();
+        }
+
+        let backups = core.paths().backups_dir().join("mundo");
+        let (inst, json) = match ajeno {
+            Ajeno::Instancia => {
+                let i = core
+                    .create_instance(NewInstance {
+                        name: "Mundo".into(),
+                        game: GameVersion {
+                            mc: "1.21".into(),
+                            loader: LoaderKind::Vanilla,
+                            loader_version: None,
+                        },
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(i.id, "mundo");
+                let d = core.instance_dir("mundo").unwrap();
+                escribir(&d.join("game/marca.txt"), "mía");
+                let json = fs::read(d.join("instance.json")).unwrap();
+                (Some(d), json)
+            }
+            Ajeno::SoloBackups => (None, Vec::new()),
+        };
+        escribir(&backups.join("backups.json"), "mío");
+
+        let progress = Arc::new(Progress::new(core.inner.events.clone(), work.total_units));
+        let mut report = ImportReport {
+            plan: ImportPlan::default(),
+            imported: Vec::new(),
+            linked_files: 0,
+            copied_files: 0,
+        };
+        let r = core
+            .run_roxy_import(&opts, work, &mut plan, &mut report, &progress)
+            .await;
+
+        assert_eq!(r.is_err(), rompe);
+        assert_eq!(
+            fs::read_to_string(backups.join("backups.json")).unwrap(),
+            "mío"
+        );
+        assert!(!backups.join("backup-1.zip").exists());
+        if let Some(d) = &inst {
+            assert_eq!(fs::read(d.join("instance.json")).unwrap(), json);
+            assert_eq!(fs::read_to_string(d.join("game/marca.txt")).unwrap(), "mía");
+            assert!(!d.join("game/options.txt").exists());
+        }
+        let ids: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        if r.is_ok() {
+            let nueva = report.imported[0].clone();
+            assert_ne!(nueva, "mundo");
+            assert!(ids.contains(&nueva));
+            let d = core.instance_dir(&nueva).unwrap();
+            assert_eq!(
+                fs::read_to_string(d.join("game/options.txt")).unwrap(),
+                "fov:70"
+            );
+            assert!(
+                core.paths()
+                    .backups_dir()
+                    .join(&nueva)
+                    .join("backup-1.zip")
+                    .exists()
+            );
+        }
+        assert_eq!(ids.len(), usize::from(inst.is_some()) + usize::from(!rompe));
+    }
+
+    #[tokio::test]
+    async fn el_id_del_plan_ya_lo_tiene_otra_instancia() {
+        caso(Ajeno::Instancia, false).await;
+    }
+
+    #[tokio::test]
+    async fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
+        caso(Ajeno::Instancia, true).await;
+    }
+
+    #[tokio::test]
+    async fn backups_ajenos_no_se_mezclan() {
+        caso(Ajeno::SoloBackups, false).await;
+    }
+
+    #[tokio::test]
+    async fn si_la_copia_falla_no_se_borran_backups_ajenos() {
+        caso(Ajeno::SoloBackups, true).await;
     }
 }
 
