@@ -176,14 +176,24 @@ struct UpdatePlan {
 }
 
 /// Todo lo que se puede comprobar de una actualización sin tocar nada: que la
-/// versión nueva tenga un archivo admitido y que su destino no esté ocupado.
-async fn check_update(game_dir: &Path, update: &UpdateAvailable) -> Result<UpdatePlan> {
+/// versión nueva tenga un archivo admitido, que se baje por https de un
+/// servidor de su fuente y que su destino no esté ocupado.
+async fn check_update(
+    content: &Content,
+    game_dir: &Path,
+    update: &UpdateAvailable,
+) -> Result<UpdatePlan> {
     let new_file = update
         .latest
         .primary_file()
         .cloned()
         .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
     validate_filename(&new_file.filename)?;
+    content
+        .check_origin(update.latest.source, &new_file.url)
+        .map_err(|motivo| {
+            Error::InvalidInput(format!("no se puede actualizar {}: {motivo}", update.file))
+        })?;
 
     let old_disk = disk_path(game_dir, update.kind, &update.file, update.enabled)?;
     let new_entry_file = match update.file.split_once('/') {
@@ -680,10 +690,10 @@ impl Content {
         if let Err(e) = validate_filename(&file.filename) {
             return plan.soft(root, format!("«{}»: {e}", project.title));
         }
-        if !(file.url.starts_with("https://") || file.url.starts_with("http://")) {
+        if let Err(motivo) = self.check_origin(source, &file.url) {
             return plan.soft(
                 root,
-                format!("«{}»: URL de descarga no válida", project.title),
+                format!("«{}»: no se descarga, {motivo}", project.title),
             );
         }
         let entry_file = match target_world {
@@ -836,7 +846,7 @@ impl Content {
         };
         // Antes del backup: una actualización que no se puede aplicar no debe
         // dejar un zip de la instancia entera.
-        check_update(&self.core.instance_game_dir(&inst.id)?, u).await?;
+        check_update(self, &self.core.instance_game_dir(&inst.id)?, u).await?;
         self.backup_once(&inst.id, "antes de actualizar contenido", backup)
             .await?;
         Ok(Some(self.apply_update(&inst.id, u).await?))
@@ -904,7 +914,7 @@ impl Content {
         // dejar un zip de la instancia entera ni cambios a medias.
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         for u in &report.updates {
-            check_update(&game_dir, u).await?;
+            check_update(self, &game_dir, u).await?;
         }
         let made = backup.insert(
             self.backup_before(&inst.id, "antes de actualizar contenido")
@@ -935,7 +945,7 @@ impl Content {
             new_active,
             new_disk,
             renamed,
-        } = check_update(&game_dir, update).await?;
+        } = check_update(self, &game_dir, update).await?;
 
         // Se descarga junto al destino y se renombra: nunca queda a medias.
         let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
