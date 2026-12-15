@@ -387,9 +387,10 @@ proptest! {
     #![proptest_config(config(48))]
 
     /// Repartida entre los hilos que haya, la pasada de `stat` deja
-    /// pendiente justo lo que falta, tiene otro tamaño, no es un archivo o hay
-    /// que hashear, en el orden de entrada; y sus avisos de progreso suman
-    /// los que ya estaban.
+    /// pendiente justo lo que falta, tiene otro tamaño o no es un archivo, en
+    /// el orden de entrada; y sus avisos de progreso suman los que ya estaban.
+    /// Con `Verify::Full` y algo que hashear lo deja todo (lo decide
+    /// `is_valid`, como antes).
     #[test]
     fn la_pasada_de_stat_deja_los_pendientes_en_orden(
         estados in prop::collection::vec(
@@ -410,6 +411,7 @@ proptest! {
     ) {
         let verify = if completo { Verify::Full } else { Verify::Size };
         let dir = tempfile::tempdir().unwrap();
+        let hashear = completo && estados.iter().any(|&(_, _, con_sha1)| con_sha1);
         let mut tasks = Vec::new();
         let mut esperadas = Vec::new();
         for (i, &(estado, con_tam, con_sha1)) in estados.iter().enumerate() {
@@ -433,7 +435,7 @@ proptest! {
                 EnDisco::OtroTam => !con_tam,
                 EnDisco::Falta | EnDisco::Carpeta => false,
             };
-            if !por_stat || (completo && con_sha1) {
+            if !por_stat || hashear {
                 esperadas.push(task.clone());
             }
             tasks.push(task);

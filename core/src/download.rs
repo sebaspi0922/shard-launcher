@@ -254,22 +254,17 @@ pub async fn download_sha256(
 }
 
 /// Si `task.dest` se da por válido solo mirando el disco (un `stat`): existe,
-/// es un archivo y, si se conoce, coincide el tamaño. Con `Verify::Full` y un
-/// SHA-1 conocido no basta: hay que leerlo (lo hace [`is_valid`]).
-fn valido_por_stat(task: &DownloadTask, verify: Verify) -> bool {
-    let Ok(meta) = std::fs::metadata(&task.dest) else {
-        return false;
-    };
-    meta.is_file()
-        && task.size.is_none_or(|size| meta.len() == size)
-        && !(verify == Verify::Full && task.sha1.is_some())
+/// es un archivo y, si se conoce, coincide el tamaño.
+fn valido_por_stat(task: &DownloadTask) -> bool {
+    std::fs::metadata(&task.dest)
+        .is_ok_and(|meta| meta.is_file() && task.size.is_none_or(|size| meta.len() == size))
 }
 
 /// Cada cuántos archivos mirados avisa un hilo de los que ya estaban bien.
 const AVISO_CADA: usize = 64;
 
 /// Quita de `tasks` lo que [`valido_por_stat`] da por bueno, conservando el
-/// orden. Hasta `concurrency` hilos de bloqueo (no una tarea por archivo) van
+/// orden (con `Verify::Full` y algún SHA-1 conocido, nada). Hasta `concurrency` hilos de bloqueo (no una tarea por archivo) van
 /// tomando el siguiente archivo de la lista hasta acabarla, así que el trabajo
 /// se reparte sobre la marcha como con el semáforo de las descargas: con
 /// `stat` caros (disco en frío, antivirus, red), aunque solo sea en una parte
@@ -282,10 +277,11 @@ async fn pendientes_por_stat(
     verify: Verify,
     mut al_avanzar: impl FnMut(u64),
 ) -> Result<Vec<DownloadTask>> {
-    // Con `Verify::Full` y SHA-1 en todo, `valido_por_stat` nunca da nada por
-    // bueno: la pasada sería un `stat` de más por archivo (luego lo mira
-    // `is_valid`).
-    if verify == Verify::Full && tasks.iter().all(|t| t.sha1.is_some()) {
+    // Con `Verify::Full`, lo que tiene SHA-1 hay que leerlo (lo hace
+    // `is_valid`) y no basta un `stat`. Si hay algo así, todo va como antes por
+    // `is_valid`: la pasada solo retrasaría el inicio de los hashes, que son
+    // lo que cuesta (y daría un `stat` de más a cada uno).
+    if verify == Verify::Full && tasks.iter().any(|t| t.sha1.is_some()) {
         return Ok(tasks);
     }
     let tasks = Arc::new(tasks);
@@ -306,12 +302,16 @@ async fn pendientes_por_stat(
                 let Some(task) = tasks.get(i) else {
                     break;
                 };
-                if valido_por_stat(task, verify) {
+                if valido_por_stat(task) {
                     validos[i].store(true, Ordering::Relaxed);
                     nuevos += 1;
                 }
                 mirados += 1;
                 if mirados == AVISO_CADA {
+                    // Si ya nadie espera (se soltó el futuro), no sigue.
+                    if avisos.is_closed() {
+                        return;
+                    }
                     if nuevos > 0 {
                         let _ = avisos.send(nuevos);
                     }
@@ -575,7 +575,7 @@ mod tests {
             .unwrap();
         assert_eq!(n, 4);
         let visto = visto.lock().unwrap();
-        // Primero los 6 que ya estaban (por trozos) y luego uno por cada bajado.
+        // Primero los 6 que ya estaban (durante la pasada) y luego uno por cada bajado.
         assert!(
             visto.ends_with(&[(6, 10), (7, 10), (8, 10), (9, 10), (10, 10)]),
             "{visto:?}"
