@@ -6,8 +6,10 @@
 //! - un id o una versión nunca pasa de 3 × `MAX_ENTRY_BYTES`: la entrada se
 //!   lee hasta ese tope en bytes y `from_utf8_lossy` cambia cada byte inválido
 //!   por 3 bytes (U+FFFD);
-//! - de los jars anidados salen como mucho `MAX_NESTED_JARS` mods y nunca
-//!   los de más de `MAX_NESTING` niveles.
+//! - de los jars anidados que arma el objetivo salen como mucho
+//!   `MAX_NESTED_JARS` mods y nunca los de más de `MAX_NESTING` niveles (solo
+//!   cuentan los ids que puso el propio objetivo: llevan una marca con un
+//!   hash de la entrada, así que el texto del fuzzer no puede imitarlos).
 //!
 //! La entrada que empieza por `PK` se lee tal cual como zip (sirven de
 //! semilla los jars de `core/tests/doctor_corpus`); el resto arma un jar con
@@ -26,6 +28,8 @@
 
 #![no_main]
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Cursor, Write};
 use std::rc::Rc;
 
@@ -35,13 +39,13 @@ use lcore::fuzz_hooks::{MAX_ENTRY_BYTES, MAX_NESTED_JARS, MAX_NESTING};
 use libfuzzer_sys::fuzz_target;
 use serde_json::{Value, json};
 
-/// Prefijo del id de los mods de los jars anidados que arma el objetivo:
-/// `anidado-<nivel>-<n>`.
-const PREFIJO: &str = "anidado-";
 /// Tope de jars que arma el objetivo por entrada y de bytes que ocupan sus
 /// rellenos (para no gastar el RSS en armar la entrada).
 const MAX_JARS_ARMADOS: u32 = 1200;
 const MAX_BYTES_ARMADOS: usize = 48 << 20;
+/// Bytes sin comprimir de los `Archivo::Grande` de toda la entrada (cada uno
+/// se comprime; con cientos de jars tardarían segundos).
+const MAX_BYTES_GRANDES: usize = 64 << 20;
 
 // --- entrada estructurada -----------------------------------------------------------------
 
@@ -68,7 +72,8 @@ enum Archivo {
     /// Bien formado con bytes cambiados (posición, valor).
     Mutado(Campos, Vec<(u16, u8)>),
     Crudo(Vec<u8>),
-    /// Un solo byte repetido `n × 64 KiB`: pasa del tope de lectura.
+    /// Un solo byte repetido `1 + n % 48` × 32 KiB (de 32 KiB a 1,5 MiB): a
+    /// veces pasa del tope de lectura de 1 MiB y se rechaza.
     Grande(u8, u8),
 }
 
@@ -220,7 +225,13 @@ impl Campos {
 }
 
 impl Archivo {
-    fn bytes(&self, formato: Formato, jars: &[String], id: Option<&str>) -> Vec<u8> {
+    fn bytes(
+        &self,
+        formato: Formato,
+        jars: &[String],
+        id: Option<&str>,
+        grandes: &mut usize,
+    ) -> Vec<u8> {
         let con_id = |c: &Campos| match id {
             Some(id) => Campos {
                 id: id.to_owned(),
@@ -232,17 +243,27 @@ impl Archivo {
         match self {
             Archivo::Valido(c) => con_id(c).into_bytes(),
             Archivo::Mutado(c, cambios) => {
-                let mut b = con_id(c).into_bytes();
+                let original = con_id(c).into_bytes();
+                let mut b = original.clone();
                 for (pos, v) in cambios.iter().take(16) {
                     if !b.is_empty() {
                         let i = *pos as usize % b.len();
                         b[i] = *v;
                     }
                 }
-                b
+                // El id que puso el objetivo no se toca: un byte cambiado ahí
+                // lo haría pasar por el de otro jar (o de otro nivel).
+                match id {
+                    Some(id) if !contiene(&b, id.as_bytes()) => original,
+                    _ => b,
+                }
             }
             Archivo::Crudo(b) => b.clone(),
-            Archivo::Grande(byte, n) => vec![*byte; (*n as usize % 40 + 15) << 14],
+            Archivo::Grande(byte, n) => {
+                let largo = ((*n as usize % 48 + 1) << 15).min(*grandes);
+                *grandes -= largo;
+                vec![*byte; largo]
+            }
         }
     }
 }
@@ -251,6 +272,17 @@ struct Ctx {
     jars: u32,
     bytes: usize,
     contador: u32,
+    /// `anidado-<hash de la entrada>-`: lo que empieza todo id que arma el
+    /// objetivo. No sale de la entrada de forma que el fuzzer lo escriba.
+    marca: String,
+    /// Lo que queda de `MAX_BYTES_GRANDES`.
+    grandes: usize,
+    /// Los ids de mods anidados que armó el objetivo, con su nivel.
+    generados: BTreeMap<String, u32>,
+}
+
+fn contiene(b: &[u8], aguja: &[u8]) -> bool {
+    !aguja.is_empty() && b.windows(aguja.len()).any(|w| w == aguja)
 }
 
 fn escribir(z: &mut zip::ZipWriter<Cursor<Vec<u8>>>, nombre: &str, datos: &[u8], comprimir: bool) {
@@ -270,7 +302,7 @@ fn escribir(z: &mut zip::ZipWriter<Cursor<Vec<u8>>>, nombre: &str, datos: &[u8],
 
 impl Jar {
     /// `nivel` 0 es el jar de la raíz; `anidado` es el id fijo de un jar
-    /// anidado (`anidado-<nivel>-<n>`).
+    /// anidado (`<marca><nivel>-<n>`).
     fn empaquetar(&self, nivel: u32, anidado: Option<&str>, ctx: &mut Ctx) -> Vec<u8> {
         // Hijos: (ruta, bytes) y quién los declara.
         let mut hijos: Vec<(String, Rc<Vec<u8>>, u8)> = Vec::new();
@@ -291,7 +323,8 @@ impl Jar {
                         Some(b) => b.clone(),
                         None => {
                             ctx.contador += 1;
-                            let id = format!("{PREFIJO}{}-{}", nivel + 1, ctx.contador);
+                            let id = format!("{}{}-{}", ctx.marca, nivel + 1, ctx.contador);
+                            ctx.generados.insert(id.clone(), nivel + 1);
                             let b = Rc::new(h.jar.empaquetar(nivel + 1, Some(&id), ctx));
                             ctx.bytes += b.len();
                             // Con relleno las copias son iguales (pesan mucho).
@@ -330,9 +363,10 @@ impl Jar {
                      f: Formato,
                      nombre: &str,
                      bit: u8,
-                     id: Option<&str>| {
+                     id: Option<&str>,
+                     grandes: &mut usize| {
             if let Some(a) = a {
-                escribir(z, nombre, &a.bytes(f, &rutas(bit), id), true);
+                escribir(z, nombre, &a.bytes(f, &rutas(bit), id, grandes), true);
             }
         };
         poner(
@@ -342,6 +376,7 @@ impl Jar {
             "fabric.mod.json",
             1,
             anidado,
+            &mut ctx.grandes,
         );
         poner(
             &mut z,
@@ -350,6 +385,7 @@ impl Jar {
             "quilt.mod.json",
             2,
             None,
+            &mut ctx.grandes,
         );
         poner(
             &mut z,
@@ -358,6 +394,7 @@ impl Jar {
             "META-INF/mods.toml",
             0,
             None,
+            &mut ctx.grandes,
         );
         poner(
             &mut z,
@@ -366,6 +403,7 @@ impl Jar {
             "META-INF/neoforge.mods.toml",
             0,
             None,
+            &mut ctx.grandes,
         );
         poner(
             &mut z,
@@ -374,6 +412,7 @@ impl Jar {
             "META-INF/MANIFEST.MF",
             0,
             None,
+            &mut ctx.grandes,
         );
         poner(
             &mut z,
@@ -382,6 +421,7 @@ impl Jar {
             "META-INF/jarjar/metadata.json",
             4,
             None,
+            &mut ctx.grandes,
         );
         for (ruta, bytes, _) in &hijos {
             escribir(&mut z, ruta, bytes, true);
@@ -412,12 +452,15 @@ impl Jar {
 
 // --- invariantes --------------------------------------------------------------------------
 
-fn revisar(meta: &JarMeta) {
+/// `generados`: los ids de los jars anidados que armó el objetivo y su nivel
+/// (vacío con la entrada que se lee tal cual como zip: ahí no se sabe cuáles
+/// son anidados).
+fn revisar(meta: &JarMeta, generados: &BTreeMap<String, u32>) {
     let JarMeta::Mods { mods, .. } = meta else {
         return;
     };
     let tope = 3 * MAX_ENTRY_BYTES as usize;
-    let mut anidados = std::collections::BTreeSet::new();
+    let mut anidados = BTreeSet::new();
     for m in mods {
         let todos =
             std::iter::once((&m.id, &m.version)).chain(m.provides.iter().map(|(a, b)| (a, b)));
@@ -427,10 +470,7 @@ fn revisar(meta: &JarMeta) {
                 "id o versión de {} bytes",
                 id.len().max(version.len())
             );
-            if let Some(resto) = id.strip_prefix(PREFIJO)
-                && let Some((nivel, _)) = resto.split_once('-')
-                && let Ok(nivel) = nivel.parse::<u32>()
-            {
+            if let Some(&nivel) = generados.get(id) {
                 assert!(nivel <= MAX_NESTING, "mod anidado del nivel {nivel}: {id}");
                 anidados.insert(id.clone());
             }
@@ -445,19 +485,27 @@ fn revisar(meta: &JarMeta) {
 
 fuzz_target!(|data: &[u8]| {
     if data.starts_with(b"PK") {
-        revisar(&read_archive(Cursor::new(data), "crudo.jar", true));
+        revisar(
+            &read_archive(Cursor::new(data), "crudo.jar", true),
+            &BTreeMap::new(),
+        );
         return;
     }
     let mut u = Unstructured::new(data);
     let Ok(jar) = Jar::arbitrary(&mut u) else {
         return;
     };
+    let mut h = DefaultHasher::new();
+    data.hash(&mut h);
     let mut ctx = Ctx {
         jars: 0,
         bytes: 0,
         contador: 0,
+        marca: format!("anidado-{:016x}-", h.finish()),
+        grandes: MAX_BYTES_GRANDES,
+        generados: BTreeMap::new(),
     };
     let bytes = jar.empaquetar(0, None, &mut ctx);
     let meta = read_archive(Cursor::new(bytes), "armado.jar", true);
-    revisar(&meta);
+    revisar(&meta, &ctx.generados);
 });

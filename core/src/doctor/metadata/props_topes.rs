@@ -232,6 +232,29 @@ fn el_texto_de_los_anidados_tiene_tope_total() {
     );
 }
 
+/// Los metadatos de anidados que pasan de 1 MiB se rechazan, pero descomprimir
+/// lo suficiente para saberlo también gasta del tope total: tras 16 rechazos
+/// ya no se lee nada más de los anidados (sin esto, 256 anidados con
+/// archivos de 1 MiB + 1 descomprimían más de 1 GiB aunque el tope sea
+/// 16 MiB; hallado con cargo-fuzz).
+#[test]
+fn los_metadatos_rechazados_de_los_anidados_gastan_del_tope() {
+    let enorme = json!({"id": "enorme", "version": "1", "name": "x".repeat(ENTRADA as usize)});
+    let enorme = jar(&[("fabric.mod.json", enorme.to_string().as_bytes())]);
+    let sano = |id: &str| fabric_jar(json!({"id": id, "version": "1"}));
+
+    // Por orden de nombre: uno sano, 20 que se rechazan y otro sano.
+    let mut hojas: Vec<(String, Vec<u8>)> = vec![("META-INF/jars/a.jar".into(), sano("primero"))];
+    for i in 0..20 {
+        hojas.push((format!("META-INF/jars/b{i:02}.jar"), enorme.clone()));
+    }
+    hojas.push(("META-INF/jars/z.jar".into(), sano("ultimo")));
+    let rutas: Vec<String> = hojas.iter().map(|(n, _)| n.clone()).collect();
+    let j = leer("fuera.jar", con_anidados("fuera", &rutas, &hojas));
+
+    assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
+}
+
 /// Qué archivo de metadatos se llena hasta pasar el tope.
 #[derive(Debug, Clone, Copy)]
 enum Archivo {

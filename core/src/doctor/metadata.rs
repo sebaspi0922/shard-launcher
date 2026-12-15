@@ -175,20 +175,34 @@ fn class_packages<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
     out
 }
 
+/// Lee una entrada descomprimiendo como mucho `limit + 1` bytes. Devuelve lo
+/// leído y si cabe en `limit`; `None` si la entrada no existe o no se puede
+/// leer.
+fn read_raw<R: Read + Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    name: &str,
+    limit: u64,
+) -> Option<(Vec<u8>, bool)> {
+    let f = zip.by_name(name).ok()?;
+    let mut buf = Vec::new();
+    f.take(limit + 1).read_to_end(&mut buf).ok()?;
+    let cabe = buf.len() as u64 <= limit;
+    Some((buf, cabe))
+}
+
 /// Lee una entrada si no pasa de `limit` bytes descomprimida.
 fn read_entry<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
     limit: u64,
 ) -> Option<Vec<u8>> {
-    let f = zip.by_name(name).ok()?;
-    let mut buf = Vec::new();
-    f.take(limit + 1).read_to_end(&mut buf).ok()?;
-    (buf.len() as u64 <= limit).then_some(buf)
+    read_raw(zip, name, limit).and_then(|(buf, cabe)| cabe.then_some(buf))
 }
 
 /// Lee un archivo de metadatos; los de jars anidados (`depth > 0`) gastan del
-/// presupuesto de texto y, si no cabe en lo que queda, se ignoran.
+/// presupuesto de texto y, si no cabe en lo que queda, se ignoran. Un archivo
+/// rechazado también gasta lo que se descomprimió para saberlo (`limit + 1`),
+/// o un jar con cientos de archivos enormes se descomprimiría entero.
 fn read_text<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     name: &str,
@@ -203,11 +217,11 @@ fn read_text<R: Read + Seek>(
     if limit == 0 {
         return None;
     }
-    let bytes = read_entry(zip, name, limit)?;
+    let (bytes, cabe) = read_raw(zip, name, limit)?;
     if depth > 0 {
-        budget.text -= bytes.len() as u64;
+        budget.text = budget.text.saturating_sub(bytes.len() as u64);
     }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    cabe.then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn mods_in<R: Read + Seek>(
