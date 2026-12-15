@@ -1,0 +1,251 @@
+//! Restaurar un backup nunca destruye el estado actual sin dejar antes una
+//! copia recuperable: tras restaurar (por la API, o con «Deshacer» del doctor),
+//! lo que había en `game/` sigue en algún backup de la instancia.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+
+use lcore::backup::{BackupRequest, RestoreMode};
+use lcore::instance::{GameVersion, LoaderKind, NewInstance};
+use lcore::secrets::MemoryStore;
+use lcore::{Core, Options};
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed};
+
+type Arbol = BTreeMap<String, String>;
+
+/// Rutas posibles dentro de `game/` (sin que ninguna sea carpeta de otra).
+const RUTAS: [&str; 6] = [
+    "options.txt",
+    "mods/a.jar",
+    "config/a/b.toml",
+    "saves/m/level.dat",
+    "saves/m/region/r.0.0.mca",
+    "saves/n/level.dat",
+];
+
+fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
+}
+
+async fn abrir(dir: &Path) -> (Core, String) {
+    let core = Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    let id = core
+        .create_instance(NewInstance {
+            name: "Pruebas".into(),
+            game: GameVersion {
+                mc: "1.21".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+            },
+        })
+        .await
+        .unwrap()
+        .id;
+    (core, id)
+}
+
+/// Deja `game/` exactamente con ese árbol.
+fn poner(game: &Path, arbol: &Arbol) {
+    let _ = std::fs::remove_dir_all(game);
+    std::fs::create_dir_all(game).unwrap();
+    for (ruta, texto) in arbol {
+        let p = game.join(ruta);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, texto).unwrap();
+    }
+}
+
+fn leer_game(game: &Path) -> Arbol {
+    RUTAS
+        .iter()
+        .filter_map(|r| {
+            std::fs::read_to_string(game.join(r))
+                .ok()
+                .map(|t| ((*r).to_owned(), t))
+        })
+        .collect()
+}
+
+/// Archivos de `game/` que trae un zip de backup.
+fn leer_zip(zip: &Path) -> Arbol {
+    let mut z = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
+    let mut out = Arbol::new();
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let nombre = f.name().unwrap().into_owned();
+        let Some(rel) = nombre.strip_prefix("game/").map(str::to_owned) else {
+            continue;
+        };
+        if f.is_file() {
+            let mut t = String::new();
+            f.read_to_string(&mut t).unwrap();
+            out.insert(rel, t);
+        }
+    }
+    out
+}
+
+/// `previo` está en `game/` o entero en algún backup de la instancia.
+async fn recuperable(core: &Core, id: &str, previo: &Arbol) -> bool {
+    if &leer_game(&core.instance_game_dir(id).unwrap()) == previo {
+        return true;
+    }
+    let dir = core.paths().backups_dir().join(id);
+    for b in core.list_backups(id).await.unwrap() {
+        let zip = leer_zip(&dir.join(format!("{}.zip", b.id)));
+        if previo.iter().all(|(r, t)| zip.get(r) == Some(t)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Via {
+    Completa,
+    SoloMundos,
+    DeshacerDoctor,
+}
+
+async fn restaurar(core: &Core, id: &str, backup: &str, via: Via) {
+    // Los errores (p. ej. un backup sin mundos) dejan `game/` como estaba.
+    let _ = match via {
+        Via::Completa => core.restore_backup(id, backup, RestoreMode::Full).await,
+        Via::SoloMundos => {
+            core.restore_backup(id, backup, RestoreMode::WorldsOnly)
+                .await
+        }
+        Via::DeshacerDoctor => {
+            let info = serde_json::json!({
+                "backup_id": backup, "created_at": 0, "applied": []
+            });
+            let f = core.instance_dir(id).unwrap().join("doctor-undo.json");
+            std::fs::write(f, info.to_string()).unwrap();
+            core.undo_doctor_fix(id).await
+        }
+    };
+}
+
+fn arbol() -> impl Strategy<Value = Arbol> {
+    prop::collection::btree_map(
+        prop::sample::select(RUTAS.to_vec()).prop_map(str::to_owned),
+        "[a-z0-9]{1,8}",
+        0..RUTAS.len(),
+    )
+}
+
+/// El caso de la ficha: el doctor arregla, se juega (mundo nuevo) y se pulsa
+/// «Deshacer» días después.
+#[tokio::test]
+async fn deshacer_el_doctor_no_pierde_lo_jugado_despues() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    let v1: Arbol = [("saves/m/level.dat".to_owned(), "v1".to_owned())].into();
+    poner(&game, &v1);
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+
+    let v2: Arbol = [("saves/m/level.dat".to_owned(), "v2".to_owned())].into();
+    poner(&game, &v2);
+    restaurar(&core, &id, &backup.id, Via::DeshacerDoctor).await;
+
+    assert_eq!(leer_game(&game), v1);
+    assert!(recuperable(&core, &id, &v2).await, "v2 se perdió");
+}
+
+/// Un backup que no existe falla sin dejar copias de más; la variante sin
+/// copia previa no crea ninguna.
+#[tokio::test]
+async fn la_copia_previa_solo_se_crea_si_se_restaura() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    poner(&game, &[("options.txt".to_owned(), "a".to_owned())].into());
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+
+    let r = core
+        .restore_backup(&id, "backup-1", RestoreMode::Full)
+        .await;
+    assert!(r.is_err());
+    assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+
+    core.restore_backup_without_safety_copy(&id, &backup.id, RestoreMode::Full)
+        .await
+        .unwrap();
+    assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+
+    let r = core
+        .restore_backup(&id, &backup.id, RestoreMode::Full)
+        .await
+        .unwrap();
+    let todos = core.list_backups(&id).await.unwrap();
+    assert_eq!(todos.len(), 2);
+    let previa = todos.iter().find(|b| b.id != backup.id).unwrap();
+    assert_eq!(
+        previa.label.as_deref(),
+        Some(format!("antes de restaurar {}", backup.id).as_str())
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains(&previa.id)),
+        "{:?}",
+        r.notes
+    );
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    #[test]
+    fn restaurar_deja_lo_anterior_recuperable(
+        del_backup in arbol(),
+        previo in arbol(),
+        via in prop_oneof![
+            Just(Via::Completa),
+            Just(Via::SoloMundos),
+            Just(Via::DeshacerDoctor),
+        ],
+    ) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let (core, id) = abrir(tmp.path()).await;
+            let game = core.instance_game_dir(&id).unwrap();
+            poner(&game, &del_backup);
+            let backup = core
+                .create_backup(&id, BackupRequest::default())
+                .await
+                .unwrap();
+            poner(&game, &previo);
+            restaurar(&core, &id, &backup.id, via).await;
+            prop_assert!(
+                recuperable(&core, &id, &previo).await,
+                "se perdió {previo:?} al restaurar {del_backup:?} ({via:?})"
+            );
+            Ok(())
+        })?;
+    }
+}

@@ -1,5 +1,5 @@
 //! Núcleo del launcher: cuentas, instancias, descargas y lanzamiento.
-//! Diseño en `docs/arquitectura.md`; la CLI está en `src/bin/lcore.rs`.
+//! Diseño en `docs/arquitectura.md`; la CLI está en `src/bin/shard.rs`.
 
 pub mod accounts;
 pub mod auth;
@@ -10,6 +10,9 @@ pub mod download;
 pub mod error;
 pub mod events;
 pub mod fsutil;
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzz_hooks;
 pub mod horizon;
 pub mod import;
 pub mod install;

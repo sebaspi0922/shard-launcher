@@ -6,6 +6,8 @@
 pub mod library;
 #[cfg(test)]
 mod props;
+#[cfg(test)]
+mod props_descarga;
 pub mod rules;
 pub mod version;
 
@@ -183,6 +185,14 @@ impl Core {
         while let Some(child) = chain.pop() {
             merged = child.merge_onto(merged);
         }
+        // El id sale de la carpeta pedida (ya validada por `version_json_path`), no
+        // del JSON: un `id` ajeno, aunque sea un nombre válido, apuntaría a la
+        // carpeta de otra versión (`versions/<id>`, `natives/<id>`). También es el
+        // `${version_name}` y el nombre del jar (`-DignoreList` de Forge 1.17+).
+        merged.id = id.to_owned();
+        // `assetIndex.id` acaba en rutas (`assets/indexes/<id>.json`, `virtual/<id>`)
+        // y viene de JSONs ajenos (perfiles `Custom` importados de `.minecraft`).
+        merged.check_asset_index_name()?;
         Ok(merged)
     }
 }

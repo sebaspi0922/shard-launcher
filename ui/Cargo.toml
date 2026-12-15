@@ -6,9 +6,14 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+# Sin benches de libtest: así `cargo bench -- --quick` solo corre los de criterion.
+[lib]
+bench = false
+
 [[bin]]
 name = "shard-ui"
 path = "src/main.rs"
+bench = false
 
 [dependencies]
 lcore = { path = "../core", default-features = false }
@@ -68,6 +73,8 @@ i-slint-common = { version = "=1.19.0", features = ["fontconfig-dlopen"] }
 libc = "0.2.190"
 
 [dev-dependencies]
+# Benches de CPU pura (`cargo bench -p shard-ui`); sin gráficos ni rayon.
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 i-slint-backend-testing = { version = "=1.19.0", features = ["renderer-software"] }
 # Leer el foco en los tests de teclado (`WindowInner::focus_item`). Misma
 # versión que slint.
@@ -75,6 +82,31 @@ i-slint-core = "=1.19.0"
 # Tests de propiedades (misma versión que lcore).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
+
+# Mediciones del paso 0 del plan de rendimiento (no las corre CI).
+[[bench]]
+name = "inst_contenido"
+harness = false
+
+[[bench]]
+name = "skin"
+harness = false
+
+[[bench]]
+name = "backdrop"
+harness = false
+
+[[bench]]
+name = "capturas"
+harness = false
+
+[[bench]]
+name = "contenido"
+harness = false
+
+[[bench]]
+name = "progreso"
+harness = false
 
 [build-dependencies]
 slint-build = "=1.19.0"

@@ -279,6 +279,68 @@ mod props {
         "[vV]?0?[0-9]{1,2}(\\.0?[0-9]{1,2}){0,3}(-[a-z0-9]{1,3}([.-][a-z0-9]{1,3}){0,2})?(\\+[a-z0-9.]{1,4})?"
     }
 
+    /// Una versión solo numérica, con o sin ceros a la izquierda al escribirla.
+    #[derive(Debug, Clone)]
+    struct Numeric(Vec<u64>, Vec<bool>);
+
+    impl Numeric {
+        fn render(&self) -> String {
+            self.0
+                .iter()
+                .zip(&self.1)
+                .map(|(n, pad)| if *pad { format!("0{n}") } else { n.to_string() })
+                .collect::<Vec<_>>()
+                .join(".")
+        }
+    }
+
+    fn numeric() -> impl Strategy<Value = Numeric> {
+        // Componentes pequeños (a menudo 0): ahí `0.0.x` y `0.x` se distinguen de npm.
+        let component = prop_oneof![3 => 0u64..3, 1 => 0u64..30];
+        prop::collection::vec((component, any::<bool>()), 1..5).prop_map(|c| {
+            Numeric(
+                c.iter().map(|x| x.0).collect(),
+                c.iter().map(|x| x.1).collect(),
+            )
+        })
+    }
+
+    /// Componente `i` con ceros a la derecha implícitos (`1.2` es `1.2.0`).
+    fn padded(c: &[u64], i: usize) -> u64 {
+        c.get(i).copied().unwrap_or(0)
+    }
+
+    fn cmp_padded(a: &[u64], b: &[u64]) -> Ordering {
+        (0..a.len().max(b.len()))
+            .map(|i| padded(a, i).cmp(&padded(b, i)))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal)
+    }
+
+    /// Una versión cercana a `t` (siete de cada ocho veces): igual, con un componente
+    /// una unidad arriba o abajo, con ceros de relleno o con el mismo prefijo y otra cola.
+    fn near(t: &Numeric, other: &Numeric, mode: u8, at: usize) -> Numeric {
+        let mut v = t.clone();
+        let i = at % v.0.len();
+        match mode {
+            0 | 1 => {}
+            2 => v.0[i] += 1,
+            3 => v.0[i] = v.0[i].saturating_sub(1),
+            4 => {
+                v.0.push(0);
+                v.1.push(false);
+            }
+            5 | 6 => {
+                v.0.truncate(i);
+                v.1.truncate(i);
+                v.0.extend(&other.0);
+                v.1.extend(&other.1);
+            }
+            _ => return other.clone(),
+        }
+        v
+    }
+
     proptest! {
         #![proptest_config(config(256))]
 
@@ -313,6 +375,57 @@ mod props {
             }
         }
 
+        /// #32: `^` es «mismo mayor» y `~` «mismo mayor y menor» también en 0.x
+        /// (Fabric Loader, no npm); ambos incluyen `>=` el objetivo.
+        #[test]
+        fn caret_y_tilde_de_fabric(
+            t in numeric(),
+            other in numeric(),
+            mode in 0u8..8,
+            at in 0usize..4,
+            t_zero in any::<bool>(),
+            minor_zero in any::<bool>(),
+        ) {
+            // Mucho 0.x y 0.0.x: es donde npm y Fabric discrepan.
+            let mut t = t;
+            if t_zero {
+                t.0[0] = 0;
+            }
+            if minor_zero && t.0.len() > 1 {
+                t.0[1] = 0;
+            }
+            // `v` nace de `t` (igual, un componente arriba o abajo, mismo prefijo con otra
+            // cola): si fuera independiente casi nunca compartiría mayor y menor con `t`.
+            let v = near(&t, &other, mode, at);
+            let (ts, vs) = (t.render(), v.render());
+            let (ge, major, minor) = (
+                cmp_padded(&v.0, &t.0) != Ordering::Less,
+                padded(&v.0, 0) == padded(&t.0, 0),
+                padded(&v.0, 1) == padded(&t.0, 1),
+            );
+            prop_assert_eq!(fabric_matches(&format!("^{ts}"), &vs), Some(ge && major), "^{} con {}", ts, vs);
+            prop_assert_eq!(fabric_matches(&format!("~{ts}"), &vs), Some(ge && major && minor), "~{} con {}", ts, vs);
+            // El propio objetivo casa con ambos.
+            prop_assert_eq!(fabric_matches(&format!("^{ts}"), &ts), Some(true));
+            prop_assert_eq!(fabric_matches(&format!("~{ts}"), &ts), Some(true));
+        }
+
+        /// #32: `1.2.x`, `>=a <b` y `||` equivalen a su forma booleana.
+        #[test]
+        fn comodin_rango_y_alternativas(a in numeric(), b in numeric(), v in numeric(), keep in 1usize..4) {
+            let (a_s, b_s, v_s) = (a.render(), b.render(), v.render());
+            let range = cmp_padded(&v.0, &a.0) != Ordering::Less && cmp_padded(&v.0, &b.0) == Ordering::Less;
+            prop_assert_eq!(fabric_matches(&format!(">={a_s} <{b_s}"), &v_s), Some(range));
+            let fixed: Vec<String> = a.0.iter().take(keep).map(u64::to_string).collect();
+            let wild = (0..fixed.len()).all(|i| padded(&v.0, i) == padded(&a.0, i));
+            prop_assert_eq!(fabric_matches(&format!("{}.x", fixed.join(".")), &v_s), Some(wild));
+            let caret = padded(&v.0, 0) == padded(&b.0, 0) && cmp_padded(&v.0, &b.0) != Ordering::Less;
+            prop_assert_eq!(
+                fabric_matches(&format!(">={a_s} <{b_s} || ^{b_s}"), &v_s),
+                Some(range || caret)
+            );
+        }
+
         /// Dos escrituras de la misma versión (`1.2` y `1.2.0`, `01` y `1`) son iguales.
         #[test]
         fn escrituras_equivalentes(core in prop::collection::vec(0u64..50, 1..4), zeros in 1usize..3) {
@@ -324,3 +437,6 @@ mod props {
         }
     }
 }
+
+#[cfg(test)]
+mod props_orden;

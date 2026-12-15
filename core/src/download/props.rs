@@ -1,0 +1,554 @@
+//! Propiedades de las descargas: nunca queda un `.part`, el modo sin conexión
+//! no toca la red ni el disco y la carpeta de destino se crea sola.
+
+use std::path::Path;
+use std::time::Duration;
+
+use proptest::prelude::*;
+
+use super::*;
+use crate::net::RetryPolicy;
+use crate::net::servidor::{servidor, servidor_esperando};
+use crate::proptest_util::{config, weird_string};
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Sin reintentos de `Http`: los de `download_one` ya cuentan.
+fn http(dir: &Path, offline: bool) -> Http {
+    Http::new(dir.join("cache"), offline).with_retry(RetryPolicy {
+        max_attempts: 1,
+        base_delay: Duration::ZERO,
+        max_delay: Duration::ZERO,
+    })
+}
+
+fn cuerpo(n: usize) -> Vec<u8> {
+    format!("cuerpo del archivo {n}").into_bytes()
+}
+
+fn sha1_de(data: &[u8]) -> String {
+    hex::encode(Sha1::digest(data))
+}
+
+/// Todos los archivos bajo `dir`, recursivamente.
+fn archivos(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            archivos(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// Los archivos bajo `dir` que no son uno de los `permitidos` (los destinos).
+/// Si el temporal cambiara de extensión, seguiría contando.
+fn sobrantes(dir: &Path, permitidos: &[PathBuf]) -> Vec<PathBuf> {
+    let mut todos = Vec::new();
+    archivos(dir, &mut todos);
+    todos.retain(|p| !permitidos.contains(p));
+    todos
+}
+
+/// Lo que se espera como mucho de `download_all`: si se pasa, se ha colgado
+/// (p. ej. no aborta las descargas pendientes) y el test falla en vez de
+/// quedarse esperando.
+const LIMITE: Duration = Duration::from_secs(20);
+
+fn partes(dir: &Path) -> Vec<PathBuf> {
+    let mut todos = Vec::new();
+    archivos(dir, &mut todos);
+    todos
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "part"))
+        .collect()
+}
+
+/// Qué responde el servidor a cada tarea.
+#[derive(Debug, Clone, Copy)]
+enum Resp {
+    Bien,
+    /// Cuerpo entero pero en dos tiempos (da ocasión a abortarla a medias).
+    Pausa,
+    HashMalo,
+    NoExiste,
+    Roto,
+    /// Conexión cortada a mitad del cuerpo.
+    Corta,
+}
+
+impl Resp {
+    fn falla(self) -> bool {
+        !matches!(self, Resp::Bien | Resp::Pausa)
+    }
+}
+
+fn resp() -> impl Strategy<Value = Resp> {
+    prop_oneof![
+        3 => Just(Resp::Bien),
+        2 => Just(Resp::Pausa),
+        1 => Just(Resp::HashMalo),
+        1 => Just(Resp::NoExiste),
+        1 => Just(Resp::Roto),
+        1 => Just(Resp::Corta),
+    ]
+}
+
+/// Un nombre de carpeta o archivo sin nada que cambie entre sistemas.
+fn nombre() -> impl Strategy<Value = String> {
+    "[a-z0-9ñ]{1,3}( [a-z0-9ñ]{1,3})?"
+}
+
+proptest! {
+    #![proptest_config(config(256))]
+
+    /// Solo se reintenta lo transitorio: 5xx y hashes que no coinciden. Los
+    /// demás estados, los errores permanentes (el cliente que no se pudo
+    /// preparar, TLS), el disco y lo demás, no.
+    #[test]
+    fn solo_se_reintenta_lo_transitorio(
+        status in any::<u16>(),
+        url in weird_string(),
+        ruta in "[a-z/]{0,8}",
+    ) {
+        prop_assert_eq!(
+            is_retryable(&Error::HttpStatus { status, url: url.clone() }),
+            status >= 500
+        );
+        let hash = Error::HashMismatch { url: url.clone(), expected: "a".into(), actual: "b".into() };
+        prop_assert!(is_retryable(&hash));
+        static CLIENTE: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        let builder = CLIENTE
+            .get_or_init(reqwest::Client::new)
+            .get("no es una url")
+            .build()
+            .unwrap_err();
+        prop_assert!(builder.is_builder());
+        let red = Error::Network(builder);
+        prop_assert!(!is_retryable(&red));
+        let sin_conexion = Error::Offline { url };
+        prop_assert!(!is_retryable(&sin_conexion));
+        let disco = Error::io(ruta, std::io::Error::other("x"));
+        prop_assert!(!is_retryable(&disco));
+    }
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// Pase lo que pase con cada archivo (hash malo, 404, 500, corte), al
+    /// volver `download_all` no queda ningún `.part` ni otro archivo que no
+    /// sea un destino, y todo destino que exista es válido. Si algo falla va
+    /// de una en una: el aborto de las demás lo cubre
+    /// `abortar_las_colgadas_no_deja_part`.
+    #[test]
+    fn download_all_no_deja_part(
+        resps in prop::collection::vec(resp(), 1..7),
+        concurrencia in 1usize..5,
+    ) {
+        let concurrencia = if resps.iter().any(|r| r.falla()) { 1 } else { concurrencia };
+        let (res, dir, tasks) = rt().block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let srv = servidor().await;
+            let tasks: Vec<DownloadTask> = resps
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let c = cuerpo(i);
+                    let h = hex::encode(&c);
+                    let url = match r {
+                        Resp::Bien => srv.url(&format!("/hex/{h}")),
+                        Resp::Pausa => srv.url(&format!("/pausa/{h}")),
+                        Resp::HashMalo => srv.url("/malo"),
+                        Resp::NoExiste => srv.url("/404"),
+                        Resp::Roto => srv.url("/500"),
+                        Resp::Corta => srv.url(&format!("/corta/{h}")),
+                    };
+                    DownloadTask {
+                        url,
+                        dest: dir.path().join(format!("out/c{i}/f{i}.jar")),
+                        sha1: Some(sha1_de(&c)),
+                        size: Some(c.len() as u64),
+                    }
+                })
+                .collect();
+            let res = tokio::time::timeout(
+                LIMITE,
+                download_all(&http(dir.path(), false), tasks.clone(), concurrencia, Verify::Full, |_, _| {}),
+            )
+            .await;
+            (res, dir, tasks)
+        });
+        prop_assert!(res.is_ok(), "download_all se colgó");
+        let res = res.unwrap();
+        let dests: Vec<PathBuf> = tasks.iter().map(|t| t.dest.clone()).collect();
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        prop_assert_eq!(sobrantes(dir.path(), &dests), Vec::<PathBuf>::new());
+        let hay_fallo = resps.iter().any(|r| r.falla());
+        prop_assert_eq!(res.is_err(), hay_fallo, "{:?}", res);
+        let validos = rt().block_on(async {
+            let mut v = Vec::new();
+            for t in &tasks {
+                v.push((t.dest.exists(), is_valid(t, Verify::Full).await));
+            }
+            v
+        });
+        for (existe, valido) in validos {
+            prop_assert!(!existe || valido);
+        }
+        if !hay_fallo {
+            prop_assert_eq!(res.unwrap(), resps.len());
+        }
+    }
+
+    /// Con 1 a 4 descargas colgadas a medias (ya escribiendo su `.part`),
+    /// cuando otra falla (404, 500, hash malo, corte) `download_all` las
+    /// aborta y no queda ningún `.part`.
+    #[test]
+    fn abortar_las_colgadas_no_deja_part(
+        colgadas in 1usize..5,
+        fallo in prop::sample::select(&[Resp::HashMalo, Resp::NoExiste, Resp::Roto, Resp::Corta][..]),
+        puesto in 0usize..5,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let res = rt().block_on(async {
+            // Falla cuando las colgadas ya tienen su `.part`.
+            let srv = servidor_esperando(dir.path(), colgadas).await;
+            let c = cuerpo(0);
+            let mut urls = vec![srv.url("/lento"); colgadas];
+            urls.insert(
+                puesto.min(colgadas),
+                match fallo {
+                    Resp::HashMalo => srv.url("/malo"),
+                    Resp::NoExiste => srv.url("/404"),
+                    Resp::Roto => srv.url("/500"),
+                    _ => srv.url(&format!("/corta/{}", hex::encode(&c))),
+                },
+            );
+            let n = urls.len();
+            let tasks: Vec<DownloadTask> = urls
+                .into_iter()
+                .enumerate()
+                .map(|(i, url)| DownloadTask {
+                    url,
+                    dest: dir.path().join(format!("out/c{i}/f{i}.jar")),
+                    sha1: Some(sha1_de(&c)),
+                    size: None,
+                })
+                .collect();
+            tokio::time::timeout(
+                LIMITE,
+                download_all(&http(dir.path(), false), tasks, n, Verify::Size, |_, _| {}),
+            )
+            .await
+        });
+        prop_assert!(res.is_ok(), "download_all se colgó: no abortó las descargas colgadas");
+        let res = res.unwrap();
+        prop_assert!(res.is_err(), "{:?}", res);
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        let mut todos = Vec::new();
+        archivos(dir.path(), &mut todos);
+        prop_assert_eq!(todos, Vec::<PathBuf>::new());
+    }
+
+    /// Cancelar la descarga (timeout en un instante cualquiera) tampoco deja
+    /// un `.part`; si el destino llegó a existir, es el archivo entero.
+    #[test]
+    fn descarga_cancelada_no_deja_part(
+        con_sha256 in any::<bool>(),
+        lenta in any::<bool>(),
+        ms in 60u64..150,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a/b/f.bin");
+        let c = cuerpo(7);
+        rt().block_on(async {
+            let srv = servidor().await;
+            let url = if lenta {
+                srv.url("/lento")
+            } else {
+                srv.url(&format!("/pausa/{}", hex::encode(&c)))
+            };
+            let http = http(dir.path(), false);
+            let sha256 = hex::encode(sha2::Sha256::digest(&c));
+            let sha1 = sha1_de(&c);
+            let fut = async {
+                if con_sha256 {
+                    let file = Sha256File { url: &url, sha256: &sha256, size: None };
+                    download_sha256(&http, &file, &dest, |_, _| {}).await
+                } else {
+                    let task = DownloadTask { url: url.clone(), dest: dest.clone(), sha1: Some(sha1), size: None };
+                    download_one(&http, &task).await
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_millis(ms), fut).await;
+        });
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+        prop_assert_eq!(sobrantes(dir.path(), std::slice::from_ref(&dest)), Vec::<PathBuf>::new());
+        if dest.exists() {
+            prop_assert_eq!(std::fs::read(&dest).unwrap(), c);
+        }
+    }
+
+    /// Sin conexión, `download_one` y `download_sha256` devuelven `Offline`
+    /// con la URL pedida, sin abrir una conexión ni crear carpeta, destino
+    /// ni `.part`.
+    #[test]
+    fn sin_conexion_no_pide_ni_escribe(
+        url in prop_oneof![weird_string().prop_map(Some), Just(None)],
+        niveles in prop::collection::vec(nombre(), 0..4),
+        sha in weird_string(),
+        size in prop::option::of(any::<u64>()),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dest = dir.path().join("out");
+        for n in &niveles {
+            dest.push(n);
+        }
+        dest.push("f.bin");
+        let (e1, e2, url, pedidas) = rt().block_on(async {
+            let srv = servidor().await;
+            let url = url.unwrap_or_else(|| srv.url("/hex/61"));
+            let http = http(dir.path(), true);
+            let task = DownloadTask { url: url.clone(), dest: dest.clone(), sha1: None, size };
+            let e1 = download_one(&http, &task).await;
+            let file = Sha256File { url: &url, sha256: &sha, size };
+            let e2 = download_sha256(&http, &file, &dest, |_, _| {}).await;
+            (e1, e2, url, srv.peticiones())
+        });
+        for e in [e1, e2] {
+            match e {
+                Err(Error::Offline { url: u }) => prop_assert_eq!(&u, &url),
+                otro => prop_assert!(false, "{otro:?}"),
+            }
+        }
+        prop_assert_eq!(pedidas, 0);
+        prop_assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// El destino puede estar en carpetas que aún no existen (0 a 4 niveles)
+    /// y se descarga igual que si ya existieran: archivo entero en su sitio y
+    /// ningún `.part`.
+    #[test]
+    fn crea_las_carpetas_del_destino(
+        niveles in prop::collection::vec(nombre(), 0..5),
+        datos in prop::collection::vec(any::<u8>(), 0..2048),
+        con_sha256 in any::<bool>(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dest = dir.path().join("out");
+        for n in &niveles {
+            dest.push(n);
+        }
+        dest.push("f.bin");
+        let res = rt().block_on(async {
+            let srv = servidor().await;
+            let url = srv.url(&format!("/hex/{}", hex::encode(&datos)));
+            let http = http(dir.path(), false);
+            if con_sha256 {
+                let sha256 = hex::encode(sha2::Sha256::digest(&datos));
+                let file = Sha256File { url: &url, sha256: &sha256, size: Some(datos.len() as u64) };
+                download_sha256(&http, &file, &dest, |_, _| {}).await
+            } else {
+                let task = DownloadTask {
+                    url,
+                    dest: dest.clone(),
+                    sha1: Some(sha1_de(&datos)),
+                    size: Some(datos.len() as u64),
+                };
+                download_one(&http, &task).await
+            }
+        });
+        prop_assert!(res.is_ok(), "{:?}", res);
+        prop_assert_eq!(std::fs::read(&dest).unwrap(), datos);
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+    }
+}
+
+proptest! {
+    // Cada caso son 40 lotes (~0,5 s en debug).
+    #![proptest_config(config(10))]
+
+    /// Como `abortar_las_colgadas_no_deja_part` pero sin esperar a nada: una
+    /// tarea falla enseguida (404, 500, hash malo) y las demás responden con o
+    /// sin un retraso de 0 a 5 ms, así que el aborto llega en un instante
+    /// cualquiera, también mientras el pool de bloqueo crea su `.part`. Cada
+    /// lote se repite y, antes de mirar la carpeta, se espera a que el pool
+    /// acabe lo pendiente.
+    #[test]
+    fn abortar_en_cualquier_instante_no_deja_part(
+        n in 2usize..9,
+        fallo in prop::sample::select(&[Resp::NoExiste, Resp::Roto, Resp::HashMalo][..]),
+        puesto in 0usize..8,
+        retrasos in prop::collection::vec(prop::option::of(0u64..6), 8),
+        concurrencia in 1usize..9,
+    ) {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const VECES: usize = 40;
+        let puesto = puesto % n;
+        let dir = tempfile::tempdir().unwrap();
+        // Un solo hilo de bloqueo: lo encolado se hace en orden, así que un
+        // `spawn_blocking` vacío espera a todo lo anterior.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        let lotes = rt.block_on(async {
+            let srv = MockServer::start().await;
+            for (i, retraso) in retrasos.iter().take(n).enumerate() {
+                let r = if i == puesto {
+                    match fallo {
+                        Resp::NoExiste => ResponseTemplate::new(404),
+                        Resp::Roto => ResponseTemplate::new(500),
+                        _ => ResponseTemplate::new(200).set_body_bytes("malo"),
+                    }
+                } else {
+                    let r = ResponseTemplate::new(200).set_body_bytes(cuerpo(i));
+                    match retraso {
+                        Some(ms) => r.set_delay(Duration::from_millis(*ms)),
+                        None => r,
+                    }
+                };
+                Mock::given(method("GET"))
+                    .and(path(format!("/f{i}")))
+                    .respond_with(r)
+                    .mount(&srv)
+                    .await;
+            }
+            let http = http(dir.path(), false);
+            let mut lotes = Vec::new();
+            for vez in 0..VECES {
+                let out = dir.path().join(format!("out{vez}"));
+                let tasks: Vec<DownloadTask> = (0..n)
+                    .map(|i| DownloadTask {
+                        url: format!("{}/f{i}", srv.uri()),
+                        dest: out.join(format!("c{i}/f{i}.jar")),
+                        sha1: Some(sha1_de(&cuerpo(i))),
+                        size: None,
+                    })
+                    .collect();
+                // Disco lento (antivirus, red): cada operación del pool espera
+                // un poco, así que el aborto puede llegar con un `create` en cola.
+                let lento = tokio::spawn(async {
+                    loop {
+                        let us = fastrand::u64(0..1000);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            std::thread::sleep(Duration::from_micros(us))
+                        })
+                        .await;
+                    }
+                });
+                let res = tokio::time::timeout(
+                    LIMITE,
+                    download_all(&http, tasks, concurrencia, Verify::Size, |_, _| {}),
+                )
+                .await;
+                lento.abort();
+                tokio::task::spawn_blocking(|| ()).await.unwrap();
+                lotes.push((res, partes(&out)));
+            }
+            lotes
+        });
+        let mut con_part = 0;
+        for (res, p) in &lotes {
+            prop_assert!(res.is_ok(), "download_all se colgó");
+            prop_assert!(res.as_ref().unwrap().is_err(), "{:?}", res);
+            if !p.is_empty() {
+                con_part += 1;
+            }
+        }
+        let ejemplo = lotes.iter().map(|(_, p)| p).find(|p| !p.is_empty());
+        prop_assert_eq!(con_part, 0, "{} de {} lotes dejaron un .part, p. ej. {:?}", con_part, VECES, ejemplo);
+    }
+}
+
+/// Cómo está en disco el destino de una tarea antes de la pasada de `stat`.
+#[derive(Debug, Clone, Copy)]
+enum EnDisco {
+    Falta,
+    OtroTam,
+    Carpeta,
+    Bien,
+}
+
+proptest! {
+    #![proptest_config(config(48))]
+
+    /// Repartida entre los hilos que haya, la pasada de `stat` deja
+    /// pendiente justo lo que falta, tiene otro tamaño o no es un archivo, en
+    /// el orden de entrada; y sus avisos de progreso suman los que ya estaban.
+    /// Con `Verify::Full` y algo que hashear lo deja todo (lo decide
+    /// `is_valid`, como antes).
+    #[test]
+    fn la_pasada_de_stat_deja_los_pendientes_en_orden(
+        estados in prop::collection::vec(
+            (
+                prop_oneof![
+                    1 => Just(EnDisco::Falta),
+                    1 => Just(EnDisco::OtroTam),
+                    1 => Just(EnDisco::Carpeta),
+                    3 => Just(EnDisco::Bien),
+                ],
+                any::<bool>(),
+                any::<bool>(),
+            ),
+            0..300,
+        ),
+        concurrencia in 0usize..40,
+        completo in any::<bool>(),
+    ) {
+        let verify = if completo { Verify::Full } else { Verify::Size };
+        let dir = tempfile::tempdir().unwrap();
+        let hashear = completo && estados.iter().any(|&(_, _, con_sha1)| con_sha1);
+        let mut tasks = Vec::new();
+        let mut esperadas = Vec::new();
+        for (i, &(estado, con_tam, con_sha1)) in estados.iter().enumerate() {
+            let dest = dir.path().join(format!("o/{:02}/f{i}", i % 7));
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            match estado {
+                EnDisco::Falta => {}
+                EnDisco::OtroTam => std::fs::write(&dest, b"demasiado largo").unwrap(),
+                EnDisco::Carpeta => std::fs::create_dir_all(&dest).unwrap(),
+                EnDisco::Bien => std::fs::write(&dest, b"xxxxx").unwrap(),
+            }
+            let task = DownloadTask {
+                url: format!("http://127.0.0.1:9/f{i}"),
+                dest,
+                sha1: con_sha1.then(|| sha1_de(b"xxxxx")),
+                size: con_tam.then_some(5),
+            };
+            // Sin tamaño conocido, un archivo de otro tamaño vale.
+            let por_stat = match estado {
+                EnDisco::Bien => true,
+                EnDisco::OtroTam => !con_tam,
+                EnDisco::Falta | EnDisco::Carpeta => false,
+            };
+            if !por_stat || hashear {
+                esperadas.push(task.clone());
+            }
+            tasks.push(task);
+        }
+        let mut avisos = Vec::new();
+        let pendientes = rt()
+            .block_on(pendientes_por_stat(tasks.clone(), concurrencia, verify, |n| avisos.push(n)))
+            .unwrap();
+        prop_assert_eq!(&pendientes, &esperadas);
+        prop_assert!(avisos.iter().all(|&n| n > 0), "{:?}", avisos);
+        prop_assert_eq!(
+            avisos.iter().sum::<u64>(),
+            (tasks.len() - esperadas.len()) as u64
+        );
+    }
+}

@@ -389,7 +389,7 @@ impl ContentActions for Recorder {
     fn load_releases(&self) {
         self.push("releases".into());
     }
-    fn load_icon(&self, url: &str) {
+    fn load_icon(&self, url: &str, _scale: f32) {
         self.push(format!("icon {url}"));
     }
     fn pick_modpack(&self, _: &str) {
@@ -450,8 +450,6 @@ impl crate::controller::Actions for Recorder {
     fn play(&self, id: &str) {
         self.push(format!("play {id}"));
     }
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }
@@ -519,8 +517,8 @@ impl SettingsActions for Recorder {
     fn list_java(&self) {
         self.push("java".into());
     }
-    fn install_java(&self, major: u32) {
-        self.push(format!("install-java {major}"));
+    fn install_java(&self, major: u32, task_id: u64) {
+        self.push(format!("install-java {major} #{task_id}"));
     }
     fn load_autostart(&self) {
         self.push("autostart?".into());

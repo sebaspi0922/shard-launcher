@@ -20,7 +20,7 @@ use super::metadata::{JarMeta, ModMeta};
 use super::resolve::read_mods_dir;
 use super::{Category, Diagnosis, FixAction, Severity, list_mods};
 use crate::events::Event;
-use crate::fsutil::{read_json, write_json};
+use crate::fsutil::{blocking, read_json, write_atomic, write_json};
 use crate::launch::LaunchOptions;
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -268,6 +268,48 @@ struct Snapshot {
     /// Proceso que hace la bisección: mientras viva, nadie más la restaura.
     #[serde(default)]
     pid: Option<u32>,
+    /// Lo que no existía al empezar (`options*.txt`, `config`): lo que el
+    /// juego cree durante las pruebas se borra al restaurar.
+    #[serde(default)]
+    absent: Vec<String>,
+}
+
+/// Marca una instancia como «en bisección» en este proceso mientras viva.
+struct Activa {
+    core: Core,
+    instance_id: String,
+}
+
+impl Activa {
+    fn marcar(core: &Core, instance_id: &str) -> Result<Self> {
+        let nueva = core
+            .inner
+            .bisecting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(instance_id.to_owned());
+        if !nueva {
+            return Err(Error::InvalidInput(
+                "hay una bisección en curso en esta instancia; espera a que termine o cancélala"
+                    .into(),
+            ));
+        }
+        Ok(Self {
+            core: core.clone(),
+            instance_id: instance_id.to_owned(),
+        })
+    }
+}
+
+impl Drop for Activa {
+    fn drop(&mut self) {
+        self.core
+            .inner
+            .bisecting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.instance_id);
+    }
 }
 
 /// `true` si el proceso que guardó la instantánea sigue vivo (y no es otro
@@ -286,11 +328,18 @@ fn owner_alive(snap: &Snapshot) -> bool {
         .is_some_and(|p| p.start_time() as i64 <= snap.created_at)
 }
 
+/// Copia `from` sobre `to` sin dejar `to` a medias: lo escribe en un temporal y
+/// lo renombra (como el resto de ajustes que el juego lee al arrancar).
+async fn copy_atomic(from: &Path, to: &Path) -> Result<()> {
+    let bytes = tokio::fs::read(from)
+        .await
+        .map_err(|e| Error::io(from, e))?;
+    write_atomic(to, &bytes).await
+}
+
 async fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     let (from, to) = (from.to_path_buf(), to.to_path_buf());
-    tokio::task::spawn_blocking(move || copy_dir_sync(&from, &to))
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+    blocking(move || copy_dir_sync(&from, &to)).await
 }
 
 fn copy_dir_sync(from: &Path, to: &Path) -> Result<()> {
@@ -370,7 +419,19 @@ impl Core {
         let Some(snap) = read_json::<Snapshot>(&dir.join("state.json")).await? else {
             return Ok(PendingBisect::None);
         };
-        if owner_alive(&snap) {
+        // Si la guardó este mismo proceso, solo está en curso mientras su
+        // bisección viva: si no pudo restaurarse (un jar bloqueado, por
+        // ejemplo), la app, que sigue viva, no puede quedarse sin lanzar.
+        let en_curso = if snap.pid == Some(std::process::id()) {
+            self.inner
+                .bisecting
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(instance_id)
+        } else {
+            owner_alive(&snap)
+        };
+        if en_curso {
             return Err(Error::InvalidInput(format!(
                 "hay una bisección en curso en esta instancia (proceso {}); espera a que termine o cancélala",
                 snap.pid.unwrap_or_default()
@@ -405,15 +466,25 @@ impl Core {
         for f in SNAPSHOT_FILES {
             let saved = dir.join(f);
             if tokio::fs::try_exists(&saved).await.unwrap_or(false) {
-                tokio::fs::copy(&saved, game_dir.join(f))
-                    .await
-                    .map_err(|e| Error::io(&saved, e))?;
+                copy_atomic(&saved, &game_dir.join(f)).await?;
             }
         }
         let saved_config = dir.join("config");
         if tokio::fs::try_exists(&saved_config).await.unwrap_or(false) {
             remove_dir_if_exists(&game_dir.join("config")).await?;
             copy_dir(&saved_config, &game_dir.join("config")).await?;
+        }
+        for f in &snap.absent {
+            // Solo los nombres que se guardan: nada de rutas del estado en disco.
+            if f == "config" {
+                remove_dir_if_exists(&game_dir.join("config")).await?;
+            } else if SNAPSHOT_FILES.contains(&f.as_str()) {
+                match tokio::fs::remove_file(game_dir.join(f)).await {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(Error::io(game_dir.join(f), e)),
+                }
+            }
         }
         remove_dir_if_exists(&dir).await?;
         Ok(true)
@@ -426,17 +497,22 @@ impl Core {
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| Error::io(&dir, e))?;
+        let mut absent = Vec::new();
         for f in SNAPSHOT_FILES {
             let src = game_dir.join(f);
             if tokio::fs::try_exists(&src).await.unwrap_or(false) {
                 tokio::fs::copy(&src, dir.join(f))
                     .await
                     .map_err(|e| Error::io(&src, e))?;
+            } else {
+                absent.push(f.to_owned());
             }
         }
         let config = game_dir.join("config");
         if tokio::fs::try_exists(&config).await.unwrap_or(false) {
             copy_dir(&config, &dir.join("config")).await?;
+        } else {
+            absent.push("config".to_owned());
         }
         // El estado se escribe al final: si existe, la instantánea está completa.
         write_json(
@@ -445,6 +521,7 @@ impl Core {
                 enabled: enabled.to_vec(),
                 created_at: crate::fsutil::now_secs(),
                 pid: Some(std::process::id()),
+                absent,
             },
         )
         .await
@@ -488,6 +565,7 @@ impl Core {
             )));
         }
         let deps = dependency_map(&read_mods_dir(&mods_dir).await?);
+        let _activa = Activa::marcar(self, &inst.id)?;
         self.take_bisect_snapshot(&inst.id, &enabled).await?;
 
         let snap_dir = self.bisect_dir(&inst.id)?;
@@ -496,9 +574,7 @@ impl Core {
             for f in SNAPSHOT_FILES {
                 let saved = snap_dir.join(f);
                 if tokio::fs::try_exists(&saved).await.unwrap_or(false) {
-                    tokio::fs::copy(&saved, game_dir.join(f))
-                        .await
-                        .map_err(|e| Error::io(&saved, e))?;
+                    copy_atomic(&saved, &game_dir.join(f)).await?;
                 }
             }
             set_enabled(&mods_dir, &enabled, set).await?;
@@ -688,5 +764,7 @@ fn outcome_diagnosis(outcome: &BisectOutcome) -> Option<Diagnosis> {
     }
 }
 
+#[cfg(test)]
+mod props;
 #[cfg(test)]
 mod tests;

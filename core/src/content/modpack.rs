@@ -14,6 +14,7 @@ use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{DownloadTask, Verify, download_all, download_one};
 use crate::events::{Event, ProgressUnit};
+use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use crate::paths::{safe_join, single_segment};
@@ -28,6 +29,8 @@ pub const MRPACK_HOSTS: &[&str] = &[
 ];
 /// Dominios de los que se aceptan descargas de un modpack de CurseForge.
 pub const CURSEFORGE_HOST_SUFFIXES: &[&str] = &["forgecdn.net", "curseforge.com"];
+/// Servidor del que Modrinth sirve los archivos de sus versiones.
+pub const MODRINTH_FILE_HOSTS: &[&str] = &["cdn.modrinth.com"];
 
 /// Máximo de bytes que se leen de `modrinth.index.json` / `manifest.json`.
 const MAX_INDEX_BYTES: u64 = 32 * 1024 * 1024;
@@ -355,12 +358,6 @@ async fn prune_pack_cache(dir: &Path) {
     }
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
-}
-
 impl Content {
     fn host_allowed(&self, url: &str, exact: &[&str], suffixes: &[&str]) -> bool {
         let Ok(u) = url::Url::parse(url) else {
@@ -381,6 +378,36 @@ impl Content {
                 || suffixes
                     .iter()
                     .any(|s| host == *s || host.ends_with(&format!(".{s}"))))
+    }
+
+    /// Si un archivo de `source` se puede bajar de `url`: por https y de un
+    /// servidor de esa fuente. Si no, el motivo con el servidor, para poder
+    /// ampliar la lista si resulta ser uno legítimo.
+    pub(crate) fn check_origin(
+        &self,
+        source: Source,
+        url: &str,
+    ) -> std::result::Result<(), String> {
+        let (ok, fuente) = match source {
+            Source::Modrinth => (self.host_allowed(url, MODRINTH_FILE_HOSTS, &[]), "Modrinth"),
+            Source::CurseForge => (
+                self.host_allowed(url, &[], CURSEFORGE_HOST_SUFFIXES),
+                "CurseForge",
+            ),
+        };
+        if ok {
+            return Ok(());
+        }
+        let donde = match url::Url::parse(url) {
+            Ok(u) => match u.host_str() {
+                Some(h) => format!("{}://{}", u.scheme(), h.to_ascii_lowercase()),
+                None => format!("{}:", u.scheme()),
+            },
+            Err(_) => "URL no válida".into(),
+        };
+        Err(format!(
+            "la descarga no es por https de un servidor de {fuente} ({donde})"
+        ))
     }
 
     /// Trae el modpack a disco: una ruta se usa tal cual; una URL se descarga a
@@ -497,16 +524,48 @@ impl Content {
         })
     }
 
-    /// Instala un `.mrpack` (ruta o URL) en una instancia nueva.
-    pub async fn install_mrpack(
+    /// Esqueleto común a los dos formatos: crea la instancia del plan, instala
+    /// (`armar` da las descargas y las entradas de `content.json` desde los
+    /// archivos planeados) y, si algo falla, la descarta entera.
+    async fn run_pack_install<T>(
         &self,
-        source: &str,
-        name: Option<String>,
+        plan: PackPlan<T>,
+        pack: &Path,
+        override_prefixes: Vec<String>,
+        armar: impl FnOnce(&Path, &[T]) -> Result<(Vec<DownloadTask>, Vec<(String, ContentFile)>)>,
     ) -> Result<ModpackInstall> {
-        let pack = self.fetch_pack(source).await?;
-        let r = self.install_mrpack_file(pack.path.clone(), name).await;
-        pack.done().await;
-        r
+        let PackPlan {
+            name,
+            game,
+            files: planned,
+            warnings,
+        } = plan;
+        let instance = self
+            .core
+            .create_instance(NewInstance { name, game })
+            .await?;
+        let game_dir = self.core.instance_game_dir(&instance.id)?;
+
+        let result = async {
+            let (tasks, entries) = armar(&game_dir, &planned)?;
+            self.finish_pack(&instance, pack, tasks, entries, override_prefixes)
+                .await
+        }
+        .await;
+
+        match result {
+            Ok((downloaded, overrides)) => Ok(ModpackInstall {
+                instance,
+                files_total: planned.len(),
+                files_downloaded: downloaded,
+                overrides_extracted: overrides,
+                warnings,
+            }),
+            Err(e) => {
+                self.discard_instance(&instance.id).await;
+                Err(e)
+            }
+        }
     }
 
     async fn install_mrpack_file(
@@ -514,29 +573,16 @@ impl Content {
         pack: PathBuf,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
-        let PackPlan {
-            name: display_name,
-            game,
-            files: planned,
-            warnings,
-        } = self.plan_mrpack(&pack, name).await?;
-        let instance = self
-            .core
-            .create_instance(NewInstance {
-                name: display_name,
-                game,
-            })
-            .await?;
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
-
-        let result = async {
+        let plan = self.plan_mrpack(&pack, name).await?;
+        let prefixes = vec!["overrides".to_owned(), "client-overrides".to_owned()];
+        self.run_pack_install(plan, &pack, prefixes, |game_dir, planned| {
             let mut tasks = Vec::new();
             let mut entries: Vec<(String, ContentFile)> = Vec::new();
-            for (path, f, url) in &planned {
+            for (path, f, url) in planned {
                 let sha1 = f.hashes.get("sha1").cloned();
                 tasks.push(DownloadTask {
                     url: url.clone(),
-                    dest: safe_join(&game_dir, path)?,
+                    dest: safe_join(game_dir, path)?,
                     sha1: sha1.clone(),
                     size: f.file_size,
                 });
@@ -563,25 +609,9 @@ impl Content {
                     ));
                 }
             }
-            let prefixes = vec!["overrides".to_owned(), "client-overrides".to_owned()];
-            self.finish_pack(&instance, &pack, tasks, entries, prefixes)
-                .await
-        }
-        .await;
-
-        match result {
-            Ok((downloaded, overrides)) => Ok(ModpackInstall {
-                instance,
-                files_total: planned.len(),
-                files_downloaded: downloaded,
-                overrides_extracted: overrides,
-                warnings,
-            }),
-            Err(e) => {
-                self.discard_instance(&instance.id).await;
-                Err(e)
-            }
-        }
+            Ok((tasks, entries))
+        })
+        .await
     }
 
     /// Instala un modpack de CurseForge (zip con `manifest.json`). Necesita la clave de API.
@@ -590,33 +620,15 @@ impl Content {
         path: &Path,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
-        let pack = path.to_path_buf();
-        let (
-            PackPlan {
-                name: display_name,
-                game,
-                files: planned,
-                warnings,
-            },
-            overrides_dir,
-        ) = self.plan_curseforge(path, name).await?;
-        let instance = self
-            .core
-            .create_instance(NewInstance {
-                name: display_name,
-                game,
-            })
-            .await?;
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
-
-        let result = async {
+        let (plan, overrides_dir) = self.plan_curseforge(path, name).await?;
+        self.run_pack_install(plan, path, vec![overrides_dir], |game_dir, planned| {
             let mut tasks = Vec::new();
             let mut entries = Vec::new();
-            for (rel, version, project) in &planned {
+            for (rel, version, project) in planned {
                 let file = version.primary_file().expect("comprobado antes");
                 tasks.push(DownloadTask {
                     url: file.url.clone(),
-                    dest: safe_join(&game_dir, rel)?,
+                    dest: safe_join(game_dir, rel)?,
                     sha1: file.sha1.clone(),
                     size: (file.size > 0).then_some(file.size),
                 });
@@ -639,30 +651,9 @@ impl Content {
                     ));
                 }
             }
-            self.finish_pack(
-                &instance,
-                &pack,
-                tasks,
-                entries,
-                vec![overrides_dir.clone()],
-            )
-            .await
-        }
-        .await;
-
-        match result {
-            Ok((downloaded, overrides)) => Ok(ModpackInstall {
-                instance,
-                files_total: planned.len(),
-                files_downloaded: downloaded,
-                overrides_extracted: overrides,
-                warnings,
-            }),
-            Err(e) => {
-                self.discard_instance(&instance.id).await;
-                Err(e)
-            }
-        }
+            Ok((tasks, entries))
+        })
+        .await
     }
 
     /// Lee y valida un `.mrpack` sin crear nada.
@@ -857,11 +848,8 @@ impl Content {
                     ));
                     continue;
                 };
-                if !self.host_allowed(&file.url, &[], CURSEFORGE_HOST_SUFFIXES) {
-                    warnings.push(format!(
-                        "{}: se omite, la descarga no es de un servidor de CurseForge",
-                        file.filename
-                    ));
+                if let Err(motivo) = self.check_origin(Source::CurseForge, &file.url) {
+                    warnings.push(format!("{}: se omite, {motivo}", file.filename));
                     continue;
                 }
                 if file.fallback_url {

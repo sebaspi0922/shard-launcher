@@ -86,9 +86,14 @@ impl Core {
             .unwrap_or_default())
     }
 
-    /// Busca por identificador local, prefijo o nombre exacto.
+    /// Busca por identificador local exacto, nombre exacto o prefijo de
+    /// identificador. El id exacto gana al nombre: el servidor de Shard pone
+    /// los nombres y uno puede coincidir con el id de otra cuenta.
     pub async fn find_account(&self, query: &str) -> Result<Account> {
         let file = self.accounts().await?;
+        if let Some(a) = file.find(query) {
+            return Ok(a.clone());
+        }
         let q = query.replace('-', "").to_lowercase();
         let by_name: Vec<_> = file
             .accounts
@@ -510,3 +515,6 @@ impl Core {
         mc::hide_cape(self.http(), &self.inner.endpoints, &token).await
     }
 }
+
+#[cfg(test)]
+mod props;
