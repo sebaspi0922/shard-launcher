@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# Weston headless con el renderer GL (usa la GPU, no necesita sesión ni
-# pantalla) a 144 Hz. Sirve para medir con la GPU real sin tocar la sesión
-# gráfica de nadie.
+# Weston headless (no necesita sesión ni pantalla) a 144 Hz. Por defecto con
+# el renderer GL, que usa la GPU: sirve para medir con la GPU real sin tocar
+# la sesión gráfica de nadie.
 #
 #   tools/medir-renderers/weston-headless.sh SOCKET [ancho alto]
+#
+# Variables:
+#   WESTON_RENDERER   gl (por defecto) o pixman (por CPU, sin GPU ni EGL).
+#   WESTON_XWAYLAND   1 arranca también Xwayland (para xdotool, glxinfo o
+#                     juegos X11); el `:N` que toma sale en el log de weston
+#                     («xwayland: … display :N» o «DISPLAY=:N»).
 #
 # Usa el `weston` del sistema. Si no está instalado y no hay permiso para
 # instalarlo, baja el paquete, verifica su firma y extráelo en una carpeta;
@@ -33,5 +39,9 @@ startup-animation=none
 close-animation=none
 focus-animation=none
 EOF
-exec "$weston" --config="$ini" --socket="$sock" --backend=headless --renderer=gl \
-    --width="$w" --height="$h" --refresh-rate=144000 --shell=desktop
+renderer=${WESTON_RENDERER:-gl}
+case $renderer in gl|pixman) ;; *) echo "WESTON_RENDERER debe ser gl o pixman, no «$renderer»" >&2; exit 2 ;; esac
+extra=()
+[ "${WESTON_XWAYLAND:-0}" = 1 ] && extra+=(--xwayland)
+exec "$weston" --config="$ini" --socket="$sock" --backend=headless --renderer="$renderer" \
+    --width="$w" --height="$h" --refresh-rate=144000 --shell=desktop ${extra[@]+"${extra[@]}"}

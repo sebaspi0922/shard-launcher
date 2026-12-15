@@ -225,16 +225,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Skins.
 pub fn post(f: impl FnOnce(&Skins) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        SKINS.with(|c| {
-            if let Some(s) = c.borrow().as_ref() {
-                f(s);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SKINS, move |x| f(x));
 }
 
 /// Clave de la última imagen pintada por vista.
@@ -610,8 +601,8 @@ impl Skins {
         {
             return img.clone();
         }
-        let px = skin_mesh::render(&skin, cape.as_deref(), m.slim(), cam, w as f64, h as f64, scale, shadow);
-        let img = image(&px);
+        // Se pinta directo en el búfer de la imagen, sin copiarlo después.
+        let img = Image::from_rgba8(skin_mesh::render_buffer(&skin, cape.as_deref(), m.slim(), cam, w as f64, h as f64, scale, shadow));
         self.renders.borrow_mut().insert(slot, (key, img.clone()));
         img
     }

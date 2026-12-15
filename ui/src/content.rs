@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
-use crate::controller::Controller;
+use crate::controller::{Controller, sync};
 use crate::errors::Failure;
 use crate::instances::Record;
 use crate::{
@@ -244,14 +244,6 @@ impl Search {
     }
 }
 
-/// `NumberFormat.compact` (es/en) para cualquier número.
-pub fn compact(lang: &str, n: u64) -> String {
-    crate::home::compact(lang, n)
-}
-
-const MONTHS_ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
-const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /// `formatDate` (DateFormat.yMMMd) de una fecha ISO: «7 oct 2026» o
 /// «Oct 7, 2026». Solo mira la fecha (como `DateTime.tryParse`, sin pasar a
 /// hora local). `None` si no se entiende.
@@ -262,26 +254,7 @@ pub fn format_date(lang: &str, iso: &str) -> Option<String> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }
-    Some(if lang == "es" { format!("{day} {} {y}", MONTHS_ES[m - 1]) } else { format!("{} {day}, {y}", MONTHS_EN[m - 1]) })
-}
-
-/// `formatBytes`: «512 B», «12 KB», «1,1 MB», «2 GB».
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    let b = bytes as f64;
-    let one = |v: f64| {
-        let s = format!("{:.1}", (v * 10.0).round() / 10.0);
-        let s = s.strip_suffix(".0").unwrap_or(&s).to_owned();
-        if lang == "es" { s.replace('.', ",") } else { s }
-    };
-    if b < 1024.0 {
-        format!("{bytes} B")
-    } else if b < 1024.0 * 1024.0 {
-        format!("{} KB", (b / 1024.0).round())
-    } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{} MB", one(b / (1024.0 * 1024.0)))
-    } else {
-        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
-    }
+    Some(if lang == "es" { format!("{day} {} {y}", i18n::MONTHS_ES[m - 1]) } else { format!("{} {day}, {y}", i18n::MONTHS_EN[m - 1]) })
 }
 
 /// `loaderName` (format.dart).
@@ -329,7 +302,7 @@ pub fn version_meta(lang: &str, v: &Version) -> String {
         parts.push(d);
     }
     if v.file_size > 0 {
-        parts.push(format_bytes(lang, v.file_size));
+        parts.push(i18n::format_bytes(lang, v.file_size));
     }
     parts.join("  ·  ")
 }
@@ -342,7 +315,7 @@ pub fn message(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
     let mut rest = src.as_str();
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
-        let Some(close) = matching(rest, open) else { break };
+        let Ok(close) = crate::arb::matching(rest, open) else { break };
         let inner = &rest[open + 1..close];
         let name = inner.split(',').next().unwrap_or("").trim();
         let value = args.iter().find(|(k, _)| *k == name).map(|(_, v)| *v).unwrap_or("");
@@ -360,30 +333,13 @@ pub fn message(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
-fn matching(s: &str, open: usize) -> Option<usize> {
-    let mut depth = 0;
-    for (i, ch) in s[open..].char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(open + i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Texto del caso que toca en `=1{…} other{…}`.
 fn plural_case(cases: &str, n: i64) -> &str {
     let mut found: HashMap<&str, &str> = HashMap::new();
     let mut rest = cases;
     while let Some(open) = rest.find('{') {
         let sel = rest[..open].trim();
-        let Some(close) = matching(rest, open) else { break };
+        let Ok(close) = crate::arb::matching(rest, open) else { break };
         found.insert(sel, &rest[open + 1..close]);
         rest = &rest[close + 1..];
     }
@@ -486,19 +442,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Contenido.
 pub fn post(f: impl FnOnce(&Content) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CONTENT, move |x| f(x));
 }
 
 /// `f` con el controlador, ya en el hilo de la UI (si existe).
 pub fn with(f: impl FnOnce(&Content)) {
-    CONTENT.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&CONTENT, |x| f(x));
 }
 
 // --- Controlador (hilo de la UI) -----------------------------------------
@@ -576,10 +525,6 @@ pub struct Content {
     versions: Rc<VecModel<SheetVersion>>,
 }
 
-fn color(c: art::Rgba) -> slint::Color {
-    slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
-}
-
 /// Icono de instancia (iniciales y degradado) para la UI.
 pub fn instance_badge(r: &Record) -> InstanceItem {
     let (from, to) = art::icon_colors(&r.id);
@@ -589,8 +534,8 @@ pub fn instance_badge(r: &Record) -> InstanceItem {
         mc: r.mc.as_str().into(),
         loader: r.loader.as_str().into(),
         initials: art::initials(&r.name).into(),
-        icon_from: color(from),
-        icon_to: color(to),
+        icon_from: from.into(),
+        icon_to: to.into(),
         launch: LaunchState::default(),
         ..Default::default()
     }
@@ -604,8 +549,8 @@ pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
         label: r.name.as_str().into(),
         subtitle: version_line(lang, &r.mc, &r.loader).into(),
         lead_initials: art::initials(&r.name).into(),
-        lead_from: color(from),
-        lead_to: color(to),
+        lead_from: from.into(),
+        lead_to: to.into(),
         ..Default::default()
     }
 }
@@ -689,44 +634,34 @@ impl Content {
         let st = ui.global::<ContentState>();
         st.set_items(ModelRc::from(me.items.clone()));
         st.set_sheet_versions(ModelRc::from(me.versions.clone()));
-        macro_rules! on {
-            ($obj:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                $obj.$set(move |$($arg),*| {
-                    if let Some($c) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(st, on_shown, |c| c.shown());
-        on!(st, on_source_changed, |c, v| c.update_filters(|f| f.source = v.to_string(), false));
-        on!(st, on_kind_changed, |c, v| c.update_filters(|f| f.kind = v.to_string(), false));
-        on!(st, on_mc_changed, |c, v| c.update_filters(|f| f.mc = Some(v.to_string()).filter(|s| !s.is_empty()), false));
-        on!(st, on_loader_changed, |c, v| c.update_filters(|f| f.loader = Some(v.to_string()).filter(|s| !s.is_empty()), false));
-        on!(st, on_sort_changed, |c, v| c.update_filters(|f| f.sort = v.to_string(), false));
-        on!(st, on_text_edited, |c, v| c.update_filters(|f| f.text = v.to_string(), true));
-        on!(st, on_retry, |c| c.retry());
-        on!(st, on_load_more, |c| c.load_more());
-        on!(st, on_scrolled, |c, after| {
+        on!(me, st, on_shown, |c| c.shown());
+        on!(me, st, on_source_changed, |c, v| c.update_filters(|f| f.source = v.to_string(), false));
+        on!(me, st, on_kind_changed, |c, v| c.update_filters(|f| f.kind = v.to_string(), false));
+        on!(me, st, on_mc_changed, |c, v| c.update_filters(|f| f.mc = Some(v.to_string()).filter(|s| !s.is_empty()), false));
+        on!(me, st, on_loader_changed, |c, v| c.update_filters(|f| f.loader = Some(v.to_string()).filter(|s| !s.is_empty()), false));
+        on!(me, st, on_sort_changed, |c, v| c.update_filters(|f| f.sort = v.to_string(), false));
+        on!(me, st, on_text_edited, |c, v| c.update_filters(|f| f.text = v.to_string(), true));
+        on!(me, st, on_retry, |c| c.retry());
+        on!(me, st, on_load_more, |c| c.load_more());
+        on!(me, st, on_scrolled, |c, after| {
             if after < LOAD_MORE_PX {
                 c.load_more()
             }
         });
-        on!(st, on_open, |c, id| c.open_sheet(&id));
-        on!(st, on_install, |c, id| c.install_from_card(&id));
-        on!(st, on_import_modpack, |c| c.open_modpack(None, ""));
-        on!(st, on_back_to_instance, |c| c.back_to_instance());
-        on!(st, on_clear_target, |c| c.clear_target());
-        on!(st, on_sheet_close, |c| c.close_sheet());
-        on!(st, on_sheet_pick_instance, |c, id| c.sheet_instance(&id));
-        on!(st, on_sheet_pick_world, |c, w| c.sheet_world(&w));
-        on!(st, on_sheet_install, |c, v| c.sheet_install(&v));
-        on!(st, on_modpack_from, |c, url| c.modpack_from(url));
-        on!(st, on_modpack_pick, |c| c.actions.pick_modpack(&i18n::text(&c.lang(), "modpackFiles")));
-        on!(st, on_modpack_install, |c, url, name| c.modpack_install(&url, &name));
-        on!(st, on_modpack_close, |c| c.modpack_close());
-        on!(st, on_modpack_open_instance, |c| c.modpack_open_instance());
+        on!(me, st, on_open, |c, id| c.open_sheet(&id));
+        on!(me, st, on_install, |c, id| c.install_from_card(&id));
+        on!(me, st, on_import_modpack, |c| c.open_modpack(None, ""));
+        on!(me, st, on_back_to_instance, |c| c.back_to_instance());
+        on!(me, st, on_clear_target, |c| c.clear_target());
+        on!(me, st, on_sheet_close, |c| c.close_sheet());
+        on!(me, st, on_sheet_pick_instance, |c, id| c.sheet_instance(&id));
+        on!(me, st, on_sheet_pick_world, |c, w| c.sheet_world(&w));
+        on!(me, st, on_sheet_install, |c, v| c.sheet_install(&v));
+        on!(me, st, on_modpack_from, |c, url| c.modpack_from(url));
+        on!(me, st, on_modpack_pick, |c| c.actions.pick_modpack(&i18n::text(&c.lang(), "modpackFiles")));
+        on!(me, st, on_modpack_install, |c, url, name| c.modpack_install(&url, &name));
+        on!(me, st, on_modpack_close, |c| c.modpack_close());
+        on!(me, st, on_modpack_open_instance, |c| c.modpack_open_instance());
         me.refresh();
         me
     }
@@ -760,6 +695,7 @@ impl Content {
 
     fn fetch(&self, generation: u64, offset: u32) {
         let f = self.search.borrow().filters.clone();
+        crate::stamp!("search_fetch", "gen={generation} offset={offset} q={}", f.text.chars().count());
         self.actions.search(&f, offset, generation);
     }
 
@@ -777,6 +713,7 @@ impl Content {
         }
         let generation = self.search.borrow_mut().set_filters(f);
         let Some(g) = generation else { return };
+        crate::stamp!("search_filters", "gen={g} debounce={}", u8::from(debounce));
         if let Some(ui) = self.ui() {
             let st = ui.global::<ContentState>();
             st.set_scroll_serial(st.get_scroll_serial() + 1);
@@ -823,8 +760,19 @@ impl Content {
 
     /// Respuesta de [`ContentActions::search`].
     pub fn page(&self, generation: u64, result: Result<Page, Failure>) {
+        crate::stamp!(
+            "search_page",
+            "gen={generation} vigente={} ok={} n={}",
+            u8::from(self.search.borrow().generation() == generation),
+            u8::from(result.is_ok()),
+            result.as_ref().map_or(0, |p| p.items.len())
+        );
         if self.search.borrow_mut().page(generation, result) {
             self.request_icons();
+            // Todos los iconos ya estaban en memoria: no hay nada que esperar.
+            if crate::timing::enabled() && self.icons_pending() == 0 {
+                crate::stamp!("search_icons_done", "cache=1");
+            }
             self.refresh();
         }
     }
@@ -1217,6 +1165,11 @@ impl Content {
 
     // --- Iconos ---
 
+    /// Iconos pedidos que aún no llegaron (solo para los sellos de `timing`).
+    fn icons_pending(&self) -> usize {
+        self.icons.borrow().values().filter(|i| i.as_ref().is_some_and(|i| i.source.is_none())).count()
+    }
+
     fn request_icons(&self) {
         let mut urls: Vec<String> = self.search.borrow().items.iter().filter_map(|p| p.icon_url.clone()).collect();
         if let Some(s) = self.sheet.borrow().as_ref()
@@ -1236,6 +1189,9 @@ impl Content {
     /// Resultado de [`ContentActions::load_icon`] (`None` = sin icono).
     pub fn icon_loaded(&self, url: &str, icon: Option<Rgba>) {
         self.icons.borrow_mut().insert(url.into(), icon.map(|i| Icon { source: Some(i), scaled: HashMap::new() }));
+        if crate::timing::enabled() && self.icons_pending() == 0 {
+            crate::stamp!("search_icons_done", "cache=0 n={}", self.icons.borrow().len());
+        }
         self.refresh();
     }
 
@@ -1262,15 +1218,15 @@ impl Content {
             title: p.title.as_str().into(),
             author: p.author.as_deref().map(|a| message(lang, "byAuthor", &[("author", a)])).unwrap_or_default().into(),
             description: p.description.as_str().into(),
-            downloads: compact(lang, p.downloads).into(),
-            follows: compact(lang, p.follows).into(),
+            downloads: crate::home::compact(lang, p.downloads).into(),
+            follows: crate::home::compact(lang, p.follows).into(),
             cat1: p.categories.first().cloned().unwrap_or_default().into(),
             cat2: p.categories.get(1).cloned().unwrap_or_default().into(),
             has_icon: icon.is_some(),
             icon: icon.unwrap_or_default(),
             initials: art::initials(&p.title).into(),
-            icon_from: color(from),
-            icon_to: color(to),
+            icon_from: from.into(),
+            icon_to: to.into(),
             installed: installed.contains(&p.id),
             busy: self.busy.borrow().contains(&p.id),
             pack: p.kind() == "modpack",
@@ -1465,20 +1421,6 @@ impl Content {
     }
 }
 
-/// Copia `new` en `model` tocando solo las filas que cambian.
-fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
-    use slint::Model as _;
-    if model.row_count() != new.len() {
-        model.set_vec(new);
-        return;
-    }
-    for (i, row) in new.into_iter().enumerate() {
-        if model.row_data(i).as_ref() != Some(&row) {
-            model.set_row_data(i, row);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1548,19 +1490,11 @@ mod tests {
     }
 
     #[test]
-    fn fechas_y_tamanos_como_intl() {
+    fn fechas_como_intl() {
         assert_eq!(format_date("es", "2026-10-07T00:00:00.000").as_deref(), Some("7 oct 2026"));
         assert_eq!(format_date("es", "2026-09-15T00:00:00Z").as_deref(), Some("15 sept 2026"));
         assert_eq!(format_date("en", "2026-08-31").as_deref(), Some("Aug 31, 2026"));
         assert_eq!(format_date("es", "mañana"), None);
-        assert_eq!(format_bytes("es", 1_200_000), "1,1 MB");
-        assert_eq!(format_bytes("es", 1_080_000), "1 MB");
-        assert_eq!(format_bytes("en", 1_200_000), "1.1 MB");
-        assert_eq!(format_bytes("es", 500), "500 B");
-        assert_eq!(format_bytes("es", 12_400), "12 KB");
-        assert_eq!(compact("es", 98_400_000), "98,4\u{a0}M");
-        assert_eq!(compact("es", 1_093_333), "1,09\u{a0}M");
-        assert_eq!(compact("es", 568_888), "569\u{a0}mil");
     }
 
     #[test]

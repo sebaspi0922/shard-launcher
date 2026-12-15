@@ -161,6 +161,68 @@ fn validate_filename(name: &str) -> Result<()> {
     }
 }
 
+/// Dónde queda una actualización en disco, ya comprobada.
+struct UpdatePlan {
+    new_file: VersionFile,
+    old_disk: PathBuf,
+    /// Nombre de la entrada nueva en `content.json`.
+    new_entry_file: String,
+    new_active: PathBuf,
+    new_disk: PathBuf,
+    /// El archivo cambia de nombre (y hay que borrar el viejo).
+    renamed: bool,
+}
+
+/// Todo lo que se puede comprobar de una actualización sin tocar nada: que la
+/// versión nueva tenga un archivo admitido y que su destino no esté ocupado.
+async fn check_update(game_dir: &Path, update: &UpdateAvailable) -> Result<UpdatePlan> {
+    let new_file = update
+        .latest
+        .primary_file()
+        .cloned()
+        .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
+    validate_filename(&new_file.filename)?;
+
+    let old_active = content_path(game_dir, update.kind, &update.file)?;
+    let old_disk = if update.enabled {
+        old_active.clone()
+    } else {
+        disabled_path(&old_active)
+    };
+    let new_entry_file = match update.file.split_once('/') {
+        Some((world, _)) if update.kind == ContentKind::Datapack => {
+            format!("{world}/{}", new_file.filename)
+        }
+        _ => new_file.filename.clone(),
+    };
+    let new_active = content_path(game_dir, update.kind, &new_entry_file)?;
+    let new_disk = if update.enabled {
+        new_active.clone()
+    } else {
+        disabled_path(&new_active)
+    };
+    let renamed = new_disk != old_disk;
+    if renamed
+        && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
+            || tokio::fs::try_exists(&disabled_path(&new_active))
+                .await
+                .unwrap_or(false))
+    {
+        return Err(Error::InvalidInput(format!(
+            "no se puede actualizar: ya existe {}",
+            new_active.display()
+        )));
+    }
+    Ok(UpdatePlan {
+        new_file,
+        old_disk,
+        new_entry_file,
+        new_active,
+        new_disk,
+        renamed,
+    })
+}
+
 async fn check_dest(dest: &Path, expected_sha1: Option<&str>) -> Result<DestState> {
     for (path, disabled) in [(dest.to_path_buf(), false), (disabled_path(dest), true)] {
         if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
@@ -686,15 +748,69 @@ impl Content {
     }
 
     /// Actualiza un archivo; `None` si ya está al día o no es de Modrinth.
+    /// Hace antes un backup (solo si hay algo que actualizar) y falla sin tocar
+    /// nada si no se puede, p. ej. con el juego abierto.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
+        self.update_with_backup(instance, file, &mut None).await
+    }
+
+    /// Como `update`, para varias llamadas seguidas con un solo backup: lo crea
+    /// la primera que tenga algo que actualizar y las demás reutilizan `backup`.
+    pub async fn update_with_backup(
+        &self,
+        instance: &str,
+        file: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let updates = self.updates_for(&inst, vec![item]).await?;
-        match updates.first() {
-            Some(u) => Ok(Some(self.apply_update(&inst.id, u).await?)),
-            None => Ok(None),
+        let Some(u) = updates.first() else {
+            return Ok(None);
+        };
+        // Antes del backup: una actualización que no se puede aplicar no debe
+        // dejar un zip de la instancia entera.
+        check_update(&self.core.instance_game_dir(&inst.id)?, u).await?;
+        self.backup_once(&inst.id, "antes de actualizar contenido", backup)
+            .await?;
+        Ok(Some(self.apply_update(&inst.id, u).await?))
+    }
+
+    /// Backup manual completo antes de tocar archivos de la instancia; falla
+    /// (sin que se haya tocado nada) si no se puede, p. ej. con el juego abierto.
+    pub(crate) async fn backup_before(
+        &self,
+        instance_id: &str,
+        label: &str,
+    ) -> Result<BackupEntry> {
+        self.core
+            .create_backup(
+                instance_id,
+                BackupRequest {
+                    label: Some(label.into()),
+                    pinned: false,
+                    automatic: false,
+                },
+            )
+            .await
+    }
+
+    /// Deja en `backup` el de antes de tocar la instancia: lo hace si no hay
+    /// uno y, si ya viene hecho (se reutiliza), solo comprueba que el juego
+    /// siga cerrado, porque `create_backup` es lo que lo comprueba. Falla sin
+    /// que se haya tocado nada.
+    pub(crate) async fn backup_once(
+        &self,
+        instance_id: &str,
+        label: &str,
+        backup: &mut Option<BackupEntry>,
+    ) -> Result<()> {
+        if backup.is_some() {
+            return self.core.ensure_instance_stopped(instance_id).await;
         }
+        *backup = Some(self.backup_before(instance_id, label).await?);
+        Ok(())
     }
 
     /// Aplica todas las actualizaciones de la instancia con un backup antes
@@ -719,16 +835,14 @@ impl Content {
         if dry_run || report.updates.is_empty() {
             return Ok(report);
         }
+        // Antes del backup: una actualización que no se puede aplicar no debe
+        // dejar un zip de la instancia entera ni cambios a medias.
+        let game_dir = self.core.instance_game_dir(&inst.id)?;
+        for u in &report.updates {
+            check_update(&game_dir, u).await?;
+        }
         let made = backup.insert(
-            self.core
-                .create_backup(
-                    &inst.id,
-                    BackupRequest {
-                        label: Some("antes de actualizar contenido".into()),
-                        pinned: false,
-                        automatic: false,
-                    },
-                )
+            self.backup_before(&inst.id, "antes de actualizar contenido")
                 .await?,
         );
         report.backup = Some(made.clone());
@@ -738,8 +852,10 @@ impl Content {
         Ok(report)
     }
 
-    /// Descarga la versión nueva y sustituye el archivo y su entrada.
-    pub async fn apply_update(
+    /// Descarga la versión nueva y sustituye el archivo y su entrada. No hace
+    /// backup: solo `pub(crate)` para quien ya lo hizo (`update_with_backup`,
+    /// `apply_updates`, los arreglos del doctor).
+    pub(crate) async fn apply_update(
         &self,
         instance: &str,
         update: &UpdateAvailable,
@@ -747,43 +863,14 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index_path = self.index_path(&inst.id)?;
-        let new_file = update
-            .latest
-            .primary_file()
-            .cloned()
-            .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
-        validate_filename(&new_file.filename)?;
-
-        let old_active = content_path(&game_dir, update.kind, &update.file)?;
-        let old_disk = if update.enabled {
-            old_active.clone()
-        } else {
-            disabled_path(&old_active)
-        };
-        let new_entry_file = match update.file.split_once('/') {
-            Some((world, _)) if update.kind == ContentKind::Datapack => {
-                format!("{world}/{}", new_file.filename)
-            }
-            _ => new_file.filename.clone(),
-        };
-        let new_active = content_path(&game_dir, update.kind, &new_entry_file)?;
-        let new_disk = if update.enabled {
-            new_active.clone()
-        } else {
-            disabled_path(&new_active)
-        };
-        let renamed = new_disk != old_disk;
-        if renamed
-            && (tokio::fs::try_exists(&new_active).await.unwrap_or(false)
-                || tokio::fs::try_exists(&disabled_path(&new_active))
-                    .await
-                    .unwrap_or(false))
-        {
-            return Err(Error::InvalidInput(format!(
-                "no se puede actualizar: ya existe {}",
-                new_active.display()
-            )));
-        }
+        let UpdatePlan {
+            new_file,
+            old_disk,
+            new_entry_file,
+            new_active,
+            new_disk,
+            renamed,
+        } = check_update(&game_dir, update).await?;
 
         // Se descarga junto al destino y se renombra: nunca queda a medias.
         let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));

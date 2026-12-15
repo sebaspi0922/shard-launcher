@@ -18,6 +18,7 @@ use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::fixtures::Recorder;
 use crate::instance::{DetailEvent, InstanceDetail};
+use crate::settings::split_args;
 use crate::{InstSettingsState, InstanceTab, MainWindow, i18n};
 
 /// Ajustes globales que la pestaña muestra cuando la instancia usa los
@@ -34,11 +35,6 @@ impl Default for Globals {
     fn default() -> Self {
         Self { memory_mb: 4096, jvm_args: Vec::new(), total_mb: 0 }
     }
-}
-
-/// Argumentos de JVM separados por espacios (sin comillas), `splitArgs`.
-pub fn split_args(s: &str) -> Vec<String> {
-    s.split_whitespace().map(str::to_owned).collect()
 }
 
 /// Campo numérico: solo dígitos y como mucho 5 (`digitsOnly` +
@@ -145,16 +141,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
 pub fn post(f: impl FnOnce(&InstSettings) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        SETTINGS.with(|c| {
-            if let Some(s) = c.borrow().as_ref() {
-                f(s);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SETTINGS, move |x| f(x));
 }
 
 /// Instancia completa abierta en el detalle, si ya llegó.
@@ -439,8 +426,6 @@ mod tests {
 
     #[test]
     fn argumentos_y_digitos() {
-        assert_eq!(split_args("  -Xss2m   -XX:+UseG1GC\t-Dx=1 \n"), ["-Xss2m", "-XX:+UseG1GC", "-Dx=1"]);
-        assert!(split_args("   ").is_empty());
         assert_eq!(digits("1a9b20x"), "1920");
         assert_eq!(digits("1234567"), "12345");
         assert_eq!(digits(""), "");

@@ -125,10 +125,6 @@ fn phase_state(p: Phase) -> LaunchState {
     LaunchState { phase, done: done.min(i32::MAX as u64) as i32, total: total.min(i32::MAX as u64) as i32, progress }
 }
 
-fn color(c: art::Rgba) -> slint::Color {
-    slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
-}
-
 /// Copia `new` en `model` tocando solo las filas que cambian (así Slint no
 /// recrea las tarjetas y no se pierde el hover).
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
@@ -144,20 +140,8 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 }
 
 /// `{nombre}` → valor en un texto del ARB.
-fn fill(text: String, args: &[(&str, &str)]) -> String {
+pub(crate) fn fill(text: String, args: &[(&str, &str)]) -> String {
     args.iter().fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
-}
-
-/// Conecta un callback de Slint con el controlador (referencia débil).
-macro_rules! on {
-    ($ctl:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$ctl);
-        $st.$set(move |$($arg),*| {
-            if let Some($c) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Controller {
@@ -495,8 +479,10 @@ impl Controller {
     }
 
     pub fn set_instances(&self, list: Vec<Record>) {
+        let n = list.len();
         self.model.borrow_mut().set_all(list);
         self.refresh();
+        crate::timing::ready(n);
         // El nombre de la instancia del aviso puede haber llegado ahora.
         self.refresh_notices();
     }
@@ -522,6 +508,14 @@ impl Controller {
     pub fn restore_game(&self, id: &str, game_id: u64) {
         self.model.borrow_mut().launches.restore(id, game_id);
         self.refresh();
+    }
+
+    /// Instancias con una partida viva de otro proceso (ver `Launches::sync_external`).
+    /// Solo repinta si cambió algo: se llama cada pocos segundos para siempre.
+    pub fn sync_external_games(&self, running: &[String]) {
+        if self.model.borrow_mut().launches.sync_external(running) {
+            self.refresh();
+        }
     }
 
     /// Aviso breve abajo (SnackBar), 4 s.
@@ -588,11 +582,6 @@ impl Controller {
     pub fn home_instance_id(&self) -> Option<String> {
         let selected = self.selected.borrow().clone();
         home::home_instance(&self.model.borrow().all, selected.as_deref()).map(|r| r.id.clone())
-    }
-
-    /// Direcciones de los servidores rápidos (para el ping).
-    pub fn server_addresses(&self) -> Vec<String> {
-        self.servers.borrow().iter().flatten().map(|s| s.address.clone()).collect()
     }
 
     /// Preferencias de apariencia (`ui.json`).
@@ -686,8 +675,8 @@ impl Controller {
             playtime: r.playtime_seconds.min(i32::MAX as u64) as i32,
             last_ago: r.last_played.map(|t| (now - t).clamp(0, i32::MAX as i64) as i32).unwrap_or(-1),
             initials: art::initials(&r.name).into(),
-            icon_from: color(from),
-            icon_to: color(to),
+            icon_from: from.into(),
+            icon_to: to.into(),
             launch: phase_state(m.phase(&r.id)),
         }
     }
@@ -885,6 +874,28 @@ impl Controller {
         drop(m);
         if hero_changed {
             self.refresh_hero_art();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngSeed};
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(Config { cases: 256, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() })]
+
+        /// Lo que pinta la tarjeta: fracción de 0 a 1 (o -1 sin total) y bytes
+        /// que caben en el `int` de Slint, con cualquier `done` y `total`.
+        #[test]
+        fn el_progreso_pintado_es_una_fraccion_o_menos_uno(done in any::<u64>(), total in any::<u64>()) {
+            let s = phase_state(Phase::Downloading { done, total });
+            prop_assert!(s.progress == -1.0 || (0.0..=1.0).contains(&s.progress), "{}", s.progress);
+            prop_assert_eq!(s.progress == -1.0, total == 0);
+            prop_assert!(s.done >= 0 && s.total >= 0);
         }
     }
 }

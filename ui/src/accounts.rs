@@ -119,16 +119,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de cuentas.
 pub fn post(f: impl FnOnce(&Accounts) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        ACCOUNTS.with(|c| {
-            if let Some(a) = c.borrow().as_ref() {
-                f(a);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&ACCOUNTS, move |x| f(x));
 }
 
 /// Aviso de cuenta activa nueva (o de su cara).
@@ -341,7 +332,7 @@ impl Accounts {
             Ok(()) => self.actions.load(),
             Err(f) => {
                 tracing::warn!(detail = %f.detail, "no se pudo cambiar de cuenta");
-                self.toast("errGeneric", true);
+                self.shell.toast(&f.message, true);
             }
         }
     }
@@ -354,7 +345,7 @@ impl Accounts {
             }
             Err(f) => {
                 tracing::warn!(detail = %f.detail, "no se pudo quitar la cuenta");
-                self.toast("errGeneric", true);
+                self.shell.toast(&f.message, true);
             }
         }
     }

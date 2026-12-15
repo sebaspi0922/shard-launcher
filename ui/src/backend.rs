@@ -34,24 +34,21 @@ pub fn install(ctl: Rc<Controller>) {
 
 /// `f` con el controlador, ya en el hilo de la UI.
 pub fn with_controller(f: impl FnOnce(&Controller)) {
-    CONTROLLER.with(|c| {
-        if let Some(ctl) = c.borrow().as_ref() {
-            f(ctl);
-        }
-    })
+    crate::slot::with_slot(&CONTROLLER, |x| f(x));
 }
 
 /// Ejecuta `f` en el hilo de la UI con el controlador.
 pub fn post(f: impl FnOnce(&Controller) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with_controller(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CONTROLLER, move |x| f(x));
 }
 
 /// Espera tras el arranque y entre consultas automáticas de versión nueva.
 pub const UPDATE_FIRST_CHECK: Duration = Duration::from_secs(20);
 pub const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
+
+/// Cada cuánto se miran las partidas vivas de otros procesos (`--detach`, otra
+/// CLI o una sesión anterior de la app): no mandan eventos a esta ventana.
+pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Versión del paquete (`0.1.0.r23`), la pone el empaquetado al compilar;
 /// vacía en las compilaciones propias (como `kPackageVersion`).
@@ -122,6 +119,31 @@ impl Backend {
     pub fn pump_events(&self) {
         let mut rx = self.core.subscribe();
         let me = self.clone();
+        let core = self.core.clone();
+        let reloader = self.clone();
+        self.rt.spawn(async move {
+            let mut vigilante = crate::launch::Vigilante::default();
+            loop {
+                match core.external_running_instances().await {
+                    Ok(ids) => {
+                        // Murió una partida de otro proceso: nadie suma aquí su tiempo
+                        // ni avisa con un evento. Se cierra su registro un sondeo después
+                        // (ver `Vigilante`) y se recarga para que la lista muestre el
+                        // tiempo y la última partida.
+                        let toca = vigilante.sondeo(&ids);
+                        if !toca.is_empty() {
+                            if let Err(e) = core.reconcile_instances(&toca).await {
+                                tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
+                            }
+                            reloader.load();
+                        }
+                        post(move |c| c.sync_external_games(&ids));
+                    }
+                    Err(e) => tracing::debug!(error = %e, "no se pudieron leer las partidas de otros procesos"),
+                }
+                tokio::time::sleep(EXTERNAL_GAMES_INTERVAL).await;
+            }
+        });
         self.rt.spawn(async move {
             for g in me.core.running_games().await {
                 let (game, id) = (g.game_id, g.instance_id.clone());

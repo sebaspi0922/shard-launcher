@@ -14,9 +14,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use lcore::world::{DatapackInfo, Difficulty, GameMode, WorldInfo, WorldPatch};
-use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
 
 use crate::backend::Backend;
+use crate::controller::sync;
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
@@ -40,27 +41,6 @@ pub fn difficulty_index(d: Option<Difficulty>) -> i32 {
 /// Segundos desde la última partida (`lastPlayedMs`) hasta `now`; -1 = nunca.
 pub fn last_ago(now: i64, last_played_ms: Option<i64>) -> i32 {
     last_played_ms.map_or(-1, |ms| (now - ms.div_euclid(1000)).clamp(0, i32::MAX as i64) as i32)
-}
-
-/// `formatBytes`: «512 B», «12 KB», «2,8 MB», «1,5 GB» (un decimal como
-/// mucho, con el separador del idioma).
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    const K: f64 = 1024.0;
-    let b = bytes as f64;
-    let one_decimal = |v: f64| {
-        let tenths = (v * 10.0).round() as u64;
-        let sep = if lang == "es" { "," } else { "." };
-        if tenths.is_multiple_of(10) { format!("{}", tenths / 10) } else { format!("{}{sep}{}", tenths / 10, tenths % 10) }
-    };
-    if b < K {
-        format!("{bytes} B")
-    } else if b < K * K {
-        format!("{} KB", (b / K).round())
-    } else if b < K * K * K {
-        format!("{} MB", one_decimal(b / (K * K)))
-    } else {
-        format!("{} GB", one_decimal(b / (K * K * K)))
-    }
 }
 
 /// Mundo elegido: el de `folder` o, si ya no está, el primero.
@@ -96,16 +76,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Mundos.
 pub fn post(f: impl FnOnce(&Worlds) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        WORLDS.with(|c| {
-            if let Some(w) = c.borrow().as_ref() {
-                f(w);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&WORLDS, move |x| f(x));
 }
 
 pub struct Worlds {
@@ -125,17 +96,6 @@ pub struct Worlds {
     packs: Rc<VecModel<DatapackItem>>,
     /// icon.png ya leídos (`None` = no se pudo: paisaje).
     icons: RefCell<HashMap<PathBuf, Option<Image>>>,
-}
-
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $w:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($w) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Worlds {
@@ -257,6 +217,8 @@ impl Worlds {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<WorldsState>();
         st.set_loading(false);
+        // El sello va al final: la lista ya está aplicada al modelo (no es el pintado).
+        let n = result.as_ref().map_or(0, Vec::len);
         match result {
             Ok(list) => {
                 st.set_error("".into());
@@ -274,6 +236,7 @@ impl Worlds {
                 }
             }
         }
+        crate::stamp!("listed", "tab=mundos n={n}");
     }
 
     /// Copia la lista a la UI; `packs` = volver a pedir los datapacks del
@@ -289,15 +252,7 @@ impl Worlds {
         let folder = list.get(sel).map(|w| w.folder.clone());
         drop(list);
         *self.selected.borrow_mut() = folder.clone();
-        if self.items.row_count() == items.len() {
-            for (i, it) in items.into_iter().enumerate() {
-                if self.items.row_data(i).as_ref() != Some(&it) {
-                    self.items.set_row_data(i, it);
-                }
-            }
-        } else {
-            self.items.set_vec(items);
-        }
+        sync(&self.items, items);
         st.set_selected(sel as i32);
         self.bump();
         if packs {
@@ -334,7 +289,7 @@ impl Worlds {
             hardcore: w.hardcore == Some(true),
             cheats: w.cheats == Some(true),
             last_ago: last_ago(now, w.last_played_ms),
-            size: format_bytes(lang, w.size_bytes).into(),
+            size: i18n::format_bytes(lang, w.size_bytes).into(),
             version: w.version_name.clone().unwrap_or_default().into(),
             error: w.error.clone().unwrap_or_default().into(),
             icon,
@@ -447,7 +402,7 @@ impl Worlds {
                         name: p.name.as_str().into(),
                         is_dir: p.is_dir,
                         enabled: p.enabled,
-                        size: format_bytes(&lang, p.size_bytes).into(),
+                        size: i18n::format_bytes(&lang, p.size_bytes).into(),
                     })
                     .collect();
                 self.packs.set_vec(items);
@@ -602,17 +557,6 @@ impl WorldActions for crate::fixtures::Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bytes_como_format_dart() {
-        assert_eq!(format_bytes("es", 512), "512 B");
-        assert_eq!(format_bytes("es", 12_000), "12 KB");
-        assert_eq!(format_bytes("es", 410_000), "400 KB");
-        assert_eq!(format_bytes("es", 2_900_000), "2,8 MB");
-        assert_eq!(format_bytes("en", 2_900_000), "2.8 MB");
-        assert_eq!(format_bytes("es", 842 * 1024 * 1024), "842 MB");
-        assert_eq!(format_bytes("es", 3 * 1024 * 1024 * 1024 / 2), "1,5 GB");
-    }
 
     #[test]
     fn segmentos_y_desconocidos() {

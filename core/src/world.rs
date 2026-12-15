@@ -16,7 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
-use crate::fsutil::mtime_secs;
+use crate::fsutil::{blocking, mtime_secs};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -713,12 +713,6 @@ fn world_info(folder: &str, dir: &Path) -> WorldInfo {
 // Utilidades
 // ---------------------------------------------------------------------------
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| Error::io(".", io::Error::other(format!("tarea interrumpida: {e}"))))?
-}
-
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
@@ -1280,6 +1274,40 @@ mod tests {
         fs::write(&plain, fastnbt::to_bytes(&root).unwrap()).unwrap();
         assert_eq!(read_level(&plain).unwrap(), root);
         assert!(read_level(&tmp.path().join("no-existe")).is_err());
+    }
+
+    /// Un level.dat de 1 a unos 3000 niveles de anidamiento y con listas de `End`
+    /// (plano o en gzip): nunca entra en pánico ni desborda la pila, y si anida
+    /// más de 128 niveles o trae una lista de `End` con elementos es error.
+    #[test]
+    fn level_dat_anidado_o_con_listas_de_end() {
+        use proptest::prelude::*;
+        use proptest::test_runner::TestRunner;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        TestRunner::new(crate::proptest_util::config(128))
+            .run(
+                &(crate::nbt::arbitrario::nbt(), any::<bool>()),
+                |(n, gz)| {
+                    let bytes = if gz {
+                        use std::io::Write;
+                        let mut e =
+                            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                        e.write_all(&n.bytes).unwrap();
+                        e.finish().unwrap()
+                    } else {
+                        n.bytes.clone()
+                    };
+                    fs::write(&path, bytes).unwrap();
+                    let result = read_level(&path);
+                    if n.debe_rechazarse() {
+                        prop_assert!(result.is_err(), "profundidad {}", n.depth);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
 
     /// Un level.dat con 100 000 compuestos anidados desbordaba la pila

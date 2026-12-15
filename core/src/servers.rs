@@ -1634,6 +1634,25 @@ mod props {
             let _ = parse_servers_dat(&bytes);
         }
 
+        /// Un `servers.dat` con anidamiento de 1 a unos 3000 niveles y listas de `End`
+        /// (también en gzip): nunca entra en pánico ni desborda la pila, y si
+        /// anida más de 128 niveles o trae una lista de `End` con elementos es error.
+        #[test]
+        fn servers_dat_anidado_o_con_listas_de_end(n in crate::nbt::arbitrario::nbt(), gz in any::<bool>()) {
+            let bytes = if gz {
+                use std::io::Write;
+                let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                e.write_all(&n.bytes).unwrap();
+                e.finish().unwrap()
+            } else {
+                n.bytes.clone()
+            };
+            let result = parse_servers_dat(&bytes);
+            if n.debe_rechazarse() {
+                prop_assert!(result.is_err(), "profundidad {}", n.depth);
+            }
+        }
+
         #[test]
         fn respuesta_de_estado_cualquiera(
             data in prop::collection::vec(any::<u8>(), 0..64),

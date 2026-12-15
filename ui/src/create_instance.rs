@@ -276,19 +276,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador del diálogo.
 pub fn post(f: impl FnOnce(&CreateInstance) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CREATE, move |x| f(x));
 }
 
 /// `f` con el controlador del diálogo, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&CreateInstance)) {
-    CREATE.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&CREATE, |x| f(x));
 }
 
 /// Estado del diálogo abierto.
@@ -320,30 +313,20 @@ impl CreateInstance {
         let me = Rc::new(Self { ui: ui.as_weak(), shell, actions, session: RefCell::default(), attempt: Cell::new(0) });
         CREATE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<CreateInstanceState>();
-        macro_rules! on {
-            ($set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($c) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_cancel, |c| c.close());
-        on!(on_create, |c| c.create());
-        on!(on_name_edited, |c, t| c.update(|s| {
+        on!(me, st, on_cancel, |c| c.close());
+        on!(me, st, on_create, |c| c.create());
+        on!(me, st, on_name_edited, |c, t| c.update(|s| {
             s.name = t.to_string();
             s.name_edited = true;
         }));
-        on!(on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
-        on!(on_snapshots, |c, v| c.update(|s| {
+        on!(me, st, on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
+        on!(me, st, on_snapshots, |c, v| c.update(|s| {
             s.picker.snapshots = v;
             s.picker.mc = None;
         }));
-        on!(on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
-        on!(on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
-        on!(on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
+        on!(me, st, on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
+        on!(me, st, on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
+        on!(me, st, on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
         me
     }
 
