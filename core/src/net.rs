@@ -2,7 +2,7 @@
 //! caché de JSON con validación (ETag / Last-Modified) para trabajar sin red.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use reqwest::{RequestBuilder, Response, StatusCode, header};
@@ -49,13 +49,26 @@ impl RetryPolicy {
 
 #[derive(Debug, Clone)]
 pub struct Http {
-    /// Se crea en `new` y, si falla, se vuelve a probar en cada uso: sin
-    /// certificados del sistema no se puede crear, y eso no debe impedir lo
-    /// que no usa la red (rutas, instancias, `--offline`).
-    client: OnceLock<reqwest::Client>,
+    /// Se crea en el primer uso y, si falla, se vuelve a probar en cada uno:
+    /// sin certificados del sistema no se puede crear, y eso no debe impedir
+    /// lo que no usa la red (rutas, instancias, `--offline`). Compartido con
+    /// los clones: el primero que lo necesita lo crea para todos.
+    client: Arc<ClientePerezoso>,
     cache_dir: PathBuf,
     offline: bool,
     retry: RetryPolicy,
+}
+
+/// El cliente y el cerrojo que serializa su construcción: sin él, varias
+/// tareas que piden el cliente a la vez (`download_all` lanza una por
+/// archivo) construirían uno cada una y descartarían todos menos uno.
+#[derive(Debug, Default)]
+struct ClientePerezoso {
+    cliente: OnceLock<reqwest::Client>,
+    construccion: Mutex<()>,
+    /// Pruebas: cuántas veces se llegó a construir un cliente.
+    #[cfg(test)]
+    construidos: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -68,20 +81,12 @@ struct CacheEntry {
 }
 
 impl Http {
-    /// No falla: si el cliente no se puede crear, el error sale en cada
-    /// petición (y se vuelve a probar, por si se arregló).
+    /// No falla ni toca la red: el cliente (que carga los certificados) se
+    /// crea en el primer `client()`, así que lo que no usa la red (rutas,
+    /// instancias, `--offline`) no paga por él.
     pub fn new(cache_dir: PathBuf, offline: bool) -> Self {
-        let client = OnceLock::new();
-        match build_client() {
-            Ok(c) => {
-                let _ = client.set(c);
-            }
-            // debug: el error ya sale, claro, en la primera petición; las
-            // órdenes sin red no deben ensuciar stderr.
-            Err(e) => tracing::debug!(error = %Error::from(e), "no se pudo preparar el cliente HTTP"),
-        }
         Self {
-            client,
+            client: Arc::default(),
             cache_dir,
             offline,
             retry: RetryPolicy::default(),
@@ -91,7 +96,10 @@ impl Http {
     /// Pruebas: usa este cliente (timeouts cortos, otro resolver DNS…).
     #[cfg(test)]
     pub(crate) fn with_client(mut self, client: reqwest::Client) -> Self {
-        self.client = OnceLock::from(client);
+        self.client = Arc::new(ClientePerezoso {
+            cliente: OnceLock::from(client),
+            ..Default::default()
+        });
         self
     }
 
@@ -100,13 +108,41 @@ impl Http {
         self
     }
 
-    /// El cliente HTTP; si aún no existe, se intenta crear otra vez.
+    /// El cliente HTTP; si aún no existe, se intenta crear.
     pub fn client(&self) -> Result<&reqwest::Client> {
-        if let Some(c) = self.client.get() {
+        let perezoso = &*self.client;
+        if let Some(c) = perezoso.cliente.get() {
             return Ok(c);
         }
+        // Un solo hilo construye; los demás esperan y ven el resultado. Si
+        // falla, el error vuelve a quien lo pidió y el siguiente lo reintenta.
+        let _turno = perezoso
+            .construccion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = perezoso.cliente.get() {
+            return Ok(c);
+        }
+        #[cfg(test)]
+        perezoso
+            .construidos
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let c = build_client()?;
-        Ok(self.client.get_or_init(|| c))
+        Ok(perezoso.cliente.get_or_init(|| c))
+    }
+
+    /// Pruebas: si ya se construyó el cliente.
+    #[cfg(test)]
+    pub(crate) fn client_built(&self) -> bool {
+        self.client.cliente.get().is_some()
+    }
+
+    /// Pruebas: cuántos clientes se construyeron de verdad.
+    #[cfg(test)]
+    pub(crate) fn clientes_construidos(&self) -> usize {
+        self.client
+            .construidos
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn is_offline(&self) -> bool {
@@ -349,7 +385,6 @@ mod props;
 mod tests {
     use super::*;
     use std::path::Path;
-    use std::sync::Arc;
     use std::sync::atomic::Ordering;
     use wiremock::matchers::{header as h, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -515,6 +550,73 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(v, vec![7]);
+    }
+
+    // Los tests de `client()` necesitan que reqwest pueda construir el cliente
+    // (certificados raíz del sistema); en CI de las tres plataformas los hay.
+    #[test]
+    fn un_http_nuevo_no_ha_construido_el_cliente() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), false);
+        assert!(!http.client_built());
+        http.client().unwrap();
+        assert!(http.client_built());
+    }
+
+    #[test]
+    fn dos_client_dan_el_mismo_cliente() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), false);
+        let a: *const reqwest::Client = http.client().unwrap();
+        let b: *const reqwest::Client = http.client().unwrap();
+        assert!(std::ptr::eq(a, b));
+    }
+
+    #[test]
+    fn el_cliente_construido_en_un_clon_vale_para_todos() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), false);
+        let copia = http.clone();
+        copia.client().unwrap();
+        assert!(http.client_built());
+        let a: *const reqwest::Client = http.client().unwrap();
+        let b: *const reqwest::Client = copia.client().unwrap();
+        assert!(std::ptr::eq(a, b));
+    }
+
+    #[test]
+    fn muchos_hilos_a_la_vez_construyen_un_solo_cliente() {
+        const HILOS: usize = 8;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), false);
+        let barrera = std::sync::Barrier::new(HILOS);
+        let punteros: Vec<usize> = std::thread::scope(|s| {
+            let hilos: Vec<_> = (0..HILOS)
+                .map(|_| {
+                    let http = http.clone();
+                    let barrera = &barrera;
+                    s.spawn(move || {
+                        barrera.wait();
+                        http.client().unwrap() as *const reqwest::Client as usize
+                    })
+                })
+                .collect();
+            hilos.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(http.clientes_construidos(), 1);
+        assert!(punteros.windows(2).all(|w| w[0] == w[1]));
+    }
+
+    #[tokio::test]
+    async fn servir_de_la_cache_sin_red_no_construye_el_cliente() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), true);
+        http.seed_cache("https://x.invalid/a.json", "[7]").await;
+        let _: Vec<u32> = http
+            .get_json_cached("https://x.invalid/a.json", Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(!http.client_built());
     }
 
     #[tokio::test]
