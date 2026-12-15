@@ -373,3 +373,82 @@ proptest! {
         prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
     }
 }
+
+/// Cómo está en disco el destino de una tarea antes de la pasada de `stat`.
+#[derive(Debug, Clone, Copy)]
+enum EnDisco {
+    Falta,
+    OtroTam,
+    Carpeta,
+    Bien,
+}
+
+proptest! {
+    #![proptest_config(config(48))]
+
+    /// Repartida entre los hilos que haya, la pasada de `stat` deja
+    /// pendiente justo lo que falta, tiene otro tamaño o no es un archivo, en
+    /// el orden de entrada; y sus avisos de progreso suman los que ya estaban.
+    /// Con `Verify::Full` y algo que hashear lo deja todo (lo decide
+    /// `is_valid`, como antes).
+    #[test]
+    fn la_pasada_de_stat_deja_los_pendientes_en_orden(
+        estados in prop::collection::vec(
+            (
+                prop_oneof![
+                    1 => Just(EnDisco::Falta),
+                    1 => Just(EnDisco::OtroTam),
+                    1 => Just(EnDisco::Carpeta),
+                    3 => Just(EnDisco::Bien),
+                ],
+                any::<bool>(),
+                any::<bool>(),
+            ),
+            0..300,
+        ),
+        concurrencia in 0usize..40,
+        completo in any::<bool>(),
+    ) {
+        let verify = if completo { Verify::Full } else { Verify::Size };
+        let dir = tempfile::tempdir().unwrap();
+        let hashear = completo && estados.iter().any(|&(_, _, con_sha1)| con_sha1);
+        let mut tasks = Vec::new();
+        let mut esperadas = Vec::new();
+        for (i, &(estado, con_tam, con_sha1)) in estados.iter().enumerate() {
+            let dest = dir.path().join(format!("o/{:02}/f{i}", i % 7));
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            match estado {
+                EnDisco::Falta => {}
+                EnDisco::OtroTam => std::fs::write(&dest, b"demasiado largo").unwrap(),
+                EnDisco::Carpeta => std::fs::create_dir_all(&dest).unwrap(),
+                EnDisco::Bien => std::fs::write(&dest, b"xxxxx").unwrap(),
+            }
+            let task = DownloadTask {
+                url: format!("http://127.0.0.1:9/f{i}"),
+                dest,
+                sha1: con_sha1.then(|| sha1_de(b"xxxxx")),
+                size: con_tam.then_some(5),
+            };
+            // Sin tamaño conocido, un archivo de otro tamaño vale.
+            let por_stat = match estado {
+                EnDisco::Bien => true,
+                EnDisco::OtroTam => !con_tam,
+                EnDisco::Falta | EnDisco::Carpeta => false,
+            };
+            if !por_stat || hashear {
+                esperadas.push(task.clone());
+            }
+            tasks.push(task);
+        }
+        let mut avisos = Vec::new();
+        let pendientes = rt()
+            .block_on(pendientes_por_stat(tasks.clone(), concurrencia, verify, |n| avisos.push(n)))
+            .unwrap();
+        prop_assert_eq!(&pendientes, &esperadas);
+        prop_assert!(avisos.iter().all(|&n| n > 0), "{:?}", avisos);
+        prop_assert_eq!(
+            avisos.iter().sum::<u64>(),
+            (tasks.len() - esperadas.len()) as u64
+        );
+    }
+}
