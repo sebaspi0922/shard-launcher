@@ -3,7 +3,9 @@
 //! vez) contra Modrinth simulado (wiremock), sin red. Un tercio de los jars no
 //! está en `content.json` (se reconocen por SHA-1) y el resto sí (Modrinth).
 //! `primera` = núcleo recién abierto y sin caché de iconos; `reapertura` = el
-//! mismo núcleo con todo ya consultado una vez.
+//! mismo núcleo con todo ya consultado una vez. `iconos_en_abrir_primera` mide
+//! solo lo que tardan los iconos cuando se abre la pestaña (con `check_updates`
+//! corriendo a la vez).
 //!
 //! Los jars (de 0,25 a 2,75 MB) se escriben en `$SHARD_BENCH_DIR` si existe
 //! (en `/tmp` pueden no caber) o en el directorio temporal.
@@ -11,6 +13,7 @@
 mod comun;
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use lcore::content::{Content, ContentEndpoints, ContentFile, ContentIndex};
@@ -89,6 +92,19 @@ async fn abrir(c: &Content, id: &str) -> (usize, usize) {
     (iconos.unwrap().len(), nuevas.unwrap().len())
 }
 
+/// Lo mismo, midiendo cuánto tarda `icons` dentro de la apertura (lo que la
+/// interfaz espera para pintar los iconos mientras corre también `check_updates`).
+async fn abrir_midiendo_iconos(c: &Content, id: &str) -> Duration {
+    let inicio = Instant::now();
+    let iconos = async {
+        c.icons(id).await.unwrap();
+        inicio.elapsed()
+    };
+    let (t, nuevas) = tokio::join!(iconos, c.check_updates(id));
+    nuevas.unwrap();
+    t
+}
+
 fn contenido_instalado(c: &mut Criterion) {
     let rt = comun::runtime();
     let server = rt.block_on(async {
@@ -141,6 +157,17 @@ fn contenido_instalado(c: &mut Criterion) {
                 |c| rt.block_on(abrir(&c, &id)),
                 BatchSize::PerIteration,
             );
+        });
+        // Lo que tarda `icons` dentro de `abrir_primera` (solo cuenta ese tiempo).
+        group.bench_function(BenchmarkId::new("iconos_en_abrir_primera", n), |b| {
+            b.iter_custom(|veces| {
+                (0..veces)
+                    .map(|_| {
+                        let c = nuevo();
+                        rt.block_on(abrir_midiendo_iconos(&c, &id))
+                    })
+                    .sum()
+            });
         });
 
         // Reapertura: ya se abrió una vez (caché de iconos escrita).

@@ -3,7 +3,8 @@
 //! Abrir la pestaña Contenido pide el SHA-1 de cada jar (iconos, versiones
 //! nuevas) y hasta ahora se releía todo en cada apertura. Aquí se recuerda el
 //! hash de cada archivo mientras no cambie, y lo que falta se calcula en
-//! paralelo. El resultado es siempre el SHA-1 del contenido actual del archivo:
+//! paralelo (con un tope común a todas las peticiones, sin que unas esperen a
+//! otras: lo que piden dos a la vez se lee una sola vez). El resultado es siempre el SHA-1 del contenido actual del archivo:
 //! la caché solo vale si coinciden la ruta canónica, el tamaño, la fecha de
 //! modificación en nanosegundos y (en Unix) el inodo; y no se guarda el hash de
 //! un archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con poca
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{OnceCell, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::Result;
@@ -51,7 +52,10 @@ impl Sello {
     /// `None` si no se puede conocer (el llamador calcula el hash sin caché).
     fn de(ruta: &Path) -> Option<Self> {
         let ruta = std::fs::canonicalize(ruta).ok()?;
-        let meta = std::fs::metadata(&ruta).ok()?;
+        // Se abre el archivo (y se miran los datos del archivo abierto): si no
+        // se puede leer no hay sello, y el hash se pide al disco para dar el
+        // mismo error de siempre en vez de uno recordado.
+        let meta = std::fs::File::open(&ruta).ok()?.metadata().ok()?;
         if !meta.is_file() {
             return None;
         }
@@ -81,20 +85,72 @@ impl Sello {
         let ahora = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        // También rechaza las fechas en el futuro.
-        ahora.saturating_sub(self.mtime_ns) >= MARGEN_RECIENTE.as_nanos() && self.mtime_ns <= ahora
+        fecha_estable(self.mtime_ns, ahora)
     }
 }
 
+/// Una fecha de modificación (ns desde la época) vale para recordar el hash si
+/// es anterior a `ahora` en al menos [`MARGEN_RECIENTE`]; una futura, no.
+fn fecha_estable(mtime_ns: u128, ahora_ns: u128) -> bool {
+    ahora_ns
+        .checked_sub(mtime_ns)
+        .is_some_and(|edad| edad >= MARGEN_RECIENTE.as_nanos())
+}
+
+/// Una lectura en curso, a la que se suman los que piden el mismo archivo.
+type Celda = Arc<OnceCell<Option<String>>>;
+
 /// Caché de SHA-1 por archivo; vive en el [`Core`].
-#[derive(Default)]
 pub(crate) struct HashCache {
     hashes: std::sync::Mutex<HashMap<PathBuf, (Sello, String)>>,
-    /// Una tanda a la vez: dos pestañas que piden lo mismo no lo hashean dos veces.
-    tanda: Mutex<()>,
+    /// Lecturas en curso por ruta canónica: quien pide un archivo que ya se
+    /// está leyendo espera ese resultado en vez de leerlo otra vez, sin
+    /// bloquear a quien pide otros archivos.
+    en_curso: std::sync::Mutex<HashMap<PathBuf, (Sello, Celda)>>,
+    /// Lecturas simultáneas, para todas las peticiones juntas.
+    permisos: Semaphore,
     /// Archivos leídos de verdad (para comprobar en las pruebas que no se repiten).
     #[cfg(test)]
     leidos: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for HashCache {
+    fn default() -> Self {
+        Self {
+            hashes: std::sync::Mutex::default(),
+            en_curso: std::sync::Mutex::default(),
+            permisos: Semaphore::new(
+                std::thread::available_parallelism()
+                    .map_or(4, usize::from)
+                    .min(MAX_PARALELO),
+            ),
+            #[cfg(test)]
+            leidos: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+/// Quita la lectura en curso al terminar (o al cancelarse).
+struct Salida<'a> {
+    cache: &'a HashCache,
+    ruta: PathBuf,
+    celda: Celda,
+}
+
+impl Drop for Salida<'_> {
+    fn drop(&mut self) {
+        let mut en_curso = self
+            .cache
+            .en_curso
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if en_curso
+            .get(&self.ruta)
+            .is_some_and(|(_, c)| Arc::ptr_eq(c, &self.celda))
+        {
+            en_curso.remove(&self.ruta);
+        }
+    }
 }
 
 impl HashCache {
@@ -113,59 +169,97 @@ impl HashCache {
         }
         hashes.insert(sello.ruta.clone(), (sello, hash));
     }
+
+    /// Se suma a la lectura en curso de este archivo o abre una nueva (y
+    /// entonces devuelve quien la cierra).
+    fn entrar(&self, sello: &Sello) -> (Celda, Option<Salida<'_>>) {
+        let mut en_curso = self.en_curso.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((s, celda)) = en_curso.get(&sello.ruta)
+            && s == sello
+        {
+            return (celda.clone(), None);
+        }
+        let celda = Celda::default();
+        en_curso.insert(sello.ruta.clone(), (sello.clone(), celda.clone()));
+        let salida = Salida {
+            cache: self,
+            ruta: sello.ruta.clone(),
+            celda: celda.clone(),
+        };
+        (celda, Some(salida))
+    }
+
+    /// Lee el archivo de verdad, de a `MAX_PARALELO` como mucho.
+    async fn leer(&self, ruta: &Path) -> Result<String> {
+        // El semáforo no se cierra nunca: `acquire` solo falla si se cierra.
+        let _permiso = self.permisos.acquire().await;
+        #[cfg(test)]
+        self.leidos
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        sha1_file(ruta).await
+    }
+
+    /// El hash de un archivo que no estaba en la caché.
+    async fn calcular(&self, ruta: &Path, sello: Option<Sello>) -> Result<String> {
+        let Some(sello) = sello else {
+            return self.leer(ruta).await;
+        };
+        // Otra petición pudo terminarlo mientras esta esperaba.
+        if let Some(hash) = self.buscar(&sello) {
+            return Ok(hash);
+        }
+        let (celda, _salida) = self.entrar(&sello);
+        let mut propio = None;
+        let comun = celda
+            .get_or_init(|| async {
+                let r = self.leer(ruta).await;
+                let hash = r.as_ref().ok().cloned();
+                if let Some(h) = &hash {
+                    // Si cambia mientras se lee, su sello (hecho antes) ya no coincidirá.
+                    if sello.es_estable() {
+                        self.guardar(sello.clone(), h.clone());
+                    }
+                }
+                propio = Some(r);
+                hash
+            })
+            .await;
+        match (propio, comun) {
+            (Some(r), _) => r,
+            (None, Some(hash)) => Ok(hash.clone()),
+            // La lectura a la que se sumó falló: se lee aquí, con su propio error.
+            (None, None) => self.leer(ruta).await,
+        }
+    }
 }
 
 impl Core {
     /// SHA-1 de cada archivo, en el mismo orden y con los mismos errores que
     /// llamar a [`sha1_file`] uno por uno, pero sin releer los que no
-    /// cambiaron desde la última vez y leyendo los demás en paralelo.
+    /// cambiaron desde la última vez y leyendo los demás en paralelo. Las
+    /// peticiones a la vez no se esperan entre sí: solo comparten la lectura
+    /// de los archivos que piden los dos.
     pub(crate) async fn sha1_cached(&self, paths: &[PathBuf]) -> Vec<Result<String>> {
         let cache = &self.inner.hashes;
-        let _tanda = cache.tanda.lock().await;
 
         let mut out: Vec<Option<Result<String>>> = (0..paths.len()).map(|_| None).collect();
-        let mut faltan: Vec<(usize, PathBuf, Option<Sello>)> = Vec::new();
+        let mut tareas = JoinSet::new();
         for (i, (ruta, sello)) in sellos(paths).await.into_iter().enumerate() {
             match sello.as_ref().and_then(|s| cache.buscar(s)) {
                 Some(hash) => out[i] = Some(Ok(hash)),
-                None => faltan.push((i, ruta, sello)),
+                None => {
+                    let core = self.clone();
+                    tareas
+                        .spawn(async move { (i, core.inner.hashes.calcular(&ruta, sello).await) });
+                }
             }
-        }
-
-        let permisos = Arc::new(Semaphore::new(
-            std::thread::available_parallelism()
-                .map_or(4, usize::from)
-                .min(MAX_PARALELO),
-        ));
-        let mut tareas = JoinSet::new();
-        for (i, ruta, sello) in faltan {
-            #[cfg(test)]
-            cache
-                .leidos
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let permisos = permisos.clone();
-            tareas.spawn(async move {
-                let _permiso = permisos.acquire().await;
-                let hash = sha1_file(&ruta).await;
-                (i, sello, hash)
-            });
         }
         while let Some(res) = tareas.join_next().await {
-            let (i, sello, hash) = match res {
-                Ok(t) => t,
-                Err(e) => {
-                    // Un pánico en una tarea: el resto de huecos se rellena abajo.
-                    tracing::warn!(error = %e, "tarea de SHA-1 interrumpida");
-                    continue;
-                }
-            };
-            if let (Ok(h), Some(antes)) = (&hash, sello) {
-                // Si cambia mientras se lee, su sello (hecho antes) ya no coincidirá.
-                if antes.es_estable() {
-                    cache.guardar(antes, h.clone());
-                }
+            match res {
+                Ok((i, hash)) => out[i] = Some(hash),
+                // Un pánico en una tarea: su hueco se rellena abajo.
+                Err(e) => tracing::warn!(error = %e, "tarea de SHA-1 interrumpida"),
             }
-            out[i] = Some(hash);
         }
         drop(tareas);
 
@@ -299,30 +393,27 @@ mod tests {
         assert_eq!(leidos(&core), 1, "las siguientes salen de la caché");
     }
 
-    #[tokio::test]
-    async fn un_archivo_recien_escrito_no_se_recuerda() {
-        // Con fechas de poca resolución, dos escrituras seguidas del mismo
-        // tamaño parecerían la misma: se lee siempre. Depende del reloj: solo
-        // pasa si entre escribir y hashear hay menos de MARGEN_RECIENTE, así
-        // que en una máquina muy cargada podría fallar; el rechazo estable
-        // (fecha futura) lo cubre el test de al lado.
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let a = dir.path().join("a.jar");
-        // Misma fecha (de ahora) y mismo tamaño en las dos escrituras.
-        let ahora = SystemTime::now();
-        std::fs::write(&a, b"aaaa").unwrap();
-        poner_fecha(&a, ahora);
-        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
-        std::fs::write(&a, b"bbbb").unwrap();
-        poner_fecha(&a, ahora);
-        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"bbbb"));
-        assert_eq!(leidos(&core), 2);
+    #[test]
+    fn la_fecha_solo_es_estable_pasado_el_margen() {
+        // Con un "ahora" fijo: no depende del reloj de pared.
+        let ahora = 10_000_000_000_000u128;
+        let seg = 1_000_000_000u128;
+        assert!(!fecha_estable(ahora, ahora), "recién escrito");
+        assert!(!fecha_estable(ahora - 19 * seg / 10, ahora), "1,9 s");
+        assert!(fecha_estable(ahora - 2 * seg, ahora), "justo el margen");
+        assert!(fecha_estable(ahora - 3600 * seg, ahora), "hace una hora");
+        assert!(!fecha_estable(ahora + 1, ahora), "un instante en el futuro");
+        assert!(
+            !fecha_estable(ahora + 3600 * seg, ahora),
+            "una hora en el futuro"
+        );
+        assert!(fecha_estable(0, ahora), "la época");
     }
 
     #[tokio::test]
     async fn un_archivo_con_fecha_en_el_futuro_no_se_recuerda() {
-        // No depende del reloj de pared: una fecha futura nunca es estable.
+        // No depende del reloj de pared: una fecha futura nunca es estable
+        // (comprueba que la caché consulta `es_estable` al guardar).
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -408,26 +499,115 @@ mod tests {
         assert_eq!(uno(&core, &enlace).await.unwrap(), sha1_hex(b"bbbb"));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn un_archivo_que_deja_de_poder_leerse_da_el_error_de_siempre() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        escribir_viejo(&a, b"contenido", 0);
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"contenido"));
+        // Quitar el permiso no cambia ruta, tamaño, fecha ni inodo.
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&a).is_ok() {
+            return; // root (o similar) lo lee igual: nada que probar.
+        }
+        let error = sha1_file(&a).await.unwrap_err().to_string();
+        let r = uno(&core, &a).await;
+        // Se restaura antes de comprobar, para que el directorio se pueda borrar.
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(r.unwrap_err().to_string(), error);
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"contenido"));
+    }
+
+    /// Dos peticiones a la vez, la primera con los archivos `0..hasta_x` y la
+    /// segunda con `desde_y..total`. Las lecturas se retienen hasta que las dos
+    /// han salido a pedirlas, así que se solapan siempre (con archivos pequeños,
+    /// una acabaría antes de que la otra empezara).
+    async fn dos_a_la_vez(core: &Core, rutas: &[PathBuf], hasta_x: usize, desde_y: usize) {
+        let permisos = &core.inner.hashes.permisos;
+        let todos = permisos
+            .acquire_many(permisos.available_permits() as u32)
+            .await;
+        let (x, y) = {
+            let pedir = async {
+                tokio::join!(
+                    core.sha1_cached(&rutas[..hasta_x]),
+                    core.sha1_cached(&rutas[desde_y..])
+                )
+            };
+            let soltar = async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                drop(todos);
+            };
+            tokio::join!(pedir, soltar).0
+        };
+        for (i, (esperado, r)) in rutas[..hasta_x].iter().zip(&x).enumerate() {
+            assert_eq!(
+                r.as_ref().unwrap(),
+                &sha1_hex(&std::fs::read(esperado).unwrap()),
+                "x{i}"
+            );
+        }
+        for (i, (esperado, r)) in rutas[desde_y..].iter().zip(&y).enumerate() {
+            assert_eq!(
+                r.as_ref().unwrap(),
+                &sha1_hex(&std::fs::read(esperado).unwrap()),
+                "y{i}"
+            );
+        }
+    }
+
+    fn doce_jars(dir: &Path) -> Vec<PathBuf> {
+        (0..12)
+            .map(|i| {
+                let r = dir.join(format!("m{i}.jar"));
+                escribir_viejo(&r, format!("mod {i}").as_bytes(), i);
+                r
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn dos_peticiones_a_la_vez_leen_cada_archivo_una_sola_vez() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
-        let rutas: Vec<PathBuf> = (0..12)
-            .map(|i| {
-                let r = dir.path().join(format!("m{i}.jar"));
-                escribir_viejo(&r, format!("mod {i}").as_bytes(), i);
-                r
-            })
-            .collect();
-        let (x, y) = tokio::join!(core.sha1_cached(&rutas), core.sha1_cached(&rutas));
-        for (i, (x, y)) in x.iter().zip(&y).enumerate() {
-            let esperado = sha1_hex(format!("mod {i}").as_bytes());
-            assert_eq!(
-                (x.as_ref().unwrap(), y.as_ref().unwrap()),
-                (&esperado, &esperado)
-            );
-        }
+        let rutas = doce_jars(dir.path());
+        dos_a_la_vez(&core, &rutas, 12, 0).await;
         assert_eq!(leidos(&core), 12);
+    }
+
+    #[tokio::test]
+    async fn dos_peticiones_con_archivos_en_comun_leen_cada_uno_una_sola_vez() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let rutas = doce_jars(dir.path());
+        dos_a_la_vez(&core, &rutas, 8, 5).await;
+        assert_eq!(leidos(&core), 12);
+    }
+
+    #[tokio::test]
+    async fn una_peticion_no_espera_a_otra_que_no_comparte_archivos() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let rutas = doce_jars(dir.path());
+        uno(&core, &rutas[0]).await.unwrap();
+        // Una petición se queda esperando para leer (todos los permisos retenidos)...
+        let permisos = &core.inner.hashes.permisos;
+        let todos = permisos
+            .acquire_many(permisos.available_permits() as u32)
+            .await;
+        let detenida = tokio::spawn({
+            let (core, ruta) = (core.clone(), rutas[1].clone());
+            async move { core.sha1_cached(&[ruta]).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // ...y otra, con otro archivo, no tiene por qué esperarla.
+        let r = tokio::time::timeout(Duration::from_secs(5), core.sha1_cached(&rutas[..1])).await;
+        assert!(r.expect("esperó a la otra petición")[0].is_ok());
+        drop(todos);
+        assert!(detenida.await.unwrap()[0].is_ok());
     }
 
     #[derive(Debug, Clone)]
