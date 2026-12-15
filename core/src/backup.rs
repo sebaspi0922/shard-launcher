@@ -2187,3 +2187,6 @@ mod props {
         }
     }
 }
+
+#[cfg(test)]
+mod propiedades;

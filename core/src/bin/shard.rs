@@ -3674,3 +3674,145 @@ mod tests {
         }
     }
 }
+
+/// Los códigos de salida salen de la tabla de docs/cli-json.md, no de una copia en el test.
+#[cfg(test)]
+mod codigos_de_salida {
+    use std::collections::BTreeMap;
+
+    use lcore::auth::AuthError;
+
+    use super::*;
+
+    /// `error` → código, según la tabla «Códigos de salida» de la documentación.
+    fn tabla() -> BTreeMap<String, u8> {
+        let doc = include_str!("../../../docs/cli-json.md");
+        let seccion = doc
+            .split("## Códigos de salida")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("falta la sección «Códigos de salida»");
+        let mut out = BTreeMap::new();
+        for fila in seccion.lines().filter(|l| l.starts_with('|')) {
+            let celdas: Vec<&str> = fila.split('|').collect();
+            let Ok(codigo) = celdas[1].trim().parse::<u8>() else {
+                continue;
+            };
+            // Los nombres van entre comillas invertidas.
+            for (i, nombre) in celdas[3].split('`').enumerate() {
+                if i % 2 == 1 {
+                    out.insert(nombre.to_owned(), codigo);
+                }
+            }
+        }
+        out
+    }
+
+    fn un_error_de_red() -> reqwest::Error {
+        reqwest::Client::new()
+            .get("http://[::1")
+            .build()
+            .unwrap_err()
+    }
+
+    /// Una instancia de cada variante de `Error`.
+    fn errores() -> Vec<Error> {
+        let io = || std::io::Error::other("x");
+        vec![
+            Error::Io {
+                path: PathBuf::from("x"),
+                source: io(),
+            },
+            Error::Json {
+                context: "x".into(),
+                source: serde_json::from_str::<u8>("x").unwrap_err(),
+            },
+            Error::Network(un_error_de_red()),
+            Error::HttpStatus {
+                status: 500,
+                url: "x".into(),
+            },
+            Error::Offline { url: "x".into() },
+            Error::InvalidPath("x".into()),
+            Error::Secrets("x".into()),
+            Error::HashMismatch {
+                url: "x".into(),
+                expected: "a".into(),
+                actual: "b".into(),
+            },
+            Error::VersionNotFound("x".into()),
+            Error::JavaRequired { major: 21 },
+            Error::GameAlreadyRunning,
+            Error::InstanceRunning("x".into()),
+            Error::InstanceNotFound("x".into()),
+            Error::AmbiguousInstance {
+                query: "x".into(),
+                candidates: vec!["a".into(), "b".into()],
+            },
+            Error::AccountNotFound("x".into()),
+            Error::CurseForgeKeyMissing,
+            Error::UpdateRejected("x".into()),
+            Error::InvalidInput("x".into()),
+            Error::SignatureInvalid { what: "x".into() },
+            Error::HorizonIncompatible("x".into()),
+            Error::HorizonPrepareFailed("x".into()),
+        ]
+    }
+
+    #[test]
+    fn el_codigo_de_salida_de_cada_error_es_el_de_la_tabla() {
+        let tabla = tabla();
+        let mut vistos = Vec::new();
+        for e in errores() {
+            // Los de `auth` van juntos en una fila (con `microsoft_required`).
+            let esperado = tabla.get(e.kind()).copied();
+            assert_eq!(esperado, Some(exit_code(&e)), "{}: {e}", e.kind());
+            vistos.push(e.kind().to_owned());
+        }
+        // La tabla no nombra errores que no existan (salvo `auth` y `clap`, que son familias).
+        for nombre in tabla.keys() {
+            let familia = matches!(nombre.as_str(), "auth" | "clap" | "microsoft_required");
+            assert!(
+                familia || vistos.contains(nombre),
+                "la tabla nombra {nombre}, que no es un error"
+            );
+        }
+    }
+
+    #[test]
+    fn los_errores_de_cuenta_salen_con_el_codigo_de_cuentas() {
+        let esperado = tabla()["auth"];
+        let variantes = [
+            AuthError::MissingClientId,
+            AuthError::DeviceCodeExpired,
+            AuthError::DeviceCodeDeclined,
+            AuthError::Msa {
+                code: "x".into(),
+                description: "x".into(),
+            },
+            AuthError::SessionExpired,
+            AuthError::LegacyMsaSession,
+            AuthError::InvalidCredentials,
+            AuthError::Xbox {
+                xerr: 1,
+                message: "x".into(),
+            },
+            AuthError::AppNotApproved,
+            AuthError::NotEntitled,
+            AuthError::NoProfile,
+            AuthError::RefreshTokenMissing,
+            AuthError::InvalidOfflineName("x".into()),
+            AuthError::OfflineAccount,
+            AuthError::MicrosoftRequired,
+            AuthError::Unexpected {
+                service: "x",
+                detail: "x".into(),
+            },
+        ];
+        for v in variantes {
+            let e = Error::Auth(v);
+            assert_eq!(exit_code(&e), esperado, "{}", e.kind());
+        }
+        assert_eq!(tabla()["microsoft_required"], esperado);
+    }
+}
