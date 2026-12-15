@@ -62,6 +62,12 @@ impl LoaderKind {
             _ => return None,
         })
     }
+
+    /// Como `parse`, pero con el error de entrada inválida que muestran la
+    /// CLI, el MCP y la UI.
+    pub fn parse_or_err(s: &str) -> Result<Self> {
+        Self::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -727,11 +733,25 @@ fn trash_deleted_at(trash_id: &str) -> Option<i64> {
 }
 
 #[cfg(test)]
+mod ida_y_vuelta;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
     use std::sync::Arc;
+
+    #[test]
+    fn loader_parse_or_err_conserva_el_mensaje() {
+        assert_eq!(
+            LoaderKind::parse_or_err("NeoForge").unwrap(),
+            LoaderKind::NeoForge
+        );
+        let err = LoaderKind::parse_or_err("rift").unwrap_err();
+        assert_eq!(err.kind(), "invalid_input");
+        assert_eq!(err.to_string(), "loader desconocido: rift");
+    }
 
     #[test]
     fn slugs() {
