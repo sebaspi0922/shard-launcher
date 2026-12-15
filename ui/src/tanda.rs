@@ -49,11 +49,27 @@ impl Tanda {
     }
 
     /// Lo que se entrega a la UI, en orden: el primer evento de cada clave y
-    /// luego el último de cada una. Después de esto la tanda queda cerrada.
+    /// luego el último de cada una (una clave con un solo evento lo entrega
+    /// una vez, salvo que otra clave lo pudiera pisar). Después de esto la tanda queda cerrada.
     pub fn entregar(&mut self) -> Vec<Event> {
         self.entregada = true;
-        let (mut primeros, mut ultimos): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.claves).into_values().map(|c| (c.primero, c.ultimo)).unzip();
+        let claves: Vec<Clave> = std::mem::take(&mut self.claves).into_values().collect();
+        // Primer evento de una clave con varios: el último valor de la clave
+        // lo repite al final, así que ningún valor viejo pisa a uno nuevo.
+        let primer_ultimo = claves.iter().filter(|c| c.primero.0 != c.ultimo.0).map(|c| c.ultimo.0).min();
+        let mut primeros = Vec::new();
+        let mut ultimos = Vec::new();
+        for c in claves {
+            // Con un solo evento, primero y último son el mismo y se entrega
+            // una vez (si no, la UI lo atendería dos veces). Solo se repite si
+            // llegó después del último de otra clave: esa se entrega luego y
+            // dejaría la barra con un valor más viejo.
+            let repetir = c.primero.0 != c.ultimo.0 || primer_ultimo.is_some_and(|m| c.ultimo.0 > m);
+            if repetir {
+                ultimos.push(c.ultimo);
+            }
+            primeros.push(c.primero);
+        }
         primeros.sort_by_key(|(n, _)| *n);
         ultimos.sort_by_key(|(n, _)| *n);
         primeros.into_iter().chain(ultimos).map(|(_, e)| e).collect()
@@ -90,6 +106,33 @@ mod tests {
         }
         let dones: Vec<u64> = t.entregar().iter().map(hecho).collect();
         assert_eq!(dones, [1, 4000]);
+    }
+
+    #[test]
+    fn un_solo_evento_se_entrega_una_vez() {
+        let mut t = Tanda::default();
+        t.sumar(progress(7, "assets", 5)).unwrap();
+        let dones: Vec<u64> = t.entregar().iter().map(hecho).collect();
+        assert_eq!(dones, [5]);
+    }
+
+    #[test]
+    fn dos_eventos_de_la_misma_clave_se_entregan_los_dos() {
+        let mut t = Tanda::default();
+        t.sumar(progress(7, "assets", 1)).unwrap();
+        t.sumar(progress(7, "assets", 2)).unwrap();
+        let dones: Vec<u64> = t.entregar().iter().map(hecho).collect();
+        assert_eq!(dones, [1, 2]);
+    }
+
+    #[test]
+    fn un_valor_nuevo_no_queda_pisado_por_el_ultimo_de_otra_clave() {
+        let mut t = Tanda::default();
+        t.sumar(progress(7, "java", 1)).unwrap();
+        t.sumar(progress(7, "java", 2)).unwrap();
+        t.sumar(progress(7, "libraries", 3)).unwrap();
+        let dones: Vec<u64> = t.entregar().iter().map(hecho).collect();
+        assert_eq!(dones.last(), Some(&3));
     }
 
     #[test]
@@ -158,7 +201,13 @@ mod tests {
                 prop_assert!(tanda.sumar(e.clone()).is_ok());
             }
             let entregados = tanda.entregar();
-            prop_assert!(entregados.len() <= 2 * lista.len());
+            // Cada clave se entrega una o dos veces, y si todas tienen un solo
+            // evento, cada uno una sola vez.
+            let claves: std::collections::HashSet<_> = eventos.iter().collect();
+            prop_assert!(entregados.len() <= 2 * claves.len());
+            if claves.len() == lista.len() {
+                prop_assert_eq!(entregados.len(), lista.len());
+            }
             let mut en_tanda = nuevo();
             for e in &entregados {
                 en_tanda.on_event(e);

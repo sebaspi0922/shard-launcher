@@ -76,9 +76,11 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     rt.spawn(relay(bus.subscribe(), || async { vec![] }, || {}));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
 
-    // Descarga de librerías: 900 archivos (caben en el bus) y su fin; luego la
-    // de assets, con otro tamaño, y su fin.
-    const N: u64 = 900;
+    // Descarga de librerías (400 archivos y su fin) y luego la de assets, con
+    // otro tamaño. Son 400 + 1 + 400 eventos: caben en el bus (1024), el relé
+    // no pierde ninguno (sin `Lagged`) y el test prueba solo el camino de las
+    // tandas.
+    const N: u64 = 400;
     for done in 1..=N {
         bus.emit(progreso(7, "libraries", done, N));
     }
