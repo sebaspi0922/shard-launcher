@@ -242,6 +242,30 @@ def docref_con_licencia(r, toks):
     return list(toks[:i]) + [("id", malo)] + list(toks[i + 1:]), -1
 
 
+def docref_como_excepcion(r, toks):
+    """`DocumentRef-x:LicenseRef-y` como excepción de un WITH: una excepción es un
+    idstring, no una referencia a otro documento."""
+    malo = f"DocumentRef-{r.choice(['x', 'ext', 'a.b'])}:LicenseRef-{r.choice(['y', 'z-1'])}"
+    idx = [i for i, (t, _) in enumerate(toks) if t == "exc"]
+    if idx:
+        i = r.choice(idx)
+        return list(toks[:i]) + [("exc", malo)] + list(toks[i + 1:]), -1
+    i = r.choice([i for i, (t, _) in enumerate(toks) if t == "id"])
+    return list(toks[:i + 1]) + [("with", "WITH"), ("exc", malo)] + list(toks[i + 1:]), -1
+
+
+def cierre_de_menos_y_operando_suelto(r, toks):
+    """Dos defectos a la vez: falta un `)` y queda un operando suelto donde se espera
+    (`(MIT Apache-2.0`). Un solo defecto de paréntesis no puede dar esto."""
+    toks = con_parentesis(r, toks)
+    cierres = [i for i, (t, _) in enumerate(toks) if t == ")"]
+    if not cierres:
+        toks = toks + [("(", "(")]
+        return operando_sin_operador(r, toks)
+    i = r.choice(cierres)
+    return operando_sin_operador(r, toks[:i] + toks[i + 1:])
+
+
 ESTRAGOS_SIN_PARENTESIS = [
     operador_repetido, operador_al_inicio, operador_al_final, operando_sin_operador, quitar_operador,
     quitar_operando, parentesis_vacios, with_sin_excepcion, with_encadenado, palabra_pegada, token_malo,
@@ -294,6 +318,58 @@ class Licencias(unittest.TestCase):
                 malos, _ = estrago(r, toks)
                 texto = imprimir(malos, r)
                 self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_parentesis_sin_cerrar_con_operando_suelto(self):
+        # Al faltar el `)`, el operando suelto ocupa su sitio: no se puede tragar.
+        for texto in ("(MIT Apache-2.0", "((MIT MIT)", "(MIT OR MIT MIT", "(MIT) AND (MIT MIT"):
+            self.assertFalse(lic.compatible(texto), texto)
+        r = self.rng("parentesis-y-operando")
+        for _ in range(CASOS):
+            _, toks = bien_formada(r)
+            malos, _ = cierre_de_menos_y_operando_suelto(r, toks)
+            texto = imprimir(malos, r)
+            self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_docref_como_excepcion_nunca_compatible(self):
+        # Con otra alternativa buena, solo el defecto de la excepción puede hundir la expresión.
+        for texto in (
+            "MIT OR MIT WITH DocumentRef-x:LicenseRef-y",
+            "MIT WITH DocumentRef-x:LicenseRef-custom",
+            "(MIT OR Apache-2.0 WITH DocumentRef-ext:LicenseRef-z-1) AND ISC",
+            "MIT OR Apache-2.0 WITH DocumentRef-a.b:LicenseRef-y",
+        ):
+            self.assertFalse(lic.compatible(texto), texto)
+        r = self.rng("docref-excepcion")
+        for _ in range(CASOS):
+            t, toks = bien_formada(r)
+            malos, _ = docref_como_excepcion(r, toks)
+            if evaluar(t):
+                # Una alternativa buena más, suelta al final: aun así falla la expresión entera.
+                malos = malos + [("or", "OR"), ("id", r.choice(COMPATIBLES)), ("with", "WITH"),
+                                 ("exc", "DocumentRef-x:LicenseRef-y")]
+            texto = imprimir(malos, r)
+            self.assertFalse(lic.compatible(texto), repr(texto))
+
+    def test_mayusculas_importan(self):
+        # Decisión de diseño: ni las licencias ni los operadores se igualan sin mirar las
+        # mayúsculas. Ante la duda se falla hacia «REVISAR», nunca hacia «compatible».
+        for x in sorted(lic.OK):
+            for v in {x.lower(), x.upper(), x.swapcase()} - {x}:
+                self.assertFalse(lic.compatible(v), v)
+        self.assertFalse(lic.compatible("Apache-2.0 WITH llvm-exception"))
+        for texto in ("MIT and Apache-2.0", "MIT or Apache-2.0", "MIT And Apache-2.0",
+                      "Apache-2.0 with LLVM-exception", "(MIT or MIT)"):
+            self.assertFalse(lic.compatible(texto), texto)
+        r = self.rng("mayusculas")
+        for _ in range(CASOS):
+            _, toks = bien_formada(r)
+            idx = [i for i, (t, _) in enumerate(toks) if t in ("and", "or", "with")]
+            if not idx:
+                continue
+            i = r.choice(idx)
+            tipo, texto = toks[i]
+            minus = list(toks[:i]) + [(tipo, r.choice([texto.lower(), texto.capitalize()]))] + list(toks[i + 1:])
+            self.assertFalse(lic.compatible(imprimir(minus, r)), repr(minus[i]))
 
     def test_mal_formadas_nunca_compatibles(self):
         r = self.rng("malformadas")
