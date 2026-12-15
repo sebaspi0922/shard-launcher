@@ -176,10 +176,10 @@ fn logs_muestra_el_final_y_avisa_si_no_hay() {
     assert_eq!(crash.json["lines"][0], "---- Minecraft Crash Report ----");
 }
 
-/// Activar o desactivar un mod hace un backup completo y la CLI dice cuál es;
-/// un pack no hace ninguno.
+/// Activar o desactivar renombra y nada más: sin backup (ni en el JSON ni en
+/// el texto ni en `backups/`), para mods y para packs.
 #[test]
-fn content_enable_y_disable_dicen_el_backup_previo() {
+fn content_enable_y_disable_no_hacen_backup() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
     assert_eq!(
@@ -195,51 +195,26 @@ fn content_enable_y_disable_dicen_el_backup_previo() {
     let off = shard(data, &["content", "disable", "mods", "mod/a.jar"]);
     assert_eq!(off.code, 0, "{} {}", off.json, off.stderr);
     assert_eq!(off.json["enabled"], false);
-    let id = off.json["backup"]["id"]
-        .as_str()
-        .expect("backup en el JSON");
-    assert_eq!(off.json["backup"]["label"], "antes de desactivar a.jar");
+    assert_eq!(off.json["file"], "a.jar");
+    assert!(off.json.get("backup").is_none(), "{}", off.json);
     assert!(game.join("mods/a.jar.disabled").is_file());
-    let list = shard(data, &["backup", "list", "mods"]);
-    assert_eq!(list.json[0]["id"], id, "{}", list.json);
-
-    // Ya estaba así: no cambia nada ni deja otro backup.
-    let again = shard(data, &["content", "disable", "mods", "mod/a.jar"]);
-    assert_eq!(again.code, 0, "{}", again.stderr);
-    assert_eq!(again.json["backup"], Value::Null);
-    assert_eq!(
-        shard(data, &["backup", "list", "mods"])
-            .json
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
 
     let on = shard(data, &["content", "enable", "mods", "mod/a.jar"]);
     assert_eq!(on.code, 0, "{}", on.stderr);
-    assert_eq!(on.json["backup"]["label"], "antes de activar a.jar");
-    assert_eq!(
-        shard(data, &["backup", "list", "mods"])
-            .json
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    assert_eq!(on.json["enabled"], true);
+    assert!(on.json.get("backup").is_none(), "{}", on.json);
+    assert_eq!(std::fs::read(game.join("mods/a.jar")).unwrap(), b"jar");
 
-    // Un pack está fuera de mods/, config/ y options.txt: sin backup.
     let pack = shard(data, &["content", "disable", "mods", "resourcepack/p.zip"]);
     assert_eq!(pack.code, 0, "{}", pack.stderr);
-    assert_eq!(pack.json["backup"], Value::Null);
+    assert!(pack.json.get("backup").is_none(), "{}", pack.json);
+
     assert_eq!(
-        shard(data, &["backup", "list", "mods"])
-            .json
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        shard(data, &["backup", "list", "mods"]).json,
+        json!([]),
+        "no debería haber backups"
     );
+    assert!(!data.join("backups/mods").exists());
 }
 
 #[test]

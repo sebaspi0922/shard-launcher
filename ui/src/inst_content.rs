@@ -16,7 +16,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
-use crate::controller::Controller;
+use crate::controller::{Controller, fill};
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, Route, i18n};
@@ -178,11 +178,6 @@ pub fn plural(lang: &str, key: &str, n: usize) -> String {
     form.replace("{n}", &n.to_string())
 }
 
-/// `{nombre}` → valor en un texto del ARB.
-fn fill(text: &str, args: &[(&str, &str)]) -> String {
-    args.iter().fold(text.to_owned(), |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
-}
-
 /// Ancho al que se decodifican los iconos (`cacheWidth` de ProjectIcon: 40
 /// en pantalla × 2).
 pub const ICON_PX: u32 = 80;
@@ -268,17 +263,6 @@ pub struct InstContent {
     updating_all: Cell<bool>,
     identifying: Cell<bool>,
     rows: Rc<VecModel<ContentRow>>,
-}
-
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($c) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl InstContent {
@@ -522,7 +506,7 @@ impl InstContent {
     pub fn removed(&self, id: &str, name: &str, result: Result<(), Failure>) {
         match result {
             Ok(()) => {
-                let msg = fill(&i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
+                let msg = fill(i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
                 self.ctl.toast(&msg, false);
                 if self.is_current(id) {
                     self.actions.list(id);
@@ -539,7 +523,7 @@ impl InstContent {
         match result {
             Ok(v) => {
                 if let Some(v) = v {
-                    let msg = fill(&i18n::text(&self.lang(), "contentUpdated"), &[("name", name), ("version", &v)]);
+                    let msg = fill(i18n::text(&self.lang(), "contentUpdated"), &[("name", name), ("version", &v)]);
                     self.ctl.toast(&msg, false);
                 }
                 if self.is_current(id) {
@@ -559,7 +543,7 @@ impl InstContent {
         if failed == 0 {
             self.ctl.toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = fill(&i18n::text(&lang, "contentUpdatedSome"), &[("ok", &ok.to_string()), ("failed", &failed.to_string())]);
+            let msg = fill(i18n::text(&lang, "contentUpdatedSome"), &[("ok", &ok.to_string()), ("failed", &failed.to_string())]);
             self.ctl.toast(&msg, true);
         }
         if self.is_current(id) {
@@ -575,7 +559,7 @@ impl InstContent {
         match result {
             Ok((found, missing)) => {
                 let msg = fill(
-                    &i18n::text(&self.lang(), "contentIdentified"),
+                    i18n::text(&self.lang(), "contentIdentified"),
                     &[("found", &found.to_string()), ("missing", &missing.to_string())],
                 );
                 self.ctl.toast(&msg, false);
