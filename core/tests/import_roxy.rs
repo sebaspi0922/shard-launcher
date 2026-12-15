@@ -556,6 +556,61 @@ async fn enlace_absoluto_interior_apunta_a_la_copia() {
 }
 
 #[tokio::test]
+async fn enlaces_relativos_quedan_dentro_tras_colocar_la_instancia() {
+    use std::os::unix::fs::symlink;
+
+    let env = env().await;
+    let src = env
+        .roxy
+        .join("game/accounts/acc-a/instances/principal-1700000000");
+    // Sale de la instancia y vuelve a entrar.
+    symlink("../principal-1700000000/options.txt", src.join("opciones")).unwrap();
+    // Sube tras un enlace interno a la raíz.
+    symlink(".", src.join("r")).unwrap();
+    symlink("r/../principal-1700000000/config", src.join("cfg")).unwrap();
+    // Sube tras una carpeta que no se copia.
+    symlink("../../backups/../saves", src.join("saves/Mundo1/todas")).unwrap();
+    // Apunta a algo que no se copia: se omite.
+    symlink("backups/backup-1700000100.zip", src.join("zip")).unwrap();
+    let report = env.core.import_roxy(&opts(&env)).await.unwrap();
+    fs::remove_dir_all(&env.roxy).unwrap();
+
+    let game = env.core.instance_game_dir("principal").unwrap();
+    let canon = fs::canonicalize(&game).unwrap();
+    for (enlace, destino) in [
+        ("opciones", "options.txt"),
+        ("r", ""),
+        ("cfg", "config"),
+        ("saves/Mundo1/todas", "saves"),
+    ] {
+        assert!(
+            fs::symlink_metadata(game.join(enlace))
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::canonicalize(game.join(enlace)).unwrap(),
+            canon.join(destino),
+            "{enlace}"
+        );
+    }
+    assert!(fs::symlink_metadata(game.join("zip")).is_err());
+    assert!(
+        report
+            .plan
+            .warnings
+            .iter()
+            .any(|w| w.contains("roto") && w.contains("zip"))
+    );
+    // La verificación de la copia no avisa de diferencias.
+    assert!(
+        !report.plan.warnings.iter().any(|w| w.contains("coincide")),
+        "{:?}",
+        report.plan.warnings
+    );
+}
+
+#[tokio::test]
 async fn la_importacion_emite_progreso_y_termina_con_un_solo_id() {
     use lcore::events::Event;
 
