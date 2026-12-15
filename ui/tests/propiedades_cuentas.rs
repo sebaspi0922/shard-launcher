@@ -12,7 +12,8 @@
 //! - buscar una cuenta por su id da esa cuenta, aunque el nombre de otra
 //!   (los de Shard los pone el servidor, sin tope de 3 a 16) sea ese id.
 //!
-//! Límites de lo probado: ids de 32 hex y de `shard` + 64 hex, un solo
+//! Límites de lo probado: ids de 32 hex (también en mayúsculas o con guiones,
+//! como los que se escriben a mano) y de `shard` + 64 hex, un solo
 //! proceso (el candado del archivo es del proceso) y sin red; el oráculo es
 //! el tipo `AccountsFile`, así que no ve lo que ese tipo descarta (otro
 //! `schema` o campos desconocidos del archivo).
@@ -46,11 +47,17 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
         1 => "[ -~]{1,40}".prop_map(|t| Some(Ok(t))),
         2 => (0usize..8, any::<bool>()).prop_map(|(i, mayus)| Some(Err((i, mayus)))),
     ];
-    (kind, "[0-9a-f]{32}", prop::sample::select(NOMBRES.to_vec()), renombre).prop_map(|(kind, hex, name, renombre)| {
+    // Los ids de Microsoft escritos a mano pueden venir en mayúsculas o con guiones.
+    let forma = prop_oneof![4 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8)];
+    (kind, "[0-9a-f]{32}", prop::sample::select(NOMBRES.to_vec()), renombre, forma).prop_map(|(kind, hex, name, renombre, forma)| {
         let id = match kind {
             AccountKind::Shard => format!("shard{hex}{hex}"),
             AccountKind::Offline => offline::offline_uuid(name).simple().to_string(),
-            AccountKind::Msa => hex,
+            AccountKind::Msa => match forma {
+                1 => hex.to_uppercase(),
+                2 => format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]),
+                _ => hex,
+            },
         };
         let cuenta = Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None };
         (cuenta, if kind == AccountKind::Shard { renombre } else { None })

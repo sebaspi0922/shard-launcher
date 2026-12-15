@@ -833,7 +833,12 @@ mod propiedades {
         /// hay plazo de vaciado justo mientras quede algo pendiente: a los
         /// `FLUSH` de la primera línea tras quedar vacío, que no se aplaza
         /// con las siguientes ni pasa de los `FLUSH` de la más vieja
-        /// pendiente.
+        /// pendiente. Fija una conducta concreta del `Batcher`: al salir un lote
+        /// lleno con otra partida pendiente, el plazo sigue contando desde la
+        /// línea más vieja y no se reinicia. Un
+        /// `Batcher` que reiniciara `since` ahí haría esperar a la pendiente
+        /// más de `FLUSH` desde que llegó: rompería la igualdad con `desde` y
+        /// también el tope. Si se cambia a propósito, hay que revisar las dos.
         #[test]
         fn el_agrupador_entrega_cada_partida_entera_y_en_orden(ops in prop::collection::vec(op(), 0..24)) {
             let t0 = Instant::now();
