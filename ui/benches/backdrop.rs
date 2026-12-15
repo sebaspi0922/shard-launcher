@@ -35,6 +35,19 @@ fn fondo(c: &mut Criterion) {
             },
         );
     }
+    // Redimensionar la ventana con la esfera en marcha: cada fotograma llega
+    // con otro tamaño (la geometría no se puede reaprovechar).
+    let mut esfera = Sphere::new();
+    esfera.frame(0.0, W, H, 1.0, ACENTO);
+    let mut t = 0.0;
+    let mut ancho = W;
+    group.bench_function("fotograma_tamano_nuevo/1", |b| {
+        b.iter(|| {
+            t += 1.0 / f64::from(SPHERE_FPS);
+            ancho = if ancho == W { W - 3.0 } else { W };
+            esfera.frame(t, ancho, H, 1.0, ACENTO)
+        });
+    });
     group.finish();
 
     // Estáticos: se pintan al abrir y al cambiar el tamaño de la ventana.
