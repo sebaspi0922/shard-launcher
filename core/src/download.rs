@@ -54,7 +54,7 @@ pub async fn is_valid(task: &DownloadTask, verify: Verify) -> bool {
     match (verify, &task.sha1) {
         (Verify::Full, Some(expected)) => sha1_file(&task.dest)
             .await
-            .is_ok_and(|h| h.eq_ignore_ascii_case(expected)),
+            .is_ok_and(|h| h.eq_ignore_ascii_case(expected.trim())),
         _ => true,
     }
 }
@@ -79,79 +79,116 @@ pub async fn sha1_file(path: &Path) -> Result<String> {
 
 /// Descarga un archivo verificando el hash al vuelo.
 pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
+    retrying(http, &task.url, || {
+        stream_to_part::<Sha1>(
+            http,
+            &task.url,
+            &task.dest,
+            task.sha1.as_deref(),
+            task.size,
+            |_, _| {},
+        )
+    })
+    .await
+}
+
+/// Repite `attempt` mientras falle con un error de [`is_retryable`], hasta
+/// `ATTEMPTS` veces y esperando más cada vez. Sin red no lo intenta.
+async fn retrying<F, Fut>(http: &Http, url: &str, mut attempt: F) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
     if http.is_offline() {
         return Err(Error::Offline {
-            url: task.url.clone(),
+            url: url.to_owned(),
         });
     }
     let mut last_err = None;
-    for attempt in 1..=ATTEMPTS {
-        match try_download(http, task).await {
+    for n in 1..=ATTEMPTS {
+        match attempt().await {
             Ok(()) => return Ok(()),
             Err(e) => {
                 let retry = is_retryable(&e);
-                tracing::debug!(url = %task.url, attempt, error = %e, "descarga fallida");
+                tracing::debug!(url = %url, attempt = n, error = %e, "descarga fallida");
                 last_err = Some(e);
                 if !retry {
                     break;
                 }
-                tokio::time::sleep(RETRY_DELAY * attempt).await;
+                tokio::time::sleep(RETRY_DELAY * n).await;
             }
         }
     }
     Err(last_err.expect("al menos un intento"))
 }
 
-async fn try_download(http: &Http, task: &DownloadTask) -> Result<()> {
-    let parent = task
-        .dest
+/// Baja `url` a un `.part` junto a `dest`, comprueba el hash (`expected`, en
+/// hexadecimal, si se conoce) y después el tamaño, y lo mueve a `dest`.
+/// `progress(escritos, total)` se llama cada `PROGRESS_STEP` bytes y al acabar.
+async fn stream_to_part<D: Digest>(
+    http: &Http,
+    url: &str,
+    dest: &Path,
+    expected: Option<&str>,
+    size: Option<u64>,
+    progress: impl Fn(u64, u64),
+) -> Result<()> {
+    let parent = dest
         .parent()
-        .ok_or_else(|| Error::InvalidPath(task.dest.display().to_string()))?;
+        .ok_or_else(|| Error::InvalidPath(dest.display().to_string()))?;
     tokio::fs::create_dir_all(parent)
         .await
         .map_err(|e| Error::io(parent, e))?;
-    let part = part_path(&task.dest);
+    let part = part_path(dest);
     let _guard = PartGuard(part.clone());
-    let resp = http.send(|c| c.get(&task.url)).await?;
-    let mut resp = check_status(resp)?;
 
-    let mut file = tokio::fs::File::create(&part)
+    let resp = http.send(|c| c.get(url)).await?;
+    let mut resp = check_status(resp)?;
+    let total = size.or(resp.content_length()).unwrap_or(0);
+
+    let mut out = tokio::fs::File::create(&part)
         .await
         .map_err(|e| Error::io(&part, e))?;
-    let mut hasher = Sha1::new();
+    let mut hasher = D::new();
     let mut written = 0u64;
+    let mut reported = 0u64;
     async {
         while let Some(chunk) = resp.chunk().await? {
             hasher.update(&chunk);
             written += chunk.len() as u64;
-            file.write_all(&chunk)
+            out.write_all(&chunk)
                 .await
                 .map_err(|e| Error::io(&part, e))?;
+            if written - reported >= PROGRESS_STEP {
+                reported = written;
+                progress(written, total.max(written));
+            }
         }
-        file.flush().await.map_err(|e| Error::io(&part, e))?;
-        drop(file);
+        out.flush().await.map_err(|e| Error::io(&part, e))?;
+        drop(out);
+        progress(written, total.max(written));
         let actual = hex::encode(hasher.finalize());
-        if let Some(expected) = &task.sha1
-            && !actual.eq_ignore_ascii_case(expected)
+        if let Some(expected) = expected
+            && !actual.eq_ignore_ascii_case(expected.trim())
         {
             return Err(Error::HashMismatch {
-                url: task.url.clone(),
-                expected: expected.clone(),
+                url: url.to_owned(),
+                expected: expected.to_owned(),
                 actual,
             });
         }
-        if let Some(size) = task.size
+        if let Some(size) = size
             && written != size
         {
             return Err(Error::HashMismatch {
-                url: task.url.clone(),
+                url: url.to_owned(),
                 expected: format!("{size} bytes"),
                 actual: format!("{written} bytes"),
             });
         }
-        tokio::fs::rename(&part, &task.dest)
+        tokio::fs::rename(&part, dest)
             .await
-            .map_err(|e| Error::io(&task.dest, e))
+            .map_err(|e| Error::io(dest, e))
     }
     .await
 }
@@ -203,90 +240,16 @@ pub async fn download_sha256(
     dest: &Path,
     progress: impl Fn(u64, u64),
 ) -> Result<()> {
-    if http.is_offline() {
-        return Err(Error::Offline {
-            url: file.url.to_owned(),
-        });
-    }
-    let mut last_err = None;
-    for attempt in 1..=ATTEMPTS {
-        match try_download_sha256(http, file, dest, &progress).await {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                let retry = is_retryable(&e);
-                tracing::debug!(url = %file.url, attempt, error = %e, "descarga fallida");
-                last_err = Some(e);
-                if !retry {
-                    break;
-                }
-                tokio::time::sleep(RETRY_DELAY * attempt).await;
-            }
-        }
-    }
-    Err(last_err.expect("al menos un intento"))
-}
-
-async fn try_download_sha256(
-    http: &Http,
-    file: &Sha256File<'_>,
-    dest: &Path,
-    progress: &impl Fn(u64, u64),
-) -> Result<()> {
-    let parent = dest
-        .parent()
-        .ok_or_else(|| Error::InvalidPath(dest.display().to_string()))?;
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(|e| Error::io(parent, e))?;
-    let part = part_path(dest);
-    let _guard = PartGuard(part.clone());
-
-    let resp = http.send(|c| c.get(file.url)).await?;
-    let mut resp = check_status(resp)?;
-    let total = file.size.or(resp.content_length()).unwrap_or(0);
-
-    let mut out = tokio::fs::File::create(&part)
-        .await
-        .map_err(|e| Error::io(&part, e))?;
-    let mut hasher = sha2::Sha256::new();
-    let mut written = 0u64;
-    let mut reported = 0u64;
-    async {
-        while let Some(chunk) = resp.chunk().await? {
-            hasher.update(&chunk);
-            written += chunk.len() as u64;
-            out.write_all(&chunk)
-                .await
-                .map_err(|e| Error::io(&part, e))?;
-            if written - reported >= PROGRESS_STEP {
-                reported = written;
-                progress(written, total.max(written));
-            }
-        }
-        out.flush().await.map_err(|e| Error::io(&part, e))?;
-        drop(out);
-        progress(written, total.max(written));
-        let actual = hex::encode(hasher.finalize());
-        if !actual.eq_ignore_ascii_case(file.sha256.trim()) {
-            return Err(Error::HashMismatch {
-                url: file.url.to_owned(),
-                expected: file.sha256.to_owned(),
-                actual,
-            });
-        }
-        if let Some(size) = file.size
-            && written != size
-        {
-            return Err(Error::HashMismatch {
-                url: file.url.to_owned(),
-                expected: format!("{size} bytes"),
-                actual: format!("{written} bytes"),
-            });
-        }
-        tokio::fs::rename(&part, dest)
-            .await
-            .map_err(|e| Error::io(dest, e))
-    }
+    retrying(http, file.url, || {
+        stream_to_part::<sha2::Sha256>(
+            http,
+            file.url,
+            dest,
+            Some(file.sha256),
+            file.size,
+            &progress,
+        )
+    })
     .await
 }
 
@@ -638,6 +601,26 @@ mod tests {
         };
         assert!(!is_valid(&otro_tamano, Verify::Size).await);
         assert!(!is_valid(&otro_tamano, Verify::Full).await);
+    }
+
+    #[tokio::test]
+    async fn sha1_con_espacios_baja_y_cuenta_como_valido() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes("datos"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().join("cache"), false);
+        let mut task = tarea(&server, dir.path().join("a.jar"), Some(b"datos"));
+        task.sha1 = Some(format!("  {}\n", sha1_hex(b"datos")));
+        download_one(&http, &task).await.unwrap();
+        assert!(is_valid(&task, Verify::Full).await);
+        let n = download_all(&http, vec![task], 1, Verify::Full, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(n, 0, "no debe volver a bajarlo en cada reparación");
     }
 
     #[tokio::test]

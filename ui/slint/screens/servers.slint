@@ -12,7 +12,7 @@ import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.
 import { LabeledField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote, FormDialog, DialogActions, ConfirmDialog } from "../components/feedback.slint";
 import { ModalScope } from "../components/modal.slint";
-import { TipArea } from "../components/common.slint";
+import { TipArea, PingBars } from "../components/common.slint";
 import { SelectButton, SelectOption } from "../components/select.slint";
 import { InstanceIcon, InstanceItem } from "instances.slint";
 
@@ -35,7 +35,6 @@ export struct ServerCard {
     // «23 ms» o «—».
     ping: string,
     icon: image,
-    has-favicon: bool,
     has-instance: bool,
     instance: InstanceItem,
     can-join: bool,
@@ -100,23 +99,6 @@ export global ServersState {
     callback dialog-save();
     callback dialog-close();
     callback address-edited();
-}
-
-// Barras de señal (PingBars).
-component PingBars inherits Rectangle {
-    in property <int> level;
-    in property <bool> online;
-    property <color> on: !online ? Palette.text-muted : level >= 3 ? Palette.success : level == 2 ? Palette.warning : Palette.danger;
-    width: 4 * 3.5px + 3 * 2px;
-    height: 14px;
-    for i in 4: Rectangle {
-        x: i * 5.5px;
-        y: parent.height - self.height;
-        width: 3.5px;
-        height: 5px + i * 3px;
-        border-radius: 1px;
-        background: i < root.level ? root.on : Palette.surface3;
-    }
 }
 
 // IconButton estándar (40 visibles en 48) con globo.

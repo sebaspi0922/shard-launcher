@@ -298,6 +298,12 @@ impl Content {
     }
 
     /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`).
+    ///
+    /// Excepción a propósito de la invariante «backup antes de tocar `mods/`»:
+    /// no hace backup ni exige el juego cerrado. Es un renombrado reversible y
+    /// sin pérdida de datos, y es la acción más frecuente: un backup completo
+    /// (con mundos, varios GB) por clic llenaría el disco. Actualizar, instalar
+    /// y los arreglos del doctor, que sí pueden perder datos, siguen haciéndolo.
     pub async fn set_enabled(
         &self,
         instance: &str,

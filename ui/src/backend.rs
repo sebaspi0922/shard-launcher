@@ -323,11 +323,6 @@ impl CoreActions {
 }
 
 impl Actions for CoreActions {
-    fn open_instance(&self, id: &str) {
-        // El detalle de la instancia llega en la fase 3.
-        tracing::info!(id, "abrir instancia: pendiente (fase 3)");
-    }
-
     fn play(&self, id: &str) {
         self.launch(id, LaunchOptions::default());
     }
@@ -337,26 +332,6 @@ impl Actions for CoreActions {
             instance_id,
             LaunchOptions { server: Some(address.to_owned()), account: account.map(str::to_owned), ..Default::default() },
         );
-    }
-
-    fn new_instance(&self) {
-        tracing::info!("nueva instancia: pendiente (fase 3)");
-    }
-
-    fn show_trash(&self) {
-        tracing::info!("papelera: pendiente (fase 3)");
-    }
-
-    fn accounts(&self) {
-        tracing::info!("cuentas: pendiente (fase 2)");
-    }
-
-    fn add_microsoft_account(&self) {
-        tracing::info!("cuenta de Microsoft: pendiente (fase 2)");
-    }
-
-    fn add_offline_account(&self) {
-        tracing::info!("cuenta offline: pendiente (fase 2)");
     }
 
     fn add_server(&self) {

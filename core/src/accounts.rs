@@ -515,3 +515,6 @@ impl Core {
         mc::hide_cape(self.http(), &self.inner.endpoints, &token).await
     }
 }
+
+#[cfg(test)]
+mod props;

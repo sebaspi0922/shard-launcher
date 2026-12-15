@@ -176,6 +176,47 @@ fn logs_muestra_el_final_y_avisa_si_no_hay() {
     assert_eq!(crash.json["lines"][0], "---- Minecraft Crash Report ----");
 }
 
+/// Activar o desactivar renombra y nada más: sin backup (ni en el JSON ni en
+/// el texto ni en `backups/`), para mods y para packs.
+#[test]
+fn content_enable_y_disable_no_hacen_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert_eq!(
+        shard(data, &["instance", "create", "Mods", "--mc", "1.21.1"]).code,
+        0
+    );
+    let game = data.join("instances/mods/game");
+    std::fs::create_dir_all(game.join("mods")).unwrap();
+    std::fs::create_dir_all(game.join("resourcepacks")).unwrap();
+    std::fs::write(game.join("mods/a.jar"), b"jar").unwrap();
+    std::fs::write(game.join("resourcepacks/p.zip"), b"zip").unwrap();
+
+    let off = shard(data, &["content", "disable", "mods", "mod/a.jar"]);
+    assert_eq!(off.code, 0, "{} {}", off.json, off.stderr);
+    assert_eq!(off.json["enabled"], false);
+    assert_eq!(off.json["file"], "a.jar");
+    assert!(off.json.get("backup").is_none(), "{}", off.json);
+    assert!(game.join("mods/a.jar.disabled").is_file());
+
+    let on = shard(data, &["content", "enable", "mods", "mod/a.jar"]);
+    assert_eq!(on.code, 0, "{}", on.stderr);
+    assert_eq!(on.json["enabled"], true);
+    assert!(on.json.get("backup").is_none(), "{}", on.json);
+    assert_eq!(std::fs::read(game.join("mods/a.jar")).unwrap(), b"jar");
+
+    let pack = shard(data, &["content", "disable", "mods", "resourcepack/p.zip"]);
+    assert_eq!(pack.code, 0, "{}", pack.stderr);
+    assert!(pack.json.get("backup").is_none(), "{}", pack.json);
+
+    assert_eq!(
+        shard(data, &["backup", "list", "mods"]).json,
+        json!([]),
+        "no debería haber backups"
+    );
+    assert!(!data.join("backups/mods").exists());
+}
+
 #[test]
 fn skill_install_copia_la_skill_y_es_idempotente() {
     let dir = tempfile::tempdir().unwrap();

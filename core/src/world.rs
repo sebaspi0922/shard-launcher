@@ -16,7 +16,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
-use crate::fsutil::mtime_secs;
+use crate::fsutil::{blocking, mtime_secs};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -712,12 +712,6 @@ fn world_info(folder: &str, dir: &Path) -> WorldInfo {
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| Error::io(".", io::Error::other(format!("tarea interrumpida: {e}"))))?
-}
 
 fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()

@@ -14,7 +14,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::accounts::Accounts;
 use crate::content::{instance_badge, instance_option, plain_option};
-use crate::controller::Controller;
+use crate::controller::{Controller, sync};
 use crate::errors::Failure;
 use crate::home::{self, Server, Status};
 use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
@@ -101,36 +101,26 @@ impl Servers {
         SERVERS.with(|s| *s.borrow_mut() = Some(me.clone()));
         let st = ui.global::<ServersState>();
         st.set_items(ModelRc::from(me.cards.clone()));
-        macro_rules! on {
-            ($set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($c) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_shown, |c| c.shown());
-        on!(on_refresh, |c| c.refresh_status());
-        on!(on_add, |c| c.open_dialog(None));
-        on!(on_edit, |c, id| c.open_dialog(Some(id.to_string())));
-        on!(on_join, |c, id| c.shell.join(&id));
-        on!(on_copy, |c, id| c.copy(&id));
-        on!(on_remove, |c, id| c.remove(&id));
-        on!(on_import, |c, id| c.import(&id));
-        on!(on_move, |c, id, index| c.move_to(&id, index.max(0) as usize));
-        on!(on_dialog_instance_changed, |c, v| {
+        on!(me, st, on_shown, |c| c.shown());
+        on!(me, st, on_refresh, |c| c.refresh_status());
+        on!(me, st, on_add, |c| c.open_dialog(None));
+        on!(me, st, on_edit, |c, id| c.open_dialog(Some(id.to_string())));
+        on!(me, st, on_join, |c, id| c.shell.join(&id));
+        on!(me, st, on_copy, |c, id| c.copy(&id));
+        on!(me, st, on_remove, |c, id| c.remove(&id));
+        on!(me, st, on_import, |c, id| c.import(&id));
+        on!(me, st, on_move, |c, id, index| c.move_to(&id, index.max(0) as usize));
+        on!(me, st, on_dialog_instance_changed, |c, v| {
             c.dialog.borrow_mut().instance = Some(v.to_string()).filter(|s| !s.is_empty());
             c.refresh();
         });
-        on!(on_dialog_account_changed, |c, v| {
+        on!(me, st, on_dialog_account_changed, |c, v| {
             c.dialog.borrow_mut().account = Some(v.to_string()).filter(|s| !s.is_empty());
             c.refresh();
         });
-        on!(on_dialog_save, |c| c.save());
-        on!(on_dialog_close, |c| c.close_dialog());
-        on!(on_address_edited, |c| c.refresh_dialog_error());
+        on!(me, st, on_dialog_save, |c| c.save());
+        on!(me, st, on_dialog_close, |c| c.close_dialog());
+        on!(me, st, on_address_edited, |c| c.refresh_dialog_error());
         me.refresh();
         me
     }
@@ -358,7 +348,6 @@ impl Servers {
             level: home::ping_level(st),
             ping: if online { t("serverPing").replace("{ms}", &st.map(|s| s.latency_ms).unwrap_or(0).to_string()) } else { "—".into() }
                 .into(),
-            has_favicon: favicon.is_some(),
             icon: favicon.unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),
             instance: instance.map(instance_badge).unwrap_or_default(),
@@ -438,20 +427,6 @@ impl Servers {
         if let Some(e) = &d.error {
             st.set_dialog_error_message(e.message.as_str().into());
             st.set_dialog_error_detail(e.detail.as_str().into());
-        }
-    }
-}
-
-/// Copia `new` en `model` tocando solo las filas que cambian.
-fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
-    use slint::Model as _;
-    if model.row_count() != new.len() {
-        model.set_vec(new);
-        return;
-    }
-    for (i, row) in new.into_iter().enumerate() {
-        if model.row_data(i).as_ref() != Some(&row) {
-            model.set_row_data(i, row);
         }
     }
 }
