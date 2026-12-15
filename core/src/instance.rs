@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsutil::{blocking, now_secs, read_json, write_json};
+use crate::fsutil::{blocking, now_secs, read_json, write_json, write_json_std};
 use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
@@ -13,8 +13,13 @@ use crate::{Error, Result};
 pub const INSTANCE_SCHEMA: u32 = 1;
 pub const TRASH_RETENTION_SECS: i64 = 30 * 24 * 3600;
 const TRASH_SEPARATOR: &str = "__";
-/// Carpeta, dentro de la instancia en la papelera, con sus backups.
-const TRASH_BACKUPS: &str = ".backups";
+/// Carpeta, dentro de la instancia en la papelera (o preparada por una importación), con sus
+/// backups.
+pub(crate) const TRASH_BACKUPS: &str = ".backups";
+/// Prefijo de las carpetas de `instances/` donde se prepara una importación.
+const IMPORT_STAGING: &str = ".importando-";
+/// Tras esto, una carpeta de importación es de una importación cortada.
+const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -195,20 +200,9 @@ impl Core {
 
     pub async fn list_instances(&self) -> Result<Vec<Instance>> {
         let dir = self.paths().instances_dir();
-        let mut out = Vec::new();
-        let mut entries = match tokio::fs::read_dir(&dir).await {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-            Err(e) => return Err(Error::io(&dir, e)),
-        };
-        while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(&dir, e))? {
-            let path = entry.path().join("instance.json");
-            match read_json::<Instance>(&path).await {
-                Ok(Some(i)) => out.push(i),
-                Ok(None) => {}
-                Err(e) => tracing::warn!(error = %e, "instancia ilegible"),
-            }
-        }
+        // Un solo salto al pool bloqueante: con cientos de instancias, un
+        // `await` de `tokio::fs` por archivo cuesta más que leerlo.
+        let mut out = blocking(move || leer_instancias(&dir)).await?;
         out.sort_by(|a, b| {
             b.last_played
                 .cmp(&a.last_played)
@@ -225,6 +219,11 @@ impl Core {
 
     /// Busca por id exacto, nombre (sin distinguir mayúsculas) o prefijo único de id.
     pub async fn find_instance(&self, query: &str) -> Result<Instance> {
+        // Todo id empieza por «»: con una consulta vacía (o solo espacios) la
+        // única instancia saldría como resuelta sin que nadie la haya pedido.
+        if query.trim().is_empty() {
+            return Err(Error::InstanceNotFound(query.to_owned()));
+        }
         // En discos que no distinguen mayúsculas (Windows, macOS) `Mismo` abre
         // la carpeta de `mismo`: solo cuenta como id si coincide tal cual.
         if single_segment(query).is_ok()
@@ -280,62 +279,108 @@ impl Core {
         }
     }
 
-    /// Reserva un id creando su carpeta (atómico: dos creaciones a la vez no comparten carpeta).
-    async fn reserve_instance_id(&self, name: &str) -> Result<String> {
-        self.reserve_free_id(&slugify(name), 1).await
-    }
-
-    /// Reserva `planned` (el id que previó el plan de una importación) creando
-    /// su carpeta de forma atómica. Si entre el plan y ahora lo ocupó otro (su carpeta, o
-    /// `backups/<id>`), reserva el siguiente libre: nunca se escribe en una carpeta ajena.
-    ///
-    /// `base` es el slug del nombre del que salió `planned`: `planned` es `base` o `base-N`, y
-    /// el siguiente libre sigue desde ahí (`base-2`, `base-3`…), como al crear. La base no se deduce del
-    /// texto: `survival-2024` es una base entera, no `survival` en la entrega 2024.
-    pub(crate) async fn reserve_planned_id(&self, planned: &str, base: &str) -> Result<String> {
-        let dir = self.instance_dir(planned)?;
-        let backups = self.paths().backups_dir().join(planned);
+    /// Carpeta nueva y oculta en `instances/` donde una importación copia la instancia antes de
+    /// colocarla con `place_imported`. Sin `instance.json` no se lista y ningún id empieza por
+    /// punto, así que si se corta la importación no ocupa nada; la borra un arranque posterior.
+    pub(crate) async fn import_staging_dir(&self) -> Result<PathBuf> {
+        static SIGUIENTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let instances = self.paths().instances_dir();
         tokio::fs::create_dir_all(&instances)
             .await
             .map_err(|e| Error::io(&instances, e))?;
-        if !tokio::fs::try_exists(&backups)
-            .await
-            .map_err(|e| Error::io(&backups, e))?
-        {
+        loop {
+            let n = SIGUIENTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let nombre = format!("{IMPORT_STAGING}{}-{}-{n}", now_secs(), std::process::id());
+            let dir = instances.join(nombre);
             match tokio::fs::create_dir(&dir).await {
-                Ok(()) => return Ok(planned.to_owned()),
+                Ok(()) => return Ok(dir),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(Error::io(&dir, e)),
             }
         }
+    }
+
+    /// Coloca `staged` (de `import_staging_dir`, con su `.backups` si los hay) como la instancia
+    /// `planned`, el id que previó el plan. Si entre el plan y ahora lo ocupó otro (su carpeta o
+    /// `backups/<id>`), usa el siguiente libre: nunca se escribe en una carpeta ajena.
+    ///
+    /// `base` es el slug del nombre del que salió `planned`: `planned` es `base` o `base-N`, y
+    /// el siguiente libre sigue desde ahí (`base-2`, `base-3`…), como al crear. La base no se deduce del
+    /// texto: `survival-2024` es una base entera, no `survival` en la entrega 2024.
+    pub(crate) async fn place_imported(
+        &self,
+        staged: &Path,
+        planned: &str,
+        base: &str,
+        mut instance: Instance,
+    ) -> Result<Instance> {
+        // En fila con las recuperaciones, que también mueven una carpeta a un id reservado
+        // (ver `restore_instance`).
+        let _guard = self.inner.instances_lock.lock().await;
         // `base-N` -> se sigue desde `N + 1`; `base` (o cualquier otra cosa) -> desde 2.
-        let desde = planned
+        let mut n = planned
             .strip_prefix(base)
             .and_then(|resto| resto.strip_prefix('-'))
             .and_then(|k| k.parse::<u32>().ok())
             .filter(|k| *k >= 2)
             .and_then(|k| k.checked_add(1))
             .unwrap_or(2);
-        self.reserve_free_id(base, desde).await
-    }
-
-    async fn reserve_free_id(&self, base: &str, mut n: u32) -> Result<String> {
-        let instances = self.paths().instances_dir();
-        tokio::fs::create_dir_all(&instances)
-            .await
-            .map_err(|e| Error::io(&instances, e))?;
+        instance.id = planned.to_owned();
         loop {
-            let candidate = self.free_id(base, n).await?;
-            let dir = self.instance_dir(&candidate)?;
-            match tokio::fs::create_dir(&dir).await {
-                Ok(()) => return Ok(candidate),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    n = siguiente_n(base, &candidate);
+            let (de, a) = (staged.to_path_buf(), self.instance_dir(&instance.id)?);
+            let backups = self.paths().backups_dir().join(&instance.id);
+            let nueva = instance.clone();
+            // Reservar (`create_dir` exclusivo), mover, escribir `instance.json` y sacar los
+            // backups van en el mismo hilo: si se suelta el futuro a medias, el hilo acaba igual
+            // y no queda una carpeta sin instancia ocupando el id.
+            let colocada = blocking(move || {
+                if backups.try_exists().map_err(|e| Error::io(&backups, e))? {
+                    return Ok(Err(std::io::ErrorKind::AlreadyExists.into()));
                 }
-                Err(e) => return Err(Error::io(&dir, e)),
+                if let Err(e) = reservar_y_mover(&de, &a) {
+                    return Ok(Err(e));
+                }
+                let r = colocar_recuperada(&a, &nueva, &backups);
+                if r.is_err() {
+                    // La carpeta la reservó esta importación: todo lo de dentro es suyo.
+                    let _ = std::fs::remove_dir_all(&a);
+                }
+                r.map(Ok)
+            });
+            match colocada.await? {
+                Ok(()) => return Ok(instance),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    instance.id = self.free_id(base, n).await?;
+                    n = siguiente_n(base, &instance.id);
+                }
+                Err(e) => return Err(Error::io(staged, e)),
             }
         }
+    }
+
+    /// Borra las carpetas de importaciones cortadas (`import_staging_dir`) de hace más de un
+    /// día: por el nombre son de una importación y por la fecha ya no sigue ninguna.
+    pub(crate) async fn purge_stale_imports(&self) {
+        let instances = self.paths().instances_dir();
+        let ahora = now_secs();
+        let _ = blocking(move || {
+            let Ok(entradas) = std::fs::read_dir(&instances) else {
+                return Ok(());
+            };
+            for e in entradas.flatten() {
+                let nombre = e.file_name().to_string_lossy().into_owned();
+                let creada = nombre
+                    .strip_prefix(IMPORT_STAGING)
+                    .and_then(|resto| resto.split('-').next())
+                    .and_then(|t| t.parse::<i64>().ok());
+                let es_carpeta = e.file_type().is_ok_and(|t| t.is_dir());
+                if es_carpeta && creada.is_some_and(|t| ahora - t >= IMPORT_STAGING_MAX_SECS) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+            Ok(())
+        })
+        .await;
     }
 
     pub async fn create_instance(&self, new: NewInstance) -> Result<Instance> {
@@ -352,10 +397,13 @@ impl Core {
             })?;
             self.horizon_build(tag).await?;
         }
-        let id = self.reserve_instance_id(name).await?;
-        let instance = Instance {
+        let instances = self.paths().instances_dir();
+        tokio::fs::create_dir_all(&instances)
+            .await
+            .map_err(|e| Error::io(&instances, e))?;
+        let mut instance = Instance {
             schema: INSTANCE_SCHEMA,
-            id: id.clone(),
+            id: String::new(),
             name: name.to_owned(),
             game: new.game,
             created_at: now_secs(),
@@ -367,12 +415,19 @@ impl Core {
             dev_console: false,
             imported_from: None,
         };
-        let game_dir = self.instance_game_dir(&id)?;
-        tokio::fs::create_dir_all(&game_dir)
-            .await
-            .map_err(|e| Error::io(&game_dir, e))?;
-        self.save_instance(&instance).await?;
-        Ok(instance)
+        let base = slugify(name);
+        let mut n = 1;
+        loop {
+            instance.id = self.free_id(&base, n).await?;
+            let (dir, nueva) = (self.instance_dir(&instance.id)?, instance.clone());
+            // La reserva (`create_dir` exclusivo: dos creaciones a la vez no comparten carpeta)
+            // y `instance.json` van en el mismo hilo: si se suelta el futuro a medias, el hilo
+            // acaba igual y no queda una carpeta sin instancia ocupando el id.
+            if blocking(move || crear_en(&dir, &nueva)).await? {
+                return Ok(instance);
+            }
+            n = siguiente_n(&base, &instance.id);
+        }
     }
 
     pub async fn save_instance(&self, instance: &Instance) -> Result<()> {
@@ -491,37 +546,28 @@ impl Core {
             .map_err(|e| Error::io(&instances, e))?;
         // El destino es un id libre (sin carpeta ni `backups/<id>`) que se reserva con
         // `create_dir` exclusivo, como al crear o importar: nunca la carpeta de otro.
+        let base = std::mem::take(&mut instance.id);
         let mut n = 1;
-        let id = loop {
-            let id = self.free_id(&instance.id, n).await?;
-            let (de, a) = (from.clone(), self.instance_dir(&id)?);
-            // Reservar y mover van en el mismo hilo: si se suelta el futuro a medias, el hilo
-            // acaba igual y no queda una reserva vacía ocupando el id.
-            match blocking(move || Ok(reservar_y_mover(&de, &a))).await? {
-                Ok(()) => break id,
+        loop {
+            instance.id = self.free_id(&base, n).await?;
+            let (de, a) = (from.clone(), self.instance_dir(&instance.id)?);
+            let backups = self.paths().backups_dir().join(&instance.id);
+            let recuperada = instance.clone();
+            // Reservar, mover, poner el id nuevo en `instance.json` y sacar los backups van en
+            // el mismo hilo: si se suelta el futuro a medias, el hilo acaba igual y no queda una
+            // reserva vacía ni una instancia con el id de otra carpeta.
+            let movida = blocking(move || match reservar_y_mover(&de, &a) {
+                Ok(()) => colocar_recuperada(&a, &recuperada, &backups).map(Ok),
+                Err(e) => Ok(Err(e)),
+            });
+            match movida.await? {
+                Ok(()) => return Ok(instance),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    n = siguiente_n(&instance.id, &id);
+                    n = siguiente_n(&base, &instance.id);
                 }
                 Err(e) => return Err(Error::io(&from, e)),
             }
-        };
-        let to = self.instance_dir(&id)?;
-        let trashed_backups = to.join(TRASH_BACKUPS);
-        if tokio::fs::try_exists(&trashed_backups)
-            .await
-            .unwrap_or(false)
-        {
-            let dest = self.paths().backups_dir().join(single_segment(&id)?);
-            tokio::fs::create_dir_all(self.paths().backups_dir())
-                .await
-                .map_err(|e| Error::io(self.paths().backups_dir(), e))?;
-            tokio::fs::rename(&trashed_backups, &dest)
-                .await
-                .map_err(|e| Error::io(&trashed_backups, e))?;
         }
-        instance.id = id;
-        self.save_instance(&instance).await?;
-        Ok(instance)
     }
 
     /// Borra definitivamente una instancia de la papelera.
@@ -564,6 +610,33 @@ impl Core {
     }
 }
 
+/// Lee el `instance.json` de cada carpeta de `dir`, en el orden del disco.
+/// Sin carpeta o sin `instance.json`, se salta; uno ilegible se avisa y se salta.
+fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(Error::io(dir, e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(dir, e))?;
+        let path = entry.path().join("instance.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<Instance>(&bytes) {
+                Ok(i) => out.push(i),
+                Err(e) => {
+                    let e = Error::json(path.display().to_string(), e);
+                    tracing::warn!(error = %e, "instancia ilegible");
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(error = %Error::io(&path, e), "instancia ilegible"),
+        }
+    }
+    Ok(out)
+}
+
 /// Número desde el que seguir buscando id tras ver ocupado `candidate` (`base` o `base-N`).
 fn siguiente_n(base: &str, candidate: &str) -> u32 {
     candidate
@@ -580,12 +653,25 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     // `rename` sustituye la carpeta vacía propia: en Linux, macOS y Windows 10+ sobre NTFS.
     let r = std::fs::rename(from, to);
-    // FAT, exFAT o un Windows viejo no pisan una carpeta: se quita la reserva y se prueba otra
-    // vez. Si en ese hueco otro la reserva, el `rename` choca y se pasa al siguiente id.
+    // FAT, exFAT o un Windows viejo no pisan una carpeta, y un antivirus o el indexador con un
+    // archivo recién copiado abierto hacen fallar el `rename` un momento: se quita la reserva y
+    // se prueba otra vez, con unas esperas cortas. Si en ese hueco otro la reserva, el `rename`
+    // choca y se pasa al siguiente id.
     #[cfg(windows)]
     if r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
         std::fs::remove_dir(to)?;
-        return std::fs::rename(from, to).map_err(|e| {
+        let mut r = std::fs::rename(from, to);
+        for ms in [50, 100, 200, 400, 800] {
+            let denegado = r
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+            if !denegado || to.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            r = std::fs::rename(from, to);
+        }
+        return r.map_err(|e| {
             if to.exists() && from.exists() {
                 std::io::ErrorKind::AlreadyExists.into()
             } else {
@@ -597,6 +683,40 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
         let _ = std::fs::remove_dir(to);
     }
     r
+}
+
+/// Crea la instancia en `dir` si estaba libre (`false` si es de otro). Si falla a medias quita
+/// lo que creó, que sigue vacío: sin `instance.json` la carpeta no se lista y ocuparía el id.
+fn crear_en(dir: &Path, instance: &Instance) -> Result<bool> {
+    match std::fs::create_dir(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(Error::io(dir, e)),
+    }
+    let game = dir.join("game");
+    let r = std::fs::create_dir(&game)
+        .map_err(|e| Error::io(&game, e))
+        .and_then(|()| write_json_std(&dir.join("instance.json"), instance));
+    if r.is_err() {
+        let _ = std::fs::remove_dir(&game);
+        let _ = std::fs::remove_dir(dir);
+    }
+    r.map(|()| true)
+}
+
+/// Deja la instancia recién movida a `dir` con su id en `instance.json` y sus backups (de la
+/// papelera o de la importación) en `backups`. Primero el id: es lo que usan las acciones
+/// siguientes.
+fn colocar_recuperada(dir: &Path, instance: &Instance, backups: &Path) -> Result<()> {
+    write_json_std(&dir.join("instance.json"), instance)?;
+    let dentro = dir.join(TRASH_BACKUPS);
+    if dentro.exists() {
+        if let Some(padre) = backups.parent() {
+            std::fs::create_dir_all(padre).map_err(|e| Error::io(padre, e))?;
+        }
+        std::fs::rename(&dentro, backups).map_err(|e| Error::io(&dentro, e))?;
+    }
+    Ok(())
 }
 
 /// Fecha de borrado que lleva el nombre de una carpeta de la papelera (`<id>__<epoch>`).
@@ -638,6 +758,65 @@ mod tests {
             loader: LoaderKind::Fabric,
             loader_version: Some("0.19.3".into()),
         }
+    }
+
+    /// Guarda una instancia con nombre y última partida dadas.
+    async fn instancia(core: &Core, nombre: &str, jugada: Option<i64>) -> Instance {
+        let mut i = core
+            .create_instance(NewInstance {
+                name: nombre.into(),
+                game: fabric(),
+            })
+            .await
+            .unwrap();
+        i.last_played = jugada;
+        core.save_instance(&i).await.unwrap();
+        i
+    }
+
+    #[tokio::test]
+    async fn lista_sin_carpeta_de_instancias_es_vacia() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let _ = std::fs::remove_dir_all(core.paths().instances_dir());
+        assert!(core.list_instances().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn lista_ordena_por_ultima_partida_y_luego_por_nombre() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        instancia(&core, "zeta", None).await;
+        instancia(&core, "Beta", Some(10)).await;
+        instancia(&core, "alfa", Some(10)).await;
+        instancia(&core, "Reciente", Some(99)).await;
+        instancia(&core, "Árbol", None).await;
+        let nombres: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.name)
+            .collect();
+        // Más reciente primero; a igual fecha, por nombre sin mayúsculas (sin plegar tildes: «Árbol» va tras «zeta»).
+        assert_eq!(nombres, ["Reciente", "alfa", "Beta", "zeta", "Árbol"]);
+    }
+
+    #[tokio::test]
+    async fn lista_salta_lo_que_no_es_una_instancia_legible() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let buena = instancia(&core, "Buena", Some(5)).await;
+        let raiz = core.paths().instances_dir();
+        // JSON roto, carpeta vacía, archivo suelto y un `instance.json` que es una carpeta.
+        std::fs::create_dir_all(raiz.join("rota")).unwrap();
+        std::fs::write(raiz.join("rota/instance.json"), b"{ no es json").unwrap();
+        std::fs::create_dir_all(raiz.join("vacia")).unwrap();
+        std::fs::write(raiz.join("suelto.txt"), b"hola").unwrap();
+        std::fs::create_dir_all(raiz.join("carpeta/instance.json")).unwrap();
+        let lista = core.list_instances().await.unwrap();
+        assert_eq!(lista.len(), 1);
+        assert_eq!(lista[0].id, buena.id);
     }
 
     #[tokio::test]
@@ -896,11 +1075,36 @@ mod tests {
         assert!(core.list_trash().await.unwrap().is_empty());
     }
 
-    /// Recuperar y reservar el mismo id a la vez (como una importación): cada una se queda
-    /// con una carpeta distinta y la reservada sigue vacía. El `Barrier` junta los dos lados
-    /// en cada ronda.
+    /// Lo que deja `import_staging_dir` + `place_imported` (una importación) con una marca en
+    /// `game/` y el nombre «Importada». Devuelve el id que le tocó.
+    async fn importar(core: &Core, previsto: &str, base: &str) -> String {
+        let staged = core.import_staging_dir().await.unwrap();
+        std::fs::create_dir(staged.join("game")).unwrap();
+        std::fs::write(staged.join("game/marca"), "importada").unwrap();
+        let instance = Instance {
+            schema: INSTANCE_SCHEMA,
+            id: String::new(),
+            name: "Importada".into(),
+            game: fabric(),
+            created_at: now_secs(),
+            last_played: None,
+            playtime_seconds: 0,
+            java: JavaSettings::default(),
+            window: WindowSettings::default(),
+            backups: BackupSettings::default(),
+            dev_console: false,
+            imported_from: None,
+        };
+        core.place_imported(&staged, previsto, base, instance)
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// Recuperar e importar con el mismo id a la vez: cada una se queda con una carpeta
+    /// distinta y con lo suyo. El `Barrier` junta los dos lados en cada ronda.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn recuperar_y_reservar_a_la_vez_no_comparten_carpeta() {
+    async fn recuperar_e_importar_a_la_vez_no_comparten_carpeta() {
         let dir = tempfile::tempdir().unwrap();
         let core = Arc::new(core(dir.path()).await);
         for ronda in 0..200 {
@@ -915,17 +1119,17 @@ mod tests {
                     core.restore_instance(&trash_id).await.unwrap()
                 })
             };
-            let reservar = {
+            let importar = {
                 let (core, barrera, id) = (core.clone(), barrera.clone(), a.id.clone());
                 tokio::spawn(async move {
                     barrera.wait().await;
-                    core.reserve_planned_id(&id, &id).await.unwrap()
+                    importar(&core, &id, &id).await
                 })
             };
             let recuperada = recuperar.await.unwrap();
-            let reservada = reservar.await.unwrap();
+            let importada = importar.await.unwrap();
             assert_ne!(
-                recuperada.id, reservada,
+                recuperada.id, importada,
                 "ronda {ronda}: se quedaron el mismo id"
             );
             assert_eq!(
@@ -936,13 +1140,51 @@ mod tests {
                 core.instance_game_dir(&recuperada.id).unwrap().is_dir(),
                 "ronda {ronda}: falta la carpeta recuperada"
             );
-            let ajena = core.instance_dir(&reservada).unwrap();
-            assert_eq!(
-                std::fs::read_dir(&ajena).unwrap().count(),
-                0,
-                "ronda {ronda}: la recuperación escribió en la carpeta reservada"
+            assert!(
+                !core
+                    .instance_game_dir(&recuperada.id)
+                    .unwrap()
+                    .join("marca")
+                    .exists(),
+                "ronda {ronda}: la importación escribió en la recuperada"
             );
+            assert_eq!(
+                core.get_instance(&importada).await.unwrap().name,
+                "Importada"
+            );
+            let marca = core.instance_game_dir(&importada).unwrap().join("marca");
+            assert_eq!(std::fs::read_to_string(marca).unwrap(), "importada");
         }
+    }
+
+    /// Al abrir se borran las carpetas de importaciones cortadas de hace más de un día; las
+    /// recientes (puede seguir otra importación) y lo demás no se tocan.
+    #[tokio::test]
+    async fn abrir_borra_solo_importaciones_cortadas_viejas() {
+        let dir = tempfile::tempdir().unwrap();
+        let instances = dir.path().join("instances");
+        let vieja = instances.join(format!(
+            "{IMPORT_STAGING}{}-1-0",
+            now_secs() - 2 * 24 * 3600
+        ));
+        let reciente = instances.join(format!("{IMPORT_STAGING}{}-1-0", now_secs()));
+        let ajenas = [
+            instances.join(".importando"),
+            instances.join(".otra-cosa-0"),
+            instances.join("importando-0-1-0"),
+            instances.join(format!("{IMPORT_STAGING}no-es-fecha")),
+        ];
+        for d in [&vieja, &reciente].into_iter().chain(&ajenas) {
+            std::fs::create_dir_all(d.join("game")).unwrap();
+            std::fs::write(d.join("game/mundo.dat"), "datos").unwrap();
+        }
+        let core = core(dir.path()).await;
+        assert!(!vieja.exists());
+        assert!(reciente.join("game/mundo.dat").exists());
+        for d in &ajenas {
+            assert!(d.join("game/mundo.dat").exists(), "{}", d.display());
+        }
+        assert!(core.list_instances().await.unwrap().is_empty());
     }
 
     /// Dos recuperaciones de la misma entrada: una gana y la otra falla sin dejar una carpeta
@@ -974,59 +1216,144 @@ mod tests {
         }
     }
 
-    /// Soltar la recuperación a medias (se cierra la ventana, un timeout) no deja una carpeta
-    /// vacía que ocupe el id para siempre: la instancia queda en la papelera o recuperada.
-    /// Se corta tras `cortes` despertares, cada vez uno más, hasta que termina sola.
+    /// Lo que queda en `instances/` tras cortar: cada carpeta es una instancia completa cuyo
+    /// `instance.json` lleva el id de su carpeta y sin `.backups` dentro. Devuelve los ids.
+    fn instancias_coherentes(datos: &std::path::Path, corte: usize) -> Vec<String> {
+        let entradas = match std::fs::read_dir(datos.join("instances")) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(e) => panic!("{e}"),
+        };
+        let mut ids = Vec::new();
+        for e in entradas {
+            let d = e.unwrap().path();
+            let carpeta = d.file_name().unwrap().to_string_lossy().into_owned();
+            let json = std::fs::read(d.join("instance.json"))
+                .unwrap_or_else(|_| panic!("corte {corte}: {carpeta} se quedó sin instance.json"));
+            let inst: Instance = serde_json::from_slice(&json).unwrap();
+            assert_eq!(inst.id, carpeta, "corte {corte}: id cruzado en {carpeta}");
+            assert!(
+                d.join("game").is_dir(),
+                "corte {corte}: {carpeta} sin game/"
+            );
+            assert!(
+                !d.join(TRASH_BACKUPS).exists(),
+                "corte {corte}: {carpeta} se quedó con los backups dentro"
+            );
+            ids.push(carpeta);
+        }
+        ids.sort();
+        ids
+    }
+
+    /// Corre `f` en un runtime propio y lo suelta tras `cortes` despertares. `true` si terminó
+    /// antes. Soltar el runtime espera a las operaciones de disco que quedaron en marcha.
+    fn cortar_tras<F, Fut>(datos: &std::path::Path, cortes: usize, f: F) -> bool
+    where
+        F: FnOnce(Core) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        use std::task::Poll;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let terminada = rt.block_on(async {
+            let core = core(datos).await;
+            let mut tarea = std::pin::pin!(f(core));
+            let mut despertares = 0;
+            std::future::poll_fn(|cx| {
+                if despertares == cortes {
+                    return Poll::Ready(false);
+                }
+                despertares += 1;
+                tarea.as_mut().poll(cx).map(|()| true)
+            })
+            .await
+        });
+        drop(rt);
+        terminada
+    }
+
+    /// Soltar la recuperación a medias (se cierra la ventana, un timeout) deja la instancia
+    /// en la papelera o recuperada entera: sin una carpeta vacía que ocupe el id, sin un
+    /// `instance.json` con el id de otra carpeta y con sus backups en `backups/<id>`. Con el
+    /// id original libre y ocupado. Se corta tras `cortes` despertares, cada vez uno más.
     #[test]
     fn recuperar_cancelado_no_deja_reservas() {
-        use std::task::Poll;
-        for cortes in 0..200 {
-            let dir = tempfile::tempdir().unwrap();
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            let terminada = rt.block_on(async {
-                let core = core(dir.path()).await;
-                let a = nueva(&core, "Cortada").await;
-                let t = core.delete_instance(&a.id).await.unwrap();
-                let mut recuperar = std::pin::pin!(core.restore_instance(&t.trash_id));
-                let mut despertares = 0;
-                std::future::poll_fn(|cx| {
-                    if despertares == cortes {
-                        return Poll::Ready(false);
-                    }
-                    despertares += 1;
-                    recuperar.as_mut().poll(cx).map(|r| {
-                        r.unwrap();
-                        true
-                    })
-                })
-                .await
-            });
-            // Soltar el runtime espera a las operaciones de disco que quedaron en marcha.
-            drop(rt);
-            let instancias: Vec<_> = std::fs::read_dir(dir.path().join("instances"))
-                .unwrap()
-                .map(|e| e.unwrap().path())
-                .collect();
-            for d in &instancias {
-                assert!(
-                    d.join("instance.json").is_file(),
-                    "corte {cortes}: {d:?} se quedó sin instancia"
+        for ocupado in [true, false] {
+            let mut terminada = false;
+            for cortes in 0..400 {
+                let dir = tempfile::tempdir().unwrap();
+                let trash_id = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let core = core(dir.path()).await;
+                        let a = nueva(&core, "Cortada").await;
+                        let propios = core.paths().backups_dir().join(&a.id);
+                        std::fs::create_dir_all(&propios).unwrap();
+                        std::fs::write(propios.join("propio.zip"), "propio").unwrap();
+                        let t = core.delete_instance(&a.id).await.unwrap();
+                        if ocupado {
+                            nueva(&core, "Cortada").await;
+                        }
+                        t.trash_id
+                    });
+                // Lo previo no cuenta como despertar: se corta solo la recuperación.
+                terminada = cortar_tras(dir.path(), cortes, |core| async move {
+                    core.restore_instance(&trash_id).await.unwrap();
+                });
+                let ids = instancias_coherentes(dir.path(), cortes);
+                let en_papelera = std::fs::read_dir(dir.path().join("trash")).unwrap().count();
+                let ajenas = usize::from(ocupado);
+                assert_eq!(
+                    ids.len() + en_papelera,
+                    1 + ajenas,
+                    "corte {cortes}: {ids:?}, {en_papelera} en la papelera"
                 );
+                let backups = dir.path().join("backups");
+                if en_papelera == 0 {
+                    let id = if ocupado { "cortada-2" } else { "cortada" };
+                    assert!(ids.contains(&id.to_owned()), "corte {cortes}: {ids:?}");
+                    assert_eq!(
+                        std::fs::read_to_string(backups.join(id).join("propio.zip")).unwrap(),
+                        "propio",
+                        "corte {cortes}: los backups no siguieron a la instancia"
+                    );
+                }
+                if ocupado {
+                    assert!(
+                        !backups.join("cortada/propio.zip").exists(),
+                        "corte {cortes}: los backups fueron a la otra instancia"
+                    );
+                }
+                if terminada {
+                    break;
+                }
             }
-            let en_papelera = std::fs::read_dir(dir.path().join("trash")).unwrap().count();
-            assert_eq!(
-                instancias.len() + en_papelera,
-                1,
-                "corte {cortes}: {instancias:?}, {en_papelera} en la papelera"
-            );
+            assert!(terminada, "la recuperación no terminó en 400 despertares");
+        }
+    }
+
+    /// Soltar la creación a medias no deja una carpeta sin `instance.json` (invisible en la
+    /// lista) que ocupe el id para siempre: o no hay instancia o está entera.
+    #[test]
+    fn crear_cancelado_no_deja_reservas() {
+        for cortes in 0..400 {
+            let dir = tempfile::tempdir().unwrap();
+            let terminada = cortar_tras(dir.path(), cortes, |core| async move {
+                nueva(&core, "Cortada").await;
+            });
+            let ids = instancias_coherentes(dir.path(), cortes);
+            assert!(ids.len() <= 1, "corte {cortes}: {ids:?}");
             if terminada {
+                assert_eq!(ids, ["cortada"], "corte {cortes}");
                 return;
             }
         }
-        panic!("la recuperación no terminó en 200 despertares");
+        panic!("la creación no terminó en 400 despertares");
     }
 
     #[tokio::test]
@@ -1152,10 +1479,12 @@ mod tests {
         let previsto = "pack-4294967295";
         std::fs::create_dir_all(core.instance_dir(previsto).unwrap()).unwrap();
         // Previsto como `pack-N` de la base `pack`.
-        assert_eq!(core.reserve_planned_id(previsto, "pack").await.unwrap(), "pack-2");
+        assert_eq!(importar(&core, previsto, "pack").await, "pack-2");
         // Previsto como base entera.
-        let id = core.reserve_planned_id(previsto, previsto).await.unwrap();
-        assert_eq!(id, "pack-4294967295-2");
+        assert_eq!(
+            importar(&core, previsto, previsto).await,
+            "pack-4294967295-2"
+        );
     }
 
     /// Propiedades de resolución de ids, papelera y purga (B027, B059, B090-B092).
@@ -1335,6 +1664,42 @@ mod tests {
             }
         }
 
+        #[derive(Debug, Clone)]
+        enum ConsultaVacia {
+            Texto(&'static str),
+            Id(usize),
+            /// Los primeros `n` caracteres del id (`n = 0` es la consulta vacía).
+            Prefijo(usize, usize),
+            OtraCaja(usize),
+            Cualquiera(String),
+        }
+
+        fn consulta_vacia_o_parecida() -> impl Strategy<Value = ConsultaVacia> {
+            prop_oneof![
+                prop::sample::select(vec!["", " ", "  ", "\t", " \n ", "\u{a0}"])
+                    .prop_map(ConsultaVacia::Texto),
+                (0usize..6).prop_map(ConsultaVacia::Id),
+                ((0usize..6), 0usize..8).prop_map(|(i, n)| ConsultaVacia::Prefijo(i, n)),
+                (0usize..6).prop_map(ConsultaVacia::OtraCaja),
+                "\\PC{0,12}".prop_map(ConsultaVacia::Cualquiera),
+            ]
+        }
+
+        fn texto_vacio(c: &ConsultaVacia, todas: &[(String, String)]) -> String {
+            let elige = |i: &usize| (!todas.is_empty()).then(|| &todas[i % todas.len()]);
+            match c {
+                ConsultaVacia::Texto(t) => (*t).to_owned(),
+                ConsultaVacia::Id(i) => elige(i).map_or(String::new(), |(id, _)| id.clone()),
+                ConsultaVacia::Prefijo(i, n) => {
+                    elige(i).map_or(String::new(), |(id, _)| id.chars().take(*n).collect())
+                }
+                ConsultaVacia::OtraCaja(i) => {
+                    elige(i).map_or(String::new(), |(_, n)| n.to_uppercase())
+                }
+                ConsultaVacia::Cualquiera(t) => t.clone(),
+            }
+        }
+
         proptest! {
             #![proptest_config(config(48))]
 
@@ -1365,6 +1730,38 @@ mod tests {
                     (todas, q, real)
                 });
                 prop_assert_eq!(real, esperada(&todas, &q), "consulta {:?} entre {:?}", q, todas);
+            }
+
+            /// Una consulta vacía o de solo espacios nunca resuelve nada (todo id
+            /// empieza por «»). Cuando resuelve, es por id exacto, por nombre sin
+            /// distinguir mayúsculas o por un prefijo no vacío que solo encaja en una.
+            #[test]
+            fn consulta_vacia_no_resuelve_nada(
+                nombres in prop::collection::vec(nombre(), 0..5),
+                q in consulta_vacia_o_parecida(),
+            ) {
+                let (todas, q, real) = run(async {
+                    let dir = tempfile::tempdir().unwrap();
+                    let core = core(dir.path()).await;
+                    let todas = crear_todas(&core, &nombres).await;
+                    let q = texto_vacio(&q, &todas);
+                    let real = core.find_instance(&q).await;
+                    (todas, q, real)
+                });
+                if q.trim().is_empty() {
+                    prop_assert!(
+                        matches!(real, Err(Error::InstanceNotFound(_))),
+                        "consulta {:?} entre {:?}: {:?}", q, todas, real
+                    );
+                } else if let Ok(x) = real {
+                    let prefijos = todas.iter().filter(|(id, _)| id.starts_with(&q)).count();
+                    prop_assert!(
+                        q == x.id
+                            || x.name.eq_ignore_ascii_case(&q)
+                            || (x.id.starts_with(&q) && prefijos == 1),
+                        "consulta {:?} resolvió {:?} entre {:?}", q, x.id, todas
+                    );
+                }
             }
 
             /// B059: en un disco que no distingue mayúsculas, `Mismo` abre la carpeta de

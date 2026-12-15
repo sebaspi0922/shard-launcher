@@ -112,9 +112,23 @@ impl Tree {
 /// Copia un archivo conservando la fecha de modificación y los permisos (en
 /// lo que se pueda).
 pub(crate) fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_with(src, dst, |p| fs::File::create(p))
+}
+
+/// Como `copy_file`, pero solo crea: si `dst` ya existe (aunque sea un enlace)
+/// falla con `AlreadyExists` en vez de escribir a través de él.
+pub(crate) fn copy_file_new(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_with(src, dst, |p| fs::File::create_new(p))
+}
+
+fn copy_with(
+    src: &Path,
+    dst: &Path,
+    open: impl FnOnce(&Path) -> io::Result<fs::File>,
+) -> io::Result<()> {
     let mut input = fs::File::open(src)?;
     let meta = input.metadata()?;
-    let mut out = fs::File::create(dst)?;
+    let mut out = open(dst)?;
     io::copy(&mut input, &mut out)?;
     if let Ok(modified) = meta.modified() {
         let _ = out.set_modified(modified);
@@ -181,7 +195,7 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
 
 /// Id libre: como `unique_instance_id`, pero además descarta los ya reservados
 /// en este mismo plan (todavía no existen en disco). Es solo la previsión del
-/// plan: al copiar, `Core::reserve_planned_id` reserva la carpeta de verdad y, si
+/// plan: al colocar la instancia, `Core::place_imported` reserva la carpeta de verdad y, si
 /// otro se quedó con el id mientras tanto, da otro.
 pub(crate) fn alloc_id(
     paths: &Paths,

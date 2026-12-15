@@ -6,65 +6,21 @@
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso), con hilos y tiempo real para que corra el bucle de eventos.
 
+mod comun;
+use comun::*;
+
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::ElementHandle;
 use lcore::{Core, Options};
 use shard_ui::backend::Backend;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures;
 use shard_ui::inst_content::{CoreContent, InstContent};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow};
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
-
-/// Corre el bucle de eventos hasta que `cond` se cumpla (10 s como mucho).
-fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let start = Instant::now();
-    let timer = slint::Timer::default();
-    let ok = std::rc::Rc::new(std::cell::Cell::new(false));
-    let ok2 = ok.clone();
-    let done = std::rc::Rc::new(std::cell::Cell::new(false));
-    let done_tick = done.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
-        // Un solo `quit` por espera: uno de más haría salir a la siguiente.
-        if done_tick.get() {
-            return;
-        }
-        if cond() {
-            done_tick.set(true);
-            ok2.set(true);
-            let _ = slint::quit_event_loop();
-        } else if start.elapsed() > Duration::from_secs(10) {
-            done_tick.set(true);
-            let _ = slint::quit_event_loop();
-        }
-    });
-    // Y si llega un `quit` de otra espera, se vuelve a esperar: esta solo
-    // termina cuando su propio timer lo decide.
-    while !done.get() {
-        slint::run_event_loop().unwrap();
-    }
-    assert!(ok.get(), "no llegó: {what}");
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ElementHandle::query_descendants(&i_slint_backend_testing::ElementRoot::root_element(ui))
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
-}
 
 fn names(ui: &MainWindow) -> Vec<String> {
     ui.global::<InstContentState>().get_rows().iter().map(|r| r.name.to_string()).collect()
