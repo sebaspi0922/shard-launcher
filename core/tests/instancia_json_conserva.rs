@@ -2,7 +2,9 @@
 //! guarda el tiempo de juego sobre un archivo escrito por una más nueva debe dejar intactos los
 //! campos que no conoce y no bajar el `schema`. Alcance: campos de primer nivel; los que una versión
 //! nueva añada dentro de `game`, `java`, `window`, `backups` o `imported_from`, y `content.json`,
-//! quedan fuera (ver el issue de seguimiento en el PR).
+//! quedan fuera (ver el issue de seguimiento en el PR). Los números que no caben en `i64`/`u64`
+//! (enteros de 128 bits, `1e20`) o con más de ~17 dígitos decimales tampoco se conservan al
+//! dígito: `serde_json` los pasa a `f64`. Los extras de estos tests no los usan a propósito.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -64,7 +66,7 @@ fn escribir(ruta: &Path, m: &Map<String, Value>) {
     std::fs::write(ruta, serde_json::to_vec_pretty(m).unwrap()).unwrap();
 }
 
-/// JSON cualquiera de profundidad acotada (sin f64: solo importa que no se pierda ni se cambie).
+/// JSON cualquiera de profundidad acotada. Sin f64: ver la cabecera, esos números se redondean.
 fn valor() -> impl Strategy<Value = Value> {
     let hoja = prop_oneof![
         Just(Value::Null),
@@ -156,13 +158,15 @@ proptest! {
         })?;
     }
 
-    /// `settings.json` de una versión más nueva: `update_settings` no borra lo que no conoce.
+    /// `settings.json` de una versión más nueva: `update_settings` no borra lo que no conoce,
+    /// aunque lo hayan escrito después de abrir el `Core` (otra Shard sobre el mismo directorio).
     #[test]
     fn ajustes_conservan_campos_desconocidos(extras in extras(), mem in 512u32..32768) {
         let dir = tempfile::tempdir().unwrap();
         let ruta = dir.path().join("settings.json");
         rt().block_on(async {
-            // La primera apertura no crea el archivo: se escribe uno «de una versión nueva».
+            let core = abrir(dir.path()).await;
+            // Otra versión escribe el archivo con la primera ya abierta.
             let mut m = Map::new();
             m.insert("schema".into(), json!(7));
             for (k, v) in &extras {
@@ -170,7 +174,6 @@ proptest! {
             }
             escribir(&ruta, &m);
 
-            let core = abrir(dir.path()).await;
             core.update_settings(|s| s.default_memory_mb = mem).await.unwrap();
 
             let m = leer(&ruta);
@@ -183,6 +186,34 @@ proptest! {
             Ok(())
         })?;
     }
+}
+
+/// Dos `Core` sobre el mismo directorio: lo que guarda uno (y un campo nuevo escrito a mano) no
+/// lo borra el otro al cambiar un ajuste distinto.
+#[tokio::test]
+async fn ajustes_de_otro_core_no_se_pisan() {
+    let dir = tempfile::tempdir().unwrap();
+    let ruta = dir.path().join("settings.json");
+    let a = abrir(dir.path()).await;
+    let b = abrir(dir.path()).await;
+    b.update_settings(|s| s.default_memory_mb = 3000)
+        .await
+        .unwrap();
+    let mut m = leer(&ruta);
+    m.insert("futuro".into(), json!(1));
+    escribir(&ruta, &m);
+
+    let r = a
+        .update_settings(|s| s.check_updates = false)
+        .await
+        .unwrap();
+
+    assert_eq!(r.default_memory_mb, 3000);
+    assert!(!r.check_updates);
+    let m = leer(&ruta);
+    assert_eq!(m["default_memory_mb"], json!(3000));
+    assert_eq!(m["futuro"], json!(1));
+    assert_eq!(m["check_updates"], json!(false));
 }
 
 /// El caso de la ficha, tal cual: un `instance.json` con `schema: 2` y un campo nuevo.
@@ -248,4 +279,43 @@ async fn cargador_con_mayusculas_no_esconde_la_instancia() {
         core.get_instance(&i.id).await.unwrap().game.loader,
         LoaderKind::Fabric
     );
+}
+
+/// `reconcile_sessions` cierra una partida huérfana con `update_instance`: el campo nuevo sigue.
+#[tokio::test]
+async fn reconciliar_partidas_conserva_campos() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let i = nueva(&core, "Mundo").await;
+    let carpeta = core.instance_dir(&i.id).unwrap();
+    let ruta = carpeta.join("instance.json");
+    let mut m = leer(&ruta);
+    m.insert("schema".into(), json!(4));
+    m.insert("mods_profile".into(), json!({"a": [1, 2]}));
+    escribir(&ruta, &m);
+
+    // Una partida abierta hace 10 min cuyo pid no es el juego (el de este test).
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let registro = json!({
+        "started_at": ahora - 600,
+        "pid": std::process::id(),
+        "running": true,
+    });
+    std::fs::write(carpeta.join(".last_launch.json"), registro.to_string()).unwrap();
+    let logs = core.instance_game_dir(&i.id).unwrap().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("latest.log"), "x").unwrap();
+
+    assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
+
+    let m = leer(&ruta);
+    assert!(
+        m["playtime_seconds"].as_u64().unwrap() >= 590,
+        "no sumó la partida: {m:?}"
+    );
+    assert_eq!(m["schema"], json!(4));
+    assert_eq!(m["mods_profile"], json!({"a": [1, 2]}));
 }

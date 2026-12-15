@@ -71,14 +71,12 @@ impl LoaderKind {
 }
 
 /// Como `parse`: un `instance.json` editado a mano con «Fabric» sigue siendo la instancia de
-/// siempre y no desaparece de la lista. Al guardar se escribe en minúsculas.
+/// siempre y no desaparece de la lista. Al guardar se escribe en minúsculas. El error es el de
+/// `parse_or_err`, así que no repite la lista de variantes.
 impl<'de> Deserialize<'de> for LoaderKind {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        const NOMBRES: &[&str] = &[
-            "vanilla", "fabric", "quilt", "forge", "neoforge", "labymod", "custom", "horizon",
-        ];
         let s = String::deserialize(d)?;
-        LoaderKind::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, NOMBRES))
+        LoaderKind::parse_or_err(&s).map_err(serde::de::Error::custom)
     }
 }
 
@@ -148,7 +146,9 @@ pub struct Instance {
     /// Campos de primer nivel que esta versión no conoce (los escribió una Shard más nueva). Se
     /// guardan tal cual al reescribir el archivo, para que una versión vieja no los borre. Solo
     /// primer nivel: dentro de `game`, `java`, `window`, `backups` e `imported_from` un campo
-    /// desconocido sigue perdiéndose al reescribir.
+    /// desconocido sigue perdiéndose al reescribir. Tampoco son exactos los números que no caben
+    /// en `i64`/`u64` (se pasan a `f64`: `1e20` pierde ceros, un entero de 128 bits se redondea) ni
+    /// los decimales con más de ~17 dígitos; los enteros y textos sí se conservan tal cual.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -764,6 +764,62 @@ mod tests {
     use crate::Options;
     use crate::secrets::MemoryStore;
     use std::sync::Arc;
+
+    /// Todas las variantes, en el orden de `posicion` (su `match` exhaustivo hace fallar la
+    /// compilación al añadir una y obliga a ponerla aquí).
+    const LOADERS: [LoaderKind; 8] = [
+        LoaderKind::Vanilla,
+        LoaderKind::Fabric,
+        LoaderKind::Quilt,
+        LoaderKind::Forge,
+        LoaderKind::NeoForge,
+        LoaderKind::LabyMod,
+        LoaderKind::Custom,
+        LoaderKind::Horizon,
+    ];
+
+    fn posicion(l: LoaderKind) -> usize {
+        match l {
+            LoaderKind::Vanilla => 0,
+            LoaderKind::Fabric => 1,
+            LoaderKind::Quilt => 2,
+            LoaderKind::Forge => 3,
+            LoaderKind::NeoForge => 4,
+            LoaderKind::LabyMod => 5,
+            LoaderKind::Custom => 6,
+            LoaderKind::Horizon => 7,
+        }
+    }
+
+    #[test]
+    fn loader_serde_acepta_cada_variante_en_cualquier_caja() {
+        let pos: Vec<usize> = LOADERS.iter().map(|l| posicion(*l)).collect();
+        assert_eq!(
+            pos,
+            (0..LOADERS.len()).collect::<Vec<_>>(),
+            "falta una variante en LOADERS"
+        );
+        for l in LOADERS {
+            let nombre = l.as_str();
+            for texto in [nombre.to_owned(), nombre.to_uppercase()] {
+                let json = serde_json::to_string(&texto).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<LoaderKind>(&json).unwrap(),
+                    l,
+                    "{texto}"
+                );
+            }
+            // Ida y vuelta: se escribe en minúsculas, igual que `as_str`.
+            let escrito = serde_json::to_string(&l).unwrap();
+            assert_eq!(escrito, format!("\"{nombre}\""));
+            assert_eq!(serde_json::from_str::<LoaderKind>(&escrito).unwrap(), l);
+        }
+        let err = serde_json::from_str::<LoaderKind>("\"rift\"").unwrap_err();
+        assert!(
+            err.to_string().contains("loader desconocido: rift"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn loader_parse_or_err_conserva_el_mensaje() {
