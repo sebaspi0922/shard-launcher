@@ -51,6 +51,75 @@ async fn reinstala_lo_que_se_borro_a_mano() {
     assert_eq!(files[0].file, "sodium.jar");
 }
 
+/// Una dependencia (no pedida a mano) sigue las mismas reglas: huérfana se reinstala y
+/// sustituye su entrada aunque tenga otro nombre; desactivada cuenta como instalada.
+#[tokio::test]
+async fn la_dependencia_huerfana_se_reinstala_y_la_desactivada_se_respeta() {
+    for desactivada in [false, true] {
+        let env = env().await;
+        let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+        let mods = game_dir(&env, &inst).join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let mut a = Ver::new("va", "a", "a.jar", b"a");
+        a.deps = vec![("b", "required")];
+        mount_project(&env.server, "a", "mod").await;
+        mount_versions(&env.server, "a", vec![a.json(&env.server)]).await;
+        mount_file(&env.server, "a.jar", b"a").await;
+        mount_simple(&env.server, "b", "mod", "b-nuevo.jar", b"b").await;
+
+        let archivo = if desactivada {
+            "b-nuevo.jar"
+        } else {
+            "b-viejo.jar"
+        };
+        if desactivada {
+            std::fs::write(mods.join("b-nuevo.jar.disabled"), b"b").unwrap();
+        }
+        let ruta = env
+            .core
+            .instance_dir(&inst.id)
+            .unwrap()
+            .join("content.json");
+        let mut e = entrada("b", archivo, b"b");
+        e.enabled = !desactivada;
+        save_index(
+            &ruta,
+            &ContentIndex {
+                schema: 1,
+                files: vec![e],
+            },
+        )
+        .await
+        .unwrap();
+
+        let r = env
+            .content
+            .install(&inst.id, Source::Modrinth, "a", None, None)
+            .await
+            .unwrap();
+
+        let de_b = |i: &ContentIndex| -> Vec<(String, bool)> {
+            i.files
+                .iter()
+                .filter(|f| f.project_id.as_deref() == Some("b"))
+                .map(|f| (f.file.clone(), f.enabled))
+                .collect()
+        };
+        let indice = load_index(&ruta).await.unwrap();
+        assert_eq!(r.skipped.iter().any(|s| s.project_id == "b"), desactivada);
+        assert!(mods.join("a.jar").exists());
+        if desactivada {
+            // Se queda como estaba: apagada, sin archivo activo y con su entrada.
+            assert!(!mods.join("b-nuevo.jar").exists());
+            assert!(mods.join("b-nuevo.jar.disabled").exists());
+            assert_eq!(de_b(&indice), [("b-nuevo.jar".to_string(), false)]);
+        } else {
+            assert_eq!(std::fs::read(mods.join("b-nuevo.jar")).unwrap(), b"b");
+            assert_eq!(de_b(&indice), [("b-nuevo.jar".to_string(), true)]);
+        }
+    }
+}
+
 #[tokio::test]
 async fn listar_y_planificar_no_tocan_el_indice() {
     let env = env().await;
@@ -103,7 +172,8 @@ fn disco() -> impl Strategy<Value = Disco> {
 /// Para cada proyecto pedido (con su entrada en el índice o sin ella y su archivo activo,
 /// desactivado o ausente): el que no está en disco se instala y no sale como «ya instalado»;
 /// el que está se salta si el índice lo tiene y se queda como estaba; al final cada proyecto
-/// tiene una sola entrada.
+/// tiene una sola entrada. La entrada huérfana puede llamarse como la versión nueva o de otra
+/// forma (`p{n}-viejo.jar`): en ambos casos la instalación la sustituye.
 #[test]
 fn el_indice_sin_archivo_no_impide_instalar() {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -120,13 +190,13 @@ fn el_indice_sin_archivo_no_impide_instalar() {
     });
     TestRunner::new(config(32))
         .run(
-            &prop::collection::vec((any::<bool>(), disco()), 1..=5),
+            &prop::collection::vec((any::<bool>(), disco(), any::<bool>()), 1..=5),
             |modelo| {
                 let inst = rt.block_on(instance(&env, "1.21.1", LoaderKind::Fabric));
                 let mods = game_dir(&env, &inst).join("mods");
                 std::fs::create_dir_all(&mods).unwrap();
                 let mut files = Vec::new();
-                for (n, (en_indice, estado)) in modelo.iter().enumerate() {
+                for (n, (en_indice, estado, viejo)) in modelo.iter().enumerate() {
                     let (p, f) = (format!("p{n}"), format!("p{n}.jar"));
                     match estado {
                         Disco::Activo => std::fs::write(mods.join(&f), p.as_bytes()).unwrap(),
@@ -137,7 +207,10 @@ fn el_indice_sin_archivo_no_impide_instalar() {
                         Disco::Ausente => {}
                     }
                     if *en_indice {
-                        files.push(entrada(&p, &f, p.as_bytes()));
+                        // Un huérfano puede tener otro nombre que el de la versión nueva.
+                        let viejo = *estado == Disco::Ausente && *viejo;
+                        let nombre = if viejo { format!("p{n}-viejo.jar") } else { f };
+                        files.push(entrada(&p, &nombre, p.as_bytes()));
                     }
                 }
                 let ruta = env
@@ -162,7 +235,7 @@ fn el_indice_sin_archivo_no_impide_instalar() {
                     .unwrap();
 
                 let indice = rt.block_on(load_index(&ruta)).unwrap();
-                for (n, (en_indice, estado)) in modelo.iter().enumerate() {
+                for (n, (en_indice, estado, _)) in modelo.iter().enumerate() {
                     let (p, f) = (format!("p{n}"), format!("p{n}.jar"));
                     let saltado = r.skipped.iter().any(|s| s.project_id == p);
                     let activo = mods.join(&f).exists();
