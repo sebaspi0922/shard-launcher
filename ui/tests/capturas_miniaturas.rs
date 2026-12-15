@@ -6,7 +6,7 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use lcore::paths::Paths;
 use proptest::prelude::*;
@@ -69,6 +69,20 @@ fn entradas(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// Espera (con plazo) a que haya `n` miniaturas guardadas: `spawn_load` avisa
+/// con la miniatura en cuanto está y las guarda después.
+fn esperar_entradas(dir: &Path, n: usize) {
+    let limite = Instant::now() + Duration::from_secs(30);
+    while entradas(dir).len() != n {
+        assert!(
+            Instant::now() < limite,
+            "hay {} miniaturas guardadas, no {n}",
+            entradas(dir).len()
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn sin_restos(dir: &Path) {
     let restos: Vec<_> = fs::read_dir(dir)
         .map(|rd| {
@@ -118,7 +132,10 @@ fn la_miniatura_guardada_pesa_menos_que_los_pixeles_en_bruto() {
     let en_bruto = u64::from(px.width()) * u64::from(px.height()) * 4;
     let guardada = entradas(&dir.path().join("cache")).remove(0);
     let peso = fs::metadata(&guardada).unwrap().len();
-    assert!(peso < en_bruto / 2, "{peso} bytes guardados para {en_bruto} en bruto");
+    assert!(
+        peso < en_bruto / 2,
+        "{peso} bytes guardados para {en_bruto} en bruto"
+    );
 }
 
 #[test]
@@ -176,9 +193,57 @@ fn si_cambia_la_captura_cambia_la_miniatura() {
     let otra = thumbnail(Some(&cache), &cap, THUMB_WIDTH).unwrap();
     assert_eq!((otra.width(), otra.height()), (600, 200));
     assert_eq!(bytes(&otra), bytes(&decode(&cap, THUMB_WIDTH).unwrap()));
+}
 
-    // Sigue habiendo una sola miniatura de la captura.
-    assert_eq!(entradas(&dir.path().join("cache")).len(), 1);
+#[test]
+fn al_listar_queda_la_ultima_miniatura_de_cada_captura() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("cache");
+    let cache = ThumbCache::new(cache_dir.clone());
+    let (a, b) = (dir.path().join("a.png"), dir.path().join("b.png"));
+    png(&b, 700, 300, 9);
+    thumbnail(Some(&cache), &b, THUMB_WIDTH).unwrap();
+    // Otra anchura de la misma captura es otra miniatura, no una versión vieja.
+    thumbnail(Some(&cache), &b, 300).unwrap();
+
+    // La captura `a.png` cambia tres veces; cada vez se guarda una miniatura
+    // nueva (se les pone fecha de escritura distinta: no depende del reloj).
+    let base = SystemTime::now() - Duration::from_secs(3600);
+    let mut ultima = None;
+    for k in 0..3u8 {
+        png(&a, 800 + u32::from(k), 400, 20 * k);
+        poner_fecha(&a, base + Duration::from_secs(u64::from(k) * 5));
+        let antes = entradas(&cache_dir);
+        thumbnail(Some(&cache), &a, THUMB_WIDTH).unwrap();
+        let nueva: Vec<_> = entradas(&cache_dir)
+            .into_iter()
+            .filter(|p| !antes.contains(p))
+            .collect();
+        assert_eq!(nueva.len(), 1, "una miniatura nueva por estado");
+        poner_fecha(&nueva[0], base + Duration::from_secs(u64::from(k) * 10));
+        ultima = Some(nueva[0].clone());
+    }
+    // 3 de `a.png` + 2 de `b.png`: nada se borra al guardar.
+    assert_eq!(entradas(&cache_dir).len(), 5);
+
+    cache.keep_only(&["a.png", "b.png"]);
+    let quedan = entradas(&cache_dir);
+    assert_eq!(quedan.len(), 3, "{quedan:?}");
+    assert!(quedan.contains(&ultima.unwrap()));
+
+    // La que queda de `a.png` es la del estado actual: sale de la caché aunque
+    // el original ya no se lea.
+    let (t, len) = (fecha(&a), fs::metadata(&a).unwrap().len());
+    let esperada = bytes(&decode(&a, THUMB_WIDTH).unwrap());
+    fs::write(&a, vec![0u8; len as usize]).unwrap();
+    poner_fecha(&a, t);
+    assert_eq!(
+        bytes(&thumbnail(Some(&cache), &a, THUMB_WIDTH).unwrap()),
+        esperada
+    );
+    // Repetirlo no cambia nada.
+    cache.keep_only(&["a.png", "b.png"]);
+    assert_eq!(entradas(&cache_dir), quedan);
 }
 
 #[test]
@@ -301,18 +366,27 @@ fn cada_instancia_tiene_su_carpeta_y_se_borra_con_ella() {
         png(&cap, 800, 400, 4);
         let cache = ThumbCache::for_screenshot(&paths, &cap).expect("cuelga de instancias");
         thumbnail(Some(&cache), &cap, THUMB_WIDTH).unwrap();
-        assert_eq!(entradas(&ThumbCache::instance_dir(&paths, id).unwrap()).len(), 1);
+        assert_eq!(
+            entradas(&ThumbCache::instance_dir(&paths, id).unwrap()).len(),
+            1
+        );
     }
     // Una captura de fuera de las instancias no usa caché.
     assert!(ThumbCache::for_screenshot(&paths, &dir.path().join("suelta").join("a.png")).is_none());
 
     ThumbCache::forget_instance(&paths, "uno");
     assert!(!ThumbCache::instance_dir(&paths, "uno").unwrap().exists());
-    assert_eq!(entradas(&ThumbCache::instance_dir(&paths, "dos").unwrap()).len(), 1);
+    assert_eq!(
+        entradas(&ThumbCache::instance_dir(&paths, "dos").unwrap()).len(),
+        1
+    );
     // Borrarla otra vez, o con un id vacío, no toca nada más.
     ThumbCache::forget_instance(&paths, "uno");
     ThumbCache::forget_instance(&paths, "");
-    assert_eq!(entradas(&ThumbCache::instance_dir(&paths, "dos").unwrap()).len(), 1);
+    assert_eq!(
+        entradas(&ThumbCache::instance_dir(&paths, "dos").unwrap()).len(),
+        1
+    );
 }
 
 #[test]
@@ -354,7 +428,11 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
         .collect();
 
     // Dos veces: sin miniaturas guardadas y con ellas.
-    for _ in 0..2 {
+    for ronda in 0..2 {
+        if ronda == 1 {
+            // Se guardan después de avisar: la segunda vuelta ya las encuentra.
+            esperar_entradas(&dir.path().join("cache"), archivos.len());
+        }
         let (tx, rx) = mpsc::channel();
         for p in &archivos {
             let (p2, tx) = (p.clone(), tx.clone());
@@ -369,7 +447,10 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
         drop(tx);
         // Con plazo: si alguna nunca llama a `done`, el test falla en vez de colgarse.
         let mut llegadas: Vec<_> = (0..archivos.len())
-            .map(|_| rx.recv_timeout(Duration::from_secs(30)).expect("llega cada miniatura"))
+            .map(|_| {
+                rx.recv_timeout(Duration::from_secs(30))
+                    .expect("llega cada miniatura")
+            })
             .collect();
         llegadas.sort_by(|a, b| a.0.cmp(&b.0));
         for (p, px) in llegadas {
@@ -381,7 +462,7 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
             );
         }
     }
-    assert_eq!(entradas(&dir.path().join("cache")).len(), archivos.len());
+    esperar_entradas(&dir.path().join("cache"), archivos.len());
     sin_restos(&dir.path().join("cache"));
 
     // La imagen completa del visor no pasa por la caché.
@@ -408,6 +489,83 @@ fn todas_las_miniaturas_llegan_y_el_visor_no_espera() {
         tx.send(px.is_none()).unwrap()
     });
     assert!(rx.recv_timeout(Duration::from_secs(30)).unwrap());
+}
+
+#[test]
+fn con_la_cache_sin_escribir_las_miniaturas_llegan_igual() {
+    let dir = tempfile::tempdir().unwrap();
+    // La «carpeta» de la caché es un archivo: no se puede guardar nada.
+    let bloqueada = dir.path().join("cache");
+    fs::write(&bloqueada, b"x").unwrap();
+    let cache = Arc::new(ThumbCache::new(bloqueada.clone()));
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let archivos: Vec<_> = (0..12)
+        .map(|i| {
+            let p = dir.path().join(format!("{i:02}.png"));
+            png(&p, 650, 100, i as u8);
+            p
+        })
+        .collect();
+    let (tx, rx) = mpsc::channel();
+    for p in &archivos {
+        let (p2, tx) = (p.clone(), tx.clone());
+        spawn_load(
+            rt.handle(),
+            Some(cache.clone()),
+            p.clone(),
+            THUMB_WIDTH,
+            move |px| tx.send((p2, px)).unwrap(),
+        );
+    }
+    for _ in &archivos {
+        let (p, px) = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("llega cada miniatura");
+        assert_eq!(
+            bytes(&px.expect("miniatura")),
+            bytes(&decode(&p, THUMB_WIDTH).unwrap())
+        );
+    }
+    assert_eq!(fs::read(&bloqueada).unwrap(), b"x");
+}
+
+#[test]
+fn una_tanda_larga_acaba_con_todas_guardadas() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("cache");
+    let cache = Arc::new(ThumbCache::new(cache_dir.clone()));
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    // Más que las que se retienen a la espera de guardarse.
+    let n = 150;
+    let (tx, rx) = mpsc::channel();
+    for i in 0..n {
+        let p = dir.path().join(format!("{i:03}.png"));
+        png(&p, 90, 30, i as u8);
+        let tx = tx.clone();
+        spawn_load(
+            rt.handle(),
+            Some(cache.clone()),
+            p,
+            THUMB_WIDTH,
+            move |px| tx.send(px.is_some()).unwrap(),
+        );
+    }
+    for _ in 0..n {
+        assert!(
+            rx.recv_timeout(Duration::from_secs(30))
+                .expect("llega cada miniatura")
+        );
+    }
+    esperar_entradas(&cache_dir, n);
+    sin_restos(&cache_dir);
 }
 
 proptest! {
