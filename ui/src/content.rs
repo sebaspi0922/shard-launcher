@@ -527,11 +527,14 @@ struct Scaled {
 
 /// Icono pedido: aún sin llegar (`loading`), sin imagen (`scaled` vacío) o
 /// listo. Si cambia la escala de la ventana se vuelve a leer a su tamaño y
-/// mientras tanto se sigue viendo el anterior.
+/// mientras tanto se sigue viendo el anterior (también si la relectura falla).
 #[derive(Default)]
 struct Icon {
     scaled: Option<Scaled>,
     loading: bool,
+    /// Última escala de ventana para la que se pidió, para no insistir en
+    /// cada refresco si la relectura falló.
+    asked: f32,
     /// Último uso, para soltar primero los más viejos.
     used: u64,
 }
@@ -1272,13 +1275,14 @@ impl Content {
             for url in self.visible_icon_urls() {
                 match icons.get_mut(&url) {
                     None => {
-                        icons.insert(url.clone(), Icon { loading: true, used: tick, ..Icon::default() });
+                        icons.insert(url.clone(), Icon { loading: true, asked: scale, used: tick, ..Icon::default() });
                         ask.push(url);
                     }
                     Some(i) => {
                         i.used = tick;
-                        if !i.loading && i.scaled.as_ref().is_some_and(|s| s.scale != scale) {
+                        if !i.loading && i.asked != scale && i.scaled.as_ref().is_some_and(|s| s.scale != scale) {
                             i.loading = true;
+                            i.asked = scale;
                             ask.push(url);
                         }
                     }
@@ -1304,13 +1308,24 @@ impl Content {
     /// la ficha que lo muestran, sin rehacer el resto de la pantalla.
     pub fn icon_scaled(&self, url: &str, px: Option<IconPx>) {
         let scaled = px.map(|p| Scaled { card: Image::from_rgba8(p.card), sheet: Image::from_rgba8(p.sheet), scale: p.scale });
+        let stale = scaled.as_ref().is_some_and(|s| s.scale != self.window_scale());
         let tick = self.next_tick();
         let repaint = {
             let mut icons = self.icons.borrow_mut();
-            let had = icons.get(url).is_some_and(|i| i.scaled.is_some());
-            let repaint = had || scaled.is_some();
-            icons.insert(url.into(), Icon { scaled, loading: false, used: tick });
-            repaint
+            match (scaled, icons.get_mut(url)) {
+                // Falló la relectura a otra escala: se sigue viendo el que había.
+                (None, Some(i)) if i.scaled.is_some() => {
+                    i.loading = false;
+                    i.used = tick;
+                    false
+                }
+                (scaled, prev) => {
+                    let (had, asked) = prev.map_or((false, 0.0), |i| (i.scaled.is_some(), i.asked));
+                    let repaint = had || scaled.is_some();
+                    icons.insert(url.into(), Icon { scaled, loading: false, asked, used: tick });
+                    repaint
+                }
+            }
         };
         self.trim_icons();
         if crate::timing::enabled() && self.icons_pending() == 0 {
@@ -1318,6 +1333,11 @@ impl Content {
         }
         if repaint {
             self.paint_icon(url);
+        }
+        // Llegó hecho a una escala que ya no es la de la ventana: se ve así y se
+        // vuelve a pedir a la actual.
+        if stale {
+            self.request_icons();
         }
     }
 

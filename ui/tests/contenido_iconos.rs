@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use shard_ui::content::{Content, Filters, PAGE, Page, Project, Rgba};
+use shard_ui::content::{Content, Filters, PAGE, Page, Project, Rgba, scale_icon_px};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{ContentState, MainWindow, ProjectItem, Route};
@@ -214,6 +214,50 @@ fn cambio_de_escala() {
     assert!(a.rec.take().iter().all(|x| !x.starts_with("icon ")), "ya no hay nada que leer");
 }
 
+fn relectura_fallida_conserva_el_icono() {
+    let a = app();
+    buscar(&a, 0);
+    a.content.open_sheet("p0-1");
+    for i in 0..PAGE {
+        a.content.icon_loaded(&url(0, i), Some(icono(128, 128, i as u8)));
+    }
+    let antes = filas(&a);
+    a.rec.take();
+    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+    a.content.refresh();
+    let pedidos = pedidos(&a.rec);
+    assert_eq!(pedidos.len(), PAGE as usize);
+    // La relectura falla (caché borrada y sin red, error de descarga…).
+    for u in &pedidos {
+        a.content.icon_loaded(u, None);
+    }
+    let f = filas(&a);
+    assert!(f.iter().all(|f| f.has_icon), "las filas conservan su icono");
+    for (x, y) in antes.iter().zip(&f) {
+        assert_eq!(pixeles(&x.icon), pixeles(&y.icon));
+    }
+    let st = a.ui.global::<ContentState>();
+    assert!(st.get_sheet_has_icon() && st.get_sheet_project().has_icon, "y la ficha también");
+    // No se insiste en cada refresco: se reintenta al cambiar la escala o la página.
+    a.content.refresh();
+    assert!(a.rec.take().iter().all(|x| !x.starts_with("icon ")));
+}
+
+fn llega_con_escala_vieja() {
+    let a = app();
+    buscar(&a, 0);
+    a.rec.take();
+    // Pedido a escala 1; la ventana cambia antes de que llegue.
+    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+    a.content.icon_scaled(&url(0, 0), scale_icon_px(icono(128, 128, 1), 1.0));
+    assert!(filas(&a)[0].has_icon, "mientras tanto se ve a la escala vieja");
+    assert_eq!(pedidos(&a.rec), vec![url(0, 0)], "y se vuelve a pedir a la nueva");
+    a.content.icon_loaded(&url(0, 0), Some(icono(128, 128, 1)));
+    assert_eq!(filas(&a)[0].icon.size().width, 128);
+    a.content.refresh();
+    assert!(pedidos(&a.rec).iter().all(|u| *u != url(0, 0)), "ya está a la escala buena");
+}
+
 #[test]
 fn iconos_de_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -221,7 +265,7 @@ fn iconos_de_contenido() {
     )))
     .unwrap();
     // Cada comprobación por separado: si falla una, se ven todas las que fallan.
-    let pruebas: [(&str, fn()); 7] = [
+    let pruebas: [(&str, fn()); 9] = [
         ("llega_a_su_fila", llega_a_su_fila),
         ("no_rehace_la_pantalla", no_rehace_la_pantalla),
         ("mismo_icono_en_dos_filas", mismo_icono_en_dos_filas),
@@ -229,6 +273,8 @@ fn iconos_de_contenido() {
         ("la_ficha_recibe_su_icono", la_ficha_recibe_su_icono),
         ("memoria_con_tope", memoria_con_tope),
         ("cambio_de_escala", cambio_de_escala),
+        ("relectura_fallida_conserva_el_icono", relectura_fallida_conserva_el_icono),
+        ("llega_con_escala_vieja", llega_con_escala_vieja),
     ];
     let fallan: Vec<&str> = pruebas.iter().filter(|(_, f)| std::panic::catch_unwind(f).is_err()).map(|(n, _)| *n).collect();
     assert!(fallan.is_empty(), "fallan: {fallan:?}");

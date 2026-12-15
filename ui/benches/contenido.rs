@@ -117,7 +117,7 @@ fn contenido(c: &mut Criterion) {
     i_slint_backend_testing::init_no_event_loop();
     // Cifras que no son tiempo: refrescos de la UI por página y memoria, con
     // iconos de 128 px y de 512 px (el tamaño más grande que sirve Modrinth).
-    for lado in [LADO, 512] {
+    for lado in [32, LADO, 512] {
         for escala in [1.0f32, 2.0] {
             let a = app(escala);
             buscar(&a.content, 0);
