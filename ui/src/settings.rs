@@ -154,6 +154,11 @@ impl Fields {
         Self(self.0 | other.0)
     }
 
+    /// Los campos de `self` que no están en `other`.
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     /// ¿Incluye todos los campos de `other`?
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -292,10 +297,11 @@ pub struct Settings {
     rev: Cell<u64>,
     load_req: Cell<u64>,
     load_rev: Cell<u64>,
-    /// Campos editados aquí que el núcleo aún no ha confirmado, y los
-    /// editados desde el último guardado pedido.
+    /// Campos editados aquí que aún no se han enviado (o cuyo envío falló).
     dirty: Cell<Fields>,
-    since_flush: Cell<Fields>,
+    /// Campos ya enviados en cada guardado que el núcleo aún no confirmó. No
+    /// se reenvían: un cambio externo que llegue mientras tanto no se pisa.
+    in_flight: RefCell<Vec<(u64, Fields)>>,
     save_timer: slint::Timer,
     prefs_timer: slint::Timer,
     java: RefCell<Option<Result<Vec<Java>, Failure>>>,
@@ -336,7 +342,7 @@ impl Settings {
             load_req: Cell::new(0),
             load_rev: Cell::new(0),
             dirty: Cell::new(Fields::NONE),
-            since_flush: Cell::new(Fields::NONE),
+            in_flight: RefCell::default(),
             save_timer: slint::Timer::default(),
             prefs_timer: slint::Timer::default(),
             java: RefCell::default(),
@@ -474,7 +480,7 @@ impl Settings {
                 *self.values.borrow_mut() = Some(v);
                 // Lo mostrado es lo del disco: no queda nada por reenviar.
                 self.dirty.set(Fields::NONE);
-                self.since_flush.set(Fields::NONE);
+                self.in_flight.borrow_mut().clear();
                 self.set_state(|st| st.set_jvm_args(jvm.into()));
                 self.refresh_values();
             }
@@ -502,7 +508,6 @@ impl Settings {
             }
             let changed = v.diff(&before);
             self.dirty.set(self.dirty.get().union(changed));
-            self.since_flush.set(self.since_flush.get().union(changed));
             v.clone()
         };
         self.rev.set(self.rev.get() + 1);
@@ -540,8 +545,15 @@ impl Settings {
         self.save_timer.stop();
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
-        self.since_flush.set(Fields::NONE);
-        self.actions.save(&v, self.dirty.get(), seq);
+        let fields = self.dirty.replace(Fields::NONE);
+        self.in_flight.borrow_mut().push((seq, fields));
+        self.actions.save(&v, fields, seq);
+    }
+
+    /// Campos editados aquí que el núcleo aún no ha confirmado: lo que no se
+    /// envió y lo que está en vuelo.
+    fn unconfirmed(&self) -> Fields {
+        self.in_flight.borrow().iter().fold(self.dirty.get(), |all, (_, f)| all.union(*f))
     }
 
     /// Resultado de guardar.
@@ -549,15 +561,23 @@ impl Settings {
         self.saved_seq.set(self.saved_seq.get().max(seq));
         match r {
             Ok(disk) => {
-                // El último guardado confirma lo editado hasta entonces; lo
-                // editado después sigue pendiente.
-                if seq >= self.seq.get() {
-                    self.dirty.set(self.since_flush.get());
-                }
+                // Confirma lo enviado hasta `seq` (los guardados que el
+                // núcleo juntó con este incluidos); lo enviado después y lo
+                // editado después siguen pendientes.
+                self.in_flight.borrow_mut().retain(|(s, _)| *s > seq);
                 self.adopt(&disk);
             }
             Err(f) => {
                 tracing::warn!(error = %f.detail, "no se pudieron guardar los ajustes");
+                // Lo que no se escribió vuelve a pendiente, salvo lo que un
+                // guardado posterior ya lleva con el valor más nuevo.
+                let union = |l: &[(u64, Fields)]| l.iter().fold(Fields::NONE, |all, (_, f)| all.union(*f));
+                let mut in_flight = self.in_flight.borrow_mut();
+                let (failed, later): (Vec<_>, Vec<_>) = in_flight.drain(..).partition(|(s, _)| *s <= seq);
+                *in_flight = later;
+                let back = union(&failed).without(union(&in_flight));
+                self.dirty.set(self.dirty.get().union(back));
+                drop(in_flight);
                 if seq == self.seq.get() {
                     self.toast(&i18n::text(&self.shell.lang(), "settingsSaveFailed"), true);
                 }
@@ -572,7 +592,7 @@ impl Settings {
             let mut cur = self.values.borrow_mut();
             let Some(v) = cur.as_mut() else { return };
             let before = v.clone();
-            v.adopt(disk, self.dirty.get());
+            v.adopt(disk, self.unconfirmed());
             (before, v.clone())
         };
         if before == after {
@@ -591,7 +611,7 @@ impl Settings {
         let after = {
             let mut cur = self.values.borrow_mut();
             let Some(v) = cur.as_mut() else { return };
-            if self.dirty.get().has(Fields::CLOSE) || v.close == close {
+            if self.unconfirmed().has(Fields::CLOSE) || v.close == close {
                 return;
             }
             v.close = close;

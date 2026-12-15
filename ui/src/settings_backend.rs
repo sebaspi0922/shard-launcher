@@ -124,9 +124,14 @@ impl SettingsActions for CoreSettings {
     }
 
     fn save(&self, values: &Values, fields: Fields, seq: u64) {
-        // `fields` ya incluye lo editado que aún no se confirmó, así que un
-        // guardado nuevo puede reemplazar al pendiente sin perder campos.
-        *self.pending.lock().expect("ajustes pendientes") = Some((seq, values.clone(), fields));
+        {
+            // Un guardado nuevo reemplaza al que aún no se escribió: la UI ya
+            // dio aquel por enviado y no lo reenvía, así que sus campos van
+            // con este.
+            let mut pending = self.pending.lock().expect("ajustes pendientes");
+            let fields = pending.as_ref().map_or(fields, |(_, _, f)| f.union(fields));
+            *pending = Some((seq, values.clone(), fields));
+        }
         let (core, lang, writer, pending) = (self.backend.core.clone(), self.lang.clone(), self.writer.clone(), self.pending.clone());
         self.backend.rt.spawn(async move {
             let _turn = writer.lock().await;
