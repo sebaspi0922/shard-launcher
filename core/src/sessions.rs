@@ -1123,17 +1123,25 @@ mod tests {
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let game_dir = a.instance_game_dir(&id).unwrap();
+        /// Mata el grupo entero (`sh` y su `sleep`) al soltarlo, aunque falle
+        /// una aserción.
+        struct Grupo(Hijo);
+        impl Drop for Grupo {
+            fn drop(&mut self) {
+                // El grupo es el que creó este test.
+                unsafe { libc::kill(-(self.0.0.id() as i32), libc::SIGKILL) };
+            }
+        }
         for vuelta in 0..5 {
-            // Grupo propio para matar también el `sleep` al terminar.
-            let hijo = Hijo(
+            let hijo = Grupo(Hijo(
                 std::process::Command::new("sh")
                     .args(["-c", "sleep 60; :"])
                     .arg(&game_dir)
                     .process_group(0)
                     .spawn()
                     .unwrap(),
-            );
-            let registro = abierta(now_secs(), Some(hijo.0.id()));
+            ));
+            let registro = abierta(now_secs(), Some(hijo.0.0.id()));
             a.write_launch_record(&id, &registro).await.unwrap();
 
             let hasta = Instant::now() + Duration::from_millis(150);
@@ -1151,8 +1159,7 @@ mod tests {
                 consultas += 1;
             }
             assert_eq!(b.last_launch(&id).await.unwrap().unwrap(), registro);
-            // El grupo es el que acaba de crear este test: se cierra entero.
-            unsafe { libc::kill(-(hijo.0.id() as i32), libc::SIGKILL) };
+            drop(hijo);
         }
     }
 }
