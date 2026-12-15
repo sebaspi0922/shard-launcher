@@ -268,9 +268,9 @@ thread_local! {
 }
 
 /// El elemento cae dentro de la ventana (aunque ningún antepasado lo recorte).
-/// Red de seguridad: con un anillo desplazado a propósito (`x: -2000px`) en la
-/// página de Contenido, Tab no llegó a él y la propiedad pasó, así que esta
-/// comprobación no se ha visto fallar con una mutación.
+/// Es la que salta con los avisos siempre `visible` (B116): su botón queda
+/// fuera de la ventana. Un anillo suelto a `x: -2000px` en la página de
+/// Contenido no recibió el foco y no se vio, así que solo se prueba con eso.
 fn en_la_ventana(ui: &MainWindow, item: &ItemRc) -> bool {
     let p = i_slint_core::builtin_functions::item_absolute_position(item.clone());
     let g = item.geometry();
