@@ -21,7 +21,7 @@ const IMPORT_STAGING: &str = ".importando-";
 /// Tras esto, una carpeta de importación es de una importación cortada.
 const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LoaderKind {
     Vanilla,
@@ -61,6 +61,18 @@ impl LoaderKind {
             "horizon" => LoaderKind::Horizon,
             _ => return None,
         })
+    }
+}
+
+/// Como `parse`: un `instance.json` editado a mano con «Fabric» sigue siendo la instancia de
+/// siempre y no desaparece de la lista. Al guardar se escribe en minúsculas.
+impl<'de> Deserialize<'de> for LoaderKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        const NOMBRES: &[&str] = &[
+            "vanilla", "fabric", "quilt", "forge", "neoforge", "labymod", "custom", "horizon",
+        ];
+        let s = String::deserialize(d)?;
+        LoaderKind::parse(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, NOMBRES))
     }
 }
 
@@ -127,6 +139,10 @@ pub struct Instance {
     pub dev_console: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_from: Option<ImportedFrom>,
+    /// Campos que esta versión no conoce (los escribió una Shard más nueva). Se guardan tal cual
+    /// al reescribir el archivo, para que una versión vieja no los borre.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Datos para crear una instancia.
@@ -414,6 +430,7 @@ impl Core {
             backups: BackupSettings::default(),
             dev_console: false,
             imported_from: None,
+            extra: Default::default(),
         };
         let base = slugify(name);
         let mut n = 1;
@@ -448,7 +465,9 @@ impl Core {
         let mut instance = self.get_instance(id).await?;
         f(&mut instance);
         instance.id = id.to_owned();
-        instance.schema = INSTANCE_SCHEMA;
+        // Un archivo de una versión más nueva conserva su `schema`: bajarlo lo haría pasar por
+        // uno de esta.
+        instance.schema = instance.schema.max(INSTANCE_SCHEMA);
         self.save_instance(&instance).await?;
         Ok(instance)
     }
@@ -1094,6 +1113,7 @@ mod tests {
             backups: BackupSettings::default(),
             dev_console: false,
             imported_from: None,
+            extra: Default::default(),
         };
         core.place_imported(&staged, previsto, base, instance)
             .await
@@ -1972,6 +1992,7 @@ mod tests {
                 backups: BackupSettings::default(),
                 dev_console: false,
                 imported_from: None,
+                extra: Default::default(),
             }
         }
 

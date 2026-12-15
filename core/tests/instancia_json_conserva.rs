@@ -1,0 +1,249 @@
+//! I22: leer y reescribir `instance.json` / `settings.json` no pierde datos. Una Shard vieja que
+//! guarda el tiempo de juego sobre un archivo escrito por una más nueva debe dejar intactos los
+//! campos que no conoce y no bajar el `schema`.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use lcore::secrets::MemoryStore;
+use lcore::{Core, Options};
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed};
+use serde_json::{Map, Value, json};
+
+fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
+}
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+async fn abrir(dir: &Path) -> Core {
+    Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        ..Options::default()
+    })
+    .await
+    .unwrap()
+}
+
+async fn nueva(core: &Core, nombre: &str) -> Instance {
+    core.create_instance(NewInstance {
+        name: nombre.to_owned(),
+        game: GameVersion {
+            mc: "1.21.1".into(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+        },
+    })
+    .await
+    .unwrap()
+}
+
+fn leer(ruta: &Path) -> Map<String, Value> {
+    let Value::Object(m) = serde_json::from_slice(&std::fs::read(ruta).unwrap()).unwrap() else {
+        panic!("{} no es un objeto", ruta.display());
+    };
+    m
+}
+
+fn escribir(ruta: &Path, m: &Map<String, Value>) {
+    std::fs::write(ruta, serde_json::to_vec_pretty(m).unwrap()).unwrap();
+}
+
+/// JSON cualquiera de profundidad acotada (sin f64: solo importa que no se pierda ni se cambie).
+fn valor() -> impl Strategy<Value = Value> {
+    let hoja = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::Bool),
+        any::<i64>().prop_map(Value::from),
+        any::<u64>().prop_map(Value::from),
+        "\\PC{0,12}".prop_map(Value::String),
+        Just(json!("")),
+    ];
+    hoja.prop_recursive(3, 16, 4, |dentro| {
+        prop_oneof![
+            prop::collection::vec(dentro.clone(), 0..4).prop_map(Value::Array),
+            prop::collection::btree_map("\\PC{0,6}", dentro, 0..4)
+                .prop_map(|m| Value::Object(m.into_iter().collect())),
+        ]
+    })
+}
+
+/// Claves que ninguna versión conocida usa (el prefijo evita chocar con los campos reales).
+fn extras() -> impl Strategy<Value = Vec<(String, Value)>> {
+    prop::collection::btree_map(
+        "\\PC{0,8}".prop_map(|s| format!("futuro_{s}")),
+        valor(),
+        1..6,
+    )
+    .prop_map(|m| m.into_iter().collect())
+}
+
+fn assert_extras(m: &Map<String, Value>, extras: &[(String, Value)]) {
+    for (k, v) in extras {
+        assert_eq!(m.get(k), Some(v), "se perdió o cambió el campo {k:?}");
+    }
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// Una partida (`record_play_session`) sobre un `instance.json` de una versión más nueva
+    /// conserva sus campos desconocidos y no baja el `schema`.
+    #[test]
+    fn partida_conserva_campos_y_schema(extras in extras(), schema in 1u32..=u32::MAX) {
+        let dir = tempfile::tempdir().unwrap();
+        rt().block_on(async {
+            let core = abrir(dir.path()).await;
+            let i = nueva(&core, "Mundo").await;
+            let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+            let mut m = leer(&ruta);
+            m.insert("schema".into(), json!(schema));
+            for (k, v) in &extras {
+                m.insert(k.clone(), v.clone());
+            }
+            escribir(&ruta, &m);
+
+            let r = core.record_play_session(&i.id, 90).await.unwrap();
+            prop_assert_eq!(r.playtime_seconds, 90);
+
+            let m = leer(&ruta);
+            assert_extras(&m, &extras);
+            prop_assert_eq!(m["schema"].as_u64().unwrap(), u64::from(schema));
+            prop_assert_eq!(m["playtime_seconds"].as_u64().unwrap(), 90);
+            // Y lo que se lee después sigue siendo lo mismo que se guardó.
+            prop_assert_eq!(core.get_instance(&i.id).await.unwrap(), r);
+            Ok(())
+        })?;
+    }
+
+    /// Igual con un cambio cualquiera (`update_instance`), y dos veces seguidas.
+    #[test]
+    fn cambio_conserva_campos_dos_veces(extras in extras(), nombre in "[A-Za-z0-9 ]{1,12}") {
+        let dir = tempfile::tempdir().unwrap();
+        rt().block_on(async {
+            let core = abrir(dir.path()).await;
+            let i = nueva(&core, "Mundo").await;
+            let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+            let mut m = leer(&ruta);
+            for (k, v) in &extras {
+                m.insert(k.clone(), v.clone());
+            }
+            escribir(&ruta, &m);
+
+            core.update_instance(&i.id, |i| i.name = nombre.clone()).await.unwrap();
+            core.update_instance(&i.id, |i| i.dev_console = true).await.unwrap();
+
+            let m = leer(&ruta);
+            assert_extras(&m, &extras);
+            prop_assert_eq!(m["name"].as_str().unwrap(), nombre.as_str());
+            prop_assert_eq!(m["dev_console"].as_bool().unwrap(), true);
+            Ok(())
+        })?;
+    }
+
+    /// `settings.json` de una versión más nueva: `update_settings` no borra lo que no conoce.
+    #[test]
+    fn ajustes_conservan_campos_desconocidos(extras in extras(), mem in 512u32..32768) {
+        let dir = tempfile::tempdir().unwrap();
+        let ruta = dir.path().join("settings.json");
+        rt().block_on(async {
+            // La primera apertura no crea el archivo: se escribe uno «de una versión nueva».
+            let mut m = Map::new();
+            m.insert("schema".into(), json!(7));
+            for (k, v) in &extras {
+                m.insert(k.clone(), v.clone());
+            }
+            escribir(&ruta, &m);
+
+            let core = abrir(dir.path()).await;
+            core.update_settings(|s| s.default_memory_mb = mem).await.unwrap();
+
+            let m = leer(&ruta);
+            assert_extras(&m, &extras);
+            prop_assert_eq!(m["schema"].as_u64().unwrap(), 7);
+            prop_assert_eq!(m["default_memory_mb"].as_u64().unwrap(), u64::from(mem));
+            // Reabrir (otra Shard, otro proceso) lee lo mismo.
+            let otra = abrir(dir.path()).await;
+            prop_assert_eq!(otra.settings().await.default_memory_mb, mem);
+            Ok(())
+        })?;
+    }
+}
+
+/// El caso de la ficha, tal cual: un `instance.json` con `schema: 2` y un campo nuevo.
+#[tokio::test]
+async fn schema_futuro_con_campo_nuevo_sobrevive_a_una_partida() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let i = nueva(&core, "Mundo").await;
+    let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+    let mut m = leer(&ruta);
+    m.insert("schema".into(), json!(2));
+    m.insert("mods_profile".into(), json!("x"));
+    escribir(&ruta, &m);
+
+    core.record_play_session(&i.id, 60).await.unwrap();
+
+    let m = leer(&ruta);
+    assert_eq!(m["schema"], json!(2));
+    assert_eq!(m["mods_profile"], json!("x"));
+    assert_eq!(m["playtime_seconds"], json!(60));
+}
+
+/// Mandar a la papelera y recuperar una instancia tampoco borra lo que no se conoce.
+#[tokio::test]
+async fn papelera_y_recuperar_conservan_campos() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let i = nueva(&core, "Mundo").await;
+    let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+    let mut m = leer(&ruta);
+    m.insert("schema".into(), json!(3));
+    m.insert("mods_profile".into(), json!({"a": [1, 2]}));
+    escribir(&ruta, &m);
+
+    let borrada = core.delete_instance(&i.id).await.unwrap();
+    let r = core.restore_instance(&borrada.trash_id).await.unwrap();
+
+    let m = leer(&core.instance_dir(&r.id).unwrap().join("instance.json"));
+    assert_eq!(m["schema"], json!(3));
+    assert_eq!(m["mods_profile"], json!({"a": [1, 2]}));
+}
+
+/// Un `loader` escrito a mano con mayúsculas (`Fabric`) no hace desaparecer la instancia de la
+/// lista: `LoaderKind::parse` ya lo acepta.
+#[tokio::test]
+async fn cargador_con_mayusculas_no_esconde_la_instancia() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir(dir.path()).await;
+    let i = nueva(&core, "Mundo").await;
+    let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+    let mut m = leer(&ruta);
+    m["game"]["loader"] = json!("Fabric");
+    escribir(&ruta, &m);
+
+    let lista = core.list_instances().await.unwrap();
+    assert_eq!(
+        lista.len(),
+        1,
+        "la instancia con loader «Fabric» desapareció"
+    );
+    assert_eq!(lista[0].game.loader, LoaderKind::Fabric);
+    assert_eq!(
+        core.get_instance(&i.id).await.unwrap().game.loader,
+        LoaderKind::Fabric
+    );
+}

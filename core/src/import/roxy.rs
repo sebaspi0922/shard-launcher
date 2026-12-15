@@ -439,6 +439,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
             kind: IMPORT_KIND.to_owned(),
             original_id: original_id.to_owned(),
         }),
+        extra: Default::default(),
     }
 }
 

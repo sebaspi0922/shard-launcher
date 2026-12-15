@@ -446,6 +446,7 @@ impl Core {
                 kind: IMPORT_KIND.to_owned(),
                 original_id: iw.original_id.clone(),
             }),
+            extra: Default::default(),
         };
         let instance = self
             .place_imported(staged, &iw.new_id, &iw.base, instance)
