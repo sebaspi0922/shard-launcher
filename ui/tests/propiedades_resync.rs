@@ -80,7 +80,7 @@ fn apply(l: &mut Launches, op: &Op) {
         Op::Launched(i, k) => {
             l.launched(IDS[*i], game(*i, *k));
         }
-        Op::Failed(i) => l.failed(IDS[*i], Failure::Crash { code: None, crash_report: None }),
+        Op::Failed(i) => l.failed(IDS[*i], Failure::Crash { code: None, crash_report: None, signal: None }),
         Op::Dismiss(i) => l.dismiss(IDS[*i]),
         Op::Started(i, k) => {
             l.on_event(&Event::GameStarted { game_id: game(*i, *k), instance_id: id(i), pid: None });
@@ -94,7 +94,7 @@ fn apply(l: &mut Launches, op: &Op) {
             l.on_event(&Event::GameExited { game_id: game(*i, *k), instance_id: id(i), code, seconds_played: 1 });
         }
         Op::Crashed(i, k) => {
-            l.on_event(&Event::GameCrashed { game_id: game(*i, *k), instance_id: id(i), crash_report: None });
+            l.on_event(&Event::GameCrashed { game_id: game(*i, *k), instance_id: id(i), crash_report: None, signal: None });
         }
         Op::Restore(i, k) => l.restore(IDS[*i], game(*i, *k)),
         Op::External(v) => {

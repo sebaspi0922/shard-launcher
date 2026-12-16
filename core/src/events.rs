@@ -37,6 +37,10 @@ pub enum Event {
         game_id: u64,
         instance_id: String,
         crash_report: Option<std::path::PathBuf>,
+        /// Señal de Unix que mató al juego (11 = SIGSEGV), salvo que la pidiera
+        /// Shard. El nombre sale de `lcore::launch::signal_name`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
     },
     GameExited {
         game_id: u64,

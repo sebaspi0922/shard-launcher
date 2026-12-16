@@ -179,6 +179,14 @@
       }
     }
   },
+  "launchSignal": "El juego se cerró por la señal {signal}.",
+  "@launchSignal": {
+    "placeholders": {
+      "signal": {
+        "type": "String"
+      }
+    }
+  },
   "launchCrashReport": "Informe del fallo: {path}",
   "@launchCrashReport": {
     "placeholders": {
@@ -1445,6 +1453,14 @@
     "placeholders": {
       "code": {
         "type": "int"
+      }
+    }
+  },
+  "crashBannerSignal": "señal {signal}",
+  "@crashBannerSignal": {
+    "placeholders": {
+      "signal": {
+        "type": "String"
       }
     }
   },
