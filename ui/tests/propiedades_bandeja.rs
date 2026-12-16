@@ -5,8 +5,9 @@
 //!
 //! - El arranque con `--background` (ocultar la ventana solo con bandeja y
 //!   sin asistente de primer arranque) se decide en línea en `main` y no se
-//!   puede llamar desde aquí; su decisión la cubrirá #226 (`start_hidden`).
-//!   Lo que sí se prueba aquí es el `Shell::to_background` que usa.
+//!   puede llamar desde aquí; su decisión (`start_hidden`) la cubre
+//!   `propiedades_arranque.rs`. Lo que sí se prueba aquí es el
+//!   `Shell::to_background` que usa.
 //! - La detección real de la bandeja (el `StatusNotifierWatcher` de D-Bus en
 //!   Linux) no se prueba: los tests fuerzan `SHARD_TRAY=0|1`. Asumir que
 //!   siempre hay bandeja no rompería nada aquí.
@@ -15,12 +16,13 @@
 //!   `main`. La vuelta (clic en el icono de la bandeja, que muestra la
 //!   ventana y avisa `shown(true)`) no se puede pulsar desde un test: se
 //!   muestra la ventana y se avisa a mano.
-//! - NO está cubierto el cableado de los eventos de winit `Focused` y
-//!   `Occluded` de `pause_background`: el test llama a
-//!   `appearance.set_focused` y `set_occluded` directamente, así que
-//!   cambiar ese cableado (`Ev::Occluded(_) => {}`, `a.set_focused(true)`)
-//!   no lo vería. Solo está cubierto el aviso `shown`. Haría falta sacar
-//!   esa correspondencia a una función que un test pueda llamar.
+//! - Los eventos de winit `Focused` y `Occluded` llegan al fondo por
+//!   `window::apply_window_event`, la función que llama `pause_background`
+//!   desde el gancho de winit. No se pueden mandar eventos de winit a una
+//!   ventana de pruebas: se llama a esa función con `WindowEvent`s de winit
+//!   y se compara con `set_focused` y `set_occluded` directos. Que el
+//!   gancho de `pause_background` la llame (y le pase `has_focus` de la
+//!   ventana real) no se ve desde aquí: es una línea.
 //! - El tiempo pasa en pasos finos de 2 ms y se compara con la escena quieta
 //!   en el instante transcurrido: un temporizador que dispare más a menudo
 //!   (o que sume más de la cuenta por tic) va más deprisa y se nota. Cada
@@ -31,7 +33,8 @@
 //!   también `paso_de`; uno que los divida y mantenga el ritmo pasa.
 //!
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
-//! por proceso; cada caso usa una ventana nueva. Los casos de proptest corren
+//! por proceso; cada caso usa una ventana nueva (salvo `winit_igual_que_directo`,
+//! que reutiliza una). Los casos de proptest corren
 //! en este mismo hilo (sin `proptest!`) para no necesitar un hilo por caso.
 
 use lcore::settings::CloseBehavior;
@@ -40,10 +43,11 @@ use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
-use shard_ui::window::Shell;
-use shard_ui::{MainWindow, Route, backdrop, fixtures};
+use shard_ui::window::{Shell, apply_window_event};
+use shard_ui::{Backdrop, MainWindow, Route, backdrop, fixtures};
 use slint::ComponentHandle;
 use slint::platform::WindowEvent;
+use slint::winit_030::winit::event::WindowEvent as EventoWinit;
 
 /// Semilla fija y sin persistencia: CI es determinista.
 fn config(cases: u32) -> Config {
@@ -295,6 +299,153 @@ fn cierre_a_la_bandeja_exhaustivo() {
             }
         }
     }
+}
+
+// ---- Eventos de winit -> fondo ------------------------------------------
+
+/// Un evento de winit que llega a la ventana y lo que `has_focus` contesta
+/// cuando se le pregunta (en macOS, solo con `Focused`).
+#[derive(Clone, Copy, Debug)]
+enum Winit {
+    Focused(bool, Option<bool>),
+    Occluded(bool),
+    /// Otro evento cualquiera: no toca el fondo.
+    Otro,
+}
+
+fn eventos_winit() -> impl Strategy<Value = Winit> {
+    prop_oneof![
+        // `has_focus` que miente, que acierta o que no contesta.
+        (any::<bool>(), proptest::option::of(any::<bool>()))
+            .prop_map(|(f, hf)| Winit::Focused(f, hf)),
+        any::<bool>().prop_map(Winit::Occluded),
+        Just(Winit::Otro),
+    ]
+}
+
+/// Si el fondo está parado tras cada paso de `secuencia`, mandando cada
+/// evento por `apply_window_event` (`por_winit`) o llamando a mano a
+/// `set_focused` y `set_occluded` con lo que debe llegar a ellos. Parte de
+/// una ventana con foco y a la vista.
+fn pausas(
+    ui: &MainWindow,
+    ctl: &Controller,
+    secuencia: &[Winit],
+    por_winit: bool,
+) -> Result<Vec<bool>, TestCaseError> {
+    let macos = cfg!(target_os = "macos");
+    ctl.appearance.set_focused(true);
+    ctl.appearance.set_occluded(false);
+    let mut pausas = vec![];
+    for &ev in secuencia {
+        let consultas = std::cell::Cell::new(0);
+        match (ev, por_winit) {
+            (Winit::Focused(f, hf), true) => {
+                apply_window_event(&ctl.appearance, &EventoWinit::Focused(f), || {
+                    consultas.set(consultas.get() + 1);
+                    hf
+                });
+                // `has_focus` solo se pregunta en macOS.
+                prop_assert_eq!(consultas.get(), macos as i32, "{:?}", ev);
+            }
+            (Winit::Focused(f, hf), false) => {
+                // En macOS manda la ventana; si no contesta, el evento.
+                ctl.appearance
+                    .set_focused(if macos { hf.unwrap_or(f) } else { f });
+            }
+            (Winit::Occluded(o), true) => {
+                apply_window_event(&ctl.appearance, &EventoWinit::Occluded(o), || {
+                    consultas.set(consultas.get() + 1);
+                    None
+                });
+                prop_assert_eq!(consultas.get(), 0, "Occluded no pregunta por el foco");
+            }
+            (Winit::Occluded(o), false) => ctl.appearance.set_occluded(o),
+            (Winit::Otro, true) => {
+                apply_window_event(&ctl.appearance, &EventoWinit::CloseRequested, || {
+                    consultas.set(consultas.get() + 1);
+                    None
+                });
+                prop_assert_eq!(consultas.get(), 0, "otro evento no pregunta por el foco");
+            }
+            (Winit::Otro, false) => {}
+        }
+        pausas.push(ui.global::<Backdrop>().get_paused());
+    }
+    Ok(pausas)
+}
+
+/// Para cualquier secuencia de `Focused` y `Occluded` (y otros eventos), el
+/// fondo queda como con las llamadas directas; con un `has_focus` que
+/// contradice el evento manda `has_focus` solo en macOS.
+fn winit_igual_que_directo(
+    ui: &MainWindow,
+    ctl: &Controller,
+    secuencia: &[Winit],
+) -> Result<(), TestCaseError> {
+    let por_winit = pausas(ui, ctl, secuencia, true)?;
+    let directo = pausas(ui, ctl, secuencia, false)?;
+    prop_assert_eq!(por_winit, directo, "{:?}", secuencia);
+    Ok(())
+}
+
+/// Al azar y, sin azar, todas las secuencias de hasta 3 eventos con
+/// `has_focus` sin contradecir o sin contestar, más los casos en que
+/// `has_focus` contradice al evento (el azar los aísla mal, y quitar una de
+/// las dos ramas pasaba con pocos casos).
+fn eventos_de_winit_paran_el_fondo() {
+    let (ui, ctl) = ventana_con_fondo(Style::Graphite, true);
+    comprobar(
+        64,
+        proptest::collection::vec(eventos_winit(), 1..9),
+        |secuencia| winit_igual_que_directo(&ui, &ctl, &secuencia),
+    );
+    let mut alfabeto = vec![Winit::Otro];
+    for b in [false, true] {
+        alfabeto.push(Winit::Occluded(b));
+        for hf in [None, Some(false), Some(true)] {
+            alfabeto.push(Winit::Focused(b, hf));
+        }
+    }
+    let mut todas: Vec<Vec<Winit>> = vec![vec![]];
+    let mut ultimas = todas.clone();
+    for _ in 0..3 {
+        ultimas = ultimas
+            .iter()
+            .flat_map(|s| {
+                alfabeto.iter().map(move |&e| {
+                    let mut n = s.clone();
+                    n.push(e);
+                    n
+                })
+            })
+            .collect();
+        todas.extend(ultimas.iter().cloned());
+    }
+    for s in todas.iter().skip(1) {
+        if let Err(e) = winit_igual_que_directo(&ui, &ctl, s) {
+            panic!("{s:?}: {e}");
+        }
+    }
+    // Lo que se ve: en macOS manda `has_focus`; en el resto, el evento.
+    let mentira = [Winit::Focused(false, Some(true))];
+    let p = pausas(&ui, &ctl, &mentira, true).unwrap();
+    assert_eq!(
+        p,
+        [!cfg!(target_os = "macos")],
+        "Focused(false) con has_focus(true)"
+    );
+    let mentira = [Winit::Focused(true, Some(false))];
+    let p = pausas(&ui, &ctl, &mentira, true).unwrap();
+    assert_eq!(
+        p,
+        [cfg!(target_os = "macos")],
+        "Focused(true) con has_focus(false)"
+    );
+    // Y las causas se ven por separado en el estado del fondo.
+    let p = pausas(&ui, &ctl, &[Winit::Occluded(true)], true).unwrap();
+    assert_eq!(p, [true], "Occluded(true) no paró el fondo");
+    ui.hide().unwrap();
 }
 
 // ---- Fondo animado -------------------------------------------------------
@@ -550,4 +701,5 @@ fn ventana() {
     }
     fondo_quieto_al_azar(Style::Graphite, 8);
     fondo_quieto_al_azar(Style::Sebaspi, 5);
+    eventos_de_winit_paran_el_fondo();
 }
