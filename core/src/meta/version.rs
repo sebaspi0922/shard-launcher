@@ -175,6 +175,111 @@ impl VersionInfo {
     }
 }
 
+/// `fuzz_json_red`: un JSON de versión cualquiera. Si se lee, se escribe y se
+/// vuelve a leer igual; sus librerías se resuelven en las tres plataformas sin
+/// que ninguna ruta escape de `libraries/`; sus argumentos se filtran sin
+/// inventar valores; y fusionarlo consigo mismo conserva el id y suma los
+/// argumentos.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use std::path::Path;
+
+    use super::rules::{Arch, Os};
+    use crate::json_red::{acotado, ida_y_vuelta, leer, unida_en_base};
+
+    let Some(info) = leer::<VersionInfo>(bytes, "JSON de versión") else {
+        return;
+    };
+    ida_y_vuelta(&info);
+    let _ = info.java_major();
+    if info.check_asset_index_name().is_ok()
+        && let Some(a) = &info.asset_index
+    {
+        assert!(
+            !a.id.is_empty() && a.id != ".." && !a.id.contains(['/', '\\']),
+            "assetIndex.id aceptado: {:?}",
+            a.id
+        );
+    }
+
+    // Con todas las `features` que nombra el JSON activadas, y con ninguna.
+    let mut todas = Features::new();
+    let reglas = info
+        .libraries
+        .iter()
+        .filter_map(|l| l.rules.as_deref())
+        .chain(info.arguments.iter().flat_map(|a| {
+            a.game.iter().chain(&a.jvm).filter_map(|e| match e {
+                ArgEntry::Conditional { rules, .. } => Some(rules.as_slice()),
+                ArgEntry::Plain(_) => None,
+            })
+        }));
+    for r in reglas.flat_map(|rs| rs.iter()) {
+        for k in r.features.iter().flat_map(|f| f.keys()) {
+            todas.insert(k.clone(), true);
+        }
+    }
+    let plataformas = [
+        Platform::new(Os::Linux, Arch::X86_64),
+        Platform::new(Os::Windows, Arch::X86),
+        Platform {
+            os_version: String::from_utf8_lossy(&bytes[..bytes.len().min(32)]).into_owned(),
+            ..Platform::new(Os::Osx, Arch::Aarch64)
+        },
+    ];
+    let base = Path::new("libraries");
+    for p in &plataformas {
+        for f in [&Features::new(), &todas] {
+            for lib in &info.libraries {
+                let _ = lib.dedup_key();
+                for r in lib.resolve(p, f) {
+                    unida_en_base(base, &r.path);
+                    acotado(&r.path, bytes, "ruta de librería");
+                    acotado(
+                        r.url.as_deref().unwrap_or_default(),
+                        bytes,
+                        "URL de librería",
+                    );
+                }
+            }
+            if let Some(args) = &info.arguments {
+                for e in args.game.iter().chain(&args.jvm) {
+                    let valores = e.values(p, f);
+                    let cabe = match e {
+                        ArgEntry::Plain(_) => 1,
+                        ArgEntry::Conditional {
+                            value: OneOrMany::One(_),
+                            ..
+                        } => 1,
+                        ArgEntry::Conditional {
+                            value: OneOrMany::Many(v),
+                            ..
+                        } => v.len(),
+                    };
+                    assert!(valores.len() <= cabe, "más valores que los del JSON");
+                }
+            }
+        }
+    }
+
+    let hijo = info.clone();
+    let juntos = hijo.merge_onto(info.clone());
+    assert_eq!(juntos.id, info.id, "la fusión cambió el id");
+    assert!(
+        juntos.libraries.len() <= 2 * info.libraries.len(),
+        "la fusión creó librerías"
+    );
+    if let Some(a) = &info.arguments {
+        let m = juntos
+            .arguments
+            .as_ref()
+            .expect("la fusión perdió los argumentos");
+        assert_eq!(m.game.len(), 2 * a.game.len());
+        assert_eq!(m.jvm.len(), 2 * a.jvm.len());
+    }
+    ida_y_vuelta(&juntos);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

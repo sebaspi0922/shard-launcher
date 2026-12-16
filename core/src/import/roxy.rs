@@ -1346,6 +1346,52 @@ fn run_shared(shared: &SharedWork, paths: &Paths, progress: &Progress) -> Result
     Ok(done)
 }
 
+/// `fuzz_json_red`: lo que Roxy deja en disco como JSON: `instance.json`,
+/// `.backups.json` y `.modrinth_sources.json`. La instancia que sale de un
+/// `instance.json` se escribe y se lee igual, con un id usable como carpeta; el
+/// `content.json` sale con una entrada por clave y sin romper los `.disabled`.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{acotado, ida_y_vuelta, leer};
+
+    if let Some(raw) = leer::<RoxyInstance>(bytes, "instance.json") {
+        let original = if raw.id.trim().is_empty() {
+            "carpeta-1700000000".to_owned()
+        } else {
+            raw.id.clone()
+        };
+        let nombre = display_name(&raw, &original);
+        let id = slugify(&nombre);
+        assert!(
+            single_segment(&id).is_ok(),
+            "id que no es una carpeta: {id:?}"
+        );
+        let instancia = map_instance(&raw, &original, &id, Path::new("dir-1700000000"));
+        ida_y_vuelta(&instancia);
+        assert_eq!(instancia.id, id);
+        assert!(instancia.last_played.is_none_or(|t| t > 0));
+    }
+    let _ = leer::<Vec<RoxyBackup>>(bytes, ".backups.json");
+    match convert_sources(bytes) {
+        Ok(indice) => {
+            ida_y_vuelta(&indice);
+            for f in &indice.files {
+                acotado(&f.file, bytes, "archivo de .modrinth_sources.json");
+                assert!(!f.file.ends_with(".disabled") || f.enabled, "{:?}", f.file);
+            }
+        }
+        Err(e) => acotado(
+            &crate::Error::json("fuentes", e).to_string(),
+            bytes,
+            "error",
+        ),
+    }
+    let texto = String::from_utf8_lossy(bytes);
+    let sin = strip_epoch(&texto);
+    assert!(texto.starts_with(sin), "strip_epoch inventó texto");
+    let _ = epoch_suffix(&texto);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

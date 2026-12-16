@@ -18,6 +18,8 @@ pub mod import;
 pub mod install;
 pub mod instance;
 pub mod java;
+#[cfg(any(test, fuzzing))]
+mod json_red;
 pub mod launch;
 pub mod launcher;
 pub mod loader;

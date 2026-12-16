@@ -197,6 +197,27 @@ impl Core {
     }
 }
 
+/// `fuzz_json_red`: el manifiesto de versiones de Mojang. Si se lee, se escribe
+/// y se vuelve a leer igual, y `find` da la primera entrada con ese id.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn manifiesto_para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{ida_y_vuelta_bytes, leer};
+
+    let Some(m) = leer::<Manifest>(bytes, "manifiesto de versiones") else {
+        return;
+    };
+    ida_y_vuelta_bytes(&m);
+    for (i, e) in m.versions.iter().enumerate() {
+        let hallada = m
+            .find(&e.id)
+            .expect("una entrada del manifiesto no se encuentra");
+        assert_eq!(hallada.id, e.id);
+        let primera = m.versions.iter().position(|v| v.id == e.id).unwrap();
+        assert!(primera <= i);
+        let _ = single_segment(&e.id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
 

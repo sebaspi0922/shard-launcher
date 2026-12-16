@@ -6,3 +6,7 @@ core/tests/doctor_corpus/**/*.jar.disabled binary
 
 # La skill se incluye en el binario y se compara tal cual.
 skills/** text eol=lf
+
+# Las semillas del fuzz empiezan por un byte de etiqueta (10 = LF, 13 = CR):
+# sin conversion de finales de linea, o en Windows autocrlf lo cambia.
+core/fuzz/corpus_semilla/** -text
