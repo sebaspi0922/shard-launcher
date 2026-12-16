@@ -425,6 +425,12 @@ fn modpacks() {
     assert_eq!(a.ui.global::<ContentState>().get_modpack_phase(), ModpackPhase::Form);
     click(&by_id(&a.ui, "cancel").last().unwrap().clone());
     assert!(!a.ui.global::<ContentState>().get_modpack_open());
+
+    // Desde la ficha: el SHA-1 que da la API viaja con la URL a la instalación.
+    a.content.open_modpack_sha1(Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()), Some("abc123".into()), "Fo");
+    settle();
+    click(&by_id(&a.ui, "filled").last().unwrap().clone());
+    assert_eq!(a.rec.take(), ["modpack https://cdn.modrinth.com/data/fo/pack.mrpack sha1=abc123 Some(\"Fo\") a3"]);
 }
 
 /// Servidores con lista y estados.

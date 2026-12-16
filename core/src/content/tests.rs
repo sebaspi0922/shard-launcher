@@ -1343,7 +1343,11 @@ async fn instala_un_mrpack_desde_url() {
     // El servidor no permitido y el pack bajado de una URL (sin hash que comprobar).
     assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
     assert!(out.warnings[0].contains("ajeno.jar"), "{:?}", out.warnings);
-    assert!(out.warnings[1].contains("pack.mrpack"), "{:?}", out.warnings);
+    assert!(
+        out.warnings[1].starts_with("pack.mrpack: "),
+        "{:?}",
+        out.warnings
+    );
 
     let game = game_dir(&env, inst);
     assert_eq!(std::fs::read(game.join("mods/ok.jar")).unwrap(), ok);
@@ -1433,7 +1437,8 @@ async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
             .filter(|w| w.contains("no se pudo verificar"))
             .collect();
         assert_eq!(sin.len(), 1, "{w:?}");
-        assert!(sin[0].contains("pack.mrpack"), "{w:?}");
+        // El nombre del archivo de la URL, no el interno de la caché.
+        assert!(sin[0].starts_with("pack.mrpack: "), "{w:?}");
     };
 
     esperado(
@@ -1458,6 +1463,71 @@ async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
     assert!(p.warnings.is_empty(), "{:?}", p.warnings);
     let i = env.content.install_modpack(local, None).await.unwrap();
     assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+}
+
+/// Con el SHA-1 que da la API, un cuerpo distinto no instala nada ni se
+/// queda en la caché; con el bueno no sale el aviso de «no trae hash».
+#[tokio::test]
+async fn modpack_por_url_con_sha1_se_verifica() {
+    let env = env().await;
+    let bueno = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    let hash = sha1_hex(&bueno);
+    let cambiado = build_zip(&[
+        ("modrinth.index.json", &mr_index(vec![])),
+        ("overrides/config/malo.txt", b"malo"),
+    ]);
+    let url = serve_pack(&env, "pack.mrpack", cambiado).await;
+
+    let err = env
+        .content
+        .install_modpack_sha1(&url, None, Some(&hash))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no coincide"), "{err}");
+    assert!(env.core.list_instances().await.unwrap().is_empty());
+    assert_eq!(cached_packs(&env), Vec::<String>::new());
+
+    env.server.reset().await;
+    let url = serve_pack(&env, "pack.mrpack", bueno).await;
+    let out = env
+        .content
+        .install_modpack_sha1(&url, None, Some(&hash.to_uppercase()))
+        .await
+        .unwrap();
+    assert!(
+        out.warnings.iter().all(|w| !w.contains("no trae hash")),
+        "{:?}",
+        out.warnings
+    );
+    assert_eq!(env.core.list_instances().await.unwrap().len(), 1);
+}
+
+/// Lo que dejó una vista previa en la caché no se reutiliza si no coincide
+/// con el SHA-1 de la API: se descarta y se baja otra vez.
+#[tokio::test]
+async fn la_copia_de_cache_se_comprueba_con_el_sha1() {
+    let env = env().await;
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    let hash = sha1_hex(&zip);
+    let url = serve_pack(&env, "pack.mrpack", zip).await;
+
+    env.content.preview_modpack(&url, None).await.unwrap();
+    let copia = cached_packs(&env);
+    assert_eq!(copia.len(), 1, "{copia:?}");
+    let copia = env.dir.path().join("cache/modpacks").join(&copia[0]);
+    std::fs::write(&copia, b"cambiada en disco").unwrap();
+
+    let out = env
+        .content
+        .install_modpack_sha1(&url, None, Some(&hash))
+        .await
+        .unwrap();
+    assert!(
+        out.warnings.iter().all(|w| !w.contains("no trae hash")),
+        "{:?}",
+        out.warnings
+    );
+    assert_eq!(env.core.list_instances().await.unwrap().len(), 1);
 }
 
 #[tokio::test]
