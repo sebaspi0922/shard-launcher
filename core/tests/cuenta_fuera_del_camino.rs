@@ -5,8 +5,8 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lcore::auth::{Account, AccountKind};
@@ -17,10 +17,10 @@ use lcore::secrets::{MemoryStore, SecretStore};
 use lcore::{Core, Options};
 use minecraft_auth::java::JavaAuthManager;
 use minecraft_auth::msa::MsaToken;
-use serde_json::json;
-use sha1::Digest;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
+use serde_json::json;
+use sha1::Digest;
 use wiremock::matchers::{any, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -57,7 +57,10 @@ fn write(path: &Path, data: &[u8]) {
 }
 
 fn ahora_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
 }
 
 /// Sesión SISU con token y perfil vigentes: no necesita red.
@@ -83,8 +86,8 @@ async fn sesion_guardada() -> serde_json::Value {
 /// Lo que guarda la app: la sesión tal como la serializa el núcleo.
 async fn sesion_canonica() -> String {
     let json = sesion_guardada().await;
-    let manager = lcore::auth::msa::from_saved_json(reqwest::Client::new(), &json.to_string())
-        .unwrap();
+    let manager =
+        lcore::auth::msa::from_saved_json(reqwest::Client::new(), &json.to_string()).unwrap();
     lcore::auth::msa::to_saved_json(&manager).await.unwrap()
 }
 
@@ -144,12 +147,20 @@ impl Env {
             .await
             .unwrap()
             .id;
-        Env { core, llavero, instancia, _dir: dir }
+        Env {
+            core,
+            llavero,
+            instancia,
+            _dir: dir,
+        }
     }
 
     async fn con_java(self, java: &Path) -> Env {
         let java = java.to_path_buf();
-        self.core.update_instance(&self.instancia, |i| i.java.path = Some(java)).await.unwrap();
+        self.core
+            .update_instance(&self.instancia, |i| i.java.path = Some(java))
+            .await
+            .unwrap();
         self
     }
 
@@ -200,7 +211,8 @@ async fn preparar_el_comando_no_escribe_cuentas_ni_llavero() {
             .con_java(Path::new("java-de-prueba"))
             .await;
         let cuenta = if msa {
-            env.con_cuenta_msa("Jugador", &sesion_canonica().await).await;
+            env.con_cuenta_msa("Jugador", &sesion_canonica().await)
+                .await;
             UUID.to_owned()
         } else {
             env.core.add_offline_account("Steve").await.unwrap().id
@@ -209,14 +221,32 @@ async fn preparar_el_comando_no_escribe_cuentas_ni_llavero() {
         let mut eventos = env.core.subscribe();
         let sets = env.llavero.escrituras.load(Ordering::SeqCst);
 
-        let opts = LaunchOptions { account: Some(cuenta.clone()), ..LaunchOptions::default() };
+        let opts = LaunchOptions {
+            account: Some(cuenta.clone()),
+            ..LaunchOptions::default()
+        };
         for _ in 0..2 {
-            let (_, cmd) = env.core.prepare_launch(&env.instancia, &opts).await.unwrap();
-            assert!(cmd.args.iter().any(|a| a == "--username"), "armó la línea de órdenes");
+            let (_, cmd) = env
+                .core
+                .prepare_launch(&env.instancia, &opts)
+                .await
+                .unwrap();
+            assert!(
+                cmd.args.iter().any(|a| a == "--username"),
+                "armó la línea de órdenes"
+            );
         }
 
-        assert_eq!(env.cuentas_en_disco(), antes, "accounts.json igual (msa: {msa})");
-        assert_eq!(cambios_de_cuentas(&mut eventos), 0, "ningún aviso de cuentas (msa: {msa})");
+        assert_eq!(
+            env.cuentas_en_disco(),
+            antes,
+            "accounts.json igual (msa: {msa})"
+        );
+        assert_eq!(
+            cambios_de_cuentas(&mut eventos),
+            0,
+            "ningún aviso de cuentas (msa: {msa})"
+        );
         assert_eq!(
             env.llavero.escrituras.load(Ordering::SeqCst),
             sets,
@@ -237,14 +267,35 @@ async fn sesion_distinta_a_la_guardada_se_reescribe_una_sola_vez() {
     env.con_cuenta_msa("Jugador", &pretty).await;
     let opts = LaunchOptions::default();
 
-    env.core.prepare_launch(&env.instancia, &opts).await.unwrap();
-    assert_eq!(env.llavero.escrituras.load(Ordering::SeqCst), 1, "reescrita");
+    env.core
+        .prepare_launch(&env.instancia, &opts)
+        .await
+        .unwrap();
+    assert_eq!(
+        env.llavero.escrituras.load(Ordering::SeqCst),
+        1,
+        "reescrita"
+    );
     let guardada = env.llavero.dentro.get("shard.sisu", UUID).unwrap().unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&guardada).unwrap(), valor, "misma sesión");
-    assert!(!guardada.contains('\n'), "queda en el formato del núcleo: {guardada}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&guardada).unwrap(),
+        valor,
+        "misma sesión"
+    );
+    assert!(
+        !guardada.contains('\n'),
+        "queda en el formato del núcleo: {guardada}"
+    );
 
-    env.core.prepare_launch(&env.instancia, &opts).await.unwrap();
-    assert_eq!(env.llavero.escrituras.load(Ordering::SeqCst), 1, "ya igual: no se vuelve a escribir");
+    env.core
+        .prepare_launch(&env.instancia, &opts)
+        .await
+        .unwrap();
+    assert_eq!(
+        env.llavero.escrituras.load(Ordering::SeqCst),
+        1,
+        "ya igual: no se vuelve a escribir"
+    );
 }
 
 #[tokio::test]
@@ -253,14 +304,22 @@ async fn el_nombre_nuevo_de_la_cuenta_se_guarda_al_preparar() {
         .await
         .con_java(Path::new("java-de-prueba"))
         .await;
-    env.con_cuenta_msa("NombreAnterior", &sesion_canonica().await).await;
+    env.con_cuenta_msa("NombreAnterior", &sesion_canonica().await)
+        .await;
     let mut eventos = env.core.subscribe();
 
-    env.core.prepare_launch(&env.instancia, &LaunchOptions::default()).await.unwrap();
+    env.core
+        .prepare_launch(&env.instancia, &LaunchOptions::default())
+        .await
+        .unwrap();
 
     let cuenta = env.cuenta(UUID).await;
     assert_eq!(cuenta.name, "Jugador");
-    assert_eq!(cambios_de_cuentas(&mut eventos), 1, "la UI se entera del cambio de nombre");
+    assert_eq!(
+        cambios_de_cuentas(&mut eventos),
+        1,
+        "la UI se entera del cambio de nombre"
+    );
 }
 
 /// El «juego» sale al instante y bien; `sh` basta (solo Unix).
@@ -292,18 +351,37 @@ async fn lanzar_marca_last_used_y_deja_el_resto_igual() {
         .await
         .con_java(&java_que_sale(fuera.path()))
         .await;
-    env.con_cuenta_msa("Jugador", &sesion_canonica().await).await;
+    env.con_cuenta_msa("Jugador", &sesion_canonica().await)
+        .await;
     let antes = env.cuenta(UUID).await;
-    let inicio = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let inicio = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
     let mut eventos = env.core.subscribe();
 
-    let info = env.core.launch(&env.instancia, LaunchOptions::default()).await.unwrap();
+    let info = env
+        .core
+        .launch(&env.instancia, LaunchOptions::default())
+        .await
+        .unwrap();
     esperar_fin(&mut eventos, info.game_id).await;
 
     let despues = env.cuenta(UUID).await;
-    assert!(despues.last_used.is_some_and(|t| t >= inicio), "last_used = {:?}", despues.last_used);
-    let sin_marca = |a: &Account| Account { last_used: None, ..a.clone() };
-    assert_eq!(sin_marca(&despues), sin_marca(&antes), "el resto de la cuenta no cambia");
+    assert!(
+        despues.last_used.is_some_and(|t| t >= inicio),
+        "last_used = {:?}",
+        despues.last_used
+    );
+    let sin_marca = |a: &Account| Account {
+        last_used: None,
+        ..a.clone()
+    };
+    assert_eq!(
+        sin_marca(&despues),
+        sin_marca(&antes),
+        "el resto de la cuenta no cambia"
+    );
     let archivo = env.core.accounts().await.unwrap();
     assert_eq!(archivo.active.as_deref(), Some(UUID));
 }
@@ -318,13 +396,25 @@ async fn lanzar_una_cuenta_offline_tambien_marca_last_used() {
         .await;
     let steve = env.core.add_offline_account("Steve").await.unwrap();
     assert_eq!(steve.last_used, None);
-    let inicio = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    let inicio = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
     let mut eventos = env.core.subscribe();
 
-    let info = env.core.launch(&env.instancia, LaunchOptions::default()).await.unwrap();
+    let info = env
+        .core
+        .launch(&env.instancia, LaunchOptions::default())
+        .await
+        .unwrap();
     esperar_fin(&mut eventos, info.game_id).await;
 
-    assert!(env.cuenta(&steve.id).await.last_used.is_some_and(|t| t >= inicio));
+    assert!(
+        env.cuenta(&steve.id)
+            .await
+            .last_used
+            .is_some_and(|t| t >= inicio)
+    );
 }
 
 #[tokio::test]
@@ -335,7 +425,11 @@ async fn si_el_juego_no_abre_no_se_marca_la_cuenta() {
         .await;
     let steve = env.core.add_offline_account("Steve").await.unwrap();
 
-    let err = env.core.launch(&env.instancia, LaunchOptions::default()).await.unwrap_err();
+    let err = env
+        .core
+        .launch(&env.instancia, LaunchOptions::default())
+        .await
+        .unwrap_err();
 
     assert_eq!(err.kind(), "io", "falla al abrir el proceso: {err}");
     assert_eq!(env.cuenta(&steve.id).await.last_used, None);
@@ -344,7 +438,10 @@ async fn si_el_juego_no_abre_no_se_marca_la_cuenta() {
 /// Servidor que anota cada petición y contesta 404.
 async fn servidor_mudo() -> MockServer {
     let server = MockServer::start().await;
-    Mock::given(any()).respond_with(ResponseTemplate::new(404)).mount(&server).await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
     server
 }
 
@@ -363,7 +460,10 @@ async fn sin_cuenta_no_se_descarga_nada() {
         .unwrap_err();
 
     assert_eq!(err.kind(), "account_not_found", "{err}");
-    assert!(server.received_requests().await.unwrap().is_empty(), "no pidió nada a la red");
+    assert!(
+        server.received_requests().await.unwrap().is_empty(),
+        "no pidió nada a la red"
+    );
 }
 
 #[tokio::test]
@@ -383,8 +483,17 @@ async fn sin_sesion_guardada_no_se_descarga_nada() {
         .unwrap_err();
 
     assert_eq!(err.kind(), "auth_refresh_token_missing", "{err}");
-    assert!(server.received_requests().await.unwrap().is_empty(), "no pidió nada a la red");
-    assert!(!env.core.paths().versions_dir().join("falsa/falsa.jar").exists());
+    assert!(
+        server.received_requests().await.unwrap().is_empty(),
+        "no pidió nada a la red"
+    );
+    assert!(
+        !env.core
+            .paths()
+            .versions_dir()
+            .join("falsa/falsa.jar")
+            .exists()
+    );
 }
 
 /// Responde lo mismo y anota cuándo llegó la primera petición.
@@ -395,7 +504,10 @@ struct Sello {
 
 impl Respond for Sello {
     fn respond(&self, _: &Request) -> ResponseTemplate {
-        self.llegada.lock().unwrap().get_or_insert_with(Instant::now);
+        self.llegada
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Instant::now);
         self.respuesta.clone()
     }
 }
@@ -447,7 +559,10 @@ async fn la_sesion_y_la_instalacion_corren_a_la_vez() {
     env.core.add_shard_account("Steve", "clave").await.unwrap();
 
     // Al final pide authlib-injector, que este servidor no tiene: no importa.
-    let _ = env.core.prepare_launch(&env.instancia, &LaunchOptions::default()).await;
+    let _ = env
+        .core
+        .prepare_launch(&env.instancia, &LaunchOptions::default())
+        .await;
 
     let validate = validate.lock().unwrap().expect("preguntó por la sesión");
     let cliente = cliente.lock().unwrap().expect("bajó el cliente");
@@ -475,7 +590,10 @@ async fn sin_sesion_shard_guardada_no_se_descarga_nada() {
         added_at: 1,
         last_used: None,
     });
-    write(&env.core.paths().accounts_file(), &serde_json::to_vec(&cuentas).unwrap());
+    write(
+        &env.core.paths().accounts_file(),
+        &serde_json::to_vec(&cuentas).unwrap(),
+    );
 
     let err = env
         .core
@@ -484,7 +602,10 @@ async fn sin_sesion_shard_guardada_no_se_descarga_nada() {
         .unwrap_err();
 
     assert_eq!(err.kind(), "auth_refresh_token_missing", "{err}");
-    assert!(server.received_requests().await.unwrap().is_empty(), "no pidió nada a la red");
+    assert!(
+        server.received_requests().await.unwrap().is_empty(),
+        "no pidió nada a la red"
+    );
 }
 
 fn config(cases: u32) -> Config {
