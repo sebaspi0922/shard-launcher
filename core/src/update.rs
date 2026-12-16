@@ -363,6 +363,20 @@ impl Core {
                 unit: ProgressUnit::Bytes,
             });
         };
+        // Si se suelta el future a medias (la interfaz cancela), no quedan ni
+        // el `.update` (con SHA-256 bueno pero sin verificar) ni la tarea
+        // abierta. En el camino normal se desarman.
+        let borrar_tmp = AlSoltar(Some(|| {
+            let _ = std::fs::remove_file(&tmp);
+        }));
+        let events = self.inner.events.clone();
+        let cerrar_tarea = AlSoltar(Some(move || {
+            events.emit(Event::TaskFinished {
+                task_id,
+                ok: false,
+                message: None,
+            });
+        }));
         let result = async {
             download_sha256(
                 self.http(),
@@ -377,24 +391,42 @@ impl Core {
             .await?;
             let key = public_key.to_owned();
             let file = tmp.clone();
+            #[cfg(test)]
+            tests::pausa_antes_de_verificar(&tmp).await;
             blocking(move || verify_file(&file, &key, &signature)).await?;
             make_executable(&tmp)?;
             std::fs::rename(&tmp, &destino).map_err(|e| Error::io(&destino, e))?;
+            borrar_tmp.desarmar();
             let mut instaladas = self.inner.instaladas.lock().expect("candado de instaladas");
             let v = instaladas.entry(destino.clone()).or_insert(new);
             *v = (*v).max(new);
             Ok::<(), Error>(())
         }
         .await;
-        if result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        cerrar_tarea.desarmar();
         self.inner.events.emit(Event::TaskFinished {
             task_id,
             ok: result.is_ok(),
             message: result.as_ref().err().map(|e| e.to_string()),
         });
         result.map(|()| path.clone())
+    }
+}
+
+/// Hace lo suyo al soltarse salvo que se desarme antes.
+struct AlSoltar<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> AlSoltar<F> {
+    fn desarmar(mut self) {
+        self.0 = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for AlSoltar<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
     }
 }
 
@@ -883,6 +915,68 @@ mod tests {
     /// Cuenta cuántas peticiones llegaron al servidor.
     async fn peticiones(server: &MockServer) -> usize {
         server.received_requests().await.unwrap().len()
+    }
+
+    /// `.update` en los que la instalación se para tras descargar y antes de
+    /// verificar, para cancelarla en esa ventana.
+    static PAUSAS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) async fn pausa_antes_de_verificar(tmp: &Path) {
+        let pausar = PAUSAS.lock().unwrap().iter().any(|p| p == tmp);
+        if pausar {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    // Cancelar (soltar el future) con el `.update` ya escrito y sin verificar
+    // no lo deja en disco ni deja la tarea sin su `TaskFinished`.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn cancelar_no_deja_el_update_ni_la_tarea_abierta() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(url_path("/Shard.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "versión vieja").unwrap();
+        let update = clave_ruta(&app).with_file_name(".Shard.AppImage.update");
+        PAUSAS.lock().unwrap().push(update.clone());
+        let mut eventos = core.subscribe();
+
+        let info = appimage_info(
+            app.clone(),
+            format!("{}/Shard.AppImage", server.uri()),
+            "payload.minisig",
+        );
+        let clave = test_key();
+        let escrito = async {
+            while !update.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            r = core.install_update_with_key(&info, &clave, propia()) => {
+                panic!("debía pararse antes de verificar: {r:?}")
+            }
+            () = escrito => {}
+        }
+
+        assert_eq!(restos(tmp.path()), Vec::<String>::new());
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), "versión vieja");
+        let (mut tarea, mut cerrada) = (None, None);
+        while let Ok(ev) = eventos.try_recv() {
+            match ev {
+                Event::Progress { task_id, .. } => tarea = Some(task_id),
+                Event::TaskFinished { task_id, ok, .. } => cerrada = Some((task_id, ok)),
+                _ => {}
+            }
+        }
+        let tarea = tarea.expect("la descarga avisa de su progreso");
+        assert_eq!(cerrada, Some((tarea, false)));
     }
 
     /// Restos del archivo temporal junto al AppImage.
