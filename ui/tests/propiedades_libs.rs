@@ -258,7 +258,10 @@ proptest! {
     /// si no se conoce), en el idioma pedido.
     #[test]
     fn el_mensaje_nombra_el_paquete_de_cada_distro(
-        faltan in proptest::sample::subsequence(&TODAS[..], 1..=TODAS.len()),
+        // Barajadas: el orden real de Wayland (libwayland-client antes que
+        // libxkbcommon) no es el de `TODAS`, y el mensaje debe seguir el de
+        // la lista que recibe.
+        faltan in proptest::sample::subsequence(&TODAS[..], 1..=TODAS.len()).prop_shuffle(),
         d in proptest::sample::select(vec![Distro::Debian, Distro::Fedora, Distro::Arch, Distro::Suse, Distro::Desconocida]),
         en in any::<bool>(),
         wayland in any::<bool>(),

@@ -74,7 +74,7 @@ fn config(cases: u32) -> Config {
         cases,
         rng_seed: RngSeed::Fixed(0x53_4841_5244),
         failure_persistence: None,
-        max_shrink_iters: 300,
+        max_shrink_iters: 100,
         ..Config::default()
     }
 }
