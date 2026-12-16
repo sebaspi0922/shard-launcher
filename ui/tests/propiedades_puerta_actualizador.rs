@@ -1,15 +1,21 @@
 //! Propiedades de la puerta de las consultas automáticas de versión nueva
-//! (#18): con versión de paquete se busca siempre, sea cual sea el tipo de
+//! (#18): con versión de paquete se programan siempre, sea cual sea el tipo de
 //! paquete (también `Unpackaged`: Windows, macOS y el tar.gz avisan); sin ella
-//! (compilación propia) nunca. Queda fuera la espera de 20 s y el bucle de
-//! `schedule_update_checks`, que necesitan runtime.
+//! (compilación propia) nunca. Se prueba `Backend::programar_consultas`, que
+//! decide y programa; `schedule_update_checks` solo la llama con
+//! `PACKAGE_VERSION` y `Package::detect()`. Sin cubrir: ese cableado (una
+//! condición añadida en `schedule_update_checks`, fuera de
+//! `programar_consultas`, no la atrapa este test) y la espera de 20 s con su
+//! bucle, que no se esperan: el runtime se descarta al acabar.
 
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use lcore::update::Package;
+use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
-use shard_ui::backend::debe_buscar_actualizaciones;
+use shard_ui::backend::Backend;
 
 fn config(cases: u32) -> Config {
     Config {
@@ -18,6 +24,30 @@ fn config(cases: u32) -> Config {
         failure_persistence: None,
         ..Config::default()
     }
+}
+
+/// Un backend real (núcleo en una carpeta temporal, sin red) que dura todo el
+/// proceso de pruebas; las tareas que programa duermen 20 s y no llegan a correr.
+fn backend() -> &'static Backend {
+    static B: OnceLock<(Backend, tokio::runtime::Runtime, tempfile::TempDir)> = OnceLock::new();
+    &B.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let core = rt
+            .block_on(Core::open(Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                offline: true,
+                secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            }))
+            .unwrap();
+        (Backend::new(core, rt.handle().clone()), rt, dir)
+    })
+    .0
 }
 
 /// Los siete paquetes, con rutas de AppImage variadas.
@@ -58,15 +88,15 @@ fn version() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(config(128))]
 
-    /// Con versión de paquete se busca, sea cual sea el paquete.
+    /// Con versión de paquete se programan, sea cual sea el paquete.
     #[test]
     fn con_version_de_paquete_siempre_busca(v in version(), p in paquete()) {
-        prop_assert!(debe_buscar_actualizaciones(&v, &p), "{v:?} {p:?}");
+        prop_assert!(backend().programar_consultas(&v, &p), "{v:?} {p:?}");
     }
 
-    /// Sin versión de paquete (compilación propia) nunca busca.
+    /// Sin versión de paquete (compilación propia) nunca programa.
     #[test]
     fn sin_version_de_paquete_nunca_busca(p in paquete()) {
-        prop_assert!(!debe_buscar_actualizaciones("", &p), "{p:?}");
+        prop_assert!(!backend().programar_consultas("", &p), "{p:?}");
     }
 }

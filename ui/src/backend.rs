@@ -86,14 +86,6 @@ pub const PACKAGE_VERSION: &str = match option_env!("SHARD_VERSION") {
     None => "",
 };
 
-/// Puerta de las consultas automáticas de versión nueva: solo cuenta la
-/// versión del paquete (vacía en las compilaciones propias). El tipo de
-/// paquete no decide nada, tampoco `Unpackaged`: Windows, macOS y el tar.gz
-/// también avisan.
-pub fn debe_buscar_actualizaciones(version_del_paquete: &str, _paquete: &Package) -> bool {
-    !version_del_paquete.is_empty()
-}
-
 #[derive(Clone)]
 pub struct Backend {
     pub core: Core,
@@ -185,8 +177,17 @@ impl Backend {
     /// (`UpdateController._autoCheck`). Windows, macOS y el tar.gz no se
     /// sustituyen solos, pero avisan y enlazan la descarga.
     pub fn schedule_update_checks(&self) {
-        if !debe_buscar_actualizaciones(PACKAGE_VERSION, &Package::detect()) {
-            return;
+        self.programar_consultas(PACKAGE_VERSION, &Package::detect());
+    }
+
+    /// Decide y programa las consultas; devuelve si las programó. La puerta
+    /// solo cuenta la versión del paquete (vacía en las compilaciones
+    /// propias): el tipo de paquete no decide nada, tampoco `Unpackaged`.
+    /// Es lo único que mira `schedule_update_checks`, así la decisión vive en
+    /// un solo sitio y se puede probar con (versión, paquete).
+    pub fn programar_consultas(&self, version_del_paquete: &str, _paquete: &Package) -> bool {
+        if version_del_paquete.is_empty() {
+            return false;
         }
         let me = self.clone();
         self.rt.spawn(async move {
@@ -198,6 +199,7 @@ impl Backend {
                 tokio::time::sleep(UPDATE_INTERVAL).await;
             }
         });
+        true
     }
 
     pub async fn check_update(&self, manual: bool) {
