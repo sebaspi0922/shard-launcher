@@ -868,6 +868,7 @@ mod tests {
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
+    use crate::testutil::core;
 
     fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = std::io::Cursor::new(Vec::new());
@@ -881,17 +882,6 @@ mod tests {
             zip.finish().unwrap();
         }
         buf.into_inner()
-    }
-
-    async fn offline_core(dir: &Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
     }
 
     #[test]
@@ -1145,7 +1135,7 @@ mod tests {
     #[tokio::test]
     async fn instalador_antiguo_sin_java() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         let jar = dir
             .path()
             .join("forge-1.7.10-10.13.4.1614-1.7.10-installer.jar");
@@ -1216,7 +1206,7 @@ mod tests {
     #[tokio::test]
     async fn librerias_generadas_que_faltan() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         assert_eq!(missing_generated(&core, "x-1").await.unwrap(), None);
         let json = r#"{"id":"x-1","inheritsFrom":"1.20.1","libraries":[
             {"name":"net.minecraftforge:forge:1.20.1-47.3.0:client",
@@ -1249,7 +1239,7 @@ mod tests {
     #[tokio::test]
     async fn offline_no_ejecuta_el_instalador() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
         let full = src.full_version("47.3.0");
         let installers = core.paths().installers_dir();

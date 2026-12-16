@@ -416,10 +416,9 @@ mod tests {
     use sha1::{Digest, Sha1};
 
     use super::*;
+    use crate::Core;
     use crate::content::ContentKind;
     use crate::proptest_util::config;
-    use crate::secrets::MemoryStore;
-    use crate::{Core, Options};
 
     fn sha1_hex(data: &[u8]) -> String {
         hex::encode(Sha1::digest(data))
@@ -428,14 +427,7 @@ mod tests {
     /// Un núcleo cuyo reloj de la caché va una hora adelantado: los archivos
     /// que crean las pruebas (con `ctime` de ahora) ya cuentan como viejos.
     async fn core(dir: &Path) -> Core {
-        let core = Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap();
+        let core = crate::testutil::core(dir).await;
         core.inner.hashes.adelantar_reloj(Duration::from_secs(3600));
         core
     }

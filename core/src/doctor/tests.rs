@@ -1,10 +1,8 @@
 use std::time::{Duration, SystemTime};
 
 use super::*;
-use crate::Options;
 use crate::instance::{GameVersion, NewInstance};
-use crate::secrets::MemoryStore;
-use std::sync::Arc;
+use crate::testutil::core;
 
 fn m(name: &str) -> ModFile {
     ModFile {
@@ -1056,17 +1054,6 @@ fn fix_action_serializa_con_etiqueta() {
 }
 
 // --- diagnose + apply_fix sobre disco -----------------------------------------------------------
-
-async fn core(dir: &std::path::Path) -> Core {
-    Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        offline: true,
-        ..Options::default()
-    })
-    .await
-    .unwrap()
-}
 
 fn fabric() -> GameVersion {
     GameVersion {

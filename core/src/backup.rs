@@ -1287,6 +1287,25 @@ fn extract_filtered(
     Ok(out)
 }
 
+/// Gancho de `core/fuzz`: `extract_filtered` sobre un zip en disco, sin filtro.
+#[cfg(fuzzing)]
+pub(crate) fn extraer_para_fuzz(archive: &Path, dest: &Path, strip: &str) {
+    let Ok(file) = fs::File::open(archive) else {
+        return;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return;
+    };
+    let mut ticker = Ticker {
+        events: EventBus::new(),
+        task_id: 0,
+        stage: "restore",
+        total: 0,
+        done: 0,
+    };
+    let _ = extract_filtered(&mut zip, archive, dest, strip, |_| true, &mut ticker);
+}
+
 fn remove_any(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path).map_err(|e| Error::io(path, e)),
@@ -1358,37 +1377,10 @@ fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Options;
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::launch::GameInfo;
-    use crate::secrets::MemoryStore;
+    use crate::testutil::{core, instance};
     use std::collections::BTreeMap;
-    use std::sync::Arc;
-
-    async fn core(dir: &Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
-    }
-
-    async fn instance(core: &Core) -> String {
-        core.create_instance(NewInstance {
-            name: "Pruebas".into(),
-            game: GameVersion {
-                mc: "1.21".into(),
-                loader: LoaderKind::Vanilla,
-                loader_version: None,
-            },
-        })
-        .await
-        .unwrap()
-        .id
-    }
 
     fn put(path: &Path, contents: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1451,7 +1443,7 @@ mod tests {
     async fn crear_excluye_logs_tmp_y_enlaces_externos() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let game = core.instance_game_dir(&id).unwrap();
         put(&game.join("options.txt"), "fov:70");
         put(&game.join("saves/Mundo/level.dat"), "nbt");
@@ -1550,7 +1542,7 @@ mod tests {
     async fn ida_y_vuelta_completa_y_solo_mundos() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let game = core.instance_game_dir(&id).unwrap();
         put(&game.join("options.txt"), "v1");
         put(&game.join("mods/a.jar"), "jar-a");
@@ -1635,7 +1627,7 @@ mod tests {
         use crate::doctor::FixAction;
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         core.update_instance(&id, |i| {
             i.java.memory_mb = Some(3072);
             i.java.jvm_args = Some(vec!["-XX:+UseG1GC".into()]);
@@ -1668,7 +1660,7 @@ mod tests {
     async fn restaura_formato_heredado_de_roxy() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let game = core.instance_game_dir(&id).unwrap();
         put(&game.join("old.txt"), "viejo");
         let dir = core.paths().backups_dir().join(&id);
@@ -1728,7 +1720,7 @@ mod tests {
     async fn rechaza_zip_slip_sin_tocar_nada() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let game = core.instance_game_dir(&id).unwrap();
         put(&game.join("intacto.txt"), "sigue");
         let dir = core.paths().backups_dir().join(&id);
@@ -1761,7 +1753,7 @@ mod tests {
     async fn se_niega_con_el_juego_en_marcha() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let backup = core
             .create_backup(&id, BackupRequest::default())
             .await
@@ -1808,7 +1800,7 @@ mod tests {
     async fn retencion_solo_toca_automaticos_sin_fijar() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         core.update_backup_settings(
             &id,
             BackupSettings {
@@ -1881,7 +1873,7 @@ mod tests {
     async fn etiquetas_fijado_y_borrado() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let b = core
             .create_backup(&id, BackupRequest::default())
             .await
@@ -1920,7 +1912,7 @@ mod tests {
     async fn indice_corrupto_se_reconstruye() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let b = core
             .create_backup(&id, BackupRequest::default())
             .await
@@ -1942,7 +1934,7 @@ mod tests {
     async fn planificador_respeta_intervalo_y_juego_en_marcha() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let a = instance(&core).await;
+        let a = instance(&core, "Pruebas").await;
         let b = core
             .create_instance(NewInstance {
                 name: "Segunda".into(),
@@ -2008,7 +2000,7 @@ mod tests {
     async fn planificador_en_segundo_plano_se_puede_abortar() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         core.update_backup_settings(
             &id,
             BackupSettings {
@@ -2332,3 +2324,6 @@ mod props {
         }
     }
 }
+
+#[cfg(test)]
+mod propiedades;

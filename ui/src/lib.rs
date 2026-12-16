@@ -21,6 +21,7 @@ pub mod accent;
 pub mod accounts;
 pub mod accounts_backend;
 pub mod appearance;
+pub mod arenas;
 #[cfg(target_os = "linux")]
 pub mod autostart_linux;
 pub mod arb;

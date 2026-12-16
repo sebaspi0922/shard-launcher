@@ -44,6 +44,7 @@ fn kind_key(kind: &str) -> &'static str {
         "game_already_running" => "errGameAlreadyRunning",
         "instance_running" => "closeGameFirst",
         "instance_not_found" => "errInstanceNotFound",
+        "instance_id_case_conflict" => "errInstanceIdCase",
         "account_not_found" => "errAccountNotFound",
         "version_not_found" => "errVersionNotFound",
         "hash_mismatch" => "errHashMismatch",
@@ -90,6 +91,18 @@ impl Failure {
         let (message, detail) = describe(lang, e);
         Self { kind: e.kind().to_owned(), cause: e.cause().map(str::to_owned), message, detail }
     }
+
+    /// Lo que ven Inicio y Ajustes sin núcleo: el error real de `Core::open`
+    /// (permiso, disco lleno…) si lo hay y, si no, uno genérico (no debería
+    /// pasar: sin núcleo siempre hay error).
+    pub fn without_core(open: Option<&Failure>, lang: &str) -> Self {
+        open.cloned().unwrap_or_else(|| Self {
+            kind: "io".into(),
+            cause: None,
+            message: crate::i18n::text(lang, "errGeneric"),
+            detail: "lcore: no se pudo abrir la carpeta de datos".into(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +124,7 @@ mod tests {
             "auth_declined", "auth_device_code_expired", "auth_session_expired", "auth_invalid_offline_name", "auth_msa",
             "auth_missing_client_id", "auth_app_not_approved", "auth_not_entitled", "auth_no_profile", "auth_xbox",
             "network", "offline", "java_required", "game_already_running", "instance_running", "instance_not_found", "account_not_found",
+            "instance_id_case_conflict",
             "version_not_found", "hash_mismatch", "io", "invalid_input", "curseforge_key_missing", "secrets",
             "update_rejected", "signature_invalid", "horizon_incompatible", "horizon_prepare_failed",
             "microsoft_required", "otro",
@@ -163,6 +177,7 @@ mod tests {
             Error::InstanceRunning("a".into()),
             Error::InstanceNotFound("a".into()),
             Error::AmbiguousInstance { query: "q".into(), candidates: vec!["a".into(), "b".into()] },
+            Error::InstanceIdCaseConflict { id: "a".into(), existing: "A".into() },
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -183,6 +198,7 @@ mod tests {
             Error::InvalidPath(_) | Error::Secrets(_) | Error::Auth(_) | Error::HashMismatch { .. } => {}
             Error::VersionNotFound(_) | Error::JavaRequired { .. } | Error::GameAlreadyRunning | Error::InstanceRunning(_) => {}
             Error::InstanceNotFound(_) | Error::AmbiguousInstance { .. } | Error::AccountNotFound(_) => {}
+            Error::InstanceIdCaseConflict { .. } => {}
             Error::CurseForgeKeyMissing | Error::UpdateRejected(_) | Error::InvalidInput(_) | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
         }

@@ -57,9 +57,9 @@ fn app_id(attrs: slint::winit_030::winit::window::WindowAttributes) -> slint::wi
     #[cfg(target_os = "linux")]
     {
         use slint::winit_030::winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
-        const ID: &str = "dev.shard.Shard";
-        let attrs = WindowAttributesExtWayland::with_name(attrs, ID, "");
-        WindowAttributesExtX11::with_name(attrs, ID, ID)
+        use shard_ui::window::APP_ID;
+        let attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, "");
+        WindowAttributesExtX11::with_name(attrs, APP_ID, APP_ID)
     }
     #[cfg(not(target_os = "linux"))]
     attrs
@@ -81,6 +81,8 @@ fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
 }
 
 fn main() {
+    // Antes de crear hilos: las arenas de malloc que ya existan no se deshacen.
+    shard_ui::arenas::limitar();
     let started = shard_ui::timing::init();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("SHARD_LOG").unwrap_or_else(|_| "warn".into()))
@@ -307,7 +309,7 @@ fn main() {
     let data_dir = backend.as_ref().map(|b| b.core.paths().root().display().to_string()).unwrap_or_default();
     let settings_actions: Box<dyn shard_ui::settings::SettingsActions> = match (&backend, &open_failure) {
         (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
-        (None, f) => Box::new(NoCoreSettings(f.clone().unwrap_or_else(|| unopened(lang)))),
+        (None, f) => Box::new(NoCoreSettings(shard_ui::errors::Failure::without_core(f.as_ref(), lang))),
     };
     let _doctor = backend.as_ref().map(|b| {
         shard_ui::doctor::Doctor::new(&ui, ctl.clone(), Box::new(shard_ui::doctor::CoreDoctor { backend: b.clone(), lang: lang.to_owned() }))
@@ -334,7 +336,7 @@ fn main() {
             }
         }
         None => {
-            let f = open_failure.unwrap_or_else(|| unopened(lang));
+            let f = shard_ui::errors::Failure::without_core(open_failure.as_ref(), lang);
             ctl.set_failed(f.message, f.detail)
         }
     }
@@ -369,7 +371,7 @@ fn main() {
     }
     // Con el asistente pendiente no se arranca oculta.
     // Oculta solo con bandeja (como Flutter): si no, no habría forma de volver.
-    if args.background && !first_run && shard_ui::window::tray_host_available() {
+    if shard_ui::window::start_hidden(args.background, first_run, shard_ui::window::tray_host_available) {
         shell.to_background();
     } else {
         ui.show().expect("mostrar la ventana");
@@ -484,16 +486,6 @@ impl shard_ui::trash::TrashActions for NoCore {
     fn purge(&self, _: &[String]) {}
 }
 
-/// Fallo sin `lcore::Error` (no debería pasar: sin núcleo siempre lo hay).
-fn unopened(lang: &str) -> shard_ui::errors::Failure {
-    shard_ui::errors::Failure {
-        kind: "io".into(),
-        cause: None,
-        message: i18n::text(lang, "errGeneric"),
-        detail: "lcore: no se pudo abrir la carpeta de datos".into(),
-    }
-}
-
 /// Ajustes sin núcleo: la página muestra por qué no se pudo abrir.
 struct NoCoreSettings(shard_ui::errors::Failure);
 
@@ -502,7 +494,7 @@ impl shard_ui::settings::SettingsActions for NoCoreSettings {
         let f = self.0.clone();
         shard_ui::settings::post(move |s| s.loaded(req, Err(f)));
     }
-    fn save(&self, _: &shard_ui::settings::Values, _: u64) {}
+    fn save(&self, _: &shard_ui::settings::Values, _: shard_ui::settings::Fields, _: u64) {}
     fn list_java(&self) {}
     fn install_java(&self, _: u32, _: u64) {}
     fn load_autostart(&self) {}

@@ -41,8 +41,9 @@ pub(crate) async fn read_instances(core: &Core, show_error: bool) {
     let seq = begin_read();
     match core.list_instances().await {
         Ok(list) => {
+            let conflicts = lcore::instance::case_conflicts(&list);
             let list: Vec<Record> = list.into_iter().map(Record::from).collect();
-            post(move |c| c.set_instances_read(seq, list));
+            post(move |c| c.set_instances_read(seq, list, conflicts));
         }
         Err(e) if show_error => post(move |c| {
             let (msg, detail) = errors::describe(&c.lang(), &e);

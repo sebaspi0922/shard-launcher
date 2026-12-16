@@ -32,6 +32,8 @@ pub mod secrets;
 pub mod servers;
 pub mod sessions;
 pub mod settings;
+#[cfg(test)]
+mod testutil;
 pub mod update;
 pub mod world;
 
