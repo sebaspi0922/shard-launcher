@@ -220,7 +220,9 @@ impl crate::launcher::Core {
         Ok(None)
     }
 
-    /// Vuelve la instancia al backup previo al último «Identificar y arreglar».
+    /// Devuelve `mods/`, `config/`, `options.txt` y los ajustes de la instancia
+    /// al backup previo al último «Identificar y arreglar». Mundos, capturas y
+    /// el resto de `game/` no se tocan, por viejo que sea el backup.
     pub async fn undo_doctor_fix(&self, instance: &str) -> Result<RestoreReport> {
         let inst = self.find_instance(instance).await?;
         let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
@@ -228,7 +230,7 @@ impl crate::launcher::Core {
             Error::InvalidInput("no hay ningún arreglo del doctor que deshacer".into())
         })?;
         let report = match self
-            .restore_backup(&inst.id, &info.backup_id, RestoreMode::Full)
+            .restore_backup(&inst.id, &info.backup_id, RestoreMode::ModsAndSettings)
             .await
         {
             Ok(report) => report,

@@ -30,7 +30,7 @@ Si quieres usar **Fabric**, selecciónalo en **Loader** como en este ejemplo.
 
 Abre la instancia y elige **Más opciones (…) → Diagnosticar**. El Doctor analiza los registros, los mods y los ajustes. Lee la propuesta antes de pulsar **Aplicar arreglo**. En la captura, por ejemplo, desactivaría `sodium-extra`.
 
-**Identificar y arreglar** prepara un plan. Revisa las acciones. Si decides aplicarlas, Shard guarda primero una copia de la instancia. **Deshacer** restaura esa copia.
+**Identificar y arreglar** prepara un plan. Revisa las acciones. Si decides aplicarlas, Shard guarda primero una copia de la instancia. **Deshacer** devuelve de esa copia los mods y los ajustes. Los mundos no se tocan.
 
 ![Informe del Doctor con diagnósticos y propuestas de arreglo](capturas/guia/doctor.webp)
 
