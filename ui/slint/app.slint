@@ -6,7 +6,7 @@ import { Icons } from "icons.slint";
 import { Fmt } from "fmt.slint";
 import { Txt, Para } from "components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, Checkbox, LaunchState, LaunchPhase } from "components/buttons.slint";
-import { EmptyState, AppDialog, Snackbar } from "components/feedback.slint";
+import { EmptyState, FormDialog, DialogActions, Snackbar } from "components/feedback.slint";
 import { Atmosphere, NavRail, TitleBar, Route, AccountChip, Activity } from "components/shell.slint";
 import { InstancesPage, InstancesState, InstanceItem, LoadState } from "screens/instances.slint";
 import { AccountsLayer, AccountsState, AccountItem, LoginPhase } from "screens/accounts.slint";
@@ -268,16 +268,16 @@ export component MainWindow inherits Window {
         shown: root.toast-shown;
         accessible-id: "toast";
     }
-    if root.close-dialog-open: AppDialog {
+    if root.close-dialog-open: FormDialog {
         title: @tr("closeDialogTitle", "Shard");
         accessible-id: "close-dialog";
         dismissed => { root.close-dialog-open = false; }
-        Para { text: @tr("closeDialogBody"); }
-        remember := Checkbox { text: @tr("closeDialogRemember"); }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 8px;
-            padding-top: 8px;
+        VerticalLayout {
+            spacing: 12px;
+            Para { text: @tr("closeDialogBody"); }
+            remember := Checkbox { text: @tr("closeDialogRemember"); }
+        }
+        DialogActions {
             TextButton {
                 text: @tr("cancel");
                 clicked => { root.close-dialog-open = false; }

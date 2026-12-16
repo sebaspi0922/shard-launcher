@@ -10,7 +10,8 @@ import { Fmt } from "../../fmt.slint";
 import { Txt, Icon, Spinner, Wrapped } from "../../components/base.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote, EmptyState, ConfirmDialog } from "../../components/feedback.slint";
-import { Panel, Tag, TipArea } from "../../components/common.slint";
+import { Tag, TipArea } from "../../components/common.slint";
+import { Panel } from "../../components/panels.slint";
 import { InstanceIcon } from "../instances.slint";
 
 export struct TrashItem {
@@ -91,7 +92,7 @@ component RestoreButton inherits Rectangle {
 // _TrashRow: icono atenuado, nombre y detalle, días que quedan, borrar y
 // recuperar.
 component TrashRow inherits ListCell {
-    Panel { z: -1; }
+    Panel { pad: 0px; z: -1; }
     available: root.enabled;
     // Intro lleva a Recuperar. La operación necesita otra pulsación.
     activate => { if root.enabled { restore.grab(); } }

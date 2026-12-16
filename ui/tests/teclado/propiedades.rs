@@ -1365,9 +1365,9 @@ fn capas_una_por_una() {
 }
 
 /// Las capas de la tabla cubren las que hay en el .slint. Una capa es un
-/// componente que hereda de `ModalScope`, `FormDialog`, `AppDialog` o
-/// `ConfirmDialog`, o un uso directo de uno de ellos (menos dentro de la
-/// definición de estos mismos, que se apoyan unos en otros). Se cuentan en
+/// componente que hereda de `ModalScope`, `FormDialog` o `ConfirmDialog`, o
+/// un uso directo de uno de ellos (menos dentro de la definición de estos
+/// mismos, que se apoyan unos en otros). Se cuentan en
 /// todos los .slint a la vez, no por archivo ni por nombre: mover una capa de
 /// archivo o renombrarla no cambia nada, y una capa nueva hace fallar esto
 /// hasta que se suma a `capas()`. Una capa que no pase por estas bases no se
@@ -1375,7 +1375,7 @@ fn capas_una_por_una() {
 /// `ModalScope` da a todas las demás.
 fn capas_cubren_el_slint() {
     use std::path::Path;
-    const BASES: [&str; 4] = ["ModalScope", "FormDialog", "AppDialog", "ConfirmDialog"];
+    const BASES: [&str; 3] = ["ModalScope", "FormDialog", "ConfirmDialog"];
     fn archivos(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();

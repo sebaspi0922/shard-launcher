@@ -1,5 +1,5 @@
-// Superficies y etiquetas de common.dart y media.dart: Panel, SectionTitle,
-// Tag y ColorBadge. Compartidas por todas las pantallas.
+// Superficies y etiquetas de common.dart y media.dart: Panel, SectionTitle y
+// ColorBadge. Compartidas por todas las pantallas. (Tag está en common.slint.)
 
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon } from "base.slint";
@@ -10,7 +10,8 @@ export component Panel inherits Rectangle {
     // 1, 2 o 3: superficie 1/2/3 sobre la base del estilo.
     in property <int> level: 1;
     in property <length> pad: 20px;
-    border-radius: Theme.radius-card;
+    in property <length> radius: Theme.radius-card;
+    border-radius: radius;
     background: Palette.card(level == 1 ? Palette.surface1 : level == 2 ? Palette.surface2 : Palette.surface3);
     border-width: 1px;
     border-color: Palette.border;
@@ -26,37 +27,6 @@ export component SectionTitle inherits HorizontalLayout {
     padding-bottom: 12px;
     Txt { text: root.text; style: Type.title-medium; horizontal-stretch: 1; }
     @children
-}
-
-// Tag: píldora con icono (o punto de color) y texto.
-export component Tag inherits Rectangle {
-    in property <string> text;
-    in property <string> icon;
-    in property <bool> strong;
-    // Punto de color delante (transparente = sin punto).
-    in property <color> dot: transparent;
-    width: row.preferred-width;
-    height: row.preferred-height;
-    border-radius: self.height / 2;
-    background: strong ? #00000059 : Palette.surface2;
-    border-width: 1px;
-    border-color: Palette.border;
-    accessible-role: AccessibleRole.text;
-    accessible-label: text;
-    row := HorizontalLayout {
-        // Relleno + el borde (Container suma el borde al relleno).
-        padding-left: 11px;
-        padding-right: 11px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 5px;
-        if root.dot.alpha > 0: Rectangle {
-            width: 7px + 1px;
-            Rectangle { x: 0; width: 7px; height: 7px; border-radius: 3.5px; background: root.dot; }
-        }
-        if root.icon != "": Icon { glyph: root.icon; size: 14px; color: Palette.text-secondary; y: (parent.height - self.height) / 2; }
-        Txt { text: root.text; style: Type.label-medium; color: root.strong ? Palette.text : Palette.text-secondary; }
-    }
 }
 
 // ColorBadge (media.dart): píldora tenue de un color.
