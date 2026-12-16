@@ -2,7 +2,7 @@
 //! Prism/MultiMC: recorrido sin seguir enlaces simbólicos, copia con
 //! progreso y reserva de ids.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::instance::slugify;
+use crate::launcher::Core;
 use crate::paths::Paths;
 use crate::{Error, Result};
 
@@ -191,6 +192,24 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+impl Core {
+    /// Instancias ya importadas de `kind` (`ImportedFrom::kind`): id original
+    /// en el origen → id de la instancia aquí. Los importadores lo usan para
+    /// omitir lo ya importado salvo `force`.
+    pub(crate) async fn imported_ids(&self, kind: &str) -> Result<HashMap<String, String>> {
+        Ok(self
+            .list_instances()
+            .await?
+            .into_iter()
+            .filter_map(|i| {
+                i.imported_from
+                    .filter(|f| f.kind == kind)
+                    .map(|f| (f.original_id, i.id))
+            })
+            .collect())
+    }
 }
 
 /// Id libre: como `unique_instance_id`, pero además descarta los ya reservados

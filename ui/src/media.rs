@@ -66,11 +66,16 @@ pub async fn cached_image(core: &Core, url: &str) -> Option<Vec<u8>> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return None;
     }
-    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-        tracing::debug!(error = %e, "no se pudo crear la caché de imágenes");
-    } else if let Err(e) = lcore::fsutil::write_atomic(&path, &bytes).await {
-        tracing::debug!(error = %e, "no se pudo guardar la imagen en caché");
-    }
+    // La imagen se entrega ya; el disco (con su `sync_all`) va en segundo plano.
+    // Si falla o la app se cierra antes, la próxima vez se vuelve a bajar.
+    let guardar = bytes.clone();
+    tokio::spawn(async move {
+        if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+            tracing::debug!(error = %e, "no se pudo crear la caché de imágenes");
+        } else if let Err(e) = lcore::fsutil::write_atomic(&path, &guardar).await {
+            tracing::debug!(error = %e, "no se pudo guardar la imagen en caché");
+        }
+    });
     Some(bytes.to_vec())
 }
 

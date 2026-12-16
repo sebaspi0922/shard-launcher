@@ -513,12 +513,8 @@ pub(crate) async fn core_loader_versions(core: &lcore::Core, loader: &str, mc: &
     if loader == HORIZON {
         return Ok(core.horizon_builds().await?.into_iter().map(|b| b.tag).collect());
     }
-    let kind = parse_loader(loader)?;
+    let kind = lcore::instance::LoaderKind::parse_or_err(loader)?;
     Ok(core.loader_versions(kind, mc).await?.into_iter().map(|v| v.version).collect())
-}
-
-pub(crate) fn parse_loader(loader: &str) -> lcore::Result<lcore::instance::LoaderKind> {
-    lcore::instance::LoaderKind::parse(loader).ok_or_else(|| lcore::Error::InvalidInput(format!("loader desconocido: {loader}")))
 }
 
 /// Recarga la lista de instancias del controlador principal (el `refresh()`
@@ -573,7 +569,7 @@ pub async fn create_in_core(core: &lcore::Core, new: NewInstance) -> lcore::Resu
         let (instance, _) = core.create_horizon_instance(&new.name, build, false).await?;
         return instance.ok_or_else(|| lcore::Error::InvalidInput("no se creó la instancia".into()));
     }
-    let game = lcore::instance::GameVersion { mc: new.mc, loader: parse_loader(&new.loader)?, loader_version: new.loader_version };
+    let game = lcore::instance::GameVersion { mc: new.mc, loader: lcore::instance::LoaderKind::parse_or_err(&new.loader)?, loader_version: new.loader_version };
     core.create_instance(lcore::instance::NewInstance { name: new.name, game }).await
 }
 

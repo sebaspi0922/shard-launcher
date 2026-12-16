@@ -162,16 +162,7 @@ impl Core {
     }
 
     async fn scan_roxy(&self, opts: &RoxyImportOptions) -> Result<(ImportPlan, Work)> {
-        let existing: HashMap<String, String> = self
-            .list_instances()
-            .await?
-            .into_iter()
-            .filter_map(|i| {
-                i.imported_from
-                    .filter(|f| f.kind == IMPORT_KIND)
-                    .map(|f| (f.original_id, i.id))
-            })
-            .collect();
+        let existing = self.imported_ids(IMPORT_KIND).await?;
         let opts = opts.clone();
         let paths = self.paths().clone();
         blocking(move || scan(&opts, &paths, &existing)).await
@@ -439,6 +430,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
             kind: IMPORT_KIND.to_owned(),
             original_id: original_id.to_owned(),
         }),
+        extra: Default::default(),
     }
 }
 
