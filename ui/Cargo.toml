@@ -93,6 +93,10 @@ name = "skin"
 harness = false
 
 [[bench]]
+name = "skin_memoria"
+harness = false
+
+[[bench]]
 name = "backdrop"
 harness = false
 

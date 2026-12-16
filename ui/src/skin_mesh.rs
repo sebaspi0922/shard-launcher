@@ -516,6 +516,23 @@ thread_local! {
     static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
 }
 
+/// Suelta el búfer de profundidad del hilo. Se guarda entre fotogramas para
+/// no reservar 15 MB (a escala 2) en cada paso del arrastre, pero fuera de
+/// Skins nadie lo usa: la interfaz lo suelta al salir de la pantalla.
+pub fn soltar_profundidad() {
+    // Si ya hay un pintado en curso (no pasa: se pinta y se vuelve) no se toca.
+    SCRATCH.with(|sc| {
+        if let Ok(mut sc) = sc.try_borrow_mut() {
+            sc.zbuf = Vec::new();
+        }
+    });
+}
+
+/// Bytes que el búfer de profundidad de este hilo tiene reservados.
+pub fn profundidad_retenida() -> usize {
+    SCRATCH.with(|sc| sc.borrow().zbuf.capacity() * size_of::<f64>())
+}
+
 /// Pinta el jugador en `w × h` lógicos a `scale_factor` (fondo transparente),
 /// con la sombra elíptica bajo los pies si `shadow`.
 #[allow(clippy::too_many_arguments)]
