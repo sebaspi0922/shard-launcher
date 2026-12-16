@@ -63,6 +63,11 @@ jobs:
   paquetes:
     needs: decidir
     if: needs.decidir.outputs.correr == 'true'
+    # release.yml declara `publish` con contents: write; un workflow llamado no
+    # puede pedir más permisos que quien lo llama, aunque ese job se salte
+    # (github.workflow != 'Paquetes de Shard'): sin esto, startup_failure.
+    permissions:
+      contents: write
     uses: ./.github/workflows/release.yml
 
   bench:
