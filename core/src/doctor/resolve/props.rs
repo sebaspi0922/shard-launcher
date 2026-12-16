@@ -247,6 +247,9 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
             ))
             .unwrap();
         assert_eq!(plan.len(), 1, "{plan:?}");
+        // La caché HTTP se guarda en segundo plano: sin esperarla, puede escribir en
+        // `cache/` mientras el caso siguiente lo borra y dejar restos de este.
+        rt.block_on(content.core.http().esperar_escrituras());
     };
     let candidatas = content.candidates_dir();
     let descargada = format!("{jar_sha1}.jar");
