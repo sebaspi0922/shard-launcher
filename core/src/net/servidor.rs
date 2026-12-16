@@ -10,7 +10,8 @@
 //! `content-length` que anuncia, 0 si no anuncia ninguno) y se corta solo a
 //! los `TOPE_INFINITO` bytes para que un cliente sin tope falle en vez de
 //! colgarse; `Servidor::max_servidos` dice cuántos mandó en la conexión que
-//! más mandó.
+//! más mandó; `/relleno/<n>` manda un JSON de `n` bytes (`[`, espacios, `]`)
+//! sin `content-length`: el cliente solo sabe el tamaño leyendo el cuerpo.
 //! Con `servidor_esperando(dir, n)`, `/malo`, `/404`, `/500` y `/corta` no
 //! responden hasta que haya `n` archivos `.part` bajo `dir`: así las demás
 //! descargas ya están escribiendo cuando esta falla.
@@ -171,6 +172,28 @@ async fn atender(
         while mandados < TOPE_INFINITO && sock.write_all(&bloque).await.is_ok() {
             mandados += bloque.len() as u64;
             servidos.fetch_max(mandados, Ordering::SeqCst);
+        }
+    } else if let Some(n) = ruta.strip_prefix("/relleno/") {
+        let n = n.parse::<usize>().unwrap_or(0).max(2);
+        let _ = sock
+            .write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n")
+            .await;
+        let mut resto = n;
+        let mut bloque = vec![b' '; 16 * 1024];
+        let mut primero = true;
+        while resto > 0 {
+            let largo = resto.min(bloque.len());
+            if primero {
+                bloque[0] = b'[';
+                primero = false;
+            } else {
+                bloque[0] = b' ';
+            }
+            bloque[largo - 1] = if largo == resto { b']' } else { b' ' };
+            if sock.write_all(&bloque[..largo]).await.is_err() {
+                break;
+            }
+            resto -= largo;
         }
     } else if ruta == "/lento" {
         let _ = sock.write_all(&cabecera("200 OK", 1_000_000)).await;

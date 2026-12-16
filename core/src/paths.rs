@@ -77,6 +77,11 @@ impl Paths {
         self.root.join("accounts.json")
     }
 
+    /// Última versión que el actualizador dejó en un AppImage (`update::Instalada`).
+    pub fn update_installed_file(&self) -> PathBuf {
+        self.root.join("update-installed.json")
+    }
+
     pub fn http_cache_dir(&self) -> PathBuf {
         self.root.join("cache").join("http")
     }

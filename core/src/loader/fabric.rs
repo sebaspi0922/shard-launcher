@@ -27,8 +27,23 @@ impl From<LoaderKind> for Flavor {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static BASE_DE_PRUEBA: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Para los tests: el servidor de metadatos de este hilo pasa a ser `url` (uno local).
+#[cfg(test)]
+pub(super) fn base_de_prueba(url: &str) {
+    BASE_DE_PRUEBA.with(|m| m.set(Some(Box::leak(url.to_owned().into_boxed_str()))));
+}
+
 impl Flavor {
     fn base(self) -> &'static str {
+        #[cfg(test)]
+        if let Some(url) = BASE_DE_PRUEBA.with(std::cell::Cell::get) {
+            return url;
+        }
         match self {
             Flavor::Fabric => "https://meta.fabricmc.net/v2",
             Flavor::Quilt => "https://meta.quiltmc.org/v3",
@@ -114,13 +129,19 @@ pub async fn install_profile(
             "{flavor:?} {loader} para {mc}"
         )));
     }
-    let bytes = check_status(resp)?.bytes().await?;
-    let info = core.save_version_json(&bytes).await?;
+    let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
+    // El perfil se guarda bajo el id que trae su JSON: si no es el pedido, pisaría
+    // otra versión instalada (vanilla, Forge…), así que se rechaza antes de escribir.
+    let info: crate::meta::VersionInfo =
+        serde_json::from_slice(&bytes).map_err(|e| Error::json("JSON de versión", e))?;
     if info.id != id {
-        // Quilt usa a veces otro formato de id: se respeta el del perfil.
-        tracing::debug!(expected = %id, got = %info.id, "id de perfil distinto");
+        return Err(Error::InvalidInput(format!(
+            "el perfil de {flavor:?} trae el id {:?} y se esperaba {id:?}",
+            info.id
+        )));
     }
-    Ok(info.id)
+    core.save_version_json(&bytes).await?;
+    Ok(id)
 }
 
 fn urlencode(s: &str) -> String {

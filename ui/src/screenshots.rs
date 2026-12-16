@@ -30,6 +30,16 @@ use crate::{InstanceTab, MainWindow, ScreenshotsState, ShotItem};
 
 /// Ancho de las miniaturas (`cacheWidth: 600`).
 pub const THUMB_WIDTH: u32 = 600;
+/// Lo máximo que guardan las miniaturas de una instancia (RGBA): unas 165 de
+/// 16:9 a 600 px. Al pasar del tope, las más viejas (la lista va de nueva a
+/// vieja) se quedan con el paisaje en la rejilla para que quepan las nuevas
+/// (el visor las abre igual, con la imagen completa).
+pub const THUMBS_MAX_BYTES: usize = 128 << 20;
+/// Bytes (RGBA) de una miniatura.
+fn thumb_cost(img: &Image) -> usize {
+    let size = img.size();
+    size.width as usize * size.height as usize * 4
+}
 /// Ancho máximo de la imagen del visor (0 = la original).
 pub const FULL_WIDTH: u32 = 0;
 
@@ -87,8 +97,14 @@ pub struct Screenshots {
     instance: RefCell<Option<String>>,
     list: RefCell<Vec<ScreenshotInfo>>,
     items: Rc<VecModel<ShotItem>>,
-    /// Miniaturas ya decodificadas y las pedidas.
+    /// Miniaturas ya decodificadas, con tope de [`THUMBS_MAX_BYTES`] en total
+    /// (la lista las tiene vivas, así que el tope se aplica al aceptarlas:
+    /// para que quepa una se sueltan las de capturas más viejas, y si ni así
+    /// cabe no se guarda; ninguna suelta se vuelve a pedir).
     thumbs: RefCell<HashMap<PathBuf, Image>>,
+    thumbs_bytes: Cell<usize>,
+    /// Miniaturas que no cupieron o se soltaron: se quedan con el paisaje.
+    no_caben: RefCell<HashSet<PathBuf>>,
     pending: RefCell<HashSet<(PathBuf, u32)>>,
     /// Tamaño de una celda (paisajes de reserva).
     cell: Cell<(f32, f32)>,
@@ -113,6 +129,8 @@ impl Screenshots {
             list: RefCell::default(),
             items: Rc::new(VecModel::default()),
             thumbs: RefCell::default(),
+            thumbs_bytes: Cell::new(0),
+            no_caben: RefCell::default(),
             pending: RefCell::default(),
             cell: Cell::new((0.0, 0.0)),
             viewing: RefCell::default(),
@@ -182,6 +200,8 @@ impl Screenshots {
         self.list.borrow_mut().clear();
         self.items.set_vec(Vec::new());
         self.thumbs.borrow_mut().clear();
+        self.thumbs_bytes.set(0);
+        self.no_caben.borrow_mut().clear();
         *self.viewing.borrow_mut() = None;
         self.running.set(id.is_some_and(|id| self.detail.controller().model.borrow().phase(id) == Phase::Running));
         if let Some(ui) = self.ui.upgrade() {
@@ -215,6 +235,7 @@ impl Screenshots {
             Ok(list) => {
                 st.set_error("".into());
                 st.set_error_detail("".into());
+                self.forget_gone(&list);
                 *self.list.borrow_mut() = list;
                 self.follow_viewing(&st);
                 self.refresh();
@@ -227,6 +248,48 @@ impl Screenshots {
         }
         // Sin capturas (o sin nada nuevo que pedir) no llegará ninguna miniatura.
         self.stamp_loaded();
+    }
+
+    /// Suelta las miniaturas de las capturas que ya no están en `list`
+    /// (borradas desde fuera del launcher): sus bytes dejan de contar.
+    fn forget_gone(&self, list: &[ScreenshotInfo]) {
+        let alive: HashSet<&Path> = list.iter().map(|s| s.path.as_path()).collect();
+        let mut bytes = self.thumbs_bytes.get();
+        self.thumbs.borrow_mut().retain(|p, img| {
+            let keep = alive.contains(p.as_path());
+            if !keep {
+                bytes -= thumb_cost(img);
+            }
+            keep
+        });
+        self.thumbs_bytes.set(bytes);
+        self.no_caben.borrow_mut().retain(|p| alive.contains(p.as_path()));
+    }
+
+    /// Suelta miniaturas de capturas más viejas que la de la fila `i` hasta
+    /// liberar `excess` bytes, empezando por la más vieja (sus filas vuelven al
+    /// paisaje). `None` si ni soltándolas todas cabe (no suelta ninguna);
+    /// `Some(true)` si soltó alguna.
+    fn make_room(&self, i: usize, excess: usize) -> Option<bool> {
+        let mut older: Vec<(usize, PathBuf, usize)> = {
+            let thumbs = self.thumbs.borrow();
+            self.list.borrow().iter().enumerate().skip(i + 1).filter_map(|(at, s)| thumbs.get(&s.path).map(|img| (at, s.path.clone(), thumb_cost(img)))).collect()
+        };
+        if older.iter().map(|o| o.2).sum::<usize>() < excess {
+            return None;
+        }
+        older.sort_by_key(|o| std::cmp::Reverse(o.0));
+        let mut freed = 0;
+        for (_, p, cost) in older {
+            if freed >= excess {
+                break;
+            }
+            self.thumbs.borrow_mut().remove(&p);
+            self.no_caben.borrow_mut().insert(p);
+            freed += cost;
+        }
+        self.thumbs_bytes.set(self.thumbs_bytes.get() - freed);
+        Some(freed > 0)
     }
 
     /// Copia la lista a la UI y pide las miniaturas que falten.
@@ -249,7 +312,7 @@ impl Screenshots {
             };
             items.push(ShotItem { file: s.file.as_str().into(), caption: caption.into(), image });
         }
-        let missing: Vec<PathBuf> = list.iter().filter(|s| !self.thumbs.borrow().contains_key(&s.path)).map(|s| s.path.clone()).collect();
+        let missing: Vec<PathBuf> = list.iter().filter(|s| !self.thumbs.borrow().contains_key(&s.path) && !self.no_caben.borrow().contains(&s.path)).map(|s| s.path.clone()).collect();
         drop(list);
         sync(&self.items, items);
         for p in missing {
@@ -277,10 +340,25 @@ impl Screenshots {
         let img = Image::from_rgba8(px);
         if max_width == THUMB_WIDTH {
             let Some(i) = self.list.borrow().iter().position(|s| s.path == path) else { return };
+            let cost = thumb_cost(&img);
+            let old = self.thumbs.borrow().get(path).map_or(0, thumb_cost);
+            let used = self.thumbs_bytes.get() - old;
+            let mut evicted = false;
+            if used + cost > THUMBS_MAX_BYTES {
+                match self.make_room(i, used + cost - THUMBS_MAX_BYTES) {
+                    Some(any) => evicted = any,
+                    None => {
+                        self.no_caben.borrow_mut().insert(path.to_owned());
+                        self.stamp_loaded();
+                        return;
+                    }
+                }
+            }
+            self.thumbs_bytes.set(self.thumbs_bytes.get() - old + cost);
             self.thumbs.borrow_mut().insert(path.to_owned(), img.clone());
             // Solo cambia la imagen de su fila (no hace falta rehacer toda la lista).
             match self.items.row_data(i) {
-                Some(mut row) if self.items.row_count() == self.list.borrow().len() => {
+                Some(mut row) if !evicted && self.items.row_count() == self.list.borrow().len() => {
                     row.image = img;
                     self.items.set_row_data(i, row);
                 }
@@ -355,7 +433,10 @@ impl Screenshots {
         let st = ui.global::<ScreenshotsState>();
         let Some(index) = self.list.borrow().iter().position(|s| s.file == file) else { return };
         let removed = self.list.borrow_mut().remove(index);
-        self.thumbs.borrow_mut().remove(&removed.path);
+        if let Some(img) = self.thumbs.borrow_mut().remove(&removed.path) {
+            self.thumbs_bytes.set(self.thumbs_bytes.get() - thumb_cost(&img));
+        }
+        self.no_caben.borrow_mut().remove(&removed.path);
         let left = self.list.borrow().len();
         self.refresh();
         if self.viewing.borrow().as_deref() == Some(removed.path.as_path()) {
@@ -373,20 +454,45 @@ impl Screenshots {
 /// [`ScreenshotActions`] contra el núcleo.
 pub struct CoreScreenshots(pub Backend);
 
+/// Lo máximo que se decodifica de una captura (RGBA): el mismo tope de 512 MiB
+/// que ya traía `image`, así que lo que salía antes sigue saliendo. Es una
+/// captura local y solo hay una viva en el visor; lo que se guarda por
+/// captura (la miniatura) tiene el suyo, [`MAX_DECODED`](crate::media::MAX_DECODED).
+pub const MAX_CAPTURA: u64 = 512 << 20;
+
 /// Decodifica `path` y lo reduce a `max_width` de ancho (0 = sin reducir).
+/// `None` si no es una imagen o decodificada pasaría de [`MAX_CAPTURA`]. Una
+/// miniatura (`max_width` > 0) no pasa de
+/// [`MAX_DECODED`](crate::media::MAX_DECODED): una imagen muy alta se recorta
+/// por abajo.
 ///
 /// Si cambia lo que sale de aquí (el filtro de reducción, el color, el
 /// tamaño), hay que cambiar también [`THUMB_MAGIC`]: la caché de miniaturas
 /// no guarda la versión del algoritmo, y sin eso se seguirían sirviendo las
 /// viejas de capturas que no han cambiado.
 pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
-    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let img = if max_width > 0 && img.width() > max_width {
+    use image::ImageDecoder as _;
+    let mut dec = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let (w, h) = dec.dimensions();
+    if u64::from(w) * u64::from(h) * 4 > MAX_CAPTURA {
+        return None;
+    }
+    // Los límites por defecto de `image` (512 MiB de reserva), como cuando se
+    // llamaba a `decode()`.
+    dec.set_limits(image::Limits::default()).ok()?;
+    let img = image::DynamicImage::from_decoder(dec).ok()?;
+    let mut img = if max_width > 0 && img.width() > max_width {
         let h = (u64::from(img.height()) * u64::from(max_width) / u64::from(img.width())).max(1) as u32;
         img.resize_exact(max_width, h, image::imageops::FilterType::Triangle)
     } else {
         img
     };
+    if max_width > 0 {
+        let rows = (crate::media::MAX_DECODED as u64 / (u64::from(img.width()) * 4)).max(1) as u32;
+        if img.height() > rows {
+            img = img.crop_imm(0, 0, img.width(), rows);
+        }
+    }
     let rgba = img.into_rgba8();
     Some(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()))
 }
@@ -405,7 +511,7 @@ pub struct ThumbCache {
 /// La marca es también la versión de [`decode`]: súbela (`SHT3`…) cada vez que
 /// cambie su reducción. Las guardadas con otra marca no se aceptan y se
 /// rehacen; el nombre de la entrada solo lleva el estado de la captura.
-const THUMB_MAGIC: &[u8; 4] = b"SHT2";
+const THUMB_MAGIC: &[u8; 4] = b"SHT3";
 const THUMB_HEADER: usize = 16;
 /// Tope de píxeles que se acepta al leer una miniatura guardada.
 const THUMB_MAX_BYTES: u64 = 64 * 1024 * 1024;

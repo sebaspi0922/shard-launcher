@@ -3,10 +3,12 @@
 //! Diseño en `docs/arquitectura.md`.
 
 pub mod curseforge;
+mod dependencia_puesta;
 mod hashes;
 mod icons;
 mod install;
 mod manage;
+pub(crate) use manage::disabled_path;
 pub mod modpack;
 pub mod modrinth;
 pub mod types;
@@ -15,8 +17,10 @@ pub mod types;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::Semaphore;
 
 pub(crate) use hashes::HashCache;
 pub use icons::ContentIcon;
@@ -180,7 +184,7 @@ pub(crate) async fn get_json_keyed<T: DeserializeOwned>(
         return Err(Error::Offline { url: url.into() });
     }
     let resp = http.send(|c| c.get(url).header("x-api-key", key)).await?;
-    let text = check_status(resp)?.text().await?;
+    let text = crate::net::leer_texto(check_status(resp)?).await?;
     serde_json::from_str(&text).map_err(|e| Error::json(url, e))
 }
 
@@ -203,7 +207,7 @@ pub(crate) async fn post_json<T: DeserializeOwned>(
             }
         })
         .await?;
-    let text = check_status(resp)?.text().await?;
+    let text = crate::net::leer_texto(check_status(resp)?).await?;
     serde_json::from_str(&text).map_err(|e| Error::json(url, e))
 }
 
@@ -238,12 +242,27 @@ impl Core {
     pub fn content(&self) -> Content {
         Content::new(self.clone(), ContentEndpoints::default())
     }
+
+    /// Los turnos de peticiones por lotes a la Modrinth de `base`: son los mismos
+    /// para todos los `Content` de este núcleo, así que el tope no se multiplica
+    /// por cada `core.content()`.
+    fn turnos_modrinth(&self, base: &str) -> Arc<Semaphore> {
+        let mut turnos = self.inner.turnos_modrinth.lock().unwrap();
+        turnos
+            .entry(base.trim_end_matches('/').to_owned())
+            .or_insert_with(|| Arc::new(Semaphore::new(modrinth::MAX_EN_PARALELO)))
+            .clone()
+    }
 }
 
 impl Content {
     pub fn new(core: Core, endpoints: ContentEndpoints) -> Self {
         Self {
-            modrinth: Modrinth::new(core.http().clone(), endpoints.modrinth),
+            modrinth: Modrinth::new(
+                core.http().clone(),
+                &endpoints.modrinth,
+                core.turnos_modrinth(&endpoints.modrinth),
+            ),
             curseforge: CurseForge::new(core.clone(), endpoints.curseforge),
             core,
             extra_hosts: Vec::new(),

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::dependencia_puesta::copia_puesta;
 use super::manage::{
     InstalledContent, content_path, disabled_paths, disk_path, existing_off, resolve_one,
 };
@@ -15,6 +16,8 @@ use super::{
     Content, ContentFile, SOURCE_UNKNOWN, is_compatible, load_index, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
+use crate::doctor::metadata::{JarMeta, ModMeta};
+use crate::doctor::{ModFile, list_mods, read_jars};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::install::next_task_id;
@@ -147,6 +150,79 @@ impl Plan {
             self.warnings.push(msg);
             Ok(())
         }
+    }
+}
+
+/// Los mods de cada jar leído (un jar roto no da ninguno).
+fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
+    jars.into_iter()
+        .map(|j| match j {
+            JarMeta::Mods { mods, .. } => mods,
+            JarMeta::Corrupt { .. } => Vec::new(),
+        })
+        .collect()
+}
+
+/// Con las dependencias ya bajadas: quita (del plan y de disco) las que el
+/// usuario tenía puestas a mano en `mods/` con otro nombre de archivo. El mod
+/// se reconoce por el id que declara su jar. Si no se puede leer `mods/` o
+/// borrar el archivo, la dependencia se queda como estaba.
+async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
+    let nuevas: Vec<(usize, String)> = plan
+        .planned
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == ContentKind::Mod && matches!(p.state, DestState::Free))
+        .filter_map(|(i, p)| Some((i, p.dest.file_name()?.to_string_lossy().into_owned())))
+        .collect();
+    if !nuevas.iter().any(|(i, _)| plan.planned[*i].dependency) {
+        return;
+    }
+    let dir = game_dir.join("mods");
+    let Ok(listado) = list_mods(&dir).await else {
+        return;
+    };
+    let presentes: Vec<ModFile> = listado
+        .into_iter()
+        .filter(|m| m.enabled && !nuevas.iter().any(|(_, n)| *n == m.file_name))
+        .collect();
+    let bajadas: Vec<ModFile> = nuevas
+        .iter()
+        .map(|(_, n)| ModFile {
+            file_name: n.clone(),
+            enabled: true,
+        })
+        .collect();
+    let (Ok(presentes), Ok(bajadas)) = (
+        read_jars(&dir, presentes).await,
+        read_jars(&dir, bajadas).await,
+    ) else {
+        return;
+    };
+    let presentes: Vec<ModMeta> = mods_de(presentes).into_iter().flatten().collect();
+    let bajadas = mods_de(bajadas);
+    let todos: Vec<ModMeta> = bajadas.iter().flatten().cloned().collect();
+
+    let mut quitar = Vec::new();
+    for ((i, _), mods) in nuevas.iter().zip(&bajadas) {
+        if !plan.planned[*i].dependency {
+            continue;
+        }
+        let Some(copia) = copia_puesta(mods, &presentes, &todos) else {
+            continue;
+        };
+        if tokio::fs::remove_file(&plan.planned[*i].dest).await.is_ok() {
+            quitar.push((*i, copia.file.clone()));
+        }
+    }
+    // De atrás adelante para que los índices sigan valiendo.
+    for (i, copia) in quitar.into_iter().rev() {
+        let p = plan.planned.remove(i);
+        plan.skipped.push(SkippedItem {
+            project_id: p.project.id,
+            project_name: Some(p.project.title),
+            reason: format!("ya está en mods/ como {copia}"),
+        });
     }
 }
 
@@ -479,6 +555,9 @@ impl Content {
             },
         )
         .await;
+        if result.is_ok() {
+            quitar_puestas_a_mano(&game_dir, &mut plan).await;
+        }
         let recorded = match result {
             Ok(_) => {
                 let entries: Vec<ContentFile> = plan
@@ -761,6 +840,21 @@ impl Content {
         self.updates_for(&inst, list).await
     }
 
+    /// La versión más nueva de cada archivo del grupo (nada si no hay archivos
+    /// o loaders: no hace falta preguntar).
+    async fn latest_de_grupo(
+        &self,
+        group: &[(InstalledContent, String)],
+        loaders: &[String],
+        mc: &[String],
+    ) -> Result<HashMap<String, ContentVersion>> {
+        if group.is_empty() || loaders.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let hashes: Vec<String> = group.iter().map(|(_, h)| h.clone()).collect();
+        self.modrinth.latest_by_hashes(&hashes, loaders, mc).await
+    }
+
     async fn updates_for(
         &self,
         inst: &Instance,
@@ -794,15 +888,13 @@ impl Content {
             .map(str::to_owned)
             .collect();
         let other_loaders: Vec<String> = NON_MOD_LOADERS.iter().map(|s| (*s).to_owned()).collect();
-        for (group, loaders) in [(mods, mod_loaders), (others, other_loaders)] {
-            if group.is_empty() || loaders.is_empty() {
-                continue;
-            }
-            let hashes: Vec<String> = group.iter().map(|(_, h)| h.clone()).collect();
-            let latest = self
-                .modrinth
-                .latest_by_hashes(&hashes, &loaders, &mc)
-                .await?;
+        // Los dos grupos a la vez (cada uno es un viaje a Modrinth). Si fallan los
+        // dos se devuelve el error de los mods, como cuando iban uno tras otro.
+        let (de_mods, de_otros) = tokio::join!(
+            self.latest_de_grupo(&mods, &mod_loaders, &mc),
+            self.latest_de_grupo(&others, &other_loaders, &mc),
+        );
+        for (group, latest) in [(mods, de_mods?), (others, de_otros?)] {
             for (item, hash) in group {
                 if let Some(v) = latest.get(&hash) {
                     found.push((item, hash, v.clone()));

@@ -87,7 +87,7 @@ pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let text = check_status(resp)?.text().await?;
+    let text = crate::net::leer_texto(check_status(resp)?).await?;
     text.split_whitespace()
         .next()
         .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
@@ -376,6 +376,88 @@ async fn pendientes_por_stat(
         .collect())
 }
 
+/// Desde cuántas tareas compensa ordenar por clave en vez de comparar rutas.
+const MIN_PARA_CLAVE: usize = 64;
+
+/// Ordena por `dest` (el orden de [`Path`]) y quita los destinos repetidos,
+/// dejando el primero de cada uno.
+fn ordenar_por_destino(tasks: &mut Vec<DownloadTask>) {
+    if tasks.len() < MIN_PARA_CLAVE || !ordenar_por_clave(tasks) {
+        tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
+    }
+    tasks.dedup_by(|a, b| a.dest == b.dest);
+}
+
+/// ¿Es `trozo` un nombre de carpeta o archivo normal (ni vacío, ni `.`, ni
+/// `..`, ni con NUL)? Lo que no lo es hace que `Path` ordene distinto que los
+/// bytes.
+#[cfg(unix)]
+fn nombre_normal(trozo: &[u8]) -> bool {
+    !trozo.is_empty() && trozo != b"." && trozo != b".." && !trozo.contains(&0)
+}
+
+/// Como `tasks.sort_by(|a, b| a.dest.cmp(&b.dest))`, pero sin comparar
+/// componentes de `Path` en cada paso: con miles de rutas largas que solo se
+/// distinguen al final (los assets), esa comparación era lo que más costaba de
+/// `download_all`. Ordena por los 8 primeros bytes de lo que las rutas no
+/// comparten y solo desempata con `Path::cmp`.
+///
+/// En Unix, si el resto de cada ruta tiene componentes normales (sin `//`, `.`,
+/// `..`, NUL ni `/` al final), `Path` ordena como los bytes con `/` por debajo
+/// de cualquier otro. Si alguna no es así, o no comparten ni un `/`, devuelve
+/// `false` sin tocar nada.
+#[cfg(unix)]
+fn ordenar_por_clave(tasks: &mut Vec<DownloadTask>) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    fn bytes(t: &DownloadTask) -> &[u8] {
+        t.dest.as_os_str().as_bytes()
+    }
+    // Lo común a todas, recortado hasta su último `/`: ahí empieza un
+    // componente igual en todas, así que da igual cómo sea y solo cuenta el resto.
+    let primera = bytes(&tasks[0]);
+    let mut comun = primera.len();
+    for t in &tasks[1..] {
+        let b = bytes(t);
+        if !b.starts_with(&primera[..comun]) {
+            comun = primera.iter().zip(b).take_while(|(x, y)| x == y).count();
+        }
+    }
+    let Some(barra) = primera[..comun].iter().rposition(|&c| c == b'/') else {
+        return false;
+    };
+    let prefijo = &primera[..=barra];
+    let mut claves = Vec::with_capacity(tasks.len());
+    for (i, t) in tasks.iter().enumerate() {
+        let resto = &bytes(t)[prefijo.len()..];
+        if !resto.split(|&c| c == b'/').all(nombre_normal) {
+            return false;
+        }
+        let mut ventana = [0u8; 8];
+        for (d, &o) in ventana.iter_mut().zip(resto) {
+            *d = if o == b'/' { 0 } else { o };
+        }
+        claves.push((u64::from_be_bytes(ventana), i));
+    }
+    claves.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| tasks[a.1].dest.cmp(&tasks[b.1].dest))
+    });
+    let mut viejas: Vec<Option<DownloadTask>> = tasks.drain(..).map(Some).collect();
+    tasks.extend(
+        claves
+            .iter()
+            .map(|&(_, i)| viejas[i].take().expect("cada una una vez")),
+    );
+    true
+}
+
+/// Fuera de Unix `Path` entiende más separadores y prefijos: se compara como siempre.
+#[cfg(not(unix))]
+#[allow(clippy::ptr_arg)]
+fn ordenar_por_clave(_: &mut Vec<DownloadTask>) -> bool {
+    false
+}
+
 /// Descarga lo que falte de `tasks` con `concurrency` descargas a la vez.
 /// Primero mira el disco con unos pocos hilos (no una tarea por archivo) y
 /// solo crea tareas para lo que falta o hay que hashear.
@@ -391,8 +473,7 @@ pub async fn download_all(
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<usize> {
     let mut tasks = tasks;
-    tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
-    tasks.dedup_by(|a, b| a.dest == b.dest);
+    ordenar_por_destino(&mut tasks);
     let total = tasks.len() as u64;
     let mut vistos = 0;
     let pendientes = pendientes_por_stat(tasks, concurrency, verify, |n| {

@@ -10,7 +10,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, read_json, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
@@ -66,12 +66,29 @@ struct AssetObject {
 
 impl Core {
     /// Asegura que la versión (ya con loader) está completa en disco.
+    ///
+    /// Su progreso es una tarea del bus: acaba siempre con `TaskFinished`, con
+    /// éxito, con error o si se suelta el future.
     pub async fn install_version(&self, version_id: &str, verify: Verify) -> Result<Installed> {
+        let task_id = next_task_id();
+        let tarea = TaskGuard::new(&self.inner.events, task_id);
+        let result = self
+            .install_version_tarea(version_id, verify, task_id)
+            .await;
+        tarea.finish(&result);
+        result
+    }
+
+    async fn install_version_tarea(
+        &self,
+        version_id: &str,
+        verify: Verify,
+        task_id: u64,
+    ) -> Result<Installed> {
         let version = self.resolve_version(version_id).await?;
         let platform = Platform::current();
         let paths = self.paths();
         let concurrency = self.settings().await.max_concurrent_downloads;
-        let task_id = next_task_id();
 
         // Cliente: `versions/<id-base>/<id-base>.jar` (la versión con `downloads.client`).
         let base_id = self.base_version_id(version_id).await?;
@@ -300,20 +317,26 @@ impl Core {
             .ok_or_else(|| Error::InvalidInput("índice de assets ausente".into()))?;
 
         let objects = root.join("objects");
-        let tasks: Vec<DownloadTask> = index
-            .objects
-            .values()
-            .filter(|o| is_object_hash(&o.hash))
-            .map(|o| {
-                let prefix = &o.hash[..2];
-                DownloadTask {
-                    url: format!("{RESOURCES_URL}/{prefix}/{}", o.hash),
-                    dest: objects.join(prefix).join(&o.hash),
-                    sha1: Some(o.hash.clone()),
-                    size: Some(o.size),
-                }
-            })
-            .collect();
+        // Son ~4 000 en cada lanzamiento: la URL y la ruta se arman de una vez,
+        // con su tamaño, sin pasar por `format!` ni por rutas intermedias.
+        let mut tasks = Vec::with_capacity(index.objects.len());
+        for o in index.objects.values().filter(|o| is_object_hash(&o.hash)) {
+            let prefix = &o.hash[..2];
+            let mut url =
+                String::with_capacity(RESOURCES_URL.len() + 2 + prefix.len() + o.hash.len());
+            url.extend([RESOURCES_URL, "/", prefix, "/", &o.hash]);
+            let mut dest =
+                PathBuf::with_capacity(objects.as_os_str().len() + 2 + prefix.len() + o.hash.len());
+            dest.push(&objects);
+            dest.push(prefix);
+            dest.push(&o.hash);
+            tasks.push(DownloadTask {
+                url,
+                dest,
+                sha1: Some(o.hash.clone()),
+                size: Some(o.size),
+            });
+        }
         let events = self.inner.events.clone();
         download_all(
             self.http(),
@@ -516,6 +539,8 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
 mod props_maven;
 #[cfg(test)]
 mod props_reparar;
+#[cfg(test)]
+mod props_tareas;
 
 #[cfg(test)]
 mod tests {

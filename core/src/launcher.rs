@@ -60,6 +60,9 @@ pub(crate) struct Inner {
     pub instalando: Mutex<()>,
     /// SHA-1 de los archivos de contenido ya leídos (Contenido de la instancia).
     pub hashes: crate::content::HashCache,
+    /// Turnos de las peticiones por lotes a Modrinth, uno por URL base: lo que
+    /// la interfaz pide con `core.content()` distintos comparte el mismo tope.
+    pub turnos_modrinth: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
 }
 
 impl Core {
@@ -97,9 +100,11 @@ impl Core {
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
                 instalando: Mutex::new(()),
                 hashes,
+                turnos_modrinth: std::sync::Mutex::new(HashMap::new()),
             }),
         };
         core.purge_stale_imports().await;
+        core.barrer_restos().await;
         Ok(core)
     }
 

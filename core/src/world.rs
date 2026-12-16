@@ -190,29 +190,18 @@ impl Core {
     /// Mundos de la instancia, del último jugado al más antiguo.
     pub async fn list_worlds(&self, instance_id: &str) -> Result<Vec<WorldInfo>> {
         let saves = self.saves_dir(instance_id).await?;
+        blocking(move || scan_worlds(&saves, true)).await
+    }
+
+    /// Carpeta y nombre de cada mundo, en el mismo orden que `list_worlds`,
+    /// sin recorrer sus archivos para sumar el tamaño.
+    pub async fn list_world_names(&self, instance_id: &str) -> Result<Vec<(String, String)>> {
+        let saves = self.saves_dir(instance_id).await?;
         blocking(move || {
-            let rd = match fs::read_dir(&saves) {
-                Ok(rd) => rd,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-                Err(e) => return Err(Error::io(&saves, e)),
-            };
-            let mut out = Vec::new();
-            for entry in rd {
-                let entry = entry.map_err(|e| Error::io(&saves, e))?;
-                let Some(folder) = entry.file_name().to_str().map(str::to_owned) else {
-                    continue;
-                };
-                let dir = entry.path();
-                if dir.is_dir() && dir.join(LEVEL_DAT).is_file() {
-                    out.push(world_info(&folder, &dir));
-                }
-            }
-            out.sort_by(|a, b| {
-                b.last_played_ms
-                    .cmp(&a.last_played_ms)
-                    .then_with(|| a.folder.cmp(&b.folder))
-            });
-            Ok(out)
+            Ok(scan_worlds(&saves, false)?
+                .into_iter()
+                .map(|w| (w.folder, w.name))
+                .collect())
         })
         .await
     }
@@ -508,7 +497,7 @@ impl Core {
             let mut root = read_level(&path)?;
             f(data_mut(&mut root, &path)?)?;
             write_level(&path, &root)?;
-            Ok(world_info(&folder, &dir))
+            Ok(world_info(&folder, &dir, true))
         })
         .await
     }
@@ -722,7 +711,66 @@ fn apply_patch(data: &mut HashMap<String, Value>, patch: &WorldPatch) {
     }
 }
 
-fn world_info(folder: &str, dir: &Path) -> WorldInfo {
+/// Mundos de `saves` ordenados por última partida; con `with_size` suma
+/// además el tamaño de cada uno, repartiendo los mundos entre hilos.
+fn scan_worlds(saves: &Path, with_size: bool) -> Result<Vec<WorldInfo>> {
+    let rd = match fs::read_dir(saves) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Error::io(saves, e)),
+    };
+    let mut dirs = Vec::new();
+    for entry in rd {
+        let entry = entry.map_err(|e| Error::io(saves, e))?;
+        let Some(folder) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let dir = entry.path();
+        if dir.is_dir() && dir.join(LEVEL_DAT).is_file() {
+            dirs.push((folder, dir));
+        }
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(dirs.len());
+    let mut out: Vec<WorldInfo> = if workers <= 1 {
+        dirs.iter()
+            .map(|(f, d)| world_info(f, d, with_size))
+            .collect()
+    } else {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut parts: Vec<Vec<(usize, WorldInfo)>> = std::thread::scope(|scope| {
+            let hilos: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut mios = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some((f, d)) = dirs.get(i) else { break };
+                            mios.push((i, world_info(f, d, with_size)));
+                        }
+                        mios
+                    })
+                })
+                .collect();
+            hilos
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        });
+        let mut all: Vec<(usize, WorldInfo)> = parts.drain(..).flatten().collect();
+        all.sort_by_key(|(i, _)| *i);
+        all.into_iter().map(|(_, w)| w).collect()
+    };
+    out.sort_by(|a, b| {
+        b.last_played_ms
+            .cmp(&a.last_played_ms)
+            .then_with(|| a.folder.cmp(&b.folder))
+    });
+    Ok(out)
+}
+
+fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
     let icon = dir.join("icon.png");
     let mut info = WorldInfo {
         folder: folder.to_owned(),
@@ -734,7 +782,7 @@ fn world_info(folder: &str, dir: &Path) -> WorldInfo {
         last_played_ms: None,
         version_name: None,
         data_version: None,
-        size_bytes: dir_size(dir),
+        size_bytes: if with_size { dir_size(dir) } else { 0 },
         icon: icon.is_file().then_some(icon),
         error: None,
     };
@@ -946,6 +994,42 @@ mod tests {
         let mut gz = GzEncoder::new(fs::File::create(&path).unwrap(), Compression::default());
         gz.write_all(&raw).unwrap();
         gz.finish().unwrap();
+    }
+
+    #[tokio::test]
+    async fn solo_nombres_igual_que_la_lista_completa() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Nombres").await;
+        let saves = core.instance_game_dir(&id).unwrap().join("saves");
+        // Muchos mundos, con fechas repetidas (desempate por carpeta), uno roto
+        // y otro sin nombre, con archivos de distinto tamaño.
+        for i in 0..20 {
+            let dir = saves.join(format!("m{i:02}"));
+            put_level(
+                &dir,
+                &classic_level(&format!("Nombre {}", 19 - i), 1_000 * (i % 4)),
+            );
+            fs::write(dir.join("region.mca"), vec![0u8; 50 * (i as usize + 1)]).unwrap();
+        }
+        fs::create_dir_all(saves.join("roto")).unwrap();
+        fs::write(saves.join("roto/level.dat"), "basura").unwrap();
+        put_level(&saves.join("vacio"), &nbt!({ "Data": {} }));
+        fs::create_dir_all(saves.join("no-es-mundo")).unwrap();
+
+        let completa = core.list_worlds(&id).await.unwrap();
+        let esperado: Vec<_> = completa
+            .iter()
+            .map(|w| (w.folder.clone(), w.name.clone()))
+            .collect();
+        assert_eq!(esperado.len(), 22);
+        assert_eq!(core.list_world_names(&id).await.unwrap(), esperado);
+        // El tamaño de cada mundo sigue sumando sus archivos.
+        let m19 = completa.iter().find(|w| w.folder == "m19").unwrap();
+        assert!(m19.size_bytes >= 50 * 20);
+        // Sin instancia con saves, lista vacía.
+        let otra = instance(&core, "Sin saves").await;
+        assert!(core.list_world_names(&otra).await.unwrap().is_empty());
     }
 
     #[tokio::test]

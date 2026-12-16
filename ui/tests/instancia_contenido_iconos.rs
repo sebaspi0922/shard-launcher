@@ -29,7 +29,7 @@ impl Actions for NoActions {
 
 struct App {
     ui: MainWindow,
-    _detail: Rc<InstanceDetail>,
+    detail: Rc<InstanceDetail>,
     content: Rc<InstContent>,
     rec: Recorder,
 }
@@ -85,7 +85,7 @@ fn app() -> App {
     );
     App {
         ui,
-        _detail: detail,
+        detail,
         content,
         rec,
     }
@@ -237,4 +237,22 @@ fn iconos_150() {
     );
     assert!(d.rec.take().is_empty());
     mismas(&antes, &filas(&d));
+
+    // Las imágenes de una instancia no se quedan al ver otra: al pasar a otra
+    // no queda ninguna guardada, y una que llega tarde de la anterior se
+    // descarta. Al volver a la misma instancia desde otra pestaña sí siguen.
+    let e = app();
+    for i in 0..N {
+        e.content.icon_loaded(&url(i), Some(icono(i)));
+    }
+    let una = (ICON_PX * ICON_PX * 4) as usize;
+    assert_eq!(e.content.images_bytes(), N * una);
+    e.detail.select_tab(InstanceTab::Settings);
+    e.detail.select_tab(InstanceTab::Content);
+    assert_eq!(e.content.images_bytes(), N * una, "misma instancia");
+    e.detail
+        .open("create-aeronautica", Some(InstanceTab::Content));
+    assert_eq!(e.content.images_bytes(), 0, "otra instancia");
+    e.content.icon_loaded(&url(0), Some(icono(0)));
+    assert_eq!(e.content.images_bytes(), 0, "imagen tardía de la anterior");
 }

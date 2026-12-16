@@ -1,11 +1,14 @@
 //! Contenido ya instalado: listar, activar/desactivar y quitar.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 use super::types::ContentKind;
 use super::{Content, SOURCE_UNKNOWN, load_index, update_index};
+use crate::fsutil::blocking;
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
 use crate::world::{DISABLED_DIR as DATAPACK_DISABLED_DIR, datapack_disabled_paths, datapack_off};
@@ -111,7 +114,12 @@ pub(crate) fn disk_path(
 
 /// Entrada de la carpeta: ¿es contenido? Devuelve el nombre base y si está activo.
 /// `off`: la carpeta es `datapacks/.disabled/` y todo lo que hay está desactivado.
-fn classify(kind: ContentKind, name: &str, is_dir: bool, off: bool) -> Option<(String, bool)> {
+pub(super) fn classify(
+    kind: ContentKind,
+    name: &str,
+    is_dir: bool,
+    off: bool,
+) -> Option<(String, bool)> {
     if name.starts_with('.') || name.ends_with(".part") {
         return None;
     }
@@ -147,15 +155,22 @@ struct DiskEntry {
     world: Option<String>,
 }
 
+/// Lo escaneado hasta ahora, con un índice por (tipo, archivo) para los duplicados.
+#[derive(Default)]
+struct Scan {
+    out: Vec<DiskEntry>,
+    pos: HashMap<(&'static str, String), usize>,
+}
+
 /// `off`: como en [`classify`].
-async fn scan_dir(
+fn scan_dir(
     dir: &Path,
     kind: ContentKind,
     world: Option<&str>,
     off: bool,
-    out: &mut Vec<DiskEntry>,
+    scan: &mut Scan,
 ) -> Result<()> {
-    let mut entries = match tokio::fs::read_dir(dir).await {
+    let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         // Un `datapacks/.disabled` que no se puede leer (un archivo, sin
@@ -163,9 +178,15 @@ async fn scan_dir(
         Err(_) if off => return Ok(()),
         Err(e) => return Err(Error::io(dir, e)),
     };
-    while let Some(entry) = entries.next_entry().await.map_err(|e| Error::io(dir, e))? {
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(dir, e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(meta) = tokio::fs::metadata(entry.path()).await else {
+        // Sigue los enlaces simbólicos, como antes (`metadata` y no `symlink_metadata`).
+        let meta = match entry.file_type() {
+            Ok(t) if !t.is_symlink() => entry.metadata(),
+            _ => std::fs::metadata(entry.path()),
+        };
+        let Ok(meta) = meta else {
             continue;
         };
         let Some((base, enabled)) = classify(kind, &name, meta.is_dir(), off) else {
@@ -175,40 +196,54 @@ async fn scan_dir(
             Some(w) => format!("{w}/{base}"),
             None => base,
         };
+        let size = if meta.is_dir() { 0 } else { meta.len() };
         // `a.jar` y `a.jar.disabled` a la vez: se queda el activo.
-        if let Some(prev) = out.iter_mut().find(|d| d.kind == kind && d.file == file) {
-            if enabled && !prev.enabled {
-                prev.enabled = true;
-                prev.size = if meta.is_dir() { 0 } else { meta.len() };
-                prev.is_dir = meta.is_dir();
+        match scan.pos.entry((kind.as_str(), file)) {
+            Entry::Occupied(o) => {
+                let prev = &mut scan.out[*o.get()];
+                if enabled && !prev.enabled {
+                    prev.enabled = true;
+                    prev.size = size;
+                    prev.is_dir = meta.is_dir();
+                }
             }
-            continue;
+            Entry::Vacant(v) => {
+                let file = v.key().1.clone();
+                v.insert(scan.out.len());
+                scan.out.push(DiskEntry {
+                    kind,
+                    file,
+                    enabled,
+                    size,
+                    is_dir: meta.is_dir(),
+                    world: world.map(str::to_owned),
+                });
+            }
         }
-        out.push(DiskEntry {
-            kind,
-            file,
-            enabled,
-            size: if meta.is_dir() { 0 } else { meta.len() },
-            is_dir: meta.is_dir(),
-            world: world.map(str::to_owned),
-        });
     }
     Ok(())
 }
 
+/// Un solo salto al pool de bloqueo para todo el escaneo (antes, uno por archivo).
 async fn scan_disk(game_dir: &Path) -> Result<Vec<DiskEntry>> {
-    let mut out = Vec::new();
+    let game_dir = game_dir.to_path_buf();
+    blocking(move || scan_disk_sync(&game_dir)).await
+}
+
+fn scan_disk_sync(game_dir: &Path) -> Result<Vec<DiskEntry>> {
+    let mut scan = Scan::default();
     for kind in [
         ContentKind::Mod,
         ContentKind::ResourcePack,
         ContentKind::Shader,
     ] {
         let dir = game_dir.join(kind.folder().expect("tiene carpeta"));
-        scan_dir(&dir, kind, None, false, &mut out).await?;
+        scan_dir(&dir, kind, None, false, &mut scan)?;
     }
     let saves = game_dir.join("saves");
-    if let Ok(mut worlds) = tokio::fs::read_dir(&saves).await {
-        while let Ok(Some(w)) = worlds.next_entry().await {
+    if let Ok(worlds) = std::fs::read_dir(&saves) {
+        for w in worlds {
+            let Ok(w) = w else { break };
             let name = w.file_name().to_string_lossy().into_owned();
             if single_segment(&name).is_err() || !w.path().is_dir() {
                 continue;
@@ -216,11 +251,11 @@ async fn scan_disk(game_dir: &Path) -> Result<Vec<DiskEntry>> {
             let dir = w.path().join("datapacks");
             // Primero `.disabled/`: entre dos copias desactivadas gana esa, como en `disk_path`.
             let off = dir.join(DATAPACK_DISABLED_DIR);
-            scan_dir(&off, ContentKind::Datapack, Some(&name), true, &mut out).await?;
-            scan_dir(&dir, ContentKind::Datapack, Some(&name), false, &mut out).await?;
+            scan_dir(&off, ContentKind::Datapack, Some(&name), true, &mut scan)?;
+            scan_dir(&dir, ContentKind::Datapack, Some(&name), false, &mut scan)?;
         }
     }
-    Ok(out)
+    Ok(scan.out)
 }
 
 /// Busca `query` (con o sin `.disabled`, con o sin prefijo `tipo/`) en la lista.
@@ -278,10 +313,18 @@ impl Content {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index = load_index(&self.index_path(&inst.id)?).await?;
         let disk = scan_disk(&game_dir).await?;
+        // Primera entrada por (tipo, archivo), como `ContentIndex::find`, sin recorrer la lista por cada archivo.
+        let mut by_file: HashMap<(&str, &str), &super::ContentFile> =
+            HashMap::with_capacity(index.files.len());
+        for f in &index.files {
+            by_file
+                .entry((f.kind.as_str(), f.file.as_str()))
+                .or_insert(f);
+        }
         let mut out: Vec<InstalledContent> = disk
             .into_iter()
             .map(|d| {
-                let entry = index.find(d.kind.as_str(), &d.file);
+                let entry = by_file.get(&(d.kind.as_str(), d.file.as_str())).copied();
                 InstalledContent {
                     kind: d.kind,
                     enabled: d.enabled,
