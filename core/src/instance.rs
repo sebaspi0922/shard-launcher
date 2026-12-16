@@ -669,6 +669,9 @@ impl Core {
     /// Sus backups van con ella (`trash/<trash_id>/.backups`).
     pub async fn delete_instance(&self, id: &str) -> Result<TrashedInstance> {
         let instance = self.get_instance(id).await?;
+        // Desde aquí, el id real de la carpeta: `id` puede venir con otras mayúsculas
+        // (Windows, macOS) y no coincidiría con el de la partida vigilada.
+        let id = instance.id.as_str();
         self.ensure_instance_stopped(id).await?;
         let now = now_secs();
         let trash = self.paths().trash_dir();
