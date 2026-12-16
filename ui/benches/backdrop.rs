@@ -2,8 +2,8 @@
 //! mientras la ventana está activa) y los fondos estáticos que se rehacen al
 //! cambiar de tamaño. Sin ventana ni red.
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use shard_ui::backdrop::{self, SPHERE_FPS, Sphere};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
+use shard_ui::backdrop::{self, Pixels, SPHERE_FPS, Sphere};
 
 const ACENTO: u32 = 0xFF6B4EFF;
 /// Ventana de 1280×800 lógicos.
@@ -56,6 +56,18 @@ fn fondo(c: &mut Criterion) {
     group.bench_function("paisaje_1.0", |b| {
         b.iter(|| backdrop::landscape(W, H, 1.0, 24.0));
     });
+    // Solo el desenfoque (σ = 24 lógicos) sobre el paisaje sin desenfocar, a
+    // escala 1 y 2: lo que se repinta a los 120 ms de cada cambio de tamaño.
+    for escala in [1.0, 2.0] {
+        let base = backdrop::landscape(W, H, escala, 0.0);
+        group.bench_function(format!("blur_{escala:.1}"), |b| {
+            b.iter_batched_ref(
+                || Pixels { w: base.w, h: base.h, px: base.px.clone() },
+                |p| backdrop::blur(p, 24.0 * escala),
+                BatchSize::PerIteration,
+            );
+        });
+    }
     group.bench_function("aurora_1.0", |b| {
         b.iter(|| backdrop::aurora(ACENTO, 0xFF0B0B14, W, H, 1.0));
     });
@@ -63,6 +75,29 @@ fn fondo(c: &mut Criterion) {
         b.iter(|| backdrop::sebaspi_base(ACENTO, W, H, 1.0));
     });
     group.finish();
+
+    // Foto propia de 4000×3000 (JPEG generado aquí): decodificar, recortar,
+    // redimensionar a la ventana y desenfocar.
+    let dir = tempfile::tempdir().unwrap();
+    let foto = dir.path().join("foto.jpg");
+    foto_de_prueba(&foto, 4000, 3000);
+    let mut group = c.benchmark_group("backdrop/estatico");
+    group.sample_size(10);
+    group.bench_function("foto_4000x3000", |b| {
+        b.iter(|| backdrop::photo(&foto, W, H, 1.0, 24.0).unwrap());
+    });
+    group.finish();
+}
+
+/// JPEG determinista con degradados y algo de ruido (sin azar externo).
+fn foto_de_prueba(path: &std::path::Path, w: u32, h: u32) {
+    let mut estado = 0x2545_F491u32;
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        estado = estado.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let ruido = (estado >> 28) as u8;
+        image::Rgb([(x * 255 / w) as u8 / 2 + ruido, (y * 255 / h) as u8 / 2 + ruido, ((x + y) % 256) as u8 / 2 + ruido])
+    });
+    img.save(path).unwrap();
 }
 
 criterion_group!(benches, fondo);
