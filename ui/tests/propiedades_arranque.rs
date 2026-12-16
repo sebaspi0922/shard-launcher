@@ -9,18 +9,18 @@
 //!   sea cual sea la ruta (unidad o UNC, espacios, paréntesis, `&`, unicode).
 //!   En Windows se comprueba además con `autostart_for`, el que usa el
 //!   autoarranque de verdad, y lo que guarda `auto-launch`;
-//! - `APP_ID` (B078): es el nombre del `.desktop` del AppImage (con su
-//!   `Icon=`), el `Icon=` del autoarranque de Linux y el
-//!   `CFBundleIdentifier` de macOS;
+//! - `APP_ID` (B078): es el `CFBundleIdentifier` de macOS y `main.rs` lo usa
+//!   en vez de su propia copia. Que sea también el nombre del `.desktop` del
+//!   AppImage y el `Icon=` del autoarranque de Linux lo prueba
+//!   `identidad_ventana.rs` (#199), no este archivo;
 //! - `Failure::without_core` (B106): sin núcleo se ve el error real de
 //!   `Core::open`, no el genérico.
 //!
-//! Límites: del `.desktop` y del `Info.plist` se lee el texto de los scripts
-//! de release (`tools/release`), no el paquete ya construido. De `main.rs`
-//! solo se lee el texto (el cableado no se puede llamar desde un test):
-//! que ocultar la ventana pase por `start_hidden`, que `app_id` se enganche a
-//! la ventana y use `APP_ID`, y que las dos ramas sin núcleo pasen el error de
-//! `Core::open`. Las pruebas de `start_hidden` y `without_core` prueban la
+//! Límites: del `Info.plist` se lee el texto de `tools/release/macos.sh`, no
+//! el paquete ya construido. De `main.rs` solo se lee el texto (el cableado no
+//! se puede llamar desde un test): que ocultar la ventana pase por
+//! `start_hidden`, que `app_id` se enganche a la ventana y use `APP_ID`, y que
+//! las dos ramas sin núcleo pasen el error de `Core::open`. Las pruebas de `start_hidden` y `without_core` prueban la
 //! función, no su uso: ese uso es lo que mira el texto de `main.rs`. El valor
 //! que `auto-launch` escribe en el registro de verdad no se comprueba.
 
@@ -305,44 +305,6 @@ fn tools(archivo: &str) -> String {
     .unwrap_or_else(|e| panic!("{archivo}: {e}"))
 }
 
-/// Líneas del cuerpo del heredoc que empieza en la línea con `<<'{marca}'`.
-fn heredoc<'a>(script: &'a str, marca: &str) -> Vec<&'a str> {
-    let inicio = format!("<<'{marca}'");
-    let mut lineas = script.lines();
-    let cabecera = lineas
-        .by_ref()
-        .find(|l| l.contains(&inicio))
-        .unwrap_or_else(|| panic!("no hay heredoc {marca}"));
-    let cuerpo: Vec<&str> = lineas.take_while(|l| *l != marca).collect();
-    assert!(!cuerpo.is_empty(), "heredoc vacío tras «{cabecera}»");
-    cuerpo
-}
-
-#[test]
-fn el_id_de_la_ventana_es_el_del_desktop_del_appimage() {
-    let sh = tools("linux.sh");
-    let desktop = heredoc(&sh, "DESKTOP");
-    // El archivo se llama como el id y el menú lo asocia con la ventana por
-    // `Icon=`.
-    assert!(
-        sh.lines()
-            .any(|l| l.contains(&format!("cat > \"$app/{APP_ID}.desktop\""))),
-        "el .desktop del AppImage no se llama {APP_ID}.desktop"
-    );
-    assert!(
-        desktop.contains(&format!("Icon={APP_ID}").as_str()),
-        "Icon= distinto de {APP_ID}: {desktop:?}"
-    );
-    assert!(
-        sh.contains(&format!("/apps/{APP_ID}.png")),
-        "el icono no se instala como {APP_ID}.png"
-    );
-    assert!(
-        sh.contains(&format!("/usr/share/applications/{APP_ID}.desktop")),
-        "el .desktop no se instala como {APP_ID}.desktop"
-    );
-}
-
 #[test]
 fn el_id_de_la_ventana_es_el_identificador_del_paquete_de_macos() {
     let sh = tools("macos.sh");
@@ -352,13 +314,6 @@ fn el_id_de_la_ventana_es_el_identificador_del_paquete_de_macos() {
         )),
         "CFBundleIdentifier distinto de {APP_ID}"
     );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn el_id_de_la_ventana_es_el_icono_del_autoarranque() {
-    let d = shard_ui::autostart_linux::desktop_entry("shard-ui --background");
-    assert!(d.lines().any(|l| l == format!("Icon={APP_ID}")), "{d}");
 }
 
 /// `main.rs`, con finales de línea normalizados.
