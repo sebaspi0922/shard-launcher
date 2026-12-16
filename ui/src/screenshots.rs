@@ -31,9 +31,15 @@ use crate::{InstanceTab, MainWindow, ScreenshotsState, ShotItem};
 /// Ancho de las miniaturas (`cacheWidth: 600`).
 pub const THUMB_WIDTH: u32 = 600;
 /// Lo máximo que guardan las miniaturas de una instancia (RGBA): unas 165 de
-/// 16:9 a 600 px. Las capturas que no caben se quedan con el paisaje en la
-/// rejilla (el visor las abre igual, con la imagen completa).
+/// 16:9 a 600 px. Al pasar del tope, las más viejas (la lista va de nueva a
+/// vieja) se quedan con el paisaje en la rejilla para que quepan las nuevas
+/// (el visor las abre igual, con la imagen completa).
 pub const THUMBS_MAX_BYTES: usize = 128 << 20;
+/// Bytes (RGBA) de una miniatura.
+fn thumb_cost(img: &Image) -> usize {
+    let size = img.size();
+    size.width as usize * size.height as usize * 4
+}
 /// Ancho máximo de la imagen del visor (0 = la original).
 pub const FULL_WIDTH: u32 = 0;
 
@@ -93,10 +99,11 @@ pub struct Screenshots {
     items: Rc<VecModel<ShotItem>>,
     /// Miniaturas ya decodificadas, con tope de [`THUMBS_MAX_BYTES`] en total
     /// (la lista las tiene vivas, así que el tope se aplica al aceptarlas:
-    /// una que no cabe no se guarda ni se vuelve a pedir).
+    /// para que quepa una se sueltan las de capturas más viejas, y si ni así
+    /// cabe no se guarda; ninguna suelta se vuelve a pedir).
     thumbs: RefCell<HashMap<PathBuf, Image>>,
     thumbs_bytes: Cell<usize>,
-    /// Miniaturas que no cupieron: se quedan con el paisaje.
+    /// Miniaturas que no cupieron o se soltaron: se quedan con el paisaje.
     no_caben: RefCell<HashSet<PathBuf>>,
     pending: RefCell<HashSet<(PathBuf, u32)>>,
     /// Tamaño de una celda (paisajes de reserva).
@@ -228,6 +235,7 @@ impl Screenshots {
             Ok(list) => {
                 st.set_error("".into());
                 st.set_error_detail("".into());
+                self.forget_gone(&list);
                 *self.list.borrow_mut() = list;
                 self.follow_viewing(&st);
                 self.refresh();
@@ -240,6 +248,48 @@ impl Screenshots {
         }
         // Sin capturas (o sin nada nuevo que pedir) no llegará ninguna miniatura.
         self.stamp_loaded();
+    }
+
+    /// Suelta las miniaturas de las capturas que ya no están en `list`
+    /// (borradas desde fuera del launcher): sus bytes dejan de contar.
+    fn forget_gone(&self, list: &[ScreenshotInfo]) {
+        let alive: HashSet<&Path> = list.iter().map(|s| s.path.as_path()).collect();
+        let mut bytes = self.thumbs_bytes.get();
+        self.thumbs.borrow_mut().retain(|p, img| {
+            let keep = alive.contains(p.as_path());
+            if !keep {
+                bytes -= thumb_cost(img);
+            }
+            keep
+        });
+        self.thumbs_bytes.set(bytes);
+        self.no_caben.borrow_mut().retain(|p| alive.contains(p.as_path()));
+    }
+
+    /// Suelta miniaturas de capturas más viejas que la de la fila `i` hasta
+    /// liberar `excess` bytes, empezando por la más vieja (sus filas vuelven al
+    /// paisaje). `None` si ni soltándolas todas cabe (no suelta ninguna);
+    /// `Some(true)` si soltó alguna.
+    fn make_room(&self, i: usize, excess: usize) -> Option<bool> {
+        let mut older: Vec<(usize, PathBuf, usize)> = {
+            let thumbs = self.thumbs.borrow();
+            self.list.borrow().iter().enumerate().skip(i + 1).filter_map(|(at, s)| thumbs.get(&s.path).map(|img| (at, s.path.clone(), thumb_cost(img)))).collect()
+        };
+        if older.iter().map(|o| o.2).sum::<usize>() < excess {
+            return None;
+        }
+        older.sort_by_key(|o| std::cmp::Reverse(o.0));
+        let mut freed = 0;
+        for (_, p, cost) in older {
+            if freed >= excess {
+                break;
+            }
+            self.thumbs.borrow_mut().remove(&p);
+            self.no_caben.borrow_mut().insert(p);
+            freed += cost;
+        }
+        self.thumbs_bytes.set(self.thumbs_bytes.get() - freed);
+        Some(freed > 0)
     }
 
     /// Copia la lista a la UI y pide las miniaturas que falten.
@@ -290,19 +340,25 @@ impl Screenshots {
         let img = Image::from_rgba8(px);
         if max_width == THUMB_WIDTH {
             let Some(i) = self.list.borrow().iter().position(|s| s.path == path) else { return };
-            let size = img.size();
-            let cost = size.width as usize * size.height as usize * 4;
-            let old = self.thumbs.borrow().get(path).map_or(0, |i| i.size().width as usize * i.size().height as usize * 4);
-            if self.thumbs_bytes.get() - old + cost > THUMBS_MAX_BYTES {
-                self.no_caben.borrow_mut().insert(path.to_owned());
-                self.stamp_loaded();
-                return;
+            let cost = thumb_cost(&img);
+            let old = self.thumbs.borrow().get(path).map_or(0, thumb_cost);
+            let used = self.thumbs_bytes.get() - old;
+            let mut evicted = false;
+            if used + cost > THUMBS_MAX_BYTES {
+                match self.make_room(i, used + cost - THUMBS_MAX_BYTES) {
+                    Some(any) => evicted = any,
+                    None => {
+                        self.no_caben.borrow_mut().insert(path.to_owned());
+                        self.stamp_loaded();
+                        return;
+                    }
+                }
             }
             self.thumbs_bytes.set(self.thumbs_bytes.get() - old + cost);
             self.thumbs.borrow_mut().insert(path.to_owned(), img.clone());
             // Solo cambia la imagen de su fila (no hace falta rehacer toda la lista).
             match self.items.row_data(i) {
-                Some(mut row) if self.items.row_count() == self.list.borrow().len() => {
+                Some(mut row) if !evicted && self.items.row_count() == self.list.borrow().len() => {
                     row.image = img;
                     self.items.set_row_data(i, row);
                 }
@@ -378,8 +434,7 @@ impl Screenshots {
         let Some(index) = self.list.borrow().iter().position(|s| s.file == file) else { return };
         let removed = self.list.borrow_mut().remove(index);
         if let Some(img) = self.thumbs.borrow_mut().remove(&removed.path) {
-            let size = img.size();
-            self.thumbs_bytes.set(self.thumbs_bytes.get() - size.width as usize * size.height as usize * 4);
+            self.thumbs_bytes.set(self.thumbs_bytes.get() - thumb_cost(&img));
         }
         self.no_caben.borrow_mut().remove(&removed.path);
         let left = self.list.borrow().len();

@@ -1,6 +1,8 @@
 //! Las miniaturas de la pestaña Capturas no pasan de un tope de bytes por
 //! muchas capturas que haya: 1000 de 16:9 a 600 px eran unos 800 MB. Las que
-//! no caben se quedan con el paisaje y no se vuelven a pedir.
+//! no caben se quedan con el paisaje y no se vuelven a pedir. Una captura
+//! nueva siempre tiene miniatura: al pasar del tope se sueltan las de las más
+//! viejas. Las de capturas borradas desde fuera dejan de contar.
 //!
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
@@ -49,6 +51,34 @@ fn bytes_de_miniaturas(ui: &MainWindow) -> (usize, usize) {
         }
     }
     (n, bytes)
+}
+
+/// Capturas con miniatura en la rejilla y si son justo las primeras filas
+/// (la lista va de la más nueva a la más vieja).
+fn miniaturas_en_prefijo(ui: &MainWindow) -> (usize, bool) {
+    let items = ui.global::<ScreenshotsState>().get_items();
+    let con: Vec<bool> = items
+        .iter()
+        .map(|it| it.image.size().width == THUMB_WIDTH)
+        .collect();
+    let n = con.iter().filter(|c| **c).count();
+    (n, con[..n].iter().all(|c| *c))
+}
+
+fn n_pedidas(rec: &Recorder) -> usize {
+    rec.take()
+        .iter()
+        .filter(|c| c.starts_with("image "))
+        .count()
+}
+
+fn nueva(i: usize) -> ScreenshotInfo {
+    ScreenshotInfo {
+        file: format!("nueva-{i}.png"),
+        path: PathBuf::from(format!("/tmp/shard-test/screenshots/nueva-{i}.png")),
+        size: 2_000_000,
+        modified: Some(fixtures::NOW + 60 + i as i64),
+    }
 }
 
 #[test]
@@ -118,17 +148,66 @@ fn las_miniaturas_de_las_capturas_tienen_tope() {
         rec.take().iter().all(|c| !c.starts_with("image ")),
         "no se vuelve a pedir lo que no cupo"
     );
+
+    // Llega una captura nueva con el tope lleno: su miniatura entra y se
+    // suelta la de la más vieja que la tenía (vuelve al paisaje).
+    let mut actual = lista.clone();
+    actual.insert(0, nueva(0));
+    shots.listed(ID, Ok(actual.clone()));
+    assert_eq!(n_pedidas(&rec), 1, "solo se pide la miniatura de la nueva");
+    shots.image_loaded(
+        &actual[0].path,
+        THUMB_WIDTH,
+        Some(Pixels::new(THUMB_WIDTH, 400)),
+    );
+    let items = ui.global::<ScreenshotsState>().get_items();
+    assert_eq!(
+        items.row_data(0).unwrap().image.size().width,
+        THUMB_WIDTH,
+        "la captura nueva tiene miniatura"
+    );
+    let (n_nueva, bytes) = bytes_de_miniaturas(&ui);
+    assert!(bytes <= THUMBS_MAX_BYTES, "{bytes} bytes sobre el tope");
+    assert_eq!(n_nueva, n, "entra una y sale una");
+    assert_eq!(
+        miniaturas_en_prefijo(&ui),
+        (n, true),
+        "las que muestran el paisaje son las más viejas"
+    );
+    assert_eq!(n_pedidas(&rec), 0, "la soltada no se vuelve a pedir");
+
     shots.deleted(ID, &lista[0].file, Ok(()));
-    let pedidas = rec
+    let pedidas_tras_borrar = rec
         .take()
         .iter()
         .filter(|c| c.starts_with("image "))
         .count();
     assert_eq!(
-        pedidas, 0,
-        "tras borrar una captura se piden de nuevo {pedidas} que no cupieron"
+        pedidas_tras_borrar, 0,
+        "tras borrar una captura se piden de nuevo {pedidas_tras_borrar} que no cupieron"
     );
     let (n2, bytes) = bytes_de_miniaturas(&ui);
     assert!(bytes <= THUMBS_MAX_BYTES);
     assert_eq!(n2, n - 1, "se va la borrada y no entra ninguna otra");
+
+    // Se borran 10 capturas con miniatura desde fuera y llegan 3 nuevas: los
+    // bytes de las borradas no cuentan, así que no se suelta ninguna más.
+    let mut restantes = actual.clone();
+    restantes.remove(1); // la que se borró desde el launcher
+    restantes.drain(1..11);
+    let mut con_nuevas = vec![nueva(3), nueva(2), nueva(1)];
+    con_nuevas.extend(restantes);
+    shots.listed(ID, Ok(con_nuevas.clone()));
+    assert_eq!(n_pedidas(&rec), 3, "se piden las 3 nuevas");
+    for s in &con_nuevas[..3] {
+        shots.image_loaded(&s.path, THUMB_WIDTH, Some(Pixels::new(THUMB_WIDTH, 400)));
+    }
+    let (n3, bytes) = bytes_de_miniaturas(&ui);
+    assert!(bytes <= THUMBS_MAX_BYTES);
+    assert_eq!(
+        n3,
+        n2 - 10 + 3,
+        "las borradas desde fuera ya no ocupan tope"
+    );
+    assert_eq!(miniaturas_en_prefijo(&ui), (n3, true));
 }
