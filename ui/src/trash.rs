@@ -61,8 +61,8 @@ pub enum Busy {
 
 /// Lo que el diálogo pide fuera de la UI.
 pub trait TrashActions {
-    /// → [`Trash::listed`].
-    fn list(&self);
+    /// → [`Trash::listed_seq`] con el mismo `seq`.
+    fn list(&self, seq: u64);
     /// Recupera, recarga la lista de instancias y → [`Trash::restored`].
     fn restore(&self, trash_id: &str);
     /// Borra una a una (para en el primer error) → [`Trash::purged`].
@@ -101,6 +101,10 @@ struct State {
     /// curso: un resultado tardío no cierra ni navega desde otra apertura.
     session: u64,
     busy_session: u64,
+    /// Número de la última lectura de la lista pedida: solo su respuesta se
+    /// pinta, las anteriores (que pudieron leer antes de un borrado) se
+    /// descartan, lleguen cuando lleguen.
+    list_seq: u64,
 }
 
 pub struct Trash {
@@ -119,7 +123,7 @@ impl Trash {
             shell,
             actions,
             now,
-            state: RefCell::new(State { open: false, list: List::Loading, busy: None, confirm: None, session: 0, busy_session: 0 }),
+            state: RefCell::new(State { open: false, list: List::Loading, busy: None, confirm: None, session: 0, busy_session: 0, list_seq: 0 }),
         });
         TRASH.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<TrashState>();
@@ -153,8 +157,18 @@ impl Trash {
             s.confirm = None;
             s.session += 1;
         }
-        self.actions.list();
+        self.request_list();
         self.refresh();
+    }
+
+    /// Pide la lista otra vez. Solo vale la última respuesta pedida.
+    fn request_list(&self) {
+        let seq = {
+            let mut s = self.state.borrow_mut();
+            s.list_seq += 1;
+            s.list_seq
+        };
+        self.actions.list(seq);
     }
 
     pub fn close(&self) {
@@ -165,8 +179,21 @@ impl Trash {
         self.refresh();
     }
 
+    /// [`Self::listed_seq`] con la última lectura pedida.
     pub fn listed(&self, r: Result<Vec<Trashed>, Failure>) {
-        self.state.borrow_mut().list = r.map_or_else(List::Failed, List::Ready);
+        let seq = self.state.borrow().list_seq;
+        self.listed_seq(seq, r);
+    }
+
+    /// Resultado de [`TrashActions::list`], con el `seq` de su petición: si ya
+    /// se pidió otra lectura, esta respuesta no vale.
+    pub fn listed_seq(&self, seq: u64, r: Result<Vec<Trashed>, Failure>) {
+        let mut s = self.state.borrow_mut();
+        if seq != s.list_seq {
+            return;
+        }
+        s.list = r.map_or_else(List::Failed, List::Ready);
+        drop(s);
         self.refresh();
     }
 
@@ -244,7 +271,7 @@ impl Trash {
             self.shell.toast(&f.message, true);
         }
         if self.is_open() {
-            self.actions.list();
+            self.request_list();
         }
         self.refresh();
     }
@@ -302,11 +329,11 @@ fn item(t: &Trashed, now: i64, busy: Option<&Busy>) -> TrashItem {
 pub struct CoreTrash(pub Backend);
 
 impl TrashActions for CoreTrash {
-    fn list(&self) {
+    fn list(&self, seq: u64) {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
             let r = core.list_trash().await.map(|l| l.into_iter().map(Trashed::from).collect());
-            post(move |t| t.listed(r.map_err(|e| Failure::new(&t.lang(), &e))));
+            post(move |t| t.listed_seq(seq, r.map_err(|e| Failure::new(&t.lang(), &e))));
         });
     }
 
@@ -340,7 +367,7 @@ impl TrashActions for CoreTrash {
 }
 
 impl TrashActions for crate::fixtures::Recorder {
-    fn list(&self) {
+    fn list(&self, _: u64) {
         self.push("trash".into());
     }
     fn restore(&self, trash_id: &str) {
