@@ -12,6 +12,12 @@ use crate::Result;
 pub enum Event {
     Progress {
         task_id: u64,
+        /// Instancia a la que pertenece la tarea, si se sabe (p. ej. el
+        /// lanzamiento que descarga librerías, assets o Java). Con dos
+        /// lanzamientos a la vez permite repartir el progreso sin adivinar.
+        /// Se omite del JSON cuando no hay.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
         stage: String,
         done: u64,
         total: u64,
@@ -161,6 +167,39 @@ mod tests {
         assert_eq!(cerradas[0], (1, true, None));
         assert_eq!((cerradas[1].0, cerradas[1].1), (2, false));
         assert!(cerradas[1].2.as_deref().unwrap().contains("roto"));
+    }
+
+    fn progreso(owner: Option<&str>) -> serde_json::Value {
+        serde_json::to_value(Event::Progress {
+            task_id: 3,
+            owner: owner.map(str::to_owned),
+            stage: "assets".into(),
+            done: 1,
+            total: 4,
+            unit: ProgressUnit::Files,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn el_json_del_progreso_sin_dueno_no_trae_el_campo() {
+        // Lo que ya leían los consumidores: ni un campo más ni uno menos.
+        assert_eq!(
+            progreso(None),
+            serde_json::json!({
+                "type": "progress", "task_id": 3, "stage": "assets",
+                "done": 1, "total": 4, "unit": "files"
+            })
+        );
+    }
+
+    #[test]
+    fn el_json_del_progreso_con_dueno_solo_suma_owner() {
+        let mut con = progreso(Some("survival"));
+        assert_eq!(con["owner"], "survival");
+        // Quitado `owner`, es el mismo documento: quien no lo conoce lo ignora.
+        con.as_object_mut().unwrap().remove("owner");
+        assert_eq!(con, progreso(None));
     }
 
     #[test]

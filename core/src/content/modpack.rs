@@ -977,6 +977,7 @@ impl Content {
             move |done, total| {
                 events.emit(Event::Progress {
                     task_id,
+                    owner: None,
                     stage: "modpack".into(),
                     done,
                     total,

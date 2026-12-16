@@ -281,6 +281,7 @@ impl Progress {
         if done / 64 != (done - n) / 64 || done >= self.total {
             self.events.emit(Event::Progress {
                 task_id: self.task_id,
+                owner: None,
                 stage: "import".into(),
                 done,
                 total: self.total.max(done),

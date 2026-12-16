@@ -184,6 +184,7 @@ impl UiEvent {
                 done,
                 total,
                 unit,
+                ..
             } => UiEvent::Progress {
                 task_id,
                 stage,

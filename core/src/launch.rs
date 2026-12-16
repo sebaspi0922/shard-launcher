@@ -338,7 +338,9 @@ impl Core {
         } else {
             Verify::Size
         };
-        let installed = self.install_version(&version_id, verify).await?;
+        let installed = self
+            .install_version_de(Some(&instance.id), &version_id, verify)
+            .await?;
 
         let game_dir = self.instance_game_dir(&instance.id)?;
         tokio::fs::create_dir_all(&game_dir)
@@ -350,7 +352,7 @@ impl Core {
         let major = installed.version.java_major();
         let java = match &instance.java.path {
             Some(p) => p.clone(),
-            None => self.java_for(major).await?,
+            None => self.java_for(major, Some(&instance.id)).await?,
         };
 
         let server = opts.server.as_deref().map(parse_server).transpose()?;
@@ -436,14 +438,16 @@ impl Core {
     }
 
     /// Java para una versión mayor: la encuentra o, con red, la instala.
-    pub(crate) async fn java_for(&self, major: u32) -> Result<PathBuf> {
+    ///
+    /// `owner` es la instancia que la pide, para el progreso de la descarga.
+    pub(crate) async fn java_for(&self, major: u32, owner: Option<&str>) -> Result<PathBuf> {
         if let Some(found) = self.find_java(major).await? {
             return Ok(found.path);
         }
         if self.http().is_offline() {
             return Err(Error::JavaRequired { major });
         }
-        Ok(self.ensure_java(major).await?.path)
+        Ok(self.install_java_para(owner, major).await?.path)
     }
 
     pub async fn running_games(&self) -> Vec<GameInfo> {
@@ -506,7 +510,10 @@ impl Core {
         // sin hacer esperar a este lanzamiento.
         // Va antes de abrir el juego: su `latest.log` nuevo falsearía el final
         // estimado.
-        if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
+        if let Err(e) = self
+            .reconcile_instances(std::slice::from_ref(&instance.id))
+            .await
+        {
             tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
         }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
@@ -618,7 +625,8 @@ impl Core {
             let code = child.wait().await.ok().and_then(|s| s.code());
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
-            core.end_watched_session(&instance_id, pid, started_at, seconds).await;
+            core.end_watched_session(&instance_id, pid, started_at, seconds)
+                .await;
             core.inner.games.lock().await.remove(&game_id);
             if crash_report.is_some() || code.is_some_and(|c| c != 0) {
                 core.inner.events.emit(Event::GameCrashed {
@@ -1122,8 +1130,12 @@ mod tests {
 
     #[test]
     fn substitute_casos_borde() {
-        let vars: HashMap<&str, String> =
-            [("a", "1".to_owned()), ("b", "2".to_owned()), ("vacia", String::new())].into();
+        let vars: HashMap<&str, String> = [
+            ("a", "1".to_owned()),
+            ("b", "2".to_owned()),
+            ("vacia", String::new()),
+        ]
+        .into();
         // Adyacentes y vacías.
         assert_eq!(substitute("${a}${b}", &vars), "12");
         assert_eq!(substitute("x${vacia}y", &vars), "xy");
@@ -1198,7 +1210,11 @@ mod tests {
         assert!(!quedan.contains(&"launch-1000000000.log".to_owned()));
         assert!(!quedan.contains(&"launch-1000000002.log".to_owned()));
         assert!(quedan.contains(&"launch-1000000011.log".to_owned()));
-        assert!(quedan.iter().any(|n| std::fs::read_to_string(dir.join(n)).unwrap() == "último"));
+        assert!(
+            quedan
+                .iter()
+                .any(|n| std::fs::read_to_string(dir.join(n)).unwrap() == "último")
+        );
         assert!(dir.join("otro.txt").exists());
         assert_eq!(std::fs::read_to_string(dir.join("latest.log")).unwrap(), "");
     }
@@ -1218,10 +1234,16 @@ mod tests {
         let quedan = launch_logs(dir);
         assert_eq!(quedan.len(), KEPT_LOGS);
         for n in ["", "-1", "-2"] {
-            assert!(!quedan.contains(&format!("launch-1000000000{n}.log")), "{n} debía borrarse");
+            assert!(
+                !quedan.contains(&format!("launch-1000000000{n}.log")),
+                "{n} debía borrarse"
+            );
         }
         for n in 3..=11 {
-            assert!(quedan.contains(&format!("launch-1000000000-{n}.log")), "-{n} debía quedarse");
+            assert!(
+                quedan.contains(&format!("launch-1000000000-{n}.log")),
+                "-{n} debía quedarse"
+            );
         }
     }
 
@@ -1240,8 +1262,14 @@ mod tests {
         open_new_log(dir).await.unwrap();
         assert_eq!(launch_logs(dir).len(), KEPT_LOGS + 2);
         assert!(dir.join("launch-1000000000.log").exists());
-        assert_eq!(std::fs::read_to_string(dir.join("launch-notas.txt")).unwrap(), "ajeno");
-        assert_eq!(std::fs::read_to_string(dir.join("launch-x.log")).unwrap(), "ajeno");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("launch-notas.txt")).unwrap(),
+            "ajeno"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("launch-x.log")).unwrap(),
+            "ajeno"
+        );
     }
 
     #[tokio::test]
@@ -1272,8 +1300,13 @@ mod props {
 
     /// Nombres que empiezan por `launch-` pero no son un log de lanzamiento.
     const AJENOS: [&str; 7] = [
-        "launch-notas.txt", "launch-x.log", "launch-.log", "launch--1.log",
-        "launch-1000000000-a.log", "launch-1000000000-1-2.log", "launch-1000000000.log.bak",
+        "launch-notas.txt",
+        "launch-x.log",
+        "launch-.log",
+        "launch--1.log",
+        "launch-1000000000-a.log",
+        "launch-1000000000-1-2.log",
+        "launch-1000000000.log.bak",
     ];
 
     /// Entrega los bytes en trozos de los tamaños dados (rotando), como un pipe.

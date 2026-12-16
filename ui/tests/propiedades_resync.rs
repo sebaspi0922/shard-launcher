@@ -72,7 +72,7 @@ fn apply(l: &mut Launches, op: &Op) {
         }
         Op::Progress(i, t) => {
             let _ = i;
-            l.on_event(&Event::Progress { task_id: *t, stage: "assets".into(), done: 1, total: 9, unit: ProgressUnit::Files });
+            l.on_event(&Event::Progress { task_id: *t, owner: None, stage: "assets".into(), done: 1, total: 9, unit: ProgressUnit::Files });
         }
         Op::TaskFinished(t) => {
             l.on_event(&Event::TaskFinished { task_id: *t, ok: true, message: None });
