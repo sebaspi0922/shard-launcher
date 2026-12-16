@@ -204,10 +204,20 @@ impl crate::launcher::Core {
         self.content().identify_and_fix(instance, dry_run).await
     }
 
-    /// Lo que «Deshacer» devolvería, si hay algo.
+    /// Lo que «Deshacer» devolvería, si hay algo. Si el backup al que volvería
+    /// ya no existe (se borró, o lo quitó la retención), no hay nada que
+    /// deshacer: se quita la anotación y da `None`.
     pub async fn doctor_undo_info(&self, instance: &str) -> Result<Option<UndoInfo>> {
         let inst = self.find_instance(instance).await?;
-        read_json(&self.instance_dir(&inst.id)?.join(UNDO_FILE)).await
+        let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
+        let Some(info) = read_json::<UndoInfo>(&path).await? else {
+            return Ok(None);
+        };
+        if self.has_backup(&inst.id, &info.backup_id).await? {
+            return Ok(Some(info));
+        }
+        forget_undo(&path).await?;
+        Ok(None)
     }
 
     /// Vuelve la instancia al backup previo al último «Identificar y arreglar».
@@ -217,12 +227,38 @@ impl crate::launcher::Core {
         let info: UndoInfo = read_json(&path).await?.ok_or_else(|| {
             Error::InvalidInput("no hay ningún arreglo del doctor que deshacer".into())
         })?;
-        let report = self
+        let report = match self
             .restore_backup(&inst.id, &info.backup_id, RestoreMode::Full)
-            .await?;
-        tokio::fs::remove_file(&path)
             .await
-            .map_err(|e| Error::io(&path, e))?;
+        {
+            Ok(report) => report,
+            Err(e) => {
+                // Sin su backup el botón fallaría siempre: se quita. Otros
+                // errores (instancia en marcha, disco…) se pueden reintentar.
+                if !self.has_backup(&inst.id, &info.backup_id).await? {
+                    forget_undo(&path).await?;
+                }
+                return Err(e);
+            }
+        };
+        forget_undo(&path).await?;
         Ok(report)
+    }
+
+    async fn has_backup(&self, instance_id: &str, backup_id: &str) -> Result<bool> {
+        Ok(self
+            .list_backups(instance_id)
+            .await?
+            .iter()
+            .any(|b| b.id == backup_id))
+    }
+}
+
+/// Borra `doctor-undo.json`; que ya no esté no es un error.
+async fn forget_undo(path: &std::path::Path) -> Result<()> {
+    match tokio::fs::remove_file(path).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io(path, e)),
     }
 }
