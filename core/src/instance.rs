@@ -686,27 +686,31 @@ impl Core {
         // (Windows, macOS) y no coincidiría con el de la partida vigilada.
         let id = instance.id.as_str();
         self.ensure_instance_stopped(id).await?;
+        let from = self.instance_dir(id)?;
+        // Un enlace en la papelera no se puede recuperar (relativo, ni se lista; absoluto,
+        // falla al restaurar): se rechaza antes de tocar nada. La original no se toca.
+        if tokio::fs::symlink_metadata(&from)
+            .await
+            .map_err(|e| Error::io(&from, e))?
+            .file_type()
+            .is_symlink()
+        {
+            return Err(Error::InvalidInput(format!(
+                "la instancia «{id}» es un enlace simbólico y no se puede borrar: quita el enlace a mano"
+            )));
+        }
         let now = now_secs();
         let trash = self.paths().trash_dir();
         tokio::fs::create_dir_all(&trash)
             .await
             .map_err(|e| Error::io(&trash, e))?;
-        let from = self.instance_dir(id)?;
         // El JSON de la papelera lleva el id de la carpeta: el de una copia a mano trae
         // el de la original y `restore_instance` la devolvería con ese. Solo se reescribe
         // si difiere (un borrado normal deja el archivo tal cual, byte a byte) y se cambia
         // solo el campo `id`, sin pasar por `Instance`, para no perder campos que esta
         // versión no conoce. Se escribe antes de mover: si falla, no se movió nada.
-        // Si la carpeta es un enlace, el JSON es el de la carpeta a la que apunta (otra
-        // instancia): no se toca, y a la papelera solo va el enlace.
         let json = from.join("instance.json");
-        let es_enlace = tokio::fs::symlink_metadata(&from)
-            .await
-            .map_err(|e| Error::io(&from, e))?
-            .file_type()
-            .is_symlink();
-        if !es_enlace
-            && let Some(mut crudo) = read_json::<serde_json::Value>(&json).await?
+        if let Some(mut crudo) = read_json::<serde_json::Value>(&json).await?
             && crudo.get("id").and_then(|v| v.as_str()) != Some(instance.id.as_str())
             && let Some(obj) = crudo.as_object_mut()
         {
@@ -2142,29 +2146,34 @@ mod tests {
         comprobar_ids(&core).await;
     }
 
-    /// Borrar un enlace a otra instancia no reescribe el `instance.json` de la original
-    /// a través de él: el JSON de `survival` sigue con `"id": "survival"` (una versión
-    /// anterior de Shard lo vería roto) y la instancia sigue ahí, intacta.
+    /// Una instancia que es un enlace (relativo o absoluto) no se borra: en la papelera
+    /// no se podría recuperar. Error claro y nada cambia: ni el enlace, ni la papelera,
+    /// ni el JSON ni la carpeta de la original.
     #[cfg(unix)]
     #[tokio::test]
-    async fn borrar_un_enlace_no_toca_el_json_de_la_original() {
+    async fn borrar_un_enlace_se_rechaza_y_no_cambia_nada() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         nueva(&core, "Survival").await;
         let instances = core.paths().instances_dir();
         let json = instances.join("survival/instance.json");
         let antes = std::fs::read_to_string(&json).unwrap();
-        std::os::unix::fs::symlink("survival", instances.join("alias")).unwrap();
-        core.delete_instance("alias").await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&json).unwrap(),
-            antes,
-            "se reescribió el JSON de la original"
-        );
-        assert!(std::fs::symlink_metadata(instances.join("alias")).is_err());
-        assert_eq!(carpetas(&core), ["survival"]);
+        let absoluto = instances.join("survival");
+        std::os::unix::fs::symlink("survival", instances.join("relativo")).unwrap();
+        std::os::unix::fs::symlink(&absoluto, instances.join("absoluto")).unwrap();
+        for alias in ["relativo", "absoluto"] {
+            let e = core.delete_instance(alias).await.unwrap_err();
+            assert_eq!(e.kind(), "invalid_input", "{e}");
+            assert!(e.to_string().contains("enlace simbólico"), "{e}");
+            assert!(std::fs::symlink_metadata(instances.join(alias)).is_ok());
+        }
+        assert_eq!(std::fs::read_to_string(&json).unwrap(), antes);
+        assert!(core.list_trash().await.unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(core.paths().trash_dir()).map_or(0, |d| d.count()), 0);
         assert_eq!(core.get_instance("survival").await.unwrap().id, "survival");
-        comprobar_ids(&core).await;
+        // Una carpeta normal se borra como siempre.
+        core.delete_instance("survival").await.unwrap();
+        assert_eq!(core.list_trash().await.unwrap().len(), 1);
     }
 
     /// Actualizar por un enlace cambia los datos (son los mismos) pero no escribe el id
