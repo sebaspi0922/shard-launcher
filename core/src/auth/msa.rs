@@ -4,7 +4,6 @@
 //! se ejecuta en una tarea para conservar los dos pasos de la API de Shard.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use minecraft_auth::Error as SisuError;
 use minecraft_auth::java::JavaAuthManager;
@@ -227,10 +226,7 @@ fn first_line(s: &str) -> String {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("el reloj del sistema es anterior al epoch")
-        .as_millis() as i64
+    crate::fsutil::now_secs().saturating_mul(1000)
 }
 
 #[cfg(test)]
