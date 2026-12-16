@@ -301,6 +301,14 @@ fn ajustes(a: &App) {
     assert_eq!(st.get_update_description(), "Buscando…");
     a.ctl.update_checked(None, true);
     assert_eq!(st.get_update_description(), format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION")));
+    // Con la actualización instalada («Listo») «Buscar» no consulta ni cambia el estado.
+    a.ctl.update_installed(Ok("/x/Shard.AppImage".into()));
+    let listo = st.get_update_description();
+    assert!(!a.ctl.update_checking());
+    assert!(!st.get_update_checking());
+    assert_eq!(st.get_update_description(), listo);
+    a.ctl.update_checked(None, true);
+    assert_eq!(st.get_update_description(), listo);
 
     // Un guardado fallido avisa.
     a.settings.saved(99, Err(Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "x".into() }));

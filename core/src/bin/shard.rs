@@ -155,7 +155,8 @@ enum Command {
     Horizon(HorizonCmd),
     /// Busca una versión nueva de la app en el manifiesto de releases.
     Update {
-        /// Versión con la que comparar (por defecto, la del núcleo).
+        /// Versión con la que comparar (por defecto, la del núcleo). Una menor
+        /// que la del núcleo no cuenta: nunca se ofrece ni instala una bajada.
         #[arg(long)]
         current: Option<String>,
         /// Con un AppImage (variable `APPIMAGE`), la descarga, verifica e instala.

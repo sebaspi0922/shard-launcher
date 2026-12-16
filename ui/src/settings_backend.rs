@@ -220,8 +220,13 @@ impl SettingsActions for CoreSettings {
 
     fn check_update(&self) {
         let b = self.backend.clone();
-        crate::backend::post(|c| c.update_checking());
-        self.backend.rt.spawn(async move { b.check_update(true).await });
+        // En Instalando o Listo no se consulta: el resultado se descartaría.
+        crate::backend::post(move |c| {
+            if c.update_checking() {
+                let rt = b.rt.clone();
+                rt.spawn(async move { b.check_update(true).await });
+            }
+        });
     }
 }
 

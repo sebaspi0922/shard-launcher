@@ -645,10 +645,20 @@ impl Controller {
         accepted
     }
 
-    /// Consulta manual en marcha («Buscando…»).
-    pub fn update_checking(&self) {
-        self.update.borrow_mut().status = UpdateStatus::Checking;
+    /// Consulta manual en marcha («Buscando…»). `false` si no hay que
+    /// consultar: con una instalación en marcha o lista `checked` descartaría
+    /// la respuesta, así que ni se pide y el estado sigue como estaba.
+    pub fn update_checking(&self) -> bool {
+        let consulta = {
+            let mut u = self.update.borrow_mut();
+            let consulta = !matches!(u.status, UpdateStatus::Installing | UpdateStatus::Ready);
+            if consulta {
+                u.status = UpdateStatus::Checking;
+            }
+            consulta
+        };
         self.refresh_notices();
+        consulta
     }
 
     pub fn update_check_failed(&self, error: (String, String), manual: bool) {
