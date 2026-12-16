@@ -330,20 +330,26 @@ impl Core {
             .ok_or_else(|| Error::InvalidInput("índice de assets ausente".into()))?;
 
         let objects = root.join("objects");
-        let tasks: Vec<DownloadTask> = index
-            .objects
-            .values()
-            .filter(|o| is_object_hash(&o.hash))
-            .map(|o| {
-                let prefix = &o.hash[..2];
-                DownloadTask {
-                    url: format!("{RESOURCES_URL}/{prefix}/{}", o.hash),
-                    dest: objects.join(prefix).join(&o.hash),
-                    sha1: Some(o.hash.clone()),
-                    size: Some(o.size),
-                }
-            })
-            .collect();
+        // Son ~4 000 en cada lanzamiento: la URL y la ruta se arman de una vez,
+        // con su tamaño, sin pasar por `format!` ni por rutas intermedias.
+        let mut tasks = Vec::with_capacity(index.objects.len());
+        for o in index.objects.values().filter(|o| is_object_hash(&o.hash)) {
+            let prefix = &o.hash[..2];
+            let mut url =
+                String::with_capacity(RESOURCES_URL.len() + 2 + prefix.len() + o.hash.len());
+            url.extend([RESOURCES_URL, "/", prefix, "/", &o.hash]);
+            let mut dest =
+                PathBuf::with_capacity(objects.as_os_str().len() + 2 + prefix.len() + o.hash.len());
+            dest.push(&objects);
+            dest.push(prefix);
+            dest.push(&o.hash);
+            tasks.push(DownloadTask {
+                url,
+                dest,
+                sha1: Some(o.hash.clone()),
+                size: Some(o.size),
+            });
+        }
         let events = self.inner.events.clone();
         download_all(
             self.http(),
@@ -540,6 +546,29 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
         std::io::copy(&mut entry, &mut f).map_err(|e| Error::io(&out, e))?;
     }
     Ok(())
+}
+
+/// `fuzz_json_red`: un índice de assets cualquiera. Las rutas que se arman con
+/// sus hashes y nombres quedan dentro de `objects/` y de la carpeta virtual.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn indice_de_assets_para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{leer, unida_en_base};
+
+    let Some(index) = leer::<AssetIndex>(bytes, "índice de assets") else {
+        return;
+    };
+    let objects = Path::new("objects");
+    for (name, obj) in &index.objects {
+        if is_object_hash(&obj.hash) {
+            let dest = objects.join(&obj.hash[..2]).join(&obj.hash);
+            assert_eq!(
+                dest.components().count(),
+                3,
+                "objeto fuera de objects/: {dest:?}"
+            );
+        }
+        unida_en_base(Path::new("virtual/id"), name);
+    }
 }
 
 #[cfg(test)]

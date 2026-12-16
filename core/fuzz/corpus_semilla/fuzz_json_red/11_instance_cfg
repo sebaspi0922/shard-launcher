@@ -1,0 +1,11 @@
+[General]
+name="Mi instancia"
+OverrideMemory=true
+MaxMemAlloc=4096
+OverrideJavaArgs=true
+JvmArgs=-Xmx2G -XX:+UseG1GC
+OverrideWindow=true
+MinecraftWinWidth=854
+MinecraftWinHeight=480
+lastLaunchTime=1700000000000
+totalTimePlayed=3600

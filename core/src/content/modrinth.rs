@@ -2,10 +2,15 @@
 //! La URL base es inyectable para poder probarlo contra un servidor simulado.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::Semaphore;
 
 use super::types::{
     ContentKind, ContentQuery, ContentVersion, Dependency, DependencyKind, Page, ProjectHit,
@@ -23,18 +28,27 @@ const TTL_VERSIONS: Duration = Duration::from_secs(2 * 60);
 const TTL_VERSION: Duration = Duration::from_secs(24 * 3600);
 /// Máximo de resultados por página que admite la API.
 const MAX_LIMIT: u32 = 100;
+/// Peticiones de lotes (proyectos y SHA-1) que el núcleo tiene a la vez contra
+/// una misma URL base: el tope por pestaña que pide Modrinth a quien pide en
+/// paralelo.
+pub(crate) const MAX_EN_PARALELO: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct Modrinth {
     http: Http,
     base: String,
+    /// Compartido con todos los clientes del mismo `Core` y la misma URL base
+    /// (ver `Core::turnos_modrinth`): la pestaña abre iconos y versiones nuevas
+    /// con `core.content()` distintos y entre los dos no pasan de `MAX_EN_PARALELO`.
+    turnos: Arc<Semaphore>,
 }
 
 impl Modrinth {
-    pub fn new(http: Http, base: impl Into<String>) -> Self {
+    pub fn new(http: Http, base: impl Into<String>, turnos: Arc<Semaphore>) -> Self {
         Self {
             http,
             base: base.into().trim_end_matches('/').to_owned(),
+            turnos,
         }
     }
 
@@ -86,8 +100,24 @@ impl Modrinth {
             &["projects"],
             &[("ids", json!(ids).to_string())],
         )?;
+        let _turno = self.turnos.acquire().await;
         let raw: Vec<RawProject> = self.http.get_json_cached(&url, TTL_PROJECT).await?;
         Ok(raw.into_iter().map(RawProject::into_hit).collect())
+    }
+
+    /// `GET /projects` de `ids` en trozos de `trozo`, todos a la vez (con el
+    /// tope de `MAX_EN_PARALELO`). Un resultado por trozo y en el orden de
+    /// `ids`: si uno falla, los demás siguen valiendo.
+    pub async fn projects_en_trozos(
+        &self,
+        ids: &[String],
+        trozo: usize,
+    ) -> Vec<Result<Vec<ProjectHit>>> {
+        let pedidos: Vec<Pin<Box<dyn Future<Output = _> + Send + '_>>> = ids
+            .chunks(trozo.max(1))
+            .map(|ids| Box::pin(self.projects(ids)) as _)
+            .collect();
+        todas(pedidos).await
     }
 
     /// `GET /project/{id}/version?loaders=[…]&game_versions=[…]` (la más nueva primero).
@@ -126,6 +156,7 @@ impl Modrinth {
         }
         let url = build_url(&self.base, &["version_files"], &[])?;
         let body = json!({ "hashes": hashes, "algorithm": "sha1" });
+        let _turno = self.turnos.acquire().await;
         let raw: HashMap<String, RawVersion> = post_json(&self.http, &url, &body, None).await?;
         Ok(into_versions(raw))
     }
@@ -147,9 +178,35 @@ impl Modrinth {
             "loaders": loaders,
             "game_versions": game_versions,
         });
+        let _turno = self.turnos.acquire().await;
         let raw: HashMap<String, RawVersion> = post_json(&self.http, &url, &body, None).await?;
         Ok(into_versions(raw))
     }
+}
+
+/// Espera a todas las peticiones a la vez y devuelve sus resultados en el
+/// orden en que vinieron. Sin tareas ni dependencias: se avanzan todas desde
+/// la misma tarea, lo que basta para peticiones de red.
+async fn todas<T>(mut pedidos: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>) -> Vec<T> {
+    let mut hechos: Vec<Option<T>> = pedidos.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pendiente = false;
+        for (pedido, hecho) in pedidos.iter_mut().zip(hechos.iter_mut()) {
+            if hecho.is_none() {
+                match pedido.as_mut().poll(cx) {
+                    Poll::Ready(v) => *hecho = Some(v),
+                    Poll::Pending => pendiente = true,
+                }
+            }
+        }
+        if pendiente {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    hechos.into_iter().flatten().collect()
 }
 
 fn into_versions(raw: HashMap<String, RawVersion>) -> HashMap<String, ContentVersion> {
@@ -361,5 +418,56 @@ impl RawVersion {
                 })
                 .collect(),
         }
+    }
+}
+
+/// Lo que no puede salir de una versión de cualquier API: archivos y
+/// dependencias de las que traía y un archivo principal si hay alguno.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn comprobar_version(v: &ContentVersion, archivos: usize, dependencias: usize) {
+    assert_eq!(v.files.len(), archivos);
+    assert_eq!(v.dependencies.len(), dependencias);
+    assert_eq!(v.primary_file().is_some(), archivos > 0);
+    for f in &v.files {
+        assert!(f.sha1.as_ref().is_none_or(|h| *h == h.to_ascii_lowercase()));
+    }
+}
+
+/// `fuzz_json_red`: las respuestas de la API de Modrinth (búsqueda, proyecto,
+/// versión y sus listas y mapas por hash) y lo que el núcleo saca de ellas.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::leer;
+
+    if let Some(r) = leer::<RawSearch>(bytes, "búsqueda de Modrinth") {
+        for h in r.hits {
+            let hit = h.into_hit();
+            assert!(hit.icon_url.as_deref() != Some(""));
+        }
+    }
+    if let Some(r) = leer::<RawProject>(bytes, "proyecto de Modrinth") {
+        assert!(r.into_hit().icon_url.as_deref() != Some(""));
+    }
+    if let Some(r) = leer::<Vec<RawProject>>(bytes, "proyectos de Modrinth") {
+        assert!(
+            r.into_iter()
+                .all(|p| p.into_hit().icon_url.as_deref() != Some(""))
+        );
+    }
+    if let Some(r) = leer::<RawVersion>(bytes, "versión de Modrinth") {
+        let (a, d) = (r.files.len(), r.dependencies.len());
+        comprobar_version(&r.into_version(), a, d);
+    }
+    if let Some(r) = leer::<Vec<RawVersion>>(bytes, "versiones de Modrinth") {
+        for v in r {
+            let (a, d) = (v.files.len(), v.dependencies.len());
+            comprobar_version(&v.into_version(), a, d);
+        }
+    }
+    if let Some(r) = leer::<HashMap<String, RawVersion>>(bytes, "versiones por hash de Modrinth") {
+        let n = r.len();
+        let por_hash = into_versions(r);
+        assert!(por_hash.len() <= n);
+        assert!(por_hash.keys().all(|h| *h == h.to_ascii_lowercase()));
     }
 }

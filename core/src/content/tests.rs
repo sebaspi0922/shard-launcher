@@ -1666,6 +1666,27 @@ async fn mrpack_con_ruta_insegura_se_rechaza_sin_crear_nada() {
     assert!(!env.dir.path().join("evil.jar").exists());
 }
 
+/// `mods/` y `mods/.` pasan `safe_join` pero son la carpeta: la descarga dejaría
+/// un archivo llamado `mods` donde tenía que ir la carpeta.
+#[tokio::test]
+async fn mrpack_con_ruta_que_nombra_una_carpeta_se_rechaza_sin_crear_nada() {
+    let env = env().await;
+    mount_file(&env.server, "a.jar", b"a").await;
+    let base = format!("{}/files", env.server.uri());
+    for bad in ["mods/", "mods/.", "mods//"] {
+        let index = mr_index(vec![mr_file(bad, &format!("{base}/a.jar"), b"a", None)]);
+        let path = env.dir.path().join("carpeta.mrpack");
+        std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+        let err = env
+            .content
+            .install_modpack(path.to_str().unwrap(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), "invalid_path", "{bad}: {err:?}");
+        assert!(env.core.list_instances().await.unwrap().is_empty());
+    }
+}
+
 #[tokio::test]
 async fn install_modpack_detecta_el_formato() {
     let env = env().await;
@@ -3666,9 +3687,13 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
 }
 
 mod dependencia_puesta_a_mano;
+mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
+mod en_paralelo;
 mod hash_instalado;
 mod indice_huerfano;
+mod lista_grande;
+mod no_bajar_canal;
 mod origen;
 mod props;
 mod props_backups;

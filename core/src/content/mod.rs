@@ -8,6 +8,7 @@ mod hashes;
 mod icons;
 mod install;
 mod manage;
+pub(crate) use manage::disabled_path;
 pub mod modpack;
 pub mod modrinth;
 pub mod types;
@@ -16,8 +17,10 @@ pub mod types;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::Semaphore;
 
 pub(crate) use hashes::HashCache;
 pub use icons::ContentIcon;
@@ -239,12 +242,27 @@ impl Core {
     pub fn content(&self) -> Content {
         Content::new(self.clone(), ContentEndpoints::default())
     }
+
+    /// Los turnos de peticiones por lotes a la Modrinth de `base`: son los mismos
+    /// para todos los `Content` de este núcleo, así que el tope no se multiplica
+    /// por cada `core.content()`.
+    fn turnos_modrinth(&self, base: &str) -> Arc<Semaphore> {
+        let mut turnos = self.inner.turnos_modrinth.lock().unwrap();
+        turnos
+            .entry(base.trim_end_matches('/').to_owned())
+            .or_insert_with(|| Arc::new(Semaphore::new(modrinth::MAX_EN_PARALELO)))
+            .clone()
+    }
 }
 
 impl Content {
     pub fn new(core: Core, endpoints: ContentEndpoints) -> Self {
         Self {
-            modrinth: Modrinth::new(core.http().clone(), endpoints.modrinth),
+            modrinth: Modrinth::new(
+                core.http().clone(),
+                &endpoints.modrinth,
+                core.turnos_modrinth(&endpoints.modrinth),
+            ),
             curseforge: CurseForge::new(core.clone(), endpoints.curseforge),
             core,
             extra_hosts: Vec::new(),
@@ -374,6 +392,29 @@ pub(crate) fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion>
             .cmp(&b.release.rank())
             .then_with(|| a.date_published.cmp(&b.date_published))
     })
+}
+
+/// Qué ofrecer al actualizar `instalada`: `ultima` (lo que Modrinth da como más
+/// nuevo) si su canal es igual o más estable; si no, la más nueva de `todas`
+/// con un canal así que además sea posterior a la instalada. Nunca se baja de
+/// canal (release > beta > alpha).
+pub(crate) fn elegir_actualizacion(
+    instalada: &ContentVersion,
+    ultima: ContentVersion,
+    todas: Vec<ContentVersion>,
+) -> Option<ContentVersion> {
+    let minimo = instalada.release.rank();
+    if ultima.release.rank() >= minimo {
+        return Some(ultima);
+    }
+    todas
+        .into_iter()
+        .filter(|v| {
+            v.release.rank() >= minimo
+                && v.id != instalada.id
+                && v.date_published > instalada.date_published
+        })
+        .max_by(|a, b| a.date_published.cmp(&b.date_published))
 }
 
 // Fachada con nombres planos para la CLI y el puente de Flutter.

@@ -1,0 +1,1 @@
+{"data": {"id": 5000123, "modId": 238222, "displayName": "jei-1.0", "fileName": "../jei.jar", "releaseType": 2, "fileDate": "2024", "fileLength": 10, "downloadUrl": null, "gameVersions": ["1.20.1", "Forge"], "hashes": [{"value": "ABC", "algo": 1}], "dependencies": [{"modId": 1, "relationType": 3}]}}

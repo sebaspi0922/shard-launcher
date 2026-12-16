@@ -511,9 +511,6 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     a.mostrar();
     a.edita(Campo::Discord, 0);
     assert!(!a.nucleo.disco.borrow().discord_rpc, "el primer guardado se escribió");
-    // Editar resuelve el idioma «automático» con el del sistema (en macOS,
-    // inglés): se vuelve a español para buscar los botones por su texto.
-    a._ctl.set_language("es");
     // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
     click(&by_label(&a.ui, "Cerrar"));
     click(&by_label(&a.ui, "Recordar mi elección"));
@@ -523,6 +520,41 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     assert_eq!(a.st().get_close_behavior(), 1, "el selector vuelve a «Preguntar»");
     assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Tray), "la ventana vuelve a preguntar al cerrar");
     assert!(!a.nucleo.disco.borrow().discord_rpc);
+}
+
+/// La CLI cambió el cierre y el idioma con Ajustes ya cargado: al abrirlos de
+/// nuevo, el selector y la ventana pasan a lo nuevo (no solo el selector).
+fn abrir_aplica_lo_de_la_cli() {
+    let a = app();
+    let avisos = Rc::new(RefCell::new(Vec::new()));
+    let visto = avisos.clone();
+    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    a.externo(Campo::Cierre, 2);
+    a.externo(Campo::Idioma, 2);
+    a.abrir();
+    a.entregar();
+    assert_eq!(a.st().get_close_behavior(), 2, "el selector no enseña lo de la CLI");
+    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Quit), "la ventana sigue con el cierre viejo");
+    assert_eq!(a._ctl.lang(), "en", "la ventana sigue con el idioma viejo");
+}
+
+/// Con un guardado de esos campos en curso, la lectura de al abrir (hecha
+/// antes de editar) no deshace la edición, ni en el selector ni en la ventana.
+fn abrir_con_guardado_en_curso_no_pisa() {
+    let a = app();
+    let avisos = Rc::new(RefCell::new(Vec::new()));
+    let visto = avisos.clone();
+    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    a.abrir();
+    a.edita(Campo::Cierre, 1);
+    a.edita(Campo::Idioma, 2);
+    a.entregar();
+    assert_eq!(a.st().get_close_behavior(), 1);
+    assert_eq!(a.st().get_language(), 2);
+    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Tray), "la lectura vieja deshace el cierre");
+    assert_eq!(a._ctl.lang(), "en", "la lectura vieja deshace el idioma");
+    let disco = a.nucleo.disco.borrow().clone();
+    assert_eq!((disco.close_behavior, disco.language.as_deref()), (CloseBehavior::Tray, Some("en")));
 }
 
 /// Si el guardado falla y se reabre Ajustes, la pantalla enseña lo que hay en
@@ -548,6 +580,12 @@ fn ajustes_externos() {
         i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
     )))
     .expect("plataforma");
+    // La ventana del fixture arranca en «es» y el disco dice «automático»;
+    // abrir Ajustes aplica ese «automático», que sale del idioma del sistema
+    // (LC_ALL, LC_MESSAGES, LANG). Se fija a español para que el test no
+    // dependa de la máquina: el runner de macOS está en inglés.
+    // SAFETY: un solo hilo de test.
+    unsafe { std::env::set_var("LC_ALL", "es_ES.UTF-8") };
     // 96 casos bastan con esta semilla: atrapan reenviar lo no confirmado en
     // el guardado siguiente (mínimo: Edita(Idioma, 1), Edita(Discord, _)); los
     // caminos largos van como secuencias fijas. Con 256 pasaba de los 5 s.
@@ -560,6 +598,8 @@ fn ajustes_externos() {
     cierre_recordado_se_ve();
     cierre_recordado_desde_el_dialogo();
     cierre_recordado_con_guardado_en_vuelo();
+    abrir_aplica_lo_de_la_cli();
+    abrir_con_guardado_en_curso_no_pisa();
     fallo_y_reabrir();
     guardados_juntados();
 }

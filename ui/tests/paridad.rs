@@ -2,7 +2,7 @@
 //! software de Slint, sin ventana ni GPU (reproducible en CI), con los datos
 //! de `fixtures` (= fake_bridge.dart), 1280 × 800 a escala 1, y exporta la
 //! captura y las cajas de los elementos clave con los mismos nombres que
-//! `tools/paridad/flutter/parity_ref_test.dart`.
+//! las referencias de `tools/paridad/ref` (sacadas de Flutter antes del corte).
 //!
 //!   PARIDAD_OUT=dir PARIDAD_SCENES=all|a,b cargo test -p shard-ui --test paridad
 //!
@@ -164,6 +164,8 @@ fn servers_ready(c: &Ctx) {
 /// referencia.
 fn settings(c: &Ctx, language: Option<&str>) {
     c.ui.set_route(Route::Settings);
+    // Como al llegar por el raíl: abrir Ajustes prepara tarjetas y valores.
+    c.ui.invoke_route_changed(Route::Settings);
     c.settings.loaded(c.settings.last_load(), Ok(fixtures::sample_values(language)));
     c.settings.java_listed(Ok(fixtures::sample_javas()));
     c.settings.autostart_loaded(false);

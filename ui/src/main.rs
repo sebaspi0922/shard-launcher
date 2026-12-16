@@ -314,7 +314,9 @@ fn main() {
     let _doctor = backend.as_ref().map(|b| {
         shard_ui::doctor::Doctor::new(&ui, ctl.clone(), Box::new(shard_ui::doctor::CoreDoctor { backend: b.clone(), lang: lang.to_owned() }))
     });
+    stamp!("doctor_new");
     let settings_ctl = Settings::new(&ui, ctl.clone(), settings_actions, total_mb, &data_dir, env!("CARGO_PKG_VERSION"));
+    stamp!("settings_new");
     {
         let shell = shell.clone();
         settings_ctl.on_close_changed(move |c| shell.set_close_behavior(c));
@@ -329,6 +331,7 @@ fn main() {
             b.load();
             b.pump_events();
             b.schedule_update_checks();
+            b.schedule_maintenance();
             if ui_prefs.accent == prefs::AccentMode::Auto
                 && let Some(path) = ui_prefs.uses_image()
             {
@@ -495,8 +498,8 @@ impl shard_ui::change_version::ChangeVersionActions for NoCore {
 }
 
 impl shard_ui::trash::TrashActions for NoCore {
-    fn list(&self) {
-        shard_ui::trash::post(|t| t.listed(Ok(Vec::new())));
+    fn list(&self, seq: u64) {
+        shard_ui::trash::post(move |t| t.listed_seq(seq, Ok(Vec::new())));
     }
     fn restore(&self, _: &str) {}
     fn purge(&self, _: &[String]) {}

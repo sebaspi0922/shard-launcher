@@ -552,6 +552,55 @@ fn plan(
     Ok((report, work))
 }
 
+/// `fuzz_json_red`: un `mmc-pack.json` y un `instance.cfg` de Prism/MultiMC (el
+/// mismo texto leído de las dos formas). El juego que sale de los componentes
+/// siempre pasa `check_game`, las claves del INI van en minúsculas y las cifras
+/// de ventana y memoria no son cero.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{acotado, leer};
+
+    if let Some(pack) = leer::<Pack>(bytes, "mmc-pack.json")
+        && let Some(game) = game_from_components(&pack.components)
+    {
+        assert!(
+            crate::loader::check_game(&game).is_ok(),
+            "juego que no pasa check_game: {game:?}"
+        );
+    }
+    let cfg = parse_ini(&String::from_utf8_lossy(bytes));
+    for (k, v) in &cfg {
+        assert_eq!(*k, k.to_ascii_lowercase(), "clave sin pasar a minúsculas");
+        assert!(!k.contains('='), "clave con `=`: {k:?}");
+        acotado(v, bytes, "valor del INI");
+    }
+    let mut info = PrismInstanceInfo {
+        dir: PathBuf::new(),
+        folder: String::new(),
+        name: String::new(),
+        icon_key: None,
+        game: None,
+        game_dir: None,
+        memory_mb: None,
+        jvm_args: None,
+        width: None,
+        height: None,
+        last_played: None,
+        playtime_seconds: 0,
+        unusable_reason: None,
+    };
+    apply_cfg(&mut info, &cfg);
+    assert!(info.memory_mb != Some(0) && info.width != Some(0) && info.height != Some(0));
+    assert!(info.last_played.is_none_or(|t| t > 0));
+    assert!(
+        info.jvm_args
+            .iter()
+            .flatten()
+            .all(|a| !a.starts_with("-Xmx") && !a.starts_with("-Xms")),
+        "quedó un -Xmx/-Xms"
+    );
+}
+
 #[cfg(test)]
 mod no_pisa {
     //! Una importación solo escribe (y solo borra) en la carpeta que reservó

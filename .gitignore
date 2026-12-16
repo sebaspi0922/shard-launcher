@@ -9,10 +9,6 @@ node_modules/
 __pycache__/
 target/
 dist/
-# Flutter / Dart
-.dart_tool/
-.fvm/
-build/
 # Varios
 .env
 *.log
