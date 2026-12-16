@@ -201,16 +201,11 @@ impl Core {
 mod tests {
 
     use serde_json::{Value, json};
-    use sha1::Digest;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::testutil::core_un_intento;
-
-    fn sha1_hex(bytes: &[u8]) -> String {
-        hex::encode(sha1::Sha1::digest(bytes))
-    }
+    use crate::testutil::{core_un_intento, sha1_hex};
 
     /// Escribe `versions/<id>/<id>.json` y devuelve sus bytes.
     async fn local(core: &Core, json: Value) -> Vec<u8> {

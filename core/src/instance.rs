@@ -1011,8 +1011,7 @@ mod mayusculas;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Options;
-    use crate::secrets::MemoryStore;
+    use crate::testutil::core;
     use std::sync::Arc;
 
     /// Todas las variantes, en el orden de `posicion` (su `match` exhaustivo hace fallar la
@@ -1088,17 +1087,6 @@ mod tests {
         assert_eq!(slugify("  Técnico   ñandú!! "), "tecnico-nandu");
         assert_eq!(slugify("¿?"), "instancia");
         assert_eq!(slugify(&"a".repeat(100)).len(), 48);
-    }
-
-    async fn core(dir: &std::path::Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
     }
 
     fn fabric() -> GameVersion {
