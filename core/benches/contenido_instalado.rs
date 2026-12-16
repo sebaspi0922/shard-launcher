@@ -7,6 +7,11 @@
 //! solo lo que tardan los iconos cuando se abre la pestaña (con `check_updates`
 //! corriendo a la vez). `lista` mide solo `Content::list` (el escaneo del disco).
 //!
+//! El grupo `contenido_instalado_red` repite `iconos_en_abrir_primera` y
+//! `abrir_primera` con 300 mods contra un Modrinth simulado que tarda
+//! `RETARDO` por petición y responde con proyectos y versiones de verdad
+//! (como la red real): ahí se ve si las peticiones van en serie o en paralelo.
+//!
 //! Los jars (de 0,25 a 2,75 MB) se escriben en `$SHARD_BENCH_DIR` si existe
 //! (en `/tmp` pueden no caber) o en el directorio temporal.
 
@@ -17,9 +22,12 @@ use std::time::{Duration, Instant};
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use lcore::content::{Content, ContentEndpoints, ContentFile, ContentIndex};
-use serde_json::json;
+use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+/// Latencia fija por petición del grupo `contenido_instalado_red`.
+const RETARDO: Duration = Duration::from_millis(50);
 
 /// Contenido reproducible y distinto en cada jar (xorshift con semilla `i`).
 fn jar(i: usize) -> Vec<u8> {
@@ -192,5 +200,132 @@ fn contenido_instalado(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, contenido_instalado);
+/// Modrinth con latencia fija que sí conoce los proyectos: `GET /projects`
+/// devuelve un proyecto con icono por id, `POST /version_files` una versión (de
+/// un proyecto distinto por SHA-1) y `POST /version_files/update` otra más nueva.
+async fn modrinth_con_latencia() -> MockServer {
+    fn hashes(req: &Request) -> Vec<String> {
+        let cuerpo: Value = req.body_json().unwrap();
+        cuerpo["hashes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h.as_str().unwrap().to_owned())
+            .collect()
+    }
+    fn version(hash: &str, nueva: bool) -> Value {
+        let prefijo = &hash[..10];
+        json!({
+            "id": if nueva { format!("N{prefijo}") } else { format!("V{prefijo}") },
+            "project_id": format!("H{prefijo}"),
+            "version_number": if nueva { "2.0.0" } else { "1.0.0" },
+            "files": [{
+                "hashes": { "sha1": if nueva { format!("{:0>40}", prefijo) } else { hash.to_owned() } },
+                "url": "https://cdn.modrinth.test/mod.jar",
+                "filename": "mod.jar",
+                "primary": true,
+                "size": 1,
+            }],
+        })
+    }
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/version_files"))
+        .respond_with(|req: &Request| {
+            let cuerpo: serde_json::Map<String, Value> = hashes(req)
+                .into_iter()
+                .map(|h| (h.clone(), version(&h, false)))
+                .collect();
+            ResponseTemplate::new(200)
+                .set_body_json(cuerpo)
+                .set_delay(RETARDO)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/version_files/update"))
+        .respond_with(|req: &Request| {
+            let cuerpo: serde_json::Map<String, Value> = hashes(req)
+                .into_iter()
+                .map(|h| (h.clone(), version(&h, true)))
+                .collect();
+            ResponseTemplate::new(200)
+                .set_body_json(cuerpo)
+                .set_delay(RETARDO)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/projects"))
+        .respond_with(|req: &Request| {
+            let ids = req
+                .url
+                .query_pairs()
+                .find(|(k, _)| k == "ids")
+                .map(|(_, v)| serde_json::from_str::<Vec<String>>(&v).unwrap())
+                .unwrap_or_default();
+            let proyectos: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    json!({
+                        "id": id,
+                        "slug": id.to_lowercase(),
+                        "project_type": "mod",
+                        "title": format!("Proyecto {id}"),
+                        "icon_url": format!("https://cdn.modrinth.test/{id}.png"),
+                    })
+                })
+                .collect();
+            ResponseTemplate::new(200)
+                .set_body_json(proyectos)
+                .set_delay(RETARDO)
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+fn contenido_instalado_red(c: &mut Criterion) {
+    let rt = comun::runtime();
+    let server = rt.block_on(modrinth_con_latencia());
+    let dir = raiz();
+    let n = 300;
+    let id = rt.block_on(async {
+        let core = comun::core_en(dir.path(), false).await;
+        let ids = comun::crear_instancias(&core, 1).await;
+        crear_mods(&core, &ids[0], n);
+        ids[0].clone()
+    });
+    let cache_iconos: PathBuf = dir.path().join("cache").join("content-icons.json");
+    // Núcleo nuevo, sin caché de iconos ni de peticiones: lo que ve quien abre
+    // la pestaña por primera vez.
+    let nuevo = || {
+        let _ = std::fs::remove_file(&cache_iconos);
+        let _ = std::fs::remove_dir_all(dir.path().join("cache").join("http"));
+        rt.block_on(contenido(dir.path(), &server.uri()))
+    };
+
+    let mut group = c.benchmark_group("contenido_instalado_red");
+    group.sample_size(10);
+    group.bench_function(BenchmarkId::new("iconos_en_abrir_primera", n), |b| {
+        b.iter_custom(|veces| {
+            (0..veces)
+                .map(|_| {
+                    let c = nuevo();
+                    rt.block_on(abrir_midiendo_iconos(&c, &id))
+                })
+                .sum()
+        });
+    });
+    group.bench_function(BenchmarkId::new("abrir_primera", n), |b| {
+        b.iter_batched(
+            nuevo,
+            |c| rt.block_on(abrir(&c, &id)),
+            BatchSize::PerIteration,
+        );
+    });
+    group.finish();
+}
+
+criterion_group!(benches, contenido_instalado, contenido_instalado_red);
 criterion_main!(benches);

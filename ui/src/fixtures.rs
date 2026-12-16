@@ -48,8 +48,8 @@ pub const ACTIVE_ACCOUNT: &str = "NadiaK";
 
 /// Escribe con `lcore` las instancias de ejemplo en una carpeta de datos
 /// (fechas relativas a la hora real), con «cerrar a la bandeja» y español.
-/// Flutter lee la misma carpeta (`SHARD_DATA_DIR`): así `tools/medir.sh`
-/// mide las dos apps con los mismos datos.
+/// `tools/medir.sh` la usa (`shard-ui --seed`) para medir siempre con los
+/// mismos datos.
 pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
     use lcore::instance::{GameVersion, INSTANCE_SCHEMA, Instance, LoaderKind};
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);

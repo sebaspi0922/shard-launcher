@@ -519,6 +519,41 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     assert!(!a.nucleo.disco.borrow().check_updates);
 }
 
+/// La CLI cambió el cierre y el idioma con Ajustes ya cargado: al abrirlos de
+/// nuevo, el selector y la ventana pasan a lo nuevo (no solo el selector).
+fn abrir_aplica_lo_de_la_cli() {
+    let a = app();
+    let avisos = Rc::new(RefCell::new(Vec::new()));
+    let visto = avisos.clone();
+    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    a.externo(Campo::Cierre, 2);
+    a.externo(Campo::Idioma, 2);
+    a.abrir();
+    a.entregar();
+    assert_eq!(a.st().get_close_behavior(), 2, "el selector no enseña lo de la CLI");
+    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Quit), "la ventana sigue con el cierre viejo");
+    assert_eq!(a._ctl.lang(), "en", "la ventana sigue con el idioma viejo");
+}
+
+/// Con un guardado de esos campos en curso, la lectura de al abrir (hecha
+/// antes de editar) no deshace la edición, ni en el selector ni en la ventana.
+fn abrir_con_guardado_en_curso_no_pisa() {
+    let a = app();
+    let avisos = Rc::new(RefCell::new(Vec::new()));
+    let visto = avisos.clone();
+    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    a.abrir();
+    a.edita(Campo::Cierre, 1);
+    a.edita(Campo::Idioma, 2);
+    a.entregar();
+    assert_eq!(a.st().get_close_behavior(), 1);
+    assert_eq!(a.st().get_language(), 2);
+    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Tray), "la lectura vieja deshace el cierre");
+    assert_eq!(a._ctl.lang(), "en", "la lectura vieja deshace el idioma");
+    let disco = a.nucleo.disco.borrow().clone();
+    assert_eq!((disco.close_behavior, disco.language.as_deref()), (CloseBehavior::Tray, Some("en")));
+}
+
 /// Si el guardado falla y se reabre Ajustes, la pantalla enseña lo que hay en
 /// el disco y no reenvía la edición perdida.
 fn fallo_y_reabrir() {
@@ -554,6 +589,8 @@ fn ajustes_externos() {
     cierre_recordado_se_ve();
     cierre_recordado_desde_el_dialogo();
     cierre_recordado_con_guardado_en_vuelo();
+    abrir_aplica_lo_de_la_cli();
+    abrir_con_guardado_en_curso_no_pisa();
     fallo_y_reabrir();
     guardados_juntados();
 }

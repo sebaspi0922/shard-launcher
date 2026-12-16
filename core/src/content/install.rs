@@ -840,6 +840,21 @@ impl Content {
         self.updates_for(&inst, list).await
     }
 
+    /// La versión más nueva de cada archivo del grupo (nada si no hay archivos
+    /// o loaders: no hace falta preguntar).
+    async fn latest_de_grupo(
+        &self,
+        group: &[(InstalledContent, String)],
+        loaders: &[String],
+        mc: &[String],
+    ) -> Result<HashMap<String, ContentVersion>> {
+        if group.is_empty() || loaders.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let hashes: Vec<String> = group.iter().map(|(_, h)| h.clone()).collect();
+        self.modrinth.latest_by_hashes(&hashes, loaders, mc).await
+    }
+
     async fn updates_for(
         &self,
         inst: &Instance,
@@ -873,15 +888,13 @@ impl Content {
             .map(str::to_owned)
             .collect();
         let other_loaders: Vec<String> = NON_MOD_LOADERS.iter().map(|s| (*s).to_owned()).collect();
-        for (group, loaders) in [(mods, mod_loaders), (others, other_loaders)] {
-            if group.is_empty() || loaders.is_empty() {
-                continue;
-            }
-            let hashes: Vec<String> = group.iter().map(|(_, h)| h.clone()).collect();
-            let latest = self
-                .modrinth
-                .latest_by_hashes(&hashes, &loaders, &mc)
-                .await?;
+        // Los dos grupos a la vez (cada uno es un viaje a Modrinth). Si fallan los
+        // dos se devuelve el error de los mods, como cuando iban uno tras otro.
+        let (de_mods, de_otros) = tokio::join!(
+            self.latest_de_grupo(&mods, &mod_loaders, &mc),
+            self.latest_de_grupo(&others, &other_loaders, &mc),
+        );
+        for (group, latest) in [(mods, de_mods?), (others, de_otros?)] {
             for (item, hash) in group {
                 if let Some(v) = latest.get(&hash) {
                     found.push((item, hash, v.clone()));

@@ -1,4 +1,4 @@
-//! ARB (los `.arb` de Flutter, `app/lib/l10n`) → catálogos gettext `.po`
+//! ARB (los `.arb` de `ui/i18n`, el formato de Flutter) → catálogos gettext `.po`
 //! que Slint empaqueta con `@tr`. Lo usa `build.rs` (con `#[path]`) y los
 //! tests; no depende de nada de la app.
 //!
@@ -309,8 +309,8 @@ mod tests {
 
     #[test]
     fn los_arb_reales_se_convierten_enteros() {
-        let es = include_str!("../../app/lib/l10n/app_es.arb");
-        let en = include_str!("../../app/lib/l10n/app_en.arb");
+        let es = include_str!("../i18n/app_es.arb");
+        let en = include_str!("../i18n/app_en.arb");
         for lang in [es, en] {
             let po = to_po(lang, es).unwrap();
             assert!(po.contains("msgid \"instancesTitle\""));

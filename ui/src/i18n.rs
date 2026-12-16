@@ -34,8 +34,8 @@ fn table(lang: &str) -> &'static HashMap<String, String> {
     static ES: OnceLock<HashMap<String, String>> = OnceLock::new();
     static EN: OnceLock<HashMap<String, String>> = OnceLock::new();
     let (cell, src) = match lang {
-        "en" => (&EN, include_str!("../../app/lib/l10n/app_en.arb")),
-        _ => (&ES, include_str!("../../app/lib/l10n/app_es.arb")),
+        "en" => (&EN, include_str!("../i18n/app_en.arb")),
+        _ => (&ES, include_str!("../i18n/app_es.arb")),
     };
     cell.get_or_init(|| crate::arb::parse_arb(src).unwrap_or_default().into_iter().collect())
 }
@@ -196,8 +196,8 @@ mod tests {
 
     fn arb_src(lang: &str) -> &'static str {
         match lang {
-            "en" => include_str!("../../app/lib/l10n/app_en.arb"),
-            _ => include_str!("../../app/lib/l10n/app_es.arb"),
+            "en" => include_str!("../i18n/app_en.arb"),
+            _ => include_str!("../i18n/app_es.arb"),
         }
     }
 
@@ -205,11 +205,11 @@ mod tests {
         crate::arb::parse_arb(arb_src(lang)).unwrap_or_else(|e| panic!("app_{lang}.arb: {e}"))
     }
 
-    /// `app/lib/l10n/app_<lang>.arb:<línea>` de una clave.
+    /// `ui/i18n/app_<lang>.arb:<línea>` de una clave.
     fn donde(lang: &str, key: &str) -> String {
         let pat = format!("\"{key}\":");
         let line = arb_src(lang).lines().position(|l| l.trim_start().starts_with(&pat)).map_or(0, |i| i + 1);
-        format!("app/lib/l10n/app_{lang}.arb:{line}")
+        format!("ui/i18n/app_{lang}.arb:{line}")
     }
 
     /// Falla con todos los problemas a la vez, uno por línea.
@@ -257,7 +257,7 @@ mod tests {
     /// Claves con el mismo texto en es y en a propósito.
     const IGUALES_EN_ES: &[&str] = &[
         // Marcas y nombres propios.
-        "accountMicrosoft", "settingsCurseforge", "settingsDiscord", "firstRunRoxy", "styleSebaspi", "appearanceAurora",
+        "accountMicrosoft", "settingsCurseforge", "firstRunRoxy", "styleSebaspi", "appearanceAurora",
         "loaderVanilla", "settingsJava", "doctorTitle", "firstRunFeatureDoctor",
         // Términos de Minecraft que en español se usan tal cual.
         "navSkins", "skinsTitle", "kindMod", "kindMods", "kindShader", "kindShaders", "kindDatapack", "kindDatapacks",
