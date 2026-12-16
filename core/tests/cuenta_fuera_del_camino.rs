@@ -184,8 +184,8 @@ impl Env {
         );
     }
 
-    fn cuentas_en_disco(&self) -> Vec<u8> {
-        std::fs::read(self.core.paths().accounts_file()).unwrap()
+    fn cuentas_en_disco(&self) -> String {
+        std::fs::read_to_string(self.core.paths().accounts_file()).unwrap()
     }
 
     async fn cuenta(&self, id: &str) -> Account {
@@ -512,7 +512,8 @@ impl Respond for Sello {
     }
 }
 
-const ESPERA_VALIDATE: Duration = Duration::from_millis(1500);
+/// Lo que tarda el servidor en contestar `validate`; el test no la espera entera.
+const ESPERA_VALIDATE: Duration = Duration::from_secs(4);
 
 #[tokio::test]
 async fn la_sesion_y_la_instalacion_corren_a_la_vez() {
@@ -558,11 +559,22 @@ async fn la_sesion_y_la_instalacion_corren_a_la_vez() {
         .unwrap();
     env.core.add_shard_account("Steve", "clave").await.unwrap();
 
-    // Al final pide authlib-injector, que este servidor no tiene: no importa.
-    let _ = env
-        .core
-        .prepare_launch(&env.instancia, &LaunchOptions::default())
-        .await;
+    // Basta con ver llegar la petición del cliente: lo que pase después (pedir
+    // authlib-injector, que este servidor no tiene) no importa y se corta.
+    let core = env.core.clone();
+    let instancia = env.instancia.clone();
+    let preparar = tokio::spawn(async move {
+        core.prepare_launch(&instancia, &LaunchOptions::default())
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while cliente.lock().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("el cliente no se pidió");
+    preparar.abort();
 
     let validate = validate.lock().unwrap().expect("preguntó por la sesión");
     let cliente = cliente.lock().unwrap().expect("bajó el cliente");

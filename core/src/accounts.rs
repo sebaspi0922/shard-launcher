@@ -66,7 +66,7 @@ pub(crate) enum StoredSession {
     Offline,
     Shard(ShardLogin),
     Msa {
-        manager: JavaAuthManager,
+        manager: Box<JavaAuthManager>,
         raw: String,
     },
 }
@@ -217,7 +217,7 @@ impl Core {
     /// Usa el refresco perezoso del crate y persiste cualquier token renovado.
     async fn stored_msa_launch(&self, account: &Account) -> Result<JavaLaunchSession> {
         let (manager, raw) = self.load_sisu_manager(account).await?;
-        self.refresh_msa_launch(account, manager, &raw).await
+        self.refresh_msa_launch(account, &manager, &raw).await
     }
 
     /// Pide la sesión de lanzamiento (renueva lo caducado) y guarda en el llavero
@@ -226,12 +226,12 @@ impl Core {
     async fn refresh_msa_launch(
         &self,
         account: &Account,
-        manager: JavaAuthManager,
+        manager: &JavaAuthManager,
         raw: &str,
     ) -> Result<JavaLaunchSession> {
         let launch = manager.launch_session().await.map_err(msa::map_error)?;
         ensure_expected_account(&launch, Some(&account.id))?;
-        let json = msa::to_saved_json(&manager).await?;
+        let json = msa::to_saved_json(manager).await?;
         if json != raw {
             self.secret_set(sisu_service(), account.id.clone(), json)
                 .await?;
@@ -428,7 +428,10 @@ impl Core {
             }
             AccountKind::Msa => {
                 let (manager, raw) = self.load_sisu_manager(account).await?;
-                StoredSession::Msa { manager, raw }
+                StoredSession::Msa {
+                    manager: Box::new(manager),
+                    raw,
+                }
             }
         })
     }
@@ -467,7 +470,7 @@ impl Core {
                 }
             }
             StoredSession::Msa { manager, raw } => {
-                let launch = self.refresh_msa_launch(account, manager, &raw).await?;
+                let launch = self.refresh_msa_launch(account, &manager, &raw).await?;
                 Session {
                     uuid: launch.player_uuid.simple().to_string(),
                     name: launch.player_name,
