@@ -2,7 +2,7 @@
 //! Prism/MultiMC: recorrido sin seguir enlaces simbólicos, copia con
 //! progreso y reserva de ids.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::instance::slugify;
+use crate::launcher::Core;
 use crate::paths::Paths;
 use crate::{Error, Result};
 
@@ -112,9 +113,23 @@ impl Tree {
 /// Copia un archivo conservando la fecha de modificación y los permisos (en
 /// lo que se pueda).
 pub(crate) fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_with(src, dst, |p| fs::File::create(p))
+}
+
+/// Como `copy_file`, pero solo crea: si `dst` ya existe (aunque sea un enlace)
+/// falla con `AlreadyExists` en vez de escribir a través de él.
+pub(crate) fn copy_file_new(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_with(src, dst, |p| fs::File::create_new(p))
+}
+
+fn copy_with(
+    src: &Path,
+    dst: &Path,
+    open: impl FnOnce(&Path) -> io::Result<fs::File>,
+) -> io::Result<()> {
     let mut input = fs::File::open(src)?;
     let meta = input.metadata()?;
-    let mut out = fs::File::create(dst)?;
+    let mut out = open(dst)?;
     io::copy(&mut input, &mut out)?;
     if let Ok(modified) = meta.modified() {
         let _ = out.set_modified(modified);
@@ -177,6 +192,24 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+impl Core {
+    /// Instancias ya importadas de `kind` (`ImportedFrom::kind`): id original
+    /// en el origen → id de la instancia aquí. Los importadores lo usan para
+    /// omitir lo ya importado salvo `force`.
+    pub(crate) async fn imported_ids(&self, kind: &str) -> Result<HashMap<String, String>> {
+        Ok(self
+            .list_instances()
+            .await?
+            .into_iter()
+            .filter_map(|i| {
+                i.imported_from
+                    .filter(|f| f.kind == kind)
+                    .map(|f| (f.original_id, i.id))
+            })
+            .collect())
+    }
 }
 
 /// Id libre: como `unique_instance_id`, pero además descarta los ya reservados

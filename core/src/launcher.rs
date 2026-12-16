@@ -46,6 +46,10 @@ pub(crate) struct Inner {
     pub instances_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
     pub games: Mutex<HashMap<u64, GameInfo>>,
+    /// Serializa el cierre de partidas (`reconcile_*`, `end_watched_session`):
+    /// así el tiempo de cada una se suma una sola vez en este proceso. Se toma
+    /// antes que `games` e `instances_lock`, nunca después.
+    pub sessions_lock: Mutex<()>,
     /// Instancias con una bisección en marcha en este proceso.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
 }
@@ -78,6 +82,7 @@ impl Core {
                 accounts_lock: Mutex::new(()),
                 instances_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
+                sessions_lock: Mutex::new(()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
             }),
         };
@@ -101,10 +106,15 @@ impl Core {
         self.inner.settings.read().await.clone()
     }
 
-    /// Modifica los ajustes y los guarda.
+    /// Modifica los ajustes y los guarda. Parte de lo que hay en `settings.json` en este momento,
+    /// no de lo leído al abrir: otra Shard (una CLI, una versión más nueva) pudo reescribirlo, y
+    /// guardar la copia en memoria borraría sus cambios y sus campos desconocidos. Si el archivo
+    /// no existe, parte de la copia en memoria.
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
-        let mut next = guard.clone();
+        let mut next = read_json::<Settings>(&self.inner.paths.settings_file())
+            .await?
+            .unwrap_or_else(|| guard.clone());
         f(&mut next);
         write_json(&self.inner.paths.settings_file(), &next).await?;
         *guard = next.clone();

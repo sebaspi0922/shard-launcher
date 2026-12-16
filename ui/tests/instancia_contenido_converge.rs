@@ -14,13 +14,16 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::*;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures;
 use shard_ui::inst_content::{ContentActions, InstContent, Item};
@@ -31,15 +34,6 @@ use slint::ComponentHandle;
 const ID: &str = "survival-amigos";
 /// Claves de los archivos del disco: dos mods y dos shaders.
 const ARCHIVOS: [&str; 4] = ["mod/a.jar", "mod/b.jar", "shader/s1.zip", "shader/s2.zip"];
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 /// Semilla fija y sin persistencia, para que CI sea determinista.
 fn config(cases: u32) -> Config {

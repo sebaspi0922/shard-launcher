@@ -334,7 +334,11 @@ impl Shard {
                 other => return Err(Error::InvalidInput(format!("tipo desconocido: {other}"))),
             };
             let mut mc = a.mc;
-            let mut loader = a.loader.as_deref().map(parse_loader).transpose()?;
+            let mut loader = a
+                .loader
+                .as_deref()
+                .map(LoaderKind::parse_or_err)
+                .transpose()?;
             if let Some(q) = &a.instance {
                 let inst = self.core.find_instance(q).await?;
                 mc = mc.or(Some(inst.game.mc));
@@ -377,7 +381,7 @@ impl Shard {
     )]
     async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let r = async {
-            let loader = parse_loader(a.loader.as_deref().unwrap_or("vanilla"))?;
+            let loader = LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
             let warning = crate::mc_version_warning(&self.core, &a.mc).await?;
             let instance = self
                 .core
@@ -614,10 +618,6 @@ impl Shard {
         .await;
         done_after(r)
     }
-}
-
-fn parse_loader(s: &str) -> lcore::Result<LoaderKind> {
-    LoaderKind::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
 }
 
 #[tool_handler(router = self.tool_router)]

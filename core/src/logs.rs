@@ -22,14 +22,16 @@ macro_rules! re {
 
 re!(
     ANSI,
-    r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]"
+    r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]|[\x1b\x{80}-\x{9f}]"
 );
 re!(
     CRASH_PATH,
     r"(?i)crash report (?:has been )?saved to:?\s+(?:#@!@#\s*)?(?P<path>.+?)\s*$"
 );
 
-/// Quita secuencias de escape ANSI (colores, cursor).
+/// Quita secuencias de escape ANSI (colores, cursor, selección de juego de
+/// caracteres como `ESC ( B`) y, al final, cualquier ESC o carácter de control
+/// C1 suelto: el resultado nunca contiene secuencias de terminal.
 pub fn strip_ansi(s: &str) -> String {
     ANSI.replace_all(s, "").into_owned()
 }
@@ -136,6 +138,87 @@ mod tests {
             strip_ansi("\x1b[33m[12:34:56] [main/WARN]\x1b[0m: \x1b[1;31mcuidado\x1b[m"),
             "[12:34:56] [main/WARN]: cuidado"
         );
+    }
+
+    #[test]
+    fn quita_escapes_raros() {
+        // sgr0 de ncurses/jansi, modos del teclado, CSI mal formada, OSC sin
+        // terminar y CSI de 8 bits.
+        for (entrada, esperado) in [
+            ("\x1b(B", ""),
+            ("a\x1b(Bb", "ab"),
+            ("\x1b=", ""),
+            ("\x1b>", ""),
+            ("\x1b[\x01", "\x01"),
+            ("\x1b]0;titulo", "0;titulo"),
+            ("\u{9b}", ""),
+            ("\x1b", ""),
+        ] {
+            assert_eq!(strip_ansi(entrada), esperado, "entrada {entrada:?}");
+        }
+    }
+
+    #[test]
+    fn conserva_texto_visible() {
+        let texto = "\tcanción ñandú 日本語 🎮 [INFO] a\\b";
+        assert_eq!(strip_ansi(texto), texto);
+        assert_eq!(
+            strip_ansi("\x1b[32m\tcanción 🎮\x1b(B\x1b[0m"),
+            "\tcanción 🎮"
+        );
+    }
+
+    mod propiedades {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::proptest_util::config;
+
+        /// Texto cualquiera mezclado con trozos de secuencias de escape.
+        fn entrada() -> impl Strategy<Value = String> {
+            let trozo = prop_oneof![
+                "\\PC{0,6}",
+                any::<String>(),
+                Just("\x1b".to_owned()),
+                Just("[".to_owned()),
+                Just("]".to_owned()),
+                Just("(".to_owned()),
+                Just("B".to_owned()),
+                Just("\x07".to_owned()),
+                Just(";".to_owned()),
+                Just("\\".to_owned()),
+                Just("\u{9b}".to_owned()),
+                Just("\t".to_owned()),
+                "[0-9]{1,3}",
+            ];
+            prop::collection::vec(trozo, 0..12).prop_map(|v| v.concat())
+        }
+
+        proptest! {
+            #![proptest_config(config(256))]
+
+            #[test]
+            fn sin_escapes_ni_c1(s in entrada()) {
+                let limpio = strip_ansi(&s);
+                prop_assert!(!limpio.contains('\x1b'), "queda ESC: {limpio:?}");
+                prop_assert!(
+                    !limpio.chars().any(|c| ('\u{80}'..='\u{9f}').contains(&c)),
+                    "queda un C1: {limpio:?}"
+                );
+            }
+
+            #[test]
+            fn idempotente(s in entrada()) {
+                let una = strip_ansi(&s);
+                prop_assert_eq!(strip_ansi(&una), una);
+            }
+
+            #[test]
+            fn sin_escape_no_cambia(s in entrada()) {
+                prop_assume!(!s.contains('\x1b') && !s.chars().any(|c| ('\u{80}'..='\u{9f}').contains(&c)));
+                prop_assert_eq!(strip_ansi(&s), s);
+            }
+        }
     }
 
     #[test]
