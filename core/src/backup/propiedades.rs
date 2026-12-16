@@ -549,9 +549,9 @@ fn arbol(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     out
 }
 
-/// Con una partida en marcha, cualquiera de las operaciones que tocan la
-/// instancia (backups, restaurar, borrar la instancia, mundos y datapacks,
-/// arreglos del doctor) falla con `instance_running` (el código de salida 7
+/// Con una partida en marcha, las operaciones que cambian la instancia (backups,
+/// restaurar, borrar la instancia, mundos y datapacks, arreglos del doctor; no las
+/// capturas, que `delete_screenshot` deja borrar con el juego abierto) fallan con `instance_running` (el código de salida 7
 /// de la CLI) y no cambia nada en disco; una instancia vecina sigue igual de operativa.
 #[test]
 fn con_el_juego_abierto_todo_da_instance_running_y_no_cambia_nada() {

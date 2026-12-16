@@ -48,15 +48,27 @@ fn arbol(dir: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
 }
 
 fn fake_game(env: &Env, instance_id: &str) {
-    env.core.inner.games.try_lock().unwrap().insert(
-        "7".parse().unwrap(),
-        GameInfo {
-            game_id: "7".parse().unwrap(),
-            instance_id: instance_id.to_owned(),
-            pid: None,
-            started_at: 0,
-        },
-    );
+    abrir_juego(&env.core, instance_id);
+}
+
+/// Registra una partida en marcha; sirve desde cualquier hilo (espera si el
+/// registro está ocupado un instante).
+fn abrir_juego(core: &Core, instance_id: &str) {
+    loop {
+        if let Ok(mut games) = core.inner.games.try_lock() {
+            games.insert(
+                "7".parse().unwrap(),
+                GameInfo {
+                    game_id: "7".parse().unwrap(),
+                    instance_id: instance_id.to_owned(),
+                    pid: None,
+                    started_at: 0,
+                },
+            );
+            return;
+        }
+        std::thread::yield_now();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -191,12 +203,16 @@ fn datos_viejos(i: usize) -> Vec<u8> {
 }
 
 /// `n` mods instalados con una versión nueva cada uno; la descarga de la nueva
-/// del `fallo` da 404; con `abierto` hay una partida en marcha.
+/// del `fallo` da 404; con `abierto` hay una partida en marcha desde el principio
+/// y con `abre_en` se actualiza de uno en uno (`update_with_backup` con un solo
+/// backup, como los arreglos del doctor) y la partida se abre justo al bajar la
+/// nueva de ese mod.
 fn actualizar(
     rt: &tokio::runtime::Runtime,
     n: usize,
     fallo: Option<usize>,
     abierto: bool,
+    abre_en: Option<usize>,
 ) -> Actualizacion {
     let env = rt.block_on(env());
     let inst = rt.block_on(instance(&env, "1.21.1", LoaderKind::Fabric));
@@ -215,7 +231,17 @@ fn actualizar(
             let mut v = Ver::new(&vid, &id, &archivo, datos.as_bytes());
             v.number = "2.0.0";
             respuesta.insert(sha1_hex(&datos_viejos(i)), v.json(&env.server));
-            if fallo != Some(i) {
+            if abre_en == Some(i) {
+                let (core, id, cuerpo) = (env.core.clone(), inst.id.clone(), datos.into_bytes());
+                Mock::given(method("GET"))
+                    .and(path(format!("/files/{}", nuevo(i))))
+                    .respond_with(move |_: &wiremock::Request| {
+                        abrir_juego(&core, &id);
+                        ResponseTemplate::new(200).set_body_bytes(cuerpo.clone())
+                    })
+                    .mount(&env.server)
+                    .await;
+            } else if fallo != Some(i) {
                 mount_file(&env.server, &nuevo(i), datos.as_bytes()).await;
             }
         }
@@ -230,7 +256,26 @@ fn actualizar(
     }
     let mods_antes = arbol(&mods);
     let mut backup = None;
-    let resultado = rt.block_on(env.content.apply_updates(&inst.id, false, &mut backup));
+    let resultado = if abre_en.is_some() {
+        rt.block_on(async {
+            for i in 0..n {
+                let hecho = env
+                    .content
+                    .update_with_backup(&inst.id, &viejo(i), &mut backup)
+                    .await?;
+                assert!(hecho.is_some(), "la {i} tenía actualización");
+            }
+            Ok::<_, crate::Error>(UpdatesReport {
+                instance_id: inst.id.clone(),
+                dry_run: false,
+                backup: backup.clone(),
+                updates: Vec::new(),
+                applied: Vec::new(),
+            })
+        })
+    } else {
+        rt.block_on(env.content.apply_updates(&inst.id, false, &mut backup))
+    };
     let listados = rt
         .block_on(env.core.list_backups(&inst.id))
         .unwrap()
@@ -277,7 +322,7 @@ fn actualizar_hace_backup_antes_de_tocar_los_mods() {
         (1usize..5).prop_flat_map(|n| (Just(n), prop::option::of(0..n), any::<bool>()));
     TestRunner::new(config(12))
         .run(&estrategia, |(n, fallo, abierto)| {
-            let a = actualizar(&rt, n, fallo, abierto);
+            let a = actualizar(&rt, n, fallo, abierto, None);
             if abierto {
                 let e = a.resultado.as_ref().unwrap_err();
                 prop_assert_eq!(e.kind(), "instance_running");
@@ -319,7 +364,7 @@ fn si_una_actualizacion_falla_el_backup_previo_sigue_a_mano() {
     let estrategia = (1usize..5).prop_flat_map(|n| (Just(n), 0..n));
     TestRunner::new(config(12))
         .run(&estrategia, |(n, j)| {
-            let a = actualizar(&rt, n, Some(j), false);
+            let a = actualizar(&rt, n, Some(j), false, None);
             prop_assert!(a.resultado.is_err());
             let b = a.backup.as_ref();
             prop_assert!(
@@ -330,6 +375,32 @@ fn si_una_actualizacion_falla_el_backup_previo_sigue_a_mano() {
             for i in 0..n {
                 let (v, nv) = (a.mods_despues.get(&viejo(i)), a.mods_despues.get(&nuevo(i)));
                 if i < j {
+                    prop_assert!(v.is_none() && nv.is_some(), "la {i} debía estar aplicada");
+                } else {
+                    prop_assert!(v.is_some() && nv.is_none(), "la {i} debía seguir intacta");
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// Si la partida se abre a medias (entre dos actualizaciones de uno en uno con el
+/// mismo backup), las que quedan no se aplican: falla con `instance_running`, las anteriores siguen aplicadas, las demás
+/// intactas y el backup del principio sigue a mano.
+#[test]
+fn si_se_abre_el_juego_a_medias_no_se_sigue_actualizando() {
+    let rt = runtime();
+    let estrategia = (2usize..5).prop_flat_map(|n| (Just(n), 0..n - 1));
+    TestRunner::new(config(10))
+        .run(&estrategia, |(n, k)| {
+            let a = actualizar(&rt, n, None, false, Some(k));
+            let e = a.resultado.as_ref().unwrap_err();
+            prop_assert_eq!(e.kind(), "instance_running");
+            prop_assert!(a.backup.is_some(), "se perdió el backup del principio");
+            for i in 0..n {
+                let (v, nv) = (a.mods_despues.get(&viejo(i)), a.mods_despues.get(&nuevo(i)));
+                if i <= k {
                     prop_assert!(v.is_none() && nv.is_some(), "la {i} debía estar aplicada");
                 } else {
                     prop_assert!(v.is_some() && nv.is_none(), "la {i} debía seguir intacta");
@@ -358,14 +429,8 @@ const ULTIMOS: [&str; 10] = [
     "CON.mrpack",
 ];
 
-/// Ruta de la URL (con `/` delante): el último trozo puede ser raro.
-fn ruta() -> impl Strategy<Value = String> {
-    (
-        prop::sample::select(&["p", "a/b", "x%20y", "ñ"][..]),
-        prop::sample::select(&ULTIMOS[..]),
-    )
-        .prop_map(|(a, b)| format!("/{a}/{b}"))
-}
+/// Directorios de la URL: con varios, el mismo nombre final cae en carpetas distintas.
+const DIRS: [&str; 4] = ["p", "a/b", "x%20y", "ñ"];
 
 /// Parámetros de la URL: sin ellos, con otro valor o con un token firmado.
 const QUERIES: [&str; 4] = ["", "?v=1", "?v=2", "?token=abc"];
@@ -374,22 +439,35 @@ fn query() -> impl Strategy<Value = &'static str> {
     prop::sample::select(&QUERIES[..])
 }
 
+/// Una URL cualquiera (directorio, nombre final raro y query).
 fn url() -> impl Strategy<Value = String> {
-    (ruta(), query()).prop_map(|(r, q)| format!("{r}{q}"))
+    (
+        prop::sample::select(&DIRS[..]),
+        prop::sample::select(&ULTIMOS[..]),
+        query(),
+    )
+        .prop_map(|(d, u, q)| format!("/{d}/{u}{q}"))
 }
 
-/// De una a tres rutas, cada una con de una a cuatro queries: casi siempre hay
-/// URL que solo se distinguen por la query.
+/// El producto de 1 a 3 directorios, 1 o 2 nombres finales y 1 a 3 queries: con 2 o
+/// más directorios siempre hay URL con el mismo nombre final en carpetas distintas,
+/// y con 2 o más queries, URL que solo se distinguen por la query.
 fn urls() -> impl Strategy<Value = Vec<String>> {
     (
-        prop::collection::btree_set(ruta(), 1..3),
+        prop::collection::btree_set(prop::sample::select(&DIRS[..]), 1..4),
+        prop::collection::btree_set(prop::sample::select(&ULTIMOS[..]), 1..3),
         prop::collection::btree_set(query(), 1..4),
     )
-        .prop_map(|(rutas, queries)| {
-            rutas
-                .iter()
-                .flat_map(|r| queries.iter().map(move |q| format!("{r}{q}")))
-                .collect()
+        .prop_map(|(dirs, ultimos, queries)| {
+            let mut v = Vec::new();
+            for d in &dirs {
+                for u in &ultimos {
+                    for q in &queries {
+                        v.push(format!("/{d}/{u}{q}"));
+                    }
+                }
+            }
+            v
         })
 }
 
@@ -410,19 +488,21 @@ enum Paso {
     VistaPrevia(usize),
     /// `install_modpack` (lo que usan la CLI y MCP).
     Instalar(usize),
-    /// `install_mrpack`, el otro punto de entrada que baja el pack.
-    InstalarMrpack(usize),
 }
 
 /// Con cualquier secuencia de vistas previas e instalaciones de varias URL (que
-/// pueden acabar en el mismo nombre de archivo o distinguirse solo por la query,
-/// como las firmadas con `?token=`): cada URL se baja una sola vez
-/// mientras no se instale (por cualquiera de las dos vías), y lo instalado no deja
-/// nada en la caché.
+/// pueden acabar en el mismo nombre de archivo en carpetas distintas o distinguirse
+/// solo por la query, como las firmadas con `?token=`): cada URL se baja una sola
+/// vez mientras no se instale, y lo instalado no deja nada en la caché. Antes de la
+/// secuencia se ve la vista previa de todas, para que las URL que comparten nombre
+/// final convivan siempre en la caché.
 #[test]
 fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
     let rt = runtime();
-    let estrategia = (urls(), prop::collection::vec((0usize..6, 0u8..3), 1..9));
+    let estrategia = (
+        urls(),
+        prop::collection::vec((0usize..18, any::<bool>()), 1..9),
+    );
     TestRunner::new(config(16))
         .run(&estrategia, |(urls, pasos)| {
             let env = rt.block_on(async {
@@ -434,19 +514,17 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
                 .into_iter()
                 .map(|u| format!("{}{u}", env.server.uri()))
                 .collect();
-            let pasos: Vec<Paso> = pasos
-                .into_iter()
-                .map(|(i, que)| match que {
-                    0 => Paso::VistaPrevia(i % urls.len()),
-                    1 => Paso::Instalar(i % urls.len()),
-                    _ => Paso::InstalarMrpack(i % urls.len()),
-                })
-                .collect();
+            let mut todos: Vec<Paso> = (0..urls.len()).map(Paso::VistaPrevia).collect();
+            todos.extend(pasos.into_iter().map(|(i, instalar)| {
+                if instalar {
+                    Paso::Instalar(i % urls.len())
+                } else {
+                    Paso::VistaPrevia(i % urls.len())
+                }
+            }));
             let (mut en_cache, mut bajadas) = (vec![false; urls.len()], 0);
-            for paso in &pasos {
-                let i = match *paso {
-                    Paso::VistaPrevia(i) | Paso::Instalar(i) | Paso::InstalarMrpack(i) => i,
-                };
+            for paso in &todos {
+                let (Paso::VistaPrevia(i) | Paso::Instalar(i)) = *paso;
                 if !en_cache[i] {
                     bajadas += 1;
                     en_cache[i] = true;
@@ -461,54 +539,125 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
                             .unwrap();
                         en_cache[i] = false;
                     }
-                    Paso::InstalarMrpack(_) => {
-                        rt.block_on(env.content.install_mrpack(&urls[i], None))
-                            .unwrap();
-                        en_cache[i] = false;
-                    }
                 }
             }
             let peticiones = rt.block_on(env.server.received_requests()).unwrap().len();
-            prop_assert_eq!(peticiones, bajadas, "{:?}", pasos);
+            prop_assert_eq!(peticiones, bajadas, "{:?} / {:?}", urls, todos);
             let dejados = en_cache.iter().filter(|c| **c).count();
             prop_assert_eq!(
                 cached_packs(&env).len(),
                 dejados,
                 "{:?} / {:?}",
                 cached_packs(&env),
-                pasos
+                todos
             );
             Ok(())
         })
         .unwrap();
 }
 
-/// Un pack por URL que no se puede instalar (no es un pack) tampoco se queda en la
-/// caché, se instale con `install_modpack` o con `install_mrpack`.
+/// Cientos de URL con el mismo nombre final (y carpetas distintas) no comparten
+/// archivo en la caché: la clave no puede ser corta ni salir solo del nombre.
+#[test]
+fn muchas_urls_con_el_mismo_nombre_no_comparten_archivo() {
+    const N: usize = 300;
+    let rt = runtime();
+    rt.block_on(async {
+        let env = env().await;
+        servir_cualquier_pack(&env).await;
+        for i in 0..N {
+            let url = format!("{}/d{i}/pack.mrpack", env.server.uri());
+            env.content.preview_modpack(&url, None).await.unwrap();
+        }
+        let peticiones = env.server.received_requests().await.unwrap().len();
+        assert_eq!(peticiones, N, "cada URL se baja una vez");
+        assert_eq!(cached_packs(&env).len(), N, "cada URL tiene su archivo");
+    });
+}
+
+/// Cómo puede salir mal una instalación cuyo pack ya se bajó a la caché.
+#[derive(Debug, Clone, Copy)]
+enum Fallo {
+    /// No es un zip: falla al detectar el formato.
+    NoEsZip,
+    /// Pack de Modrinth cuyo mod da 404: falla al instalar, con la instancia ya creada.
+    ModInexistente,
+    /// Pack de Modrinth cuyo mod no coincide con su sha1.
+    HashIncorrecto,
+    /// Pack de Modrinth con una versión de formato que no se soporta.
+    FormatoNoSoportado,
+    /// Pack de CurseForge con archivos y sin clave de API.
+    CurseForgeSinClave,
+}
+
+/// Cuerpo del pack por URL y lo que se sirve en `/files/mod.jar` (nada = 404).
+fn pack_que_falla(fallo: Fallo, base: &str) -> (Vec<u8>, Option<Vec<u8>>) {
+    let mod_url = format!("{base}/files/mod.jar");
+    let con_mod = |datos: &[u8]| {
+        let f = mr_file("mods/mod.jar", &mod_url, datos, None);
+        build_zip(&[("modrinth.index.json", &mr_index(vec![f]))])
+    };
+    match fallo {
+        Fallo::NoEsZip => (b"no soy un zip".to_vec(), None),
+        Fallo::ModInexistente => (con_mod(b"mod"), None),
+        Fallo::HashIncorrecto => (con_mod(b"mod"), Some(b"otro contenido".to_vec())),
+        Fallo::FormatoNoSoportado => {
+            let mut index: Value = serde_json::from_slice(&mr_index(vec![])).unwrap();
+            index["formatVersion"] = json!(2);
+            let index = serde_json::to_vec(&index).unwrap();
+            (build_zip(&[("modrinth.index.json", &index)]), None)
+        }
+        Fallo::CurseForgeSinClave => {
+            let manifest = serde_json::to_vec(&json!({
+                "minecraft": {"version": "1.21.1", "modLoaders": []},
+                "manifestType": "minecraftModpack", "manifestVersion": 1,
+                "name": "Pack CF", "overrides": "overrides",
+                "files": [{"projectID": 10, "fileID": 100, "required": true}],
+            }))
+            .unwrap();
+            (build_zip(&[("manifest.json", &manifest)]), None)
+        }
+    }
+}
+
+/// Un pack por URL que no se puede instalar tampoco se queda en la caché, falle donde
+/// falle: al detectar el formato, al leer el pack, al bajar un mod o al comprobar su
+/// hash, o por falta de la clave de CurseForge (con el pack ya detectado). Y no deja
+/// instancia a medias.
 #[test]
 fn el_modpack_por_url_que_falla_al_instalar_no_deja_rastro() {
     let rt = runtime();
-    TestRunner::new(config(8))
-        .run(&(url(), any::<bool>()), |(u, mrpack)| {
-            let env = rt.block_on(async {
+    let fallo = prop::sample::select(
+        &[
+            Fallo::NoEsZip,
+            Fallo::ModInexistente,
+            Fallo::HashIncorrecto,
+            Fallo::FormatoNoSoportado,
+            Fallo::CurseForgeSinClave,
+        ][..],
+    );
+    TestRunner::new(config(10))
+        .run(&(url(), fallo), |(u, fallo)| {
+            let (env, pack) = rt.block_on(async {
                 let env = env().await;
+                let (pack, jar) = pack_que_falla(fallo, &env.server.uri());
+                // Los packs cuelgan de rutas que no empiezan por «f»; el mod, de `/files`.
                 Mock::given(method("GET"))
-                    .and(path_regex(".*"))
-                    .respond_with(
-                        ResponseTemplate::new(200).set_body_bytes(b"no soy un zip".to_vec()),
-                    )
+                    .and(path_regex("^/([^f]|$)"))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(pack))
                     .mount(&env.server)
                     .await;
-                env
+                if let Some(jar) = jar {
+                    mount_file(&env.server, "mod.jar", &jar).await;
+                }
+                let url = format!("{}{u}", env.server.uri());
+                (env, url)
             });
-            let url = format!("{}{u}", env.server.uri());
-            let r = if mrpack {
-                rt.block_on(env.content.install_mrpack(&url, None))
-            } else {
-                rt.block_on(env.content.install_modpack(&url, None))
-            };
-            prop_assert!(r.is_err());
-            prop_assert_eq!(cached_packs(&env), Vec::<String>::new());
+            let r = rt.block_on(env.content.install_modpack(&pack, None));
+            prop_assert!(r.is_err(), "{:?}: {:?}", fallo, r.map(|i| i.instance.id));
+            prop_assert_eq!(cached_packs(&env), Vec::<String>::new(), "{:?}", fallo);
+            let instancias = rt.block_on(env.core.list_instances()).unwrap();
+            prop_assert!(instancias.is_empty(), "{:?}: {:?}", fallo, instancias);
             Ok(())
         })
         .unwrap();

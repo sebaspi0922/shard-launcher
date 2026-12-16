@@ -4023,4 +4023,29 @@ mod actualizar_a_medias {
             "el aviso no dice cómo volver atrás: {avisos}"
         );
     }
+
+    /// La orden de verdad no se puede apuntar a un Modrinth simulado (no hay gancho
+    /// en el binario), así que se mira que el brazo `content updates --apply` pase
+    /// por `aplicar_actualizaciones`, la función de arriba, y no llame al núcleo
+    /// directamente, que dejaría sin el backup ni el aviso al fallar a medias.
+    #[test]
+    fn la_orden_pasa_por_aplicar_actualizaciones() {
+        let fuente = include_str!("shard.rs");
+        let codigo = fuente.split("#[cfg(test)]").next().unwrap();
+        let brazo = codigo
+            .split("ContentCmd::Updates {")
+            .nth(1)
+            .and_then(|r| r.split("ContentCmd::Identify").next())
+            .expect("no se encuentra el brazo `content updates`");
+        assert!(
+            brazo.contains("aplicar_actualizaciones("),
+            "el brazo no llama a aplicar_actualizaciones"
+        );
+        assert!(
+            !brazo.contains("apply_updates("),
+            "el brazo llama a apply_updates sin pasar por aplicar_actualizaciones"
+        );
+        // Y no hay otro sitio de la CLI que aplique actualizaciones a su manera.
+        assert_eq!(codigo.matches(".apply_updates(").count(), 1);
+    }
 }
