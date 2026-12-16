@@ -269,7 +269,12 @@ impl Core {
             ));
         }
         let instance = self
-            .update_instance(instance_id, |i| i.backups = settings)
+            .update_instance(instance_id, |i| {
+                // Quien llama arma `settings` sin los campos que esta versión no conoce:
+                // se quedan los de la instancia.
+                let extra = std::mem::take(&mut i.backups.extra);
+                i.backups = BackupSettings { extra, ..settings };
+            })
             .await?;
         Ok(instance.backups)
     }
