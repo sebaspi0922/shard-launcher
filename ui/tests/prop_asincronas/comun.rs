@@ -23,6 +23,18 @@ pub fn config(cases: u32) -> Config {
     }
 }
 
+/// Backend de pruebas de Slint (una vez por proceso, antes de crear nada).
+pub fn iniciar_backend() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+}
+
 /// Corre una propiedad y, si falla, se detiene con el caso mínimo.
 pub fn run<S: proptest::strategy::Strategy>(
     cases: u32,
