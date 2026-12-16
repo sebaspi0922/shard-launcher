@@ -1072,7 +1072,13 @@ mod tests {
     /// que un i64). Los extremos de i64 ya entran por el JSON del registro.
     fn marca_de_log() -> impl proptest::strategy::Strategy<Value = i64> {
         use proptest::prelude::*;
-        prop_oneof![Just(-1), Just(0), Just(1), Just(253_402_300_799), -1i64..=253_402_300_799]
+        prop_oneof![
+            Just(-1),
+            Just(0),
+            Just(1),
+            Just(253_402_300_799),
+            -1i64..=253_402_300_799,
+        ]
     }
 
     /// Tiempo de juego u64 con los extremos incluidos.
