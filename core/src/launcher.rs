@@ -58,6 +58,8 @@ pub(crate) struct Inner {
     /// Una instalación de la app a la vez (comprobar y anotar la versión es
     /// atómico): se mantiene durante todo `install_update`.
     pub instalando: Mutex<()>,
+    /// SHA-1 de los archivos de contenido ya leídos (Contenido de la instancia).
+    pub hashes: crate::content::HashCache,
 }
 
 impl Core {
@@ -92,6 +94,7 @@ impl Core {
                 bisecting: std::sync::Mutex::new(HashSet::new()),
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
                 instalando: Mutex::new(()),
+                hashes: crate::content::HashCache::default(),
             }),
         };
         core.purge_stale_imports().await;

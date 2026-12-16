@@ -1,5 +1,7 @@
-# UI Slint (ui/) y núcleo (core/): compila y prueba en Linux, Windows y macOS;
+# UI Slint (ui/) y núcleo (core/): compila y prueba en Linux y Windows en cada PR;
 # en Linux además corre el arnés de paridad contra las referencias de Flutter.
+# macOS no corre aquí: va en main-pesado.yml (main, cada 3 h) y, en un PR con la
+# etiqueta `ci:macos`, en macos-pr.yml.
 # Los tests de lcore van en estos jobs porque son los checks requeridos y ya
 # tienen compiladas sus dependencias.
 name: UI Slint
@@ -13,9 +15,10 @@ on:
 permissions:
   contents: read
 
+# En PRs una corrida nueva reemplaza a la vieja; en main no se cancela a medias.
 concurrency:
   group: slint-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -57,13 +60,9 @@ jobs:
           path: target/paridad/informe
           if-no-files-found: ignore
 
-  otros:
-    name: ${{ matrix.os }} (build y tests)
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  windows:
+    name: windows-latest (build y tests)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
