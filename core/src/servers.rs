@@ -1794,7 +1794,8 @@ mod props {
         #[test]
         fn campos_del_ping_con_tope(
             n_sample in prop_oneof![0usize..300, 100_000usize..200_001],
-            name in "\\PC{0,20}",
+            name_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
+            name_len in 0usize..400,
             motd_len in prop_oneof![0usize..200, 5_000usize..400_000],
             motd_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
             version_len in prop_oneof![0usize..40, 300usize..50_000],
@@ -1803,7 +1804,12 @@ mod props {
             let motd: String = std::iter::repeat_n(motd_char, motd_len).collect();
             let version: String = std::iter::repeat_n('v', version_len).collect();
             let favicon = format!("{FAVICON_PREFIX}{}", "A".repeat(fav_len));
-            let sample: Vec<Value> = (0..n_sample).map(|_| serde_json::json!({"name": name})).collect();
+            // Nombres de hasta 1 600 bytes. Solo las primeras 100 entradas cuentan: el
+            // resto lleva un nombre corto para que el JSON de 200 000 no pese cientos de MB.
+            let name: String = std::iter::repeat_n(name_char, name_len).collect();
+            let sample: Vec<Value> = (0..n_sample)
+                .map(|i| serde_json::json!({"name": if i < 100 { name.as_str() } else { "x" }}))
+                .collect();
             let json = serde_json::json!({
                 "version": {"name": version, "protocol": 1},
                 "players": {"online": 1, "max": 2, "sample": sample},
@@ -1811,10 +1817,19 @@ mod props {
                 "favicon": favicon,
             });
             let st = status_from_json(&json, "x", String::new());
-            let expected_names = strip_legacy_codes(&name);
             prop_assert!(st.sample.len() <= 100);
             prop_assert_eq!(st.sample.len(), n_sample.min(100));
-            prop_assert!(st.sample.iter().all(|n| *n == expected_names));
+            // Cada nombre queda a 256 bytes como mucho, es un prefijo del original
+            // (sin partir un carácter) y, si ya cabía, sale intacto.
+            for n in &st.sample {
+                prop_assert!(n.len() <= 256);
+                prop_assert!(name.starts_with(n.as_str()));
+                if name.len() <= 256 {
+                    prop_assert_eq!(n, &name);
+                } else {
+                    prop_assert!(n.len() > 256 - 4);
+                }
+            }
             prop_assert!(st.motd_plain.len() <= 4 * 1024);
             prop_assert!(st.version_name.len() <= 256);
             prop_assert!(st.favicon_png_base64.as_ref().is_none_or(|f| f.len() <= 256 * 1024));
