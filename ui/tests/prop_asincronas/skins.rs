@@ -97,7 +97,7 @@ enum Pending {
 ///   operación en vuelo.
 pub fn respuestas_viejas() {
     let ids = ["a1", "a2", "a3"];
-    comun::run(300, ops(), |ops| {
+    let caso = |ops: Vec<Op>| -> Result<(), TestCaseError> {
         let a = comun::app(&ids);
         let st = a.ui.global::<SkinsState>();
         let (mut active, mut visit, mut clock) = (0usize, 0u64, 1u64);
@@ -303,7 +303,24 @@ pub fn respuestas_viejas() {
             );
         }
         Ok(())
-    });
+    };
+    // B007: la escritura de la cuenta anterior llega después de cambiar de
+    // cuenta y de que la nueva pida la suya; antes apagaba «ocupado». Hacen
+    // falta 4 rondas en un orden concreto y el generador casi nunca lo junta,
+    // así que este caso va fijo antes de los aleatorios.
+    let b007 = vec![
+        Op::Deliver(0, true),
+        Op::Apply,
+        Op::Switch(1),
+        Op::Deliver(1, true),
+        Op::Apply,
+        Op::Deliver(0, true),
+        Op::Retry,
+    ];
+    if let Err(e) = caso(b007.clone()) {
+        panic!("{e}\nentrada: {b007:#?}");
+    }
+    comun::run(300, ops(), caso);
 }
 
 // --- Una textura que falló se vuelve a pedir ---------------------------------
