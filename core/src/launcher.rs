@@ -83,6 +83,7 @@ impl Core {
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
         }
+        let hashes = crate::content::HashCache::new(paths.content_hashes_file());
         let core = Self {
             inner: Arc::new(Inner {
                 paths,
@@ -98,7 +99,7 @@ impl Core {
                 bisecting: std::sync::Mutex::new(HashSet::new()),
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
                 instalando: Mutex::new(()),
-                hashes: crate::content::HashCache::default(),
+                hashes,
                 turnos_modrinth: std::sync::Mutex::new(HashMap::new()),
             }),
         };

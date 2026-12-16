@@ -61,10 +61,16 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Como `write_json`, pero en el hilo actual (para usarla dentro de `blocking`).
 pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    use std::io::Write;
     let mut bytes =
         serde_json::to_vec_pretty(value).map_err(|e| Error::json(path.display().to_string(), e))?;
     bytes.push(b'\n');
+    write_atomic_std(path, &bytes)
+}
+
+/// Como `write_atomic`, pero en el hilo actual y sin crear carpetas (para usarla
+/// dentro de `blocking`: una vez empezada, no la corta el cierre del runtime).
+pub(crate) fn write_atomic_std(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(Error::InvalidPath(path.display().to_string()));
     };
@@ -75,7 +81,7 @@ pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()>
     ));
     let result = (|| {
         let mut file = std::fs::File::create(&tmp).map_err(|e| Error::io(&tmp, e))?;
-        file.write_all(&bytes).map_err(|e| Error::io(&tmp, e))?;
+        file.write_all(bytes).map_err(|e| Error::io(&tmp, e))?;
         file.sync_all().map_err(|e| Error::io(&tmp, e))?;
         std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
     })();
