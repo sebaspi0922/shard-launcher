@@ -374,6 +374,85 @@ proptest! {
     }
 }
 
+/// Lo que se anuncia de un archivo (hash o tamaño) frente a lo que sirve el servidor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Anuncio {
+    Ninguno,
+    Correcto,
+    Incorrecto,
+}
+
+fn anuncio() -> impl Strategy<Value = Anuncio> {
+    prop_oneof![
+        Just(Anuncio::Ninguno),
+        Just(Anuncio::Correcto),
+        Just(Anuncio::Incorrecto)
+    ]
+}
+
+/// El hash `bueno` tal cual, con otro cuerpo, o ninguno.
+fn hash_anunciado(a: Anuncio, bueno: String) -> Option<String> {
+    match a {
+        Anuncio::Ninguno => None,
+        Anuncio::Correcto => Some(bueno),
+        Anuncio::Incorrecto => Some("0".repeat(bueno.len())),
+    }
+}
+
+proptest! {
+    #![proptest_config(config(48))]
+
+    /// Un archivo solo aparece en su destino si lo que se anunció (SHA-1 o
+    /// SHA-256 y tamaño) coincide con lo recibido, y entonces es el cuerpo
+    /// entero. Si no coincide (o la conexión se corta) falla y no queda
+    /// ni destino ni `.part`.
+    #[test]
+    fn solo_llega_al_destino_lo_verificado(
+        datos in prop::collection::vec(any::<u8>(), 0..4096),
+        hash in anuncio(),
+        tamano in anuncio(),
+        corta in any::<bool>(),
+        con_sha256 in any::<bool>(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a/f.jar");
+        let size = match tamano {
+            Anuncio::Ninguno => None,
+            Anuncio::Correcto => Some(datos.len() as u64),
+            Anuncio::Incorrecto => Some(datos.len() as u64 + 1),
+        };
+        // El SHA-256 de `download_sha256` es obligatorio: sin él no hay hash que anunciar.
+        let hash = if con_sha256 && hash == Anuncio::Ninguno { Anuncio::Correcto } else { hash };
+        let res = rt().block_on(async {
+            let srv = servidor().await;
+            let ruta = if corta { "corta" } else { "hex" };
+            let url = srv.url(&format!("/{ruta}/{}", hex::encode(&datos)));
+            let http = http(dir.path(), false);
+            if con_sha256 {
+                let sha256 = hash_anunciado(hash, hex::encode(sha2::Sha256::digest(&datos))).unwrap();
+                let file = Sha256File { url: &url, sha256: &sha256, size };
+                download_sha256(&http, &file, &dest, |_, _| {}).await
+            } else {
+                let task = DownloadTask {
+                    url,
+                    dest: dest.clone(),
+                    sha1: hash_anunciado(hash, sha1_de(&datos)),
+                    size,
+                };
+                download_one(&http, &task).await
+            }
+        });
+        let debe_fallar = corta || hash == Anuncio::Incorrecto || tamano == Anuncio::Incorrecto;
+        prop_assert_eq!(res.is_err(), debe_fallar, "{:?}", res);
+        if debe_fallar {
+            prop_assert!(!dest.exists());
+        } else {
+            prop_assert_eq!(std::fs::read(&dest).unwrap(), datos);
+        }
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+    }
+}
+
 proptest! {
     // Cada caso son 40 lotes (~0,5 s en debug).
     #![proptest_config(config(10))]

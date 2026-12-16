@@ -992,6 +992,47 @@ async fn actualizacion_invalida_falla_antes_del_backup_y_sin_tocar_nada() {
     assert!(!mods.join("a-2.jar").exists());
 }
 
+/// Una versión nueva sin hash en la API no se descarga ni se hace backup: no
+/// hay con qué comprobarla y el informe no tiene dónde avisar.
+#[tokio::test]
+async fn actualizacion_sin_hash_se_rechaza_antes_del_backup() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let nueva = Ver::new("v2", "A", "a-2.jar", b"nuevo");
+    let mut v = nueva.json(&env.server);
+    v["files"][0]["hashes"] = json!({});
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ sha1_hex(b"viejo"): v })))
+        .mount(&env.server)
+        .await;
+    // Si se pidiera, se instalaría sin verificar.
+    Mock::given(method("GET"))
+        .and(path("/files/a-2.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("nuevo"))
+        .expect(0)
+        .mount(&env.server)
+        .await;
+    assert_eq!(env.content.check_updates(&inst.id).await.unwrap().len(), 1);
+
+    let mut backup = None;
+    let err = env
+        .content
+        .apply_updates(&inst.id, false, &mut backup)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no trae hash"), "{err}");
+    assert!(backup.is_none());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(mods.join("a-1.jar").is_file() && !mods.join("a-2.jar").exists());
+}
+
 #[tokio::test]
 async fn sin_actualizaciones_cuando_ya_es_la_ultima() {
     let env = env().await;
@@ -1351,8 +1392,14 @@ async fn instala_un_mrpack_desde_url() {
     assert_eq!(inst.game.loader, LoaderKind::Fabric);
     assert_eq!(inst.game.loader_version.as_deref(), Some("0.16.5"));
     assert_eq!(out.files_downloaded, 2);
-    assert_eq!(out.warnings.len(), 1);
+    // El servidor no permitido y el pack bajado de una URL (sin hash que comprobar).
+    assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
     assert!(out.warnings[0].contains("ajeno.jar"), "{:?}", out.warnings);
+    assert!(
+        out.warnings[1].starts_with("pack.mrpack: "),
+        "{:?}",
+        out.warnings
+    );
 
     let game = game_dir(&env, inst);
     assert_eq!(std::fs::read(game.join("mods/ok.jar")).unwrap(), ok);
@@ -1422,6 +1469,117 @@ async fn modpack_por_url_se_descarga_una_vez_y_no_se_queda_en_cache() {
     env.content.preview_modpack(&url, None).await.unwrap();
     env.content.install_modpack(&url, None).await.unwrap();
     assert_eq!(cached_packs(&env), Vec::<String>::new());
+}
+
+/// Una URL no publica el hash del pack: el que lo descarga lo ve en los
+/// avisos (instalación y vista previa); un archivo local no avisa.
+#[tokio::test]
+async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
+    let env = env().await;
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    Mock::given(method("GET"))
+        .and(path("/packs/pack.mrpack"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip.clone()))
+        .mount(&env.server)
+        .await;
+    let url = format!("{}/packs/pack.mrpack", env.server.uri());
+    let esperado = |w: &[String]| {
+        let sin: Vec<_> = w
+            .iter()
+            .filter(|w| w.contains("no se pudo verificar"))
+            .collect();
+        assert_eq!(sin.len(), 1, "{w:?}");
+        // El nombre del archivo de la URL, no el interno de la caché.
+        assert!(sin[0].starts_with("pack.mrpack: "), "{w:?}");
+    };
+
+    esperado(
+        &env.content
+            .preview_modpack(&url, None)
+            .await
+            .unwrap()
+            .warnings,
+    );
+    esperado(
+        &env.content
+            .install_modpack(&url, None)
+            .await
+            .unwrap()
+            .warnings,
+    );
+
+    let local = env.dir.path().join("local.mrpack");
+    std::fs::write(&local, zip).unwrap();
+    let local = local.to_str().unwrap();
+    let p = env.content.preview_modpack(local, None).await.unwrap();
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    let i = env.content.install_modpack(local, None).await.unwrap();
+    assert!(i.warnings.is_empty(), "{:?}", i.warnings);
+}
+
+/// Con el SHA-1 que da la API, un cuerpo distinto no instala nada ni se
+/// queda en la caché; con el bueno no sale el aviso de «no trae hash».
+#[tokio::test]
+async fn modpack_por_url_con_sha1_se_verifica() {
+    let env = env().await;
+    let bueno = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    let hash = sha1_hex(&bueno);
+    let cambiado = build_zip(&[
+        ("modrinth.index.json", &mr_index(vec![])),
+        ("overrides/config/malo.txt", b"malo"),
+    ]);
+    let url = serve_pack(&env, "pack.mrpack", cambiado).await;
+
+    let err = env
+        .content
+        .install_modpack_sha1(&url, None, Some(&hash))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no coincide"), "{err}");
+    assert!(env.core.list_instances().await.unwrap().is_empty());
+    assert_eq!(cached_packs(&env), Vec::<String>::new());
+
+    env.server.reset().await;
+    let url = serve_pack(&env, "pack.mrpack", bueno).await;
+    let out = env
+        .content
+        .install_modpack_sha1(&url, None, Some(&hash.to_uppercase()))
+        .await
+        .unwrap();
+    assert!(
+        out.warnings.iter().all(|w| !w.contains("no trae hash")),
+        "{:?}",
+        out.warnings
+    );
+    assert_eq!(env.core.list_instances().await.unwrap().len(), 1);
+}
+
+/// Lo que dejó una vista previa en la caché no se reutiliza si no coincide
+/// con el SHA-1 de la API: se descarta y se baja otra vez.
+#[tokio::test]
+async fn la_copia_de_cache_se_comprueba_con_el_sha1() {
+    let env = env().await;
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    let hash = sha1_hex(&zip);
+    let url = serve_pack(&env, "pack.mrpack", zip).await;
+
+    env.content.preview_modpack(&url, None).await.unwrap();
+    let copia = cached_packs(&env);
+    assert_eq!(copia.len(), 1, "{copia:?}");
+    let copia = env.dir.path().join("cache/modpacks").join(&copia[0]);
+    std::fs::write(&copia, b"cambiada en disco").unwrap();
+
+    let out = env
+        .content
+        .install_modpack_sha1(&url, None, Some(&hash))
+        .await
+        .unwrap();
+    assert!(
+        out.warnings.iter().all(|w| !w.contains("no trae hash")),
+        "{:?}",
+        out.warnings
+    );
+    assert_eq!(env.core.list_instances().await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -1836,6 +1994,60 @@ async fn instala_un_modpack_de_curseforge() {
         .unwrap_err();
     assert!(err.to_string().contains("777"), "{err}");
     assert_eq!(env.core.list_instances().await.unwrap().len(), before);
+}
+
+/// Un archivo de un modpack de CurseForge sin hash en la API se descarga sin
+/// poder verificarse: el usuario tiene que verlo en los avisos, como al
+/// instalar contenido suelto.
+#[tokio::test]
+async fn curseforge_sin_hash_avisa_de_que_no_se_pudo_verificar() {
+    let env = env().await;
+    env.core.set_curseforge_key("clave").await.unwrap();
+    mount_file(&env.server, "con.jar", b"con").await;
+    mount_file(&env.server, "sin.jar", b"sin").await;
+    let url = |n: &str| Some(format!("{}/files/{n}", env.server.uri()));
+    let mut sin_hash = cf_file(200, 20, "sin.jar", url("sin.jar"), b"sin");
+    sin_hash["hashes"] = json!([{"value": "md5", "algo": 2}]);
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            cf_file(100, 10, "con.jar", url("con.jar"), b"con"),
+            sin_hash,
+        ]})))
+        .mount(&env.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/cf/v1/mods"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": 10, "slug": "a", "name": "A", "summary": "", "classId": 6},
+            {"id": 20, "slug": "b", "name": "B", "summary": "", "classId": 6},
+        ]})))
+        .mount(&env.server)
+        .await;
+    let manifest = serde_json::to_vec(&json!({
+        "minecraft": {"version": "1.20.1", "modLoaders": [{"id": "forge-47.2.0", "primary": true}]},
+        "manifestType": "minecraftModpack", "manifestVersion": 1, "name": "Pack CF",
+        "files": [
+            {"projectID": 10, "fileID": 100, "required": true},
+            {"projectID": 20, "fileID": 200, "required": true},
+        ],
+    }))
+    .unwrap();
+    let zip_path = env.dir.path().join("cf.zip");
+    std::fs::write(&zip_path, build_zip(&[("manifest.json", &manifest)])).unwrap();
+
+    let out = env
+        .content
+        .install_curseforge_pack(&zip_path, None)
+        .await
+        .unwrap();
+    let sin: Vec<_> = out
+        .warnings
+        .iter()
+        .filter(|w| w.contains("no se pudo verificar"))
+        .collect();
+    assert_eq!(sin.len(), 1, "{:?}", out.warnings);
+    assert!(sin[0].contains("sin.jar"), "{:?}", out.warnings);
 }
 
 #[tokio::test]

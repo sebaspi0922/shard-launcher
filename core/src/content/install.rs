@@ -189,6 +189,14 @@ async fn check_update(
         .cloned()
         .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
     validate_filename(&new_file.filename)?;
+    // Sin hash no hay con qué comprobar lo que se baje, y el informe no tiene
+    // dónde avisar: se rechaza (Modrinth siempre lo da).
+    if new_file.sha1.is_none() {
+        return Err(Error::InvalidInput(format!(
+            "no se puede actualizar {}: la versión nueva no trae hash; no se pudo verificar",
+            update.file
+        )));
+    }
     content
         .check_origin(update.latest.source, &new_file.url)
         .map_err(|motivo| {

@@ -16,7 +16,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::LoaderVersion;
-use crate::download::{DownloadTask, Verify, download_one, is_valid};
+use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, sha1_file};
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
@@ -529,30 +529,43 @@ fn log_path(core: &Core, src: &Source, full: &str) -> PathBuf {
         .join(format!("{}-{full}-install.log", src.artifact))
 }
 
-/// Descarga el instalador a `installers/` si no está ya.
+/// Deja el instalador en `installers/`, comprobado con el SHA-1 que publica
+/// Maven. Si ya estaba, se vuelve a comprobar (uno bajado sin verificar, o
+/// sustituido después, no se ejecuta): si no coincide se borra y se baja otra
+/// vez. Solo con `--offline` se usa el que haya sin comprobarlo; si la red
+/// falla sin ese modo, el error de red de `maven_sha1` se propaga.
 async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathBuf> {
     let dest = core.paths().installers_dir().join(src.installer_name(full));
-    if tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() > 0) {
+    let existing = tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() > 0);
+    if existing && core.http().is_offline() {
         return Ok(dest);
     }
     let url = src.installer_url(full);
     if core.http().is_offline() {
         return Err(Error::Offline { url });
     }
-    // Maven publica el SHA-1 junto al archivo.
-    let sha1 = {
-        let sha_url = format!("{url}.sha1");
-        let resp = core.http().send(|c| c.get(&sha_url)).await?;
-        if resp.status().is_success() {
-            let text = resp.text().await?;
-            text.split_whitespace()
-                .next()
-                .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
-                .map(str::to_owned)
-        } else {
-            None
+    // Solo un 404 permite seguir sin hash; lo demás (5xx, página de error,
+    // texto que no es un SHA-1) es un error: el instalador se ejecuta con Java
+    // y no debe llegar sin comprobar.
+    let sha1 = maven_sha1(core.http(), &url).await?;
+    if sha1.is_none() {
+        tracing::warn!(url = %url, "Maven no publica el SHA-1 del instalador; no se pudo verificar");
+    }
+    if existing {
+        let ok = match &sha1 {
+            Some(expected) => sha1_file(&dest)
+                .await
+                .is_ok_and(|h| h.eq_ignore_ascii_case(expected)),
+            None => true,
+        };
+        if ok {
+            return Ok(dest);
         }
-    };
+        tracing::warn!(path = %dest.display(), "el instalador no coincide con su SHA-1; se baja otra vez");
+        tokio::fs::remove_file(&dest)
+            .await
+            .map_err(|e| Error::io(&dest, e))?;
+    }
     let task = DownloadTask {
         url,
         dest: dest.clone(),
@@ -1567,6 +1580,269 @@ mod props {
                 } else {
                     let err = got.unwrap_err().to_string();
                     assert!(err.contains("demasiado grande"), "{entry}: {err}");
+                }
+            }
+        }
+    }
+}
+
+/// El instalador se ejecuta con Java: no llega a `installers/` ni se reutiliza
+/// de `installers/` sin que su SHA-1 (el `.sha1` de Maven) lo haya comprobado,
+/// salvo que el Maven no lo publique (404).
+#[cfg(test)]
+mod instalador_verificado {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+    use sha1::{Digest, Sha1};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::net::RetryPolicy;
+    use crate::proptest_util::config;
+    use crate::{Options, secrets::MemoryStore};
+
+    const JAR: &[u8] = b"PK instalador de prueba";
+    const SUSTITUIDO: &[u8] = b"PK instalador sustituido";
+
+    /// Lo que ya hay en `installers/` antes de pedirlo (un instalador bajado
+    /// sin verificar por una versión anterior, o cambiado después).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Previo {
+        Ninguno,
+        Bueno,
+        Sustituido,
+    }
+
+    fn previo() -> impl Strategy<Value = Previo> {
+        prop_oneof![
+            Just(Previo::Ninguno),
+            Just(Previo::Bueno),
+            Just(Previo::Sustituido)
+        ]
+    }
+
+    /// Qué contesta el Maven en `<instalador>.sha1`.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Sha1Resp {
+        /// El SHA-1 correcto, solo.
+        Bueno,
+        /// El SHA-1 correcto seguido del nombre del archivo, como `sha1sum`.
+        BuenoConNombre,
+        /// Un SHA-1 bien formado que no es el del instalador.
+        Otro,
+        /// Texto que no es un SHA-1 (página de error con 200, vacío, corto, no hex).
+        Basura(&'static str),
+        Estado(u16),
+    }
+
+    fn sha1_resp() -> impl Strategy<Value = Sha1Resp> {
+        prop_oneof![
+            Just(Sha1Resp::Bueno),
+            Just(Sha1Resp::BuenoConNombre),
+            Just(Sha1Resp::Otro),
+            prop::sample::select(
+                &[
+                    "",
+                    "<html>mantenimiento</html>",
+                    "abc123",
+                    "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+                ][..]
+            )
+            .prop_map(Sha1Resp::Basura),
+            prop::sample::select(&[404u16, 403, 429, 500, 502, 503][..]).prop_map(Sha1Resp::Estado),
+        ]
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// Pide el instalador (con `previo` ya en `installers/`) a un Maven de
+    /// mentira que contesta `sha1_resp` al `.sha1`. Devuelve el resultado y
+    /// dónde habría quedado.
+    fn intenta(
+        sha1_resp: Sha1Resp,
+        jar_ok: bool,
+        previo: Previo,
+    ) -> (Result<PathBuf>, PathBuf, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (res, dest) = rt().block_on(async {
+            let server = MockServer::start().await;
+            let src = Source {
+                maven: Box::leak(server.uri().into_boxed_str()),
+                ..Source::new(Flavor::Forge, "1.20.1").unwrap()
+            };
+            let full = src.full_version("47.4.10");
+            let jar_path = format!(
+                "/net/minecraftforge/forge/{full}/{}",
+                src.installer_name(&full)
+            );
+            let bueno = hex::encode(Sha1::digest(JAR));
+            let (status, body) = match sha1_resp {
+                Sha1Resp::Bueno => (200, bueno.clone()),
+                Sha1Resp::BuenoConNombre => {
+                    (200, format!("{bueno}  {}\n", src.installer_name(&full)))
+                }
+                Sha1Resp::Otro => (200, hex::encode(Sha1::digest(b"otro"))),
+                Sha1Resp::Basura(t) => (200, t.to_owned()),
+                Sha1Resp::Estado(s) => (s, String::new()),
+            };
+            Mock::given(method("GET"))
+                .and(path(format!("{jar_path}.sha1")))
+                .respond_with(ResponseTemplate::new(status).set_body_string(body))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(jar_path))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(if jar_ok {
+                    JAR
+                } else {
+                    &b"PK otro contenido"[..]
+                }))
+                .mount(&server)
+                .await;
+            let core = Core::open(Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                secrets: Some(Arc::new(MemoryStore::default())),
+                retry: Some(RetryPolicy {
+                    max_attempts: 2,
+                    base_delay: Duration::from_millis(1),
+                    max_delay: Duration::from_millis(2),
+                }),
+                ..Options::default()
+            })
+            .await
+            .unwrap();
+            let dest = core
+                .paths()
+                .installers_dir()
+                .join(src.installer_name(&full));
+            match previo {
+                Previo::Ninguno => {}
+                Previo::Bueno | Previo::Sustituido => {
+                    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+                    let contenido = if previo == Previo::Bueno {
+                        JAR
+                    } else {
+                        SUSTITUIDO
+                    };
+                    std::fs::write(&dest, contenido).unwrap();
+                }
+            }
+            (ensure_installer(&core, &src, &full).await, dest)
+        });
+        (res, dest, dir)
+    }
+
+    /// El caso de la ficha: el Maven responde 503 al `.sha1` y 200 al `.jar`.
+    #[test]
+    fn sha1_con_503_no_instala_sin_verificar() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Estado(503), true, Previo::Ninguno);
+        assert!(res.is_err(), "se instaló sin verificar: {res:?}");
+        assert!(!dest.exists());
+    }
+
+    /// Un `.sha1` vacío (200) tampoco vale como «no hay hash».
+    #[test]
+    fn sha1_vacio_no_instala_sin_verificar() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Basura(""), true, Previo::Ninguno);
+        assert!(res.is_err(), "se instaló sin verificar: {res:?}");
+        assert!(!dest.exists());
+    }
+
+    /// Si el Maven no publica el `.sha1` (404) se instala igualmente.
+    #[test]
+    fn sha1_inexistente_permite_instalar() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Ninguno);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+    }
+
+    /// El caso del PR: `installers/` tiene un jar sustituido y el `.sha1` publica
+    /// el hash bueno. No se devuelve ese jar: se baja el bueno.
+    #[test]
+    fn instalador_previo_incorrecto_se_baja_otra_vez() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Bueno, true, Previo::Sustituido);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+    }
+
+    /// Si tampoco el que se baja coincide, no queda ni el previo ni el nuevo.
+    #[test]
+    fn instalador_previo_incorrecto_y_descarga_incorrecta_no_deja_nada() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Bueno, false, Previo::Sustituido);
+        assert!(res.is_err(), "se devolvió sin verificar: {res:?}");
+        assert!(!dest.exists());
+    }
+
+    /// El previo correcto se reutiliza (no hace falta que el Maven sirva el jar).
+    #[test]
+    fn instalador_previo_correcto_se_reutiliza() {
+        let (res, dest, _dir) = intenta(Sha1Resp::BuenoConNombre, false, Previo::Bueno);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+    }
+
+    /// Sin `.sha1` publicado (404) se usa el que hay, avisando en el log.
+    #[test]
+    fn instalador_previo_sin_sha1_publicado_se_usa() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Sustituido);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), SUSTITUIDO);
+    }
+
+    /// Con el `.sha1` en 503 no se da por bueno un previo sin comprobar.
+    #[test]
+    fn instalador_previo_con_sha1_503_no_se_usa() {
+        let (res, _dest, _dir) = intenta(Sha1Resp::Estado(503), true, Previo::Sustituido);
+        assert!(res.is_err(), "se usó sin verificar: {res:?}");
+    }
+
+    proptest! {
+        #![proptest_config(config(24))]
+
+        /// Sea cual sea lo que haya ya en `installers/` y lo que conteste el
+        /// Maven: si se devuelve el instalador, su SHA-1 es el que publica el
+        /// Maven, o el Maven no publica ninguno (404). Cuando el hash publicado
+        /// es el bueno y se puede conseguir el jar, siempre se devuelve; con
+        /// uno que no es de ese jar no se devuelve ni queda nada en `installers/`.
+        #[test]
+        fn instalador_sin_sha1_valido_no_se_instala(
+            sha1_resp in sha1_resp(),
+            jar_ok in any::<bool>(),
+            previo in previo(),
+        ) {
+            let (res, dest, _dir) = intenta(sha1_resp, jar_ok, previo);
+            let publica_el_bueno = matches!(sha1_resp, Sha1Resp::Bueno | Sha1Resp::BuenoConNombre);
+            let sin_hash_publicado = sha1_resp == Sha1Resp::Estado(404);
+            match res {
+                Ok(p) => {
+                    prop_assert_eq!(&p, &dest);
+                    prop_assert!(
+                        publica_el_bueno || sin_hash_publicado,
+                        "se devolvió sin verificar: {:?}", sha1_resp
+                    );
+                    if publica_el_bueno {
+                        prop_assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+                    }
+                }
+                Err(e) => {
+                    let se_podia = sin_hash_publicado
+                        || (publica_el_bueno && (jar_ok || previo == Previo::Bueno));
+                    prop_assert!(!se_podia, "{e:?}");
+                    if matches!(sha1_resp, Sha1Resp::Otro) {
+                        // El hash publicado no es el de ningún jar: se borró el previo.
+                        prop_assert!(!dest.exists());
+                    }
+                    if previo == Previo::Ninguno {
+                        prop_assert!(!dest.exists());
+                    }
                 }
             }
         }
