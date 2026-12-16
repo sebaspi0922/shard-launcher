@@ -82,14 +82,23 @@ pub enum RestoreMode {
     Full,
     /// Sustituye solo `saves/`.
     WorldsOnly,
-    /// Sustituye `mods/`, `config/` y `options.txt` de `game/`, y aplica
-    /// `instance.json` y `content.json`. El resto de `game/` no se toca.
+    /// Sustituye de `game/` lo que el doctor puede cambiar (`mods/`, `config/`
+    /// y los archivos de [`SETTINGS_FILES`]: `options.txt`, `servers.dat`,
+    /// `optionsof.txt` y `optionsshaders.txt`), y aplica `instance.json` y
+    /// `content.json`. El resto de `game/` (mundos, capturas…) no se toca.
     /// Es lo que usa «Deshacer» del doctor.
     ModsAndSettings,
 }
 
-/// Lo de `game/` que devuelve [`RestoreMode::ModsAndSettings`].
-const SETTINGS_ENTRIES: [&str; 3] = ["mods", "config", "options.txt"];
+/// Archivos de la raíz de `game/` que el doctor puede borrar o reescribir:
+/// los mismos que `DeleteInstanceFile` acepta y que `SetShaderPack` toca.
+const SETTINGS_FILES: [&str; 4] = crate::doctor::REGENERABLE_FILES;
+
+/// Lo de `game/` que devuelve [`RestoreMode::ModsAndSettings`]: las carpetas
+/// `mods/` y `config/` y los [`SETTINGS_FILES`].
+fn settings_entries() -> impl Iterator<Item = &'static str> {
+    ["mods", "config"].into_iter().chain(SETTINGS_FILES)
+}
 
 /// ¿Es el mismo nombre de archivo? En Windows y macOS el disco no distingue
 /// mayúsculas (`Mods` es `mods`), y `swap_in_settings` busca en disco con esa
@@ -105,10 +114,10 @@ fn same_entry_name(a: &str, b: &str) -> bool {
     a == b
 }
 
-/// ¿La ruta (relativa a `game/`) es una de [`SETTINGS_ENTRIES`] o está dentro?
+/// ¿La ruta (relativa a `game/`) es una de [`settings_entries`] o está dentro?
 fn is_settings_entry(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or("");
-    SETTINGS_ENTRIES.iter().any(|n| same_entry_name(n, top))
+    settings_entries().any(|n| same_entry_name(n, top))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1271,7 +1280,7 @@ impl RestoreJob {
                     notes.push("the backup has no content.json: keeping the current one".into());
                 }
                 notes.push(
-                    "only mods/, config/, options.txt and the instance settings were restored; worlds and the other files are unchanged"
+                    "only mods/, config/, options.txt, servers.dat, optionsof.txt, optionsshaders.txt and the instance settings were restored; worlds and the other files are unchanged"
                         .into(),
                 );
             }
@@ -1546,7 +1555,7 @@ fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
     Ok(old)
 }
 
-/// Como [`swap_in`], pero solo con las [`SETTINGS_ENTRIES`] de `game`: lo que
+/// Como [`swap_in`], pero solo con las [`settings_entries`] de `game`: lo que
 /// hay ahora se aparta a `<game>.old-<epoch>/<nombre>` y lo de `new` (con lo
 /// que traiga la copia) entra en su sitio; lo que la copia no trae se quita.
 /// Lo demás de `game` no se mueve. Devuelve la carpeta de lo apartado y los
@@ -1560,7 +1569,7 @@ fn swap_in_settings(
     let mut old: Option<PathBuf> = None;
     let mut placed = Vec::new();
     let moved = (|| -> Result<()> {
-        for name in SETTINGS_ENTRIES {
+        for name in settings_entries() {
             let current = game.join(name);
             if fs::symlink_metadata(&current).is_ok() {
                 let dir = match &old {
@@ -1596,7 +1605,7 @@ fn rollback_swap_settings(game: &Path, old: Option<&Path>, placed: &[&str]) {
         let _ = remove_any(&game.join(name));
     }
     if let Some(old) = old {
-        for name in SETTINGS_ENTRIES {
+        for name in settings_entries() {
             let _ = fs::rename(old.join(name), game.join(name));
         }
         let _ = fs::remove_dir(old);

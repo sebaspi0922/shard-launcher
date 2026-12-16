@@ -11,7 +11,7 @@ use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
 /// Archivos de la raíz del juego que se pueden borrar para que se regeneren.
-const REGENERABLE_FILES: [&str; 4] = [
+pub(crate) const REGENERABLE_FILES: [&str; 4] = [
     "options.txt",
     "servers.dat",
     "optionsof.txt",

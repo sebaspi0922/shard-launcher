@@ -23,6 +23,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 pub use autofix::{ActionResult, FixPlan, PlannedAction, UndoInfo};
 pub use bisect::{BisectOutcome, BisectReport, BisectStep};
 pub use fixes::FixAction;
+pub(crate) use fixes::REGENERABLE_FILES;
 pub use identify::{Identification, IdentifiedFile, Origin};
 pub use metadata::{JarMeta, ModMeta};
 pub use resolve::PlannedChange;
