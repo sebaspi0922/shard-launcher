@@ -301,3 +301,63 @@ async fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(&texto).ok()?;
     v["body"].as_str().map(str::to_owned)
 }
+
+/// Una URL de http o https en uno de unos pocos hosts, para que se repitan.
+fn url_de_prueba() -> impl Strategy<Value = reqwest::Url> {
+    const HOSTS: &[&str] = &[
+        "github.com",
+        "objects.githubusercontent.com",
+        "api.modrinth.com",
+        "127.0.0.1:8080",
+    ];
+    (any::<bool>(), prop::sample::select(HOSTS), 0u8..3).prop_map(|(https, host, n)| {
+        let esquema = if https { "https" } else { "http" };
+        reqwest::Url::parse(&format!("{esquema}://{host}/r/{n}")).unwrap()
+    })
+}
+
+proptest! {
+    #![proptest_config(config(512))]
+
+    /// Se sigue la redirección si y solo si nada de lo pedido antes iba por
+    /// https y ahora se baja a http, y van menos de 10 saltos. El host da
+    /// igual. `previas` lleva la URL inicial, así que los saltos son uno menos.
+    #[test]
+    fn una_redireccion_nunca_baja_de_https(
+        previas in prop::collection::vec(url_de_prueba(), 1..=14),
+        siguiente in url_de_prueba(),
+    ) {
+        let saltos = previas.len() - 1;
+        let hubo_https = previas.iter().any(|u| u.scheme() == "https");
+        let baja = hubo_https && siguiente.scheme() == "http";
+        prop_assert_eq!(
+            redireccion_permitida(&previas, &siguiente),
+            !baja && saltos < 10,
+            "{:?} -> {}", previas.iter().map(|u| u.as_str()).collect::<Vec<_>>(), siguiente
+        );
+    }
+}
+
+/// Los casos que importan, a mano: GitHub sigue funcionando.
+#[test]
+fn redirecciones_de_github_y_bajadas_a_http() {
+    let u = |s: &str| reqwest::Url::parse(s).unwrap();
+    let github = [u("https://github.com/a/b/releases/download/v1/x.mrpack")];
+    let objetos = u("https://objects.githubusercontent.com/x");
+    assert!(redireccion_permitida(&github, &objetos));
+    let objetos_http = u("http://objects.githubusercontent.com/x");
+    assert!(!redireccion_permitida(&github, &objetos_http));
+    // Una vez en https, tampoco se vuelve a http más adelante.
+    let cadena = [
+        u("http://a.test/1"),
+        u("https://b.test/2"),
+        u("https://c.test/3"),
+    ];
+    assert!(!redireccion_permitida(&cadena, &u("http://d.test/4")));
+    assert!(redireccion_permitida(&cadena[..1], &u("https://b.test/2")));
+    // La inicial y 9 saltos: falta el décimo, que se sigue; el undécimo no.
+    let diez: Vec<_> = (0..10).map(|i| u(&format!("http://a.test/{i}"))).collect();
+    assert!(redireccion_permitida(&diez, &u("http://a.test/10")));
+    let once: Vec<_> = (0..11).map(|i| u(&format!("http://a.test/{i}"))).collect();
+    assert!(!redireccion_permitida(&once, &u("http://a.test/11")));
+}
