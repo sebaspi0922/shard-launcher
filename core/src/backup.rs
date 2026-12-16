@@ -292,7 +292,7 @@ impl Core {
         self.ensure_instance_stopped(&instance.id).await?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
         // Antes de la copia de seguridad: si la versión guardada ya no vale, no se empieza.
-        self.backup_game(&zip, mode).await?;
+        self.backup_game(&zip, mode, &instance.game).await?;
         let safety = self
             .create_backup(
                 &instance.id,
@@ -325,7 +325,7 @@ impl Core {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
-        let game = self.backup_game(&zip, mode).await?;
+        let game = self.backup_game(&zip, mode, &instance.game).await?;
         let job = RestoreJob {
             backup_id: backup_id.to_owned(),
             archive: zip.clone(),
@@ -340,7 +340,6 @@ impl Core {
             Ok((mut report, Some(java))) => {
                 // La versión y el loader vuelven con los archivos: los mods de la copia no
                 // valen sobre otro Minecraft. `backup_game` ya los comprobó antes de extraer.
-                let game = game.filter(|g| *g != instance.game);
                 if let Some(g) = &game {
                     report.notes.push(format!(
                         "se restauran la versión de Minecraft y el loader del backup: {} {:?}",
@@ -369,9 +368,16 @@ impl Core {
 
     /// La versión de Minecraft y el loader que guarda el `instance.json` de un backup
     /// completo, ya comprobados contra el loader (I14). `None` si no restaura ajustes
-    /// (solo mundos, formato de Roxy) o la copia no trae ese dato. Si la combinación
-    /// guardada ya no vale, falla antes de tocar nada.
-    async fn backup_game(&self, zip: &Path, mode: RestoreMode) -> Result<Option<GameVersion>> {
+    /// (solo mundos, formato de Roxy), la copia no trae ese dato o es la misma que ya
+    /// tiene la instancia `actual` (no cambia nada, así que no se valida, como en
+    /// `update_instance`). Si la combinación guardada cambia y ya no vale, falla antes
+    /// de tocar nada.
+    async fn backup_game(
+        &self,
+        zip: &Path,
+        mode: RestoreMode,
+        actual: &GameVersion,
+    ) -> Result<Option<GameVersion>> {
         if mode != RestoreMode::Full {
             return Ok(None);
         }
@@ -379,6 +385,9 @@ impl Core {
         let Some(game) = blocking(move || read_backup_game(&path), zip).await? else {
             return Ok(None);
         };
+        if game == *actual {
+            return Ok(None);
+        }
         match self.validate_game(&game).await {
             Ok(()) => Ok(Some(game)),
             Err(Error::InvalidInput(e)) => Err(Error::InvalidInput(format!(
@@ -1891,6 +1900,51 @@ mod tests {
         );
         // Ni siquiera la copia de seguridad: no se llegó a empezar.
         assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn restaurar_la_misma_combinacion_no_valida_sigue_funcionando() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        // La instancia ya estaba en una combinación que hoy no vale (guardada sin validar).
+        let mut inst = core.get_instance(&id).await.unwrap();
+        inst.game = GameVersion {
+            mc: "1.21.4".into(),
+            loader: LoaderKind::NeoForge,
+            loader_version: Some("47.1.0".into()),
+        };
+        core.save_instance(&inst).await.unwrap();
+        let gamedir = core.instance_game_dir(&id).unwrap();
+        put(&gamedir.join("options.txt"), "de la copia");
+        let guardado = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        for sin_copia in [false, true] {
+            put(&gamedir.join("options.txt"), "actual");
+            let r = if sin_copia {
+                core.restore_backup_without_safety_copy(&id, &guardado.id, RestoreMode::Full)
+                    .await
+            } else {
+                core.restore_backup(&id, &guardado.id, RestoreMode::Full)
+                    .await
+            };
+            let r = r.unwrap();
+            // No cambia la versión, así que no hay nota de versión.
+            assert!(
+                !r.notes
+                    .iter()
+                    .any(|n| n.contains("se restauran la versión")),
+                "{:?}",
+                r.notes
+            );
+            assert_eq!(core.get_instance(&id).await.unwrap().game, inst.game);
+            assert_eq!(
+                fs::read_to_string(gamedir.join("options.txt")).unwrap(),
+                "de la copia"
+            );
+        }
     }
 
     #[tokio::test]

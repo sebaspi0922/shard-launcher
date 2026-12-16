@@ -605,7 +605,9 @@ fn juego() -> impl Strategy<Value = GameVersion> {
 /// Con el `instance.json` de la copia con cualquier combinación y la instancia en otra:
 /// si la combinación es compatible, restaurar todo la devuelve; si no, falla con
 /// `InvalidInput` y no cambia nada (ni la instancia, ni `game/`, ni se hace copia previa).
-/// Restaurar solo los mundos nunca toca la versión. El resultado es siempre compatible.
+/// Si la copia trae la misma combinación que ya tiene la instancia, restaura igual aunque
+/// ya no sea válida: no cambia nada que validar. Restaurar solo los mundos nunca toca la
+/// versión. Lo que cambia la versión de una instancia es siempre compatible.
 #[test]
 fn restaurar_deja_siempre_una_pareja_compatible() {
     let rt = runtime();
@@ -613,8 +615,10 @@ fn restaurar_deja_siempre_una_pareja_compatible() {
     let core = rt.block_on(core(tmp.path()));
     TestRunner::new(config(24))
         .run(
-            &(juego(), juego(), any::<bool>()),
-            |(guardada, actual, solo_mundos)| {
+            &(juego(), juego(), any::<bool>(), any::<bool>()),
+            |(guardada, actual, solo_mundos, misma)| {
+                // Sin esto, dos combinaciones iguales (y no válidas) casi nunca coinciden.
+                let guardada = if misma { actual.clone() } else { guardada };
                 let id = rt.block_on(instance(&core, "Pruebas"));
                 let g = actual.clone();
                 // La instancia ya estaba en esa combinación: se guarda sin validar.
@@ -652,10 +656,12 @@ fn restaurar_deja_siempre_una_pareja_compatible() {
                 if solo_mundos {
                     prop_assert!(r.is_ok(), "{r:?}");
                     prop_assert_eq!(&despues.game, &actual);
-                } else if compatible {
+                } else if compatible || guardada == actual {
                     prop_assert!(r.is_ok(), "{r:?}");
                     prop_assert_eq!(&despues.game, &guardada);
-                    prop_assert!(crate::loader::check_game(&despues.game).is_ok());
+                    if guardada != actual {
+                        prop_assert!(crate::loader::check_game(&despues.game).is_ok());
+                    }
                     prop_assert_eq!(
                         fs::read_to_string(game_dir.join("options.txt")).unwrap(),
                         "de la copia"
