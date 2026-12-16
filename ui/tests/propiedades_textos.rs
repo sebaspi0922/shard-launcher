@@ -130,7 +130,7 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// sacada de `errors::key`: así cambiar la clave de un kind (o juntar dos que
 /// deben decir cosas distintas) hace fallar el test. Los agrupados a
 /// propósito comparten clave: `auth_msa`/`auth_unexpected`/
-/// `auth_offline_account`/`auth_invalid_credentials`, `network`/`http_status`,
+/// `auth_offline_account`, `network`/`http_status`,
 /// `io`/`invalid_path`, `invalid_input`/`json`/`ambiguous_instance` y
 /// `auth_session_expired`/`auth_refresh_token_missing`.
 const CLAVE_DE_KIND: [(&str, &str); 37] = [
@@ -147,7 +147,7 @@ const CLAVE_DE_KIND: [(&str, &str); 37] = [
     ("auth_msa", "errAuthGeneric"),
     ("auth_unexpected", "errAuthGeneric"),
     ("auth_offline_account", "errAuthGeneric"),
-    ("auth_invalid_credentials", "errAuthGeneric"),
+    ("auth_invalid_credentials", "errAuthShard"),
     ("network", "errNetwork"),
     ("http_status", "errNetwork"),
     ("offline", "errOffline"),
@@ -190,6 +190,19 @@ fn cada_kind_del_nucleo_da_la_clave_escrita_a_mano() {
     }
     for (kind, _) in CLAVE_DE_KIND {
         assert!(del_nucleo.iter().any(|k| k == kind), "CLAVE_DE_KIND tiene {kind}, que el núcleo ya no da");
+    }
+}
+
+/// Una cuenta Shard con credenciales malas no habla de Microsoft; un fallo de
+/// Microsoft sí lo dice.
+#[test]
+fn el_error_de_la_cuenta_shard_no_menciona_microsoft() {
+    use lcore::auth::AuthError;
+    for lang in i18n::LANGS {
+        let (shard, _) = errors::describe(lang, &Error::Auth(AuthError::InvalidCredentials));
+        assert!(!shard.contains("Microsoft"), "{lang}: «{shard}»");
+        let (msa, _) = errors::describe(lang, &Error::Auth(AuthError::Msa { code: "c".into(), description: "d".into() }));
+        assert!(msa.contains("Microsoft"), "{lang}: «{msa}»");
     }
 }
 
