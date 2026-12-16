@@ -38,8 +38,8 @@ struct Delatores {
 
 impl Delatores {
     fn new() -> Self {
-        let es = arb(include_str!("../../app/lib/l10n/app_es.arb"));
-        let en = arb(include_str!("../../app/lib/l10n/app_en.arb"));
+        let es = arb(include_str!("../i18n/app_es.arb"));
+        let en = arb(include_str!("../i18n/app_en.arb"));
         let mut textos = Vec::new();
         for (key, v) in &es {
             if en.get(key) == Some(v) {

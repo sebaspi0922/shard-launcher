@@ -115,7 +115,7 @@ componente; `TextInput.accepted`. Fases 3 y 5.
 
 ### 1.7 i18n
 
-`app/lib/l10n/app_{es,en}.arb`: 633 claves, 27 plurales (con `=0` en
+`ui/i18n/app_{es,en}.arb` (antes `app/lib/l10n`): 633 claves, 27 plurales (con `=0` en
 algunos), 108 con argumentos, ningún `select`. ✅ `build.rs` convierte los ARB
 a catálogos gettext y Slint los empaqueta (`@tr("clave")`, sin contexto).
 Los ARB siguen siendo la única fuente de textos. Convenciones en

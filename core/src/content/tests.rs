@@ -3668,8 +3668,10 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
 mod dependencia_puesta_a_mano;
 mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
+mod en_paralelo;
 mod hash_instalado;
 mod indice_huerfano;
+mod lista_grande;
 mod no_bajar_canal;
 mod origen;
 mod props;
