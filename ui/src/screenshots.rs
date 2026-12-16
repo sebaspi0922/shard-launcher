@@ -25,6 +25,10 @@ use crate::{InstanceTab, MainWindow, ScreenshotsState, ShotItem};
 
 /// Ancho de las miniaturas (`cacheWidth: 600`).
 pub const THUMB_WIDTH: u32 = 600;
+/// Lo máximo que guardan las miniaturas de una instancia (RGBA): unas 165 de
+/// 16:9 a 600 px. Las capturas que no caben se quedan con el paisaje en la
+/// rejilla (el visor las abre igual, con la imagen completa).
+pub const THUMBS_MAX_BYTES: usize = 128 << 20;
 /// Ancho máximo de la imagen del visor (0 = la original).
 pub const FULL_WIDTH: u32 = 0;
 
@@ -82,10 +86,13 @@ pub struct Screenshots {
     instance: RefCell<Option<String>>,
     list: RefCell<Vec<ScreenshotInfo>>,
     items: Rc<VecModel<ShotItem>>,
-    /// Miniaturas ya decodificadas y las pedidas. Pendiente: sin tope de
-    /// bytes (una por captura, ~0,8 MB las de 16:9 a 600 px, y la lista las
-    /// tiene vivas igual). Acotarlas pide cargar solo las visibles.
+    /// Miniaturas ya decodificadas, con tope de [`THUMBS_MAX_BYTES`] en total
+    /// (la lista las tiene vivas, así que el tope se aplica al aceptarlas:
+    /// una que no cabe no se guarda ni se vuelve a pedir).
     thumbs: RefCell<HashMap<PathBuf, Image>>,
+    thumbs_bytes: Cell<usize>,
+    /// Miniaturas que no cupieron: se quedan con el paisaje.
+    no_caben: RefCell<HashSet<PathBuf>>,
     pending: RefCell<HashSet<(PathBuf, u32)>>,
     /// Tamaño de una celda (paisajes de reserva).
     cell: Cell<(f32, f32)>,
@@ -110,6 +117,8 @@ impl Screenshots {
             list: RefCell::default(),
             items: Rc::new(VecModel::default()),
             thumbs: RefCell::default(),
+            thumbs_bytes: Cell::new(0),
+            no_caben: RefCell::default(),
             pending: RefCell::default(),
             cell: Cell::new((0.0, 0.0)),
             viewing: RefCell::default(),
@@ -179,6 +188,8 @@ impl Screenshots {
         self.list.borrow_mut().clear();
         self.items.set_vec(Vec::new());
         self.thumbs.borrow_mut().clear();
+        self.thumbs_bytes.set(0);
+        self.no_caben.borrow_mut().clear();
         *self.viewing.borrow_mut() = None;
         self.running.set(id.is_some_and(|id| self.detail.controller().model.borrow().phase(id) == Phase::Running));
         if let Some(ui) = self.ui.upgrade() {
@@ -245,7 +256,7 @@ impl Screenshots {
             };
             items.push(ShotItem { file: s.file.as_str().into(), caption: caption.into(), image });
         }
-        let missing: Vec<PathBuf> = list.iter().filter(|s| !self.thumbs.borrow().contains_key(&s.path)).map(|s| s.path.clone()).collect();
+        let missing: Vec<PathBuf> = list.iter().filter(|s| !self.thumbs.borrow().contains_key(&s.path) && !self.no_caben.borrow().contains(&s.path)).map(|s| s.path.clone()).collect();
         drop(list);
         sync(&self.items, items);
         for p in missing {
@@ -275,6 +286,15 @@ impl Screenshots {
             if !self.list.borrow().iter().any(|s| s.path == path) {
                 return;
             }
+            let size = img.size();
+            let cost = size.width as usize * size.height as usize * 4;
+            let old = self.thumbs.borrow().get(path).map_or(0, |i| i.size().width as usize * i.size().height as usize * 4);
+            if self.thumbs_bytes.get() - old + cost > THUMBS_MAX_BYTES {
+                self.no_caben.borrow_mut().insert(path.to_owned());
+                self.stamp_loaded();
+                return;
+            }
+            self.thumbs_bytes.set(self.thumbs_bytes.get() - old + cost);
             self.thumbs.borrow_mut().insert(path.to_owned(), img);
             self.refresh();
             self.stamp_loaded();
@@ -331,7 +351,11 @@ impl Screenshots {
         let st = ui.global::<ScreenshotsState>();
         let Some(index) = self.list.borrow().iter().position(|s| s.file == file) else { return };
         let removed = self.list.borrow_mut().remove(index);
-        self.thumbs.borrow_mut().remove(&removed.path);
+        if let Some(img) = self.thumbs.borrow_mut().remove(&removed.path) {
+            let size = img.size();
+            self.thumbs_bytes.set(self.thumbs_bytes.get() - size.width as usize * size.height as usize * 4);
+        }
+        self.no_caben.borrow_mut().remove(&removed.path);
         let left = self.list.borrow().len();
         self.refresh();
         if self.viewing.borrow().as_deref() == Some(removed.path.as_path()) {

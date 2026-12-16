@@ -17,7 +17,7 @@ use shard_ui::content::decode_icon as decodificar_en_contenido;
 use shard_ui::inst_content::{ICON_PX, decode_icon as decodificar_en_instancia};
 use shard_ui::screenshots::{MAX_CAPTURA, decode as decodificar_captura};
 use shard_ui::skin::SkinTexture;
-use shard_ui::worlds::load_icon;
+use shard_ui::worlds::{ICON_SIDE, load_icon};
 
 const TOPE: usize = 16 << 20;
 
@@ -334,10 +334,42 @@ fn el_icono_de_un_mundo_enorme_pero_liso_no_se_decodifica() {
 #[test]
 fn el_icono_de_un_mundo_normal_sale() {
     assert_eq!(icono_de_mundo(&png(64, 64)), Some((64, 64)));
-    assert_eq!(icono_de_mundo(&png(128, 96)), Some((128, 96)));
+    // Más ancho que alto: el cuadrado central (como lo pinta `cover`).
+    assert_eq!(icono_de_mundo(&png(128, 96)), Some((96, 96)));
+    assert_eq!(
+        icono_de_mundo(&png(ICON_SIDE, ICON_SIDE)),
+        Some((ICON_SIDE, ICON_SIDE))
+    );
     assert_eq!(icono_de_mundo(b"no soy un png"), None);
     let dir = tempfile::tempdir().unwrap();
     assert!(load_icon(&dir.path().join("no_existe.png")).is_none());
+}
+
+#[test]
+fn los_iconos_de_muchos_mundos_suman_poco() {
+    // Un `icon.png` liso de 2048×2048 pesa unos KB (cabe en los 2 MiB) pero
+    // decodificado son 16 MiB: 20 mundos así eran 320 MiB vivos. Se guarda el
+    // tamaño al que se pinta (52 y 72 px).
+    let dir = tempfile::tempdir().unwrap();
+    let mut datos = Vec::new();
+    image::RgbaImage::from_pixel(2048, 2048, image::Rgba([90, 90, 90, 255]))
+        .write_to(&mut Cursor::new(&mut datos), image::ImageFormat::Png)
+        .unwrap();
+    assert!(datos.len() < 2 << 20, "pesa {} bytes", datos.len());
+    let mut vivos = Vec::new();
+    for i in 0..20 {
+        let ruta = dir.path().join(format!("mundo{i}.png"));
+        std::fs::write(&ruta, &datos).unwrap();
+        vivos.push(load_icon(&ruta).expect("el icono sale"));
+    }
+    let total: usize = vivos
+        .iter()
+        .map(|i| i.size().width as usize * i.size().height as usize * 4)
+        .sum();
+    assert!(total <= 20 * 64 * 1024, "20 mundos suman {total} bytes");
+    for i in &vivos {
+        assert!(i.size().width <= ICON_SIDE && i.size().height <= ICON_SIDE);
+    }
 }
 
 #[test]

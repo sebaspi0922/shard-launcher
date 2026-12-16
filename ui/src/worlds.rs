@@ -94,7 +94,8 @@ pub struct Worlds {
     revision: Cell<i32>,
     items: Rc<VecModel<WorldItem>>,
     packs: Rc<VecModel<DatapackItem>>,
-    /// icon.png ya leídos (`None` = no se pudo: paisaje).
+    /// icon.png ya leídos (`None` = no se pudo: paisaje), de los mundos de la
+    /// lista y como mucho [`ICON_SIDE`]² cada uno.
     icons: RefCell<HashMap<PathBuf, Option<Image>>>,
 }
 
@@ -177,6 +178,7 @@ impl Worlds {
     fn reset(&self, id: Option<&str>) {
         *self.instance.borrow_mut() = id.map(str::to_owned);
         self.list.borrow_mut().clear();
+        self.icons.borrow_mut().clear();
         *self.selected.borrow_mut() = None;
         self.items.set_vec(Vec::new());
         self.packs.set_vec(Vec::new());
@@ -223,6 +225,8 @@ impl Worlds {
             Ok(list) => {
                 st.set_error("".into());
                 st.set_error_detail("".into());
+                // Los iconos de mundos que ya no están no se guardan.
+                self.icons.borrow_mut().retain(|p, _| list.iter().any(|w| w.icon.as_deref() == Some(p.as_path())));
                 *self.list.borrow_mut() = list;
                 self.refresh(true);
             }
@@ -554,11 +558,18 @@ impl WorldActions for crate::fixtures::Recorder {
     }
 }
 
+/// Lado del icono de un mundo ya guardado. Se pinta a 52 y 72 px con
+/// `image-fit: cover`: el doble deja nítido un 2x y cada icono ocupa como
+/// mucho 64 KiB, no los 16 MiB que puede decodificar un `icon.png` de
+/// 2048×2048.
+pub const ICON_SIDE: u32 = 128;
+
 /// Lee el `icon.png` de un mundo. Un mundo descargado trae el que quiera su
 /// autor: un PNG liso de 8192×8192 pesa unos KB y `Image::load_from_path` lo
 /// decodificaba entero (256 MiB). Aquí pasa por [`crate::media::decode_rgba`]
-/// (tope de [`MAX_DECODED`](crate::media::MAX_DECODED)) y el archivo no puede
-/// pasar de [`MAX_BYTES`](crate::media::MAX_BYTES).
+/// (tope de [`MAX_DECODED`](crate::media::MAX_DECODED)), el archivo no puede
+/// pasar de [`MAX_BYTES`](crate::media::MAX_BYTES) y lo que sale es el
+/// cuadrado central reducido a [`ICON_SIDE`] como mucho (como lo pinta `cover`).
 pub fn load_icon(path: &Path) -> Option<Image> {
     use std::io::Read as _;
     let mut bytes = Vec::new();
@@ -567,7 +578,10 @@ pub fn load_icon(path: &Path) -> Option<Image> {
         return None;
     }
     let rgba = crate::media::decode_rgba(&bytes)?;
-    Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height())))
+    let side = rgba.width().min(rgba.height());
+    let square = image::imageops::crop_imm(&rgba, (rgba.width() - side) / 2, (rgba.height() - side) / 2, side, side).to_image();
+    let square = if side > ICON_SIDE { image::imageops::resize(&square, ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Triangle) } else { square };
+    Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(square.as_raw(), square.width(), square.height())))
 }
 
 #[cfg(test)]
