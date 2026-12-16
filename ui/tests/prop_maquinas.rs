@@ -49,15 +49,17 @@ enum Step {
     Failed,
     TimerRunning,
     Dismiss,
-    Begin,
+    /// «Jugar» de la ronda cuya partida es la indicada.
+    Begin(u64),
 }
 
 #[derive(Debug, Clone)]
 struct Round {
     downloads: u8,
     ending: Ending,
-    /// Posición de la respuesta de `launch` entre los eventos del juego
-    /// (se reduce al largo real).
+    /// Posición de la respuesta de `launch` entre los eventos del juego. Si
+    /// pasa del final y la partida cierra, cae en la ronda siguiente, después
+    /// de su «Jugar» (se reduce al largo real).
     reply_at: usize,
 }
 
@@ -71,7 +73,7 @@ fn round() -> impl Strategy<Value = Round> {
         1 => Just(Ending::Fails),
         6 => (prop_oneof![Just(None), any::<bool>().prop_map(Some)], exit).prop_map(|(ready, exit)| Ending::Game { ready, exit }),
     ];
-    (0..3u8, ending, 0..8usize).prop_map(|(downloads, ending, reply_at)| Round {
+    (0..3u8, ending, 0..10usize).prop_map(|(downloads, ending, reply_at)| Round {
         downloads,
         ending,
         reply_at,
@@ -80,10 +82,12 @@ fn round() -> impl Strategy<Value = Round> {
 
 /// Pasos de la ronda `n` de una instancia. Los eventos del juego respetan el
 /// orden causal (arranque antes que cierre); la respuesta de `launch` cae en
-/// cualquier punto, también después del cierre.
-fn steps(id: &str, n: u64, r: &Round) -> Vec<Step> {
+/// cualquier punto, también después del cierre. Si cae más allá, se devuelve
+/// aparte, con su posición en la ronda siguiente (1 = justo tras su «Jugar»).
+fn steps(id: &str, n: u64, r: &Round) -> (Vec<Step>, Option<(usize, Step)>) {
     let game = n + 1;
-    let mut out = vec![Step::Begin];
+    let mut out = vec![Step::Begin(game)];
+    let mut late = None;
     for d in 0..r.downloads {
         let task = n * 10 + d as u64;
         out.push(Step::Event(Event::Progress {
@@ -130,14 +134,18 @@ fn steps(id: &str, n: u64, r: &Round) -> Vec<Step> {
                 })),
                 None => {}
             }
-            let at = r.reply_at.min(game_steps.len());
-            game_steps.insert(at, Step::Launched(game));
+            if exit.is_some() && r.reply_at > game_steps.len() {
+                late = Some((r.reply_at - game_steps.len(), Step::Launched(game)));
+            } else {
+                let at = r.reply_at.min(game_steps.len());
+                game_steps.insert(at, Step::Launched(game));
+            }
             out.extend(game_steps);
         }
     }
     // Un error se descarta antes de volver a intentarlo.
     out.push(Step::Dismiss);
-    out
+    (out, late)
 }
 
 /// ¿Esta ronda deja el juego cerrado (o sin abrir)?
@@ -151,8 +159,9 @@ proptest! {
     /// Para toda mezcla de rondas de dos instancias, con la respuesta de
     /// `launch` en cualquier posición respecto a los eventos del juego:
     /// tras el cierre de una partida la instancia queda libre (inactiva o con
-    /// error) hasta el próximo «Jugar», y nunca retrocede de «En juego» a
-    /// «Iniciando».
+    /// error) hasta el próximo «Jugar», nunca retrocede de «En juego» a
+    /// «Iniciando», y la respuesta tardía de una partida ya cerrada no pisa
+    /// el «Jugar» siguiente.
     #[test]
     fn la_respuesta_de_launch_no_pisa_un_cierre_rapido(
         a in prop::collection::vec(round(), 1..4),
@@ -163,6 +172,7 @@ proptest! {
         let mut streams: Vec<(String, Vec<Step>)> = Vec::new();
         for (id, rounds) in [("a", &a), ("b", &b)] {
             let mut flat = Vec::new();
+            let mut late: Option<(usize, Step)> = None;
             for (n, r) in rounds.iter().enumerate() {
                 let is_last = n + 1 == rounds.len();
                 if !is_last && !ends_closed(r) {
@@ -170,8 +180,16 @@ proptest! {
                 }
                 // Los ids de partida no se repiten entre instancias.
                 let k = n as u64 + if id == "a" { 0 } else { 100 };
-                flat.extend(steps(id, k, r));
+                let (mut s, next) = steps(id, k, r);
+                // La respuesta tardía de la ronda anterior, tras este «Jugar».
+                if let Some((at, step)) = late.take() {
+                    s.insert(at.min(s.len()), step);
+                }
+                late = next;
+                flat.extend(s);
             }
+            // Sin ronda siguiente, la respuesta llega al final.
+            flat.extend(late.map(|(_, s)| s));
             streams.push((id.to_owned(), flat));
         }
 
@@ -180,6 +198,8 @@ proptest! {
         // Por instancia: la partida actual ya se cerró (no puede volver a abrirse).
         let mut closed = [false, false];
         let mut prev = [Phase::Idle, Phase::Idle];
+        // Partida de la ronda en curso de cada instancia.
+        let mut game = [0u64, 0u64];
         let mut pick = choices.iter().copied();
         loop {
             let remaining: Vec<usize> = (0..2).filter(|i| cursors[*i] < streams[*i].1.len()).collect();
@@ -188,10 +208,12 @@ proptest! {
             let (id, flat) = &streams[i];
             let step = flat[cursors[i]].clone();
             cursors[i] += 1;
+            let before = l.state(id);
             match step.clone() {
-                Step::Begin => {
+                Step::Begin(g) => {
                     prop_assert!(l.begin(id), "{id}: «Jugar» debería poder pulsarse; fase {:?}", l.phase(id));
                     closed[i] = false;
+                    game[i] = g;
                 }
                 Step::Event(e) => {
                     if matches!(e, Event::GameExited { .. } | Event::GameCrashed { .. }) {
@@ -200,7 +222,12 @@ proptest! {
                     l.on_event(&e);
                 }
                 Step::Launched(g) => {
-                    l.launched(id, g);
+                    let timers = l.launched(id, g);
+                    if g != game[i] {
+                        // Respuesta de una partida ya cerrada: no cambia nada.
+                        prop_assert_eq!(&l.state(id), &before, "{}: la respuesta tardía de la partida {} pisó la ronda {}", id, g, game[i]);
+                        prop_assert!(timers.is_empty());
+                    }
                 }
                 Step::Failed => {
                     l.failed(id, Failure::Launch { kind: "io".into(), cause: None, message: "x".into() });
@@ -212,6 +239,9 @@ proptest! {
                 Step::Dismiss => l.dismiss(id),
             }
             let phase = l.phase(id);
+            if matches!(phase, Phase::Starting | Phase::Running) {
+                prop_assert_eq!(l.state(id).game_id, Some(game[i]), "{}: muestra otra partida que la de la ronda", id);
+            }
             if closed[i] {
                 prop_assert!(
                     matches!(phase, Phase::Idle | Phase::Error),
