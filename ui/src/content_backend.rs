@@ -99,7 +99,7 @@ impl ContentActions for CoreContent {
     fn load_worlds(&self, instance_id: &str) {
         let (core, id) = (self.backend.core.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
-            let list = core.list_worlds(&id).await.unwrap_or_default().into_iter().map(|w| (w.folder, w.name)).collect();
+            let list = core.list_world_names(&id).await.unwrap_or_default();
             content::post(move |c| c.worlds_loaded(&id, list));
         });
     }
