@@ -5,7 +5,7 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use lcore::paths::Paths;
@@ -566,6 +566,189 @@ fn una_tanda_larga_acaba_con_todas_guardadas() {
     }
     esperar_entradas(&cache_dir, n);
     sin_restos(&cache_dir);
+}
+
+/// Puerta que retiene a los `done` de `spawn_load` (corren antes de guardar
+/// nada) hasta que el test la abre; se abre sola al soltarla, para que un
+/// test que falla no deje hilos esperando.
+#[derive(Clone, Default)]
+struct Puerta(Arc<(Mutex<bool>, Condvar)>);
+
+impl Puerta {
+    fn esperar(&self) {
+        let (abierta, aviso) = &*self.0;
+        let _ = aviso.wait_timeout_while(
+            abierta.lock().unwrap(),
+            Duration::from_secs(30),
+            |abierta| !*abierta,
+        );
+    }
+
+    fn abrir(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+}
+
+impl Drop for Puerta {
+    fn drop(&mut self) {
+        self.abrir();
+    }
+}
+
+/// Pide las miniaturas de `capturas` con la caché `cache`. Sus `done` avisan
+/// por el canal y esperan en `puerta`, así el test puede borrar mientras las
+/// miniaturas están decodificadas y aún sin guardar.
+fn pedir_y_retener(
+    rt: &tokio::runtime::Runtime,
+    cache: &Arc<ThumbCache>,
+    capturas: &[PathBuf],
+    puerta: &Puerta,
+) -> mpsc::Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    for p in capturas {
+        let (tx, puerta) = (tx.clone(), puerta.clone());
+        spawn_load(
+            rt.handle(),
+            Some(cache.clone()),
+            p.clone(),
+            THUMB_WIDTH,
+            move |px| {
+                assert!(px.is_some());
+                tx.send(()).unwrap();
+                puerta.esperar();
+            },
+        );
+    }
+    rx
+}
+
+/// Espera a que la carpeta tenga algo y lleve un rato sin cambiar.
+fn esperar_quieta(dir: &Path) {
+    let limite = Instant::now() + Duration::from_secs(30);
+    while entradas(dir).is_empty() {
+        assert!(Instant::now() < limite, "no se guarda nada");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut vistas = entradas(dir);
+    let mut desde = Instant::now();
+    while desde.elapsed() < Duration::from_millis(400) {
+        std::thread::sleep(Duration::from_millis(20));
+        let ahora = entradas(dir);
+        if ahora != vistas {
+            (vistas, desde) = (ahora, Instant::now());
+        }
+    }
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Cuántas se retienen a la vez: no más que turnos hay (una por núcleo), o
+/// las retenidas dejarían sin turno a las demás.
+fn retenidas() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from).min(3)
+}
+
+#[test]
+fn una_captura_borrada_con_la_miniatura_en_cola_no_la_recupera() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("cache");
+    let cache = Arc::new(ThumbCache::new(cache_dir.clone()));
+    let rt = runtime();
+    let borradas: Vec<_> = (0..retenidas())
+        .map(|i| {
+            let p = dir.path().join(format!("borrada{i}.png"));
+            png(&p, 650, 100, i as u8);
+            p
+        })
+        .collect();
+    let queda = dir.path().join("queda.png");
+    png(&queda, 650, 100, 9);
+
+    let puerta = Puerta::default();
+    let rx = pedir_y_retener(&rt, &cache, &borradas, &puerta);
+    for _ in &borradas {
+        rx.recv_timeout(Duration::from_secs(30)).expect("llega");
+    }
+    // Como la app: se borra la captura y después su miniatura, con las
+    // miniaturas ya decodificadas y sin guardar.
+    for p in &borradas {
+        fs::remove_file(p).unwrap();
+        cache.forget(p.file_name().unwrap().to_str().unwrap());
+    }
+    // Una que sigue ahí avisa de cuándo se ha guardado la cola.
+    let (tx, rx2) = mpsc::channel();
+    spawn_load(
+        rt.handle(),
+        Some(cache.clone()),
+        queda.clone(),
+        THUMB_WIDTH,
+        move |_| tx.send(()).unwrap(),
+    );
+    puerta.abrir();
+    rx2.recv_timeout(Duration::from_secs(30)).expect("llega");
+    esperar_quieta(&cache_dir);
+
+    assert_eq!(entradas(&cache_dir).len(), 1, "{:?}", entradas(&cache_dir));
+}
+
+#[test]
+fn una_instancia_borrada_con_miniaturas_en_cola_no_recupera_su_carpeta() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    let juego = |id: &str| {
+        paths
+            .instance_dir(id)
+            .unwrap()
+            .join("game")
+            .join("screenshots")
+    };
+    let rt = runtime();
+    let mut capturas = Vec::new();
+    for i in 0..retenidas() {
+        fs::create_dir_all(juego("uno")).unwrap();
+        let p = juego("uno").join(format!("{i}.png"));
+        png(&p, 650, 100, i as u8);
+        capturas.push(p);
+    }
+    fs::create_dir_all(juego("dos")).unwrap();
+    let otra = juego("dos").join("a.png");
+    png(&otra, 650, 100, 9);
+
+    let cache = Arc::new(ThumbCache::for_screenshot(&paths, &capturas[0]).unwrap());
+    let puerta = Puerta::default();
+    let rx = pedir_y_retener(&rt, &cache, &capturas, &puerta);
+    for _ in &capturas {
+        rx.recv_timeout(Duration::from_secs(30)).expect("llega");
+    }
+    // Como la app: la instancia va a la papelera y se borra su caché.
+    let papelera = dir.path().join("papelera");
+    fs::create_dir_all(&papelera).unwrap();
+    fs::rename(paths.instance_dir("uno").unwrap(), papelera.join("uno")).unwrap();
+    ThumbCache::forget_instance(&paths, "uno");
+
+    // La de otra instancia avisa de cuándo se ha guardado la cola.
+    let cache2 = Arc::new(ThumbCache::for_screenshot(&paths, &otra).unwrap());
+    let (tx, rx2) = mpsc::channel();
+    spawn_load(
+        rt.handle(),
+        Some(cache2),
+        otra,
+        THUMB_WIDTH,
+        move |_| tx.send(()).unwrap(),
+    );
+    puerta.abrir();
+    rx2.recv_timeout(Duration::from_secs(30)).expect("llega");
+    esperar_quieta(&ThumbCache::instance_dir(&paths, "dos").unwrap());
+
+    let uno = ThumbCache::instance_dir(&paths, "uno").unwrap();
+    assert!(!uno.exists(), "la carpeta de la instancia borrada reapareció");
 }
 
 proptest! {

@@ -470,9 +470,18 @@ impl ThumbCache {
         Ok(out)
     }
 
-    fn write(&self, entry: &Path, px: &Pixels) -> std::io::Result<()> {
+    /// Guarda la miniatura `px` de la captura `path` como `entry`, salvo que
+    /// la captura ya no esté o haya cambiado desde que se decodificó: así una
+    /// escritura diferida no vuelve a crear lo que `forget` o `forget_instance`
+    /// acaban de borrar. La comprobación y la escritura van bajo [`BORRADO`],
+    /// que también toman los borrados, y no se pueden cruzar.
+    fn write(&self, path: &Path, max_width: u32, entry: &Path, px: &Pixels) -> std::io::Result<()> {
         static N: AtomicU64 = AtomicU64::new(0);
         let data = Self::encode(px).map_err(std::io::Error::other)?;
+        let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+        if self.entry(path, max_width).as_deref() != Some(entry) {
+            return Ok(());
+        }
         fs::create_dir_all(&self.dir)?;
         // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
         let tmp = self.dir.join(format!(".tmp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
@@ -485,6 +494,7 @@ impl ThumbCache {
 
     /// Borra las miniaturas de la captura `file` (todas sus versiones).
     pub fn forget(&self, file: &str) {
+        let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
         let pre = prefix(file);
         let Ok(rd) = fs::read_dir(&self.dir) else { return };
         for e in rd.flatten() {
@@ -534,14 +544,31 @@ impl ThumbCache {
     /// Borra la carpeta de la instancia `id` (se borró o se fue a la papelera).
     pub fn forget_instance(paths: &lcore::paths::Paths, id: &str) {
         if let Some(dir) = Self::instance_dir(paths, id) {
+            let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
             let _ = fs::remove_dir_all(dir);
         }
     }
 }
 
-/// Lo que falta por guardar de una miniatura recién decodificada: su entrada
-/// en la caché y los píxeles.
-type PorGuardar = (PathBuf, Pixels);
+/// Lo que falta por guardar de una miniatura recién decodificada: la captura,
+/// su entrada en la caché (calculada al decodificar) y los píxeles.
+struct PorGuardar {
+    path: PathBuf,
+    max_width: u32,
+    entry: PathBuf,
+    px: Pixels,
+}
+
+impl PorGuardar {
+    fn guardar(&self, cache: &ThumbCache) {
+        let _ = cache.write(&self.path, self.max_width, &self.entry, &self.px);
+    }
+}
+
+/// Serializa guardar una miniatura con borrar (una captura o una instancia):
+/// sin él, un borrado podía caer entre la comprobación de que la captura sigue
+/// ahí y la escritura, y la entrada reaparecía.
+static BORRADO: Mutex<()> = Mutex::new(());
 
 /// Miniatura de `path` a `max_width`: de la caché si sigue valiendo y, si no,
 /// decodificada. En ese caso devuelve también lo que hay que guardar para la
@@ -555,7 +582,7 @@ fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, O
     }
     let Some(px) = decode(path, max_width) else { return (None, None) };
     // `clone` comparte los píxeles, no los copia.
-    let guardar = entry.map(|e| (e, px.clone()));
+    let guardar = entry.map(|entry| PorGuardar { path: path.to_owned(), max_width, entry, px: px.clone() });
     (Some(px), guardar)
 }
 
@@ -565,15 +592,17 @@ fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, O
 pub fn thumbnail(cache: Option<&ThumbCache>, path: &Path, max_width: u32) -> Option<Pixels> {
     let Some(cache) = cache else { return decode(path, max_width) };
     let (px, guardar) = cargar(cache, path, max_width);
-    if let Some((entry, px)) = guardar {
-        let _ = cache.write(&entry, &px);
+    if let Some(guardar) = guardar {
+        guardar.guardar(cache);
     }
     px
 }
 
 /// Cuántas miniaturas se decodifican a la vez: una por núcleo. Sin tope, una
 /// instancia con cien capturas lanzaba cien decodificaciones (8 MB cada una)
-/// que se repartían la CPU y llegaban todas al final.
+/// que se repartían la CPU y llegaban todas al final. Con 2 o 3 turnos por
+/// núcleo la apertura completa tarda menos, pero las primeras llegan más
+/// tarde y la memoria sube (medido en el PR #220).
 fn thumb_gate() -> &'static Arc<tokio::sync::Semaphore> {
     static GATE: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     GATE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(1, usize::from))))
@@ -611,8 +640,8 @@ impl Drop for EnCurso {
 
 fn guardar_las_pendientes() {
     let lista = std::mem::take(&mut *POR_GUARDAR.lock().unwrap_or_else(|e| e.into_inner()));
-    for (cache, (entry, px)) in lista {
-        let _ = cache.write(&entry, &px);
+    for (cache, guardar) in lista {
+        guardar.guardar(&cache);
     }
 }
 
