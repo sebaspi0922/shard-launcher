@@ -50,6 +50,9 @@ pub(crate) struct Inner {
     /// así el tiempo de cada una se suma una sola vez en este proceso. Se toma
     /// antes que `games` e `instances_lock`, nunca después.
     pub sessions_lock: Mutex<()>,
+    /// Partidas que Shard pidió cerrar (`Core::stop_game`): su muerte por una
+    /// señal es lo esperado, no un fallo.
+    pub stopped: std::sync::Mutex<HashSet<u64>>,
     /// Instancias con una bisección en marcha en este proceso.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
     /// Versión más alta que el actualizador dejó en cada AppImage desde que
@@ -92,6 +95,7 @@ impl Core {
                 instances_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
                 sessions_lock: Mutex::new(()),
+                stopped: std::sync::Mutex::new(HashSet::new()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
                 instalando: Mutex::new(()),

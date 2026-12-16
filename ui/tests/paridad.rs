@@ -298,7 +298,7 @@ const SCENES: &[Scene] = &[
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             home(c, ui);
-            c.show_crash(CrashNotice { game_id: 2, instance_id: "create-aeronautica".into(), code: Some(1), crash_report: None });
+            c.show_crash(CrashNotice { game_id: 2, instance_id: "create-aeronautica".into(), code: Some(1), crash_report: None, signal: None });
         },
     },
     Scene {

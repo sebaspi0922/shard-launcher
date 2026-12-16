@@ -215,6 +215,7 @@ impl UiEvent {
                 game_id,
                 instance_id,
                 crash_report,
+                ..
             } => UiEvent::GameCrashed {
                 game_id,
                 instance_id,

@@ -145,6 +145,14 @@ pub(crate) fn fill(text: String, args: &[(&str, &str)]) -> String {
     args.iter().fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
 }
 
+/// La señal como se muestra: `SIGSEGV (11)`, o solo el número si no tiene nombre común.
+fn signal_label(signal: i32) -> String {
+    match lcore::launch::signal_name(signal) {
+        Some(name) => format!("{name} ({signal})"),
+        None => signal.to_string(),
+    }
+}
+
 impl Controller {
     pub fn new(ui: &MainWindow, lang: &str, now: Box<dyn Fn() -> i64>, actions: Box<dyn Actions>) -> Rc<Self> {
         i18n::select(lang);
@@ -774,10 +782,13 @@ impl Controller {
                 tech: if message.is_empty() { String::new() } else { errors::tech(kind, cause.as_deref(), message) }.into(),
                 crashed: false,
             },
-            Some(Failure::Crash { code, crash_report }) => {
+            Some(Failure::Crash { code, crash_report, signal }) => {
                 let mut lines = vec![];
                 if let Some(c) = code {
                     lines.push(fill(t("launchExitCode"), &[("code", &c.to_string())]));
+                }
+                if let Some(s) = signal {
+                    lines.push(fill(t("launchSignal"), &[("signal", &signal_label(*s))]));
                 }
                 if let Some(p) = crash_report {
                     lines.push(fill(t("launchCrashReport"), &[("path", p)]));
@@ -882,6 +893,9 @@ impl Controller {
             let mut parts = vec![name.clone().unwrap_or_else(|| n.instance_id.clone())];
             if let Some(code) = n.code {
                 parts.push(fill(t("crashBannerCode"), &[("code", &code.to_string())]));
+            }
+            if let Some(signal) = n.signal {
+                parts.push(fill(t("crashBannerSignal"), &[("signal", &signal_label(signal))]));
             }
             nt.set_crash_line(parts.join(" · ").into());
             nt.set_crash_has_instance(name.is_some());

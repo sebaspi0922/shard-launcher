@@ -185,6 +185,7 @@ fn sonda(evs: &[(u64, Ev)], timeout_ms: u64, cierra: bool) -> Result<Veredicto, 
                         game_id: JUEGO,
                         instance_id: String::new(),
                         crash_report: None,
+                        signal: None,
                     },
                 };
                 let _ = tx.send(e);

@@ -131,6 +131,7 @@ fn steps(id: &str, n: u64, r: &Round) -> (Vec<Step>, Option<(usize, Step)>) {
                     game_id: game,
                     instance_id: id.into(),
                     crash_report: None,
+                    signal: None,
                 })),
                 None => {}
             }
