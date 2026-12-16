@@ -1428,6 +1428,18 @@ mod tests {
                 if let Some(v) = &g.loader_version {
                     prop_assert_eq!(v.as_str(), version);
                 }
+                // Si el original ya era coherente, la versión no se pierde.
+                let original = GameVersion {
+                    mc: mc.into(),
+                    loader: LoaderKind::parse(loader).unwrap_or(LoaderKind::Vanilla),
+                    loader_version: Some(version.into()),
+                };
+                if !version.is_empty()
+                    && original.loader != LoaderKind::Vanilla
+                    && crate::loader::check_game(&original).is_ok()
+                {
+                    prop_assert_eq!(g.loader_version.as_deref(), Some(version));
+                }
             }
         }
     }
