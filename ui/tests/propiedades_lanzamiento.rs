@@ -83,7 +83,7 @@ fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
         any::<bool>(),
         pide(),
     );
-    let mut runner = TestRunner::new(config(64));
+    let mut runner = TestRunner::new(config(512));
     runner
         .run(&entrada, |(mut semilla, activa, activa_fantasma, pide)| {
             // Ids únicos: el archivo real nunca repite uno.
