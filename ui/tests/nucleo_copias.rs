@@ -62,6 +62,7 @@ fn copias_con_el_nucleo_real() {
         backups: Default::default(),
         dev_console: false,
         imported_from: None,
+        extra: Default::default(),
     };
     rt.block_on(core.save_instance(&instance)).unwrap();
     let game = core.instance_game_dir(ID).unwrap();

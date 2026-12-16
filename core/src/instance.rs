@@ -21,7 +21,7 @@ const IMPORT_STAGING: &str = ".importando-";
 /// Tras esto, una carpeta de importación es de una importación cortada.
 const IMPORT_STAGING_MAX_SECS: i64 = 24 * 3600;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LoaderKind {
     Vanilla,
@@ -67,6 +67,16 @@ impl LoaderKind {
     /// CLI, el MCP y la UI.
     pub fn parse_or_err(s: &str) -> Result<Self> {
         Self::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
+    }
+}
+
+/// Como `parse`: un `instance.json` editado a mano con «Fabric» sigue siendo la instancia de
+/// siempre y no desaparece de la lista. Al guardar se escribe en minúsculas. El error es el de
+/// `parse_or_err`, así que no repite la lista de variantes.
+impl<'de> Deserialize<'de> for LoaderKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        LoaderKind::parse_or_err(&s).map_err(serde::de::Error::custom)
     }
 }
 
@@ -133,6 +143,14 @@ pub struct Instance {
     pub dev_console: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_from: Option<ImportedFrom>,
+    /// Campos de primer nivel que esta versión no conoce (los escribió una Shard más nueva). Se
+    /// guardan tal cual al reescribir el archivo, para que una versión vieja no los borre. Solo
+    /// primer nivel: dentro de `game`, `java`, `window`, `backups` e `imported_from` un campo
+    /// desconocido sigue perdiéndose al reescribir. Tampoco son exactos los números que no caben
+    /// en `i64`/`u64` (se pasan a `f64`: `1e20` pierde ceros, un entero de 128 bits se redondea) ni
+    /// los decimales con más de ~17 dígitos; los enteros y textos sí se conservan tal cual.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Datos para crear una instancia.
@@ -439,6 +457,7 @@ impl Core {
             backups: BackupSettings::default(),
             dev_console: false,
             imported_from: None,
+            extra: Default::default(),
         };
         let base = slugify(name);
         let mut n = 1;
@@ -473,7 +492,11 @@ impl Core {
         let mut instance = self.get_instance(id).await?;
         f(&mut instance);
         instance.id = id.to_owned();
-        instance.schema = INSTANCE_SCHEMA;
+        // Un archivo de una versión más nueva conserva su `schema` (bajarlo lo haría pasar por
+        // uno de esta) y sus campos de primer nivel desconocidos. No se rechaza la escritura: esta
+        // versión guarda el archivo entero con los campos que conoce, y eso es una decisión
+        // consciente, no un descuido.
+        instance.schema = instance.schema.max(INSTANCE_SCHEMA);
         self.save_instance(&instance).await?;
         Ok(instance)
     }
@@ -786,6 +809,62 @@ mod tests {
     use crate::Options;
     use crate::secrets::MemoryStore;
     use std::sync::Arc;
+
+    /// Todas las variantes, en el orden de `posicion` (su `match` exhaustivo hace fallar la
+    /// compilación al añadir una y obliga a ponerla aquí).
+    const LOADERS: [LoaderKind; 8] = [
+        LoaderKind::Vanilla,
+        LoaderKind::Fabric,
+        LoaderKind::Quilt,
+        LoaderKind::Forge,
+        LoaderKind::NeoForge,
+        LoaderKind::LabyMod,
+        LoaderKind::Custom,
+        LoaderKind::Horizon,
+    ];
+
+    fn posicion(l: LoaderKind) -> usize {
+        match l {
+            LoaderKind::Vanilla => 0,
+            LoaderKind::Fabric => 1,
+            LoaderKind::Quilt => 2,
+            LoaderKind::Forge => 3,
+            LoaderKind::NeoForge => 4,
+            LoaderKind::LabyMod => 5,
+            LoaderKind::Custom => 6,
+            LoaderKind::Horizon => 7,
+        }
+    }
+
+    #[test]
+    fn loader_serde_acepta_cada_variante_en_cualquier_caja() {
+        let pos: Vec<usize> = LOADERS.iter().map(|l| posicion(*l)).collect();
+        assert_eq!(
+            pos,
+            (0..LOADERS.len()).collect::<Vec<_>>(),
+            "falta una variante en LOADERS"
+        );
+        for l in LOADERS {
+            let nombre = l.as_str();
+            for texto in [nombre.to_owned(), nombre.to_uppercase()] {
+                let json = serde_json::to_string(&texto).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<LoaderKind>(&json).unwrap(),
+                    l,
+                    "{texto}"
+                );
+            }
+            // Ida y vuelta: se escribe en minúsculas, igual que `as_str`.
+            let escrito = serde_json::to_string(&l).unwrap();
+            assert_eq!(escrito, format!("\"{nombre}\""));
+            assert_eq!(serde_json::from_str::<LoaderKind>(&escrito).unwrap(), l);
+        }
+        let err = serde_json::from_str::<LoaderKind>("\"rift\"").unwrap_err();
+        assert!(
+            err.to_string().contains("loader desconocido: rift"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn loader_parse_or_err_conserva_el_mensaje() {
@@ -1159,6 +1238,7 @@ mod tests {
             backups: BackupSettings::default(),
             dev_console: false,
             imported_from: None,
+            extra: Default::default(),
         };
         core.place_imported(&staged, previsto, base, instance)
             .await
@@ -2037,6 +2117,7 @@ mod tests {
                 backups: BackupSettings::default(),
                 dev_console: false,
                 imported_from: None,
+                extra: Default::default(),
             }
         }
 
