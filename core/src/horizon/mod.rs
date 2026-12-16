@@ -560,8 +560,11 @@ impl Core {
 
         // `horizon-prepare --prepare` es un programa ajeno: no se puede
         // garantizar que no abra conexiones, así que con `offline` no se lanza.
-        // `--check` (`horizon_prepared`) no se bloquea: solo recibe la carpeta
-        // ya preparada y sin él ni se podría arrancar una build ya lista.
+        // `--check` (`horizon_prepared`) y `--launch-api` (`run_launch_api`) no
+        // se bloquean: son modos locales (el primero solo recibe la carpeta ya
+        // preparada, el segundo solo imprime un JSON) y sin ellos ni se podría
+        // arrancar ni registrar una build ya lista. La invariante los da por
+        // locales; no hay forma de comprobarlo en un programa ajeno.
         if self.http().is_offline() {
             return Err(Error::Offline {
                 url: "horizon-prepare --prepare".into(),

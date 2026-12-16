@@ -366,8 +366,14 @@ fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(60));
     if offline {
-        // Ni DNS ni proxy: ningún nombre se resuelve, así que nada conecta.
-        return builder.dns_resolver(SinRed).no_proxy().build();
+        // Ni DNS ni proxy: ningún nombre se resuelve, así que nada conecta. Sin
+        // raíces de certificados: no hay conexión que verificar y así no se
+        // leen del sistema (`send` lo crea solo para armar la URL del error).
+        return builder
+            .dns_resolver(SinRed)
+            .no_proxy()
+            .tls_certs_only(Vec::new())
+            .build();
     }
     builder.build()
 }

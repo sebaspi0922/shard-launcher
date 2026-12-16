@@ -83,7 +83,9 @@ Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
 Con `--offline` el núcleo no abre ninguna conexión. Lo que necesitaría red
 falla con `error: "offline"` y código 5, sin `cause` y con la URL en `message`
 (`offline` no es `network`: no hubo fallo de red, se pidió no usarla). Lo que
-no la necesita sigue funcionando.
+no la necesita sigue funcionando. Cuando lo que no se hace es ejecutar un
+programa y no una petición (`horizon-prepare --prepare`), `message` nombra ese
+programa en vez de una URL.
 
 Con las cuentas de Microsoft, los errores de red del login y de la renovación
 de tokens (SISU) salían como `network` y ahora salen como `offline`; las
@@ -104,11 +106,19 @@ pero uno que decida por `error` o por `cause` tiene que aceptar `offline`.
 - `horizon prepare <inst>` sin `--dry-run`, si la build no está al día:
   `offline`. No se ejecuta `horizon-prepare --prepare`. Si ya está al día, o
   con `--dry-run`, sale bien.
+- `launch` de una instancia Horizon cuya build no está preparada: `offline`,
+  por lo mismo (el inicio la prepara antes de arrancar). Con la build al día
+  sigue. `horizon-prepare --check` y `--launch-api` sí se ejecutan con
+  `--offline`: se dan por modos locales de la build.
 
-Sin cuentas de por medio, también dan `offline`: `version list|install`,
-`loader versions`, `java install`, `content search|versions|install|updates|identify`,
-`modpack install`, `horizon install|create`, `update`. `servers ping` con
-`--offline` es `invalid_input` (2).
+Sin cuentas de por medio, dan `offline` siempre: `version install`,
+`java install`, `content install|updates|identify`, `modpack install`,
+`horizon install|create`, `update`. `version list`, `loader versions` y
+`content search|versions` leen una caché en disco y sin red usan la copia
+aunque esté vieja: dan `offline` solo si no hay copia. `content search --source
+curseforge` sin clave guardada no llega a la red: falla antes con
+`curseforge_key_missing` o `secrets` (6). `servers ping` con `--offline` es
+`invalid_input` (2).
 
 En el AppImage (`Shard.AppImage --cli …` o el enlace `shard`), si la glibc del
 sistema es más vieja que la que piden los binarios, el AppRun no arranca el CLI:
