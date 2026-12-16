@@ -8,15 +8,22 @@
 //! modo normal, solo cuenta el tamaño). Los assets son 3 000 objetos con
 //! hash real. La caché HTTP lleva un manifiesto de ~850 versiones, como el
 //! de Mojang.
+//!
+//! `cuenta_offline` y `cuenta_msa_llavero` miden además lo que la cuenta cuesta
+//! antes de abrir el juego: `accounts.json` (con fsync) y el llavero. En /tmp
+//! (tmpfs en muchas máquinas) el fsync no cuesta nada: con `SHARD_BENCH_DIR`
+//! apuntando a una carpeta en disco real, todo el bench se monta ahí.
 
 mod comun;
 
 use std::fs::{self, File};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use lcore::Core;
+use lcore::auth::{Account, AccountKind};
+use lcore::{Core, Options};
 use lcore::download::{DownloadTask, Verify, download_all};
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
@@ -24,6 +31,7 @@ use lcore::meta::library::Library;
 use lcore::meta::rules::{Features, Platform};
 use lcore::meta::{MANIFEST_URL, VersionInfo};
 use lcore::net::Http;
+use lcore::secrets::{MemoryStore, SecretStore};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -33,6 +41,72 @@ const VANILLA_JSON: &str = include_str!("../tests/fixtures/mojang/1.20.1.json");
 const FABRIC_JSON: &str = include_str!("../tests/fixtures/fabric/fabric-loader-0.19.3-1.20.1.json");
 const FABRIC: &str = "0.19.3";
 const ASSETS: usize = 3000;
+const CUENTA_MSA: &str = "11111111222233334444555555555555";
+/// Lo que tarda una llamada al llavero del sistema (D-Bus, Credential Manager).
+const LLAVERO_MS: u64 = 10;
+
+/// Carpeta temporal en `SHARD_BENCH_DIR` (disco real) o, sin ella, en /tmp.
+fn tempdir() -> tempfile::TempDir {
+    match std::env::var_os("SHARD_BENCH_DIR") {
+        Some(base) => {
+            fs::create_dir_all(&base).unwrap();
+            tempfile::tempdir_in(base).unwrap()
+        }
+        None => tempfile::tempdir().unwrap(),
+    }
+}
+
+/// Llavero que tarda `LLAVERO_MS` por llamada, como uno de verdad.
+#[derive(Debug, Default)]
+struct LlaveroLento(MemoryStore);
+
+impl LlaveroLento {
+    fn espera() {
+        std::thread::sleep(std::time::Duration::from_millis(LLAVERO_MS));
+    }
+}
+
+impl SecretStore for LlaveroLento {
+    fn get(&self, service: &str, user: &str) -> lcore::Result<Option<String>> {
+        Self::espera();
+        self.0.get(service, user)
+    }
+    fn set(&self, service: &str, user: &str, secret: &str) -> lcore::Result<()> {
+        Self::espera();
+        self.0.set(service, user, secret)
+    }
+    fn delete(&self, service: &str, user: &str) -> lcore::Result<()> {
+        Self::espera();
+        self.0.delete(service, user)
+    }
+}
+
+fn ahora_ms() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+/// Sesión SISU con token y perfil vigentes: lanzar no necesita red.
+async fn sesion_msa() -> String {
+    use minecraft_auth::java::JavaAuthManager;
+    use minecraft_auth::msa::MsaToken;
+    let manager = JavaAuthManager::builder(reqwest::Client::new()).login_msa_token(MsaToken {
+        expire_time_ms: ahora_ms() + 3_600_000,
+        access_token: "MSA_ACCESS_DE_BENCH".into(),
+        refresh_token: Some("MSA_REFRESH_DE_BENCH".into()),
+    });
+    let mut json = manager.to_json().await.unwrap();
+    json["minecraft_token"] = json!({
+        "expire_time_ms": ahora_ms() + 3_600_000,
+        "token_type": "Bearer",
+        "access_token": "MC_TOKEN_DE_BENCH",
+    });
+    json["minecraft_profile"] = json!({
+        "id": uuid::Uuid::parse_str(CUENTA_MSA).unwrap(),
+        "name": "Jugador",
+    });
+    json.to_string()
+}
 
 fn sha1_hex(data: &[u8]) -> String {
     hex::encode(Sha1::digest(data))
@@ -125,9 +199,38 @@ struct Juego {
 
 /// Todo lo necesario para lanzar `vanilla`, `fabric` y `vanilla-auto` sin red.
 fn preparar(rt: &tokio::runtime::Runtime, java: &Path) -> Juego {
-    let dir = tempfile::tempdir().unwrap();
-    let core = rt.block_on(comun::core_en(dir.path(), true));
+    let dir = tempdir();
+    let llavero = Arc::new(LlaveroLento::default());
+    let core = rt.block_on(async {
+        Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            secrets: Some(llavero.clone()),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .expect("abrir el núcleo")
+    });
     rt.block_on(core.add_offline_account("Bench")).unwrap();
+    // Una cuenta Microsoft con su sesión en el llavero, además de la offline.
+    llavero
+        .0
+        .set("shard.sisu", CUENTA_MSA, &rt.block_on(sesion_msa()))
+        .unwrap();
+    let mut cuentas = rt.block_on(core.accounts()).unwrap();
+    cuentas.accounts.push(Account {
+        id: CUENTA_MSA.into(),
+        name: "Jugador".into(),
+        kind: AccountKind::Msa,
+        skin_url: None,
+        added_at: 1,
+        last_used: None,
+    });
+    fs::write(
+        core.paths().accounts_file(),
+        serde_json::to_vec_pretty(&cuentas).unwrap(),
+    )
+    .unwrap();
 
     // Versión de Mojang con el índice de assets y el cliente que creamos.
     let indice = crear_assets(&core);
@@ -187,7 +290,7 @@ fn lanzamiento(c: &mut Criterion) {
         return;
     }
     let rt = comun::runtime();
-    let fuera = tempfile::tempdir().unwrap();
+    let fuera = tempdir();
     let java = fuera.path().join("jdk").join("bin").join("java");
     let juego = preparar(&rt, &java);
     let opts = LaunchOptions::default();
@@ -209,6 +312,23 @@ fn lanzamiento(c: &mut Criterion) {
             });
         });
     }
+    // La cuenta pesa antes de abrir el juego: accounts.json y el llavero.
+    for (nombre, cuenta) in [
+        ("cuenta_offline", None),
+        ("cuenta_msa_llavero", Some(CUENTA_MSA.to_owned())),
+    ] {
+        let opts = LaunchOptions {
+            account: cuenta,
+            ..LaunchOptions::default()
+        };
+        group.bench_function(nombre, |b| {
+            b.iter(|| {
+                let (_, cmd) = rt.block_on(juego.core.prepare_launch("vanilla", &opts)).unwrap();
+                assert!(cmd.args.iter().any(|a| a == "-cp"), "sin classpath");
+                cmd
+            });
+        });
+    }
     group.finish();
 }
 
@@ -218,7 +338,7 @@ fn lanzamiento(c: &mut Criterion) {
 fn todo_valido(c: &mut Criterion) {
     const N: usize = 4000;
     let rt = comun::runtime();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let http = Http::new(dir.path().join("cache"), true);
     let tareas: Vec<DownloadTask> = (0..N)
         .map(|i| {
