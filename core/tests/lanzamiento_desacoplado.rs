@@ -6,10 +6,13 @@
 //! binario, que en su `main` hace de relé, hace de juego falso (Java) o corre
 //! la prueba según sus argumentos.
 
+mod comun;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use comun::write;
 use lcore::auth::{Account, AccountKind};
 use lcore::events::Event;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
@@ -148,11 +151,6 @@ async fn sesion_guardada(token: &str) -> String {
         "name": "Jugador",
     });
     json.to_string()
-}
-
-fn write(path: &Path, data: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
 }
 
 async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {

@@ -2,10 +2,13 @@
 //! puede sacar rutas de la carpeta de datos (`assetIndex.id`) ni tocar la
 //! carpeta de otra versión (`id`): las rutas salen del nombre de la carpeta.
 
+mod comun;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use comun::{sha1_hex, write};
 use lcore::download::Verify;
 use lcore::install::Installed;
 use lcore::paths::single_segment;
@@ -28,15 +31,6 @@ fn config(cases: u32) -> Config {
         failure_persistence: None,
         ..Config::default()
     }
-}
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
-}
-
-fn write(path: &Path, data: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
 }
 
 /// Resuelve `.` y `..` a mano, sin tocar el disco ni los enlaces simbólicos.

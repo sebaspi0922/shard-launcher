@@ -1,10 +1,13 @@
 //! Importadores de `.minecraft` y de Prism/MultiMC contra árboles falsos.
 //! Nunca se toca un launcher real.
 
+mod comun;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use comun::write;
 use lcore::import::minecraft::infer_game;
 use lcore::import::{
     DotMinecraftImport, PrismImport, Section, inspect_dot_minecraft, inspect_prism,
@@ -20,12 +23,6 @@ struct Env {
     src: PathBuf,
     data: PathBuf,
     core: Core,
-}
-
-fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) {
-    let path = path.as_ref();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, content).unwrap();
 }
 
 /// Un archivo con secretos que nadie debe abrir: en Unix, sin permisos de

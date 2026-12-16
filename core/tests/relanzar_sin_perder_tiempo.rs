@@ -6,40 +6,18 @@
 //! Solo en Unix: el «juego» es un script de `sh`.
 #![cfg(unix)]
 
+mod comun;
+
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use comun::{abrir, escribir_version_falsa, write};
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
-use lcore::secrets::MemoryStore;
-use lcore::{Core, Options};
-use serde_json::json;
-use sha1::Digest;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const CLIENTE: &[u8] = b"cliente";
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(sha1::Sha1::digest(data))
-}
-
-fn write(path: &Path, data: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
-}
-
-async fn abrir(dir: &Path) -> Core {
-    Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        ..Options::default()
-    })
-    .await
-    .unwrap()
-}
 
 async fn esperar<F: AsyncFn() -> bool>(que: &str, listo: F) {
     let limite = Instant::now() + Duration::from_secs(30);
@@ -63,22 +41,14 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
 
     // Versión sin instalar: el cliente se descarga al preparar el primer lanzamiento.
     let paths = a.paths();
-    let index = serde_json::to_vec(&json!({ "objects": {} })).unwrap();
-    write(&paths.assets_dir().join("indexes/vacio.json"), &index);
-    let version = json!({
-        "id": "falsa",
-        "downloads": { "client": {
-            "url": format!("{}/cliente.jar", server.uri()),
-            "sha1": sha1_hex(CLIENTE),
-            "size": CLIENTE.len()
-        } },
-        "assetIndex": { "id": "vacio", "url": format!("{}/vacio.json", server.uri()), "sha1": sha1_hex(&index), "size": index.len() },
-        // Como en un juego real: sin `--gameDir` el «Java» vivo no se reconoce
-        // por sus argumentos y no se espera de verdad a que muera.
-        "minecraftArguments": "--gameDir ${game_directory}",
-        "libraries": []
-    });
-    write(&paths.versions_dir().join("falsa/falsa.json"), &serde_json::to_vec(&version).unwrap());
+    // Como en un juego real: sin `--gameDir` el «Java» vivo no se reconoce
+    // por sus argumentos y no se espera de verdad a que muera.
+    escribir_version_falsa(
+        paths,
+        &server.uri(),
+        CLIENTE,
+        Some("--gameDir ${game_directory}"),
+    );
     a.add_offline_account("Alex").await.unwrap();
 
     // El «Java»: muere enseguida pero deja un hijo con la salida abierta hasta

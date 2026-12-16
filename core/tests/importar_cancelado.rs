@@ -2,21 +2,18 @@
 //! `instances/` una carpeta sin `instance.json` que ocupe el id sin salir en la lista, ni un
 //! `backups/<id>` sin instancia, y no toca el origen. Se corta tras 0, 1, 2… despertares.
 
+mod comun;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
+use comun::write;
 use lcore::import::{DotMinecraftImport, PrismImport, RoxyImportOptions};
 use lcore::instance::Instance;
 use lcore::{Core, Options};
 use serde_json::json;
-
-fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) {
-    let path = path.as_ref();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, content).unwrap();
-}
 
 /// Todos los archivos bajo `root` con su contenido (rutas con `/` en todos los SO).
 fn contenido(root: &Path) -> BTreeMap<String, Vec<u8>> {

@@ -1,27 +1,20 @@
 //! Reparar los assets también arregla las copias en `assets/virtual/<id>` y en
 //! `<gameDir>/resources` (índices antiguos), no solo `assets/objects`.
 
+mod comun;
+
 use std::path::Path;
 use std::sync::Arc;
 
+use comun::{sha1_hex, write};
 use lcore::download::Verify;
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
 use serde_json::json;
-use sha1::Digest;
 
 const CLIENTE: &[u8] = b"cliente";
 const SONIDO: &[u8] = b"sonido bueno";
 const URL: &str = "https://example.invalid/x";
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(sha1::Sha1::digest(data))
-}
-
-fn write(path: &Path, data: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
-}
 
 /// Versión sin red con un índice `virtual` + `map_to_resources` de un solo
 /// objeto, ya bien descargado en `assets/objects` (como tras reparar).

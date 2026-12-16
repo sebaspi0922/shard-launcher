@@ -6,12 +6,13 @@
 //! (enteros de 128 bits, `1e20`) o con más de ~17 dígitos decimales tampoco se conservan al
 //! dígito: `serde_json` los pasa a `f64`. Los extras de estos tests no los usan a propósito.
 
-use std::path::Path;
-use std::sync::Arc;
+mod comun;
 
+use std::path::Path;
+
+use comun::abrir;
+use lcore::Core;
 use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
-use lcore::secrets::MemoryStore;
-use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Map, Value, json};
@@ -30,16 +31,6 @@ fn rt() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
-}
-
-async fn abrir(dir: &Path) -> Core {
-    Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        ..Options::default()
-    })
-    .await
-    .unwrap()
 }
 
 async fn nueva(core: &Core, nombre: &str) -> Instance {

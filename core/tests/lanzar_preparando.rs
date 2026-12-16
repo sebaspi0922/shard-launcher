@@ -6,31 +6,23 @@
 //! comandos, y con `sh` es trivial.
 #![cfg(unix)]
 
+mod comun;
+
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use comun::escribir_version_falsa;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
-use serde_json::json;
-use sha1::Digest;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const CLIENTE: &[u8] = b"cliente";
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(sha1::Sha1::digest(data))
-}
-
-fn write(path: &Path, data: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
-}
 
 /// Contesta con el jar del cliente, pero solo cuando el test da paso: así la
 /// instancia se queda «preparándose» el tiempo que haga falta.
@@ -109,19 +101,7 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     .unwrap();
     // Versión sin instalar: el cliente se descarga al preparar el lanzamiento.
     let paths = core.paths();
-    let index = serde_json::to_vec(&json!({ "objects": {} })).unwrap();
-    write(&paths.assets_dir().join("indexes/vacio.json"), &index);
-    let version = json!({
-        "id": "falsa",
-        "downloads": { "client": {
-            "url": format!("{}/cliente.jar", server.uri()),
-            "sha1": sha1_hex(CLIENTE),
-            "size": CLIENTE.len()
-        } },
-        "assetIndex": { "id": "vacio", "url": format!("{}/vacio.json", server.uri()), "sha1": sha1_hex(&index), "size": index.len() },
-        "libraries": []
-    });
-    write(&paths.versions_dir().join("falsa/falsa.json"), &serde_json::to_vec(&version).unwrap());
+    escribir_version_falsa(paths, &server.uri(), CLIENTE, None);
     core.add_offline_account("Alex").await.unwrap();
     let id = core
         .create_instance(NewInstance {
