@@ -992,6 +992,47 @@ async fn actualizacion_invalida_falla_antes_del_backup_y_sin_tocar_nada() {
     assert!(!mods.join("a-2.jar").exists());
 }
 
+/// Una versión nueva sin hash en la API no se descarga ni se hace backup: no
+/// hay con qué comprobarla y el informe no tiene dónde avisar.
+#[tokio::test]
+async fn actualizacion_sin_hash_se_rechaza_antes_del_backup() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let nueva = Ver::new("v2", "A", "a-2.jar", b"nuevo");
+    let mut v = nueva.json(&env.server);
+    v["files"][0]["hashes"] = json!({});
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ sha1_hex(b"viejo"): v })))
+        .mount(&env.server)
+        .await;
+    // Si se pidiera, se instalaría sin verificar.
+    Mock::given(method("GET"))
+        .and(path("/files/a-2.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("nuevo"))
+        .expect(0)
+        .mount(&env.server)
+        .await;
+    assert_eq!(env.content.check_updates(&inst.id).await.unwrap().len(), 1);
+
+    let mut backup = None;
+    let err = env
+        .content
+        .apply_updates(&inst.id, false, &mut backup)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no trae hash"), "{err}");
+    assert!(backup.is_none());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    let mods = game_dir(&env, &inst).join("mods");
+    assert!(mods.join("a-1.jar").is_file() && !mods.join("a-2.jar").exists());
+}
+
 #[tokio::test]
 async fn sin_actualizaciones_cuando_ya_es_la_ultima() {
     let env = env().await;
@@ -1299,8 +1340,10 @@ async fn instala_un_mrpack_desde_url() {
     assert_eq!(inst.game.loader, LoaderKind::Fabric);
     assert_eq!(inst.game.loader_version.as_deref(), Some("0.16.5"));
     assert_eq!(out.files_downloaded, 2);
-    assert_eq!(out.warnings.len(), 1);
+    // El servidor no permitido y el pack bajado de una URL (sin hash que comprobar).
+    assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
     assert!(out.warnings[0].contains("ajeno.jar"), "{:?}", out.warnings);
+    assert!(out.warnings[1].contains("pack.mrpack"), "{:?}", out.warnings);
 
     let game = game_dir(&env, inst);
     assert_eq!(std::fs::read(game.join("mods/ok.jar")).unwrap(), ok);
@@ -1370,6 +1413,51 @@ async fn modpack_por_url_se_descarga_una_vez_y_no_se_queda_en_cache() {
     env.content.preview_modpack(&url, None).await.unwrap();
     env.content.install_modpack(&url, None).await.unwrap();
     assert_eq!(cached_packs(&env), Vec::<String>::new());
+}
+
+/// Una URL no publica el hash del pack: el que lo descarga lo ve en los
+/// avisos (instalación y vista previa); un archivo local no avisa.
+#[tokio::test]
+async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
+    let env = env().await;
+    let zip = build_zip(&[("modrinth.index.json", &mr_index(vec![]))]);
+    Mock::given(method("GET"))
+        .and(path("/packs/pack.mrpack"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip.clone()))
+        .mount(&env.server)
+        .await;
+    let url = format!("{}/packs/pack.mrpack", env.server.uri());
+    let esperado = |w: &[String]| {
+        let sin: Vec<_> = w
+            .iter()
+            .filter(|w| w.contains("no se pudo verificar"))
+            .collect();
+        assert_eq!(sin.len(), 1, "{w:?}");
+        assert!(sin[0].contains("pack.mrpack"), "{w:?}");
+    };
+
+    esperado(
+        &env.content
+            .preview_modpack(&url, None)
+            .await
+            .unwrap()
+            .warnings,
+    );
+    esperado(
+        &env.content
+            .install_modpack(&url, None)
+            .await
+            .unwrap()
+            .warnings,
+    );
+
+    let local = env.dir.path().join("local.mrpack");
+    std::fs::write(&local, zip).unwrap();
+    let local = local.to_str().unwrap();
+    let p = env.content.preview_modpack(local, None).await.unwrap();
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    let i = env.content.install_modpack(local, None).await.unwrap();
+    assert!(i.warnings.is_empty(), "{:?}", i.warnings);
 }
 
 #[tokio::test]

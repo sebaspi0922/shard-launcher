@@ -331,6 +331,13 @@ struct FetchedPack {
 }
 
 impl FetchedPack {
+    /// Una URL no publica el hash del pack: se baja sin comprobarlo y se avisa.
+    fn aviso_sin_hash(&self) -> Option<String> {
+        let nombre = self.path.file_name()?.to_string_lossy();
+        self.cached
+            .then(|| format!("{nombre}: el modpack no trae hash; no se pudo verificar"))
+    }
+
     /// Tras instalarlo (bien o mal), la copia de la caché sobra.
     async fn done(self) {
         if self.cached {
@@ -487,8 +494,12 @@ impl Content {
             Ok(PackFormat::CurseForge) => self.install_curseforge_pack(&pack.path, name).await,
             Err(e) => Err(e),
         };
+        let aviso = pack.aviso_sin_hash();
         pack.done().await;
-        r
+        r.map(|mut out| {
+            out.warnings.extend(aviso);
+            out
+        })
     }
 
     /// Lo que haría `install_modpack` (instancia, versión, archivos y avisos)
@@ -499,9 +510,11 @@ impl Content {
         name: Option<String>,
     ) -> Result<ModpackPreview> {
         // El pack descargado se queda en la caché para la instalación que suele seguir.
-        let pack = self.fetch_pack(source).await?.path;
+        let fetched = self.fetch_pack(source).await?;
+        let aviso = fetched.aviso_sin_hash();
+        let pack = fetched.path;
         let format = detect_format(&pack).await?;
-        let (name, game, warnings, files): (_, _, _, Vec<String>) = match format {
+        let (name, game, mut warnings, files): (_, _, _, Vec<String>) = match format {
             PackFormat::Modrinth => {
                 let p = self.plan_mrpack(&pack, name).await?;
                 let files = p.files.iter().map(|(path, ..)| path.clone()).collect();
@@ -513,6 +526,7 @@ impl Content {
                 (p.name, p.game, p.warnings, files)
             }
         };
+        warnings.extend(aviso);
         Ok(ModpackPreview {
             dry_run: true,
             format,
