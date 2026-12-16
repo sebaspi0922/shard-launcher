@@ -103,6 +103,7 @@
   "errAuthExpired": "El código caducó antes de terminar. Pide otro.",
   "errAuthSessionExpired": "La sesión de esta cuenta caducó. Vuelve a iniciar sesión.",
   "errAuthGeneric": "No se pudo iniciar sesión con Microsoft.",
+  "errAuthShard": "No se pudo iniciar sesión en la cuenta Shard. Revisa tu usuario y tu contraseña.",
   "errNetwork": "No hay conexión o el servidor no responde.",
   "errOffline": "Sin conexión y sin copia guardada de lo que hace falta.",
   "errJavaRequired": "Falta la versión de Java que necesita esta instancia.",
