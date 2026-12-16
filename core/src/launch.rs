@@ -657,21 +657,24 @@ where
         // Cola de un carácter UTF-8 cortado por el tope, para la línea siguiente.
         let mut line = Vec::new();
         loop {
-            match read_line_capped(&mut reader, &mut line, MAX_LINE).await {
-                Ok(false) => break,
-                Ok(true) => {}
+            let fin = match read_line_capped(&mut reader, &mut line, MAX_LINE).await {
+                Ok(Lectura::Nada) => break,
+                Ok(Lectura::Linea) => false,
+                Ok(Lectura::Ultima) => true,
                 Err(_) => break,
-            }
+            };
             let mut tail = Vec::new();
             if line.last() == Some(&b'\n') {
                 line.pop();
                 if line.last() == Some(&b'\r') {
                     line.pop();
                 }
-            } else if let Err(e) = std::str::from_utf8(&line)
+            } else if !fin
+                && let Err(e) = std::str::from_utf8(&line)
                 && e.error_len().is_none()
             {
                 // Corte a mitad de un carácter: se pasa a la línea siguiente.
+                // Al final de la entrada no hay línea siguiente: queda no UTF-8.
                 tail = line.split_off(e.valid_up_to());
             }
             // Bytes no UTF-8: se ignora la línea.
@@ -680,25 +683,43 @@ where
             {
                 break;
             }
+            if fin {
+                break;
+            }
             line = tail;
         }
     });
 }
 
+/// Qué dejó `read_line_capped` en el búfer.
+#[derive(Debug, PartialEq)]
+enum Lectura {
+    /// Nada: la entrada ya había terminado.
+    Nada,
+    /// Una línea (con `\n`) o un trozo de `cap` bytes; puede haber más detrás.
+    Linea,
+    /// Lo último de la entrada, sin `\n` final.
+    Ultima,
+}
+
 /// Añade a `buf` hasta el próximo `\n` (incluido) o hasta que `buf` tenga `cap`
-/// bytes. `false` si no queda nada que leer (fin de la entrada).
+/// bytes.
 async fn read_line_capped<R>(
     reader: &mut BufReader<R>,
     buf: &mut Vec<u8>,
     cap: usize,
-) -> std::io::Result<bool>
+) -> std::io::Result<Lectura>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
     loop {
         let avail = reader.fill_buf().await?;
         if avail.is_empty() {
-            return Ok(!buf.is_empty());
+            return Ok(if buf.is_empty() {
+                Lectura::Nada
+            } else {
+                Lectura::Ultima
+            });
         }
         if buf.len() >= cap {
             // Una línea de justo `cap` bytes no deja una línea vacía detrás.
@@ -706,13 +727,13 @@ where
                 buf.push(b'\n');
                 reader.consume(1);
             }
-            return Ok(true);
+            return Ok(Lectura::Linea);
         }
         let room = (cap - buf.len()).min(avail.len());
         if let Some(i) = avail[..room].iter().position(|&b| b == b'\n') {
             buf.extend_from_slice(&avail[..=i]);
             reader.consume(i + 1);
-            return Ok(true);
+            return Ok(Lectura::Linea);
         }
         buf.extend_from_slice(&avail[..room]);
         reader.consume(room);
@@ -1420,9 +1441,26 @@ mod props {
             let mut lines = Vec::new();
             while let Some((_, line)) = rx.recv().await {
                 lines.push(line);
+                // Un lector que no termina llenaría esto sin parar.
+                assert!(lines.len() < 10_000, "el lector no termina");
             }
             lines
         })
+    }
+
+    /// Una entrada que acaba a mitad de un carácter UTF-8 (el juego muere en
+    /// plena escritura) termina el lector, sin líneas inventadas.
+    #[test]
+    fn el_lector_termina_si_la_entrada_acaba_en_medio_de_un_caracter() {
+        for data in [&b"hola\xc3"[..], b"\xe2\x82", b"\xf0"] {
+            assert!(
+                lineas_del_juego(data.to_vec(), vec![3]).is_empty(),
+                "{data:?}"
+            );
+        }
+        // Las líneas completas de antes sí llegan.
+        let lines = lineas_del_juego(b"uno\ndos\r\nhola\xc3".to_vec(), vec![2]);
+        assert_eq!(lines, ["uno", "dos"]);
     }
 
     /// Cada escritura que hace el relé.
