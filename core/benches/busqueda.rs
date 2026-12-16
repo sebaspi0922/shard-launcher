@@ -6,6 +6,7 @@
 mod comun;
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use lcore::content::{ContentEndpoints, ContentKind, ContentQuery, SortOrder, Source};
@@ -68,6 +69,7 @@ fn busqueda(c: &mut Criterion) {
     let dir = tempfile::tempdir().unwrap();
     // En línea (hacia el servidor local): fuera de línea no pediría nada.
     let core = rt.block_on(comun::core_en(dir.path(), false));
+    let http = core.http().clone();
     let server = rt.block_on(async {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -87,17 +89,28 @@ fn busqueda(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("busqueda");
     let n = AtomicU64::new(0);
+    // Se mide lo que espera quien busca: hasta tener la página. La caché se
+    // guarda en segundo plano, así que entre muestras (sin cronometrar) se
+    // espera a que el disco la alcance: no se acumulan escrituras de una
+    // muestra a la siguiente.
     group.bench_function("fallo", |b| {
-        b.iter(|| {
-            // Texto distinto cada vez: nunca está en la caché.
-            let q = consulta(format!("sodium {}", n.fetch_add(1, Ordering::Relaxed)));
-            let page = rt.block_on(content.search(&q)).unwrap();
-            assert_eq!(page.items.len(), 20);
-            page
+        b.iter_custom(|iters| {
+            let mut total = Duration::ZERO;
+            for _ in 0..iters {
+                // Texto distinto cada vez: nunca está en la caché.
+                let q = consulta(format!("sodium {}", n.fetch_add(1, Ordering::Relaxed)));
+                let inicio = Instant::now();
+                let page = rt.block_on(content.search(&q)).unwrap();
+                total += inicio.elapsed();
+                assert_eq!(page.items.len(), 20);
+            }
+            rt.block_on(http.esperar_escrituras());
+            total
         });
     });
     let fija = consulta("sodium".into());
     rt.block_on(content.search(&fija)).unwrap(); // deja la caché caliente
+    rt.block_on(http.esperar_escrituras());
     group.bench_function("acierto", |b| {
         b.iter(|| {
             let page = rt.block_on(content.search(&fija)).unwrap();
