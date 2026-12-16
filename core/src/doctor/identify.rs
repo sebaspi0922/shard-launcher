@@ -155,7 +155,7 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let items: Vec<InstalledContent> = self
-            .list(&inst.id)
+            .list_disk(&inst.id)
             .await?
             .into_iter()
             .filter(is_identifiable)

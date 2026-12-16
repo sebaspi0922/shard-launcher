@@ -757,7 +757,7 @@ impl Content {
     /// (`POST /version_files/update` con el SHA-1 de cada archivo).
     pub async fn check_updates(&self, instance: &str) -> Result<Vec<UpdateAvailable>> {
         let inst = self.core.find_instance(instance).await?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
         self.updates_for(&inst, list).await
     }
 
@@ -849,7 +849,7 @@ impl Content {
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let updates = self.updates_for(&inst, vec![item]).await?;
         let Some(u) = updates.first() else {
@@ -1014,7 +1014,7 @@ impl Content {
     pub async fn identify(&self, instance: &str) -> Result<IdentifyReport> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
         let archivos: Vec<InstalledContent> = list
             .into_iter()
             .filter(|i| i.source == SOURCE_UNKNOWN && !i.is_dir)
