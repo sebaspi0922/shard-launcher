@@ -202,6 +202,54 @@ async fn deshacer_quita_lo_que_la_copia_no_tenia_en_lo_que_devuelve() {
     );
 }
 
+/// ¿El disco de `dir` trata `Mods` y `mods` como la misma carpeta?
+fn disco_sin_mayusculas(dir: &Path) -> bool {
+    std::fs::write(dir.join("sonda-caso.txt"), b"x").unwrap();
+    let igual = dir.join("SONDA-CASO.TXT").exists();
+    std::fs::remove_file(dir.join("sonda-caso.txt")).unwrap();
+    igual
+}
+
+/// Una carpeta `Mods` (que Fabric y Forge cargan en Windows y macOS) no se
+/// pierde al deshacer: o vuelve la de la copia (disco sin mayúsculas) o se
+/// queda la actual (disco que las distingue, donde es otra carpeta).
+#[tokio::test]
+async fn deshacer_no_pierde_una_carpeta_mods_con_otras_mayusculas() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    let sin_mayusculas = disco_sin_mayusculas(tmp.path());
+    poner(
+        &game,
+        &[
+            ("Mods/a.jar".to_owned(), b"v1".to_vec()),
+            ("Config/c.json".to_owned(), b"c1".to_vec()),
+            ("Options.txt".to_owned(), b"o1".to_vec()),
+        ]
+        .into(),
+    );
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+    escribir(&game.join("Mods/a.jar"), b"v2");
+    escribir(&game.join("Config/c.json"), b"c2");
+    escribir(&game.join("Options.txt"), b"o2");
+    anotar_undo(&core, &id, &backup.id);
+
+    core.undo_doctor_fix(&id).await.unwrap();
+
+    let q = |r: &str| std::fs::read(game.join(r)).unwrap();
+    let esperado: [&[u8]; 3] = if sin_mayusculas {
+        [b"v1", b"c1", b"o1"]
+    } else {
+        [b"v2", b"c2", b"o2"]
+    };
+    assert_eq!(q("Mods/a.jar"), esperado[0]);
+    assert_eq!(q("Config/c.json"), esperado[1]);
+    assert_eq!(q("Options.txt"), esperado[2]);
+}
+
 fn arbol() -> impl Strategy<Value = Arbol> {
     prop::collection::btree_map(
         prop::sample::select(RUTAS.to_vec()).prop_map(str::to_owned),
