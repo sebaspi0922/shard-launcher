@@ -2,11 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
-use crate::download::{DownloadTask, Verify, download_all, is_valid, sha1_file};
+use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::fsutil::{blocking, read_json, write_atomic};
 use crate::launcher::Core;
@@ -97,10 +100,11 @@ impl Core {
             size: client.size,
         }];
         let mut missing_generated = Vec::new();
+        let mut lib_tasks = Vec::new();
         for lib in &libs {
             let dest = safe_join(&paths.libraries_dir(), &lib.path)?;
             match &lib.url {
-                Some(url) => tasks.push(DownloadTask {
+                Some(url) => lib_tasks.push(DownloadTask {
                     url: url.clone(),
                     dest,
                     sha1: lib.sha1.clone(),
@@ -117,6 +121,9 @@ impl Core {
                 missing_generated.join(", ")
             )));
         }
+
+        self.fill_maven_sha1(&mut lib_tasks, verify).await?;
+        tasks.append(&mut lib_tasks);
 
         let events = self.inner.events.clone();
         download_all(
@@ -166,6 +173,41 @@ impl Core {
             natives_dir,
             assets,
         })
+    }
+
+    /// Las librerías Maven que el JSON da sin SHA-1 (todas las de Quilt, las de
+    /// Forge antiguo) lo piden al Maven (`<url>.sha1`), para que lo que se baje
+    /// quede comprobado. Solo las que se van a bajar (o, con `Verify::Full`,
+    /// las que se revisan); sin red no se pide nada. Un 404 las deja sin
+    /// comprobar y queda en el log; otra respuesta es un error.
+    async fn fill_maven_sha1(&self, tasks: &mut [DownloadTask], verify: Verify) -> Result<()> {
+        if self.http().is_offline() {
+            return Ok(());
+        }
+        let concurrency = self.settings().await.max_concurrent_downloads.max(1);
+        let semaforo = Arc::new(Semaphore::new(concurrency));
+        let mut set = JoinSet::new();
+        for (i, task) in tasks.iter().enumerate().filter(|(_, t)| t.sha1.is_none()) {
+            let (http, task, semaforo) = (self.http().clone(), task.clone(), semaforo.clone());
+            set.spawn(async move {
+                let _permiso = semaforo.acquire_owned().await.expect("semáforo abierto");
+                if verify == Verify::Size && is_valid(&task, Verify::Size).await {
+                    return Ok((i, None, false));
+                }
+                let sha1 = maven_sha1(&http, &task.url).await?;
+                Ok::<_, Error>((i, sha1, true))
+            });
+        }
+        // Al primer error se sale y `set` aborta lo que quede.
+        while let Some(joined) = set.join_next().await {
+            let (i, sha1, pedido) =
+                joined.map_err(|e| Error::InvalidInput(format!("tarea de SHA-1: {e}")))??;
+            if pedido && sha1.is_none() {
+                tracing::warn!(url = %tasks[i].url, "Maven no publica el SHA-1 de la librería; no se pudo verificar");
+            }
+            tasks[i].sha1 = sha1;
+        }
+        Ok(())
     }
 
     /// Primera versión de la cadena `inheritsFrom` que trae `downloads.client`.
@@ -470,6 +512,8 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
     Ok(())
 }
 
+#[cfg(test)]
+mod props_maven;
 #[cfg(test)]
 mod props_reparar;
 

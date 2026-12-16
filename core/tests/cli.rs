@@ -142,6 +142,121 @@ fn instance_create_valida_la_version_de_minecraft() {
 }
 
 #[test]
+fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let ver = |id: &str| {
+        let r = shard(data, &["instance", "show", id]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        r.json["game"].clone()
+    };
+    let c = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Pack",
+            "--mc",
+            "1.21.1",
+            "--loader",
+            "neoforge",
+            "--loader-version",
+            "21.1.77",
+        ],
+    );
+    assert_eq!(c.code, 0, "{}", c.stderr);
+
+    // Otra mc con la versión de la anterior no vale: la CLI la suelta (la más reciente).
+    let r = shard(data, &["instance", "set", "pack", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(
+        ver("pack"),
+        json!({"mc": "1.21.4", "loader": "neoforge", "loader_version": null})
+    );
+
+    // Fijar una versión de esa mc sí se guarda; una de otra, no, y no cambia nada.
+    let r = shard(
+        data,
+        &["instance", "set", "pack", "loader-version", "21.4.9"],
+    );
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let r = shard(
+        data,
+        &["instance", "set", "pack", "loader-version", "21.1.77"],
+    );
+    assert_eq!(r.code, 2);
+    assert_eq!(r.json["error"], "invalid_input");
+    assert_eq!(ver("pack")["loader_version"], "21.4.9");
+
+    // Cambiar de loader también suelta la versión.
+    let r = shard(data, &["instance", "set", "pack", "loader", "fabric"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(
+        ver("pack"),
+        json!({"mc": "1.21.4", "loader": "fabric", "loader_version": null})
+    );
+    let r = shard(data, &["instance", "set", "pack", "loader", "vanilla"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("pack")["loader_version"], Value::Null);
+
+    // Horizon necesita una build: no se puede poner a mano.
+    let r = shard(data, &["instance", "set", "pack", "loader", "horizon"]);
+    assert_eq!(r.code, 2);
+    assert_eq!(r.json["error"], "invalid_input");
+    assert_eq!(ver("pack")["loader"], "vanilla");
+
+    // Forge: el núcleo no puede comprobar su versión sin la lista (red), así que el reset de
+    // la CLI es la única defensa: otra mc la suelta, la misma no.
+    let crear = |nombre: &str, loader: &str, version: &str| {
+        let c = shard(
+            data,
+            &[
+                "instance",
+                "create",
+                nombre,
+                "--mc",
+                "1.21.1",
+                "--loader",
+                loader,
+                "--loader-version",
+                version,
+            ],
+        );
+        assert_eq!(c.code, 0, "{}", c.stderr);
+    };
+    crear("Forja", "forge", "52.0.0");
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.1"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("forja")["loader_version"], "52.0.0");
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(
+        ver("forja"),
+        json!({"mc": "1.21.4", "loader": "forge", "loader_version": null})
+    );
+    let r = shard(
+        data,
+        &["instance", "set", "forja", "loader-version", "54.0.0"],
+    );
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("forja")["loader_version"], "54.0.0");
+
+    // Fabric y Quilt: su versión no depende de la mc, `set mc` la conserva.
+    for (nombre, loader) in [("Tela", "fabric"), ("Hilo", "quilt")] {
+        crear(nombre, loader, "0.16.1");
+        let id = nombre.to_lowercase();
+        let r = shard(data, &["instance", "set", &id, "mc", "1.21.4"]);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+        assert_eq!(
+            ver(&id),
+            json!({"mc": "1.21.4", "loader": loader, "loader_version": "0.16.1"})
+        );
+    }
+}
+
+#[test]
 fn logs_muestra_el_final_y_avisa_si_no_hay() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();

@@ -12,7 +12,7 @@ use sha1::{Digest, Sha1};
 
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
-use crate::download::{DownloadTask, Verify, download_all, download_one};
+use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
@@ -274,7 +274,11 @@ fn read_zip_entry(archive: &Path, name: &str) -> Result<Vec<u8>> {
 
 /// Extrae `prefixes` (en orden: los posteriores pisan a los anteriores) en
 /// `dest`. Devuelve las rutas relativas escritas.
-fn extract_overrides(archive: &Path, prefixes: &[String], dest: &Path) -> Result<Vec<String>> {
+pub(crate) fn extract_overrides(
+    archive: &Path,
+    prefixes: &[String],
+    dest: &Path,
+) -> Result<Vec<String>> {
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
@@ -328,9 +332,23 @@ struct FetchedPack {
     path: PathBuf,
     /// Se descargó a la caché (no es una ruta del usuario).
     cached: bool,
+    /// Se comprobó contra un SHA-1 conocido (el que da la API).
+    verified: bool,
+    /// Nombre del archivo de la URL (el de la caché lleva un prefijo propio).
+    name: String,
 }
 
 impl FetchedPack {
+    /// Una URL sin SHA-1 conocido se baja sin comprobarla y se avisa.
+    fn aviso_sin_hash(&self) -> Option<String> {
+        (self.cached && !self.verified).then(|| {
+            format!(
+                "{}: el modpack no trae hash; no se pudo verificar",
+                self.name
+            )
+        })
+    }
+
     /// Tras instalarlo (bien o mal), la copia de la caché sobra.
     async fn done(self) {
         if self.cached {
@@ -413,8 +431,10 @@ impl Content {
     /// Trae el modpack a disco: una ruta se usa tal cual; una URL se descarga a
     /// `<datos>/cache/modpacks/`, con un nombre por URL para que la
     /// instalación reutilice lo que bajó la vista previa. Lo que lleva más de
-    /// `PACK_CACHE_TTL` en la caché se borra.
-    async fn fetch_pack(&self, source: &str) -> Result<FetchedPack> {
+    /// `PACK_CACHE_TTL` en la caché se borra. Con `sha1` (el de la API) se
+    /// comprueba lo que se baja y también la copia de la caché antes de
+    /// reutilizarla; si no coincide, se descarta y se baja otra vez.
+    async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
             let url = url::Url::parse(source)
                 .map_err(|e| Error::InvalidInput(format!("URL no válida: {e}")))?;
@@ -444,13 +464,23 @@ impl Content {
             prune_pack_cache(&dir).await;
             let key = hex::encode(&Sha1::digest(source.as_bytes())[..8]);
             let dest = dir.join(format!("{key}-{name}"));
+            let sha1 = sha1.map(str::trim).filter(|h| !h.is_empty());
+            if let Some(esperado) = sha1
+                && tokio::fs::try_exists(&dest).await.unwrap_or(false)
+                && !sha1_file(&dest)
+                    .await
+                    .is_ok_and(|h| h.eq_ignore_ascii_case(esperado))
+            {
+                // La copia de la caché no es la que la API describe.
+                let _ = tokio::fs::remove_file(&dest).await;
+            }
             if !tokio::fs::try_exists(&dest).await.unwrap_or(false) {
                 download_one(
                     self.core.http(),
                     &DownloadTask {
                         url: source.to_owned(),
                         dest: dest.clone(),
-                        sha1: None,
+                        sha1: sha1.map(str::to_owned),
                         size: None,
                     },
                 )
@@ -459,6 +489,8 @@ impl Content {
             Ok(FetchedPack {
                 path: dest,
                 cached: true,
+                verified: sha1.is_some(),
+                name,
             })
         } else {
             let path = PathBuf::from(source);
@@ -471,6 +503,8 @@ impl Content {
             Ok(FetchedPack {
                 path,
                 cached: false,
+                verified: false,
+                name: String::new(),
             })
         }
     }
@@ -481,14 +515,29 @@ impl Content {
         source: &str,
         name: Option<String>,
     ) -> Result<ModpackInstall> {
-        let pack = self.fetch_pack(source).await?;
+        self.install_modpack_sha1(source, name, None).await
+    }
+
+    /// Como [`Self::install_modpack`], con el SHA-1 que la API da del archivo
+    /// de una URL: si no coincide, falla sin crear la instancia.
+    pub async fn install_modpack_sha1(
+        &self,
+        source: &str,
+        name: Option<String>,
+        sha1: Option<&str>,
+    ) -> Result<ModpackInstall> {
+        let pack = self.fetch_pack(source, sha1).await?;
         let r = match detect_format(&pack.path).await {
             Ok(PackFormat::Modrinth) => self.install_mrpack_file(pack.path.clone(), name).await,
             Ok(PackFormat::CurseForge) => self.install_curseforge_pack(&pack.path, name).await,
             Err(e) => Err(e),
         };
+        let aviso = pack.aviso_sin_hash();
         pack.done().await;
-        r
+        r.map(|mut out| {
+            out.warnings.extend(aviso);
+            out
+        })
     }
 
     /// Lo que haría `install_modpack` (instancia, versión, archivos y avisos)
@@ -499,9 +548,11 @@ impl Content {
         name: Option<String>,
     ) -> Result<ModpackPreview> {
         // El pack descargado se queda en la caché para la instalación que suele seguir.
-        let pack = self.fetch_pack(source).await?.path;
+        let fetched = self.fetch_pack(source, None).await?;
+        let aviso = fetched.aviso_sin_hash();
+        let pack = fetched.path;
         let format = detect_format(&pack).await?;
-        let (name, game, warnings, files): (_, _, _, Vec<String>) = match format {
+        let (name, game, mut warnings, files): (_, _, _, Vec<String>) = match format {
             PackFormat::Modrinth => {
                 let p = self.plan_mrpack(&pack, name).await?;
                 let files = p.files.iter().map(|(path, ..)| path.clone()).collect();
@@ -513,6 +564,7 @@ impl Content {
                 (p.name, p.game, p.warnings, files)
             }
         };
+        warnings.extend(aviso);
         Ok(ModpackPreview {
             dry_run: true,
             format,
@@ -855,6 +907,12 @@ impl Content {
                 if file.fallback_url {
                     warnings.push(format!(
                         "{}: sin URL oficial; se usa la del CDN, que puede fallar",
+                        file.filename
+                    ));
+                }
+                if file.sha1.is_none() {
+                    warnings.push(format!(
+                        "{}: la API no da el hash; no se pudo verificar",
                         file.filename
                     ));
                 }

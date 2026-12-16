@@ -1,0 +1,102 @@
+# Lo caro y lento (macOS, Paquetes de los 3 SO y Doctor bench) corre sobre main
+# como mucho cada 3 h, no en cada PR ni en cada push. El schedule se salta si
+# main no cambió desde la última corrida verde. Si macOS o los Paquetes fallan,
+# abre o actualiza un issue `ci-main-rojo`; al volver a verde lo cierra.
+name: Main pesado (macOS, Paquetes, bench)
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Nunca cancela una corrida de main a medias: la siguiente espera.
+concurrency:
+  group: main-pesado
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  decidir:
+    name: ¿Cambió main?
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      correr: ${{ steps.d.outputs.correr }}
+    steps:
+      - id: d
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then echo correr=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          ultimo=$(gh run list -R "$GITHUB_REPOSITORY" --workflow main-pesado.yml --branch main \
+            --status success -L 1 --json headSha -q '.[0].headSha // ""')
+          if [[ "$ultimo" == "$GITHUB_SHA" ]]; then
+            echo "main sigue en $GITHUB_SHA, ya verde: no corre"; echo correr=false >> "$GITHUB_OUTPUT"
+          else
+            echo correr=true >> "$GITHUB_OUTPUT"
+          fi
+
+  macos:
+    needs: decidir
+    if: needs.decidir.outputs.correr == 'true'
+    name: macos-latest (build y tests)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: slint
+      - name: Compilar
+        run: cargo build -p shard-ui --locked
+      - name: Tests
+        run: cargo test -p shard-ui --locked
+      - name: Tests de lcore (biblioteca, CLI y MCP)
+        run: cargo test -p lcore --locked --no-fail-fast
+
+  paquetes:
+    needs: decidir
+    if: needs.decidir.outputs.correr == 'true'
+    # release.yml declara `publish` con contents: write; un workflow llamado no
+    # puede pedir más permisos que quien lo llama, aunque ese job se salte
+    # (github.workflow != 'Paquetes de Shard'): sin esto, startup_failure.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+
+  bench:
+    needs: decidir
+    if: needs.decidir.outputs.correr == 'true'
+    uses: ./.github/workflows/doctor-bench.yml
+
+  aviso:
+    name: Issue si main está rojo
+    needs: [decidir, macos, paquetes, bench]
+    if: always() && needs.decidir.outputs.correr == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS: ${{ needs.macos.result }}
+          PAQUETES: ${{ needs.paquetes.result }}
+          BENCH: ${{ needs.bench.result }}
+        run: |
+          r="$GITHUB_REPOSITORY"
+          run="$GITHUB_SERVER_URL/$r/actions/runs/$GITHUB_RUN_ID"
+          gh label create ci-main-rojo -R "$r" --color B60205 --description "main-pesado.yml en rojo" 2>/dev/null || true
+          n=$(gh issue list -R "$r" --label ci-main-rojo --state open -L 1 --json number -q '.[0].number // ""')
+          cuerpo="main \`${GITHUB_SHA:0:7}\`: macOS=$MACOS, Paquetes=$PAQUETES, bench=$BENCH. Corrida: $run"
+          if [[ "$MACOS" == failure || "$PAQUETES" == failure || "$BENCH" == failure ]]; then
+            if [[ -n "$n" ]]; then gh issue comment "$n" -R "$r" --body "Sigue en rojo. $cuerpo"
+            else gh issue create -R "$r" --label ci-main-rojo --title "CI de main en rojo (macOS / Paquetes / bench)" --body "$cuerpo"; fi
+          elif [[ -n "$n" && "$MACOS" == success && "$PAQUETES" == success ]]; then
+            gh issue close "$n" -R "$r" --comment "Verde otra vez. $cuerpo"
+          fi

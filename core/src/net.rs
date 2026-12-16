@@ -119,7 +119,11 @@ impl Http {
         self
     }
 
-    /// El cliente HTTP; si aún no existe, se intenta crear.
+    /// El cliente HTTP; si aún no existe, se intenta crear. Con `offline` es
+    /// un cliente que no resuelve nombres y cuyo único camino es un proxy
+    /// inexistente: ni nombres ni IP literales llegan a conectar. También
+    /// sirve para el código de otros crates (SISU) que hace sus propias
+    /// peticiones.
     pub fn client(&self) -> Result<&reqwest::Client> {
         let perezoso = &*self.client;
         if let Some(c) = perezoso.cliente.get() {
@@ -138,7 +142,7 @@ impl Http {
         perezoso
             .construidos
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let c = build_client()?;
+        let c = build_client(self.offline)?;
         Ok(perezoso.cliente.get_or_init(|| c))
     }
 
@@ -160,14 +164,32 @@ impl Http {
         self.offline
     }
 
+    /// Un error de red cuando se trabaja sin red es, en realidad, `Offline`.
+    pub(crate) fn offline_error(&self, e: Error) -> Error {
+        match e {
+            Error::Network(ref n) if self.offline => Error::Offline {
+                url: n.url().map(ToString::to_string).unwrap_or_default(),
+            },
+            e => e,
+        }
+    }
+
     /// Envía la petición que construye `build`, reintentando errores de
     /// conexión, 429 y 5xx (no los de TLS ni certificados). Devuelve la última
-    /// respuesta sea cual sea su estado.
+    /// respuesta sea cual sea su estado. Con `offline` no sale nada: falla con
+    /// `Error::Offline`.
     pub async fn send(
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
     ) -> Result<Response> {
         let client = self.client()?;
+        if self.offline {
+            let url = build(client)
+                .build()
+                .map(|r| r.url().to_string())
+                .unwrap_or_default();
+            return Err(Error::Offline { url });
+        }
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -201,29 +223,36 @@ impl Http {
     }
 
     /// GET de un JSON con caché en disco. Si la copia tiene menos de `ttl`, no
-    /// se pide; si no, se revalida. Sin red, se usa la copia aunque esté vieja.
+    /// se pide; si no, se revalida. Sin red, o si el servidor falla de forma
+    /// pasajera (408, 429 o 5xx), se usa la copia aunque esté vieja. Una copia
+    /// que ya no encaja con `T` se trata como si no existiera.
     pub async fn get_json_cached<T: DeserializeOwned>(
         &self,
         url: &str,
         ttl: Duration,
     ) -> Result<T> {
         let path = self.cache_path(url);
-        let cached: Option<CacheEntry> = read_json(&path).await.ok().flatten();
-        let parse = |body: &str| serde_json::from_str::<T>(body).map_err(|e| Error::json(url, e));
+        let leida: Option<CacheEntry> = read_json(&path).await.ok().flatten();
+        // La copia solo cuenta si se lee como `T`: si no, pedir de nuevo.
+        let mut cached = leida.and_then(|entry| {
+            let valor = serde_json::from_str::<T>(&entry.body).ok()?;
+            Some((entry, valor))
+        });
 
-        if let Some(entry) = &cached {
+        if let Some((entry, _)) = &cached {
             let age = now_secs().saturating_sub(entry.fetched_at);
             if self.offline || (age >= 0 && (age as u64) < ttl.as_secs()) {
-                return parse(&entry.body);
+                return Ok(cached.take().unwrap().1);
             }
-        } else if self.offline {
+        }
+        if cached.is_none() && self.offline {
             return Err(Error::Offline { url: url.into() });
         }
 
         let result = self
             .send(|c| {
                 let mut req = c.get(url);
-                if let Some(entry) = &cached {
+                if let Some((entry, _)) = &cached {
                     if let Some(etag) = &entry.etag {
                         req = req.header(header::IF_NONE_MATCH, etag);
                     }
@@ -239,38 +268,40 @@ impl Http {
             Ok(resp) => resp,
             Err(e) => {
                 // Sin red: la copia vieja es mejor que nada.
-                if let Some(entry) = &cached {
+                if let Some((_, valor)) = cached {
                     tracing::warn!(%url, error = %e, "uso la copia en caché");
-                    return parse(&entry.body);
+                    return Ok(valor);
                 }
                 return Err(e);
             }
         };
 
         if resp.status() == StatusCode::NOT_MODIFIED
-            && let Some(mut entry) = cached
+            && let Some((mut entry, valor)) = cached.take()
         {
             entry.fetched_at = now_secs();
-            let value = parse(&entry.body)?;
             self.guardar_en_segundo_plano(path, entry);
-            return Ok(value);
+            return Ok(valor);
         }
 
         let resp = match check_status(resp) {
             Ok(resp) => resp,
-            Err(e)
-                if cached.is_some()
-                    && matches!(e, Error::HttpStatus { status, .. } if status >= 500) =>
-            {
-                tracing::warn!(%url, error = %e, "uso la copia en caché");
-                return parse(&cached.unwrap().body);
+            Err(e) => {
+                // 408, 429 y 5xx pasan solos; 403 o 404 no (podrían ser reales).
+                if let Error::HttpStatus { status, .. } = e
+                    && (status == 408 || status == 429 || status >= 500)
+                    && let Some((_, valor)) = cached
+                {
+                    tracing::warn!(%url, error = %e, "uso la copia en caché");
+                    return Ok(valor);
+                }
+                return Err(e);
             }
-            Err(e) => return Err(e),
         };
         let etag = header_string(&resp, header::ETAG);
         let last_modified = header_string(&resp, header::LAST_MODIFIED);
         let body = resp.text().await?;
-        let value = parse(&body)?;
+        let value = serde_json::from_str::<T>(&body).map_err(|e| Error::json(url, e))?;
         let entry = CacheEntry {
             url: url.into(),
             etag,
@@ -340,12 +371,33 @@ impl Http {
     }
 }
 
-fn build_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(60))
-        .build()
+        .read_timeout(Duration::from_secs(60));
+    if offline {
+        // Ningún nombre se resuelve (`SinRed`) y todo el tráfico va a un proxy
+        // que tampoco se resuelve: así una IP literal no conecta directo, sino
+        // que falla al buscar el proxy. Sin raíces de certificados: no hay
+        // conexión que verificar y así no se leen del sistema (`send` lo crea
+        // solo para armar la URL del error).
+        return builder
+            .dns_resolver(SinRed)
+            .proxy(reqwest::Proxy::all("http://sin-red.invalid:1")?)
+            .tls_certs_only(Vec::new())
+            .build();
+    }
+    builder.build()
+}
+
+/// Resolutor de nombres que siempre falla (modo `--offline`).
+struct SinRed;
+
+impl reqwest::dns::Resolve for SinRed {
+    fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async { Err("sin red (--offline)".into()) })
+    }
 }
 
 /// Errores que fallarían igual al repetir: TLS, certificados o el propio
@@ -664,6 +716,46 @@ mod tests {
             .await
             .unwrap();
         assert!(!http.client_built());
+    }
+
+    #[tokio::test]
+    async fn offline_no_envia_nada_ni_con_el_cliente_a_pelo() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let offline = Http::new(dir.path().into(), true);
+
+        let url = format!("{}/x", server.uri().replace("127.0.0.1", "localhost"));
+        let err = offline.send(|c| c.get(&url)).await.unwrap_err();
+        assert!(
+            matches!(&err, Error::Offline { url: u } if *u == url),
+            "{err:?}"
+        );
+
+        // El cliente que se entrega a otros crates tampoco conecta.
+        let err = offline
+            .client()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
+        assert!(matches!(
+            offline.offline_error(err.into()),
+            Error::Offline { .. }
+        ));
+
+        // Tampoco con una IP literal (no pasa por el resolutor de nombres).
+        let ip = format!("{}/x", server.uri());
+        assert!(ip.contains("127.0.0.1"), "{ip}");
+        let err = offline.client().unwrap().get(&ip).send().await.unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
+
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -226,12 +226,21 @@ pub fn assert_tab_sin_paradas_invisibles<C: ComponentHandle>(ui: &C, donde: &str
 
 /// Compara los objetos reales, no sus etiquetas: varias tarjetas tienen
 /// un botón «Jugar». En un diálogo solo cuenta el contenido de esa capa.
+#[track_caller]
 pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: bool) {
+    let nombres = faltan_acciones(ui, dialogo, &[]);
+    assert!(nombres.is_empty(), "{pantalla}: Tab no llegó a {nombres:?}");
+}
+
+/// Lo que hace `comprobar_acciones`, devolviendo lo que Tab no alcanza (vacío
+/// si lo alcanza todo). `ignorar` son tipos de componente (`CloseButton`)
+/// cuyas acciones no se piden: los que aún no son parada de Tab.
+pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&str]) -> Vec<String> {
     use i_slint_core::accessibility::{AccessibleStringProperty as Prop, SupportedAccessibilityAction};
     use i_slint_core::item_tree::ItemRc;
     use i_slint_core::items::AccessibleRole;
 
-    fn acciones(item: &ItemRc, out: &mut Vec<ItemRc>) {
+    fn acciones(item: &ItemRc, ignorar: &[&str], out: &mut Vec<ItemRc>) {
         // Tab entra en la opción activa. rail_y_pestanas prueba las flechas.
         let id = item.accessible_string_property(Prop::Id);
         let checked = item.accessible_string_property(Prop::Checked);
@@ -254,12 +263,13 @@ pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: b
             && matches!(item.accessible_role(), AccessibleRole::Button | AccessibleRole::Tab | AccessibleRole::ListItem | AccessibleRole::Checkbox | AccessibleRole::Switch)
             && item.supported_accessibility_actions().contains(SupportedAccessibilityAction::Default)
             && item.accessible_string_property(Prop::Enabled).as_deref() != Some("false")
+            && !item.element_type_names_and_ids(0).is_some_and(|t| t.iter().any(|(t, _)| ignorar.contains(&t.as_str())))
         {
             out.push(item.clone());
         }
         let mut child = item.first_child();
         while let Some(node) = child {
-            acciones(&node, out);
+            acciones(&node, ignorar, out);
             child = node.next_sibling();
         }
     }
@@ -268,8 +278,8 @@ pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: b
     let focus = || window.focus_item.borrow().upgrade().expect("sin foco tras Tab");
     let root = if dialogo { focus() } else { ItemRc::new(window.component(), 0) };
     let mut pendientes = Vec::new();
-    acciones(&root, &mut pendientes);
-    assert!(!pendientes.is_empty(), "{pantalla}: faltan acciones de prueba");
+    acciones(&root, ignorar, &mut pendientes);
+    assert!(!pendientes.is_empty(), "no hay acciones que alcanzar con Tab");
     let mut visitados = Vec::new();
     loop {
         tab(ui);
@@ -285,7 +295,6 @@ pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: b
             parent = node.parent_item(ParentItemTraversalMode::StopAtPopups);
         }
     }
-    let nombres: Vec<_> = pendientes.iter().map(|p| format!("{:?} {:?} {:?}", p.accessible_role(),
-        p.accessible_string_property(Prop::Id), p.accessible_string_property(Prop::Label))).collect();
-    assert!(nombres.is_empty(), "{pantalla}: Tab no llegó a {nombres:?}");
+    pendientes.iter().map(|p| format!("{:?} {:?} {:?}", p.accessible_role(),
+        p.accessible_string_property(Prop::Id), p.accessible_string_property(Prop::Label))).collect()
 }
