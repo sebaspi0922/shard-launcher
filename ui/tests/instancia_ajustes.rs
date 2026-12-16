@@ -17,7 +17,7 @@ use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
-use shard_ui::inst_settings::{CoreInstSettings, InstSettings};
+use shard_ui::inst_settings::{CoreInstSettings, Fields, InstSettings};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::{InstSettingsState, InstanceState, InstanceTab, MainWindow, Route};
 use slint::ComponentHandle;
@@ -151,7 +151,7 @@ fn con_acciones_apuntadas() -> MainWindow {
     click(&one(&ui, "save"));
     rec.take();
     let mut saved = fixtures::detail::sample_detail("survival-amigos").unwrap().instance;
-    settings.form().unwrap().values().apply(&mut saved);
+    settings.form().unwrap().values().apply(&mut saved, Fields::ALL);
     settings.saved("survival-amigos", Ok(saved));
     assert_eq!(ui.get_toast_message(), "Cambios guardados");
     assert_eq!(rec.take(), ["load-instance survival-amigos"]);

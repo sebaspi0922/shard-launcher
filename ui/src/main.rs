@@ -424,7 +424,7 @@ impl shard_ui::inst_content::ContentActions for NoCore {
 
 impl shard_ui::inst_settings::InstSettingsActions for NoCore {
     fn load_globals(&self) {}
-    fn save(&self, _: &str, _: &shard_ui::inst_settings::Values) {}
+    fn save(&self, _: &str, _: &shard_ui::inst_settings::Values, _: shard_ui::inst_settings::Fields) {}
 }
 
 // F3 copias
