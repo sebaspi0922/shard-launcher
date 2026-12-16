@@ -89,9 +89,17 @@ async fn el_ajuste_decide_si_hay_backups_automaticos() {
 
     backend.programar_mantenimiento(Duration::ZERO, Duration::from_secs(3600));
 
-    let hecha = esperar(|| async { !core.list_backups(&con).await.unwrap().is_empty() }).await;
-    assert!(hecha, "la instancia con backups automáticos no tiene copia");
-    assert!(core.list_backups(&con).await.unwrap()[0].automatic);
+    // El zip llega a disco un momento antes que su entrada en backups.json, y
+    // mientras tanto el listado lo da como manual: se espera a la entrada.
+    let hecha = esperar(|| async {
+        let lista = core.list_backups(&con).await.unwrap();
+        lista.first().is_some_and(|b| b.automatic)
+    })
+    .await;
+    assert!(
+        hecha,
+        "la instancia con backups automáticos no tiene copia automática"
+    );
     // Con la de `con` ya hecha, la pasada del planificador ya acabó para `sin`.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(core.list_backups(&sin).await.unwrap().is_empty());
