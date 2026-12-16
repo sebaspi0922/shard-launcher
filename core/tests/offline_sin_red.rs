@@ -143,7 +143,11 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
     let mut fallos: Vec<String> = Vec::new();
     let dir = tempfile::tempdir().unwrap();
     let skin = dir.path().join("skin.png");
-    std::fs::write(&skin, b"\x89PNG\r\n\x1a\n").unwrap();
+    // Firma y cabecera IHDR de 64x64: pasa la validación y llega al modo offline.
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend(64u32.to_be_bytes());
+    png.extend(64u32.to_be_bytes());
+    std::fs::write(&skin, png).unwrap();
     let hits = || proxy_hits.load(Ordering::SeqCst);
 
     // Control: sin --offline la sesión caducada sí sale a la red; si no, el
