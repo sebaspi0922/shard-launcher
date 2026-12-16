@@ -807,4 +807,6 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 #[cfg(test)]
 mod props_extraccion;
 #[cfg(test)]
+mod props_sumas;
+#[cfg(test)]
 mod tests;
