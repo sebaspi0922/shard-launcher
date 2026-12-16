@@ -36,6 +36,9 @@ export global InstanceState {
     in property <InstanceItem> item;
     // Versión del loader (`0.16.10`); "" = sin ella.
     in property <string> loader-version;
+    // Estable más nueva del loader a la que se puede pasar («Actualizar
+    // loader»); "" = no hay (o aún no se sabe).
+    in property <string> loader-update;
     in property <LaunchFailure> failure;
     // Paisaje de la cabecera, pintado por Rust al tamaño de `art-size`.
     in property <image> art;
@@ -53,6 +56,7 @@ export global InstanceState {
     callback play;
     callback open-folder;
     callback change-version;
+    callback update-loader;
     callback diagnose;
     callback delete;
     callback dismiss-failure;
@@ -343,6 +347,11 @@ export component InstanceLayer inherits Rectangle {
                 icon: Icons.swap-vert;
                 text: @tr("instanceChangeVersion");
                 activated => { InstanceState.menu-open = false; InstanceState.change-version(); }
+            }
+            if InstanceState.loader-update != "": MenuEntry {
+                icon: Icons.upgrade;
+                text: @tr("instanceUpdateLoader", InstanceState.loader-update);
+                activated => { InstanceState.menu-open = false; InstanceState.update-loader(); }
             }
             MenuEntry {
                 icon: Icons.stethoscope;

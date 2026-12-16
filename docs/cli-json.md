@@ -288,6 +288,27 @@ se rechaza nada). Con
 más reciente»; `instance set loader` también la suelta). `instance set loader
 horizon` se rechaza (la build fija la versión): usa `horizon create`.
 
+`game.loader_version` en `null` es «la más reciente» solo hasta el primer
+lanzamiento: Fabric, Quilt, Forge y NeoForge guardan ahí la versión que resolvió
+ese lanzamiento y la usan desde entonces (un `instance.json` anterior, sin el
+campo, se fija igual la próxima vez que se lanza). Una estable nueva no llega
+sola: llega con `instance update-loader`.
+
+### `instance update-loader <inst> [--dry-run]`
+
+Pasa el loader de la instancia a su última estable para la misma versión de
+Minecraft. Como un cambio de versión, comprueba antes que sea compatible
+(`invalid_input` si no) y hace un backup antes de guardar (`backup`, solo si
+cambia); con el juego abierto falla con `instance_running` (7) sin tocar nada.
+Si ya está en ella, o en una más nueva elegida a mano, `updated` es `false`.
+`from` es `null` si la instancia aún no se había lanzado. Vanilla, Horizon (usa
+`horizon update`) y las versiones importadas tal cual dan `invalid_input`.
+
+```json
+{"instance_id": "mi-pack", "dry_run": false, "from": "0.16.10", "to": "0.17.0",
+ "updated": true, "backup": {"id": "…", "label": "antes de actualizar el loader desde 0.16.10", "...": "..."}}
+```
+
 ### `doctor <inst> --identify`
 
 Identifica por hash los mods, resource packs y shaders de la instancia: SHA-1

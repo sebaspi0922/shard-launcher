@@ -324,7 +324,7 @@ impl Core {
         instance_id: &str,
         opts: &LaunchOptions,
     ) -> Result<(Instance, LaunchCommand, String)> {
-        let instance = self.get_instance(instance_id).await?;
+        let mut instance = self.get_instance(instance_id).await?;
         if instance.game.loader == crate::instance::LoaderKind::Horizon {
             return self.prepare_horizon_launch(instance, opts).await;
         }
@@ -332,7 +332,7 @@ impl Core {
         // Cuenta y sesión primero: sin ellas no se descarga nada.
         let account = self.resolve(opts.account.as_deref()).await?;
         let (session, yggdrasil_base) = self.session_with_account(&account).await?;
-        let version_id = self.prepare_loader(&instance.game).await?;
+        let version_id = self.prepare_instance_loader(&mut instance).await?;
         let verify = if opts.verify_files {
             Verify::Full
         } else {

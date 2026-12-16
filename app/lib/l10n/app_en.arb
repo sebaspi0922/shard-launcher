@@ -509,6 +509,8 @@
   "changeVersionBackup": "Back up first",
   "changeVersionBackupLabel": "Before changing from {version}",
   "changeVersionDone": "Version changed to {version}",
+  "instanceUpdateLoader": "Update loader to {version}",
+  "instanceLoaderUpdated": "Loader updated to {version}",
   "trashTitle": "Trash",
   "trashHint": "Deleted instances stay here for {days} days, with their backups.",
   "trashEmptyStateTitle": "The trash is empty",
