@@ -3772,13 +3772,17 @@ mod codigos_de_salida {
             Error::SignatureInvalid { what: "x".into() },
             Error::HorizonIncompatible("x".into()),
             Error::HorizonPrepareFailed("x".into()),
+            Error::InstanceIdCaseConflict {
+                id: "a".into(),
+                existing: "A".into(),
+            },
         ]
     }
 
     /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
     /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
     /// `errores()` (o en el test de `auth`).
-    const VARIANTES: usize = 22;
+    const VARIANTES: usize = 23;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -3804,6 +3808,7 @@ mod codigos_de_salida {
             Error::SignatureInvalid { .. } => 19,
             Error::HorizonIncompatible(_) => 20,
             Error::HorizonPrepareFailed(_) => 21,
+            Error::InstanceIdCaseConflict { .. } => 22,
         }
     }
 
