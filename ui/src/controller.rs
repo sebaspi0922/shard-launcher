@@ -279,6 +279,10 @@ impl Controller {
             if r == Route::Home {
                 c.actions.refresh_servers();
             }
+            // Fuera de Skins no hace falta el búfer de profundidad del visor.
+            if r != Route::Skins {
+                crate::skin_mesh::soltar_profundidad();
+            }
             crate::settings::with(|s| s.route_changed(r));
         });
         on!(ctl, ui, on_resized, |c, w, h| c.appearance.resized(w, h));
