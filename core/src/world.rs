@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
 use fastnbt::Value;
@@ -518,21 +518,35 @@ impl Core {
 // NBT
 // ---------------------------------------------------------------------------
 
-/// Lee un NBT con gzip (o sin comprimir, si no empieza por la firma gzip).
+/// Lee un NBT con gzip (o sin comprimir, si no empieza por la firma gzip). Lo
+/// que pasa de `MAX_LEVEL_BYTES` ya descomprimido es error, comprimido o no:
+/// `write_level` lo guarda con gzip y la lectura siguiente lo cortaría.
 pub fn read_level(path: &Path) -> Result<Value> {
-    let bytes = fs::read(path).map_err(|e| Error::io(path, e))?;
-    let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
-        let mut out = Vec::new();
-        GzDecoder::new(bytes.as_slice())
-            .take(MAX_LEVEL_BYTES)
-            .read_to_end(&mut out)
-            .map_err(|e| Error::io(path, e))?;
-        out
+    let file = fs::File::open(path).map_err(|e| Error::io(path, e))?;
+    let mut file = io::BufReader::new(file);
+    let gzip = file
+        .fill_buf()
+        .map_err(|e| Error::io(path, e))?
+        .starts_with(&[0x1f, 0x8b]);
+    let origen: Box<dyn Read> = if gzip {
+        Box::new(GzDecoder::new(file))
     } else {
-        bytes
+        Box::new(file)
     };
+    let mut raw = Vec::new();
+    origen
+        .take(MAX_LEVEL_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| Error::io(path, e))?;
+    if raw.len() as u64 > MAX_LEVEL_BYTES {
+        return Err(bad_level(path, demasiado_grande()));
+    }
     crate::nbt::check(&raw).map_err(|e| bad_level(path, e))?;
     fastnbt::from_bytes::<Value>(&raw).map_err(|e| bad_level(path, e))
+}
+
+fn demasiado_grande() -> String {
+    format!("pasa de {} MiB sin comprimir", MAX_LEVEL_BYTES >> 20)
 }
 
 /// Escribe el NBT con gzip: antes copia el actual a `level.dat_old` y después
@@ -542,6 +556,11 @@ pub fn write_level(path: &Path, value: &Value) -> Result<()> {
         .parent()
         .ok_or_else(|| Error::InvalidPath(path.display().to_string()))?;
     let raw = fastnbt::to_bytes(value).map_err(|e| bad_level(path, e))?;
+    // Lo que `read_level` no volvería a leer no se escribe: dejaría el mundo sin
+    // poder listarse ni editarse.
+    if raw.len() as u64 > MAX_LEVEL_BYTES {
+        return Err(bad_level(path, demasiado_grande()));
+    }
     if path.exists() {
         let old = dir.join(format!("{LEVEL_DAT}_old"));
         fs::copy(path, &old).map_err(|e| Error::io(&old, e))?;
@@ -1414,7 +1433,7 @@ mod tests {
     /// El `level.dat` de un mundo con Forge (1.7.10 a 1.16) guarda el mapa de
     /// ids de cada registro como una lista de compuestos `{K, V}`: con un pack
     /// grande son decenas de miles de ids, y se tiene que seguir leyendo, listar
-    /// y editar. 100 000 ids son 300 000 elementos para el tope de `nbt`.
+    /// y editar. 100 000 ids son unos 50 MB de memoria para el tope de `nbt` (64 MiB).
     #[tokio::test]
     async fn level_dat_de_forge_con_muchos_ids_se_lee_y_se_edita() {
         let ids = |prefijo: &str, n: usize| {
@@ -1467,23 +1486,131 @@ mod tests {
         assert_eq!(editado.difficulty, Some(Difficulty::Hard));
     }
 
+    /// NBT plano con un array de `n` bytes: `n + 12` bytes en total.
+    fn array_plano(n: usize) -> Vec<u8> {
+        let mut b = vec![0x0a, 0, 0, 0x07, 0, 1, b'x'];
+        b.extend_from_slice(&(n as i32).to_be_bytes());
+        b.extend(std::iter::repeat_n(0, n));
+        b.push(0);
+        b
+    }
+
     /// Un gzip de 17 MiB de ceros dentro de un array de bytes bien formado:
     /// descomprimido pasa de lo que se lee de un level.dat.
     #[test]
     fn level_dat_descomprimido_enorme() {
         use crate::nbt::arbitrario::gzip;
-        let array = |n: usize| {
-            let mut b = vec![0x0a, 0, 0, 0x07, 0, 1, b'x'];
-            b.extend_from_slice(&(n as i32).to_be_bytes());
-            b.extend(std::iter::repeat_n(0, n));
-            b.push(0);
-            b
-        };
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("level.dat");
-        fs::write(&path, gzip(&array(17 * 1024 * 1024))).unwrap();
-        assert!(read_level(&path).is_err());
-        fs::write(&path, gzip(&array(1024 * 1024))).unwrap();
+        fs::write(&path, gzip(&array_plano(17 * 1024 * 1024))).unwrap();
+        let err = read_level(&path).unwrap_err().to_string();
+        assert!(err.contains("pasa de 16 MiB"), "{err}");
+        fs::write(&path, gzip(&array_plano(1024 * 1024))).unwrap();
         assert!(read_level(&path).is_ok());
+    }
+
+    /// Escribir lo leído lo conserva, también con un level.dat sin comprimir de
+    /// más de 16 MiB: se leía entero (sin tope), `write_level` lo guardaba con
+    /// gzip y la lectura siguiente lo cortaba en 16 MiB y fallaba, dejando un
+    /// mundo que no se podía listar ni editar. Ahora es error al leerlo, igual
+    /// que su versión comprimida, y lo que cabe va y vuelve.
+    #[test]
+    fn level_dat_plano_enorme_no_rompe_la_ida_y_vuelta() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        let tope = MAX_LEVEL_BYTES as usize;
+        // Justo en el tope: se lee, se escribe y se vuelve a leer igual.
+        fs::write(&path, array_plano(tope - 12)).unwrap();
+        let leido = read_level(&path).unwrap();
+        write_level(&path, &leido).unwrap();
+        assert_eq!(read_level(&path).unwrap(), leido);
+        // Un byte de más: error de tamaño (no un `eof` de la lectura siguiente).
+        fs::write(&path, array_plano(tope - 11)).unwrap();
+        let err = read_level(&path).unwrap_err().to_string();
+        assert!(err.contains("pasa de 16 MiB"), "{err}");
+        fs::write(&path, array_plano(17 * 1024 * 1024)).unwrap();
+        assert!(read_level(&path).is_err());
+    }
+
+    /// Un valor que serializado pasa del tope no se escribe: dejaría un
+    /// level.dat que `read_level` rechaza. El archivo que había queda como está.
+    #[test]
+    fn write_level_no_escribe_lo_que_no_se_puede_volver_a_leer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        let bueno = classic_level("Bueno", 1);
+        write_level(&path, &bueno).unwrap();
+        let antes = fs::read(&path).unwrap();
+        let grande = nbt!({ "x": fastnbt::ByteArray::new(vec![0i8; 17 * 1024 * 1024]) });
+        assert!(write_level(&path, &grande).is_err());
+        assert_eq!(fs::read(&path).unwrap(), antes);
+        let nombres: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(nombres, ["level.dat"], "sin level.dat_old ni temporales");
+    }
+
+    /// En el producto: editar un mundo con un level.dat plano de más de 16 MiB
+    /// da error y lo deja intacto (antes lo reescribía con gzip y Shard ya no
+    /// podía listarlo ni editarlo). Con el mismo mundo más pequeño, se edita.
+    #[tokio::test]
+    async fn editar_un_mundo_con_level_dat_plano_enorme_no_lo_rompe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core).await;
+        let saves = core.instance_game_dir(&id).unwrap().join("saves");
+        let con_relleno = |mib: usize| {
+            let mut root = classic_level("Grande", 7);
+            let Value::Compound(raiz) = &mut root else {
+                unreachable!()
+            };
+            let Some(Value::Compound(data)) = raiz.get_mut("Data") else {
+                unreachable!()
+            };
+            data.insert(
+                "Relleno".into(),
+                Value::ByteArray(ByteArray::new(vec![0; mib * 1024 * 1024])),
+            );
+            fastnbt::to_bytes(&root).unwrap()
+        };
+        let patch = || WorldPatch {
+            difficulty: Some(Difficulty::Hard),
+            ..WorldPatch::default()
+        };
+        let dir = saves.join("Pequeno");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(LEVEL_DAT), con_relleno(1)).unwrap();
+        let editado = core.update_world(&id, "Pequeno", patch()).await.unwrap();
+        assert_eq!(editado.difficulty, Some(Difficulty::Hard));
+
+        let dir = saves.join("Grande");
+        fs::create_dir_all(&dir).unwrap();
+        let bytes = con_relleno(17);
+        fs::write(dir.join(LEVEL_DAT), &bytes).unwrap();
+        assert!(core.update_world(&id, "Grande", patch()).await.is_err());
+        assert_eq!(fs::read(dir.join(LEVEL_DAT)).unwrap(), bytes);
+        assert!(!dir.join("level.dat_old").exists());
+    }
+
+    /// Lo que pesa en memoria no es solo cuántos elementos trae: 2^19-1
+    /// compuestos de un campo (unos 215 MB vivos) o de listas de un elemento
+    /// cabían en pocos KB de gzip y pasaban el tope de elementos. Con menos, se
+    /// lee y va y vuelve.
+    #[test]
+    fn level_dat_con_compuestos_o_listas_pequenos_en_pocos_bytes() {
+        use crate::nbt::arbitrario::{compuestos_de_un_campo, gzip, listas_de_un_elemento};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        for forma in [compuestos_de_un_campo, listas_de_un_elemento] {
+            let bomba = gzip(&forma((1 << 19) - 1));
+            assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
+            fs::write(&path, &bomba).unwrap();
+            assert!(read_level(&path).is_err());
+            fs::write(&path, gzip(&forma(1000))).unwrap();
+            let leido = read_level(&path).unwrap();
+            write_level(&path, &leido).unwrap();
+            assert_eq!(read_level(&path).unwrap(), leido);
+        }
     }
 }

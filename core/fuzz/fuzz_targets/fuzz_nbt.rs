@@ -7,19 +7,26 @@
 //! modo 1 lo descomprimido nunca pasa del tamaño de la entrada, así que no
 //! puede ver una bomba (pocos KB de gzip que declaran millones de elementos).
 //! Eso solo lo prueban las semillas `*_gzip` (gzip de verdad en modo 0, con
-//! bombas incluidas): sin ellas el fuzzer no llega a un gzip válido.
+//! bombas incluidas): sin ellas el fuzzer no llega a un gzip válido. Tampoco
+//! llega a los 16 MiB de `MAX_LEVEL_BYTES` con `-max_len=65536`: que un level.dat
+//! plano de más de eso no rompa la ida y vuelta lo prueba
+//! `world::tests::level_dat_plano_enorme_no_rompe_la_ida_y_vuelta`.
 //!
 //! El tope de memoria lo ponen las banderas de libFuzzer. Una reserva de más de
-//! 64 MB es un fallo (`-malloc_limit_mb`, como en la ficha). El límite de RSS
-//! es de 1024 y no de 512 porque este objetivo vive cerca de él sin que haya
-//! fuga: solo con cargar las semillas (las del tope descomprimen 1 MiB de NBT y
-//! levantan una lista de 56 MiB) ya pasa de 500 MB, y en una corrida larga el
-//! RSS sube todavía más. Con 512, una corrida larga da un falso
-//! `out-of-memory`.
+//! 64 MB es un fallo (`-malloc_limit_mb`, como en la ficha) y el RSS no pasa de
+//! 512 MB (`-rss_limit_mb`), con `ASAN_OPTIONS=quarantine_size_mb=0`: ASan
+//! guarda por defecto hasta 256 MB de memoria ya liberada (los `Value` de la
+//! lectura y de la vuelta), que cuenta como RSS sin ser memoria viva. El pico
+//! de una sola entrada, medido con `-runs=1`, sale de las semillas «en el
+//! tope» (lo más que `nbt::check` deja pasar de cada forma: unos 64 MiB de
+//! memoria contada): 156 a 218 MB con la cuarentena en 0 (de ellos, 40 MB son
+//! del propio fuzzer) y 433 a 537 MB con la de por defecto, que es lo que
+//! obligaba a subir el límite.
 //!
 //! ```text
-//! cargo +nightly fuzz run fuzz_nbt corpus corpus_semilla/fuzz_nbt -- \
-//!     -max_total_time=600 -rss_limit_mb=1024 -malloc_limit_mb=64 -max_len=65536
+//! ASAN_OPTIONS=quarantine_size_mb=0 cargo +nightly fuzz run fuzz_nbt corpus \
+//!     corpus_semilla/fuzz_nbt -- -max_total_time=600 -rss_limit_mb=512 \
+//!     -malloc_limit_mb=64 -max_len=65536
 //! ```
 //!
 //! `corpus_semilla/fuzz_nbt` sale de `semillas.py` (el primer byte es el modo).

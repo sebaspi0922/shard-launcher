@@ -37,17 +37,31 @@ for n,b in [("level_clasico",level),("servers",srv),("lista_end",mal_end),("long
 
 # gzip ya hecho, en modo 0 (mtime fijo: la semilla sale siempre igual).
 def gz(b): return gzip.compress(b, 9, mtime=0)
-TOPE = 1 << 20  # elementos que admite nbt::check en total (MAX_ELEMENTOS)
-ENTRADAS = 1 << 18  # entradas de un solo compuesto (MAX_ENTRADAS)
+# nbt::check suma lo que ocuparía en memoria (MAX_COSTE = 64 MiB): 56 bytes por
+# hueco de lista (el Vec se duplica: 4, 8, ... 2^20), unos 360 por tabla de
+# compuesto no vacío, 24 por lista no vacía. Cada «en el tope» es lo más que cabe
+# de su forma (con margen); cada bomba, lo que el tope de elementos de antes
+# (2^20 en total) dejaba pasar.
+TOPE = 1 << 20  # bytes en una lista: 56 cada uno (con 2^20 + 1 serían 112 MiB de una vez)
+ENTRADAS = 7 << 16  # entradas de un solo compuesto: 7/8 de 2^19 huecos (42 MB de tabla)
+UN_CAMPO = 143000  # compuestos {"": 0b}: 14 MB de la lista y 364 por tabla
+UN_ELEMENTO = 210000  # listas de un byte: 14 MB de la lista y 248 por Vec de 4
+CASI = (1 << 19) - 1  # unos 215 MB y 150 MB vivos, en 3,8 y 4,6 KB de gzip
 def lista_bytes(n): return tag(10,"",comp([tag(9,"x",bytes([1])+i32(n)+bytes(n))]))
 def campos(n): return tag(10,"",comp([tag(1,"x",i8(0))]*n))
 def servidores_vacios(n): return tag(10,"",comp([tag(9,"servers",bytes([10])+i32(n)+bytes(n))]))
+def compuestos_de_un_campo(n): return tag(10,"",comp([tag(9,"x",bytes([10])+i32(n)+bytes([1,0,0,0,0])*n)]))
+def listas_de_un_elemento(n): return tag(10,"",comp([tag(9,"x",bytes([9])+i32(n)+bytes([1,0,0,0,1,0])*n)]))
 for n,b in [("level_clasico",level),("servers",srv),
             ("bomba_lista",lista_bytes(4000000)),            # 4 M de bytes: 224 MB en Value
             ("bomba_servidores",servidores_vacios(4000000)),  # 4 M de DatServer
-            ("lista_en_el_tope",lista_bytes(TOPE - 1)),       # lo más que se admite
-            ("servidores_en_el_tope",servidores_vacios(TOPE - 1)),
+            ("bomba_compuestos",compuestos_de_un_campo(CASI)),
+            ("bomba_listas",listas_de_un_elemento(CASI)),
+            ("lista_en_el_tope",lista_bytes(TOPE)),           # lo más que se admite
+            ("servidores_en_el_tope",servidores_vacios(TOPE)),
+            ("compuestos_en_el_tope",compuestos_de_un_campo(UN_CAMPO)),
+            ("listas_en_el_tope",listas_de_un_elemento(UN_ELEMENTO)),
             ("campos_en_el_tope",campos(ENTRADAS)),           # la mayor tabla hash de un compuesto
-            ("bomba_campos",campos(ENTRADAS + 1)),            # una entrada de más
+            ("bomba_campos",campos(ENTRADAS + 1)),            # una entrada de más: 2^20 huecos, 85 MB
             ("bomba_ceros",bytes(64 * 1024 * 1024 + 1))]:     # 64 MiB: pasa del tope de MAX_LEVEL_BYTES
     open(os.path.join(out,n+"_gzip"),"wb").write(b"\0"+gz(b))

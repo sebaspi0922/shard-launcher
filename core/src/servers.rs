@@ -1580,6 +1580,35 @@ mod tests {
                 .is_empty()
         );
     }
+
+    /// Lo que pesa no es solo cuántos elementos trae: 2^19-1 compuestos de un
+    /// campo (unos 215 MB vivos) o de listas de un elemento cabían en pocos KB
+    /// de gzip y pasaban el tope de elementos. En un campo que se ignora o como
+    /// la propia lista `servers` es error; con menos, se lee.
+    #[test]
+    fn servers_dat_con_compuestos_o_listas_pequenos_en_pocos_bytes() {
+        use crate::nbt::arbitrario::{compuestos_de_un_campo, gzip, listas_de_un_elemento};
+        for forma in [compuestos_de_un_campo, listas_de_un_elemento] {
+            let plano = forma((1 << 19) - 1);
+            let bomba = gzip(&plano);
+            assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
+            assert!(parse_servers_dat(&bomba).is_err());
+            assert!(parse_servers_dat(&plano).is_err());
+            assert!(parse_servers_dat(&gzip(&forma(1000))).unwrap().is_empty());
+        }
+        // Los compuestos de un campo como la lista `servers` (de `DatServer`).
+        let como_servers = |n: usize| {
+            let mut b = compuestos_de_un_campo(n);
+            b.splice(3..7, [0x09, 0, 7, b's', b'e', b'r', b'v', b'e', b'r', b's']);
+            b
+        };
+        assert!(parse_servers_dat(&gzip(&como_servers((1 << 19) - 1))).is_err());
+        assert!(
+            parse_servers_dat(&gzip(&como_servers(1000)))
+                .unwrap()
+                .is_empty()
+        );
+    }
 }
 
 #[cfg(test)]

@@ -3,28 +3,75 @@
 //! pila y aborta el proceso) y una lista de `End` no vacía en un campo que se
 //! ignora llega a un `unreachable!()`. Y una lista que declara millones de
 //! elementos de un byte cada uno (cabe en pocos KB de gzip) se convierte en un
-//! `Vec<Value>` de cientos de MB: cada valor ocupa 56 bytes. Se recorre sin
-//! recursión.
+//! `Vec<Value>` de cientos de MB: cada valor ocupa 56 bytes, cada lista no
+//! vacía reserva al menos 4, y cada compuesto no vacío además una tabla hash de
+//! unos 350. Se recorre sin recursión y
+//! sumando lo que ocuparía en memoria, no cuántos elementos trae.
 
 /// Profundidad máxima. Minecraft admite 512, pero fastnbt sin optimizar no
 /// llega con 2 MiB de pila; un level.dat real no pasa de unas decenas.
 const MAX_DEPTH: usize = 128;
 
-/// Elementos de lista y entradas de compuesto que se admiten en total. Cada
-/// elemento pasa a ser un `fastnbt::Value` (56 bytes) o, en `servers.dat`, un
-/// `DatServer` (también 56): una lista con el tope entero se reserva de una vez
-/// (medido con el fuzzer: `malloc(58720256)`, 56 MiB, por debajo de los 64 MB
-/// que se permiten por reserva). Un level.dat de vanilla tiene unos miles de
-/// elementos y uno con muchos datapacks, algunas decenas de miles; el de Forge
-/// (1.7.10 a 1.16) guarda cada id de cada registro como un compuesto `{K, V}`,
-/// 3 elementos por id: el tope da para unos 350 000 ids, y la prueba de
-/// `world.rs` lee un mundo con 100 000. No se ha medido con un pack real.
-const MAX_ELEMENTOS: u32 = 1 << 20;
+/// Memoria que puede ocupar lo que fastnbt construye con el NBT (`Value`, o
+/// `DatServer` en `servers.dat`), contada con [`Reader::cobrar`]. Es el tope de
+/// lo vivo a la vez en una lectura (el fuzzer, además, tiene vivas la lectura
+/// y la de la vuelta, y cada reserva pequeña pesa más con ASan), y una sola
+/// reserva siempre queda por debajo de los 64 MiB que el fuzzer permite (la
+/// lista mayor, de 2^20 elementos, reserva 56 MiB). Un level.dat de vanilla
+/// ocupa unos cientos de KB y uno con muchos datapacks, unos pocos MB; el de
+/// Forge (1.7.10 a 1.16) guarda cada id de cada registro como un compuesto
+/// `{K, V}` (unos 460 bytes por id): el tope da para unos 120 000 ids, y la
+/// prueba de `world.rs` lee un mundo con 100 000. No se ha medido con un pack
+/// real.
+const MAX_COSTE: u64 = 64 << 20;
 
-/// Entradas que admite un solo compuesto. Su tabla guarda cada clave y cada
-/// valor (80 bytes) y se reserva con huecos de más: con 2^18 entradas son unos
-/// 42 MB de una sola vez, con el doble serían 84.
-const MAX_ENTRADAS: u32 = 1 << 18;
+/// `size_of::<fastnbt::Value>()`: lo que ocupa cada hueco de una lista (con la
+/// capacidad de `capacidad`, no con los elementos que trae).
+const COSTE_VALOR: u64 = 56;
+
+/// Cabecera de malloc y relleno de una reserva (`Vec` o tabla) no vacía.
+const COSTE_RESERVA: u64 = 24;
+
+/// Un hueco de la tabla de un compuesto: la clave (`String`, 24) y el valor (56).
+const COSTE_HUECO: u64 = 80;
+
+/// Memoria de la tabla hash (`HashMap<String, Value>`) de un compuesto con
+/// `n` entradas: la de hashbrown tiene huecos de 80 bytes en potencia de dos
+/// (mínimo 4, o 8 desde 4 entradas, y no pasa del 7/8 de carga) y un byte de
+/// control por hueco más 16. Con una entrada son unos 350 bytes; con 2^18
+/// entradas, unos 42 MB de una sola vez.
+fn tabla(n: u32) -> u64 {
+    let n = u64::from(n);
+    let huecos = match n {
+        0 => return 0,
+        1..=3 => 4,
+        4..=7 => 8,
+        _ => (n * 8 / 7).next_power_of_two(),
+    };
+    huecos * (COSTE_HUECO + 1) + 16 + COSTE_RESERVA
+}
+
+/// Elementos que reserva un `Vec<Value>` con `n` elementos: fastnbt no sabe
+/// cuántos vienen, así que empieza en 4 y se duplica al llenarse (una lista de
+/// 2^20 + 1 elementos reserva 2^21 x 56 = 112 MiB de una vez, medido con el
+/// fuzzer: `malloc(117440512)`). Durante el salto conviven la reserva vieja y la
+/// nueva; ese pico no se cuenta.
+fn capacidad(n: u32) -> u64 {
+    match n {
+        0 => 0,
+        _ => u64::from(n).next_power_of_two().max(4),
+    }
+}
+
+/// Memoria de la reserva de un texto o un array de `len` bytes (vacío: ninguna;
+/// si no, malloc da como mínimo 32 y redondea a 16).
+fn reserva(len: usize) -> u64 {
+    match u64::try_from(len) {
+        Ok(0) => 0,
+        Ok(n) => (n + 8).next_multiple_of(16).max(32),
+        Err(_) => u64::MAX,
+    }
+}
 
 /// Por qué se deja de leer.
 enum Stop {
@@ -38,15 +85,29 @@ type Step<T> = Result<T, Stop>;
 
 enum Frame {
     Compound { entradas: u32 },
-    List { tag: u8, left: u32 },
+    List { tag: u8, left: u32, cuenta: u32 },
 }
 
 struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
+    /// Lo que ocupa en memoria lo leído hasta ahora.
+    coste: u64,
 }
 
 impl Reader<'_> {
+    /// Suma `bytes` al coste; más de `MAX_COSTE` es inseguro.
+    fn cobrar(&mut self, bytes: u64) -> Step<()> {
+        self.coste = self.coste.saturating_add(bytes);
+        if self.coste > MAX_COSTE {
+            return Err(Stop::Unsafe(format!(
+                "NBT que ocuparía más de {} MiB en memoria",
+                MAX_COSTE >> 20
+            )));
+        }
+        Ok(())
+    }
+
     fn take(&mut self, n: usize) -> Step<&[u8]> {
         let end = self
             .pos
@@ -69,14 +130,16 @@ impl Reader<'_> {
 
     fn string(&mut self) -> Step<()> {
         let b = self.take(2)?;
-        let len = u16::from_be_bytes([b[0], b[1]]);
-        self.take(usize::from(len)).map(|_| ())
+        let len = usize::from(u16::from_be_bytes([b[0], b[1]]));
+        self.take(len)?;
+        self.cobrar(reserva(len))
     }
 
     fn array(&mut self, elem: usize) -> Step<()> {
         let len = usize::try_from(self.i32()?).map_err(|_| Stop::Malformed)?;
-        self.take(len.checked_mul(elem).ok_or(Stop::Malformed)?)
-            .map(|_| ())
+        let bytes = len.checked_mul(elem).ok_or(Stop::Malformed)?;
+        self.take(bytes)?;
+        self.cobrar(reserva(bytes))
     }
 
     /// Lee la carga de `tag`; los compuestos y listas se apilan.
@@ -95,7 +158,11 @@ impl Reader<'_> {
                 if elem == 0 && left > 0 {
                     return Err(Stop::Unsafe("lista NBT de End no vacía".into()));
                 }
-                stack.push(Frame::List { tag: elem, left });
+                stack.push(Frame::List {
+                    tag: elem,
+                    left,
+                    cuenta: 0,
+                });
                 Ok(())
             }
             10 => {
@@ -119,7 +186,11 @@ pub(crate) fn check(bytes: &[u8]) -> Result<(), String> {
 }
 
 fn walk(bytes: &[u8]) -> Step<()> {
-    let mut r = Reader { bytes, pos: 0 };
+    let mut r = Reader {
+        bytes,
+        pos: 0,
+        coste: 0,
+    };
     let mut stack = Vec::new();
     let root = r.u8()?;
     if root == 0 {
@@ -127,7 +198,6 @@ fn walk(bytes: &[u8]) -> Step<()> {
     }
     r.string()?;
     r.value(root, &mut stack)?;
-    let mut elementos = 0u32;
     while let Some(top) = stack.last_mut() {
         let tag = match top {
             Frame::Compound { entradas } => {
@@ -137,11 +207,9 @@ fn walk(bytes: &[u8]) -> Step<()> {
                     continue;
                 }
                 *entradas += 1;
-                if *entradas > MAX_ENTRADAS {
-                    return Err(Stop::Unsafe(format!(
-                        "compuesto NBT con más de {MAX_ENTRADAS} entradas"
-                    )));
-                }
+                // La entrada vive en la tabla (clave y valor), que crece a saltos.
+                let salto = tabla(*entradas) - tabla(*entradas - 1);
+                r.cobrar(salto)?;
                 r.string()?;
                 tag
             }
@@ -149,17 +217,18 @@ fn walk(bytes: &[u8]) -> Step<()> {
                 stack.pop();
                 continue;
             }
-            Frame::List { tag, left } => {
+            Frame::List { tag, left, cuenta } => {
                 *left -= 1;
+                *cuenta += 1;
+                // El `Vec` crece al doble al llenarse: el elemento cobra el salto.
+                let mut salto = COSTE_VALOR * (capacidad(*cuenta) - capacidad(*cuenta - 1));
+                if *cuenta == 1 {
+                    salto += COSTE_RESERVA;
+                }
+                r.cobrar(salto)?;
                 *tag
             }
         };
-        elementos += 1;
-        if elementos > MAX_ELEMENTOS {
-            return Err(Stop::Unsafe(format!(
-                "NBT con más de {MAX_ELEMENTOS} elementos"
-            )));
-        }
         r.value(tag, &mut stack)?;
         if stack.len() > MAX_DEPTH {
             return Err(Stop::Unsafe(format!(
@@ -207,7 +276,7 @@ mod tests {
         }
     }
 
-    use super::arbitrario::lista_de_bytes;
+    use super::arbitrario::{compuestos_de_un_campo, lista_de_bytes, listas_de_un_elemento};
 
     /// Raíz con `n` campos de un byte (repetidos: `check` no mira los nombres).
     fn campos_de_byte(n: usize) -> Vec<u8> {
@@ -219,14 +288,17 @@ mod tests {
         b
     }
 
+    /// La mayor lista de bytes que se admite: el `Vec` de fastnbt crece al
+    /// doble, así que con un elemento más reservaría 2^21 x 56 = 112 MiB.
+    const BYTES_EN_EL_TOPE: usize = 1 << 20;
+
     /// Una lista de millones de bytes cabe en poco gzip pero fastnbt la
     /// convertiría en cientos de MB: pasa hasta el tope y no más, sea una lista
     /// grande, muchas pequeñas o campos de un compuesto.
     #[test]
     fn el_total_de_elementos_tiene_tope() {
-        let tope = MAX_ELEMENTOS as usize;
-        assert!(check(&lista_de_bytes(tope - 1)).is_ok());
-        assert!(check(&lista_de_bytes(tope)).is_err());
+        assert!(check(&lista_de_bytes(BYTES_EN_EL_TOPE)).is_ok());
+        assert!(check(&lista_de_bytes(BYTES_EN_EL_TOPE + 1)).is_err());
         assert!(check(&lista_de_bytes(4_000_000)).is_err());
         // Una lista que declara más de lo que trae: lo mal formado no cuenta
         // como inseguro mientras no pase del tope.
@@ -236,11 +308,11 @@ mod tests {
         // Una lista de compuestos vacíos (un byte cada uno): la forma que
         // amplifica `servers.dat`.
         let mut b = vec![0x0a, 0, 0, 0x09, 0, 1, b'x', 0x0a];
-        b.extend_from_slice(&(tope as i32).to_be_bytes());
-        b.extend(std::iter::repeat_n(0, tope + 1));
+        b.extend_from_slice(&(BYTES_EN_EL_TOPE as i32 + 1).to_be_bytes());
+        b.extend(std::iter::repeat_n(0, BYTES_EN_EL_TOPE + 2));
         assert!(check(&b).is_err());
         // El total cuenta todos los contenedores, no cada uno por separado.
-        let mitad = tope / 2 + 1;
+        let mitad = BYTES_EN_EL_TOPE / 2 + 1;
         let mut b = vec![0x0a, 0, 0];
         for nombre in *b"xy" {
             b.extend_from_slice(&[0x09, 0, 1, nombre, 0x01]);
@@ -251,20 +323,70 @@ mod tests {
         assert!(check(&b).is_err());
     }
 
-    /// La tabla de un compuesto se reserva entera: un solo compuesto con más de
-    /// `MAX_ENTRADAS` campos es error aunque el total quede lejos del tope, y
-    /// varios compuestos con menos sí se leen mientras el total no pase.
+    /// Lo que pesa no es solo cuántos elementos hay: un compuesto con un campo
+    /// ocupa unos 410 bytes (56 más su tabla hash, unos 350) y una lista de un
+    /// elemento unos 280 (56 y un `Vec` que reserva 4 valores), con 5 y 6 bytes
+    /// en el archivo. Con la cuenta de elementos, 2^19-1 de cualquiera de los
+    /// dos (unos 215 MB y 150 MB de memoria viva, y el doble con la vuelta)
+    /// pasaban el tope de 2^20.
+    #[test]
+    fn el_tope_cuenta_bytes_y_no_solo_elementos() {
+        let casi_el_tope = (1 << 19) - 1;
+        for forma in [compuestos_de_un_campo, listas_de_un_elemento] {
+            assert!(check(&forma(casi_el_tope)).is_err());
+            assert!(check(&forma(4_000_000)).is_err());
+            // Con una cantidad que cabe, se lee.
+            assert!(check(&forma(1000)).is_ok());
+            assert!(check(&forma(100_000)).is_ok());
+        }
+        // Los límites: la lista de fuera reserva 2^18 huecos (14 MB) y cada
+        // elemento suma 364 + 56 (compuesto) o 248 + 56 (lista), sin pasar de 64 MiB.
+        assert!(check(&compuestos_de_un_campo(140_000)).is_ok());
+        assert!(check(&compuestos_de_un_campo(150_000)).is_err());
+        assert!(check(&listas_de_un_elemento(200_000)).is_ok());
+        assert!(check(&listas_de_un_elemento(220_000)).is_err());
+    }
+
+    /// Un mapa de ids de Forge (`{K: texto, V: entero}` por id, unos 460 bytes
+    /// cada uno) cabe hasta unos 120 000 ids.
+    #[test]
+    fn el_mapa_de_ids_de_forge_cabe_hasta_unos_120000() {
+        let ids = |n: usize| {
+            let mut b = vec![0x0a, 0, 0, 0x09, 0, 3, b'i', b'd', b's', 0x0a];
+            b.extend_from_slice(&(n as i32).to_be_bytes());
+            for i in 0..n {
+                let id = format!("mod:objeto:{i}");
+                b.extend_from_slice(&[0x08, 0, 1, b'K']);
+                b.extend_from_slice(&(id.len() as u16).to_be_bytes());
+                b.extend_from_slice(id.as_bytes());
+                b.extend_from_slice(&[0x03, 0, 1, b'V', 0, 0, 0, 0, 0]);
+            }
+            b.push(0);
+            b
+        };
+        assert!(check(&ids(100_000)).is_ok());
+        assert!(check(&ids(120_000)).is_ok());
+        assert!(check(&ids(140_000)).is_err());
+    }
+
+    /// La tabla de un compuesto se reserva entera (con huecos de más: el doble
+    /// al pasar de 7/8 de carga): un solo compuesto con más campos de los que
+    /// caben es error aunque el resto del archivo sea pequeño, y varios
+    /// compuestos con menos sí se leen mientras el total no pase.
     #[test]
     fn un_compuesto_tiene_tope_de_entradas() {
-        let tope = MAX_ENTRADAS as usize;
-        assert!(check(&campos_de_byte(tope)).is_ok());
-        assert!(check(&campos_de_byte(tope + 1)).is_err());
-        // Tres compuestos hermanos con la mitad del tope cada uno: el total
-        // (3/2 del tope de entradas) cabe.
+        // 458 752 = 7/8 de 2^19 huecos (42 MB): la mayor tabla que se admite.
+        let mayor = 7 << 16;
+        assert!(check(&campos_de_byte(1 << 18)).is_ok());
+        assert!(check(&campos_de_byte(mayor)).is_ok());
+        // Una más pide 2^20 huecos (85 MB de una vez).
+        assert!(check(&campos_de_byte(mayor + 1)).is_err());
+        // Tres compuestos hermanos con 2^16 entradas cada uno (13 MB de tabla y
+        // nombres cada uno): el total cabe.
         let mut b = vec![0x0a, 0, 0];
         for nombre in *b"xyz" {
             b.extend_from_slice(&[0x0a, 0, 1, nombre]);
-            for _ in 0..tope / 2 {
+            for _ in 0..(1 << 16) {
                 b.extend_from_slice(&[0x01, 0, 1, b'x', 0]);
             }
             b.push(0);
@@ -322,6 +444,30 @@ pub(crate) mod arbitrario {
         b.push(0x0a);
         b.extend_from_slice(&(n as i32).to_be_bytes());
         b.extend(std::iter::repeat_n(0, n));
+        b.push(0);
+        b
+    }
+
+    /// Raíz con una lista `x` de `n` compuestos con un campo `{"": 0b}`: 5
+    /// bytes cada uno en el archivo, unos 410 en memoria (56 y su tabla hash).
+    pub fn compuestos_de_un_campo(n: usize) -> Vec<u8> {
+        let mut b = vec![0x0a, 0, 0, 0x09, 0, 1, b'x', 0x0a];
+        b.extend_from_slice(&(n as i32).to_be_bytes());
+        for _ in 0..n {
+            b.extend_from_slice(&[0x01, 0, 0, 0, 0]);
+        }
+        b.push(0);
+        b
+    }
+
+    /// Raíz con una lista `x` de `n` listas de un byte: 6 bytes cada una en el
+    /// archivo, unos 120 en memoria (56 y su `Vec` de un elemento).
+    pub fn listas_de_un_elemento(n: usize) -> Vec<u8> {
+        let mut b = vec![0x0a, 0, 0, 0x09, 0, 1, b'x', 0x09];
+        b.extend_from_slice(&(n as i32).to_be_bytes());
+        for _ in 0..n {
+            b.extend_from_slice(&[0x01, 0, 0, 0, 1, 0]);
+        }
         b.push(0);
         b
     }
