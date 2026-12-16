@@ -166,15 +166,11 @@ impl Form {
         }
     }
 
-    /// `_dirty`: ¿lo que se guardaría difiere de la instancia?
+    /// `_dirty`: ¿hay algo que guardar? Lo mismo que [`Form::edited`], para
+    /// que la barra «Cambios sin guardar» y lo que se escribe nunca discrepen
+    /// (un `instance.json` sin normalizar no la deja encendida tras guardar).
     pub fn dirty(&self, base: &Instance) -> bool {
-        let v = self.values();
-        v.name != base.name
-            || v.memory_mb != base.java.memory_mb
-            || v.jvm_args != base.java.jvm_args
-            || v.width != base.window.width
-            || v.height != base.window.height
-            || v.fullscreen != base.window.fullscreen
+        !self.edited(base).is_empty()
     }
 
     /// Los campos que el usuario cambió desde que se abrió el formulario con
@@ -561,6 +557,23 @@ mod tests {
         assert!(!f.dirty(&i));
         f.name = "   ".into();
         assert!(!f.can_save());
+    }
+
+    #[test]
+    fn instancia_sin_normalizar_no_cuenta_como_cambio() {
+        // Un instance.json escrito a mano: nombre con espacios y un argumento
+        // de la JVM con un espacio dentro.
+        let mut i = amigos();
+        i.name = "Survival con amigos ".into();
+        i.java.jvm_args = Some(vec!["-Dx=a b".to_owned()]);
+        let f = Form::load(&i, 4096);
+        assert!(!f.dirty(&i), "sin tocar nada no hay barra de cambios");
+        assert!(f.edited(&i).is_empty(), "y no se escribe nada");
+        // Editar un campo sí cuenta, y solo ese.
+        let mut g = f.clone();
+        g.fullscreen = true;
+        assert!(g.dirty(&i));
+        assert_eq!(g.edited(&i), Fields::FULLSCREEN);
     }
 
     #[test]
