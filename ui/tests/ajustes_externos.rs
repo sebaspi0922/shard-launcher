@@ -511,9 +511,6 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     a.mostrar();
     a.edita(Campo::Discord, 0);
     assert!(!a.nucleo.disco.borrow().discord_rpc, "el primer guardado se escribió");
-    // Editar resuelve el idioma «automático» con el del sistema (en macOS,
-    // inglés): se vuelve a español para buscar los botones por su texto.
-    a._ctl.set_language("es");
     // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
     click(&by_label(&a.ui, "Cerrar"));
     click(&by_label(&a.ui, "Recordar mi elección"));
@@ -583,6 +580,12 @@ fn ajustes_externos() {
         i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
     )))
     .expect("plataforma");
+    // La ventana del fixture arranca en «es» y el disco dice «automático»;
+    // abrir Ajustes aplica ese «automático», que sale del idioma del sistema
+    // (LC_ALL, LC_MESSAGES, LANG). Se fija a español para que el test no
+    // dependa de la máquina: el runner de macOS está en inglés.
+    // SAFETY: un solo hilo de test.
+    unsafe { std::env::set_var("LC_ALL", "es_ES.UTF-8") };
     // 96 casos bastan con esta semilla: atrapan reenviar lo no confirmado en
     // el guardado siguiente (mínimo: Edita(Idioma, 1), Edita(Discord, _)); los
     // caminos largos van como secuencias fijas. Con 256 pasaba de los 5 s.
