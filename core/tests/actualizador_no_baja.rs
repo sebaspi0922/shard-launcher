@@ -1,5 +1,5 @@
 //! El aviso de versión nueva solo sale si la del manifiesto es estrictamente
-//! mayor que la instalada, sea cual sea la forma en que ambas se escriban, y
+//! mayor que la instalada y que la de este programa, sea cual sea la forma en que ambas se escriban, y
 //! una versión que no se entiende (prerelease, partes de más) se rechaza en
 //! vez de tomarse por otra. El manifiesto no va firmado: este es el freno
 //! ante un `latest.json` viejo o ajeno.
@@ -24,9 +24,22 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// (mayor, menor, parche, revisión), pequeños para que choquen.
+/// La versión de este programa como (mayor, menor, parche, revisión).
+fn propia() -> [u64; 4] {
+    let mut out = [0; 4];
+    for (slot, n) in out.iter_mut().zip(env!("CARGO_PKG_VERSION").split('.')) {
+        *slot = n.parse().unwrap();
+    }
+    out
+}
+
+/// (mayor, menor, parche, revisión), pequeños para que choquen. El mayor
+/// parte del de este programa para que también salgan versiones por encima.
 fn numeros() -> impl Strategy<Value = [u64; 4]> {
-    prop::array::uniform4(prop_oneof![0u64..3, 0u64..12])
+    prop::array::uniform4(prop_oneof![0u64..3, 0u64..12]).prop_map(|mut v| {
+        v[0] += propia()[0];
+        v
+    })
 }
 
 /// La versión escrita como la puede traer el manifiesto o la app.
@@ -75,7 +88,8 @@ proptest! {
     #![proptest_config(config(64))]
 
     /// `check_update` da aviso si y solo si la versión del manifiesto es
-    /// mayor que la actual, comparando (mayor, menor, parche, revisión) y no
+    /// mayor que la actual y que la de este programa (`current` viene de
+    /// fuera y no puede bajar el listón), comparando (mayor, menor, parche, revisión) y no
     /// el texto: `0.10.0` es mayor que `0.9.0`, `0.1.0.r9` que `0.1.0` y un
     /// `v` o un `+meta` no cuentan.
     #[test]
@@ -120,7 +134,7 @@ proptest! {
                 .unwrap();
             prop_assert_eq!(
                 info.is_some(),
-                nueva > actual,
+                nueva > actual.max(propia()),
                 "manifiesto {:?}, instalada {:?}",
                 del_manifiesto,
                 instalada
