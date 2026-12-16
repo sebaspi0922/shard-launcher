@@ -1147,7 +1147,7 @@ impl RestoreJob {
             (BackupLayout::Current, RestoreMode::Full) => {
                 if java.is_some() {
                     notes.push(
-                        "se restauran los ajustes de Java (y la versión y el loader) del backup; el resto de ajustes de la instancia se conserva"
+                        "se restauran los ajustes de Java del backup; el resto de ajustes de la instancia se conserva"
                             .into(),
                     );
                 }
@@ -1765,12 +1765,18 @@ mod tests {
             .await
             .unwrap();
 
-        core.restore_backup(&id, &backup.id, RestoreMode::Full)
+        let rep = core
+            .restore_backup(&id, &backup.id, RestoreMode::Full)
             .await
             .unwrap();
         let inst = core.get_instance(&id).await.unwrap();
         assert_eq!(inst.game, vieja);
         assert!(gamedir.join("mods/viejo.jar").exists());
+        assert!(
+            rep.notes.iter().any(|n| n.contains("versión de Minecraft")),
+            "el informe debe decir que volvió la versión: {:?}",
+            rep.notes
+        );
     }
 
     #[tokio::test]
@@ -1822,12 +1828,21 @@ mod tests {
             ],
         );
 
-        core.restore_backup(&id, "backup-1700000000", RestoreMode::Full)
+        let rep = core
+            .restore_backup(&id, "backup-1700000000", RestoreMode::Full)
             .await
             .unwrap();
         let inst = core.get_instance(&id).await.unwrap();
         assert_eq!(inst.game, nueva);
         assert_eq!(inst.java.memory_mb, Some(3072));
+        // La versión no volvió: el informe no puede decir que sí.
+        assert!(
+            !rep.notes
+                .iter()
+                .any(|n| n.contains("versión") || n.contains("loader")),
+            "notas: {:?}",
+            rep.notes
+        );
         assert!(
             core.instance_game_dir(&id)
                 .unwrap()
