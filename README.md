@@ -1,11 +1,17 @@
 # Shard
 
 Launcher de Minecraft de escritorio (Linux, Windows y macOS) con núcleo en Rust y UI en Slint: [shardlauncher.com](https://shardlauncher.com).
-Open-source Minecraft launcher by sebaspi for Linux, Windows and macOS, with a Rust core and a Slint UI.
+
+Shard Launcher by sebaspi is an open-source (GPL-3.0) Minecraft launcher written in Rust, with a native Slint UI, for Linux, Windows and macOS.
+Its Doctor diagnoses mod crashes: it tells you which mod is broken, shows the log line that proves it and offers the fix, with a backup and undo.
+It also ships a CLI with JSON output and an MCP server, so AI agents such as Claude Code or Codex can manage instances, mods and modpacks.
+Fabric, Quilt, Forge and NeoForge; mods and modpacks from Modrinth.
 
 - Cuentas de Microsoft (código de dispositivo) y offline; servidor de autenticación propio compatible con Yggdrasil (Drasl, ver `deploy/drasl/`).
 - Instancias con Fabric, Quilt, Forge y NeoForge, Java gestionado, mods de Modrinth y CurseForge.
-- Importa instancias de Prism y de Roxy Launcher.
+- Doctor: diagnostica los crasheos con mods, señala el mod que falla con la línea del log y propone el arreglo (con backup y deshacer). La bisección va en el CLI: `shard doctor <instancia> --bisect`.
+- CLI con `--json` y servidor MCP para agentes de IA (Claude Code, Codex): ver [Con agentes de IA](#con-agentes-de-ia).
+- Importa instancias de Prism Launcher y MultiMC, del `.minecraft` del launcher oficial y de Roxy Launcher.
 
 [Guía de usuario](docs/guia.md) para instalar Shard, crear una instancia y usar el Doctor.
 Documentación en `docs/` (arquitectura, plan, guía de Azure, hosting).
