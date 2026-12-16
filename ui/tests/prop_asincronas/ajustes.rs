@@ -9,7 +9,7 @@ use proptest::test_runner::TestCaseError;
 use shard_ui::SettingsState;
 use shard_ui::fixtures::{TOTAL_MB, sample_values};
 use shard_ui::prefs::UiPrefs;
-use shard_ui::settings::{SAVE_DEBOUNCE, Settings, SettingsActions, Values};
+use shard_ui::settings::{Fields, SAVE_DEBOUNCE, Settings, SettingsActions, Values};
 use slint::ComponentHandle;
 
 use crate::comun;
@@ -27,7 +27,7 @@ impl SettingsActions for Rec {
     fn load(&self, req: u64) {
         self.0.borrow_mut().push(Ask::Load { req });
     }
-    fn save(&self, values: &Values, seq: u64) {
+    fn save(&self, values: &Values, _: Fields, seq: u64) {
         self.0.borrow_mut().push(Ask::Save {
             values: values.clone(),
             seq,
@@ -58,11 +58,10 @@ enum Op {
     Wait,
     /// Contesta una lectura (módulo las pendientes) con memoria y casilla dadas.
     Loaded(u8, u8, bool),
-    /// Contesta un guardado (módulo los pendientes); `true` = bien.
+    /// Contesta un guardado (módulo los pendientes); `true` = bien. Los
+    /// anteriores que siguen pendientes ya no se contestan: el núcleo los
+    /// juntó con este.
     Saved(u8, bool),
-    /// Contesta todos los guardados pendientes del más nuevo al más viejo (el
-    /// acuse del último llega antes que los anteriores); `true` = bien.
-    SavedNewestFirst(bool),
 }
 
 fn ops() -> impl Strategy<Value = Vec<Op>> {
@@ -74,8 +73,7 @@ fn ops() -> impl Strategy<Value = Vec<Op>> {
     ];
     let answers = prop_oneof![
         5 => (any::<u8>(), 0..8u8, any::<bool>()).prop_map(|(i, m, b)| Op::Loaded(i, m, b)),
-        1 => (any::<u8>(), any::<bool>()).prop_map(|(i, ok)| Op::Saved(i, ok)),
-        4 => any::<bool>().prop_map(Op::SavedNewestFirst),
+        5 => (any::<u8>(), any::<bool>()).prop_map(|(i, ok)| Op::Saved(i, ok)),
     ];
     comun::rounds(actions, answers)
 }
@@ -95,8 +93,10 @@ fn values(memory: u8, multiple: bool) -> Values {
 ///   pidió y no hay un guardado pendiente o en camino;
 /// - el aviso de «no se pudo guardar» solo sale para el último guardado.
 ///
-/// No cubre que los valores corregidos por el núcleo al guardar lleguen a la
-/// pantalla: `saved` los ignora hoy (#236).
+/// Los guardados se contestan en orden, como los entrega el backend (escribe
+/// uno a la vez y junta los que aún no escribió). Lo que el núcleo devuelve al
+/// guardar es lo enviado: que lo que otro cambió en el disco llegue a la
+/// pantalla lo cubre `ajustes_externos.rs`.
 pub fn lecturas_y_guardados_viejos() {
     comun::run(100, ops(), caso);
 }
@@ -225,37 +225,25 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                     shown = Some((values(m, b).memory_mb, b));
                 }
             }
-            Op::Saved(..) | Op::SavedNewestFirst(_) => {
+            Op::Saved(i, ok) => {
                 if pending_saves.is_empty() {
                     continue;
                 }
-                // Los guardados que se contestan ahora, por orden de entrega.
-                let (order, ok) = match op {
-                    Op::Saved(i, ok) => {
-                        let n = pending_saves.remove(i as usize % pending_saves.len());
-                        (vec![n], ok)
-                    }
-                    Op::SavedNewestFirst(ok) => {
-                        let mut all = std::mem::take(&mut pending_saves);
-                        all.reverse();
-                        (all, ok)
-                    }
-                    _ => unreachable!(),
+                // Este y los anteriores pendientes, que el núcleo juntó con él.
+                let k = i as usize % pending_saves.len();
+                let n = pending_saves.drain(..=k).last().unwrap();
+                let Ask::Save { seq, ref values } = asked[n] else {
+                    unreachable!()
                 };
-                for n in order {
-                    let Ask::Save { seq, ref values } = asked[n] else {
-                        unreachable!()
-                    };
-                    let result = if ok {
-                        Ok(values.clone())
-                    } else {
-                        Err(comun::failure("io"))
-                    };
-                    settings.saved(seq, result);
-                    toast_expected |= !ok && seq == latest_save;
-                    if seq == latest_save {
-                        latest_done = true;
-                    }
+                let result = if ok {
+                    Ok(values.clone())
+                } else {
+                    Err(comun::failure("io"))
+                };
+                settings.saved(seq, result);
+                toast_expected = !ok && seq == latest_save;
+                if seq == latest_save {
+                    latest_done = true;
                 }
             }
         }

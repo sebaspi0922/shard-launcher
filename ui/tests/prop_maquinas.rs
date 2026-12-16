@@ -230,7 +230,7 @@ proptest! {
     }
 }
 
-// --- Aviso de versión: una consulta automática no pisa la instalación ------
+// --- Aviso de versión: ninguna consulta pisa la instalación ----------------
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -281,10 +281,11 @@ proptest! {
     #![proptest_config(config(256))]
 
     /// Mientras se instala o el paquete está listo, ninguna consulta
-    /// automática (resultado o fallo) cambia lo que se ve, y `checked`
-    /// avisa de que la descartó. Una consulta manual siempre se acepta.
+    /// (automática o manual, resultado o fallo) cambia lo que se ve, y
+    /// `checked` avisa de que la descartó (#219: el manifiesto no va firmado
+    /// y uno viejo ofrecería una versión menor que la ya instalada).
     #[test]
-    fn una_consulta_automatica_no_pisa_la_instalacion(ops in prop::collection::vec(op(), 1..40)) {
+    fn ninguna_consulta_pisa_la_instalacion(ops in prop::collection::vec(op(), 1..40)) {
         let mut u = Update::default();
         for o in ops {
             let before = u.clone();
@@ -292,7 +293,7 @@ proptest! {
             match &o {
                 Op::Check(v, manual) => {
                     let accepted = u.checked((*v != 0).then(|| view(*v)), *manual);
-                    prop_assert_eq!(accepted, *manual || !busy, "{:?} desde {:?}", o, before.status);
+                    prop_assert_eq!(accepted, !busy, "{:?} desde {:?}", o, before.status);
                     if !accepted {
                         prop_assert_eq!(&u, &before, "una consulta descartada cambió el estado");
                     } else if *v == 0 {
@@ -304,8 +305,8 @@ proptest! {
                 }
                 Op::CheckFailed(manual) => {
                     u.check_failed(("sin red".into(), "network".into()), *manual);
-                    if !manual && busy {
-                        prop_assert_eq!(&u, &before, "un fallo automático cambió la instalación");
+                    if busy {
+                        prop_assert_eq!(&u, &before, "un fallo de consulta cambió la instalación");
                     }
                 }
                 Op::Checking => {
@@ -327,9 +328,9 @@ proptest! {
                 }
                 Op::Dismiss => u.dismissed = true,
             }
-            // Una instalación lista conserva la ruta del paquete mientras solo
-            // lleguen consultas automáticas.
-            if before.status == UpdateStatus::Ready && matches!(o, Op::Check(_, false) | Op::CheckFailed(false)) {
+            // Una instalación lista conserva la ruta del paquete aunque
+            // lleguen consultas.
+            if before.status == UpdateStatus::Ready && matches!(o, Op::Check(..) | Op::CheckFailed(_)) {
                 prop_assert_eq!(&u.path, &before.path);
             }
         }

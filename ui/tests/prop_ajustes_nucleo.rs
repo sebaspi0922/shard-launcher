@@ -108,9 +108,13 @@ fn el_ultimo_guardado_es_el_que_queda() {
 
     let mut runner = TestRunner::new(config(12));
     let result = runner.run(&prop::collection::vec(values(), 2..12), |list| {
-        // Todos seguidos, sin esperar a que termine ninguno.
+        // Todos seguidos, sin esperar a que termine ninguno. Como la UI, cada
+        // guardado lleva los campos que cambiaron desde el anterior (el
+        // primero, desde lo que hay en el disco).
+        let mut prev = Values::from_core(&rt.block_on(core.settings()));
         for (n, v) in list.iter().enumerate() {
-            settings.save(v, n as u64 + 1);
+            settings.save(v, v.diff(&prev), n as u64 + 1);
+            prev = v.clone();
         }
         // Espera a que el runtime no tenga tareas vivas (ya terminaron todas
         // las escrituras, también las viejas) y lee `settings.json` del disco.
