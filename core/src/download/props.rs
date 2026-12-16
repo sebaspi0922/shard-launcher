@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::net::RetryPolicy;
-use crate::net::servidor::{servidor, servidor_esperando};
+use crate::net::servidor::{TOPE_INFINITO, servidor, servidor_esperando};
 use crate::proptest_util::{config, weird_string};
 
 fn rt() -> tokio::runtime::Runtime {
@@ -63,6 +63,11 @@ fn sobrantes(dir: &Path, permitidos: &[PathBuf]) -> Vec<PathBuf> {
 /// (p. ej. no aborta las descargas pendientes) y el test falla en vez de
 /// quedarse esperando.
 const LIMITE: Duration = Duration::from_secs(20);
+
+/// Lo que el servidor puede haber dejado en los búferes del socket (el suyo y
+/// el del cliente) sin que el cliente lo haya leído. Muy por debajo del tope
+/// del servidor.
+const HOLGURA_SOCKET: u64 = 24 << 20;
 
 fn partes(dir: &Path) -> Vec<PathBuf> {
     let mut todos = Vec::new();
@@ -449,6 +454,52 @@ proptest! {
         } else {
             prop_assert_eq!(std::fs::read(&dest).unwrap(), datos);
         }
+        prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
+    }
+}
+
+proptest! {
+    // Cada caso lee unos MiB (a lo sumo tres intentos).
+    #![proptest_config(config(12))]
+
+    /// Un flujo sin fin (con o sin `content-length`, anunciando o no más de
+    /// lo declarado) no llena el disco: con `size` conocido la descarga corta
+    /// en cuanto se pasa, falla, y el servidor no llega a mandar mucho más
+    /// que `size` (la holgura son los búferes del socket, no el tope del
+    /// servidor). No queda ni `.part` ni destino.
+    #[test]
+    fn flujo_infinito_se_corta_al_pasar_el_tamano(
+        size in prop_oneof![Just(0u64), 1u64..(2 << 20)],
+        anuncia in prop_oneof![Just(0u64), Just(1u64 << 40), Just(u64::MAX / 2)],
+        con_sha256 in any::<bool>(),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a/f.jar");
+        let (res, servidos) = rt().block_on(async {
+            let srv = servidor().await;
+            let url = srv.url(&format!("/infinito/{anuncia}"));
+            let http = http(dir.path(), false);
+            let res = tokio::time::timeout(LIMITE, async {
+                if con_sha256 {
+                    let sha256 = "0".repeat(64);
+                    let file = Sha256File { url: &url, sha256: &sha256, size: Some(size) };
+                    download_sha256(&http, &file, &dest, |_, _| {}).await
+                } else {
+                    let task = DownloadTask { url, dest: dest.clone(), sha1: None, size: Some(size) };
+                    download_one(&http, &task).await
+                }
+            })
+            .await
+            .expect("la descarga no terminó");
+            (res, srv.max_servidos())
+        });
+        prop_assert!(res.is_err(), "{:?}", res);
+        prop_assert!(
+            servidos <= size + HOLGURA_SOCKET,
+            "el servidor mandó {servidos} bytes para un tamaño declarado de {size}"
+        );
+        prop_assert!(servidos < TOPE_INFINITO);
+        prop_assert!(!dest.exists());
         prop_assert_eq!(partes(dir.path()), Vec::<PathBuf>::new());
     }
 }

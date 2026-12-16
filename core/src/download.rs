@@ -141,7 +141,9 @@ where
 }
 
 /// Baja `url` a un `.part` junto a `dest`, comprueba el hash (`expected`, en
-/// hexadecimal, si se conoce) y después el tamaño, y lo mueve a `dest`.
+/// hexadecimal, si se conoce) y después el tamaño, y lo mueve a `dest`. Si se
+/// conoce el tamaño, deja de leer en cuanto el cuerpo lo pasa (o lo anuncia más
+/// grande): un flujo sin fin no llena el disco.
 /// `progress(escritos, total)` se llama cada `PROGRESS_STEP` bytes y al acabar.
 async fn stream_to_part<D: Digest>(
     http: &Http,
@@ -162,6 +164,12 @@ async fn stream_to_part<D: Digest>(
 
     let resp = http.send(|c| c.get(url)).await?;
     let mut resp = check_status(resp)?;
+    if let Some(size) = size
+        && let Some(anunciado) = resp.content_length()
+        && anunciado > size
+    {
+        return Err(tamano_distinto(url, size, anunciado));
+    }
     let total = size.or(resp.content_length()).unwrap_or(0);
 
     // Sin `.await` entre el guardia y la creación: con `tokio::fs::File::create`
@@ -174,8 +182,13 @@ async fn stream_to_part<D: Digest>(
     let mut reported = 0u64;
     async {
         while let Some(chunk) = resp.chunk().await? {
-            hasher.update(&chunk);
             written += chunk.len() as u64;
+            if let Some(size) = size
+                && written > size
+            {
+                return Err(tamano_distinto(url, size, written));
+            }
+            hasher.update(&chunk);
             out.write_all(&chunk)
                 .await
                 .map_err(|e| Error::io(&part, e))?;
@@ -200,17 +213,21 @@ async fn stream_to_part<D: Digest>(
         if let Some(size) = size
             && written != size
         {
-            return Err(Error::HashMismatch {
-                url: url.to_owned(),
-                expected: format!("{size} bytes"),
-                actual: format!("{written} bytes"),
-            });
+            return Err(tamano_distinto(url, size, written));
         }
         tokio::fs::rename(&part, dest)
             .await
             .map_err(|e| Error::io(dest, e))
     }
     .await
+}
+
+fn tamano_distinto(url: &str, esperado: u64, recibido: u64) -> Error {
+    Error::HashMismatch {
+        url: url.to_owned(),
+        expected: format!("{esperado} bytes"),
+        actual: format!("{recibido} bytes"),
+    }
 }
 
 /// Errores que vale la pena repetir: de red (salvo TLS y certificados), 5xx y
