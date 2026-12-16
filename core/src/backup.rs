@@ -82,6 +82,19 @@ pub enum RestoreMode {
     Full,
     /// Sustituye solo `saves/`.
     WorldsOnly,
+    /// Sustituye `mods/`, `config/` y `options.txt` de `game/`, y aplica
+    /// `instance.json` y `content.json`. El resto de `game/` no se toca.
+    /// Es lo que usa «Deshacer» del doctor.
+    ModsAndSettings,
+}
+
+/// Lo de `game/` que devuelve [`RestoreMode::ModsAndSettings`].
+const SETTINGS_ENTRIES: [&str; 3] = ["mods", "config", "options.txt"];
+
+/// ¿La ruta (relativa a `game/`) es una de [`SETTINGS_ENTRIES`] o está dentro?
+fn is_settings_entry(rel: &str) -> bool {
+    let top = rel.split('/').next().unwrap_or("");
+    SETTINGS_ENTRIES.contains(&top)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1069,14 +1082,17 @@ impl RestoreJob {
         let strip = match (layout, self.mode) {
             (BackupLayout::Current, RestoreMode::Full) => "game/",
             (BackupLayout::Current, RestoreMode::WorldsOnly) => "game/saves/",
-            (BackupLayout::LegacyRoxy, RestoreMode::Full) => "",
+            (BackupLayout::Current, RestoreMode::ModsAndSettings) => "game/",
+            (BackupLayout::LegacyRoxy, RestoreMode::Full | RestoreMode::ModsAndSettings) => "",
             (BackupLayout::LegacyRoxy, RestoreMode::WorldsOnly) => "saves/",
         };
         let legacy_filter = layout == BackupLayout::LegacyRoxy && self.mode == RestoreMode::Full;
 
         // Dónde se extrae y qué se sustituye.
         let (target, parent) = match self.mode {
-            RestoreMode::Full => (self.game_dir.clone(), self.instance_dir.clone()),
+            RestoreMode::Full | RestoreMode::ModsAndSettings => {
+                (self.game_dir.clone(), self.instance_dir.clone())
+            }
             RestoreMode::WorldsOnly => (self.game_dir.join("saves"), self.game_dir.clone()),
         };
         fs::create_dir_all(&parent).map_err(|e| Error::io(&parent, e))?;
@@ -1098,11 +1114,15 @@ impl RestoreJob {
                 &self.archive,
                 &staging,
                 strip,
-                |rel| !legacy_filter || !legacy_excluded(rel),
+                |rel| match self.mode {
+                    RestoreMode::ModsAndSettings => is_settings_entry(rel),
+                    _ => !legacy_filter || !legacy_excluded(rel),
+                },
                 &mut ticker,
             )?;
             // `content.json` e `instance.json` solo en formato nuevo y restauración completa.
-            let full = layout == BackupLayout::Current && self.mode == RestoreMode::Full;
+            let full = layout == BackupLayout::Current
+                && matches!(self.mode, RestoreMode::Full | RestoreMode::ModsAndSettings);
             let mut read = |name: &str| -> Result<Vec<u8>> {
                 let mut entry = zip.by_name(name).map_err(|e| zip_error(&self.archive, e))?;
                 let mut buf = Vec::new();
@@ -1141,23 +1161,47 @@ impl RestoreJob {
         // mira antes del intercambio, con el mismo criterio que el backup. Si
         // no se puede ver, no se restaura: tampoco se podría hacer un backup.
         let omitted = match self.mode {
-            RestoreMode::Full => {
+            RestoreMode::Full | RestoreMode::ModsAndSettings => {
                 collect_game_items(&self.game_dir, &mut Vec::new()).inspect_err(|_| {
                     let _ = fs::remove_dir_all(&staging);
                 })?
             }
             RestoreMode::WorldsOnly => Vec::new(),
         };
+        // En «mods y ajustes» solo importa lo omitido dentro de lo que se sustituye.
+        let omitted: Vec<PathBuf> = if self.mode == RestoreMode::ModsAndSettings {
+            omitted
+                .into_iter()
+                .filter(|p| {
+                    p.strip_prefix(&self.game_dir)
+                        .is_ok_and(|rel| is_settings_entry(&path_to_slash(rel)))
+                })
+                .collect()
+        } else {
+            omitted
+        };
 
         // Intercambio: lo actual se aparta, lo restaurado entra y solo después se borra lo viejo.
-        let old = swap_in(&target, &staging, epoch).inspect_err(|_| {
+        let (old, placed) = if self.mode == RestoreMode::ModsAndSettings {
+            swap_in_settings(&target, &staging, epoch)
+        } else {
+            swap_in(&target, &staging, epoch).map(|old| (old, Vec::new()))
+        }
+        .inspect_err(|_| {
             let _ = fs::remove_dir_all(&staging);
         })?;
+        let rollback = || {
+            if self.mode == RestoreMode::ModsAndSettings {
+                rollback_swap_settings(&target, old.as_deref(), &placed);
+            } else {
+                rollback_swap(&target, old.as_deref());
+            }
+        };
         let mut content_restored = false;
         if let Some(bytes) = content {
             let dest = self.instance_dir.join("content.json");
             if let Err(e) = write_atomic_std(&dest, &bytes) {
-                rollback_swap(&target, old.as_deref());
+                rollback();
                 return Err(e);
             }
             content_restored = true;
@@ -1202,7 +1246,22 @@ impl RestoreJob {
                     notes.push("the backup has no content.json: keeping the current one".into());
                 }
             }
-            (BackupLayout::LegacyRoxy, RestoreMode::Full) => notes.push(
+            (BackupLayout::Current, RestoreMode::ModsAndSettings) => {
+                if java.is_some() {
+                    notes.push(
+                        "restoring the Java settings from the backup; the rest of the instance settings are kept"
+                            .into(),
+                    );
+                }
+                if !content_restored {
+                    notes.push("the backup has no content.json: keeping the current one".into());
+                }
+                notes.push(
+                    "only mods/, config/, options.txt and the instance settings were restored; worlds and the other files are unchanged"
+                        .into(),
+                );
+            }
+            (BackupLayout::LegacyRoxy, RestoreMode::Full | RestoreMode::ModsAndSettings) => notes.push(
                 "legacy Roxy backup: instance.json, .modrinth_sources.json and launch records are not applied"
                     .into(),
             ),
@@ -1437,9 +1496,8 @@ fn remove_any(path: &Path) -> Result<()> {
     }
 }
 
-/// Aparta `current` a `<current>.old-<epoch>` y pone `new` en su sitio.
-/// Devuelve dónde quedó lo anterior (si existía). Si falla, deja todo como estaba.
-fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
+/// Un `<current>.old-<epoch>` que no exista todavía.
+fn free_old_path(current: &Path, epoch: i64) -> Result<PathBuf> {
     let name = current
         .file_name()
         .and_then(|n| n.to_str())
@@ -1447,14 +1505,21 @@ fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
     let parent = current
         .parent()
         .ok_or_else(|| Error::InvalidPath(current.display().to_string()))?;
+    let mut dest = parent.join(format!("{name}.old-{epoch}"));
+    let mut n = 2;
+    while fs::symlink_metadata(&dest).is_ok() {
+        dest = parent.join(format!("{name}.old-{epoch}-{n}"));
+        n += 1;
+    }
+    Ok(dest)
+}
+
+/// Aparta `current` a `<current>.old-<epoch>` y pone `new` en su sitio.
+/// Devuelve dónde quedó lo anterior (si existía). Si falla, deja todo como estaba.
+fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
     let mut old = None;
     if fs::symlink_metadata(current).is_ok() {
-        let mut dest = parent.join(format!("{name}.old-{epoch}"));
-        let mut n = 2;
-        while fs::symlink_metadata(&dest).is_ok() {
-            dest = parent.join(format!("{name}.old-{epoch}-{n}"));
-            n += 1;
-        }
+        let dest = free_old_path(current, epoch)?;
         fs::rename(current, &dest).map_err(|e| Error::io(current, e))?;
         old = Some(dest);
     }
@@ -1465,6 +1530,63 @@ fn swap_in(current: &Path, new: &Path, epoch: i64) -> Result<Option<PathBuf>> {
         return Err(Error::io(current, e));
     }
     Ok(old)
+}
+
+/// Como [`swap_in`], pero solo con las [`SETTINGS_ENTRIES`] de `game`: lo que
+/// hay ahora se aparta a `<game>.old-<epoch>/<nombre>` y lo de `new` (con lo
+/// que traiga la copia) entra en su sitio; lo que la copia no trae se quita.
+/// Lo demás de `game` no se mueve. Devuelve la carpeta de lo apartado y los
+/// nombres puestos. Si falla, deja todo como estaba. `new` queda vacía y se borra.
+fn swap_in_settings(
+    game: &Path,
+    new: &Path,
+    epoch: i64,
+) -> Result<(Option<PathBuf>, Vec<&'static str>)> {
+    fs::create_dir_all(game).map_err(|e| Error::io(game, e))?;
+    let mut old: Option<PathBuf> = None;
+    let mut placed = Vec::new();
+    let moved = (|| -> Result<()> {
+        for name in SETTINGS_ENTRIES {
+            let current = game.join(name);
+            if fs::symlink_metadata(&current).is_ok() {
+                let dir = match &old {
+                    Some(dir) => dir.clone(),
+                    None => {
+                        let dir = free_old_path(game, epoch)?;
+                        fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+                        old = Some(dir.clone());
+                        dir
+                    }
+                };
+                fs::rename(&current, dir.join(name)).map_err(|e| Error::io(&current, e))?;
+            }
+            let incoming = new.join(name);
+            if fs::symlink_metadata(&incoming).is_ok() {
+                fs::rename(&incoming, &current).map_err(|e| Error::io(&current, e))?;
+                placed.push(name);
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = moved {
+        rollback_swap_settings(game, old.as_deref(), &placed);
+        return Err(e);
+    }
+    let _ = fs::remove_dir_all(new);
+    Ok((old, placed))
+}
+
+/// Deshace [`swap_in_settings`]: quita lo puesto y devuelve lo apartado.
+fn rollback_swap_settings(game: &Path, old: Option<&Path>, placed: &[&str]) {
+    for name in placed {
+        let _ = remove_any(&game.join(name));
+    }
+    if let Some(old) = old {
+        for name in SETTINGS_ENTRIES {
+            let _ = fs::rename(old.join(name), game.join(name));
+        }
+        let _ = fs::remove_dir(old);
+    }
 }
 
 /// Deshace [`swap_in`] cuando algo posterior falla.
@@ -2407,6 +2529,47 @@ mod tests {
         assert_eq!(leer(&old.join("marca.txt")), "viejo");
         assert_eq!(leer(&current.join("marca.txt")), "nuevo");
         assert!(!new.exists());
+    }
+
+    #[test]
+    fn swap_in_settings_solo_mueve_lo_suyo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        carpeta(&game, "mods", "viejo");
+        carpeta(&game, "saves", "mundo");
+        carpeta(&game, "config", "ajustes");
+        let new = tmp.path().join("staging");
+        carpeta(&new, "mods", "nuevo");
+
+        let (old, placed) = swap_in_settings(&game, &new, 7).unwrap();
+
+        let old = old.unwrap();
+        assert_eq!(old, tmp.path().join("game.old-7"));
+        assert_eq!(placed, ["mods"]);
+        assert_eq!(leer(&game.join("mods/marca.txt")), "nuevo");
+        assert_eq!(leer(&old.join("mods/marca.txt")), "viejo");
+        // `config/` no estaba en la copia: se aparta. `saves/` no se mueve.
+        assert!(!game.join("config").exists());
+        assert_eq!(leer(&old.join("config/marca.txt")), "ajustes");
+        assert_eq!(leer(&game.join("saves/marca.txt")), "mundo");
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn rollback_swap_settings_devuelve_lo_anterior() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        carpeta(&game, "mods", "viejo");
+        carpeta(&game, "config", "ajustes");
+        let new = tmp.path().join("staging");
+        carpeta(&new, "mods", "nuevo");
+        let (old, placed) = swap_in_settings(&game, &new, 7).unwrap();
+
+        rollback_swap_settings(&game, old.as_deref(), &placed);
+
+        assert_eq!(leer(&game.join("mods/marca.txt")), "viejo");
+        assert_eq!(leer(&game.join("config/marca.txt")), "ajustes");
+        assert!(!tmp.path().join("game.old-7").exists());
     }
 
     #[test]
