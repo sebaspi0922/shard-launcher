@@ -44,6 +44,7 @@ fn kind_key(kind: &str) -> &'static str {
         "game_already_running" => "errGameAlreadyRunning",
         "instance_running" => "closeGameFirst",
         "instance_not_found" => "errInstanceNotFound",
+        "instance_id_case_conflict" => "errInstanceIdCase",
         "account_not_found" => "errAccountNotFound",
         "version_not_found" => "errVersionNotFound",
         "hash_mismatch" => "errHashMismatch",
@@ -123,6 +124,7 @@ mod tests {
             "auth_declined", "auth_device_code_expired", "auth_session_expired", "auth_invalid_offline_name", "auth_msa",
             "auth_missing_client_id", "auth_app_not_approved", "auth_not_entitled", "auth_no_profile", "auth_xbox",
             "network", "offline", "java_required", "game_already_running", "instance_running", "instance_not_found", "account_not_found",
+            "instance_id_case_conflict",
             "version_not_found", "hash_mismatch", "io", "invalid_input", "curseforge_key_missing", "secrets",
             "update_rejected", "signature_invalid", "horizon_incompatible", "horizon_prepare_failed",
             "microsoft_required", "otro",
@@ -175,6 +177,7 @@ mod tests {
             Error::InstanceRunning("a".into()),
             Error::InstanceNotFound("a".into()),
             Error::AmbiguousInstance { query: "q".into(), candidates: vec!["a".into(), "b".into()] },
+            Error::InstanceIdCaseConflict { id: "a".into(), existing: "A".into() },
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -195,6 +198,7 @@ mod tests {
             Error::InvalidPath(_) | Error::Secrets(_) | Error::Auth(_) | Error::HashMismatch { .. } => {}
             Error::VersionNotFound(_) | Error::JavaRequired { .. } | Error::GameAlreadyRunning | Error::InstanceRunning(_) => {}
             Error::InstanceNotFound(_) | Error::AmbiguousInstance { .. } | Error::AccountNotFound(_) => {}
+            Error::InstanceIdCaseConflict { .. } => {}
             Error::CurseForgeKeyMissing | Error::UpdateRejected(_) | Error::InvalidInput(_) | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
         }

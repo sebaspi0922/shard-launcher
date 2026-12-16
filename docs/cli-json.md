@@ -33,6 +33,9 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
   red, en inglés). Sirve para informes, no para decidir. En texto sale con
   `-v` como una línea `detalle: …` tras `error: …`.
 - `candidates` solo aparece en `ambiguous_instance`.
+- `existing` solo aparece en `instance_id_case_conflict`: el nombre que ya
+  está en `instances/` (casi siempre una carpeta, con instancia o sin ella) y
+  solo se diferencia en mayúsculas del id que se iba a crear.
 - `backup` aparece si la orden hizo un backup y falló después (`content updates
   --apply`, `doctor --fix` de `install_dependency` o `update_mod`): sirve para
   `shard backup restore`.
@@ -76,7 +79,7 @@ Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
 | 4 | ambigua | `ambiguous_instance` |
 | 5 | red o descarga | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
 | 6 | cuenta o credenciales | errores de `auth` (también `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible` |
+| 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict` |
 
 ### `--offline`
 
@@ -137,6 +140,13 @@ lo dice en stderr, no escribe JSON y sale con 127, como el cargador.
 Una instancia se busca por id exacto, por nombre (sin distinguir mayúsculas) o
 por prefijo de id. Si el nombre o el prefijo encajan con varias, es
 `ambiguous_instance` (4): repite con uno de los `candidates`.
+
+El id de una instancia es el nombre de su carpeta en `instances/`. Crear o
+importar una cuyo id solo se diferencia en mayúsculas de una carpeta que ya
+existe (`survival` y `Survival`) falla con `instance_id_case_conflict` (7): en
+Windows y macOS serían la misma carpeta. Al importar (Prism, Roxy o
+`.minecraft`, también con `--dry-run`) no se importa nada. Si ya hay dos así en
+disco (copiadas a mano), `instance list` las lista y avisa en `warnings`.
 
 ## Avisos
 

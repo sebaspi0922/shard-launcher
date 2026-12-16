@@ -1170,3 +1170,56 @@ proptest! {
         prop_assert_eq!(n, en_vuelo, "{}", indice);
     }
 }
+
+/// `instance.json` hecho a mano en `instances/<carpeta>`; `false` si la carpeta ya existe
+/// (en un disco que no distingue mayúsculas, otra variante del nombre).
+fn instancia_a_mano(data: &std::path::Path, carpeta: &str) -> bool {
+    let dir = data.join("instances").join(carpeta);
+    if dir.exists() {
+        return false;
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let json = json!({"schema": 1, "id": carpeta, "name": carpeta,
+        "game": {"mc": "1.21.1", "loader": "vanilla"}, "created_at": 0});
+    std::fs::write(dir.join("instance.json"), json.to_string()).unwrap();
+    true
+}
+
+/// Por MCP, crear con un id que solo cambia en mayúsculas de otro es el error propio, y
+/// `list_instances` con dos así en disco trae la lista entera y un bloque de avisos.
+#[test]
+fn ids_que_solo_cambian_en_mayusculas() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(instancia_a_mano(dir.path(), "Mundo"));
+    let mut c = Client::start(dir.path());
+    c.call(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "prueba", "version": "0"},
+        }),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+
+    let (err, e) = c.tool(2, "create_instance", json!({"name": "mundo", "mc": "1.21.1"}));
+    assert!(err, "{e}");
+    assert_eq!(e["error"], "instance_id_case_conflict");
+    assert_eq!(e["existing"], "Mundo");
+
+    let r = c.call(3, "tools/call", json!({"name": "list_instances", "arguments": {}}));
+    assert_eq!(r["content"].as_array().unwrap().len(), 1, "sin aviso: {r}");
+    if !instancia_a_mano(dir.path(), "mundo") {
+        return; // Disco que no distingue mayúsculas: no caben las dos.
+    }
+    let r = c.call(4, "tools/call", json!({"name": "list_instances", "arguments": {}}));
+    let bloques = r["content"].as_array().unwrap();
+    let lista: Value = serde_json::from_str(bloques[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(lista.as_array().unwrap().len(), 2);
+    let avisos: Value = serde_json::from_str(bloques[1]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        avisos["warnings"][0].as_str().unwrap().contains("Mundo, mundo"),
+        "{avisos}"
+    );
+}

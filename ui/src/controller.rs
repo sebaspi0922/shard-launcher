@@ -86,6 +86,8 @@ pub struct Controller {
     home_servers: Rc<VecModel<ServerItem>>,
     actions: Box<dyn Actions>,
     toast_timer: slint::Timer,
+    /// Grupos de ids que solo difieren en mayúsculas ya avisados (ver `case_conflicts`).
+    case_conflicts: RefCell<Vec<Vec<String>>>,
     listeners: RefCell<Vec<Listener>>,
     opener: RefCell<Option<Opener>>,
     new_instance_hook: RefCell<Option<Hook>>,
@@ -159,6 +161,7 @@ impl Controller {
             home_servers: Rc::new(VecModel::default()),
             actions,
             toast_timer: slint::Timer::default(),
+            case_conflicts: RefCell::default(),
             listeners: RefCell::default(),
             opener: RefCell::default(),
             new_instance_hook: RefCell::default(),
@@ -505,12 +508,14 @@ impl Controller {
         self.listed(n);
     }
 
-    /// Lista que trajo la lectura número `seq` (ver `backend::begin_read`):
-    /// si ya se aplicó una lectura que arrancó después, esta se descarta.
-    pub fn set_instances_read(&self, seq: u64, list: Vec<Record>) {
+    /// Lista que trajo la lectura número `seq` (ver `backend::begin_read`), con sus grupos
+    /// de ids que solo difieren en mayúsculas: si ya se aplicó una lectura que arrancó
+    /// después, se descarta todo, también el aviso.
+    pub fn set_instances_read(&self, seq: u64, list: Vec<Record>, conflicts: Vec<Vec<String>>) {
         let n = list.len();
         if self.model.borrow_mut().set_all_read(seq, list) {
             self.listed(n);
+            self.case_conflicts(conflicts);
         }
     }
 
@@ -565,6 +570,19 @@ impl Controller {
         if self.model.borrow_mut().launches.sync_external(running) {
             self.refresh();
         }
+    }
+
+    /// Avisa (sin error) si la lista leída tiene ids que solo difieren en mayúsculas
+    /// (`lcore::instance::case_conflicts`). Solo cuando cambian: la lista se relee a menudo.
+    fn case_conflicts(&self, groups: Vec<Vec<String>>) {
+        if *self.case_conflicts.borrow() == groups {
+            return;
+        }
+        if !groups.is_empty() {
+            let ids = groups.iter().map(|g| g.join(" / ")).collect::<Vec<_>>().join(", ");
+            self.toast(&fill(i18n::text(&self.lang(), "instancesCaseConflict"), &[("ids", &ids)]), false);
+        }
+        *self.case_conflicts.borrow_mut() = groups;
     }
 
     /// Aviso breve abajo (SnackBar), 4 s.
