@@ -247,8 +247,8 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
             ))
             .unwrap();
         assert_eq!(plan.len(), 1, "{plan:?}");
-        // La caché HTTP se guarda en segundo plano: sin esperarla, puede escribir en
-        // `cache/` mientras el caso siguiente lo borra y dejar restos de este.
+        // La caché HTTP se guarda en segundo plano: sin esperarla, esa escritura
+        // vuelve a crear `cache/` mientras el caso siguiente la borra.
         rt.block_on(content.core.http().esperar_escrituras());
     };
     let candidatas = content.candidates_dir();
@@ -260,7 +260,10 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
     );
     TestRunner::new(config(64))
         .run(&casos, |(archivos, edad_ajeno)| {
-            let _ = std::fs::remove_dir_all(dir.path().join("cache"));
+            match std::fs::remove_dir_all(dir.path().join("cache")) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{e}"),
+                _ => {}
+            }
             std::fs::create_dir_all(&candidatas).unwrap();
             for (nombre, e) in &archivos {
                 let p = candidatas.join(nombre);

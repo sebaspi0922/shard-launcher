@@ -3,18 +3,16 @@
 name: Doctor bench
 
 on:
-  push:
-    branches: [main]
-    paths: [core/**, Cargo.toml, Cargo.lock, .github/workflows/doctor-bench.yml]
-  pull_request:
-    paths: [core/**, Cargo.toml, Cargo.lock, .github/workflows/doctor-bench.yml]
+  # Corre sobre main desde main-pesado.yml (cada 3 h) o a mano.
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: doctor-bench-${{ github.ref }}
-  cancel-in-progress: true
+  group: doctor-bench-${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
