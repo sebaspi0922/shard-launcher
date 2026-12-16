@@ -55,6 +55,9 @@ pub(crate) struct Inner {
     /// Versión más alta que el actualizador dejó en cada AppImage desde que
     /// arrancó este proceso: hasta reiniciar, `current` sigue siendo la vieja.
     pub instaladas: std::sync::Mutex<BTreeMap<PathBuf, crate::update::Version>>,
+    /// Una instalación de la app a la vez (comprobar y anotar la versión es
+    /// atómico): se mantiene durante todo `install_update`.
+    pub instalando: Mutex<()>,
 }
 
 impl Core {
@@ -88,6 +91,7 @@ impl Core {
                 sessions_lock: Mutex::new(()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
+                instalando: Mutex::new(()),
             }),
         };
         core.purge_stale_imports().await;
