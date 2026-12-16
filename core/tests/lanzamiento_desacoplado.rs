@@ -6,10 +6,13 @@
 //! binario, que en su `main` hace de relé, hace de juego falso (Java) o corre
 //! la prueba según sus argumentos.
 
+mod comun;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use comun::write;
 use lcore::auth::{Account, AccountKind};
 use lcore::events::Event;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
@@ -150,11 +153,6 @@ async fn sesion_guardada(token: &str) -> String {
     json.to_string()
 }
 
-fn write(path: &Path, data: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
-}
-
 async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(MemoryStore::default());
@@ -183,8 +181,8 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         last_used: None,
     });
     write(
-        &core.paths().accounts_file(),
-        &serde_json::to_vec_pretty(&cuentas).unwrap(),
+        core.paths().accounts_file(),
+        serde_json::to_vec_pretty(&cuentas).unwrap(),
     );
 
     // Versión vanilla ya instalada, sin librerías ni assets que bajar.
@@ -194,16 +192,16 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
     let sha1_indice = hex::encode(<sha1::Sha1 as sha1::Digest>::digest(&indice));
     let url = "http://sin-red.invalid/x";
     write(
-        &core.paths().assets_dir().join("indexes/falso.json"),
+        core.paths().assets_dir().join("indexes/falso.json"),
         &indice,
     );
     write(
-        &core.paths().versions_dir().join("falso/falso.jar"),
+        core.paths().versions_dir().join("falso/falso.jar"),
         cliente,
     );
     write(
-        &core.paths().versions_dir().join("falso/falso.json"),
-        &serde_json::to_vec(&json!({
+        core.paths().versions_dir().join("falso/falso.json"),
+        serde_json::to_vec(&json!({
             "id": "falso",
             "mainClass": "net.minecraft.client.main.Main",
             "minecraftArguments": "--username ${auth_player_name} --accessToken ${auth_access_token}",

@@ -5,11 +5,14 @@
 //! comparan inodos para ver que el contenido se enlaza y no se copia.
 #![cfg(unix)]
 
+mod comun;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use comun::write;
 use lcore::import::{ContentIndex, RoxyImportOptions};
 use lcore::{Core, Options};
 use serde_json::{Value, json};
@@ -21,12 +24,6 @@ struct Env {
     roxy: PathBuf,
     data: PathBuf,
     core: Core,
-}
-
-fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) {
-    let path = path.as_ref();
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, content).unwrap();
 }
 
 fn instance_json(id: &str, name: &str, extra: Value) -> Value {

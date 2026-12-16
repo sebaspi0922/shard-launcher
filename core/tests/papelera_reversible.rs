@@ -3,13 +3,14 @@
 //! ni sus backups (ni los restos de uno que nadie reclama); purgar solo toca
 //! `trash/`; y una operación que falla no deja la instancia partida.
 
+mod comun;
+
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
 
+use comun::abrir_sin_red;
+use lcore::Core;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
-use lcore::secrets::MemoryStore;
-use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 
@@ -20,17 +21,6 @@ fn config(cases: u32) -> Config {
         failure_persistence: None,
         ..Config::default()
     }
-}
-
-async fn abrir(dir: &Path) -> Core {
-    Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        offline: true,
-        ..Options::default()
-    })
-    .await
-    .unwrap()
 }
 
 const NOMBRES: [&str; 2] = ["Alfa", "Beta"];
@@ -126,7 +116,7 @@ fn leer_marca(core: &Core, id: &str) -> Option<String> {
 #[tokio::test]
 async fn restaurar_con_restos_de_backups_no_los_pisa_ni_parte_la_instancia() {
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
@@ -155,7 +145,7 @@ async fn restaurar_con_restos_de_backups_no_los_pisa_ni_parte_la_instancia() {
 #[tokio::test]
 async fn borrar_que_falla_no_deja_la_instancia_partida() {
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     poner_backups(
@@ -183,7 +173,7 @@ async fn borrar_que_falla_no_deja_la_instancia_partida() {
 #[tokio::test]
 async fn restaurar_que_no_puede_mirar_backups_deja_todo_en_la_papelera() {
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
@@ -218,7 +208,7 @@ async fn restaurar_que_falla_al_mover_los_backups_lo_deshace() {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
@@ -255,7 +245,7 @@ async fn restaurar_que_falla_al_mover_los_backups_lo_deshace() {
 #[tokio::test]
 async fn restaurar_sin_backups_en_la_papelera_reconecta_los_de_backups() {
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     let t = core.delete_instance(&id).await.unwrap();
@@ -289,7 +279,7 @@ async fn restaurar_sin_backups_en_la_papelera_reconecta_los_de_backups() {
 #[tokio::test]
 async fn borrar_sin_poder_mirar_los_backups_no_deja_la_instancia_partida() {
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     std::fs::create_dir_all(core.paths().backups_dir()).unwrap();
@@ -310,7 +300,7 @@ async fn borrar_sin_poder_mirar_los_backups_no_deja_la_instancia_partida() {
 #[tokio::test]
 async fn restaurar_sin_poder_mirar_los_backups_deja_todo_en_la_papelera() {
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     let t = core.delete_instance(&id).await.unwrap();
@@ -335,7 +325,7 @@ async fn restaurar_que_no_puede_crear_backups_deja_todo_en_la_papelera() {
     use std::os::unix::fs::PermissionsExt;
 
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let id = crear(&core, "Alfa").await;
     poner_marca(&core, &id, "mundo");
     let suyos: BTreeMap<String, String> = [("backup-1.zip".to_owned(), "suyo".to_owned())].into();
@@ -479,7 +469,7 @@ proptest! {
             .unwrap();
         rt.block_on(async {
             let tmp = tempfile::tempdir().unwrap();
-            let core = abrir(tmp.path()).await;
+            let core = abrir_sin_red(tmp.path()).await;
             let mut m = Modelo::default();
             for op in &ops {
                 let antes = foto(&core);
