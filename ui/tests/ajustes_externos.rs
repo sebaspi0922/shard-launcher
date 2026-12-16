@@ -30,7 +30,7 @@ use shard_ui::window::Shell;
 use shard_ui::{MainWindow, SettingsState};
 use slint::ComponentHandle;
 
-use comun::{by_label, click};
+use comun::{by_label, click, settle};
 
 struct NoActions;
 
@@ -121,6 +121,12 @@ impl App {
 
     fn abrir(&self) {
         self.settings.open();
+    }
+
+    /// Muestra la ventana: sin eso macOS no expone los botones accesibles.
+    fn mostrar(&self) {
+        self.ui.show().unwrap();
+        settle();
     }
 
     /// Entrega todo lo pendiente, en orden.
@@ -489,6 +495,7 @@ fn cierre_recordado_desde_el_dialogo() {
     unsafe { std::env::set_var("SHARD_TRAY", "1") };
     let a = app();
     let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    a.mostrar();
     assert_eq!(a.st().get_close_behavior(), 0);
     click(&by_label(&a.ui, "Cerrar"));
     assert!(a.ui.get_close_dialog_open());
@@ -510,6 +517,7 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     let visto = avisos.clone();
     a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
     let _shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    a.mostrar();
     a.edita(Campo::Discord, 0);
     assert!(!a.nucleo.disco.borrow().discord_rpc, "el primer guardado se escribió");
     // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
