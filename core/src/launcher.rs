@@ -240,7 +240,7 @@ mod tests {
                 let esperado = (n.min(64) as usize).max(1);
                 prop_assert_eq!(leido, esperado);
                 // Lo que se guarda tras otro cambio también va acotado.
-                let s = core.update_settings(|s| s.discord_rpc = false).await.unwrap();
+                let s = core.update_settings(|s| s.check_updates = false).await.unwrap();
                 prop_assert_eq!(s.max_concurrent_downloads, esperado);
                 prop_assert_eq!(en_disco(dir.path()).max_concurrent_downloads, esperado);
 
@@ -279,13 +279,13 @@ mod tests {
                 .await
                 .unwrap();
             let guardado = app
-                .update_settings(|s| s.discord_rpc = false)
+                .update_settings(|s| s.check_updates = false)
                 .await
                 .unwrap();
 
             let disco = en_disco(dir.path());
             assert_eq!(disco.default_memory_mb, 8192);
-            assert!(!disco.discord_rpc);
+            assert!(!disco.check_updates);
             // Lo que devuelve y lo que lee la app es lo que quedó en el disco.
             assert_eq!(guardado, disco);
             assert_eq!(app.settings().await, disco);
@@ -325,11 +325,11 @@ mod tests {
             // Leer y guardar dicen lo mismo: lo que vería un proceso nuevo, no la copia vieja.
             assert_eq!(app.settings().await, Settings::default());
             let guardado = app
-                .update_settings(|s| s.discord_rpc = false)
+                .update_settings(|s| s.check_updates = false)
                 .await
                 .unwrap();
             let esperado = Settings {
-                discord_rpc: false,
+                check_updates: false,
                 ..Settings::default()
             };
             assert_eq!(guardado, esperado);
@@ -344,7 +344,7 @@ mod tests {
             let app = abrir(dir.path()).await;
             let archivo = dir.path().join("settings.json");
             std::fs::write(&archivo, b"{ esto no es json").unwrap();
-            let r = app.update_settings(|s| s.discord_rpc = false).await;
+            let r = app.update_settings(|s| s.check_updates = false).await;
             assert!(r.is_err(), "debe avisar y no escribir encima");
             assert_eq!(std::fs::read(&archivo).unwrap(), b"{ esto no es json");
             // Lo último que se sabía sigue a la vista.
@@ -373,7 +373,7 @@ mod tests {
             if std::fs::read(&archivo).is_ok() {
                 return;
             }
-            let r = app.update_settings(|s| s.discord_rpc = false).await;
+            let r = app.update_settings(|s| s.check_updates = false).await;
             std::fs::set_permissions(&archivo, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert!(r.is_err(), "debe avisar y no escribir encima");
             assert_eq!(std::fs::read(&archivo).unwrap(), antes);
@@ -385,7 +385,6 @@ mod tests {
     #[derive(Debug, Clone)]
     enum Cambio {
         Memoria(u32),
-        Discord(bool),
         Actualizaciones(bool),
         Cierre(CloseBehavior),
         Idioma(Option<String>),
@@ -397,7 +396,6 @@ mod tests {
         fn aplica(&self, s: &mut Settings) {
             match self.clone() {
                 Cambio::Memoria(m) => s.default_memory_mb = m,
-                Cambio::Discord(b) => s.discord_rpc = b,
                 Cambio::Actualizaciones(b) => s.check_updates = b,
                 Cambio::Cierre(c) => s.close_behavior = c,
                 Cambio::Idioma(l) => s.language = l,
@@ -415,7 +413,6 @@ mod tests {
     fn cambio() -> impl Strategy<Value = Cambio> {
         prop_oneof![
             (512u32..65536).prop_map(Cambio::Memoria),
-            any::<bool>().prop_map(Cambio::Discord),
             any::<bool>().prop_map(Cambio::Actualizaciones),
             prop::sample::select(vec![
                 CloseBehavior::Ask,

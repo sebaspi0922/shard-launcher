@@ -18,7 +18,8 @@ fn view(s: &lcore::settings::Settings) -> SettingsView {
         default_memory_mb: s.default_memory_mb,
         default_jvm_args: s.default_jvm_args.clone(),
         max_concurrent_downloads: s.max_concurrent_downloads as u32,
-        discord_rpc: s.discord_rpc,
+        // Ajuste quitado del núcleo (no hacía nada); el campo sigue en el puente hasta el corte F7.
+        discord_rpc: false,
         check_updates: s.check_updates,
         msa_client_id_set: s.effective_msa_client_id().is_some(),
     }
@@ -47,7 +48,6 @@ pub async fn save_settings(settings: SettingsView) -> Result<SettingsView, Bridg
                 s.default_jvm_args = settings.default_jvm_args;
                 s.max_concurrent_downloads =
                     settings.max_concurrent_downloads.clamp(1, 64) as usize;
-                s.discord_rpc = settings.discord_rpc;
                 s.check_updates = settings.check_updates;
             })
             .await?;

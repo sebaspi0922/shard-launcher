@@ -34,7 +34,6 @@ pub struct Values {
     pub memory_mb: u32,
     pub jvm_args: Vec<String>,
     pub concurrency: u32,
-    pub discord: bool,
     pub check_updates: bool,
     /// Hay cliente de Azure para el login de Microsoft.
     pub msa_set: bool,
@@ -49,7 +48,6 @@ impl Values {
             memory_mb: s.default_memory_mb,
             jvm_args: s.default_jvm_args.clone(),
             concurrency: s.max_concurrent_downloads.min(u32::MAX as usize) as u32,
-            discord: s.discord_rpc,
             check_updates: s.check_updates,
             msa_set: s.effective_msa_client_id().is_some(),
         }
@@ -69,7 +67,6 @@ impl Values {
         set(self.memory_mb != other.memory_mb, Fields::MEMORY);
         set(self.jvm_args != other.jvm_args, Fields::JVM_ARGS);
         set(self.concurrency != other.concurrency, Fields::CONCURRENCY);
-        set(self.discord != other.discord, Fields::DISCORD);
         set(self.check_updates != other.check_updates, Fields::CHECK_UPDATES);
         f
     }
@@ -95,9 +92,6 @@ impl Values {
         }
         if fields.has(Fields::CONCURRENCY) {
             s.max_concurrent_downloads = self.concurrency.clamp(1, 64) as usize;
-        }
-        if fields.has(Fields::DISCORD) {
-            s.discord_rpc = self.discord;
         }
         if fields.has(Fields::CHECK_UPDATES) {
             s.check_updates = self.check_updates;
@@ -125,9 +119,6 @@ impl Values {
         if !keep.has(Fields::CONCURRENCY) {
             self.concurrency = disk.concurrency;
         }
-        if !keep.has(Fields::DISCORD) {
-            self.discord = disk.discord;
-        }
         if !keep.has(Fields::CHECK_UPDATES) {
             self.check_updates = disk.check_updates;
         }
@@ -147,7 +138,6 @@ impl Fields {
     pub const MEMORY: Self = Self(1 << 3);
     pub const JVM_ARGS: Self = Self(1 << 4);
     pub const CONCURRENCY: Self = Self(1 << 5);
-    pub const DISCORD: Self = Self(1 << 6);
     pub const CHECK_UPDATES: Self = Self(1 << 7);
     pub const ALL: Self = Self(0xFF);
 
@@ -357,7 +347,6 @@ impl Settings {
         on!(me, st, on_memory_changed, |s, mb| s.edit(true, |v| v.memory_mb = mb.max(0) as u32));
         on!(me, st, on_jvm_changed, |s, t| s.edit(true, |v| v.jvm_args = split_args(&t)));
         on!(me, st, on_concurrency_changed, |s, n| s.edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
-        on!(me, st, on_discord_changed, |s, b| s.edit(false, |v| v.discord = b));
         on!(me, st, on_auto_updates_changed, |s, b| s.edit(false, |v| v.check_updates = b));
         on!(me, st, on_autostart_changed, |s, b| {
             s.set_state(|st| st.set_autostart(b));
@@ -605,7 +594,6 @@ impl Settings {
             st.set_multiple_games(v.multiple);
             st.set_memory_mb(v.memory_mb.min(i32::MAX as u32) as i32);
             st.set_concurrency(v.concurrency.min(i32::MAX as u32) as i32);
-            st.set_discord(v.discord);
             st.set_auto_updates(v.check_updates);
             st.set_msa_configured(v.msa_set);
             st.set_state(LoadState::Ready);
