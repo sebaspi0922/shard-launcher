@@ -134,17 +134,21 @@ mod enlaces {
         (dirs, files)
     }
 
-    /// Contenido de los archivos que tiene que llevar el backup, sin recorrer como
-    /// él: la clausura de carpetas alcanzables desde la raíz (carpetas reales y
-    /// enlaces a carpetas fuera de `game/` que no sean un antecesor de la raíz) y
-    /// sus archivos (los enlaces a archivos, solo si apuntan dentro de `game/`).
-    /// Cada archivo del test tiene un contenido propio (su ruta), así que el
-    /// contenido lo identifica.
-    fn esperados(root: &Path) -> BTreeSet<Vec<u8>> {
+    /// Lo que tiene que llevar el backup, sin recorrer como él: la clausura de
+    /// carpetas alcanzables desde la raíz (carpetas reales y enlaces a carpetas fuera
+    /// de `game/` que no sean un antecesor de la raíz) y sus archivos (los enlaces a
+    /// archivos, solo si apuntan dentro de `game/`). Devuelve el contenido de todos
+    /// (cada archivo del test tiene uno propio, su ruta, así que lo identifica) y, de
+    /// los que se alcanzan sin pasar por un enlace a una carpeta, su nombre en el zip
+    /// (`game/…`) con su contenido. Los de dentro de una carpeta enlazada tienen el
+    /// nombre del enlace que la metió primero, y eso depende del orden del recorrido.
+    fn esperados(root: &Path) -> (BTreeSet<Vec<u8>>, BTreeMap<String, Vec<u8>>) {
         let mut vistas: HashSet<PathBuf> = HashSet::from([root.to_path_buf()]);
-        let mut pendientes = vec![root.to_path_buf()];
-        let mut archivos = BTreeSet::new();
-        while let Some(dir) = pendientes.pop() {
+        // Carpeta y su ruta relativa en `game/` (`None` si se llegó por un enlace).
+        let mut pendientes = vec![(root.to_path_buf(), Some(String::new()))];
+        let mut contenidos = BTreeSet::new();
+        let mut directos = BTreeMap::new();
+        while let Some((dir, prefijo)) = pendientes.pop() {
             for h in fs::read_dir(&dir).unwrap().flatten() {
                 let nombre = h.file_name().to_string_lossy().into_owned();
                 if (dir == root && EXCLUIDOS.contains(&nombre.as_str())) || nombre.ends_with(".tmp")
@@ -156,6 +160,13 @@ mod enlaces {
                     continue;
                 };
                 let es_enlace = fs::symlink_metadata(&p).unwrap().file_type().is_symlink();
+                let rel = prefijo.as_ref().map(|pre| {
+                    if pre.is_empty() {
+                        nombre.clone()
+                    } else {
+                        format!("{pre}/{nombre}")
+                    }
+                });
                 if meta.is_dir() {
                     let fuera = !destino.starts_with(root);
                     let siguiente = if es_enlace {
@@ -164,14 +175,34 @@ mod enlaces {
                         true
                     };
                     if siguiente && vistas.insert(destino.clone()) {
-                        pendientes.push(destino);
+                        // Un enlace a una carpeta ya no da nombres seguros.
+                        pendientes.push((destino, if es_enlace { None } else { rel }));
                     }
                 } else if meta.is_file() && (!es_enlace || destino.starts_with(root)) {
-                    archivos.insert(fs::read(&destino).unwrap());
+                    let contenido = fs::read(&destino).unwrap();
+                    if let Some(rel) = rel {
+                        directos.insert(format!("game/{rel}"), contenido.clone());
+                    }
+                    contenidos.insert(contenido);
                 }
             }
         }
-        archivos
+        (contenidos, directos)
+    }
+
+    /// El nombre del zip (`game/…`) no pasa por ningún enlace salvo, quizá, en el último
+    /// tramo: ya está en el disco con ese mismo nombre bajo `game`.
+    fn sin_enlaces_intermedios(game: &Path, nombre: &str) -> bool {
+        let rel = nombre.strip_prefix("game/").unwrap();
+        let segs: Vec<&str> = rel.split('/').collect();
+        let mut ruta = game.to_path_buf();
+        for s in &segs[..segs.len() - 1] {
+            ruta.push(s);
+            if fs::symlink_metadata(&ruta).map_or(true, |m| m.file_type().is_symlink()) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Lo que trae el zip del backup: nombre → contenido (`None` = carpeta).
@@ -324,12 +355,32 @@ mod enlaces {
                     .filter(|(n, _)| n.starts_with("game/"))
                     .filter_map(|(_, c)| c.clone())
                     .collect();
-                let esperado = esperados(&game);
+                let (esperado, directos) = esperados(&game);
                 for f in esperado.difference(&tiene) {
                     prop_assert!(false, "falta {}", String::from_utf8_lossy(f));
                 }
                 for f in tiene.difference(&esperado) {
                     prop_assert!(false, "sobra {}", String::from_utf8_lossy(f));
+                }
+
+                // Y con su nombre: lo de `game/` que no pasa por una carpeta enlazada (archivos
+                // reales y enlaces a archivos de dentro, que se guardan con el nombre del enlace)
+                // está con su contenido y el zip no trae más nombres de esos.
+                for (nombre, contenido) in &directos {
+                    prop_assert_eq!(
+                        zip.get(nombre),
+                        Some(&Some(contenido.clone())),
+                        "falta o difiere {}",
+                        nombre
+                    );
+                }
+                for (nombre, contenido) in &zip {
+                    if contenido.is_some()
+                        && nombre.starts_with("game/")
+                        && sin_enlaces_intermedios(&game, nombre)
+                    {
+                        prop_assert!(directos.contains_key(nombre), "sobra el nombre {}", nombre);
+                    }
                 }
 
                 // Los enlaces de `game/` (sus nombres se conocen): una carpeta de fuera
@@ -380,6 +431,41 @@ mod enlaces {
                 Ok(())
             })
             .unwrap();
+    }
+
+    /// Un enlace a un archivo de `game/` (fuera de las carpetas excluidas) entra con su
+    /// nombre, aunque su contenido ya esté en el zip por el archivo real.
+    #[test]
+    fn un_enlace_a_un_archivo_de_game_entra_con_su_nombre() {
+        let rt = runtime();
+        let datos = tempfile::tempdir().unwrap();
+        let core = rt.block_on(core(datos.path()));
+        let id = rt.block_on(instance(&core, "Enlace a archivo"));
+        let game = fs::canonicalize(core.instance_game_dir(&id).unwrap()).unwrap();
+        fs::create_dir_all(game.join("config")).unwrap();
+        fs::create_dir_all(game.join("otra")).unwrap();
+        fs::write(game.join("config/real.txt"), "contenido real").unwrap();
+        symlink(game.join("config/real.txt"), game.join("enlace.txt")).unwrap();
+        symlink("../config/real.txt", game.join("otra/relativo.txt")).unwrap();
+
+        let backup = rt
+            .block_on(core.create_backup(&id, BackupRequest::default()))
+            .unwrap();
+        let zip = leer_zip(
+            &datos
+                .path()
+                .join("backups")
+                .join(&id)
+                .join(format!("{}.zip", backup.id)),
+        );
+        let contenido = Some(b"contenido real".to_vec());
+        for nombre in [
+            "game/config/real.txt",
+            "game/enlace.txt",
+            "game/otra/relativo.txt",
+        ] {
+            assert_eq!(zip.get(nombre), Some(&contenido), "{nombre}");
+        }
     }
 }
 
