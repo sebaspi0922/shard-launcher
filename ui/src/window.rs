@@ -25,7 +25,9 @@ pub fn start_hidden(background: bool, first_run: bool, tray: impl FnOnce() -> bo
 }
 
 /// Lo que `pause_background` hace con un evento de winit: `Focused` y
-/// `Occluded` van al fondo animado; el resto no lo toca. En macOS el valor
+/// `Occluded` van al fondo animado, y el ratón, la rueda, el teclado y el
+/// tacto cuentan como entrada (sin ella el fondo se pausa a los 60 s); el
+/// resto no lo toca. En macOS el valor
 /// de `Focused` puede mentir (winit#4371): manda lo que dice la ventana
 /// (`has_focus`, que solo se consulta ahí y solo con `Focused`), y si no
 /// contesta, el del evento. Slint pregunta igual.
@@ -41,6 +43,13 @@ pub fn apply_window_event(
             a.set_focused(f);
         }
         Ev::Occluded(o) => a.set_occluded(*o),
+        Ev::CursorMoved { .. }
+        | Ev::CursorEntered { .. }
+        | Ev::MouseInput { .. }
+        | Ev::MouseWheel { .. }
+        | Ev::KeyboardInput { .. }
+        | Ev::Touch(_)
+        | Ev::Ime(_) => a.input(),
         _ => {}
     }
 }
