@@ -3665,6 +3665,7 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
 }
 
+mod dependencia_puesta_a_mano;
 mod doctor_dependencia_desactivada;
 mod hash_instalado;
 mod indice_huerfano;

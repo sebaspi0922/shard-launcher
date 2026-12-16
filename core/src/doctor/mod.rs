@@ -26,6 +26,7 @@ pub use fixes::FixAction;
 pub use identify::{Identification, IdentifiedFile, Origin};
 pub use metadata::{JarMeta, ModMeta};
 pub use resolve::PlannedChange;
+pub(crate) use resolve::read_jars;
 pub use rules::Evidence;
 
 use crate::instance::LoaderKind;
