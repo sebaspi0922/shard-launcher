@@ -6,7 +6,7 @@ use proptest::test_runner::TestRunner;
 
 use super::*;
 use crate::doctor::FixAction;
-use crate::instance::JavaSettings;
+use crate::instance::{GameVersion, JavaSettings, LoaderKind};
 use crate::launch::GameInfo;
 use crate::proptest_util::{config, weird_string};
 use crate::testutil::{core, instance};
@@ -563,6 +563,112 @@ fn restaurar_devuelve_los_ajustes_de_java() {
                 let esperado = if solo_mundos { &antes.java } else { &java0 };
                 prop_assert_eq!(&despues.java, esperado);
                 prop_assert_eq!(&despues.name, &antes.name);
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Restaurar devuelve la versión y el loader (siempre una pareja compatible)
+// ---------------------------------------------------------------------------
+
+fn loader() -> impl Strategy<Value = LoaderKind> {
+    prop::sample::select(vec![
+        LoaderKind::Vanilla,
+        LoaderKind::Fabric,
+        LoaderKind::Quilt,
+        LoaderKind::Forge,
+        LoaderKind::NeoForge,
+        LoaderKind::LabyMod,
+        LoaderKind::Custom,
+    ])
+}
+
+/// Cualquier combinación, válida o no: NeoForge con una versión de otro Minecraft, vanilla
+/// con versión de loader…
+fn juego() -> impl Strategy<Value = GameVersion> {
+    (
+        prop::sample::select(vec!["1.20.1", "1.21", "1.21.4", "26.1"]),
+        loader(),
+        prop::option::of(prop::sample::select(vec![
+            "0.16.9", "47.1.0", "21.4.5", "52.0.1",
+        ])),
+    )
+        .prop_map(|(mc, loader, v)| GameVersion {
+            mc: mc.into(),
+            loader,
+            loader_version: v.map(str::to_owned),
+        })
+}
+
+/// Con el `instance.json` de la copia con cualquier combinación y la instancia en otra:
+/// si la combinación es compatible, restaurar todo la devuelve; si no, falla con
+/// `InvalidInput` y no cambia nada (ni la instancia, ni `game/`, ni se hace copia previa).
+/// Restaurar solo los mundos nunca toca la versión. El resultado es siempre compatible.
+#[test]
+fn restaurar_deja_siempre_una_pareja_compatible() {
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = rt.block_on(core(tmp.path()));
+    TestRunner::new(config(24))
+        .run(
+            &(juego(), juego(), any::<bool>()),
+            |(guardada, actual, solo_mundos)| {
+                let id = rt.block_on(instance(&core, "Pruebas"));
+                let g = actual.clone();
+                // La instancia ya estaba en esa combinación: se guarda sin validar.
+                let mut inst = rt.block_on(core.get_instance(&id)).unwrap();
+                inst.game = g;
+                rt.block_on(core.save_instance(&inst)).unwrap();
+                let game_dir = core.instance_game_dir(&id).unwrap();
+                fs::create_dir_all(&game_dir).unwrap();
+                fs::write(game_dir.join("options.txt"), "actual").unwrap();
+
+                let dir = core.paths().backups_dir().join(&id);
+                fs::create_dir_all(&dir).unwrap();
+                let instance_json = serde_json::json!({"game": guardada}).to_string();
+                let zip = dir.join("backup-1700000000.zip");
+                let mut w = zip::ZipWriter::new(fs::File::create(&zip).unwrap());
+                for (nombre, cuerpo) in [
+                    ("instance.json", instance_json.as_str()),
+                    ("game/options.txt", "de la copia"),
+                    ("game/saves/Mundo/level.dat", "nbt"),
+                ] {
+                    w.start_file(nombre, SimpleFileOptions::default()).unwrap();
+                    w.write_all(cuerpo.as_bytes()).unwrap();
+                }
+                w.finish().unwrap();
+
+                let mode = if solo_mundos {
+                    RestoreMode::WorldsOnly
+                } else {
+                    RestoreMode::Full
+                };
+                let antes = rt.block_on(core.get_instance(&id)).unwrap();
+                let r = rt.block_on(core.restore_backup(&id, "backup-1700000000", mode));
+                let despues = rt.block_on(core.get_instance(&id)).unwrap();
+                let compatible = crate::loader::check_game(&guardada).is_ok();
+                if solo_mundos {
+                    prop_assert!(r.is_ok(), "{r:?}");
+                    prop_assert_eq!(&despues.game, &actual);
+                } else if compatible {
+                    prop_assert!(r.is_ok(), "{r:?}");
+                    prop_assert_eq!(&despues.game, &guardada);
+                    prop_assert!(crate::loader::check_game(&despues.game).is_ok());
+                    prop_assert_eq!(
+                        fs::read_to_string(game_dir.join("options.txt")).unwrap(),
+                        "de la copia"
+                    );
+                } else {
+                    prop_assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+                    prop_assert_eq!(&despues, &antes);
+                    prop_assert_eq!(
+                        fs::read_to_string(game_dir.join("options.txt")).unwrap(),
+                        "actual"
+                    );
+                    prop_assert_eq!(rt.block_on(core.list_backups(&id)).unwrap().len(), 1);
+                }
                 Ok(())
             },
         )

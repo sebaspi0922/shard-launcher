@@ -24,7 +24,7 @@ use zip::write::SimpleFileOptions;
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::{BackupSettings, JavaSettings};
+use crate::instance::{BackupSettings, GameVersion, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::{is_plain_relative, single_segment};
 use crate::{Error, Result};
@@ -102,8 +102,8 @@ pub struct RestoreReport {
     pub files: u64,
     /// Se aplicó el `content.json` del backup.
     pub content_restored: bool,
-    /// El backup traía `instance.json`: se aplican sus ajustes de Java y se
-    /// conserva el resto de ajustes actuales.
+    /// El backup traía `instance.json`: se aplican sus ajustes de Java y, si lo
+    /// trae, la versión de Minecraft y el loader; el resto de ajustes actuales se conserva.
     pub instance_settings_kept: bool,
     pub notes: Vec<String>,
 }
@@ -290,7 +290,9 @@ impl Core {
     ) -> Result<RestoreReport> {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
-        self.existing_backup_zip(&instance.id, backup_id).await?;
+        let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
+        // Antes de la copia de seguridad: si la versión guardada ya no vale, no se empieza.
+        self.backup_game(&zip, mode).await?;
         let safety = self
             .create_backup(
                 &instance.id,
@@ -323,6 +325,7 @@ impl Core {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
+        let game = self.backup_game(&zip, mode).await?;
         let job = RestoreJob {
             backup_id: backup_id.to_owned(),
             archive: zip.clone(),
@@ -334,10 +337,25 @@ impl Core {
         };
         let task_id = job.task_id;
         let report = match blocking(move || job.run(), &zip).await {
-            Ok((report, Some(java))) => self
-                .update_instance(&instance.id, |i| i.java = java)
+            Ok((mut report, Some(java))) => {
+                // La versión y el loader vuelven con los archivos: los mods de la copia no
+                // valen sobre otro Minecraft. `backup_game` ya los comprobó antes de extraer.
+                let game = game.filter(|g| *g != instance.game);
+                if let Some(g) = &game {
+                    report.notes.push(format!(
+                        "se restauran la versión de Minecraft y el loader del backup: {} {:?}",
+                        g.mc, g.loader
+                    ));
+                }
+                self.update_instance(&instance.id, |i| {
+                    i.java = java;
+                    if let Some(g) = game {
+                        i.game = g;
+                    }
+                })
                 .await
-                .map(|_| report),
+                .map(|_| report)
+            }
             Ok((report, None)) => Ok(report),
             Err(e) => Err(e),
         };
@@ -347,6 +365,28 @@ impl Core {
             message: report.as_ref().err().map(|e| e.to_string()),
         });
         report
+    }
+
+    /// La versión de Minecraft y el loader que guarda el `instance.json` de un backup
+    /// completo, ya comprobados contra el loader (I14). `None` si no restaura ajustes
+    /// (solo mundos, formato de Roxy) o la copia no trae ese dato. Si la combinación
+    /// guardada ya no vale, falla antes de tocar nada.
+    async fn backup_game(&self, zip: &Path, mode: RestoreMode) -> Result<Option<GameVersion>> {
+        if mode != RestoreMode::Full {
+            return Ok(None);
+        }
+        let path = zip.to_owned();
+        let Some(game) = blocking(move || read_backup_game(&path), zip).await? else {
+            return Ok(None);
+        };
+        match self.validate_game(&game).await {
+            Ok(()) => Ok(Some(game)),
+            Err(Error::InvalidInput(e)) => Err(Error::InvalidInput(format!(
+                "la versión guardada en el backup ({} {:?}) ya no es válida: {e}; no se restaura nada",
+                game.mc, game.loader
+            ))),
+            Err(e) => Err(e),
+        }
     }
 
     /// El zip de un backup, o `no_backup` si no está en disco.
@@ -1107,7 +1147,7 @@ impl RestoreJob {
             (BackupLayout::Current, RestoreMode::Full) => {
                 if java.is_some() {
                     notes.push(
-                        "se restauran los ajustes de Java del backup; el resto de ajustes de la instancia se conserva"
+                        "se restauran los ajustes de Java (y la versión y el loader) del backup; el resto de ajustes de la instancia se conserva"
                             .into(),
                     );
                 }
@@ -1190,6 +1230,41 @@ fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
             dst.display()
         ));
     }
+}
+
+/// El `game` del `instance.json` de un backup en formato nuevo; `None` si no hay
+/// `instance.json`, no trae `game` o no se puede leer (se queda lo actual).
+fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
+    #[derive(Deserialize)]
+    struct OnlyGame {
+        #[serde(default)]
+        game: Option<GameVersion>,
+    }
+    let file = fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| zip_error(archive, e))?;
+    let mut nuevo = false;
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i).map_err(|e| zip_error(archive, e))?;
+        nuevo |= entry
+            .enclosed_name()
+            .is_some_and(|r| path_to_slash(&r).split('/').next() == Some("game"));
+    }
+    if !nuevo {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    match zip.by_name("instance.json") {
+        Ok(mut entry) => {
+            entry
+                .read_to_end(&mut buf)
+                .map_err(|e| Error::io(archive, e))?;
+        }
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(zip_error(archive, e)),
+    }
+    Ok(serde_json::from_slice::<OnlyGame>(&buf)
+        .ok()
+        .and_then(|o| o.game))
 }
 
 /// El bloque `java` de un `instance.json`.
@@ -1654,6 +1729,153 @@ mod tests {
         assert_eq!(inst.java.memory_mb, Some(3072));
         // El resto de ajustes sigue siendo el actual.
         assert_eq!(inst.name, "Renombrada");
+    }
+
+    fn game(mc: &str, loader: LoaderKind, lv: Option<&str>) -> GameVersion {
+        GameVersion {
+            mc: mc.into(),
+            loader,
+            loader_version: lv.map(str::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn restaurar_devuelve_la_version_y_el_loader() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let vieja = game("1.20.1", LoaderKind::Fabric, Some("0.15.11"));
+        let v = vieja.clone();
+        core.update_instance(&id, move |i| i.game = v)
+            .await
+            .unwrap();
+        let gamedir = core.instance_game_dir(&id).unwrap();
+        put(&gamedir.join("mods/viejo.jar"), "jar");
+        let backup = core
+            .create_backup(
+                &id,
+                BackupRequest {
+                    label: Some("Antes de cambiar desde 1.20.1 · Fabric".into()),
+                    ..BackupRequest::default()
+                },
+            )
+            .await
+            .unwrap();
+        core.update_instance(&id, |i| i.game = game("1.21.4", LoaderKind::Fabric, None))
+            .await
+            .unwrap();
+
+        core.restore_backup(&id, &backup.id, RestoreMode::Full)
+            .await
+            .unwrap();
+        let inst = core.get_instance(&id).await.unwrap();
+        assert_eq!(inst.game, vieja);
+        assert!(gamedir.join("mods/viejo.jar").exists());
+    }
+
+    #[tokio::test]
+    async fn restaurar_solo_mundos_no_toca_la_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        put(
+            &core
+                .instance_game_dir(&id)
+                .unwrap()
+                .join("saves/Mundo/level.dat"),
+            "nbt",
+        );
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        let nueva = game("1.21.4", LoaderKind::Fabric, None);
+        let n = nueva.clone();
+        core.update_instance(&id, move |i| i.game = n)
+            .await
+            .unwrap();
+
+        core.restore_backup(&id, &backup.id, RestoreMode::WorldsOnly)
+            .await
+            .unwrap();
+        assert_eq!(core.get_instance(&id).await.unwrap().game, nueva);
+    }
+
+    #[tokio::test]
+    async fn restaurar_una_copia_sin_version_deja_la_actual() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let nueva = game("1.21.4", LoaderKind::Fabric, None);
+        let n = nueva.clone();
+        core.update_instance(&id, move |i| i.game = n)
+            .await
+            .unwrap();
+        let dir = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        write_zip(
+            &dir.join("backup-1700000000.zip"),
+            &[
+                ("instance.json", r#"{"java":{"memory_mb":3072}}"#),
+                ("game/", ""),
+                ("game/options.txt", "fov:90"),
+            ],
+        );
+
+        core.restore_backup(&id, "backup-1700000000", RestoreMode::Full)
+            .await
+            .unwrap();
+        let inst = core.get_instance(&id).await.unwrap();
+        assert_eq!(inst.game, nueva);
+        assert_eq!(inst.java.memory_mb, Some(3072));
+        assert!(
+            core.instance_game_dir(&id)
+                .unwrap()
+                .join("options.txt")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn restaurar_una_combinacion_no_valida_falla_sin_tocar_nada() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let gamedir = core.instance_game_dir(&id).unwrap();
+        put(&gamedir.join("options.txt"), "actual");
+        let dir = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        // NeoForge 47.x no es de Minecraft 1.21.4.
+        write_zip(
+            &dir.join("backup-1700000000.zip"),
+            &[
+                (
+                    "instance.json",
+                    r#"{"game":{"mc":"1.21.4","loader":"neoforge","loader_version":"47.1.0"},"java":{"memory_mb":3072}}"#,
+                ),
+                ("game/", ""),
+                ("game/options.txt", "de la copia"),
+            ],
+        );
+        let antes = core.get_instance(&id).await.unwrap();
+
+        for sin_copia in [false, true] {
+            let r = if sin_copia {
+                core.restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
+                    .await
+            } else {
+                core.restore_backup(&id, "backup-1700000000", RestoreMode::Full)
+                    .await
+            };
+            assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+        }
+        assert_eq!(core.get_instance(&id).await.unwrap(), antes);
+        assert_eq!(
+            fs::read_to_string(gamedir.join("options.txt")).unwrap(),
+            "actual"
+        );
+        // Ni siquiera la copia de seguridad: no se llegó a empezar.
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
     }
 
     #[tokio::test]
