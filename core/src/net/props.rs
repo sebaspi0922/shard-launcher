@@ -410,37 +410,38 @@ proptest! {
 }
 
 /// En el borde: un JSON de justo `TOPE_CUERPO` bytes se lee y uno de un byte
-/// más no (por el cuerpo, sin mirar `content-length`).
+/// más no. Sin `content-length` (servidor a mano, `/relleno`), así que el
+/// corte lo decide la lectura por trozos; con `content-length` (wiremock), la
+/// cabecera ya basta para rechazar el de un byte más.
 #[test]
 fn el_tope_es_exacto() {
     let dir = tempfile::tempdir().unwrap();
-    let relleno = |n: u64| {
-        let mut v = vec![b' '; n as usize];
-        v[0] = b'[';
-        v[n as usize - 1] = b']';
-        v
-    };
-    let (justo, pasado) = rt().block_on(async {
-        let server = MockServer::start().await;
-        for (ruta, n) in [("/justo", TOPE_CUERPO), ("/pasado", TOPE_CUERPO + 1)] {
-            Mock::given(method("GET"))
-                .and(wiremock::matchers::path(ruta))
-                .respond_with(ResponseTemplate::new(200).set_body_bytes(relleno(n)))
-                .mount(&server)
-                .await;
-        }
+    let (justo, pasado, pasado_anunciado) = rt().block_on(async {
+        let srv = servidor().await;
         let http = Http::new(dir.path().join("cache"), false).with_retry(politica(1));
         let justo = http
-            .get_json::<Vec<u32>>(&format!("{}/justo", server.uri()))
+            .get_json::<Vec<u32>>(&srv.url(&format!("/relleno/{TOPE_CUERPO}")))
             .await;
         let pasado = http
-            .get_json::<Vec<u32>>(&format!("{}/pasado", server.uri()))
+            .get_json::<Vec<u32>>(&srv.url(&format!("/relleno/{}", TOPE_CUERPO + 1)))
             .await;
-        (justo, pasado)
+        let server = MockServer::start().await;
+        let mut v = vec![b' '; (TOPE_CUERPO + 1) as usize];
+        v[0] = b'[';
+        *v.last_mut().unwrap() = b']';
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(v))
+            .mount(&server)
+            .await;
+        let pasado_anunciado = http
+            .get_json::<Vec<u32>>(&format!("{}/x", server.uri()))
+            .await;
+        (justo, pasado, pasado_anunciado)
     });
     assert_eq!(justo.unwrap(), Vec::<u32>::new());
-    let err = pasado.unwrap_err();
-    assert_eq!(err.kind(), "invalid_input", "{err}");
+    for err in [pasado.unwrap_err(), pasado_anunciado.unwrap_err()] {
+        assert_eq!(err.kind(), "invalid_input", "{err}");
+    }
 }
 
 /// Un JSON con BOM inicial se sigue leyendo (como antes con `Response::text`).
