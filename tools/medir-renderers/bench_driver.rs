@@ -83,6 +83,7 @@ enum Step {
     Open(String),
     Close,
     Tab(InstanceTab),
+    /// Simula llegar al final de la lista de Contenido (`ContentState.scrolled`).
     LoadMore,
     /// Texto con una pulsación por carácter; `Key::Backspace` entra por `Key`.
     Type(String),
@@ -411,7 +412,8 @@ fn run(w: slint::Weak<MainWindow>, steps: Rc<Vec<Step>>, mut i: usize, base: Rc<
             Step::Open(id) => shard_ui::instance::with(|d| d.open(&id, None)),
             Step::Close => ui.global::<InstanceState>().invoke_close(),
             Step::Tab(tab) => ui.global::<InstanceState>().invoke_select_tab(tab),
-            Step::LoadMore => ui.global::<ContentState>().invoke_load_more(),
+            // 0 px por debajo de lo visible (< `LOAD_MORE_PX`): pide la página siguiente.
+            Step::LoadMore => ui.global::<ContentState>().invoke_scrolled(0.0),
             Step::Type(text) => {
                 for c in text.chars() {
                     key_event(win, c.to_string().into());
