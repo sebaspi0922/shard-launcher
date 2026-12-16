@@ -868,8 +868,7 @@ impl Core {
     /// puso ahí `delete_instance` y cuándo, así que caduca igual. Lo que no tenga ese nombre
     /// no se sabe de dónde salió y no se toca.
     ///
-    /// Pendiente: todavía no la llama nadie fuera de los tests, así que hoy la papelera no
-    /// caduca sola. Falta conectarla (al arrancar el Core o la app).
+    /// La app la llama al abrir (`Backend::schedule_maintenance`, en shard-ui).
     pub async fn purge_expired_trash(&self) -> Result<usize> {
         let dir = self.paths().trash_dir();
         let mut entries = match tokio::fs::read_dir(&dir).await {

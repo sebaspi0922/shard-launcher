@@ -20,6 +20,20 @@ fn http(c: &mut Criterion) {
             http
         });
     });
+    // Lo mismo con red (el caso real de la UI): carga los certificados.
+    g.bench_function("http_new_y_client_con_red", |b| {
+        b.iter(|| {
+            let http = Http::new(dir.path().join("cache"), false);
+            http.client().map(|_| ()).unwrap();
+            http
+        });
+    });
+    // Lo que paga la primera petición si el cliente ya se precalentó.
+    g.bench_function("client_ya_construido", |b| {
+        let http = Http::new(dir.path().join("cache"), false);
+        http.client().map(|_| ()).unwrap();
+        b.iter(|| http.client().map(|_| ()).unwrap());
+    });
     g.finish();
 }
 

@@ -163,6 +163,7 @@ Raíz `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows
   settings.json            ajustes globales (idioma, tema, cierre, memoria y JVM por defecto, rpc…)
   accounts.json            cuentas: uuid, nombre, tipo (msa|offline), skin en caché, cuenta activa. Sin tokens
   servers.json             servidores rápidos
+  update-installed.json    última versión que el actualizador dejó en el AppImage, con su ruta y fecha: no baja de versión entre procesos
   cache/http/              respuestas JSON con metadatos de caché
   cache/java-probe.json    versión de cada Java ya sondeada, con la huella de sus archivos
   versions/<id>/<id>.json  JSON de versión tal cual (Mojang, perfiles de loaders, instaladores)
