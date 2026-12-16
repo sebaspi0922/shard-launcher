@@ -498,18 +498,15 @@ async fn servir_cualquier_pack(server: &MockServer) {
         .await;
 }
 
-/// En qué servidor (otro puerto) está cada ruta: en el primero, en el segundo o en
-/// los dos, con el mismo pack. En el último caso son dos URL con la misma ruta y query
-/// que solo se distinguen por el puerto.
-#[derive(Debug, Clone, Copy)]
-enum Donde {
-    Primero,
-    Segundo,
-    Ambos,
-}
+/// Orígenes de una misma ruta, con el mismo pack: el primer servidor por `127.0.0.1`,
+/// ese mismo servidor por `localhost` (mismo puerto, otro host) y un segundo servidor
+/// por `127.0.0.1` (otro puerto, mismo host). Cada ruta está en un subconjunto no
+/// vacío, de modo que hay URL con la misma ruta y query que solo se distinguen por el
+/// host, o solo por el puerto.
+const ORIGENES: usize = 3;
 
-fn donde() -> impl Strategy<Value = Donde> {
-    prop::sample::select(&[Donde::Primero, Donde::Segundo, Donde::Ambos][..])
+fn origenes() -> impl Strategy<Value = u8> {
+    1u8..(1 << ORIGENES)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -522,7 +519,7 @@ enum Paso {
 /// Con cualquier secuencia de vistas previas e instalaciones de varias URL (que
 /// pueden acabar en el mismo nombre de archivo en carpetas distintas, distinguirse
 /// solo por la query, como las firmadas con `?token=`, o tener la misma ruta y query
-/// en dos servidores de otro puerto): cada URL entera se baja una sola vez mientras no
+/// con otro host o con otro puerto): cada URL entera se baja una sola vez mientras no
 /// se instale, y lo instalado no deja nada en la caché. Antes de la secuencia se ve la
 /// vista previa de todas, para que las URL que comparten nombre final convivan
 /// siempre en la caché. Las peticiones se suman en los dos servidores.
@@ -531,11 +528,11 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
     let rt = runtime();
     let estrategia = (
         urls(),
-        prop::collection::vec(donde(), 36),
-        prop::collection::vec((0usize..72, any::<bool>()), 1..9),
+        prop::collection::vec(origenes(), 36),
+        prop::collection::vec((0usize..108, any::<bool>()), 1..9),
     );
     TestRunner::new(config(16))
-        .run(&estrategia, |(rutas, dondes, pasos)| {
+        .run(&estrategia, |(rutas, mascaras, pasos)| {
             let (env, otro) = rt.block_on(async {
                 let env = env().await;
                 let otro = MockServer::start().await;
@@ -543,14 +540,18 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
                 servir_cualquier_pack(&otro).await;
                 (env, otro)
             });
-            let (uri1, uri2) = (env.server.uri(), otro.uri());
+            let uri1 = env.server.uri();
+            let origenes = [
+                uri1.clone(),
+                uri1.replace("127.0.0.1", "localhost"),
+                otro.uri(),
+            ];
             let mut urls = Vec::new();
-            for (ruta, donde) in rutas.iter().zip(&dondes) {
-                if !matches!(donde, Donde::Segundo) {
-                    urls.push(format!("{uri1}{ruta}"));
-                }
-                if !matches!(donde, Donde::Primero) {
-                    urls.push(format!("{uri2}{ruta}"));
+            for (ruta, mascara) in rutas.iter().zip(&mascaras) {
+                for (i, origen) in origenes.iter().enumerate() {
+                    if mascara & (1 << i) != 0 {
+                        urls.push(format!("{origen}{ruta}"));
+                    }
                 }
             }
             let mut todos: Vec<Paso> = (0..urls.len()).map(Paso::VistaPrevia).collect();
