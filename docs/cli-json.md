@@ -282,8 +282,9 @@ aviso. Con `--offline` y el manifiesto de la caché, una versión posterior a la
 El loader tiene que ser compatible con la versión de Minecraft, si no sale
 `invalid_input` y no se guarda nada: vanilla no lleva `--loader-version` y una
 compilación de NeoForge es de su Minecraft (`21.1.x` es de 1.21.1). Forge se
-comprueba contra la lista de versiones si ya está en caché (sin red; sin lista no
-se rechaza nada). Con
+comprueba contra la lista de versiones: la de la caché y, si la versión no está o
+no hay lista, con red la pide antes de rechazar (sin red, o si la lista no llega,
+no se rechaza nada). Con
 `instance set mc` en Forge o NeoForge se suelta la versión del loader (queda «la
 más reciente»; `instance set loader` también la suelta). `instance set loader
 horizon` se rechaza (la build fija la versión): usa `horizon create`.

@@ -593,6 +593,74 @@ async fn un_forge_recien_publicado_no_se_rechaza_con_la_cache_reciente() {
     core2.create_instance(nueva("99.9.9")).await.unwrap();
 }
 
+#[tokio::test]
+async fn sin_lista_en_cache_y_con_red_se_pide_antes_de_crear() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    super::forge::maven_de_prueba(&server.uri());
+    Mock::given(method("GET"))
+        .and(path("/net/minecraftforge/forge/maven-metadata.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(lista_de_forge(&["1.20.1-47.1.0", "1.21.4-54.0.0"])),
+        )
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir_con_red(dir.path()).await;
+    let nueva = |v: &str| NewInstance {
+        name: "pack".into(),
+        game: forge("1.21.4", v),
+    };
+
+    // Sin copia en caché: `{1.21.4, Forge 47.1.0}` es de 1.20.1 y se rechaza al crear.
+    let err = core.create_instance(nueva("47.1.0")).await.unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(err.to_string().contains("47.1.0"), "{err}");
+    assert!(core.list_instances().await.unwrap().is_empty());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    // La lista quedó en caché: una versión válida se crea sin pedir otra vez.
+    core.create_instance(nueva("54.0.0")).await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    // Cambiar de loader a Forge con una versión de otra mc tampoco se guarda.
+    let vanilla = core
+        .create_instance(NewInstance {
+            name: "otra".into(),
+            game: GameVersion {
+                mc: "1.21.4".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+            },
+        })
+        .await
+        .unwrap();
+    let err = aplicar(&core, &vanilla.id, Cambio::Juego(forge("1.21.4", "47.1.0")))
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+}
+
+#[tokio::test]
+async fn sin_lista_en_cache_y_sin_datos_de_la_red_se_crea_como_antes() {
+    use wiremock::MockServer;
+
+    // Con red pero sin lista (el servidor da 404) no hay con qué comparar: no se rechaza.
+    let roto = MockServer::start().await;
+    super::forge::maven_de_prueba(&roto.uri());
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir_con_red(dir.path()).await;
+    core.create_instance(NewInstance {
+        name: "pack".into(),
+        game: forge("1.21.4", "47.1.0"),
+    })
+    .await
+    .unwrap();
+}
+
 /// Perfiles de Fabric y Quilt con un `id` ajeno: nunca pisan otra versión instalada.
 mod perfil_con_otro_id {
     use super::*;
