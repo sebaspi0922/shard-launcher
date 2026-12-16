@@ -64,7 +64,8 @@ fn arranque_oculto_es_la_conjuncion_en_las_8_combinaciones() {
 
 /// La función se prueba arriba; aquí, que `main` oculta la ventana por ella
 /// y no por su propia condición: la condición del `if` es exactamente la
-/// llamada (sin `args.background ||`, sin `!`, sin otra cosa alrededor).
+/// llamada (sin `args.background ||`, sin `!`, sin otra cosa alrededor), se
+/// escriba la ruta como se escriba.
 #[test]
 fn main_oculta_la_ventana_con_start_hidden() {
     let main = main_rs();
@@ -80,13 +81,17 @@ fn main_oculta_la_ventana_con_start_hidden() {
         .expect("el `if` de `to_background` no abre bloque");
     // Sin espacios ni saltos y sin la coma final que pone rustfmt al partir
     // la llamada en líneas.
+    // Tampoco importa cómo se escriba la ruta (`shard_ui::window::start_hidden`,
+    // `window::start_hidden` o un `use`): se quita antes de comparar.
     let condicion: String = antes[si + 3..si + hasta]
         .split_whitespace()
         .collect::<String>()
-        .replace(",)", ")");
+        .replace(",)", ")")
+        .replace("shard_ui::", "")
+        .replace("window::", "");
     assert_eq!(
         condicion,
-        "shard_ui::window::start_hidden(args.background,first_run,shard_ui::window::tray_host_available)",
+        "start_hidden(args.background,first_run,tray_host_available)",
         "la condición de ocultar ya no es solo `start_hidden(args.background, first_run, tray_host_available)`"
     );
 }
@@ -419,34 +424,8 @@ fn sin_error_real_sale_el_generico_de_entrada_y_salida() {
     }
 }
 
-/// Una carpeta de datos que es un archivo: `Core::open` falla de verdad y la
-/// UI enseña ese motivo (con la ruta), no el aviso genérico.
-#[test]
-fn una_carpeta_de_datos_imposible_enseña_su_motivo() {
-    let tmp = tempfile::tempdir().unwrap();
-    let archivo = tmp.path().join("datos");
-    std::fs::write(&archivo, b"no soy una carpeta").unwrap();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let Err(e) = rt.block_on(lcore::Core::open(lcore::Options {
-        data_dir: Some(archivo.clone()),
-        ..Default::default()
-    })) else {
-        panic!("Core::open abrió un archivo como carpeta de datos")
-    };
-    let real = Failure::new("es", &e);
-    let visto = Failure::without_core(Some(&real), "es");
-    assert_eq!(visto, real);
-    assert_ne!(
-        visto,
-        Failure::without_core(None, "es"),
-        "se ve el aviso genérico y no «{}»",
-        real.detail
-    );
-}
-
+/// (Que un `Core::open` fallido de verdad dé un error con su motivo ya lo prueba
+/// `propiedades_textos.rs`; aquí solo el cableado.)
 /// Las dos ramas de `main` sin núcleo (la página de Ajustes y Inicio) pasan el
 /// error que dejó `Core::open`; con `None` siempre saldría el genérico.
 #[test]
