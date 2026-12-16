@@ -17,6 +17,7 @@ use lcore::java::JavaSource;
 use lcore::settings::CloseBehavior;
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
+use crate::appearance::color;
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::prefs::{AccentMode, UiPrefs};
@@ -105,25 +106,6 @@ pub const DIM_MAX: f64 = 0.85;
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 pub const PREFS_DEBOUNCE: Duration = Duration::from_millis(400);
 
-/// `formatBytes` de format.dart.
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    let b = bytes as f64;
-    let one = |v: f64| {
-        let t = (v * 10.0).round() / 10.0;
-        let s = if t.fract() == 0.0 { format!("{}", t as u64) } else { format!("{t:.1}") };
-        s.replace('.', i18n::decimal(lang))
-    };
-    if b < 1024.0 {
-        format!("{bytes} B")
-    } else if b < 1024.0 * 1024.0 {
-        format!("{} KB", (b / 1024.0).round() as u64)
-    } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{} MB", one(b / (1024.0 * 1024.0)))
-    } else {
-        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
-    }
-}
-
 /// Lo que Ajustes pide fuera de la UI.
 pub trait SettingsActions {
     /// Ajustes del núcleo → [`Settings::loaded`] con el mismo `req`.
@@ -132,8 +114,9 @@ pub trait SettingsActions {
     fn save(&self, values: &Values, seq: u64);
     /// → [`Settings::java_listed`].
     fn list_java(&self);
-    /// → [`Settings::java_installed`].
-    fn install_java(&self, major: u32);
+    /// → [`Settings::java_installed`]. Los eventos de progreso de esta
+    /// instalación llevan `task_id` (de `lcore::install::next_task_id`).
+    fn install_java(&self, major: u32, task_id: u64);
     /// ¿Hay autoarranque en este sistema?
     fn autostart_supported(&self) -> bool {
         true
@@ -161,19 +144,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de Ajustes.
 pub fn post(f: impl FnOnce(&Rc<Settings>) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&SETTINGS, f);
 }
 
 /// `f` con el controlador, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&Rc<Settings>)) {
-    SETTINGS.with(|c| {
-        if let Some(s) = c.borrow().as_ref() {
-            f(s);
-        }
-    })
+    crate::slot::with_slot(&SETTINGS, f);
 }
 
 /// Aviso de cambio de `close_behavior` (la ventana lo aplica).
@@ -198,6 +174,8 @@ pub struct Settings {
     prefs_timer: slint::Timer,
     java: RefCell<Option<Result<Vec<Java>, Failure>>>,
     installing: Cell<Option<u32>>,
+    /// Tarea de la instalación en curso: solo su progreso es el de Ajustes.
+    java_task: Cell<u64>,
     /// Progreso de la instalación de Java (hecho, total) en bytes.
     java_progress: Cell<(u64, u64)>,
     styles: RefCell<Vec<StyleCard>>,
@@ -205,10 +183,6 @@ pub struct Settings {
     javas: Rc<VecModel<JavaItem>>,
     installs: Rc<VecModel<JavaInstallItem>>,
     close_listeners: RefCell<Vec<CloseListener>>,
-}
-
-fn argb(c: u32) -> slint::Color {
-    slint::Color::from_argb_encoded(c)
 }
 
 impl Settings {
@@ -237,6 +211,7 @@ impl Settings {
             prefs_timer: slint::Timer::default(),
             java: RefCell::default(),
             installing: Cell::new(None),
+            java_task: Cell::new(0),
             java_progress: Cell::new((0, 0)),
             styles: RefCell::default(),
             image_thumb: RefCell::default(),
@@ -248,65 +223,55 @@ impl Settings {
         let st = ui.global::<SettingsState>();
         st.set_javas(ModelRc::from(me.javas.clone()));
         st.set_installs(ModelRc::from(me.installs.clone()));
-        st.set_presets(ModelRc::new(VecModel::from(ACCENT_PRESETS.iter().map(|c| argb(*c)).collect::<Vec<_>>())));
+        st.set_presets(ModelRc::new(VecModel::from(ACCENT_PRESETS.iter().map(|c| color(*c)).collect::<Vec<_>>())));
         st.set_total_mb(total_mb.min(i32::MAX as u64) as i32);
         st.set_data_dir(data_dir.into());
         st.set_core_version(core_version.into());
         st.set_autostart_supported(me.actions.autostart_supported());
 
-        macro_rules! on {
-            ($set:ident, | $s:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($s) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_language_changed, |s, i| s.edit(false, |v| {
+        on!(me, st, on_language_changed, |s, i| s.edit(false, |v| {
             v.language = match i {
                 1 => Some("es".into()),
                 2 => Some("en".into()),
                 _ => None,
             }
         }));
-        on!(on_close_changed, |s, i| s.edit(false, |v| {
+        on!(me, st, on_close_changed, |s, i| s.edit(false, |v| {
             v.close = match i {
                 1 => CloseBehavior::Tray,
                 2 => CloseBehavior::Quit,
                 _ => CloseBehavior::Ask,
             }
         }));
-        on!(on_multiple_changed, |s, b| s.edit(false, |v| v.multiple = b));
-        on!(on_memory_changed, |s, mb| s.edit(true, |v| v.memory_mb = mb.max(0) as u32));
-        on!(on_jvm_changed, |s, t| s.edit(true, |v| v.jvm_args = split_args(&t)));
-        on!(on_concurrency_changed, |s, n| s.edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
-        on!(on_discord_changed, |s, b| s.edit(false, |v| v.discord = b));
-        on!(on_auto_updates_changed, |s, b| s.edit(false, |v| v.check_updates = b));
-        on!(on_autostart_changed, |s, b| {
+        on!(me, st, on_multiple_changed, |s, b| s.edit(false, |v| v.multiple = b));
+        on!(me, st, on_memory_changed, |s, mb| s.edit(true, |v| v.memory_mb = mb.max(0) as u32));
+        on!(me, st, on_jvm_changed, |s, t| s.edit(true, |v| v.jvm_args = split_args(&t)));
+        on!(me, st, on_concurrency_changed, |s, n| s.edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
+        on!(me, st, on_discord_changed, |s, b| s.edit(false, |v| v.discord = b));
+        on!(me, st, on_auto_updates_changed, |s, b| s.edit(false, |v| v.check_updates = b));
+        on!(me, st, on_autostart_changed, |s, b| {
             s.set_state(|st| st.set_autostart(b));
             s.actions.set_autostart(b);
         });
 
-        on!(on_style_changed, |s, i| s.prefs(false, |p| p.style = Style::ALL[(i.clamp(0, 3)) as usize]));
-        on!(on_background_style, |s| s.prefs(false, |p| p.background_image = false));
-        on!(on_background_image, |s| s.prefs(false, |p| p.background_image = true));
-        on!(on_pick_image, |s| s.actions.pick_background());
-        on!(on_accent_style, |s| s.prefs(false, |p| p.accent = AccentMode::Style));
-        on!(on_accent_auto, |s| s.prefs(false, |p| p.accent = AccentMode::Auto));
-        on!(on_accent_preset, |s, i| s.prefs(false, |p| {
+        on!(me, st, on_style_changed, |s, i| s.prefs(false, |p| p.style = Style::ALL[(i.clamp(0, 3)) as usize]));
+        on!(me, st, on_background_style, |s| s.prefs(false, |p| p.background_image = false));
+        on!(me, st, on_background_image, |s| s.prefs(false, |p| p.background_image = true));
+        on!(me, st, on_pick_image, |s| s.actions.pick_background());
+        on!(me, st, on_accent_style, |s| s.prefs(false, |p| p.accent = AccentMode::Style));
+        on!(me, st, on_accent_auto, |s| s.prefs(false, |p| p.accent = AccentMode::Auto));
+        on!(me, st, on_accent_preset, |s, i| s.prefs(false, |p| {
             p.accent = AccentMode::Preset;
             p.accent_preset = ACCENT_PRESETS[(i.clamp(0, 7)) as usize];
         }));
-        on!(on_blur_changed, |s, x| s.prefs(true, |p| p.blur = (x as f64).clamp(0.0, 1.0) * BLUR_MAX));
-        on!(on_dim_changed, |s, x| s.prefs(true, |p| p.dim = (x as f64).clamp(0.0, 1.0) * DIM_MAX));
-        on!(on_performance_changed, |s, b| s.prefs(false, |p| p.performance = b));
+        on!(me, st, on_blur_changed, |s, x| s.prefs(true, |p| p.blur = (x as f64).clamp(0.0, 1.0) * BLUR_MAX));
+        on!(me, st, on_dim_changed, |s, x| s.prefs(true, |p| p.dim = (x as f64).clamp(0.0, 1.0) * DIM_MAX));
+        on!(me, st, on_performance_changed, |s, b| s.prefs(false, |p| p.performance = b));
 
-        on!(on_java_rescan, |s| s.rescan_java());
-        on!(on_java_install, |s, major| s.install_java(major.max(0) as u32));
-        on!(on_check_updates, |s| s.actions.check_update());
-        on!(on_copy_data_dir, |s| {
+        on!(me, st, on_java_rescan, |s| s.rescan_java());
+        on!(me, st, on_java_install, |s, major| s.install_java(major.max(0) as u32));
+        on!(me, st, on_check_updates, |s| s.actions.check_update());
+        on!(me, st, on_copy_data_dir, |s| {
             let dir = s.ui.upgrade().map(|u| u.global::<SettingsState>().get_data_dir().to_string()).unwrap_or_default();
             if s.actions.copy_text(&dir) {
                 s.toast(&i18n::text(&s.shell.lang(), "copied"), false);
@@ -576,12 +541,18 @@ impl Settings {
         }
         self.installing.set(Some(major));
         self.java_progress.set((0, 0));
+        // Los lanzamientos también descargan Java con la etapa «java»: la
+        // tarea se reserva antes para que no se atribuya a ninguno.
+        let task = lcore::install::next_task_id();
+        self.java_task.set(task);
+        self.shell.model.borrow_mut().launches.foreign_task(task);
         self.refresh_java();
-        self.actions.install_java(major);
+        self.actions.install_java(major, task);
     }
 
     pub fn java_installed(&self, major: u32, r: Result<Java, Failure>) {
         self.installing.set(None);
+        self.shell.model.borrow_mut().launches.forget_foreign(self.java_task.replace(0));
         let lang = self.shell.lang();
         match r {
             Ok(j) => {
@@ -599,8 +570,8 @@ impl Settings {
 
     /// Eventos del núcleo: progreso de la instalación de Java.
     pub fn on_event(&self, e: &Event) {
-        if let Event::Progress { stage, done, total, .. } = e
-            && stage == "java"
+        if let Event::Progress { task_id, done, total, .. } = e
+            && *task_id == self.java_task.get()
             && self.installing.get().is_some()
         {
             self.java_progress.set((*done, *total));
@@ -648,8 +619,8 @@ impl Settings {
             Some(m) if total == 0 => i18n::text(&lang, "javaInstalling").replace("{major}", &m.to_string()),
             Some(m) => i18n::text(&lang, "javaInstallingProgress")
                 .replace("{major}", &m.to_string())
-                .replace("{done}", &format_bytes(&lang, done))
-                .replace("{total}", &format_bytes(&lang, total)),
+                .replace("{done}", &i18n::format_bytes(&lang, done))
+                .replace("{total}", &i18n::format_bytes(&lang, total)),
         };
         crate::controller::sync(&self.javas, rows);
         crate::controller::sync(&self.installs, installs);
@@ -716,7 +687,7 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
         Style::Sebaspi => {
             let mut base = backdrop::sebaspi_base(c.accent.accent, 1280.0, 800.0, s);
             let f = backdrop::Sphere::new().frame(0.0, 1280.0, 800.0, s, c.accent.accent);
-            over(&mut base, &f.pixels, (f.x * s).round() as i64, (f.y * s).round() as i64);
+            over(&mut base, (f.width(), f.height(), f.bytes()), (f.x * s).round() as i64, (f.y * s).round() as i64);
             Some(base.image())
         }
         Style::Landscape => Some(backdrop::landscape(1280.0, 800.0, s, 0.0).image()),
@@ -726,8 +697,8 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
         name: i18n::text(lang, style_key(style)).into(),
         atmosphere: art.is_none(),
         art: art.unwrap_or_default(),
-        background: argb(c.background),
-        accent: argb(c.accent.accent),
+        background: color(c.background),
+        accent: color(c.accent.accent),
         radius: style.radii().0,
     }
 }
@@ -743,18 +714,19 @@ fn style_key(style: Style) -> &'static str {
 }
 
 /// Pinta `top` (RGBA sin premultiplicar) sobre `base` en (x, y) físicos.
-fn over(base: &mut backdrop::Pixels, top: &backdrop::Pixels, x: i64, y: i64) {
-    for ty in 0..top.h {
+fn over(base: &mut backdrop::Pixels, top: (usize, usize, &[u8]), x: i64, y: i64) {
+    let (top_w, top_h, top_px) = top;
+    for ty in 0..top_h {
         let by = y + ty as i64;
         if by < 0 || by >= base.h as i64 {
             continue;
         }
-        for tx in 0..top.w {
+        for tx in 0..top_w {
             let bx = x + tx as i64;
             if bx < 0 || bx >= base.w as i64 {
                 continue;
             }
-            let t = &top.px[(ty * top.w + tx) * 4..][..4];
+            let t = &top_px[(ty * top_w + tx) * 4..][..4];
             let a = t[3] as f32 / 255.0;
             if a == 0.0 {
                 continue;
@@ -775,16 +747,6 @@ mod tests {
     fn argumentos_separados_por_espacios() {
         assert_eq!(split_args("  -Xss2M   -XX:+UseG1GC "), vec!["-Xss2M", "-XX:+UseG1GC"]);
         assert!(split_args("   ").is_empty());
-    }
-
-    #[test]
-    fn bytes_como_format_dart() {
-        assert_eq!(format_bytes("es", 512), "512 B");
-        assert_eq!(format_bytes("es", 2048), "2 KB");
-        assert_eq!(format_bytes("es", 412 * 1024 * 1024), "412 MB");
-        assert_eq!(format_bytes("es", (1.4 * 1024.0 * 1024.0 * 1024.0) as u64), "1,4 GB");
-        assert_eq!(format_bytes("en", (1.4 * 1024.0 * 1024.0 * 1024.0) as u64), "1.4 GB");
-        assert_eq!(format_bytes("es", 3 * 1024 * 1024 * 1024), "3 GB");
     }
 
     #[test]

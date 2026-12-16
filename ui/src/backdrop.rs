@@ -260,20 +260,107 @@ static MONO: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular.ttf");
 /// tamaño de la esfera con los glifos del acento. Como Flutter, los glifos
 /// se pintan una vez en un atlas y cada celda lo muestrea con filtro
 /// bilineal (`drawAtlas` con `FilterQuality.medium`).
+///
+/// De un fotograma al siguiente solo gira la textura: lo que depende del
+/// tamaño de la ventana (qué celdas caen dentro, su luz, su posición en
+/// píxeles) se calcula una vez y el búfer de la capa se reutiliza.
 pub struct Sphere {
     font: FontRef<'static>,
     /// Celda lógica (ancho, alto) y línea base dentro de la celda.
     cell: (f64, f64),
     baseline: f32,
-    /// Atlas de cobertura (escala física, ancho, alto, cobertura).
-    atlas: Option<(f64, usize, usize, Vec<f32>)>,
+    atlas: Option<Atlas>,
+    layout: Option<Layout>,
+    /// Dos capas que se turnan: Slint tiene en pantalla la del fotograma
+    /// anterior mientras se pinta esta.
+    layers: [Option<SharedPixelBuffer<Rgba8Pixel>>; 2],
+    turn: usize,
+    /// Columnas de píxeles de la celda en curso: (x, x del atlas, fracción).
+    cols: Vec<(usize, i64, f32)>,
+}
+
+/// Atlas de cobertura: glifo `i` con origen en (i·ancho de celda, 0), a
+/// escala física.
+struct Atlas {
+    scale: f64,
+    w: usize,
+    h: usize,
+    cov: Vec<f32>,
+    /// Qué columnas y filas tienen algo de tinta (el resto muestrea 0).
+    col_ink: Vec<bool>,
+    row_ink: Vec<bool>,
+}
+
+impl Atlas {
+    fn ink_col(&self, x: i64) -> bool {
+        x >= 0 && self.col_ink.get(x as usize).copied().unwrap_or(false)
+    }
+
+    fn ink_row(&self, y: i64) -> bool {
+        y >= 0 && self.row_ink.get(y as usize).copied().unwrap_or(false)
+    }
+
+    /// Fila `y` del atlas, o `None` fuera de él.
+    fn row(&self, y: i64) -> Option<&[f32]> {
+        (y >= 0 && (y as usize) < self.h).then(|| &self.cov[y as usize * self.w..][..self.w])
+    }
+}
+
+/// Una celda que cae dentro de la esfera, con lo que no depende del giro.
+struct Cell {
+    /// Origen de la celda en píxeles físicos de la capa.
+    gx: f64,
+    gy: f64,
+    /// Píxeles que cubre, recortados a la capa: columnas `x0..x1`, filas `y0..y1`.
+    x0: i64,
+    x1: i64,
+    y0: i64,
+    y1: i64,
+    /// Luz difusa (`0,12 + 0,88·difusa`), franja de latitud y los términos de
+    /// la textura que solo dependen de la latitud.
+    lit: f64,
+    band: f64,
+    lon0: f64,
+    cos2: f64,
+    lat5: f64,
+}
+
+/// Todo lo que fija el tamaño de la ventana y la escala.
+struct Layout {
+    key: [u64; 3],
+    /// Esquina de la capa (lógica) y tamaño (físico).
+    ox: f64,
+    oy: f64,
+    pw: usize,
+    ph: usize,
+    cells: Vec<Cell>,
 }
 
 /// Una capa ya pintada: imagen y su esquina en píxeles lógicos.
 pub struct SphereFrame {
-    pub pixels: Pixels,
+    pixels: SharedPixelBuffer<Rgba8Pixel>,
     pub x: f64,
     pub y: f64,
+}
+
+impl SphereFrame {
+    pub fn width(&self) -> usize {
+        self.pixels.width() as usize
+    }
+
+    pub fn height(&self) -> usize {
+        self.pixels.height() as usize
+    }
+
+    /// RGBA sin premultiplicar.
+    pub fn bytes(&self) -> &[u8] {
+        self.pixels.as_bytes()
+    }
+
+    /// La capa como imagen de Slint (comparte el búfer, no lo copia).
+    pub fn image(&self) -> Image {
+        Image::from_rgba8(self.pixels.clone())
+    }
 }
 
 impl Default for Sphere {
@@ -295,45 +382,68 @@ impl Sphere {
         let rounded = block.round();
         let baseline = asc / (asc + desc) * block + (rounded - block);
         let adv = RAMP.iter().map(|c| font.h_advance_unscaled(font.glyph_id(*c))).fold(0f32, f32::max) / upm * FONT_PX;
-        Self { font, cell: (adv as f64, rounded as f64), baseline, atlas: None }
+        Self {
+            font,
+            cell: (adv as f64, rounded as f64),
+            baseline,
+            atlas: None,
+            layout: None,
+            layers: [None, None],
+            turn: 0,
+            cols: Vec::new(),
+        }
     }
 
     pub fn cell(&self) -> (f64, f64) {
         self.cell
     }
 
-    /// Atlas: glifo `i` con origen en (i·ancho de celda, 0), a escala física.
-    fn atlas(&mut self, scale: f64) -> &(f64, usize, usize, Vec<f32>) {
-        if self.atlas.as_ref().is_none_or(|a| a.0 != scale) {
-            let (cw, ch) = self.cell;
-            let w = ((cw * RAMP.len() as f64 + 2.0) * scale).ceil() as usize;
-            let h = (ch * scale).ceil() as usize;
-            let mut cov = vec![0f32; w * h];
-            let px = self.font.pt_to_px_scale(FONT_PX * scale as f32 * 72.0 / 96.0).unwrap_or(PxScale::from(FONT_PX));
-            for (i, c) in RAMP.iter().enumerate() {
-                let origin = point((i as f64 * cw * scale) as f32, self.baseline * scale as f32);
-                let g = self.font.glyph_id(*c).with_scale_and_position(px, origin);
-                if let Some(og) = self.font.outline_glyph(g) {
-                    let b = og.px_bounds();
-                    og.draw(|x, y, v| {
-                        let (gx, gy) = (b.min.x as i64 + x as i64, b.min.y as i64 + y as i64);
-                        if gx >= 0 && gy >= 0 && (gx as usize) < w && (gy as usize) < h {
-                            let o = &mut cov[gy as usize * w + gx as usize];
-                            *o = (*o + v).min(1.0);
-                        }
-                    });
+    /// Pinta el atlas de glifos si falta o es de otra escala.
+    fn ensure_atlas(&mut self, scale: f64) {
+        if self.atlas.as_ref().is_some_and(|a| a.scale == scale) {
+            return;
+        }
+        let (cw, ch) = self.cell;
+        let w = ((cw * RAMP.len() as f64 + 2.0) * scale).ceil() as usize;
+        let h = (ch * scale).ceil() as usize;
+        let mut cov = vec![0f32; w * h];
+        let px = self.font.pt_to_px_scale(FONT_PX * scale as f32 * 72.0 / 96.0).unwrap_or(PxScale::from(FONT_PX));
+        for (i, c) in RAMP.iter().enumerate() {
+            let origin = point((i as f64 * cw * scale) as f32, self.baseline * scale as f32);
+            let g = self.font.glyph_id(*c).with_scale_and_position(px, origin);
+            if let Some(og) = self.font.outline_glyph(g) {
+                let b = og.px_bounds();
+                og.draw(|x, y, v| {
+                    let (gx, gy) = (b.min.x as i64 + x as i64, b.min.y as i64 + y as i64);
+                    if gx >= 0 && gy >= 0 && (gx as usize) < w && (gy as usize) < h {
+                        let o = &mut cov[gy as usize * w + gx as usize];
+                        *o = (*o + v).min(1.0);
+                    }
+                });
+            }
+        }
+        let mut col_ink = vec![false; w];
+        let mut row_ink = vec![false; h];
+        for (y, row) in cov.chunks_exact(w).enumerate() {
+            for (x, v) in row.iter().enumerate() {
+                if *v > 0.0 {
+                    col_ink[x] = true;
+                    row_ink[y] = true;
                 }
             }
-            self.atlas = Some((scale, w, h, cov));
         }
-        self.atlas.as_ref().expect("atlas")
+        self.atlas = Some(Atlas { scale, w, h, cov, col_ink, row_ink });
     }
 
-    /// Fotograma en `t` segundos de giro para una ventana `w`×`h` lógica.
-    pub fn frame(&mut self, t: f64, w: f64, h: f64, scale: f64, accent: u32) -> SphereFrame {
+    /// Calcula las celdas de la esfera para una ventana `w`×`h` lógica si el
+    /// tamaño o la escala no son los de la última vez.
+    fn ensure_layout(&mut self, w: f64, h: f64, scale: f64) {
+        let key = [w.to_bits(), h.to_bits(), scale.to_bits()];
+        if self.layout.as_ref().is_some_and(|l| l.key == key) {
+            return;
+        }
         let (r, cx, cy) = sphere_geometry(w, h);
         let (cw, ch) = self.cell;
-        let theta = t * 2.0 * std::f64::consts::PI / TURN_S;
         let cols = (2.0 * r / cw).floor() as i32;
         let rows = (2.0 * r / ch).floor() as i32;
         let left = cx - cols as f64 * cw / 2.0;
@@ -342,22 +452,8 @@ impl Sphere {
         let (ox, oy) = ((left - cw).floor(), (top - ch).floor());
         let pw = physical((cols as f64 + 2.0) * cw + 2.0, scale);
         let ph = physical((rows as f64 + 2.0) * ch + 2.0, scale);
-        let mut px = vec![0u8; pw * ph * 4];
-        let a = rgba(accent);
         let (lx, ly, lz) = (-0.55, -0.5, 0.67);
-        let (_, aw, ah, atlas) = self.atlas(scale).clone();
-        // Muestra bilineal del atlas en (u, v) (centros de píxel en k + 0,5).
-        let sample = |u: f64, v: f64| -> f32 {
-            let (fx, fy) = (u - 0.5, v - 0.5);
-            let (x0, y0) = (fx.floor(), fy.floor());
-            let (tx, ty) = ((fx - x0) as f32, (fy - y0) as f32);
-            let at = |x: f64, y: f64| -> f32 {
-                if x < 0.0 || y < 0.0 || x as usize >= aw || y as usize >= ah { 0.0 } else { atlas[y as usize * aw + x as usize] }
-            };
-            let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;
-            let bot = at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx;
-            top * (1.0 - ty) + bot * ty
-        };
+        let mut cells = Vec::new();
         for row in 0..rows {
             let y = top + (row as f64 + 0.5) * ch;
             let ny = (y - cy) / r;
@@ -369,39 +465,110 @@ impl Sphere {
                     continue;
                 }
                 let nz = (1.0 - d).sqrt();
-                let lon = nx.atan2(nz) + theta;
                 let lat = ny.asin();
                 let diffuse = (nx * lx + ny * ly + nz * lz).max(0.0);
-                // Manchas que giran con la esfera y franjas de latitud.
-                let tex = 0.5 + 0.35 * (lon * 3.0).sin() * (lat * 2.0).cos() + 0.15 * (lon * 7.0 + lat * 5.0).sin();
-                let band = if (lat * 16.0).sin().abs() < 0.14 { 0.55 } else { 1.0 };
-                let v = ((0.12 + 0.88 * diffuse) * (0.4 + 0.6 * tex) * band).clamp(0.0, 1.0);
-                let idx = (v * (RAMP.len() as f64 - 0.01)).floor() as usize;
-                if idx == 0 {
-                    continue;
-                }
-                let alpha = 0.16 + 0.42 * v;
-                // Celda en píxeles físicos de la capa y su origen en el atlas.
+                // Celda en píxeles físicos de la capa.
                 let (gx, gy) = ((x - cw / 2.0 - ox) * scale, (y - ch / 2.0 - oy) * scale);
-                let src = idx as f64 * cw * scale;
                 let (x0, y0) = (gx.floor() as i64, gy.floor() as i64);
                 let (x1, y1) = ((gx + cw * scale).ceil() as i64, (gy + ch * scale).ceil() as i64);
-                for py in y0.max(0)..y1.min(ph as i64) {
-                    for pxx in x0.max(0)..x1.min(pw as i64) {
-                        let c = sample(src + pxx as f64 + 0.5 - gx, py as f64 + 0.5 - gy);
-                        if c <= 0.0 {
-                            continue;
-                        }
-                        let o = (py as usize * pw + pxx as usize) * 4;
-                        let al = ((c as f64 * alpha) * 255.0).round() as u8;
-                        if al > px[o + 3] {
-                            px[o..o + 4].copy_from_slice(&[a[0] as u8, a[1] as u8, a[2] as u8, al]);
-                        }
+                cells.push(Cell {
+                    gx,
+                    gy,
+                    x0: x0.max(0),
+                    x1: x1.min(pw as i64),
+                    y0: y0.max(0),
+                    y1: y1.min(ph as i64),
+                    lit: 0.12 + 0.88 * diffuse,
+                    band: if (lat * 16.0).sin().abs() < 0.14 { 0.55 } else { 1.0 },
+                    lon0: nx.atan2(nz),
+                    cos2: (lat * 2.0).cos(),
+                    lat5: lat * 5.0,
+                });
+            }
+        }
+        self.layout = Some(Layout { key, ox, oy, pw, ph, cells });
+    }
+
+    /// Fotograma en `t` segundos de giro para una ventana `w`×`h` lógica.
+    pub fn frame(&mut self, t: f64, w: f64, h: f64, scale: f64, accent: u32) -> SphereFrame {
+        self.ensure_atlas(scale);
+        self.ensure_layout(w, h, scale);
+        let (atlas, layout) = (self.atlas.as_ref().expect("atlas"), self.layout.as_ref().expect("capa"));
+        let (cw, _) = self.cell;
+        let theta = t * 2.0 * std::f64::consts::PI / TURN_S;
+        let (pw, ph) = (layout.pw, layout.ph);
+        let mut buf = match self.layers[self.turn].take() {
+            Some(b) if b.width() as usize == pw && b.height() as usize == ph => b,
+            _ => SharedPixelBuffer::new(pw as u32, ph as u32),
+        };
+        // Si Slint aún tuviera esta capa, `make_mut_bytes` hace una copia y la
+        // que se ve no se toca.
+        let px = buf.make_mut_bytes();
+        px.fill(0);
+        let a = rgba(accent);
+        let rgb = [a[0] as u8, a[1] as u8, a[2] as u8];
+        let cols = &mut self.cols;
+        for c in &layout.cells {
+            let lon = c.lon0 + theta;
+            // Manchas que giran con la esfera y franjas de latitud.
+            let tex = 0.5 + 0.35 * (lon * 3.0).sin() * c.cos2 + 0.15 * (lon * 7.0 + c.lat5).sin();
+            let v = (c.lit * (0.4 + 0.6 * tex) * c.band).clamp(0.0, 1.0);
+            let idx = (v * (RAMP.len() as f64 - 0.01)).floor() as usize;
+            if idx == 0 {
+                continue;
+            }
+            let alpha = 0.16 + 0.42 * v;
+            // Origen del glifo en el atlas. Las columnas del atlas que
+            // muestrea cada píxel de la celda no dependen de la fila.
+            let src = idx as f64 * cw * scale;
+            cols.clear();
+            for pxx in c.x0..c.x1 {
+                let fx = src + pxx as f64 + 0.5 - c.gx - 0.5;
+                let x0 = fx.floor();
+                let xi = x0 as i64;
+                // Sin tinta en las dos columnas que mezcla, muestrea 0.
+                if atlas.ink_col(xi) || atlas.ink_col(xi + 1) {
+                    cols.push((pxx as usize, xi, (fx - x0) as f32));
+                }
+            }
+            if cols.is_empty() {
+                continue;
+            }
+            for py in c.y0..c.y1 {
+                let fy = py as f64 + 0.5 - c.gy - 0.5;
+                let y0 = fy.floor();
+                let yi = y0 as i64;
+                if !(atlas.ink_row(yi) || atlas.ink_row(yi + 1)) {
+                    continue;
+                }
+                let ty = (fy - y0) as f32;
+                let (top, bot) = (atlas.row(yi), atlas.row(yi + 1));
+                let at = |row: Option<&[f32]>, x: i64| -> f32 {
+                    match row {
+                        Some(r) if x >= 0 && (x as usize) < atlas.w => r[x as usize],
+                        _ => 0.0,
+                    }
+                };
+                for &(pxx, xi, tx) in cols.iter() {
+                    let t0 = at(top, xi) * (1.0 - tx) + at(top, xi + 1) * tx;
+                    let t1 = at(bot, xi) * (1.0 - tx) + at(bot, xi + 1) * tx;
+                    let cov = t0 * (1.0 - ty) + t1 * ty;
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    let o = (py as usize * pw + pxx) * 4;
+                    let al = ((cov as f64 * alpha) * 255.0).round() as u8;
+                    if al > px[o + 3] {
+                        px[o..o + 3].copy_from_slice(&rgb);
+                        px[o + 3] = al;
                     }
                 }
             }
         }
-        SphereFrame { pixels: Pixels { w: pw, h: ph, px }, x: ox, y: oy }
+        let frame = SphereFrame { pixels: buf.clone(), x: layout.ox, y: layout.oy };
+        self.layers[self.turn] = Some(buf);
+        self.turn ^= 1;
+        frame
     }
 }
 
@@ -451,13 +618,142 @@ mod tests {
         let mut s = Sphere::new();
         let a = s.frame(0.0, 1280.0, 800.0, 1.0, 0xFFF1C40F);
         let b = s.frame(10.0, 1280.0, 800.0, 1.0, 0xFFF1C40F);
-        let lit = a.pixels.px.as_chunks::<4>().0.iter().filter(|c| c[3] > 0).count();
+        let lit = a.bytes().as_chunks::<4>().0.iter().filter(|c| c[3] > 0).count();
         assert!(lit > 10_000, "{lit}");
-        assert_ne!(a.pixels.px, b.pixels.px);
+        assert_ne!(a.bytes(), b.bytes());
         // Centrada en (0,70 w, 0,53 h).
         let (r, cx, cy) = sphere_geometry(1280.0, 800.0);
-        assert!((a.x + a.pixels.w as f64 / 2.0 - cx).abs() < 8.0 && (a.y + a.pixels.h as f64 / 2.0 - cy).abs() < 10.0, "{} {}", a.x, a.y);
-        assert!(a.pixels.w as f64 >= 2.0 * r);
+        assert!((a.x + a.width() as f64 / 2.0 - cx).abs() < 8.0 && (a.y + a.height() as f64 / 2.0 - cy).abs() < 10.0, "{} {}", a.x, a.y);
+        assert!(a.width() as f64 >= 2.0 * r);
+    }
+
+
+    /// El pintado de antes de cachear la geometría y reutilizar los búferes,
+    /// tal cual: referencia para comprobar que los fotogramas no cambian.
+    fn frame_de_referencia(s: &mut Sphere, t: f64, w: f64, h: f64, scale: f64, accent: u32) -> (usize, usize, f64, f64, Vec<u8>) {
+        let (r, cx, cy) = sphere_geometry(w, h);
+        let (cw, ch) = s.cell;
+        let theta = t * 2.0 * std::f64::consts::PI / TURN_S;
+        let cols = (2.0 * r / cw).floor() as i32;
+        let rows = (2.0 * r / ch).floor() as i32;
+        let left = cx - cols as f64 * cw / 2.0;
+        let top = cy - rows as f64 * ch / 2.0;
+        let (ox, oy) = ((left - cw).floor(), (top - ch).floor());
+        let pw = physical((cols as f64 + 2.0) * cw + 2.0, scale);
+        let ph = physical((rows as f64 + 2.0) * ch + 2.0, scale);
+        let mut px = vec![0u8; pw * ph * 4];
+        let a = rgba(accent);
+        let (lx, ly, lz) = (-0.55, -0.5, 0.67);
+        s.ensure_atlas(scale);
+        let at_ = s.atlas.as_ref().unwrap();
+        let (aw, ah, atlas) = (at_.w, at_.h, at_.cov.clone());
+        let sample = |u: f64, v: f64| -> f32 {
+            let (fx, fy) = (u - 0.5, v - 0.5);
+            let (x0, y0) = (fx.floor(), fy.floor());
+            let (tx, ty) = ((fx - x0) as f32, (fy - y0) as f32);
+            let at = |x: f64, y: f64| -> f32 {
+                if x < 0.0 || y < 0.0 || x as usize >= aw || y as usize >= ah { 0.0 } else { atlas[y as usize * aw + x as usize] }
+            };
+            let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;
+            let bot = at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx;
+            top * (1.0 - ty) + bot * ty
+        };
+        for row in 0..rows {
+            let y = top + (row as f64 + 0.5) * ch;
+            let ny = (y - cy) / r;
+            for col in 0..cols {
+                let x = left + (col as f64 + 0.5) * cw;
+                let nx = (x - cx) / r;
+                let d = nx * nx + ny * ny;
+                if d >= 1.0 {
+                    continue;
+                }
+                let nz = (1.0 - d).sqrt();
+                let lon = nx.atan2(nz) + theta;
+                let lat = ny.asin();
+                let diffuse = (nx * lx + ny * ly + nz * lz).max(0.0);
+                let tex = 0.5 + 0.35 * (lon * 3.0).sin() * (lat * 2.0).cos() + 0.15 * (lon * 7.0 + lat * 5.0).sin();
+                let band = if (lat * 16.0).sin().abs() < 0.14 { 0.55 } else { 1.0 };
+                let v = ((0.12 + 0.88 * diffuse) * (0.4 + 0.6 * tex) * band).clamp(0.0, 1.0);
+                let idx = (v * (RAMP.len() as f64 - 0.01)).floor() as usize;
+                if idx == 0 {
+                    continue;
+                }
+                let alpha = 0.16 + 0.42 * v;
+                let (gx, gy) = ((x - cw / 2.0 - ox) * scale, (y - ch / 2.0 - oy) * scale);
+                let src = idx as f64 * cw * scale;
+                let (x0, y0) = (gx.floor() as i64, gy.floor() as i64);
+                let (x1, y1) = ((gx + cw * scale).ceil() as i64, (gy + ch * scale).ceil() as i64);
+                for py in y0.max(0)..y1.min(ph as i64) {
+                    for pxx in x0.max(0)..x1.min(pw as i64) {
+                        let c = sample(src + pxx as f64 + 0.5 - gx, py as f64 + 0.5 - gy);
+                        if c <= 0.0 {
+                            continue;
+                        }
+                        let o = (py as usize * pw + pxx as usize) * 4;
+                        let al = ((c as f64 * alpha) * 255.0).round() as u8;
+                        if al > px[o + 3] {
+                            px[o..o + 4].copy_from_slice(&[a[0] as u8, a[1] as u8, a[2] as u8, al]);
+                        }
+                    }
+                }
+            }
+        }
+        (pw, ph, ox, oy, px)
+    }
+
+    /// Los fotogramas de la esfera salen píxel a píxel como los del pintado
+    /// de siempre: varios tamaños de ventana, escalas, acentos e instantes,
+    /// sobre un mismo `Sphere` (que cambia de tamaño y vuelve atrás) y con
+    /// la capa reutilizada.
+    #[test]
+    fn los_fotogramas_de_la_esfera_no_cambian() {
+        let casos: [(f64, f64, f64, f64, u32); 9] = [
+            (0.0, 1280.0, 800.0, 1.0, 0xFF6B4EFF),
+            (3.0, 1280.0, 800.0, 1.0, 0xFF6B4EFF),
+            (10.0, 1280.0, 800.0, 2.0, 0xFFF1C40F),
+            (45.3, 1000.0, 700.0, 1.25, 0xFF35D69B),
+            (89.9, 960.0, 600.0, 1.0, 0xFF6B4EFF),
+            (12.34, 1920.0, 1200.0, 1.5, 0xFF6B4EFF),
+            (1.0, 1280.0, 800.0, 1.0, 0xFF6B4EFF),
+            (200.5, 801.0, 777.0, 1.0, 0xFFE0A030),
+            // Ventana mínima: casi sin esfera.
+            (7.0, 120.0, 90.0, 1.0, 0xFF6B4EFF),
+        ];
+        let mut esfera = Sphere::new();
+        let mut referencia = Sphere::new();
+        for ronda in 0..2 {
+            for (t, w, h, escala, acento) in casos {
+                let f = esfera.frame(t, w, h, escala, acento);
+                let (pw, ph, x, y, px) = frame_de_referencia(&mut referencia, t, w, h, escala, acento);
+                let donde = format!("ronda {ronda}, t={t} {w}x{h} @{escala}");
+                assert_eq!((f.width(), f.height(), f.x, f.y), (pw, ph, x, y), "{donde}");
+                assert!(f.bytes() == px, "{donde}: los píxeles cambiaron");
+            }
+        }
+        // Una secuencia seguida (la capa se reutiliza cada dos fotogramas).
+        for k in 0..6 {
+            let t = k as f64 / f64::from(SPHERE_FPS);
+            let f = esfera.frame(t, 1280.0, 800.0, 1.0, 0xFF6B4EFF);
+            let (.., px) = frame_de_referencia(&mut referencia, t, 1280.0, 800.0, 1.0, 0xFF6B4EFF);
+            assert!(f.bytes() == px, "fotograma {k}");
+        }
+    }
+
+    /// La imagen que se entrega no cambia cuando se pinta el fotograma
+    /// siguiente (Slint la sigue mostrando mientras tanto).
+    #[test]
+    fn un_fotograma_ya_entregado_no_se_toca() {
+        let mut esfera = Sphere::new();
+        let a = esfera.frame(0.0, 1280.0, 800.0, 1.0, 0xFF6B4EFF);
+        let copia = a.bytes().to_vec();
+        let imagen = a.image();
+        for k in 1..5 {
+            esfera.frame(k as f64, 1280.0, 800.0, 1.0, 0xFF6B4EFF);
+        }
+        assert!(a.bytes() == copia, "el fotograma entregado cambió");
+        let buf = imagen.to_rgba8().expect("rgba");
+        assert!(buf.as_bytes() == copia, "la imagen entregada cambió");
     }
 
     #[test]

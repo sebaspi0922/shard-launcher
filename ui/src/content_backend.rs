@@ -117,12 +117,18 @@ impl ContentActions for CoreContent {
         });
     }
 
-    fn load_icon(&self, url: &str) {
+    fn load_icon(&self, url: &str, scale: f32) {
         let (core, url) = (self.backend.core.clone(), url.to_owned());
         self.backend.rt.spawn(async move {
             let bytes = crate::media::cached_image(&core, &url).await;
-            let icon = tokio::task::spawn_blocking(move || bytes.as_deref().and_then(content::decode_icon)).await.ok().flatten();
-            content::post(move |c| c.icon_loaded(&url, icon));
+            // Decodificar y escalar a lo que se pinta cuesta: fuera del hilo de la UI.
+            let icon = tokio::task::spawn_blocking(move || {
+                bytes.as_deref().and_then(content::decode_icon).and_then(|src| content::scale_icon_px(src, scale))
+            })
+            .await
+            .ok()
+            .flatten();
+            content::post(move |c| c.icon_scaled(&url, icon));
         });
     }
 

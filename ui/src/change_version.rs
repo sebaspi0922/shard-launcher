@@ -12,7 +12,7 @@ use slint::ComponentHandle;
 
 use crate::accounts::fill;
 use crate::backend::Backend;
-use crate::create_instance::{LOADERS, Picker, Request, Version, core_loader_versions, core_versions, parse_loader, reload_instances, version_line};
+use crate::create_instance::{LOADERS, Picker, Request, Version, core_loader_versions, core_versions, reload_instances, version_line};
 use crate::errors::Failure;
 use crate::instance::{Detail, DetailEvent, InstanceDetail};
 use crate::{ChangeVersionState, MainWindow, i18n};
@@ -91,19 +91,12 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador del diálogo.
 pub fn post(f: impl FnOnce(&ChangeVersion) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || with(f));
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&CHANGE, move |x| f(x));
 }
 
 /// `f` con el controlador del diálogo, ya en el hilo de la UI.
 pub fn with(f: impl FnOnce(&ChangeVersion)) {
-    CHANGE.with(|c| {
-        if let Some(x) = c.borrow().as_ref() {
-            f(x);
-        }
-    })
+    crate::slot::with_slot(&CHANGE, |x| f(x));
 }
 
 struct Session {
@@ -133,24 +126,14 @@ impl ChangeVersion {
             }
         });
         let st = ui.global::<ChangeVersionState>();
-        macro_rules! on {
-            ($set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($c) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_cancel, |c| c.close());
-        on!(on_apply, |c| c.apply());
-        on!(on_backup_toggled, |c, v| c.update(|s| s.backup = v));
-        on!(on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
-        on!(on_snapshots, |c, v| c.update(|s| s.picker.snapshots = v));
-        on!(on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
-        on!(on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
-        on!(on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
+        on!(me, st, on_cancel, |c| c.close());
+        on!(me, st, on_apply, |c| c.apply());
+        on!(me, st, on_backup_toggled, |c, v| c.update(|s| s.backup = v));
+        on!(me, st, on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
+        on!(me, st, on_snapshots, |c, v| c.update(|s| s.picker.snapshots = v));
+        on!(me, st, on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
+        on!(me, st, on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
+        on!(me, st, on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
         me
     }
 
@@ -319,7 +302,7 @@ impl ChangeVersionActions for CoreChangeVersion {
 /// Copia previa (`backupsProvider.create`) y `change_instance_version` del
 /// bridge.
 pub async fn change_in_core(core: &lcore::Core, c: Change) -> lcore::Result<lcore::instance::Instance> {
-    let kind = parse_loader(&c.loader)?;
+    let kind = lcore::instance::LoaderKind::parse_or_err(&c.loader)?;
     if c.mc.trim().is_empty() {
         return Err(lcore::Error::InvalidInput("falta la versión de Minecraft".into()));
     }

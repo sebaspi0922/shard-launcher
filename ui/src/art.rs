@@ -101,9 +101,11 @@ impl Rgba {
             a: self.a + (o.a - self.a) * t,
         }
     }
-    pub fn to_u32(self) -> u32 {
-        let c = |v: f64| v.round().clamp(0.0, 255.0) as u32;
-        (c(self.a * 255.0) << 24) | (c(self.r) << 16) | (c(self.g) << 8) | c(self.b)
+}
+
+impl From<Rgba> for slint::Color {
+    fn from(c: Rgba) -> Self {
+        slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
     }
 }
 

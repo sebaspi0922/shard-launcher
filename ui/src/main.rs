@@ -6,7 +6,8 @@
 //! Renderer: software por defecto. En la RTX 4070 a 144 Hz hace scroll sin
 //! perder frames y pinta una página nueva en ~8 ms, frente a ~50 ms de
 //! femtovg (docs/renderers.md, D9). `SLINT_BACKEND=winit-femtovg` usa
-//! OpenGL. `SHARD_TIMING=1` imprime `SHARD_FIRST_FRAME` para `tools/medir.sh`.
+//! OpenGL. `SHARD_TIMING=1` imprime `SHARD_FIRST_FRAME` (stdout, para
+//! `tools/medir.sh`) y los sellos `SHARD_T` por fase (stderr, `timing.rs`).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -25,6 +26,7 @@ use shard_ui::servers::{CoreServers, Servers};
 use shard_ui::curseforge::{CoreKeys, Keys, NoKeys};
 use shard_ui::window::Shell;
 use shard_ui::{MainWindow, i18n, prefs};
+use shard_ui::stamp;
 use slint::ComponentHandle;
 
 struct Args {
@@ -65,9 +67,12 @@ fn app_id(attrs: slint::winit_030::winit::window::WindowAttributes) -> slint::wi
 
 /// No se pudo crear el bucle de eventos o la ventana. En Linux, los errores
 /// conocidos de winit (sin sesión, faltan bibliotecas) salen con el mensaje
-/// de `libs_linux`; el resto, tal cual.
-fn sin_ventana(error: &str) -> ! {
+/// de `libs_linux`; el resto, tal cual. `nucleo` espera a que termine de abrirse
+/// el núcleo (que corre en otro hilo): salir antes podría cortar `reconcile`
+/// entre sumar el tiempo de juego y marcar la partida como cerrada.
+fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
     eprintln!("no se pudo iniciar la ventana: {error}");
+    nucleo();
     #[cfg(target_os = "linux")]
     if let Some(d) = shard_ui::libs_linux::diagnosticar_error(error, shard_ui::libs_linux::sonda) {
         shard_ui::libs_linux::avisar_y_salir(&d)
@@ -76,15 +81,18 @@ fn sin_ventana(error: &str) -> ! {
 }
 
 fn main() {
-    let started = Instant::now();
+    let started = shard_ui::timing::init();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("SHARD_LOG").unwrap_or_else(|_| "warn".into()))
         .init();
+    stamp!("tracing");
     let args = parse_args().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2)
     });
+    stamp!("args");
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio");
+    stamp!("runtime");
 
     if let Some(dir) = args.seed {
         let r = rt.block_on(async {
@@ -101,6 +109,26 @@ fn main() {
         return;
     }
 
+    // Abrir el núcleo es leer unos JSON locales y el backend gráfico tarda
+    // otro tanto en conectar con la sesión: se hacen a la vez, en un hilo del
+    // runtime, y se unen justo antes de necesitar el idioma y los ajustes.
+    let data_dir = args.data_dir;
+    let mut abrir = rt.spawn(async move {
+        let core = Core::open(Options { data_dir, ..Default::default() }).await;
+        stamp!("core_open");
+        match core {
+            Ok(core) => {
+                if let Err(e) = core.reconcile_sessions().await {
+                    tracing::warn!(error = %e, "no se pudieron revisar las partidas");
+                }
+                stamp!("reconcile");
+                let settings = core.settings().await;
+                (Ok(core), settings)
+            }
+            Err(e) => (Err(e), Default::default()),
+        }
+    });
+
     let mut selector = slint::BackendSelector::new().with_winit_window_attributes_hook(app_id);
     if std::env::var_os("SLINT_BACKEND").is_none() {
         selector = selector.backend_name("winit".into()).renderer_name("software".into());
@@ -110,41 +138,44 @@ fn main() {
     #[cfg(target_os = "linux")]
     {
         use shard_ui::libs_linux::{self, Diagnostico};
-        match libs_linux::comprobar() {
+        let diagnostico = libs_linux::comprobar();
+        stamp!("libs");
+        match diagnostico {
             Diagnostico::Ok => {}
             Diagnostico::ForzarX11 => {
                 tracing::warn!("falta libwayland-client.so.0: se abre con X11");
                 selector = selector.with_winit_event_loop_builder(libs_linux::bucle_x11());
             }
-            d => libs_linux::avisar_y_salir(&d),
+            d => {
+                let _ = rt.block_on(&mut abrir);
+                libs_linux::avisar_y_salir(&d)
+            }
         }
     }
     if let Err(e) = selector.select() {
-        sin_ventana(&e.to_string())
+        sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir)))
     }
+    stamp!("select");
 
-    // Abrir el núcleo es leer unos JSON locales: se espera aquí para pintar
-    // el primer fotograma ya con idioma y ajustes.
-    let core = rt.block_on(Core::open(Options { data_dir: args.data_dir, ..Default::default() }));
-    let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string()));
-    let (core, settings, open_error) = match core {
-        Ok(core) => {
-            if let Err(e) = rt.block_on(core.reconcile_sessions()) {
-                tracing::warn!(error = %e, "no se pudieron revisar las partidas");
-            }
-            let s = rt.block_on(core.settings());
-            (Some(core), s, None)
-        }
+    let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir))));
+    stamp!("ventana");
+    // Con el primer fotograma ya con idioma y ajustes.
+    let (core, settings) = rt.block_on(abrir).expect("abrir el núcleo");
+    stamp!("union");
+    let (core, open_error) = match core {
+        Ok(core) => (Some(core), None),
         Err(e) => {
             tracing::error!(error = %e, detail = %e.detail(), "no se pudo abrir el núcleo");
-            (None, Default::default(), Some(e))
+            (None, Some(e))
         }
     };
     let lang = i18n::resolve(settings.language.as_deref(), i18n::system_locale().as_deref());
     // Sin núcleo, el error real (permiso, disco lleno…) va a Inicio y Ajustes.
     let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));
+    stamp!("ajustes");
     let ui_prefs = backend.as_ref().map(|b| prefs::load(b.core.paths().root())).unwrap_or_default();
+    stamp!("prefs");
 
     let actions: Box<dyn shard_ui::controller::Actions> = match &backend {
         Some(b) => Box::new(CoreActions(b.clone())),
@@ -262,14 +293,17 @@ fn main() {
             }
         });
     }
+    stamp!("controladores");
     let shell = Shell::new(&ui, settings.close_behavior, backend.clone());
     shell.pause_background(&ctl.appearance);
+    stamp!("shell");
     // Ajustes (sin núcleo, la página muestra el error de carga).
     let total_mb = {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
         sys.total_memory() / (1024 * 1024)
     };
+    stamp!("sysinfo");
     let data_dir = backend.as_ref().map(|b| b.core.paths().root().display().to_string()).unwrap_or_default();
     let settings_actions: Box<dyn shard_ui::settings::SettingsActions> = match (&backend, &open_failure) {
         (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
@@ -287,6 +321,7 @@ fn main() {
         let shell = shell.clone();
         ctl.on_refresh(move |m| shell.set_tray_last(m.all.first().map(|r| r.name.as_str()).unwrap_or("")));
     }
+    stamp!("ajustes_ui");
     match &backend {
         Some(b) => {
             b.load();
@@ -303,6 +338,7 @@ fn main() {
             ctl.set_failed(f.message, f.detail)
         }
     }
+    stamp!("load");
 
     // Primer arranque: se decide antes de pintar para no mostrar Inicio un
     // instante (main.dart).
@@ -327,7 +363,8 @@ fn main() {
         fr
     });
 
-    if std::env::var_os("SHARD_TIMING").is_some() {
+    stamp!("primer_arranque", "asistente={first_run}");
+    if shard_ui::timing::enabled() {
         stamp_first_frame(&ui, started);
     }
     // Con el asistente pendiente no se arranca oculta.
@@ -337,6 +374,7 @@ fn main() {
     } else {
         ui.show().expect("mostrar la ventana");
     }
+    stamp!("show");
     slint::run_event_loop_until_quit().expect("bucle de eventos");
     drop(shell);
 }
@@ -346,10 +384,7 @@ fn main() {
 struct NoCore;
 
 impl shard_ui::controller::Actions for NoCore {
-    fn open_instance(&self, _: &str) {}
     fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
 }
 
 impl shard_ui::accounts::AccountActions for NoCore {
@@ -373,7 +408,7 @@ impl shard_ui::instance::InstanceActions for NoCore {
 
 // F3 contenido
 impl shard_ui::inst_content::ContentActions for NoCore {
-    fn list(&self, _: &str) {}
+    fn list(&self, _: &str, _: u64) {}
     fn icons(&self, _: &str) {}
     fn icon_image(&self, _: &str) {}
     fn check_updates(&self, _: &str) {}
@@ -469,7 +504,7 @@ impl shard_ui::settings::SettingsActions for NoCoreSettings {
     }
     fn save(&self, _: &shard_ui::settings::Values, _: u64) {}
     fn list_java(&self) {}
-    fn install_java(&self, _: u32) {}
+    fn install_java(&self, _: u32, _: u64) {}
     fn load_autostart(&self) {}
     fn set_autostart(&self, _: bool) {}
     fn save_prefs(&self, _: &prefs::UiPrefs) {}
@@ -503,7 +538,7 @@ impl shard_ui::content::ContentActions for NoCore {
     fn load_installed(&self, _: &str) {}
     fn load_worlds(&self, _: &str) {}
     fn load_releases(&self) {}
-    fn load_icon(&self, _: &str) {}
+    fn load_icon(&self, _: &str, _: f32) {}
     fn pick_modpack(&self, _: &str) {}
     fn install_modpack(&self, _: &str, _: Option<&str>, _: u64) {}
 }
@@ -526,6 +561,7 @@ fn stamp_first_frame(ui: &MainWindow, started: Instant) {
     let print = move |note: &str| {
         let unix_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         println!("SHARD_FIRST_FRAME unix_ms={unix_ms} desde_main_ms={}{note}", started.elapsed().as_millis());
+        stamp!("primer_frame", "aprox={}", u8::from(!note.is_empty()));
     };
     let mut done = false;
     let r = ui.window().set_rendering_notifier(move |state, _| {

@@ -492,7 +492,8 @@ impl Core {
             }
         }
 
-        let jars = resolve::read_mods_dir(&game_dir.join("mods")).await?;
+        let mods = list_mods(&game_dir.join("mods")).await?;
+        let jars = resolve::read_jars(&game_dir.join("mods"), mods.clone()).await?;
         // Sin red: solo lo que ya está en la caché de identificación.
         let identified = match self.content().identify_files(instance_id, false).await {
             Ok(ident) => ident
@@ -525,7 +526,7 @@ impl Core {
             crash_text,
             hs_err_text,
             log_tail,
-            mods: list_mods(&game_dir.join("mods")).await?,
+            mods,
             loader: instance.game.loader,
             memory_mb: instance.memory_mb(settings.default_memory_mb),
             total_memory_mb: total_memory_mb(),
@@ -554,3 +555,6 @@ impl Core {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod props;

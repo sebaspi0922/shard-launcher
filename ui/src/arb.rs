@@ -40,7 +40,7 @@ enum Part<'a> {
 }
 
 /// Índice de la `}` que cierra la `{` de `s[open]`.
-fn matching(s: &str, open: usize) -> Result<usize, String> {
+pub(crate) fn matching(s: &str, open: usize) -> Result<usize, String> {
     let mut depth = 0;
     for (i, ch) in s[open..].char_indices() {
         match ch {

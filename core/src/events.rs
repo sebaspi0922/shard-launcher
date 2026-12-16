@@ -1,5 +1,6 @@
 //! Bus de eventos del núcleo (docs/arquitectura.md §3.3). La CLI los imprime
-//! y la app los recibe por un stream de flutter_rust_bridge.
+//! y las interfaces los reciben con `Core::subscribe` (el bridge antiguo de
+//! flutter_rust_bridge, por un stream).
 
 use serde::Serialize;
 use tokio::sync::broadcast;

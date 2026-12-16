@@ -6,10 +6,13 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::*;
+
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
-use shard_ui::controller::{Actions, Controller};
+use i_slint_backend_testing::ElementHandle;
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
 use shard_ui::inst_content::InstContent;
@@ -17,15 +20,6 @@ use shard_ui::instance::InstanceDetail;
 use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow, Route};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 const ID: &str = "survival-amigos";
 
@@ -68,18 +62,6 @@ fn loaded(lang: &str) -> App {
     assert_eq!(asked.len(), 8, "{asked:?}");
     assert!(asked.iter().all(|s| s.starts_with("content-icon https://cdn.modrinth.com/data/test/")));
     a
-}
-
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
 }
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
@@ -232,6 +214,8 @@ fn activar_desactivar_con_vuelta_atras() {
     assert_eq!(by_id(&a.ui, "content-switch")[0].accessible_checked(), Some(false));
     assert_eq!(toast(&a), "No se pudo leer o escribir un archivo.");
     assert!(a.ui.get_toast_error());
+    // También se lee el disco: el archivo pudo renombrarse antes del fallo.
+    assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
     // Con éxito no hay aviso y queda como se pidió.
     click(&by_id(&a.ui, "content-switch")[0]);
     a.rec.take();
@@ -267,11 +251,12 @@ fn quitar_con_confirmacion() {
     settle();
     assert_eq!(toast(&a), "«Lithium» quitado");
     assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
-    // Error: aviso en rojo, sin recargar.
+    // Error: aviso en rojo y se lee el disco (el núcleo borra el archivo y
+    // después escribe el índice: puede fallar con el archivo ya borrado).
     a.content.removed(ID, "Lithium", Err(failure("io", "No se pudo leer o escribir un archivo.")));
     settle();
     assert!(a.ui.get_toast_error());
-    assert!(a.rec.take().is_empty());
+    assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
 }
 
 fn actualizar_uno_y_todos() {

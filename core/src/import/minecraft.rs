@@ -16,10 +16,10 @@ use serde::{Deserialize, Serialize};
 use super::common::{
     MAX_META_BYTES, Progress, Tree, alloc_id, copy_tree, guard_overlap, read_capped,
 };
-use crate::fsutil::now_secs;
+use crate::fsutil::{blocking, mtime_secs, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings,
+    WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::paths::single_segment;
@@ -163,9 +163,7 @@ pub fn default_source_root() -> PathBuf {
 /// copiables con su tamaño.
 pub async fn inspect_dot_minecraft(path: &Path) -> Result<DotMinecraftInfo> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || inspect(&path).map(|(info, _)| info))
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+    blocking(move || inspect(&path).map(|(info, _)| info)).await
 }
 
 /// `launcher_profiles.json`: solo el mapa `profiles`.
@@ -317,11 +315,7 @@ fn read_versions(root: &Path, warnings: &mut Vec<String>) -> Vec<InstalledVersio
                 continue;
             }
         };
-        let modified_at = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64);
+        let modified_at = mtime_secs(&meta);
         out.push(InstalledVersion {
             game: infer_game(&id, inherits_from.as_deref()),
             id,
@@ -401,20 +395,29 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
     }
 }
 
-/// `21.1.77` -> `1.21.1`; `20.2.3` -> `1.20.2`; `21.0.5` -> `1.21`. Solo para
-/// la numeración 20.x/21.x de NeoForge; otras (sin `inheritsFrom`) quedan sin mc.
+/// Minecraft de una versión de NeoForge, al revés que `neoforge_prefix`:
+/// `21.1.77` -> `1.21.1`; `20.2.3` -> `1.20.2`; `21.0.5` -> `1.21`; y por año
+/// (`<mc>.<compilación>`) `26.2.0.5` -> `26.2`; `26.2.1.5` -> `26.2.1`. Otras
+/// numeraciones (sin `inheritsFrom`) quedan sin mc.
 fn neoforge_mc(version: &str) -> Option<String> {
     let mut parts = version.split('.');
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
-    if !(19..=21).contains(&major) {
-        return None;
+    match major {
+        19..=21 if minor == 0 => Some(format!("1.{major}")),
+        19..=21 => Some(format!("1.{major}.{minor}")),
+        // Hasta el 46: el 47 es el NeoForge de 1.20.1, que sigue la numeración de Forge.
+        26..=46 => {
+            let patch: u32 = parts.next()?.parse().ok()?;
+            parts.next()?;
+            Some(if patch == 0 {
+                format!("{major}.{minor}")
+            } else {
+                format!("{major}.{minor}.{patch}")
+            })
+        }
+        _ => None,
     }
-    Some(if minor == 0 {
-        format!("1.{major}")
-    } else {
-        format!("1.{major}.{minor}")
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -477,6 +480,8 @@ pub struct DotMinecraftReport {
 }
 
 struct Work {
+    /// Slug del nombre, del que salió `plan.new_id` (`base` o `base-N`).
+    base: String,
     tree: Tree,
     version_dir: Option<(PathBuf, Tree)>,
 }
@@ -490,10 +495,8 @@ impl Core {
     ) -> Result<DotMinecraftReport> {
         let paths = self.paths().clone();
         let job = opts.clone();
-        let (plan, work) = tokio::task::spawn_blocking(move || plan(&job, &paths))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
-        let mut report = DotMinecraftReport {
+        let (plan, work) = blocking(move || plan(&job, &paths)).await?;
+        let report = DotMinecraftReport {
             plan,
             imported: None,
             copied_files: 0,
@@ -501,54 +504,66 @@ impl Core {
         if opts.dry_run {
             return Ok(report);
         }
+        self.run_planned_dot_minecraft(report, work).await
+    }
 
+    /// Copia lo que dice el plan a una carpeta oculta y la coloca como instancia. Si otro ocupó
+    /// el id previsto mientras tanto, usa el siguiente libre (queda en el informe). Si se corta o
+    /// falla a medias no queda ninguna carpeta que ocupe el id.
+    async fn run_planned_dot_minecraft(
+        &self,
+        mut report: DotMinecraftReport,
+        work: Work,
+    ) -> Result<DotMinecraftReport> {
         let total = work.tree.files + work.version_dir.as_ref().map_or(0, |(_, t)| t.files);
         let progress = std::sync::Arc::new(Progress::new(self.inner.events.clone(), total));
-        let inst_dir = self.paths().instance_dir(&report.plan.new_id)?;
-        let result = self
-            .run_dot_minecraft(&report.plan, work, &inst_dir, &progress)
-            .await;
+        let result = match self.import_staging_dir().await {
+            Ok(staged) => {
+                let r = self
+                    .run_dot_minecraft(&report.plan, work, &staged, &progress)
+                    .await;
+                if r.is_err() {
+                    // La carpeta oculta es solo de esta importación.
+                    let _ = tokio::fs::remove_dir_all(&staged).await;
+                }
+                r
+            }
+            Err(e) => Err(e),
+        };
         progress.finish(&result);
-        match result {
-            Ok(copied) => {
-                report.copied_files = copied;
-                report.imported = Some(report.plan.new_id.clone());
-                Ok(report)
-            }
-            Err(e) => {
-                // El instance.json se escribe el último: no queda nada a medias.
-                let _ = tokio::fs::remove_dir_all(&inst_dir).await;
-                Err(e)
-            }
-        }
+        let (id, copied) = result?;
+        report.plan.new_id.clone_from(&id);
+        report.copied_files = copied;
+        report.imported = Some(id);
+        Ok(report)
     }
 
     async fn run_dot_minecraft(
         &self,
         plan: &DotMinecraftPlan,
         work: Work,
-        inst_dir: &Path,
+        staged: &Path,
         progress: &std::sync::Arc<Progress>,
-    ) -> Result<u64> {
+    ) -> Result<(String, u64)> {
+        let base = work.base.clone();
         let (source, game_dir, data_root) = (
             plan.source.clone(),
-            inst_dir.join("game"),
+            staged.join("game"),
             self.paths().root().to_path_buf(),
         );
         let prog = progress.clone();
-        let copied = tokio::task::spawn_blocking(move || -> Result<u64> {
+        let copied = blocking(move || -> Result<u64> {
             let mut copied = copy_tree(&source, &game_dir, &work.tree, &prog)?;
             if let Some((_, tree)) = &work.version_dir {
                 copied += copy_tree(&source, &data_root, tree, &prog)?;
             }
             Ok(copied)
         })
-        .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))??;
+        .await?;
 
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
-            id: plan.new_id.clone(),
+            id: String::new(),
             name: plan.name.clone(),
             game: plan.game.clone(),
             created_at: now_secs(),
@@ -563,8 +578,10 @@ impl Core {
                 original_id: plan.source.display().to_string(),
             }),
         };
-        self.save_instance(&instance).await?;
-        Ok(copied)
+        let instance = self
+            .place_imported(staged, &plan.new_id, &base, instance)
+            .await?;
+        Ok((instance.id, copied))
     }
 }
 
@@ -636,7 +653,8 @@ fn plan(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .map_or_else(|| format!("Minecraft {}", game.mc), str::to_owned);
-    let new_id = alloc_id(paths, &name, &mut HashSet::new())?;
+    let base = slugify(&name);
+    let new_id = alloc_id(paths, &base, &mut HashSet::new())?;
 
     let plan = DotMinecraftPlan {
         source,
@@ -649,7 +667,14 @@ fn plan(
         copies_version_dir: version_dir.is_some(),
         warnings,
     };
-    Ok((plan, Work { tree, version_dir }))
+    Ok((
+        plan,
+        Work {
+            base,
+            tree,
+            version_dir,
+        },
+    ))
 }
 
 /// Versión de la instancia: la pedida o, por defecto, la del perfil usado
@@ -712,6 +737,195 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
 }
 
 #[cfg(test)]
+mod no_pisa {
+    //! La importación solo escribe (y solo borra) en la carpeta que reservó ella:
+    //! si entre el plan y la copia el usuario crea una instancia con el id
+    //! previsto, la suya no se toca, ni al terminar ni al fallar.
+
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::Options;
+    use crate::instance::NewInstance;
+    use crate::secrets::MemoryStore;
+
+    fn escribir(path: &Path, contenido: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contenido).unwrap();
+    }
+
+    async fn caso(rompe: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        escribir(
+            &src.join("versions/1.20.1/1.20.1.json"),
+            r#"{"id":"1.20.1","type":"release"}"#,
+        );
+        escribir(&src.join("mods/a.jar"), "a");
+        escribir(&src.join("options.txt"), "fov:70");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let mut opts = DotMinecraftImport::new(&src);
+        opts.name = Some("Mi mundo".into());
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert_eq!(plan.new_id, "mi-mundo");
+        if rompe {
+            fs::remove_file(src.join("mods/a.jar")).unwrap();
+        }
+
+        // El usuario crea «Mi mundo» mientras tanto.
+        let suya = core
+            .create_instance(NewInstance {
+                name: "Mi mundo".into(),
+                game: GameVersion {
+                    mc: "1.21".into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(suya.id, "mi-mundo");
+        let dir = core.instance_dir(&suya.id).unwrap();
+        escribir(&dir.join("game/marca.txt"), "mía");
+        let json = fs::read(dir.join("instance.json")).unwrap();
+
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        let r = core.run_planned_dot_minecraft(report, work).await;
+
+        assert_eq!(r.is_err(), rompe);
+        assert_eq!(fs::read(dir.join("instance.json")).unwrap(), json);
+        assert_eq!(
+            fs::read_to_string(dir.join("game/marca.txt")).unwrap(),
+            "mía"
+        );
+        assert!(!dir.join("game/options.txt").exists());
+        let ids: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        if let Ok(r) = r {
+            let nueva = r.imported.unwrap();
+            assert_ne!(nueva, "mi-mundo");
+            assert_eq!(r.plan.new_id, nueva);
+            assert!(ids.contains(&nueva));
+            assert_eq!(
+                fs::read_to_string(core.instance_dir(&nueva).unwrap().join("game/options.txt"))
+                    .unwrap(),
+                "fov:70"
+            );
+        }
+        assert_eq!(ids.len(), if rompe { 1 } else { 2 });
+    }
+
+    #[tokio::test]
+    async fn el_id_del_plan_ya_lo_tiene_otra_instancia() {
+        caso(false).await;
+    }
+
+    #[tokio::test]
+    async fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
+        caso(true).await;
+    }
+
+    /// Un nombre que acaba en número sigue desde su propio id: `survival-2024` ocupado da
+    /// `survival-2024-2` (como al crear), no `survival-2025`.
+    #[tokio::test]
+    async fn nombre_acabado_en_numero_sigue_desde_su_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        escribir(
+            &src.join("versions/1.20.1/1.20.1.json"),
+            r#"{"id":"1.20.1","type":"release"}"#,
+        );
+        escribir(&src.join("options.txt"), "fov:70");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let mut opts = DotMinecraftImport::new(&src);
+        opts.name = Some("Survival 2024".into());
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert_eq!(plan.new_id, "survival-2024");
+
+        let suya = core
+            .create_instance(NewInstance {
+                name: "Survival 2024".into(),
+                game: GameVersion {
+                    mc: "1.21".into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(suya.id, "survival-2024");
+
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        let r = core.run_planned_dot_minecraft(report, work).await.unwrap();
+        assert_eq!(r.imported.as_deref(), Some("survival-2024-2"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neoforge_sin_inherits_from() {
+        for (id, mc) in [
+            ("neoforge-21.1.77", Some("1.21.1")),
+            ("neoforge-21.0.5", Some("1.21")),
+            ("neoforge-20.2.3", Some("1.20.2")),
+            // Esquema por año: `<mc>.<compilación>`, con parche 0 implícito.
+            ("neoforge-26.2.0.5", Some("26.2")),
+            ("neoforge-26.2.1.5", Some("26.2.1")),
+            ("neoforge-26.1.0.0-beta", Some("26.1")),
+            // Sin mc deducible (numeración de Forge o a medias): Custom.
+            ("neoforge-47.1.106", None),
+            ("neoforge-26.2", None),
+            ("neoforge-26.2.0", None),
+        ] {
+            let g = infer_game(id, None);
+            match mc {
+                Some(mc) => {
+                    assert_eq!(
+                        (g.loader, g.mc.as_str()),
+                        (LoaderKind::NeoForge, mc),
+                        "{id}"
+                    );
+                }
+                None => assert_eq!(g.loader, LoaderKind::Custom, "{id}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod props {
     use proptest::prelude::*;
 
@@ -728,6 +942,28 @@ mod props {
                 prop_assert!(g.mc == *p || g.loader == LoaderKind::Custom);
             }
             let _ = neoforge_mc(&id);
+        }
+
+        /// `neoforge_mc` deshace `neoforge_prefix`: de la versión de Minecraft que
+        /// el instalador usa para elegir el loader se vuelve a la misma al importar
+        /// un perfil `neoforge-<versión>` sin `inheritsFrom`, sea cual sea el esquema.
+        #[test]
+        fn neoforge_ida_y_vuelta(
+            mc in prop_oneof![
+                "1\\.(19|20|21)",
+                "1\\.(19|20|21)\\.[1-9]",
+                "2[6-9]\\.[1-4]",
+                "2[6-9]\\.[1-4]\\.[1-9]",
+            ],
+            build in "[0-9]{1,3}(-(alpha|beta)[.0-9]{0,3})?",
+        ) {
+            let prefix = crate::loader::forge::neoforge_prefix(&mc).expect("tiene prefijo");
+            let version = format!("{prefix}{build}");
+            prop_assert_eq!(neoforge_mc(&version), Some(mc.clone()), "{}", version);
+            // Y el perfil se reconoce como NeoForge de esa mc, no como Custom.
+            let g = infer_game(&format!("neoforge-{version}"), None);
+            prop_assert_eq!(g.loader, LoaderKind::NeoForge);
+            prop_assert_eq!(g.mc, mc);
         }
 
         /// `fabric-loader-<loader>-<mc>` se entiende siempre igual.

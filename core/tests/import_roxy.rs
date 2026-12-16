@@ -528,6 +528,111 @@ async fn importa_instancias_y_contenido() {
     assert!(src.join("instance.json").exists());
 }
 
+/// Un enlace absoluto que apunta dentro de la instancia sigue funcionando en la copia y no
+/// depende del origen: se puede borrar Roxy después de importar.
+#[tokio::test]
+async fn enlace_absoluto_interior_apunta_a_la_copia() {
+    let env = env().await;
+    let src = env
+        .roxy
+        .join("game/accounts/acc-a/instances/principal-1700000000");
+    std::os::unix::fs::symlink(src.join("config/sodium.json"), src.join("config/abs.json"))
+        .unwrap();
+    std::os::unix::fs::symlink(src.join("options.txt"), src.join("saves/Mundo1/abs.txt")).unwrap();
+    env.core.import_roxy(&opts(&env)).await.unwrap();
+    fs::remove_dir_all(&env.roxy).unwrap();
+
+    let game = env.core.instance_game_dir("principal").unwrap();
+    assert!(
+        fs::symlink_metadata(game.join("config/abs.json"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(game.join("config/abs.json")).unwrap(), b"{}");
+    assert_eq!(
+        fs::read(game.join("saves/Mundo1/abs.txt")).unwrap(),
+        b"fov:70"
+    );
+}
+
+#[tokio::test]
+async fn enlaces_relativos_quedan_dentro_tras_colocar_la_instancia() {
+    use std::os::unix::fs::symlink;
+
+    let env = env().await;
+    let src = env
+        .roxy
+        .join("game/accounts/acc-a/instances/principal-1700000000");
+    // Sale de la instancia y vuelve a entrar.
+    symlink("../principal-1700000000/options.txt", src.join("opciones")).unwrap();
+    // Sube tras un enlace interno a la raíz.
+    symlink(".", src.join("r")).unwrap();
+    symlink("r/../principal-1700000000/config", src.join("cfg")).unwrap();
+    // Sube tras una carpeta que no se copia.
+    symlink("../../backups/../saves", src.join("saves/Mundo1/todas")).unwrap();
+    // Apunta a algo que no se copia: se omite.
+    symlink("backups/backup-1700000100.zip", src.join("zip")).unwrap();
+    let report = env.core.import_roxy(&opts(&env)).await.unwrap();
+    fs::remove_dir_all(&env.roxy).unwrap();
+
+    let game = env.core.instance_game_dir("principal").unwrap();
+    let canon = fs::canonicalize(&game).unwrap();
+    for (enlace, destino) in [
+        ("opciones", "options.txt"),
+        ("r", ""),
+        ("cfg", "config"),
+        ("saves/Mundo1/todas", "saves"),
+    ] {
+        assert!(
+            fs::symlink_metadata(game.join(enlace))
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::canonicalize(game.join(enlace)).unwrap(),
+            canon.join(destino),
+            "{enlace}"
+        );
+    }
+    assert!(fs::symlink_metadata(game.join("zip")).is_err());
+    assert!(
+        report
+            .plan
+            .warnings
+            .iter()
+            .any(|w| w.contains("roto") && w.contains("zip"))
+    );
+    // La verificación de la copia no avisa de diferencias.
+    assert!(
+        !report.plan.warnings.iter().any(|w| w.contains("coincide")),
+        "{:?}",
+        report.plan.warnings
+    );
+}
+
+#[tokio::test]
+async fn la_importacion_emite_progreso_y_termina_con_un_solo_id() {
+    use lcore::events::Event;
+
+    let env = env().await;
+    let mut rx = env.core.subscribe();
+    env.core.import_roxy(&opts(&env)).await.unwrap();
+    let mut progreso = BTreeSet::new();
+    let mut terminadas = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        match ev {
+            Event::Progress { task_id, stage, .. } if stage == "import" => {
+                progreso.insert(task_id);
+            }
+            Event::TaskFinished { task_id, ok, .. } => terminadas.push((task_id, ok)),
+            _ => {}
+        }
+    }
+    assert_eq!(terminadas.len(), 1, "{terminadas:?}");
+    assert!(terminadas[0].1);
+    assert_eq!(progreso, BTreeSet::from([terminadas[0].0]));
+}
+
 #[tokio::test]
 async fn segunda_ejecucion_no_importa_nada_y_force_reimporta() {
     let env = env().await;

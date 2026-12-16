@@ -50,9 +50,86 @@ pub fn decimal(lang: &str) -> &'static str {
     if lang == "es" { "," } else { "." }
 }
 
+/// Meses abreviados de `DateFormat.yMMMd` (es y en).
+pub const MONTHS_ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+pub const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// (año, mes 1–12, día) del día `days` contado desde 1970-01-01 (algoritmo
+/// `civil_from_days` de H. Hinnant).
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// `formatBytes`: «512 B», «12 KB», «2,8 MB», «1,5 GB» (un decimal como
+/// mucho, con el separador del idioma).
+pub fn format_bytes(lang: &str, bytes: u64) -> String {
+    let b = bytes as f64;
+    let one = |v: f64| {
+        let t = (v * 10.0).round() / 10.0;
+        let s = if t.fract() == 0.0 { format!("{}", t as u64) } else { format!("{t:.1}") };
+        s.replace('.', decimal(lang))
+    };
+    if b < 1024.0 {
+        format!("{bytes} B")
+    } else if b < 1024.0 * 1024.0 {
+        format!("{} KB", (b / 1024.0).round() as u64)
+    } else if b < 1024.0 * 1024.0 * 1024.0 {
+        format!("{} MB", one(b / (1024.0 * 1024.0)))
+    } else {
+        format!("{} GB", one(b / (1024.0 * 1024.0 * 1024.0)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tamanos_como_format_bytes() {
+        const MB: u64 = 1024 * 1024;
+        const GB: u64 = 1024 * MB;
+        assert_eq!(format_bytes("es", 0), "0 B");
+        assert_eq!(format_bytes("es", 512), "512 B");
+        assert_eq!(format_bytes("es", 12_400), "12 KB");
+        assert_eq!(format_bytes("es", 1536), "2 KB");
+        assert_eq!(format_bytes("es", 410_000), "400 KB");
+        assert_eq!(format_bytes("es", 870 * MB), "870 MB");
+        assert_eq!(format_bytes("es", 1_200_000), "1,1 MB");
+        assert_eq!(format_bytes("en", 1_200_000), "1.1 MB");
+        assert_eq!(format_bytes("es", 2_900_000), "2,8 MB");
+        assert_eq!(format_bytes("en", 2_900_000), "2.8 MB");
+        // '0.#': sin decimal si es redondo.
+        assert_eq!(format_bytes("es", 1_080_000), "1 MB");
+        assert_eq!(format_bytes("es", 2 * MB), "2 MB");
+        assert_eq!(format_bytes("es", 1240 * MB), "1,2 GB");
+        assert_eq!(format_bytes("en", 1240 * MB), "1.2 GB");
+        assert_eq!(format_bytes("es", 3 * GB / 2), "1,5 GB");
+        assert_eq!(format_bytes("es", GB), "1 GB");
+        // Límites: el redondeo no cambia de unidad.
+        assert_eq!(format_bytes("es", 1023), "1023 B");
+        assert_eq!(format_bytes("es", 1024), "1 KB");
+        assert_eq!(format_bytes("es", MB - 1), "1024 KB");
+        assert_eq!(format_bytes("es", MB), "1 MB");
+        assert_eq!(format_bytes("es", GB - 1), "1024 MB");
+        assert_eq!(format_bytes("es", 1023 * MB + MB / 10 * 9), "1023,9 MB");
+        assert_eq!(format_bytes("en", 1023 * MB + MB / 10 * 9), "1023.9 MB");
+    }
+
+    #[test]
+    fn dias_a_fecha_civil() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        assert_eq!(civil_from_days(20_372), (2025, 10, 11));
+    }
 
     #[test]
     fn idioma_del_ajuste_luego_sistema_luego_espanol() {
@@ -313,6 +390,143 @@ mod tests {
                    #[cfg(test)]\nmod tests { \"claveDeMentira\" }";
         let keys: Vec<_> = rust_keys(src).into_iter().map(|(l, k)| format!("{l}:{k}")).collect();
         assert_eq!(keys, ["1:copied", "2:settingsJava", "4:saved", "4:trashDaysLeft.zero"]);
+    }
+
+    // --- Argumentos que pasa Rust a cada texto -----------------------------------
+
+    /// Nombres que el código pasa a la clave que acaba en `after` (justo tras
+    /// su literal): `("nombre", …)` de `fill(…, &[…])` y `.replace("{nombre}", …)`.
+    /// Sigue la cadena (`text(…).replace(…)`) y el `fill(…)` que la envuelve; se
+    /// para en `;` o en la clave siguiente.
+    fn args_pasados(after: &str) -> Vec<String> {
+        let mut end = after.len();
+        let (mut depth, mut chars) = (0i32, after.char_indices().peekable());
+        while let Some((i, c)) = chars.next() {
+            match c {
+                ';' => end = i,
+                '"' => {
+                    // Un literal: si es otra clave, aquí acaba el trozo.
+                    let lit: String = chars.by_ref().map(|(_, c)| c).take_while(|c| *c != '"').collect();
+                    if lit.starts_with(|c: char| c.is_ascii_lowercase()) && lit.chars().any(|c| c.is_ascii_uppercase()) && lit.chars().all(char::is_alphanumeric) {
+                        end = i;
+                    }
+                }
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => {
+                    depth -= 1;
+                    let next = chars.clone().map(|(_, c)| c).find(|c| !c.is_whitespace());
+                    if depth < -1 || (depth == -1 && !matches!(next, Some('.' | ','))) {
+                        end = i;
+                    }
+                }
+                _ => {}
+            }
+            if end != after.len() {
+                break;
+            }
+        }
+        let span = &after[..end];
+        let mut out = Vec::new();
+        // Las tuplas `("nombre", …)` cuentan solo dentro de `&[…]`: antes de
+        // eso son las del `match` de al lado.
+        let lista = span.find("&[").unwrap_or(span.len());
+        for (i, _) in span.match_indices("(\"").filter(|(i, _)| *i > lista) {
+            let rest = &span[i + 2..];
+            if let Some(j) = rest.find("\",") && rest[..j].chars().all(|c| c.is_ascii_alphanumeric()) && j > 0 {
+                out.push(rest[..j].to_owned());
+            }
+        }
+        for (i, _) in span.match_indices("replace(\"{") {
+            let rest = &span[i + 10..];
+            if let Some(j) = rest.find("}\"") {
+                out.push(rest[..j].to_owned());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn args_pasados_reconoce_las_formas_de_uso() {
+        assert_eq!(args_pasados("), &[(\"code\", &c.to_string())]);\nlet x = 1;"), ["code"]);
+        assert_eq!(args_pasados(").replace(\"{a}\", x).replace(\"{b}\", y);\nz(\"{c}\")"), ["a", "b"]);
+        assert_eq!(args_pasados("), &[(\"n\", &v)]), other: 1,"), ["n"]);
+        // Las tuplas de un `match` de al lado no son argumentos.
+        assert_eq!(args_pasados(",\n(\"network\", \"dns\") => \"errNetDns\","), Vec::<String>::new());
+        assert_eq!(args_pasados("), x: text(l, \"otraClave\").replace(\"{ajeno}\", y)"), Vec::<String>::new());
+    }
+
+    /// Argumentos que `src` pasa a un texto y que ese texto no tiene, en
+    /// `(líneas con argumentos, errores)`.
+    fn argumentos_de_mas(src: &str, shown: &str, tablas: &[(&str, HashMap<String, String>)]) -> (usize, Vec<String>) {
+        let src = src.replace("\r\n", "\n");
+        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let (mut errs, mut con_args, mut offset) = (Vec::new(), 0, 0);
+        for (n, line) in code.lines().enumerate() {
+            let start = offset;
+            offset += line.len() + 1;
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for (i, _) in line.match_indices('"') {
+                // Solo si este `"` abre el literal (y no lo cierra).
+                if line[..i].matches('"').count() % 2 == 1 {
+                    continue;
+                }
+                let after = &code[start + i + 1..];
+                let Some(j) = after.find('"') else { continue };
+                let key = &after[..j];
+                if !(key.starts_with(|c: char| c.is_ascii_lowercase()) && key.chars().any(|c| c.is_ascii_uppercase()) && key.chars().all(char::is_alphanumeric)) {
+                    continue;
+                }
+                let args = args_pasados(&after[j + 1..]);
+                con_args += args.len().min(1);
+                for (lang, t) in tablas {
+                    let Some(msg) = t.get(key) else { continue }; // lo cuenta otro test
+                    let f = crate::arb::firma(msg).unwrap();
+                    let conoce = |a: &String| f.args.contains(a) || f.plurales.iter().any(|(v, casos)| v == a || casos.values().any(|s| s.contains(a)));
+                    for a in args.iter().filter(|a| !conoce(a)) {
+                        errs.push(format!("{shown}:{}: «{key}» recibe «{a}» y app_{lang}.arb ({}) no lo tiene: {msg}", n + 1, donde(lang, key)));
+                    }
+                }
+            }
+        }
+        (con_args, errs)
+    }
+
+    fn tablas() -> Vec<(&'static str, HashMap<String, String>)> {
+        LANGS.iter().map(|l| (*l, arb(l).into_iter().collect())).collect()
+    }
+
+    #[test]
+    fn argumentos_de_mas_encuentra_un_marcador_que_no_existe() {
+        // `createDone` lleva `{name}`; con `{nombre}` la pantalla enseñaría «{name}».
+        let mal = "x.toast(&fill(i18n::text(l, \"createDone\"), &[(\"nombre\", &n)]));\n";
+        let bien = "x.toast(&fill(i18n::text(l, \"createDone\"), &[(\"name\", &n)]));\n";
+        let (usos, errs) = argumentos_de_mas(mal, "mal.rs", &tablas());
+        assert_eq!(usos, 1);
+        assert_eq!(errs.len(), 2, "uno por idioma: {errs:?}");
+        assert!(errs[0].starts_with("mal.rs:1: «createDone» recibe «nombre»"), "{}", errs[0]);
+        assert_eq!(argumentos_de_mas(bien, "bien.rs", &tablas()), (1, vec![]));
+    }
+
+    /// Todo argumento que Rust pasa a un texto existe como marcador en ese
+    /// texto, en los dos idiomas: si no, la pantalla enseñaría «{name}» tal cual.
+    #[test]
+    fn rust_pasa_solo_los_argumentos_que_tiene_cada_texto() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_sources(&root.join("src"), &mut files);
+        let tablas = tablas();
+        let (mut errs, mut con_args) = (Vec::new(), 0);
+        for file in files {
+            let src = std::fs::read_to_string(&file).unwrap();
+            let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            let (usos, e) = argumentos_de_mas(&src, &shown, &tablas);
+            con_args += usos;
+            errs.extend(e);
+        }
+        assert!(con_args > 30, "solo {con_args} usos con argumentos: ¿cambió la forma de llamar?");
+        sin_errores("argumentos que el texto no tiene", errs);
     }
 
     // --- Texto en duro en los .slint ------------------------------------------

@@ -8,14 +8,14 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
-import { FilledButton, OutlinedButton, TextButton } from "../components/buttons.slint";
+import { OutlinedButton, TextButton } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { ErrorNote, ConfirmDialog } from "../components/feedback.slint";
 import { Panel, Tag, ColorBadge } from "../components/panels.slint";
 import { TonalIconButton, TipArea } from "../components/common.slint";
 import { BrandMark, Atmosphere } from "../components/shell.slint";
 import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Divider } from "../components/controls.slint";
-import { Notices, UpdatePhase } from "../components/banners.slint";
+import { UpdateDetails } from "../components/banners.slint";
 import { CurseforgeKey } from "../components/curseforge_key.slint";
 import { LoadState } from "instances.slint";
 
@@ -433,58 +433,6 @@ component InstallButton inherits Rectangle {
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// Versión nueva en Ajustes (UpdateDetails de update_banner.dart).
-component UpdateDetails inherits VerticalLayout {
-    padding-top: 12px;
-    padding-bottom: 12px;
-    Txt { text: @tr("updateAvailableTitle", Notices.update-version); style: Type.title-small; }
-    Rectangle { height: 2px; }
-    Wrapped {
-        text: Notices.update-status;
-        style: Type.body-small;
-        color: Notices.update-phase == UpdatePhase.failed ? Palette.danger : Palette.text-secondary;
-        max-lines: 3;
-    }
-    Rectangle { height: 12px; }
-    if Notices.update-phase == UpdatePhase.installing: Rectangle {
-        height: 4px;
-        border-radius: 2px;
-        clip: true;
-        background: Palette.surface2;
-        Rectangle {
-            x: 0;
-            width: Notices.update-progress >= 0 ? parent.width * Notices.update-progress : parent.width * 0.3;
-            background: Palette.accent;
-        }
-    }
-    if Notices.update-phase != UpdatePhase.installing: HorizontalLayout {
-        alignment: start;
-        spacing: 8px;
-        if Notices.update-phase == UpdatePhase.ready: FilledButton {
-            text: @tr("updateRestart");
-            icon: Icons.restart-alt;
-            icon-size: 18px;
-            clicked => { Notices.update-restart(); }
-        }
-        if Notices.update-phase != UpdatePhase.ready && Notices.update-can-install: FilledButton {
-            text: @tr("updateInstall");
-            icon: Icons.download;
-            icon-size: 18px;
-            clicked => { Notices.update-install(); }
-        }
-        if Notices.update-phase != UpdatePhase.ready && !Notices.update-can-install: FilledButton {
-            text: @tr("updateDownload");
-            icon: Icons.open-in-new;
-            icon-size: 18px;
-            clicked => { Notices.update-download(); }
-        }
-        if Notices.update-has-notes: VerticalLayout {
-            alignment: center;
-            TextButton { text: @tr("updateNotes"); clicked => { Notices.update-notes(); } }
-        }
-    }
-}
-
 export component SettingsPage inherits Rectangle {
     property <bool> confirm-cf;
     if SettingsState.state == LoadState.loading: Spinner { }
@@ -877,7 +825,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         Divider { }
-                        if SettingsState.update-details: UpdateDetails { }
+                        if SettingsState.update-details: UpdateDetails { pad-v: 12px; }
                         if !SettingsState.update-details: SettingRow {
                             title: @tr("settingsUpdates");
                             description: SettingsState.update-description;

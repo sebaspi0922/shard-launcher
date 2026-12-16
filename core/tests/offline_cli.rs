@@ -104,7 +104,8 @@ fn con_offline_ninguna_orden_abre_conexiones() {
 
     // Cada orden con lo que puede devolver. `offline`: llegó a la red y se
     // paró ahí. `ok`: es local. Lo que depende de la máquina (Java instalada,
-    // clave de CurseForge guardada) admite las dos respuestas, pero nunca `network`.
+    // clave de CurseForge guardada, llavero del sistema) admite varias
+    // respuestas, pero nunca `network`.
     const OFFLINE: &[&str] = &["offline"];
     const OK: &[&str] = &["ok"];
     let ordenes: &[(&[&str], &[&str])] = &[
@@ -122,7 +123,7 @@ fn con_offline_ninguna_orden_abre_conexiones() {
         (&["content", "search", "sodium"], OFFLINE),
         (
             &["content", "search", "sodium", "--source", "curseforge"],
-            &["offline", "curseforge_key_missing"],
+            &["offline", "curseforge_key_missing", "secrets"],
         ),
         (&["content", "search", "sodium", "--instance", "f"], OFFLINE),
         (

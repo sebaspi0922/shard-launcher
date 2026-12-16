@@ -1,7 +1,7 @@
 // Estados y avisos: vacío, error, carga, aviso breve (SnackBar) y diálogo.
 
 import { Palette, Theme, Type } from "../theme.slint";
-import { Txt, Para, Wrapped, Icon, Spinner } from "base.slint";
+import { Txt, Para, Wrapped, Icon } from "base.slint";
 import { FilledButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
 import { ModalScope } from "modal.slint";
@@ -91,11 +91,6 @@ export component ErrorNote inherits Rectangle {
             wrap: word-wrap;
         }
     }
-}
-
-// Carga a pantalla completa.
-export component Loading inherits Rectangle {
-    Spinner { }
 }
 
 // SnackBar flotante (ancho 420, superficie 3 sobre fondo profundo).
@@ -284,7 +279,6 @@ export struct LaunchFailure {
 
 export component LaunchFailureNote inherits Rectangle {
     in property <LaunchFailure> failure;
-    in property <bool> show-logs-link: true;
     callback dismissed;
     callback diagnose;
     callback show-logs;
@@ -334,7 +328,7 @@ export component LaunchFailureNote inherits Rectangle {
                 padding-top: 8px;
                 spacing: 4px;
                 TextButton { text: @tr("doctorDiagnose"); icon: "\u{f805}"; icon-size: 16px; pad: 8px; tint: Palette.text; clicked => { root.diagnose(); } }
-                if root.show-logs-link: TextButton { text: @tr("launchSeeLogs"); icon: "\u{eb8e}"; icon-size: 16px; pad: 8px; tint: Palette.text; clicked => { root.show-logs(); } }
+                TextButton { text: @tr("launchSeeLogs"); icon: "\u{eb8e}"; icon-size: 16px; pad: 8px; tint: Palette.text; clicked => { root.show-logs(); } }
             }
         }
         CloseButton { clicked => { root.dismissed(); } }

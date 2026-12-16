@@ -354,7 +354,6 @@ export component Divider inherits Rectangle {
 export component SettingRow inherits HorizontalLayout {
     in property <string> title;
     in property <string> description;
-    in property <color> description-color: Palette.text-secondary;
     in property <length> control-width: 0;
     padding-top: 12px;
     padding-bottom: 12px;
@@ -366,7 +365,7 @@ export component SettingRow inherits HorizontalLayout {
         // Flutter no redondea el alto del título (13 × 1,35 = 17,55): 2 px de
         // hueco menos los 0,45 que Txt añade al redondear.
         if root.description != "": Rectangle { height: 1.55px; }
-        if root.description != "": Wrapped { text: root.description; style: Type.body-small; color: root.description-color; }
+        if root.description != "": Wrapped { text: root.description; style: Type.body-small; color: Palette.text-secondary; }
     }
     HorizontalLayout {
         horizontal-stretch: 0;

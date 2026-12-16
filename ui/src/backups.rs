@@ -81,59 +81,17 @@ pub fn clean_label(s: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_owned())
 }
 
-/// Número con un decimal como mucho (`NumberFormat('0.#')`).
-fn one_decimal(lang: &str, v: f64) -> String {
-    let tenths = (v * 10.0).round() as u64;
-    let (whole, frac) = (tenths / 10, tenths % 10);
-    if frac == 0 {
-        whole.to_string()
-    } else {
-        format!("{whole}{}{frac}", i18n::decimal(lang))
-    }
-}
-
-/// `formatBytes`: «870 MB», «1,2 GB», «512 KB», «12 B».
-pub fn format_bytes(lang: &str, bytes: u64) -> String {
-    const K: f64 = 1024.0;
-    let b = bytes as f64;
-    if b < K {
-        format!("{bytes} B")
-    } else if b < K * K {
-        format!("{} KB", (b / K).round())
-    } else if b < K * K * K {
-        format!("{} MB", one_decimal(lang, b / (K * K)))
-    } else {
-        format!("{} GB", one_decimal(lang, b / (K * K * K)))
-    }
-}
-
-/// (año, mes 1–12, día) de un número de días desde 1970-01-01 (algoritmo
-/// `civil_from_days` de H. Hinnant).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-
 /// `formatDateTime` (`DateFormat.yMMMd().add_Hm()`): «11 oct 2026 18:30» o
 /// «Oct 11, 2026 18:30», en la hora local que da `utc_offset` (segundos).
 pub fn format_date_time(lang: &str, unix: i64, utc_offset: i32) -> String {
-    const ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
-    const EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let local = unix + i64::from(utc_offset);
-    let (y, m, d) = civil_from_days(local.div_euclid(86_400));
+    let (y, m, d) = i18n::civil_from_days(local.div_euclid(86_400));
     let secs = local.rem_euclid(86_400);
     let (hh, mm) = (secs / 3600, secs % 3600 / 60);
     let i = (m - 1) as usize;
     match lang {
-        "en" => format!("{} {d}, {y} {hh:02}:{mm:02}", EN[i]),
-        _ => format!("{d} {} {y} {hh:02}:{mm:02}", ES[i]),
+        "en" => format!("{} {d}, {y} {hh:02}:{mm:02}", i18n::MONTHS_EN[i]),
+        _ => format!("{d} {} {y} {hh:02}:{mm:02}", i18n::MONTHS_ES[i]),
     }
 }
 
@@ -177,16 +135,7 @@ thread_local! {
 
 /// Ejecuta `f` en el hilo de la UI con el controlador de la pestaña.
 pub fn post(f: impl FnOnce(&Backups) + Send + 'static) {
-    let r = slint::invoke_from_event_loop(move || {
-        BACKUPS.with(|c| {
-            if let Some(b) = c.borrow().as_ref() {
-                f(b);
-            }
-        })
-    });
-    if let Err(e) = r {
-        tracing::debug!(error = %e, "la UI ya no está");
-    }
+    crate::slot::post_to(&BACKUPS, move |x| f(x));
 }
 
 type Offset = Box<dyn Fn(i64) -> i32>;
@@ -216,17 +165,6 @@ pub struct Backups {
     step: Cell<Option<Step>>,
     utc_offset: RefCell<Offset>,
     items: Rc<VecModel<BackupItem>>,
-}
-
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $b:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($b) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl Backups {
@@ -358,6 +296,8 @@ impl Backups {
             return;
         }
         self.loading.set(false);
+        // El sello va al final: la lista ya está aplicada al modelo (no es el pintado).
+        let n = result.as_ref().map_or(0, Vec::len);
         match result {
             Ok(list) => {
                 *self.list.borrow_mut() = list;
@@ -371,6 +311,7 @@ impl Backups {
             }
         }
         self.refresh();
+        crate::stamp!("listed", "tab=copias n={n}");
     }
 
     fn reload(&self) {
@@ -506,8 +447,11 @@ impl Backups {
         }
         st.set_progress((done as f32 / total as f32).clamp(0.0, 1.0));
         let lang = self.lang();
-        let text =
-            if bytes { format!("{} / {}", format_bytes(&lang, done), format_bytes(&lang, total)) } else { format!("{done} / {total}") };
+        let text = if bytes {
+            format!("{} / {}", i18n::format_bytes(&lang, done), i18n::format_bytes(&lang, total))
+        } else {
+            format!("{done} / {total}")
+        };
         st.set_progress_text(text.into());
     }
 
@@ -649,7 +593,7 @@ impl Backups {
             pinned: b.pinned,
             date: format_date_time(&lang, b.created_at, offset).into(),
             ago: (now - b.created_at).clamp(0, i32::MAX as i64) as i32,
-            size: format_bytes(&lang, b.size_bytes).into(),
+            size: i18n::format_bytes(&lang, b.size_bytes).into(),
         }
     }
 
@@ -689,7 +633,7 @@ impl Backups {
             self.items.remove(self.items.row_count() - 1);
         }
         let total: u64 = list.iter().map(|b| b.size_bytes).sum();
-        st.set_total(format_bytes(&self.lang(), total).into());
+        st.set_total(i18n::format_bytes(&self.lang(), total).into());
         st.set_loading(self.loading.get() && list.is_empty());
         let (message, detail) = self.error.borrow().as_ref().map(|f| (f.message.clone(), f.detail.clone())).unwrap_or_default();
         st.set_error(message.into());
@@ -813,7 +757,8 @@ impl BackupActions for CoreBackups {
                     let id = id.clone();
                     post(move |b| b.restore_step(&id, Step::Restore));
                 }
-                core.restore_backup(&id, &backup, mode).await.map(|_| ())
+                // La copia previa es la de arriba (o el usuario renunció a ella).
+                core.restore_backup_without_safety_copy(&id, &backup, mode).await.map(|_| ())
             }
             .await;
             watch.abort();
@@ -867,18 +812,6 @@ mod tests {
         assert_eq!(title("es", &entry(None, true)), "Copia automática");
         assert_eq!(title("es", &entry(None, false)), "Copia manual");
         assert_eq!(title("en", &entry(None, true)), "Automatic backup");
-    }
-
-    #[test]
-    fn tamanos_como_format_bytes() {
-        const MB: u64 = 1024 * 1024;
-        assert_eq!(format_bytes("es", 12), "12 B");
-        assert_eq!(format_bytes("es", 1536), "2 KB");
-        assert_eq!(format_bytes("es", 870 * MB), "870 MB");
-        assert_eq!(format_bytes("es", 1240 * MB), "1,2 GB");
-        assert_eq!(format_bytes("en", 1240 * MB), "1.2 GB");
-        assert_eq!(format_bytes("es", 4450 * MB), "4,3 GB");
-        assert_eq!(format_bytes("es", 1024 * MB), "1 GB");
     }
 
     #[test]
