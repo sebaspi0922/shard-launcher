@@ -18,13 +18,13 @@
 //!   de X11, ni que estén bajo `cfg(target_os = "linux")`. Leer eso del texto
 //!   rompía con refactores que conservan el comportamiento (y no atrapaba
 //!   tirar el resultado de una de las dos llamadas). Qué hace winit con el
-//!   nombre se midió a mano con `swaymsg -t get_tree` al arreglarlo. #226
-//!   saca el id a `shard_ui::window::APP_ID`: cuando entre, esta cobertura
-//!   debe pasar a leer ese valor.
+//!   nombre se midió a mano con `swaymsg -t get_tree` al arreglarlo. El id
+//!   ya vive en `shard_ui::window::APP_ID`, que `propiedades_arranque.rs`
+//!   compara con el `Info.plist` de macOS.
 //! - la decisión de arrancar oculto con `--background` (solo con bandeja y
-//!   sin asistente de primer arranque): está en línea en `main` y la cubre
-//!   #226 con `start_hidden` y su `propiedades_arranque.rs`. Qué hace la
-//!   bandeja de verdad (`Shell::to_background`) está en
+//!   sin asistente de primer arranque): la decide
+//!   `shard_ui::window::start_hidden` y la cubre `propiedades_arranque.rs`.
+//!   Qué hace la bandeja de verdad (`Shell::to_background`) está en
 //!   `propiedades_bandeja.rs`.
 //!
 //! El `.desktop` del AppImage sale de `tools/release/linux.sh` (no de `app/`,
