@@ -1067,6 +1067,14 @@ mod tests {
         ]
     }
 
+    /// Fecha de modificación de un log que los tres sistemas de archivos
+    /// representan (hasta el año 9999; `SystemTime` en Windows se desborda antes
+    /// que un i64). Los extremos de i64 ya entran por el JSON del registro.
+    fn marca_de_log() -> impl proptest::strategy::Strategy<Value = i64> {
+        use proptest::prelude::*;
+        prop_oneof![Just(-1), Just(0), Just(1), Just(253_402_300_799), -1i64..=253_402_300_799]
+    }
+
     /// Tiempo de juego u64 con los extremos incluidos.
     fn segundos() -> impl proptest::strategy::Strategy<Value = u64> {
         use proptest::prelude::*;
@@ -1102,7 +1110,7 @@ mod tests {
             running in proptest::bool::ANY,
             antes in segundos(),
             segs in segundos(),
-            log in marca(),
+            log in marca_de_log(),
         ) {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async {
