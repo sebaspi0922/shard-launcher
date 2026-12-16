@@ -329,6 +329,7 @@ fn main() {
             b.load();
             b.pump_events();
             b.schedule_update_checks();
+            b.schedule_maintenance();
             if ui_prefs.accent == prefs::AccentMode::Auto
                 && let Some(path) = ui_prefs.uses_image()
             {
