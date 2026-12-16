@@ -5,45 +5,18 @@ use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
 
 use super::*;
+use crate::doctor::FixAction;
 use crate::instance::JavaSettings;
-use crate::instance::{GameVersion, LoaderKind, NewInstance};
 use crate::launch::GameInfo;
 use crate::proptest_util::{config, weird_string};
-use crate::secrets::MemoryStore;
+use crate::testutil::{core, instance};
 use crate::world::WorldPatch;
-use crate::{Options, doctor::FixAction};
-use std::sync::Arc;
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
-}
-
-async fn core(dir: &Path) -> Core {
-    Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        offline: true,
-        ..Options::default()
-    })
-    .await
-    .unwrap()
-}
-
-async fn instance(core: &Core, name: &str) -> String {
-    core.create_instance(NewInstance {
-        name: name.into(),
-        game: GameVersion {
-            mc: "1.21".into(),
-            loader: LoaderKind::Vanilla,
-            loader_version: None,
-        },
-    })
-    .await
-    .unwrap()
-    .id
 }
 
 // ---------------------------------------------------------------------------

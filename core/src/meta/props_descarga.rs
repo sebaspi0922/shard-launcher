@@ -4,16 +4,13 @@
 //! combinaciones), así que se recorre entero: la cobertura no depende de una
 //! semilla.
 
-use std::time::Duration;
-
 use serde_json::{Value, json};
 use sha1::Digest;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::launcher::Options;
-use crate::net::RetryPolicy;
+use crate::testutil::core_un_intento;
 
 const ID: &str = "1.21.1";
 
@@ -53,22 +50,6 @@ fn rt() -> tokio::runtime::Runtime {
         .enable_all()
         .build()
         .unwrap()
-}
-
-async fn core(dir: &std::path::Path, offline: bool) -> Core {
-    Core::open(Options {
-        data_dir: Some(dir.join("datos")),
-        offline,
-        secrets: Some(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
-        retry: Some(RetryPolicy {
-            max_attempts: 1,
-            base_delay: Duration::from_millis(1),
-            max_delay: Duration::from_millis(5),
-        }),
-        ..Options::default()
-    })
-    .await
-    .unwrap()
 }
 
 /// Un puerto de loopback que acepta la conexión y la cierra sin responder:
@@ -124,7 +105,7 @@ fn vanilla_version_sin_red_o_con_red_rota() {
 async fn caso(offline: bool, hay_local: bool, sha1: Sha1, servidor: Servidor) {
     let clase = "x";
     let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), offline).await;
+    let core = core_un_intento(dir.path(), offline).await;
     let local_raw = json_bytes(&format!("local-{clase}"));
     let nuevo_raw = json_bytes(&format!("nuevo-{clase}"));
     if hay_local {
