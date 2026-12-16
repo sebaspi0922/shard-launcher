@@ -97,6 +97,7 @@ pub fn todas() {
     medir("listas y tarjetas", listas_y_tarjetas);
     medir("listas: Intro y clic", listas_intro_y_clic);
     medir("botones de Inicio", botones_de_inicio);
+    medir("selector del héroe", selector_del_heroe);
     assert!(
         fallos.is_empty(),
         "{} propiedades fallan:\n{}",
@@ -558,31 +559,25 @@ fn buscar(ui: &MainWindow, pred: &dyn Fn(&ItemRc) -> bool) -> Vec<ItemRc> {
     out
 }
 
-/// El `FocusRing` propio de un `ListCell` o `GroupItem` (el `ring` que declara
-/// el componente base, no el de un botón que lleve dentro).
+/// El `FocusRing` propio de un `ListCell` o `GroupItem`: el que está menos
+/// hondo dentro de la celda (el de un botón que lleve dentro está más abajo).
+/// Se reconoce por su tipo, no por el nombre que le da el .slint.
 fn anillo_de(celda: &ItemRc) -> Option<ItemRc> {
-    let mut hallado = None;
-    let es_suyo = |i: &ItemRc| {
-        i.element_type_names_and_ids(0).is_some_and(|t| {
-            t.iter().any(|(t, id)| {
-                t == "FocusRing" && matches!(id.as_str(), "ListCell::ring" | "GroupItem::ring")
-            })
-        })
-    };
-    fn rec(item: &ItemRc, es_suyo: &dyn Fn(&ItemRc) -> bool, hallado: &mut Option<ItemRc>) {
+    fn rec(item: &ItemRc, hondo: usize, mejor: &mut Option<(usize, ItemRc)>) {
         let mut hijo = item.first_child();
         while let Some(h) = hijo {
-            if hallado.is_none() && es_suyo(&h) {
-                *hallado = Some(h.clone());
+            if tipos(&h).iter().any(|t| t == "FocusRing")
+                && mejor.as_ref().is_none_or(|(d, _)| hondo < *d)
+            {
+                *mejor = Some((hondo, h.clone()));
             }
-            if hallado.is_none() {
-                rec(&h, es_suyo, hallado);
-            }
+            rec(&h, hondo + 1, mejor);
             hijo = h.next_sibling();
         }
     }
-    rec(celda, &es_suyo, &mut hallado);
-    hallado
+    let mut mejor = None;
+    rec(celda, 0, &mut mejor);
+    mejor.map(|(_, r)| r)
 }
 
 fn etiqueta_de(item: &ItemRc) -> String {
@@ -1447,7 +1442,7 @@ fn capas_cubren_el_slint() {
     assert_eq!(
         hallados.len(),
         esperadas,
-        "el .slint tiene {} capas y la tabla `capas()` prueba {esperadas}: súmale la capa nueva (o quita la que ya no está). En el .slint:\n{}",
+        "el .slint tiene {} capas y la tabla `capas()` prueba {esperadas}: ajusta `nuevas` en `capas()`: +1 en la entrada de la capa nueva, o -1 si una capa se quitó o se unió con otra en un componente envoltorio que se usa varias veces (en ese caso, la tabla sigue probando cada uso). En el .slint:\n{}",
         hallados.len(),
         hallados.join("\n")
     );
@@ -2073,9 +2068,10 @@ const ALTO_DE_LISTAS: f32 = 1800.0;
 /// tienen un `TouchArea` en la celda; las demás filas solo tienen sus botones).
 /// Entre todas salen los `ListCell` de la UI con datos: Inicio (recientes y
 /// servidores), Instancias (tarjetas y filas), Contenido, Servidores, la
-/// Papelera y los mundos, copias y contenido de una instancia. Faltan la lista
-/// «en marcha» de Inicio (una sola celda con los datos de ejemplo) y el
-/// selector de instancia del héroe (una ventana emergente).
+/// Papelera y los mundos, copias y contenido de una instancia. Falta la lista
+/// «en marcha» de Inicio (una sola celda con los datos de ejemplo). El selector
+/// de instancia del héroe (una ventana emergente) tiene su propia propiedad,
+/// `selector_del_heroe`.
 const LISTAS: [(Vista, &str, bool, bool); 10] = [
     (Vista::Inicio, "RecentCard", true, true),
     (Vista::Inicio, "ListCell", false, false),
@@ -2427,4 +2423,125 @@ fn botones_de_inicio() {
             }
         },
     );
+}
+
+/// El botón «Cambiar instancia» del héroe de Inicio: su centro, para el clic.
+fn centro_del_selector(ui: &MainWindow) -> Option<slint::LogicalPosition> {
+    use i_slint_core::accessibility::AccessibleStringProperty as Prop;
+    let boton = buscar(ui, &|i| {
+        i.is_accessible()
+            && i.is_visible()
+            && i.accessible_string_property(Prop::Id).as_deref() == Some("hero-picker-btn")
+    })
+    .into_iter()
+    .next()?;
+    let p = i_slint_core::builtin_functions::item_absolute_position(boton.clone());
+    let g = boton.geometry();
+    Some(slint::LogicalPosition::new(
+        p.x + g.size.width / 2.0,
+        p.y + g.size.height / 2.0,
+    ))
+}
+
+/// Para Inicio con 2 a 5 instancias, abierto el selector de instancia del
+/// héroe con Intro o con un clic: se abre un solo menú y Esc lo cierra sin dejar
+/// el foco en una fila que ya no está. Con Intro, además, el foco está en la
+/// primera fila, las flechas se mueven por las filas sin salirse (Inicio y Fin
+/// van a los extremos) y Intro elige la fila con el foco. Con el ratón el menú
+/// no toma el foco (`FocusRing::clicked` no se lo lleva a nadie): ahí solo se
+/// comprueba lo anterior, no las flechas.
+fn selector_del_heroe() {
+    probar(
+        "selector del héroe",
+        6,
+        (
+            2..=5usize,
+            any::<bool>(),
+            teclas(&[Arriba, Abajo, Inicio, Fin], 5),
+        ),
+        |(n, con_clic, secuencia)| {
+            let abrir = |a: &App| -> Result<(), String> {
+                if con_clic {
+                    let centro = centro_del_selector(&a.ui).ok_or("no hay botón «Cambiar instancia»")?;
+                    clic_en(&a.ui, centro);
+                } else {
+                    tab_hasta(&a.ui, 80, |f| f.id == "hero-picker-btn")
+                        .ok_or("Tab no llegó a «Cambiar instancia»")?;
+                    teclado::enter(&a.ui);
+                }
+                Ok(())
+            };
+            let nuevo = || {
+                let a = app(Route::Home);
+                a.ctl.set_instances(fixtures::sample_instances()[..n].to_vec());
+                settle();
+                a
+            };
+            let como = if con_clic { "clic" } else { "Intro" };
+            let a = nuevo();
+            abrir(&a)?;
+            let abiertos = WindowInner::from_pub(a.ui.window()).active_popups().len();
+            if abiertos != 1 {
+                return Err(format!("con {como} hay {abiertos} menús abiertos, no 1"));
+            }
+            if con_clic {
+                return cerrar_selector(&nuevo(), &abrir);
+            }
+            let filas = a.ui.global::<shard_ui::HomeState>().get_picker();
+            let total = filas.row_count();
+            let nombre = |k: usize| filas.row_data(k).map(|f| f.name.to_string()).unwrap_or_default();
+            let foco = teclado::focused(&a.ui).ok_or(format!("con {como} el selector se abre sin foco"))?;
+            if foco.id != "picker-item" || foco.etiqueta != nombre(0) {
+                return Err(format!(
+                    "con {como} el foco no está en la primera fila «{}»: {foco}",
+                    nombre(0)
+                ));
+            }
+            let mut k = 0usize;
+            for t in &secuencia {
+                pulsar(&a.ui, *t);
+                k = match t {
+                    Arriba => k.saturating_sub(1),
+                    Abajo => (k + 1).min(total - 1),
+                    Inicio => 0,
+                    _ => total - 1,
+                };
+                let f = teclado::focused(&a.ui)
+                    .ok_or(format!("{t:?} dejó el selector sin foco (fila {k})"))?;
+                if f.id != "picker-item" || f.etiqueta != nombre(k) {
+                    return Err(format!(
+                        "tras {secuencia:?} (abierto con {como}) el foco está en {f} y se esperaba «{}»",
+                        nombre(k)
+                    ));
+                }
+            }
+            // Intro elige la fila con el foco.
+            let esperado = filas.row_data(k).map(|f| f.id.to_string()).unwrap_or_default();
+            teclado::enter(&a.ui);
+            settle();
+            let heroe = a.ui.global::<shard_ui::HomeState>().get_hero().id.to_string();
+            if heroe != esperado {
+                return Err(format!(
+                    "Intro en la fila {k} dejó de héroe a «{heroe}» y se esperaba «{esperado}»"
+                ));
+            }
+            cerrar_selector(&nuevo(), &abrir)
+        },
+    );
+}
+
+/// Abre el selector del héroe, lo cierra con Esc y mira que no quede un menú
+/// abierto ni el foco en una de sus filas.
+fn cerrar_selector(a: &App, abrir: &dyn Fn(&App) -> Result<(), String>) -> Result<(), String> {
+    abrir(a)?;
+    teclado::esc(&a.ui);
+    settle();
+    let abiertos = WindowInner::from_pub(a.ui.window()).active_popups().len();
+    if abiertos != 0 {
+        return Err(format!("Esc dejó {abiertos} menús abiertos"));
+    }
+    if teclado::focused(&a.ui).is_some_and(|f| f.id == "picker-item") {
+        return Err("tras Esc el foco sigue en una fila del selector".into());
+    }
+    Ok(())
 }
