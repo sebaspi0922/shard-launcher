@@ -490,12 +490,26 @@ fn paquete_valido() -> Vec<u8> {
     build_zip(&[("modrinth.index.json", &mr_index(vec![]))])
 }
 
-async fn servir_cualquier_pack(env: &Env) {
+async fn servir_cualquier_pack(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path_regex(".*"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(paquete_valido()))
-        .mount(&env.server)
+        .mount(server)
         .await;
+}
+
+/// En qué servidor (otro puerto) está cada ruta: en el primero, en el segundo o en
+/// los dos, con el mismo pack. En el último caso son dos URL con la misma ruta y query
+/// que solo se distinguen por el puerto.
+#[derive(Debug, Clone, Copy)]
+enum Donde {
+    Primero,
+    Segundo,
+    Ambos,
+}
+
+fn donde() -> impl Strategy<Value = Donde> {
+    prop::sample::select(&[Donde::Primero, Donde::Segundo, Donde::Ambos][..])
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -506,29 +520,39 @@ enum Paso {
 }
 
 /// Con cualquier secuencia de vistas previas e instalaciones de varias URL (que
-/// pueden acabar en el mismo nombre de archivo en carpetas distintas o distinguirse
-/// solo por la query, como las firmadas con `?token=`): cada URL se baja una sola
-/// vez mientras no se instale, y lo instalado no deja nada en la caché. Antes de la
-/// secuencia se ve la vista previa de todas, para que las URL que comparten nombre
-/// final convivan siempre en la caché.
+/// pueden acabar en el mismo nombre de archivo en carpetas distintas, distinguirse
+/// solo por la query, como las firmadas con `?token=`, o tener la misma ruta y query
+/// en dos servidores de otro puerto): cada URL entera se baja una sola vez mientras no
+/// se instale, y lo instalado no deja nada en la caché. Antes de la secuencia se ve la
+/// vista previa de todas, para que las URL que comparten nombre final convivan
+/// siempre en la caché. Las peticiones se suman en los dos servidores.
 #[test]
 fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
     let rt = runtime();
     let estrategia = (
         urls(),
-        prop::collection::vec((0usize..36, any::<bool>()), 1..9),
+        prop::collection::vec(donde(), 36),
+        prop::collection::vec((0usize..72, any::<bool>()), 1..9),
     );
     TestRunner::new(config(16))
-        .run(&estrategia, |(urls, pasos)| {
-            let env = rt.block_on(async {
+        .run(&estrategia, |(rutas, dondes, pasos)| {
+            let (env, otro) = rt.block_on(async {
                 let env = env().await;
-                servir_cualquier_pack(&env).await;
-                env
+                let otro = MockServer::start().await;
+                servir_cualquier_pack(&env.server).await;
+                servir_cualquier_pack(&otro).await;
+                (env, otro)
             });
-            let urls: Vec<String> = urls
-                .into_iter()
-                .map(|u| format!("{}{u}", env.server.uri()))
-                .collect();
+            let (uri1, uri2) = (env.server.uri(), otro.uri());
+            let mut urls = Vec::new();
+            for (ruta, donde) in rutas.iter().zip(&dondes) {
+                if !matches!(donde, Donde::Segundo) {
+                    urls.push(format!("{uri1}{ruta}"));
+                }
+                if !matches!(donde, Donde::Primero) {
+                    urls.push(format!("{uri2}{ruta}"));
+                }
+            }
             let mut todos: Vec<Paso> = (0..urls.len()).map(Paso::VistaPrevia).collect();
             todos.extend(pasos.into_iter().map(|(i, instalar)| {
                 if instalar {
@@ -556,7 +580,8 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
                     }
                 }
             }
-            let peticiones = rt.block_on(env.server.received_requests()).unwrap().len();
+            let peticiones = rt.block_on(env.server.received_requests()).unwrap().len()
+                + rt.block_on(otro.received_requests()).unwrap().len();
             prop_assert_eq!(peticiones, bajadas, "{:?} / {:?}", urls, todos);
             let dejados = en_cache.iter().filter(|c| **c).count();
             prop_assert_eq!(
@@ -579,7 +604,7 @@ fn muchas_urls_con_el_mismo_nombre_no_comparten_archivo() {
     let rt = runtime();
     rt.block_on(async {
         let env = env().await;
-        servir_cualquier_pack(&env).await;
+        servir_cualquier_pack(&env.server).await;
         for i in 0..N {
             let url = format!("{}/d{i}/pack.mrpack", env.server.uri());
             env.content.preview_modpack(&url, None).await.unwrap();
@@ -697,7 +722,7 @@ fn la_cache_de_modpacks_solo_borra_lo_que_pasa_de_24_horas() {
         .run(&estrategia, |(en_cache, fuera)| {
             let env = rt.block_on(async {
                 let env = env().await;
-                servir_cualquier_pack(&env).await;
+                servir_cualquier_pack(&env.server).await;
                 env
             });
             let hace = |min: u64| std::time::SystemTime::now() - Duration::from_secs(min * 60);
