@@ -112,14 +112,19 @@ fn las_miniaturas_de_las_capturas_tienen_tope() {
         items.row_data(CAPTURAS - 1).unwrap().image.size().width,
         THUMB_WIDTH
     );
-    // Las que no cupieron no se vuelven a pedir.
+    // Las que no cupieron no se vuelven a pedir por mucho que se rehaga la
+    // lista (borrar una captura la rehace entera).
     assert!(
         rec.take().iter().all(|c| !c.starts_with("image ")),
         "no se vuelve a pedir lo que no cupo"
     );
-
-    // Borrar una libera sitio para lo siguiente, sin pasarse.
     shots.deleted(ID, &lista[0].file, Ok(()));
-    let (_, bytes) = bytes_de_miniaturas(&ui);
+    let pedidas = rec.take();
+    assert!(
+        pedidas.iter().all(|c| !c.starts_with("image ")),
+        "tras borrar una captura no se piden de nuevo las que no cupieron: {pedidas:?}"
+    );
+    let (n2, bytes) = bytes_de_miniaturas(&ui);
     assert!(bytes <= THUMBS_MAX_BYTES);
+    assert_eq!(n2, n - 1, "se va la borrada y no entra ninguna otra");
 }

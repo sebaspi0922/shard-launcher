@@ -225,9 +225,8 @@ impl Worlds {
             Ok(list) => {
                 st.set_error("".into());
                 st.set_error_detail("".into());
-                // Los iconos de mundos que ya no están no se guardan.
-                self.icons.borrow_mut().retain(|p, _| list.iter().any(|w| w.icon.as_deref() == Some(p.as_path())));
                 *self.list.borrow_mut() = list;
+                self.forget_icons();
                 self.refresh(true);
             }
             Err(f) => {
@@ -307,6 +306,20 @@ impl Worlds {
         self.icons.borrow_mut().entry(path.to_owned()).or_insert_with(|| load_icon(path)).clone()
     }
 
+    /// Suelta los iconos de mundos que ya no están en la lista.
+    fn forget_icons(&self) {
+        let list = self.list.borrow();
+        self.icons.borrow_mut().retain(|p, _| list.iter().any(|w| w.icon.as_deref() == Some(p.as_path())));
+    }
+
+    /// Bytes de píxeles de los iconos guardados. Es `pub` solo para los
+    /// tests de integración, que no ven `cfg(test)`.
+    #[doc(hidden)]
+    pub fn icons_bytes(&self) -> usize {
+        let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
+        self.icons.borrow().values().flatten().map(px).sum()
+    }
+
     fn current(&self) -> Option<(String, WorldInfo)> {
         let id = self.instance.borrow().clone()?;
         let folder = self.selected.borrow().clone()?;
@@ -381,6 +394,7 @@ impl Worlds {
         match result {
             Ok(()) => {
                 self.list.borrow_mut().retain(|w| w.folder != folder);
+                self.forget_icons();
                 let msg = i18n::text(&self.lang(), "worldDeleted").replace("{name}", name);
                 self.detail.controller().toast(&msg, false);
                 self.refresh(true);
