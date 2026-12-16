@@ -862,27 +862,12 @@ async fn run_installer(
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
     use std::sync::Arc;
 
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
-    use crate::testutil::core;
-
-    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            for (name, data) in entries {
-                zip.start_file(*name, zip::write::SimpleFileOptions::default())
-                    .unwrap();
-                zip.write_all(data).unwrap();
-            }
-            zip.finish().unwrap();
-        }
-        buf.into_inner()
-    }
+    use crate::testutil::{core, zip_bytes};
 
     #[test]
     fn xml_de_versiones() {

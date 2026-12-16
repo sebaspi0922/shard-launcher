@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use serde_json::json;
-use sha1::{Digest, Sha1};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -17,15 +16,12 @@ use crate::Options;
 use crate::net::RetryPolicy;
 use crate::proptest_util::config;
 use crate::secrets::MemoryStore;
+use crate::testutil::sha1_hex;
 
 const LIB: &[u8] = b"PK libreria de prueba";
 const CORRUPTA: &[u8] = b"PK libreria cambiada!";
 const CLIENTE: &[u8] = b"jar del cliente";
 const LIB_PATH: &str = "/maven/org/q/lib/1/lib-1.jar";
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(Sha1::digest(data))
-}
 
 fn write(path: &Path, data: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();

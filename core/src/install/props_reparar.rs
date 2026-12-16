@@ -13,6 +13,7 @@ use crate::Options;
 use crate::download::Verify;
 use crate::proptest_util::config;
 use crate::secrets::MemoryStore;
+use crate::testutil::sha1_hex;
 
 fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -24,10 +25,6 @@ fn rt() -> tokio::runtime::Runtime {
 fn write(path: &Path, data: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, data).unwrap();
-}
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
 }
 
 /// Mismo contenido pero con un byte distinto (en `i % len`): misma longitud.

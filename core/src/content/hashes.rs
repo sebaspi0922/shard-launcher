@@ -413,16 +413,12 @@ mod tests {
 
     use proptest::prelude::*;
     use proptest::test_runner::TestRunner;
-    use sha1::{Digest, Sha1};
 
     use super::*;
     use crate::Core;
     use crate::content::ContentKind;
     use crate::proptest_util::config;
-
-    fn sha1_hex(data: &[u8]) -> String {
-        hex::encode(Sha1::digest(data))
-    }
+    use crate::testutil::sha1_hex;
 
     /// Un núcleo cuyo reloj de la caché va una hora adelantado: los archivos
     /// que crean las pruebas (con `ctime` de ahora) ya cuentan como viejos.

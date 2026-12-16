@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use sha1::{Digest, Sha1};
 use wiremock::matchers::{
     body_partial_json, header, method, path, query_param, query_param_is_missing,
 };
@@ -17,11 +16,8 @@ use crate::events::Event;
 use crate::instance::{GameVersion, Instance, NewInstance};
 use crate::net::RetryPolicy;
 use crate::secrets::MemoryStore;
+use crate::testutil::sha1_hex;
 use crate::{Core, Options};
-
-fn sha1_hex(data: &[u8]) -> String {
-    hex::encode(Sha1::digest(data))
-}
 
 struct Env {
     server: MockServer,

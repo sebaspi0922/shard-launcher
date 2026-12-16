@@ -524,25 +524,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testutil::core;
-
-    fn sha1_hex(data: &[u8]) -> String {
-        hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
-    }
-
-    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            for (name, data) in entries {
-                zip.start_file(*name, zip::write::SimpleFileOptions::default())
-                    .unwrap();
-                zip.write_all(data).unwrap();
-            }
-            zip.finish().unwrap();
-        }
-        buf.into_inner()
-    }
+    use crate::testutil::{core, sha1_hex, zip_bytes};
 
     fn write(path: &Path, data: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

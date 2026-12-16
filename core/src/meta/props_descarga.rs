@@ -5,12 +5,11 @@
 //! semilla.
 
 use serde_json::{Value, json};
-use sha1::Digest;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::testutil::core_un_intento;
+use crate::testutil::{core_un_intento, sha1_hex};
 
 const ID: &str = "1.21.1";
 
@@ -35,10 +34,6 @@ enum Sha1 {
     Igual,
     /// Otro: el del JSON nuevo, o uno cualquiera si el servidor responde mal.
     Distinto,
-}
-
-fn sha1_hex(bytes: &[u8]) -> String {
-    hex::encode(sha1::Sha1::digest(bytes))
 }
 
 fn json_bytes(main_class: &str) -> Vec<u8> {

@@ -438,12 +438,9 @@ mod props;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::sha1_hex;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn sha1_hex(data: &[u8]) -> String {
-        hex::encode(Sha1::digest(data))
-    }
 
     #[tokio::test]
     async fn descarga_verifica_y_salta_existentes() {
