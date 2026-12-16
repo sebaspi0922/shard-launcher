@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::backend::Backend;
 use crate::errors::Failure;
-use crate::settings::{self, Java, SettingsActions, Values};
+use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
 /// Extensiones de fondo admitidas y tamaño máximo (como el bridge).
 const BACKGROUND_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
@@ -23,7 +23,7 @@ pub struct CoreSettings {
     /// Guardados de uno en uno, siempre con los últimos valores: así una
     /// escritura vieja no puede terminar después de una nueva.
     writer: Arc<tokio::sync::Mutex<()>>,
-    pending: Arc<Mutex<Option<(u64, Values)>>>,
+    pending: Arc<Mutex<Option<(u64, Values, Fields)>>>,
 }
 
 impl CoreSettings {
@@ -123,13 +123,20 @@ impl SettingsActions for CoreSettings {
         });
     }
 
-    fn save(&self, values: &Values, seq: u64) {
-        *self.pending.lock().expect("ajustes pendientes") = Some((seq, values.clone()));
+    fn save(&self, values: &Values, fields: Fields, seq: u64) {
+        {
+            // Un guardado nuevo reemplaza al que aún no se escribió: la UI ya
+            // dio aquel por enviado y no lo reenvía, así que sus campos van
+            // con este.
+            let mut pending = self.pending.lock().expect("ajustes pendientes");
+            let fields = pending.as_ref().map_or(fields, |(_, _, f)| f.union(fields));
+            *pending = Some((seq, values.clone(), fields));
+        }
         let (core, lang, writer, pending) = (self.backend.core.clone(), self.lang.clone(), self.writer.clone(), self.pending.clone());
         self.backend.rt.spawn(async move {
             let _turn = writer.lock().await;
-            let Some((seq, v)) = pending.lock().expect("ajustes pendientes").take() else { return };
-            let r = core.update_settings(|s| v.apply(s)).await.map(|s| Values::from_core(&s)).map_err(|e| Failure::new(&lang, &e));
+            let Some((seq, v, fields)) = pending.lock().expect("ajustes pendientes").take() else { return };
+            let r = core.update_settings(|s| v.apply(s, fields)).await.map(|s| Values::from_core(&s)).map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.saved(seq, r));
         });
     }

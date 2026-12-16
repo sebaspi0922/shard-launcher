@@ -105,21 +105,33 @@ impl Core {
         self.inner.events.subscribe()
     }
 
+    /// Ajustes actuales: lo que hay en `settings.json`, que también escriben
+    /// la CLI, el MCP y otras ventanas. Si el archivo no se puede leer, se
+    /// devuelve la copia en memoria, que es la de la apertura o la del último
+    /// guardado de este `Core` y puede estar vieja.
     pub async fn settings(&self) -> Settings {
-        self.inner.settings.read().await.clone()
+        // Con el cerrojo de lectura no se lee a medias un `update_settings`.
+        let cached = self.inner.settings.read().await;
+        match read_json::<Settings>(&self.inner.paths.settings_file()).await {
+            Ok(disk) => disk.unwrap_or_default(),
+            Err(_) => cached.clone(),
+        }
     }
 
     /// Modifica los ajustes y los guarda. Parte de lo que hay en `settings.json` en este momento,
     /// no de lo leído al abrir: otra Shard (una CLI, una versión más nueva) pudo reescribirlo, y
     /// guardar la copia en memoria borraría sus cambios y sus campos desconocidos. Si el archivo
-    /// no existe, parte de la copia en memoria.
+    /// no existe, parte de los valores por defecto, igual que `settings()` y que un proceso que
+    /// abra la carpeta de cero: si alguien lo borró para restablecer, la copia en memoria lo
+    /// resucitaría. Si existe y no se puede leer (permisos, un bloqueo pasajero, JSON roto)
+    /// devuelve el error y no escribe: la copia en memoria puede ser vieja y pisaría lo que
+    /// guardó otro proceso.
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
-        let mut next = read_json::<Settings>(&self.inner.paths.settings_file())
-            .await?
-            .unwrap_or_else(|| guard.clone());
+        let path = self.inner.paths.settings_file();
+        let mut next = read_json::<Settings>(&path).await?.unwrap_or_default();
         f(&mut next);
-        write_json(&self.inner.paths.settings_file(), &next).await?;
+        write_json(&path, &next).await?;
         *guard = next.clone();
         Ok(next)
     }
@@ -153,8 +165,264 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::proptest_util::config;
     use crate::secrets::MemoryStore;
+    use crate::settings::CloseBehavior;
+
+    async fn abrir(dir: &Path) -> Core {
+        Core::open(Options {
+            data_dir: Some(dir.to_owned()),
+            offline: true,
+            secrets: Some(Arc::new(MemoryStore::default())),
+            ..Options::default()
+        })
+        .await
+        .unwrap()
+    }
+
+    fn run<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    /// Lo que hay en el disco, leído sin pasar por ningún `Core`.
+    fn en_disco(dir: &Path) -> Settings {
+        let bytes = std::fs::read(dir.join("settings.json")).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[test]
+    fn guardar_en_un_proceso_no_pisa_lo_del_otro() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            // La app abierta y, aparte, la CLI (`shard config set`).
+            let app = abrir(dir.path()).await;
+            let cli = abrir(dir.path()).await;
+            cli.update_settings(|s| s.default_memory_mb = 8192)
+                .await
+                .unwrap();
+            let guardado = app
+                .update_settings(|s| s.discord_rpc = false)
+                .await
+                .unwrap();
+
+            let disco = en_disco(dir.path());
+            assert_eq!(disco.default_memory_mb, 8192);
+            assert!(!disco.discord_rpc);
+            // Lo que devuelve y lo que lee la app es lo que quedó en el disco.
+            assert_eq!(guardado, disco);
+            assert_eq!(app.settings().await, disco);
+            // Un proceso nuevo ve lo mismo.
+            assert_eq!(abrir(dir.path()).await.settings().await, disco);
+        });
+    }
+
+    #[test]
+    fn leer_ajustes_ve_lo_que_guardo_otro_proceso() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let app = abrir(dir.path()).await;
+            let cli = abrir(dir.path()).await;
+            cli.update_settings(|s| {
+                s.default_memory_mb = 8192;
+                s.java_overrides.insert(17, "/opt/java17/bin/java".into());
+            })
+            .await
+            .unwrap();
+            let visto = app.settings().await;
+            assert_eq!(visto.default_memory_mb, 8192);
+            assert_eq!(visto.java_overrides.len(), 1);
+        });
+    }
+
+    #[test]
+    fn sin_archivo_leer_y_guardar_parten_de_los_valores_por_defecto() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let app = abrir(dir.path()).await;
+            app.update_settings(|s| s.default_memory_mb = 8192)
+                .await
+                .unwrap();
+            // Alguien borra `settings.json` para restablecerlo.
+            std::fs::remove_file(dir.path().join("settings.json")).unwrap();
+            // Leer y guardar dicen lo mismo: lo que vería un proceso nuevo, no la copia vieja.
+            assert_eq!(app.settings().await, Settings::default());
+            let guardado = app
+                .update_settings(|s| s.discord_rpc = false)
+                .await
+                .unwrap();
+            let esperado = Settings {
+                discord_rpc: false,
+                ..Settings::default()
+            };
+            assert_eq!(guardado, esperado);
+            assert_eq!(en_disco(dir.path()), esperado);
+        });
+    }
+
+    #[test]
+    fn archivo_con_json_roto_no_se_reescribe() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let app = abrir(dir.path()).await;
+            let archivo = dir.path().join("settings.json");
+            std::fs::write(&archivo, b"{ esto no es json").unwrap();
+            let r = app.update_settings(|s| s.discord_rpc = false).await;
+            assert!(r.is_err(), "debe avisar y no escribir encima");
+            assert_eq!(std::fs::read(&archivo).unwrap(), b"{ esto no es json");
+            // Lo último que se sabía sigue a la vista.
+            assert_eq!(app.settings().await, Settings::default());
+        });
+    }
+
+    /// Un archivo que existe pero no se puede leer no se pisa con la copia
+    /// en memoria, que puede ser vieja.
+    #[cfg(unix)]
+    #[test]
+    fn archivo_ilegible_no_se_pisa_con_la_copia_vieja() {
+        use std::os::unix::fs::PermissionsExt;
+
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let app = abrir(dir.path()).await;
+            let cli = abrir(dir.path()).await;
+            cli.update_settings(|s| s.default_memory_mb = 8192)
+                .await
+                .unwrap();
+            let archivo = dir.path().join("settings.json");
+            let antes = std::fs::read(&archivo).unwrap();
+            std::fs::set_permissions(&archivo, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // Como `root` el archivo se lee igual y no hay nada que probar.
+            if std::fs::read(&archivo).is_ok() {
+                return;
+            }
+            let r = app.update_settings(|s| s.discord_rpc = false).await;
+            std::fs::set_permissions(&archivo, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(r.is_err(), "debe avisar y no escribir encima");
+            assert_eq!(std::fs::read(&archivo).unwrap(), antes);
+            assert_eq!(en_disco(dir.path()).default_memory_mb, 8192);
+        });
+    }
+
+    /// Un cambio de un campo, hecho desde el `Core` `quien`.
+    #[derive(Debug, Clone)]
+    enum Cambio {
+        Memoria(u32),
+        Discord(bool),
+        Actualizaciones(bool),
+        Cierre(CloseBehavior),
+        Idioma(Option<String>),
+        Args(Vec<String>),
+        Java(u32, Option<String>),
+    }
+
+    impl Cambio {
+        fn aplica(&self, s: &mut Settings) {
+            match self.clone() {
+                Cambio::Memoria(m) => s.default_memory_mb = m,
+                Cambio::Discord(b) => s.discord_rpc = b,
+                Cambio::Actualizaciones(b) => s.check_updates = b,
+                Cambio::Cierre(c) => s.close_behavior = c,
+                Cambio::Idioma(l) => s.language = l,
+                Cambio::Args(a) => s.default_jvm_args = a,
+                Cambio::Java(v, Some(p)) => {
+                    s.java_overrides.insert(v, p.into());
+                }
+                Cambio::Java(v, None) => {
+                    s.java_overrides.remove(&v);
+                }
+            }
+        }
+    }
+
+    fn cambio() -> impl Strategy<Value = Cambio> {
+        prop_oneof![
+            (512u32..65536).prop_map(Cambio::Memoria),
+            any::<bool>().prop_map(Cambio::Discord),
+            any::<bool>().prop_map(Cambio::Actualizaciones),
+            prop::sample::select(vec![
+                CloseBehavior::Ask,
+                CloseBehavior::Tray,
+                CloseBehavior::Quit
+            ])
+            .prop_map(Cambio::Cierre),
+            prop::option::of(prop::sample::select(vec!["es", "en"]))
+                .prop_map(|l| Cambio::Idioma(l.map(str::to_owned))),
+            prop::collection::vec("-X[a-z]{1,4}", 0..3).prop_map(Cambio::Args),
+            (
+                prop::sample::select(vec![8u32, 17, 21]),
+                prop::option::of("/jvm/[a-z]{1,5}/bin/java")
+            )
+                .prop_map(|(v, p)| Cambio::Java(v, p)),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(config(24))]
+
+        /// Con varios procesos abiertos sobre la misma carpeta (la app, la
+        /// CLI, el MCP), cada cambio guardado queda en `settings.json` y
+        /// ninguno de los siguientes lo pierde.
+        #[test]
+        fn guardar_ajustes_no_pierde_cambios_de_otros_procesos(
+            pasos in prop::collection::vec((0usize..3, cambio()), 1..14),
+        ) {
+            run(async {
+                let dir = tempfile::tempdir().unwrap();
+                let procesos = [
+                    abrir(dir.path()).await,
+                    abrir(dir.path()).await,
+                    abrir(dir.path()).await,
+                ];
+                let mut esperado = Settings::default();
+                for (quien, c) in &pasos {
+                    c.aplica(&mut esperado);
+                    let devuelto = procesos[*quien]
+                        .update_settings(|s| c.aplica(s))
+                        .await
+                        .unwrap();
+                    prop_assert_eq!(&devuelto, &esperado, "devuelto tras {:?} en {}", c, quien);
+                    prop_assert_eq!(&en_disco(dir.path()), &esperado, "disco tras {:?} en {}", c, quien);
+                }
+                Ok(())
+            })?;
+        }
+
+        /// Cada proceso lee lo que hay en el disco, no su copia de cuando abrió.
+        #[test]
+        fn leer_ajustes_ve_el_disco(
+            pasos in prop::collection::vec((0usize..3, cambio()), 1..14),
+        ) {
+            run(async {
+                let dir = tempfile::tempdir().unwrap();
+                let procesos = [
+                    abrir(dir.path()).await,
+                    abrir(dir.path()).await,
+                    abrir(dir.path()).await,
+                ];
+                let mut esperado = Settings::default();
+                for (quien, c) in &pasos {
+                    c.aplica(&mut esperado);
+                    // Escribe el archivo directamente: otro proceso cualquiera.
+                    crate::fsutil::write_json(&dir.path().join("settings.json"), &esperado)
+                        .await
+                        .unwrap();
+                    for (i, p) in procesos.iter().enumerate() {
+                        prop_assert_eq!(&p.settings().await, &esperado, "proceso {} tras {:?} de {}", i, c, quien);
+                    }
+                }
+                Ok(())
+            })?;
+        }
+    }
 
     #[tokio::test]
     async fn abrir_y_leer_sin_red_no_construye_el_cliente_http() {

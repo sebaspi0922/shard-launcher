@@ -169,7 +169,9 @@ fn ajustes(a: &App) {
     a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
     assert_eq!(st.get_close_behavior(), 1, "lectura vieja ignorada");
     // Aunque el guardado ya se haya confirmado: la lectura se pidió antes.
-    a.settings.saved(u64::MAX, Ok(fixtures::sample_values(Some("es"))));
+    let mut guardado = fixtures::sample_values(Some("es"));
+    guardado.close = lcore::settings::CloseBehavior::Tray;
+    a.settings.saved(u64::MAX, Ok(guardado));
     a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
     assert_eq!(st.get_close_behavior(), 1, "lectura pedida antes del cambio");
     // Reabrir pide otra: la respuesta a la anterior ya no vale.
