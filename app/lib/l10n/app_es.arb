@@ -417,7 +417,7 @@
   "settingsConcurrency": "Descargas simultáneas",
   "settingsConcurrencyDesc": "Con buena conexión, más es más rápido.",
   "settingsAbout": "Acerca de",
-  "settingsAboutBody": "Launcher de Minecraft para uso personal. Núcleo {version}.",
+  "settingsAboutBody": "Launcher de Minecraft rápido y de código abierto. Núcleo {version}.",
   "settingsAboutCredits": "Interfaz con Slint.",
   "@settingsAboutBody": {
     "placeholders": {

@@ -4,8 +4,8 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary</project_license>
   <name>Shard</name>
-  <summary>Personal Minecraft launcher</summary>
-  <summary xml:lang="es">Launcher de Minecraft personal</summary>
+  <summary>Fast, open-source Minecraft launcher</summary>
+  <summary xml:lang="es">Launcher de Minecraft rápido y de código abierto</summary>
   <description>
     <p>Creates and launches Minecraft instances with Fabric, Quilt, Forge or NeoForge, installs mods and modpacks from Modrinth and CurseForge, manages worlds, backups, servers and skins, and diagnoses crashes.</p>
     <p xml:lang="es">Crea y lanza instancias de Minecraft con Fabric, Quilt, Forge o NeoForge, instala mods y modpacks de Modrinth y CurseForge, gestiona mundos, copias, servidores y skins, y diagnostica cierres inesperados.</p>
