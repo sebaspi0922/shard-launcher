@@ -520,13 +520,11 @@ mod props_reparar;
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::sync::Arc;
 
     use serde_json::json;
 
     use super::*;
-    use crate::Options;
-    use crate::secrets::MemoryStore;
+    use crate::testutil::core;
 
     fn sha1_hex(data: &[u8]) -> String {
         hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
@@ -544,17 +542,6 @@ mod tests {
             zip.finish().unwrap();
         }
         buf.into_inner()
-    }
-
-    async fn offline_core(dir: &Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
     }
 
     fn write(path: &Path, data: &[u8]) {
@@ -638,7 +625,7 @@ mod tests {
     #[tokio::test]
     async fn instala_un_loader_sin_red() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         preparar_versiones(&core);
         let paths = core.paths();
 
@@ -707,7 +694,7 @@ mod tests {
     #[tokio::test]
     async fn natives_se_extraen_una_sola_vez_por_sello() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         preparar_versiones(&core);
         let natives = core.paths().natives_dir().join("1.0-loader");
         let so = natives.join("libnativo.so");
@@ -740,7 +727,7 @@ mod tests {
     #[tokio::test]
     async fn falta_libreria_generada_por_el_instalador() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         preparar_versiones(&core);
         let perfil = json!({
             "id": "1.0-forge",
@@ -787,7 +774,7 @@ mod tests {
     #[tokio::test]
     async fn hashes_invalidos_en_el_indice_dan_error() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         let root = core.paths().assets_dir();
         // Fuera de `objects/`: `objects/..` + `../secreto` = `<root>/../secreto`.
         write(&dir.path().join("secreto"), b"privado");
@@ -1035,7 +1022,7 @@ mod tests {
                 let game = tmp.path().join("juego");
                 let rt = rt();
                 let (res, assets) = rt.block_on(async {
-                    let core = offline_core(&datos).await;
+                    let core = core(&datos).await;
                     let assets = core.paths().assets_dir();
                     for (i, d) in [assets.join("objects"), assets.clone(), datos.clone(), tmp.path().to_path_buf()]
                         .iter()

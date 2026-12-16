@@ -899,37 +899,9 @@ fn list_packs(dir: &Path, enabled: bool) -> Result<Vec<DatapackInfo>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Options;
-    use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::launch::GameInfo;
-    use crate::secrets::MemoryStore;
+    use crate::testutil::{core, instance};
     use fastnbt::{ByteArray, IntArray, LongArray, nbt};
-    use std::sync::Arc;
-
-    async fn core(dir: &Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
-    }
-
-    async fn instance(core: &Core) -> String {
-        core.create_instance(NewInstance {
-            name: "Pruebas".into(),
-            game: GameVersion {
-                mc: "1.21".into(),
-                loader: LoaderKind::Vanilla,
-                loader_version: None,
-            },
-        })
-        .await
-        .unwrap()
-        .id
-    }
 
     /// `level.dat` clásico (1.16 – 1.21) con etiquetas que no se deben perder.
     fn classic_level(name: &str, last_played: i64) -> Value {
@@ -980,7 +952,7 @@ mod tests {
     async fn lista_mundos_ordenados_y_tolerantes() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let saves = core.instance_game_dir(&id).unwrap().join("saves");
         put_level(&saves.join("viejo"), &classic_level("Mundo viejo", 1_000));
         put_level(&saves.join("nuevo"), &classic_level("Mundo nuevo", 9_000));
@@ -1035,7 +1007,7 @@ mod tests {
     async fn renombrar_y_modificar_conserva_etiquetas() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let dir = core.instance_game_dir(&id).unwrap().join("saves/m");
         let original = classic_level("Original", 42);
         put_level(&dir, &original);
@@ -1125,7 +1097,7 @@ mod tests {
     async fn parche_respeta_formato_moderno() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let dir = core.instance_game_dir(&id).unwrap().join("saves/mod");
         put_level(
             &dir,
@@ -1171,7 +1143,7 @@ mod tests {
     async fn no_modifica_con_el_juego_en_marcha_y_borra_con_permiso() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let saves = core.instance_game_dir(&id).unwrap().join("saves");
         put_level(&saves.join("m"), &classic_level("M", 1));
         fs::create_dir_all(saves.join("m/datapacks")).unwrap();
@@ -1215,7 +1187,7 @@ mod tests {
     async fn datapacks_activar_desactivar_borrar() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let world = core.instance_game_dir(&id).unwrap().join("saves/m");
         put_level(&world, &classic_level("M", 1));
         let packs = world.join("datapacks");
@@ -1285,7 +1257,7 @@ mod tests {
     async fn datapacks_anadir_zip() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let world = core.instance_game_dir(&id).unwrap().join("saves/m");
         put_level(&world, &classic_level("M", 1));
         let fuera = tmp.path().join("descargas");
@@ -1343,7 +1315,7 @@ mod tests {
     async fn capturas_ordenadas_y_borrado() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         assert!(core.list_screenshots(&id).await.unwrap().is_empty());
         let dir = core.instance_game_dir(&id).unwrap().join("screenshots");
         fs::create_dir_all(&dir).unwrap();
@@ -1498,7 +1470,7 @@ mod tests {
         );
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let saves = core.instance_game_dir(&id).unwrap().join("saves");
         put_level(&saves.join("Forge"), &root);
 
@@ -1666,7 +1638,7 @@ mod tests {
     async fn editar_un_mundo_con_level_dat_plano_enorme_no_lo_rompe() {
         let tmp = tempfile::tempdir().unwrap();
         let core = core(tmp.path()).await;
-        let id = instance(&core).await;
+        let id = instance(&core, "Pruebas").await;
         let saves = core.instance_game_dir(&id).unwrap().join("saves");
         let con_relleno = |mib: usize| {
             let mut root = classic_level("Grande", 7);

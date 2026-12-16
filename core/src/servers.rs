@@ -882,6 +882,7 @@ mod tests {
     use crate::Options;
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::secrets::MemoryStore;
+    use crate::testutil::core;
 
     // -- VarInt -------------------------------------------------------------
 
@@ -1380,17 +1381,6 @@ mod tests {
     }
 
     // -- Lista ----------------------------------------------------------------
-
-    async fn core(dir: &std::path::Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
-    }
 
     fn new(name: &str, address: &str) -> NewServer {
         NewServer {
