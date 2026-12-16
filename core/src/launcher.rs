@@ -74,7 +74,8 @@ impl Core {
         let paths = Paths::new(root);
         let settings = read_json::<Settings>(&paths.settings_file())
             .await?
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .normalizado();
         let mut http = Http::new(paths.http_cache_dir(), opts.offline);
         if let Some(retry) = opts.retry {
             http = http.with_retry(retry);
@@ -121,7 +122,7 @@ impl Core {
         // Con el cerrojo de lectura no se lee a medias un `update_settings`.
         let cached = self.inner.settings.read().await;
         match read_json::<Settings>(&self.inner.paths.settings_file()).await {
-            Ok(disk) => disk.unwrap_or_default(),
+            Ok(disk) => disk.unwrap_or_default().normalizado(),
             Err(_) => cached.clone(),
         }
     }
@@ -137,8 +138,12 @@ impl Core {
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
         let path = self.inner.paths.settings_file();
-        let mut next = read_json::<Settings>(&path).await?.unwrap_or_default();
+        let mut next = read_json::<Settings>(&path)
+            .await?
+            .unwrap_or_default()
+            .normalizado();
         f(&mut next);
+        let next = next.normalizado();
         write_json(&path, &next).await?;
         *guard = next.clone();
         Ok(next)
@@ -205,6 +210,62 @@ mod tests {
     fn en_disco(dir: &Path) -> Settings {
         let bytes = std::fs::read(dir.join("settings.json")).unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn escribir_ajustes(dir: &Path, n: &str) {
+        std::fs::write(
+            dir.join("settings.json"),
+            format!(r#"{{"max_concurrent_downloads": {n}}}"#),
+        )
+        .unwrap();
+    }
+
+    proptest! {
+        #![proptest_config(config(24))]
+
+        /// Un `settings.json` con descargas simultáneas absurdas se acota a 1..=64 y
+        /// con ese valor `download_all` no entra en pánico.
+        #[test]
+        fn settings_con_numeros_extremos(
+            n in prop_oneof![
+                Just(0u64), Just(1), Just(64), Just(65), Just(1u64 << 61), Just(u64::MAX),
+                any::<u64>(),
+            ],
+        ) {
+            run(async {
+                let dir = tempfile::tempdir().unwrap();
+                escribir_ajustes(dir.path(), &n.to_string());
+                let core = abrir(dir.path()).await;
+                let leido = core.settings().await.max_concurrent_downloads;
+                let esperado = (n.min(64) as usize).max(1);
+                prop_assert_eq!(leido, esperado);
+                // Lo que se guarda tras otro cambio también va acotado.
+                let s = core.update_settings(|s| s.discord_rpc = false).await.unwrap();
+                prop_assert_eq!(s.max_concurrent_downloads, esperado);
+                prop_assert_eq!(en_disco(dir.path()).max_concurrent_downloads, esperado);
+
+                // Una tarea ya válida en disco: no hay red y no debe haber pánico.
+                let dest = dir.path().join("ya_esta.bin");
+                std::fs::write(&dest, b"hola").unwrap();
+                let tarea = crate::download::DownloadTask {
+                    url: "http://invalido.test/ya_esta.bin".into(),
+                    dest,
+                    sha1: None,
+                    size: Some(4),
+                };
+                let bajadas = crate::download::download_all(
+                    core.http(),
+                    vec![tarea],
+                    leido,
+                    crate::download::Verify::Size,
+                    |_, _| {},
+                )
+                .await
+                .unwrap();
+                prop_assert_eq!(bajadas, 0);
+                Ok(())
+            })?;
+        }
     }
 
     #[test]
