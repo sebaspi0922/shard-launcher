@@ -1,5 +1,6 @@
 //! Invariante: extraer un `.zip` o un `.tar.gz` (JDK, builds de Horizon,
-//! natives) no crea, cambia ni borra nada fuera de la carpeta de destino.
+//! natives, overrides de un modpack, restauración de un backup) no crea,
+//! cambia ni borra nada fuera de la carpeta de destino.
 //!
 //! La entrada son secuencias de entradas de archivo (carpetas, archivos,
 //! enlaces simbólicos y duros) con rutas armadas con trozos peligrosos.
@@ -244,4 +245,15 @@ fuzz_target!(|entradas: Vec<Entrada>| {
     extrae(&z, "natives.zip", true, |a, d| {
         let _ = lcore::install::extract_zip(a, d, &[]);
     });
+    // Overrides de un modpack: dos prefijos (el segundo pisa al primero).
+    extrae(&z, "modpack.zip", true, |a, d| {
+        let prefijos = ["x".to_owned(), "sub".to_owned()];
+        lcore::fuzz_hooks::extraer_overrides(a, &prefijos, d);
+    });
+    // Restauración de un backup: entera y desde una subcarpeta.
+    for strip in ["", "x/"] {
+        extrae(&z, "backup.zip", true, |a, d| {
+            lcore::fuzz_hooks::restaurar_backup(a, d, strip);
+        });
+    }
 });

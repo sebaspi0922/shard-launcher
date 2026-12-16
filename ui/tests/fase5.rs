@@ -169,7 +169,9 @@ fn ajustes(a: &App) {
     a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
     assert_eq!(st.get_close_behavior(), 1, "lectura vieja ignorada");
     // Aunque el guardado ya se haya confirmado: la lectura se pidió antes.
-    a.settings.saved(u64::MAX, Ok(fixtures::sample_values(Some("es"))));
+    let mut guardado = fixtures::sample_values(Some("es"));
+    guardado.close = lcore::settings::CloseBehavior::Tray;
+    a.settings.saved(u64::MAX, Ok(guardado));
     a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
     assert_eq!(st.get_close_behavior(), 1, "lectura pedida antes del cambio");
     // Reabrir pide otra: la respuesta a la anterior ya no vale.
@@ -299,6 +301,14 @@ fn ajustes(a: &App) {
     assert_eq!(st.get_update_description(), "Buscando…");
     a.ctl.update_checked(None, true);
     assert_eq!(st.get_update_description(), format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION")));
+    // Con la actualización instalada («Listo») «Buscar» no consulta ni cambia el estado.
+    a.ctl.update_installed(Ok("/x/Shard.AppImage".into()));
+    let listo = st.get_update_description();
+    assert!(!a.ctl.update_checking());
+    assert!(!st.get_update_checking());
+    assert_eq!(st.get_update_description(), listo);
+    a.ctl.update_checked(None, true);
+    assert_eq!(st.get_update_description(), listo);
 
     // Un guardado fallido avisa.
     a.settings.saved(99, Err(Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "x".into() }));

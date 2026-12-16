@@ -274,7 +274,11 @@ fn read_zip_entry(archive: &Path, name: &str) -> Result<Vec<u8>> {
 
 /// Extrae `prefixes` (en orden: los posteriores pisan a los anteriores) en
 /// `dest`. Devuelve las rutas relativas escritas.
-fn extract_overrides(archive: &Path, prefixes: &[String], dest: &Path) -> Result<Vec<String>> {
+pub(crate) fn extract_overrides(
+    archive: &Path,
+    prefixes: &[String],
+    dest: &Path,
+) -> Result<Vec<String>> {
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
