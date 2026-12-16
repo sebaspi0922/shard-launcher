@@ -114,7 +114,7 @@ pub async fn install_profile(
             "{flavor:?} {loader} para {mc}"
         )));
     }
-    let bytes = check_status(resp)?.bytes().await?;
+    let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
     let info = core.save_version_json(&bytes).await?;
     if info.id != id {
         // Quilt usa a veces otro formato de id: se respeta el del perfil.
