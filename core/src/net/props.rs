@@ -85,7 +85,11 @@ fn un_error_de_tls_cuesta_una_conexion() {
                         download_one(&http, &task).await.unwrap_err()
                     }
                     _ => {
-                        let file = Sha256File { url: &url, sha256: "00", size: None };
+                        let file = Sha256File {
+                            url: &url,
+                            sha256: "00",
+                            size: None,
+                        };
                         download_sha256(&http, &file, &dir.path().join("b.bin"), |_, _| {})
                             .await
                             .unwrap_err()
@@ -302,13 +306,20 @@ async fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
     v["body"].as_str().map(str::to_owned)
 }
 
-/// Una URL de http o https en uno de unos pocos hosts, para que se repitan.
+/// Una URL de http o https en uno de unos pocos hosts (de la lista, de fuera
+/// y con trampas de sufijo), para que se repitan.
 fn url_de_prueba() -> impl Strategy<Value = reqwest::Url> {
     const HOSTS: &[&str] = &[
         "github.com",
         "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
         "api.modrinth.com",
+        "GitHub.com",
         "127.0.0.1:8080",
+        "127.0.0.1:9090",
+        "ejemplo.org",
+        "xgithub.com",
+        "githubusercontent.com.ejemplo.org",
     ];
     (any::<bool>(), prop::sample::select(HOSTS), 0u8..3).prop_map(|(https, host, n)| {
         let esquema = if https { "https" } else { "http" };
@@ -316,14 +327,57 @@ fn url_de_prueba() -> impl Strategy<Value = reqwest::Url> {
     })
 }
 
+/// Los hosts de `url_de_prueba` que están en la lista, escritos aparte de la
+/// implementación.
+fn en_la_lista(url: &reqwest::Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some(
+            "github.com"
+                | "objects.githubusercontent.com"
+                | "release-assets.githubusercontent.com"
+                | "api.modrinth.com"
+        )
+    )
+}
+
+fn al_host_original(previas: &[reqwest::Url], siguiente: &reqwest::Url) -> bool {
+    previas[0].host_str() == siguiente.host_str()
+}
+
+fn al_origen_original(previas: &[reqwest::Url], siguiente: &reqwest::Url) -> bool {
+    previas[0].scheme() == siguiente.scheme()
+        && previas[0].host_str() == siguiente.host_str()
+        && previas[0].port_or_known_default() == siguiente.port_or_known_default()
+}
+
 proptest! {
     #![proptest_config(config(512))]
 
     /// Se sigue la redirección si y solo si nada de lo pedido antes iba por
-    /// https y ahora se baja a http, y van menos de 10 saltos. El host da
-    /// igual. `previas` lleva la URL inicial, así que los saltos son uno menos.
+    /// https y ahora se baja a http, van menos de 10 saltos y se va al host
+    /// de origen o a uno de la lista. `previas` lleva la URL inicial, así que
+    /// los saltos son uno menos.
     #[test]
-    fn una_redireccion_nunca_baja_de_https(
+    fn una_redireccion_nunca_baja_de_https_ni_sale_de_la_lista(
+        previas in prop::collection::vec(url_de_prueba(), 1..=14),
+        siguiente in url_de_prueba(),
+    ) {
+        let saltos = previas.len() - 1;
+        let hubo_https = previas.iter().any(|u| u.scheme() == "https");
+        let baja = hubo_https && siguiente.scheme() == "http";
+        let conocido = en_la_lista(&siguiente) || al_host_original(&previas, &siguiente);
+        prop_assert_eq!(
+            rechazo_de_redireccion(&previas, &siguiente, &[], false).is_none(),
+            !baja && saltos < 10 && conocido,
+            "{:?} -> {}", previas.iter().map(|u| u.as_str()).collect::<Vec<_>>(), siguiente
+        );
+    }
+
+    /// Con credenciales solo se sigue al mismo origen (y con las mismas
+    /// reglas de https y de saltos), esté o no el host en la lista.
+    #[test]
+    fn con_credenciales_solo_se_redirige_al_mismo_origen(
         previas in prop::collection::vec(url_de_prueba(), 1..=14),
         siguiente in url_de_prueba(),
     ) {
@@ -331,8 +385,8 @@ proptest! {
         let hubo_https = previas.iter().any(|u| u.scheme() == "https");
         let baja = hubo_https && siguiente.scheme() == "http";
         prop_assert_eq!(
-            redireccion_permitida(&previas, &siguiente),
-            !baja && saltos < 10,
+            rechazo_de_redireccion(&previas, &siguiente, &[], true).is_none(),
+            !baja && saltos < 10 && al_origen_original(&previas, &siguiente),
             "{:?} -> {}", previas.iter().map(|u| u.as_str()).collect::<Vec<_>>(), siguiente
         );
     }
@@ -342,24 +396,44 @@ proptest! {
 #[test]
 fn redirecciones_de_github_y_bajadas_a_http() {
     let u = |s: &str| reqwest::Url::parse(s).unwrap();
+    let ok = |previas: &[reqwest::Url], s: &str| {
+        rechazo_de_redireccion(previas, &u(s), &[], false).is_none()
+    };
     let github = [u("https://github.com/a/b/releases/download/v1/x.mrpack")];
-    let objetos = u("https://objects.githubusercontent.com/x");
-    assert!(redireccion_permitida(&github, &objetos));
-    let objetos_http = u("http://objects.githubusercontent.com/x");
-    assert!(!redireccion_permitida(&github, &objetos_http));
+    assert!(ok(&github, "https://objects.githubusercontent.com/x"));
+    assert!(ok(
+        &github,
+        "https://release-assets.githubusercontent.com/x"
+    ));
+    assert!(!ok(&github, "http://objects.githubusercontent.com/x"));
+    // Fuera de la lista, o con el nombre de uno de la lista como trampa.
+    assert!(!ok(&github, "https://ejemplo.org/x"));
+    assert!(!ok(&github, "https://xgithubusercontent.com/x"));
+    assert!(!ok(&github, "https://githubusercontent.com.ejemplo.org/x"));
+    assert!(!ok(&github, "https://127.0.0.1/x"));
     // Una vez en https, tampoco se vuelve a http más adelante.
     let cadena = [
         u("http://a.test/1"),
         u("https://b.test/2"),
         u("https://c.test/3"),
     ];
-    assert!(!redireccion_permitida(&cadena, &u("http://d.test/4")));
-    assert!(redireccion_permitida(&cadena[..1], &u("https://b.test/2")));
+    assert!(!ok(&cadena, "http://a.test/4"));
+    assert!(ok(&cadena[..1], "https://a.test/2"));
     // La inicial y 9 saltos: falta el décimo, que se sigue; el undécimo no.
     let diez: Vec<_> = (0..10).map(|i| u(&format!("http://a.test/{i}"))).collect();
-    assert!(redireccion_permitida(&diez, &u("http://a.test/10")));
+    assert!(ok(&diez, "http://a.test/10"));
     let once: Vec<_> = (0..11).map(|i| u(&format!("http://a.test/{i}"))).collect();
-    assert!(!redireccion_permitida(&once, &u("http://a.test/11")));
+    assert!(!ok(&once, "http://a.test/11"));
+    // Un host extra (pruebas) también vale.
+    assert!(
+        rechazo_de_redireccion(
+            &github,
+            &u("https://ejemplo.org/x"),
+            &["EJEMPLO.org".into()],
+            false
+        )
+        .is_none()
+    );
 }
 
 proptest! {
