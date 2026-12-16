@@ -1,6 +1,6 @@
-//! Con el núcleo en `--offline`, la UI no consulta servidores: el ping del
-//! núcleo es TCP directo y no recibe el `Core`, así que la guarda está en
-//! `backend::ping_statuses`. El contador es el propio servidor al que se apunta.
+//! Con el núcleo en `--offline`, la UI no consulta servidores: `ping_statuses`
+//! pasa por `Core::ping_servers`, que no abre sockets. El contador es el propio
+//! servidor al que se apunta.
 
 use std::net::TcpListener;
 use std::sync::Arc;

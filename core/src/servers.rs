@@ -118,6 +118,18 @@ impl Core {
         Ok(self.load_servers().await?.servers)
     }
 
+    /// Como [`ping_servers`], pero con el núcleo en `--offline` no abre ningún
+    /// socket: devuelve `Error::Offline` con la primera dirección. Es la forma
+    /// de consultar servidores para quien tenga un `Core` (CLI, UI, MCP).
+    pub async fn ping_servers(&self, addresses: &[String]) -> Result<Vec<ServerStatus>> {
+        if self.http().is_offline()
+            && let Some(first) = addresses.first()
+        {
+            return Err(Error::Offline { url: first.clone() });
+        }
+        Ok(ping_servers(addresses).await)
+    }
+
     pub async fn add_server(&self, new: NewServer) -> Result<Server> {
         let address = new.address.trim().to_owned();
         split_address(&address)?;
@@ -827,6 +839,7 @@ fn pick_srv(mut records: Vec<SrvRecord>) -> Option<(String, u16)> {
 
 /// Consulta varias direcciones a la vez (hasta 8 en paralelo). El resultado
 /// conserva el orden de entrada; una dirección mal escrita da `online: false`.
+/// No sabe de `--offline`: quien tenga un `Core` debe usar [`Core::ping_servers`].
 pub async fn ping_servers(addresses: &[String]) -> Vec<ServerStatus> {
     let gate = Arc::new(Semaphore::new(PING_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
@@ -1333,6 +1346,33 @@ mod tests {
         assert!(!list[3].online);
         assert!(list.iter().enumerate().all(|(i, s)| i == 3 || s.online));
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn core_con_offline_no_hace_ping() {
+        let fake = fake_server(Mode::Normal, status_json(), Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let direcciones = vec![fake.address.clone(), "no.existe:25565".into()];
+
+        // Control: sin `offline` el ping llega al servidor.
+        let online = Core::open(Options {
+            data_dir: Some(dir.path().join("online")),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: false,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let lista = online.ping_servers(&direcciones).await.unwrap();
+        assert!(lista[0].online);
+        assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
+
+        let offline = core(&dir.path().join("offline")).await;
+        let err = offline.ping_servers(&direcciones).await.unwrap_err();
+        assert_eq!(err.kind(), "offline");
+        assert_eq!(fake.connections.load(Ordering::SeqCst), 1, "con offline se abrió una conexión");
+        // Sin direcciones no hay nada que consultar.
+        assert!(offline.ping_servers(&[]).await.unwrap().is_empty());
     }
 
     // -- Lista ----------------------------------------------------------------

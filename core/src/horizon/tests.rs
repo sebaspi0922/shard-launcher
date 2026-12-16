@@ -254,6 +254,12 @@ async fn importa_una_carpeta_crea_la_instancia_y_prepara_solo_con_microsoft() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "microsoft_required");
+    // También con `--dry-run`: la cuenta se comprueba antes que nada.
+    let err = core
+        .prepare_horizon(&build.tag, None, true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "microsoft_required");
     let err = core
         .prepare_launch(&instance.id, &crate::launch::LaunchOptions::default())
         .await

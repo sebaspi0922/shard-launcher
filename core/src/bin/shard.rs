@@ -2581,7 +2581,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
                     .map(|s| (s.name, s.address))
                     .unzip(),
             };
-            let statuses = lcore::servers::ping_servers(&addresses).await;
+            let statuses = core.ping_servers(&addresses).await?;
             out.value(&statuses, || {
                 if statuses.is_empty() {
                     println!("No hay servidores. Usa `shard servers add <dirección>`.");

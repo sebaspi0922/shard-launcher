@@ -235,15 +235,13 @@ fn send_logs(batches: Vec<console::Batch>) {
     }
 }
 
-/// Estado de cada dirección. Con el núcleo en `--offline` no se abre ningún
-/// socket (`lcore::servers::ping_servers` no recibe el `Core` y no puede
-/// saberlo): todas salen como «No responde».
+/// Estado de cada dirección. Con el núcleo en `--offline`, `Core::ping_servers`
+/// no abre ningún socket y devuelve `Offline`: todas salen como «No responde».
 pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(String, Status)> {
-    if core.http().is_offline() {
-        return addresses.iter().map(|a| (a.clone(), Status::default())).collect();
+    match core.ping_servers(addresses).await {
+        Ok(list) => list.into_iter().map(|s| (s.address.clone(), Status::from(s))).collect(),
+        Err(_) => addresses.iter().map(|a| (a.clone(), Status::default())).collect(),
     }
-    let list = lcore::servers::ping_servers(addresses).await;
-    list.into_iter().map(|s| (s.address.clone(), Status::from(s))).collect()
 }
 
 /// Bucle de eventos del núcleo hacia la UI (el cuerpo de `pump_events`, con

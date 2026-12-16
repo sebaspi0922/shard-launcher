@@ -103,17 +103,24 @@ pero uno que decida por `error` o por `cause` tiene que aceptar `offline`.
 - `launch` de una instancia Forge o NeoForge cuyo loader no está instalado:
   `offline`. No se lanza el instalador oficial, que baja librerías por su
   cuenta.
-- `horizon prepare <inst>` sin `--dry-run`, si la build no está al día:
-  `offline`. No se ejecuta `horizon-prepare --prepare`. Si ya está al día, o
-  con `--dry-run`, sale bien.
+- `horizon prepare <inst>` con la build al día: sale bien, sin cuenta. Si no
+  lo está, antes que la red se comprueba la cuenta: sin una cuenta Microsoft
+  da `microsoft_required` (6), también con `--dry-run`. Con ella, `--dry-run`
+  sale bien y, sin `--dry-run`, es `offline`: no se ejecuta
+  `horizon-prepare --prepare`.
 - `launch` de una instancia Horizon cuya build no está preparada: `offline`,
   por lo mismo (el inicio la prepara antes de arrancar). Con la build al día
   sigue. `horizon-prepare --check` y `--launch-api` sí se ejecutan con
   `--offline`: se dan por modos locales de la build.
 
-Sin cuentas de por medio, dan `offline` siempre: `version install`,
-`java install`, `content install|updates|identify`, `modpack install`,
-`horizon install|create`, `update`. `version list`, `loader versions` y
+Sin cuentas de por medio, `java install` y `update` dan `offline` siempre.
+`version install`, `content install|updates|identify`, `modpack install` y
+`horizon install|create` dan `offline` cuando tienen que bajar algo: una
+versión o un loader sin instalar, mods que consultar o identificar, un modpack
+por URL o con archivos que descargar, una build de Horizon sin instalar (o
+`latest`, que consulta las releases). Si no hay nada que bajar (la versión ya
+está en disco, una instancia sin mods, un `.mrpack` local sin archivos, una
+build ya instalada con su tag) salen bien. `version list`, `loader versions` y
 `content search|versions` leen una caché en disco y sin red usan la copia
 aunque esté vieja: dan `offline` solo si no hay copia. `content search --source
 curseforge` sin clave guardada no llega a la red: falla antes con
