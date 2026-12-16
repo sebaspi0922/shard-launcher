@@ -51,7 +51,7 @@ impl Auto {
 
     /// Lo que se guarda (al menos 1 hora y 1 copia, como el bridge).
     pub fn to_core(self) -> BackupSettings {
-        BackupSettings { auto: self.on, interval_hours: Some(self.interval_hours.max(1)), max_count: Some(self.max_count.max(1)) }
+        BackupSettings { auto: self.on, interval_hours: Some(self.interval_hours.max(1)), max_count: Some(self.max_count.max(1)), extra: Default::default() }
     }
 }
 

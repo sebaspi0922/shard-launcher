@@ -38,7 +38,7 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Option<usize>)> {
     let nombre_de_otra = prop_oneof![3 => Just(None), 1 => (0usize..8).prop_map(Some)];
     (kind, "[0-9a-f]{32}", prop::sample::select(NOMBRES.to_vec()), nombre_de_otra).prop_map(|(kind, hex, name, otra)| {
         let id = if kind == AccountKind::Shard { format!("shard{hex}{hex}") } else { hex };
-        (Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None }, otra)
+        (Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None, extra: Default::default() }, otra)
     })
 }
 

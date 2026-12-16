@@ -591,7 +591,7 @@ pub async fn create_in_core(core: &lcore::Core, new: NewInstance) -> lcore::Resu
         let (instance, _) = core.create_horizon_instance(&new.name, build, false).await?;
         return instance.ok_or_else(|| lcore::Error::InvalidInput("no se creó la instancia".into()));
     }
-    let game = lcore::instance::GameVersion { mc: new.mc, loader: lcore::instance::LoaderKind::parse_or_err(&new.loader)?, loader_version: new.loader_version };
+    let game = lcore::instance::GameVersion { mc: new.mc, loader: lcore::instance::LoaderKind::parse_or_err(&new.loader)?, loader_version: new.loader_version, extra: Default::default() };
     core.create_instance(lcore::instance::NewInstance { name: new.name, game }).await
 }
 

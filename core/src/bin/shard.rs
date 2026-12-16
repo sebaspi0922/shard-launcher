@@ -1639,6 +1639,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                 mc,
                 loader,
                 loader_version,
+                extra: Default::default(),
             };
             let i = core.create_instance(NewInstance { name, game }).await?;
             out.value(&i, || println!("Instancia {} creada.", i.id));

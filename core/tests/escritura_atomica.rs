@@ -98,6 +98,7 @@ fn entorno() -> Entorno {
                     mc: "1.21.1".into(),
                     loader: LoaderKind::Fabric,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await
@@ -275,6 +276,7 @@ async fn al_abrir_se_recupera_el_game_apartado_por_una_restauracion_cortada() {
                 mc: "1.21.1".into(),
                 loader: LoaderKind::Fabric,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

@@ -31,5 +31,5 @@ pub fn sample_backups() -> Vec<BackupEntry> {
 
 /// `backupSettings` de FakeBridge: automáticas a diario, se conservan 5.
 pub fn sample_settings() -> BackupSettings {
-    BackupSettings { auto: true, interval_hours: Some(24), max_count: Some(5) }
+    BackupSettings { auto: true, interval_hours: Some(24), max_count: Some(5), extra: Default::default() }
 }

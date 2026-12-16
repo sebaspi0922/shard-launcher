@@ -59,7 +59,7 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
                 _ => hex,
             },
         };
-        let cuenta = Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None };
+        let cuenta = Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None, extra: Default::default() };
         (cuenta, if kind == AccountKind::Shard { renombre } else { None })
     })
 }

@@ -43,6 +43,7 @@ pub async fn create_instance(
                     mc,
                     loader,
                     loader_version,
+                    extra: Default::default(),
                 },
             })
             .await?;
@@ -212,6 +213,7 @@ pub async fn change_instance_version(
                     } else {
                         loader_version
                     },
+                    extra: Default::default(),
                 };
             })
             .await?;

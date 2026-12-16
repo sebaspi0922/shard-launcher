@@ -65,7 +65,7 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
             schema: INSTANCE_SCHEMA,
             id: r.id,
             name: r.name,
-            game: GameVersion { mc: r.mc, loader, loader_version: None },
+            game: GameVersion { mc: r.mc, loader, loader_version: None, extra: Default::default() },
             created_at: r.created_at - NOW + now,
             last_played: r.last_played.map(|t| t - NOW + now),
             playtime_seconds: r.playtime_seconds,

@@ -1102,6 +1102,7 @@ mod tests {
             mc: "1".into(),
             loader: LoaderKind::Vanilla,
             loader_version: None,
+            extra: Default::default(),
         };
     }
 

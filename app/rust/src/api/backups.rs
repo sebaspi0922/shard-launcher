@@ -170,6 +170,7 @@ pub async fn update_backup_settings(
                     auto,
                     interval_hours: Some(interval_hours.max(1)),
                     max_count: Some(max_count.max(1)),
+                    extra: Default::default(),
                 },
             )
             .await?;

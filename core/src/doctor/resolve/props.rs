@@ -224,6 +224,7 @@ fn resolver_un_arreglo_borra_solo_las_candidatas_pasadas_de_ttl() {
                     mc: "1.21.1".into(),
                     loader: LoaderKind::Fabric,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await

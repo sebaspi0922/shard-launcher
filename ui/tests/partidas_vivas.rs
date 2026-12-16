@@ -97,7 +97,7 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     let nueva = |name: &str| {
         rt.block_on(core.create_instance(NewInstance {
             name: name.into(),
-            game: GameVersion { mc: "1.21.5".into(), loader: LoaderKind::Vanilla, loader_version: None },
+            game: GameVersion { mc: "1.21.5".into(), loader: LoaderKind::Vanilla, loader_version: None, extra: Default::default() },
         }))
         .unwrap()
         .id

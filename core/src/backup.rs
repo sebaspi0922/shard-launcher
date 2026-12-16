@@ -269,7 +269,12 @@ impl Core {
             ));
         }
         let instance = self
-            .update_instance(instance_id, |i| i.backups = settings)
+            .update_instance(instance_id, |i| {
+                // Quien llama arma `settings` sin los campos que esta versión no conoce:
+                // se quedan los de la instancia.
+                let extra = std::mem::take(&mut i.backups.extra);
+                i.backups = BackupSettings { extra, ..settings };
+            })
             .await?;
         Ok(instance.backups)
     }
@@ -1780,6 +1785,7 @@ mod tests {
                     mc: "1.21".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await
@@ -1807,6 +1813,7 @@ mod tests {
                 auto: true,
                 interval_hours: None,
                 max_count: Some(2),
+                extra: Default::default(),
             },
         )
         .await
@@ -1900,7 +1907,8 @@ mod tests {
                 BackupSettings {
                     auto: true,
                     interval_hours: Some(0),
-                    max_count: None
+                    max_count: None,
+                    extra: Default::default(),
                 }
             )
             .await
@@ -1942,6 +1950,7 @@ mod tests {
                     mc: "1.21".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await
@@ -1956,6 +1965,7 @@ mod tests {
                     auto: true,
                     interval_hours: Some(6),
                     max_count: None,
+                    extra: Default::default(),
                 },
             )
             .await

@@ -1,5 +1,6 @@
 //! I22: una instancia guardada y leída vuelve idéntica. Sin copiar la estructura: se usan los
-//! tipos reales de `instance.rs` y se compara con `PartialEq`.
+//! tipos reales de `instance.rs` y se compara con `PartialEq`. Con campos desconocidos al azar
+//! en el primer nivel y dentro de `game`, `java`, `window`, `backups` e `imported_from`.
 
 use std::path::PathBuf;
 
@@ -29,6 +30,28 @@ fn opcion<T: std::fmt::Debug>(s: impl Strategy<Value = T>) -> impl Strategy<Valu
     prop::option::of(s)
 }
 
+/// Campos que ninguna versión conocida usa, con valores JSON exactos (sin decimales: un `f64` no
+/// vuelve al dígito). Las claves llevan prefijo para no chocar con los campos reales.
+fn extras() -> impl Strategy<Value = serde_json::Map<String, serde_json::Value>> {
+    use serde_json::Value;
+    let hoja = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::Bool),
+        any::<i64>().prop_map(Value::from),
+        any::<u64>().prop_map(Value::from),
+        texto().prop_map(Value::String),
+    ];
+    let valor = hoja.prop_recursive(2, 8, 3, |dentro| {
+        prop_oneof![
+            prop::collection::vec(dentro.clone(), 0..3).prop_map(Value::Array),
+            prop::collection::btree_map(texto(), dentro, 0..3)
+                .prop_map(|m| Value::Object(m.into_iter().collect())),
+        ]
+    });
+    prop::collection::btree_map(texto().prop_map(|k| format!("futuro_{k}")), valor, 0..3)
+        .prop_map(|m| m.into_iter().collect())
+}
+
 fn cargador() -> impl Strategy<Value = LoaderKind> {
     prop::sample::select(vec![
         LoaderKind::Vanilla,
@@ -43,11 +66,14 @@ fn cargador() -> impl Strategy<Value = LoaderKind> {
 }
 
 fn juego() -> impl Strategy<Value = GameVersion> {
-    (texto(), cargador(), opcion(texto())).prop_map(|(mc, loader, loader_version)| GameVersion {
-        mc,
-        loader,
-        loader_version,
-    })
+    (texto(), cargador(), opcion(texto()), extras()).prop_map(
+        |(mc, loader, loader_version, extra)| GameVersion {
+            mc,
+            loader,
+            loader_version,
+            extra,
+        },
+    )
 }
 
 fn java() -> impl Strategy<Value = JavaSettings> {
@@ -55,36 +81,54 @@ fn java() -> impl Strategy<Value = JavaSettings> {
         opcion(texto().prop_map(PathBuf::from)),
         opcion(any::<u32>()),
         opcion(prop::collection::vec(texto(), 0..5)),
+        extras(),
     )
-        .prop_map(|(path, memory_mb, jvm_args)| JavaSettings {
+        .prop_map(|(path, memory_mb, jvm_args, extra)| JavaSettings {
             path,
             memory_mb,
             jvm_args,
+            extra,
         })
 }
 
 fn ventana() -> impl Strategy<Value = WindowSettings> {
-    (opcion(any::<u32>()), opcion(any::<u32>()), any::<bool>()).prop_map(
-        |(width, height, fullscreen)| WindowSettings {
+    (
+        opcion(any::<u32>()),
+        opcion(any::<u32>()),
+        any::<bool>(),
+        extras(),
+    )
+        .prop_map(|(width, height, fullscreen, extra)| WindowSettings {
             width,
             height,
             fullscreen,
-        },
-    )
+            extra,
+        })
 }
 
 fn copias() -> impl Strategy<Value = BackupSettings> {
-    (any::<bool>(), opcion(any::<u32>()), opcion(any::<u32>())).prop_map(
-        |(auto, interval_hours, max_count)| BackupSettings {
+    (
+        any::<bool>(),
+        opcion(any::<u32>()),
+        opcion(any::<u32>()),
+        extras(),
+    )
+        .prop_map(|(auto, interval_hours, max_count, extra)| BackupSettings {
             auto,
             interval_hours,
             max_count,
-        },
-    )
+            extra,
+        })
 }
 
 fn importada() -> impl Strategy<Value = Option<ImportedFrom>> {
-    opcion((texto(), texto()).prop_map(|(kind, original_id)| ImportedFrom { kind, original_id }))
+    opcion(
+        (texto(), texto(), extras()).prop_map(|(kind, original_id, extra)| ImportedFrom {
+            kind,
+            original_id,
+            extra,
+        }),
+    )
 }
 
 /// Instancia con todos los campos al azar, en todo su rango.
@@ -92,13 +136,20 @@ fn instancia() -> impl Strategy<Value = Instance> {
     (
         (any::<u32>(), texto(), texto(), juego()),
         (any::<i64>(), opcion(any::<i64>()), any::<u64>()),
-        (java(), ventana(), copias(), any::<bool>(), importada()),
+        (
+            java(),
+            ventana(),
+            copias(),
+            any::<bool>(),
+            importada(),
+            extras(),
+        ),
     )
         .prop_map(
             |(
                 (schema, id, name, game),
                 (created_at, last_played, playtime_seconds),
-                (java, window, backups, dev_console, imported_from),
+                (java, window, backups, dev_console, imported_from, extra),
             )| Instance {
                 schema,
                 id,
@@ -112,7 +163,7 @@ fn instancia() -> impl Strategy<Value = Instance> {
                 backups,
                 dev_console,
                 imported_from,
-                extra: Default::default(),
+                extra,
             },
         )
 }
@@ -185,12 +236,11 @@ proptest! {
     }
 }
 
-/// Un `instance.json` de una versión más nueva, con campos que esta no conoce, se lee. Los de
-/// primer nivel se conservan al reescribirlo (`Instance.extra`); los de dentro de `game`, `java`,
-/// `window`, `backups` e `imported_from` se pierden (#232): queda fijado aquí para que un cambio
-/// de comportamiento sea una decisión y no un accidente.
+/// Un `instance.json` de una versión más nueva, con campos que esta no conoce, se lee y al
+/// reescribirlo se conservan todos: los de primer nivel y los de dentro de `game`, `java`,
+/// `window`, `backups` e `imported_from` (#232).
 #[test]
-fn campos_desconocidos_se_leen_y_los_anidados_se_pierden_al_reescribir() {
+fn campos_desconocidos_se_leen_y_se_conservan_al_reescribir() {
     let json = r#"{
         "schema": 7,
         "id": "futura",
@@ -212,20 +262,23 @@ fn campos_desconocidos_se_leen_y_los_anidados_se_pierden_al_reescribir() {
     assert!(i.window.fullscreen && i.backups.auto);
     assert_eq!(i.imported_from.as_ref().unwrap().kind, "prism");
 
+    // Reescrito, trae todo lo que se leyó, campo por campo y en cada nivel (y lo que la versión
+    // vieja añade por defecto, como `playtime_seconds`).
+    fn contiene(nuevo: &serde_json::Value, viejo: &serde_json::Value, ruta: &str) {
+        match viejo {
+            serde_json::Value::Object(m) => {
+                for (k, v) in m {
+                    let dentro = nuevo
+                        .get(k)
+                        .unwrap_or_else(|| panic!("se perdió {ruta}/{k}"));
+                    contiene(dentro, v, &format!("{ruta}/{k}"));
+                }
+            }
+            _ => assert_eq!(nuevo, viejo, "cambió {ruta}"),
+        }
+    }
     let reescrito: serde_json::Value = serde_json::to_value(&i).unwrap();
-    let texto = reescrito.to_string();
-    for perdido in ["gc", "monitor", "compress", "url", "extra"] {
-        assert!(
-            !texto.contains(&format!("\"{perdido}\"")),
-            "`{perdido}` se conserva al reescribir: {texto}"
-        );
-    }
-    for conservado in ["icon", "notes", "tags"] {
-        assert!(
-            reescrito.get(conservado).is_some(),
-            "`{conservado}` se perdió al reescribir: {texto}"
-        );
-    }
+    contiene(&reescrito, &serde_json::from_str(json).unwrap(), "");
     // Lo conocido sí vuelve igual.
     assert_eq!(serde_json::from_value::<Instance>(reescrito).unwrap(), i);
 }

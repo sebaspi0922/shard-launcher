@@ -818,6 +818,7 @@ mod props {
                                 mc: "1.20.4".into(),
                                 loader: LoaderKind::Fabric,
                                 loader_version: Some("0.15.7".into()),
+                                extra: Default::default(),
                             },
                         })
                         .await

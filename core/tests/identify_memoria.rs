@@ -52,6 +52,7 @@ async fn identificar_un_pack_de_64_mib_no_lo_carga_entero() {
                 mc: "1.21.1".into(),
                 loader: LoaderKind::Fabric,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
