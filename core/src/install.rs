@@ -564,6 +564,29 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
     Ok(())
 }
 
+/// `fuzz_json_red`: un índice de assets cualquiera. Las rutas que se arman con
+/// sus hashes y nombres quedan dentro de `objects/` y de la carpeta virtual.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn indice_de_assets_para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{leer, unida_en_base};
+
+    let Some(index) = leer::<AssetIndex>(bytes, "índice de assets") else {
+        return;
+    };
+    let objects = Path::new("objects");
+    for (name, obj) in &index.objects {
+        if is_object_hash(&obj.hash) {
+            let dest = objects.join(&obj.hash[..2]).join(&obj.hash);
+            assert_eq!(
+                dest.components().count(),
+                3,
+                "objeto fuera de objects/: {dest:?}"
+            );
+        }
+        unida_en_base(Path::new("virtual/id"), name);
+    }
+}
+
 #[cfg(test)]
 mod props_maven;
 #[cfg(test)]

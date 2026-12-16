@@ -80,3 +80,10 @@ pub const MAX_NESTING: u32 = crate::doctor::metadata::MAX_NESTING;
 pub const MAX_ENTRY_BYTES: u64 = crate::doctor::metadata::MAX_ENTRY_BYTES;
 pub const MAX_NESTED_JARS: u32 = crate::doctor::metadata::MAX_NESTED_JARS;
 pub const MAX_OUTPUT_BYTES: u64 = crate::doctor::metadata::MAX_OUTPUT_BYTES;
+
+/// Reparte `bytes` según `tag` entre los lectores de JSON y de texto de red
+/// (`fuzz_json_red`; los asertos están en [`crate::json_red`], que también
+/// recorren los tests).
+pub fn json_red(tag: u8, bytes: &[u8]) {
+    crate::json_red::repartir(tag, bytes);
+}

@@ -217,7 +217,15 @@ fn parse_cf_loader(id: &str) -> Option<(LoaderKind, String)> {
     Some((kind, version.to_owned()))
 }
 
-/// Ruta del juego -> (tipo, nombre en `content.json`, activo).
+/// Que la ruta acabe en un nombre y no en `/` ni en `.`: `mods/` o `mods/.`
+/// pasan `safe_join` pero apuntan a la carpeta, y bajar ahí un archivo deja un
+/// archivo `mods` donde tenía que ir la carpeta.
+fn nombra_un_archivo(path: &str) -> bool {
+    !matches!(path.rsplit('/').next(), None | Some("" | "."))
+}
+
+/// Ruta del juego -> (tipo, nombre en `content.json`, activo). Un nombre (o
+/// mundo) vacío, `.` o con separadores no es de nadie: `None`.
 fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
     let parts: Vec<&str> = path.split('/').collect();
     let (kind, prefix, name) = match parts.as_slice() {
@@ -231,6 +239,9 @@ fn classify_path(path: &str) -> Option<(ContentKind, String, bool)> {
         Some(b) => (b, false),
         None => (name, true),
     };
+    if single_segment(base).is_err() || prefix.is_some_and(|w| single_segment(w).is_err()) {
+        return None;
+    }
     let file = match prefix {
         Some(w) => format!("{w}/{base}"),
         None => base.to_owned(),
@@ -742,6 +753,12 @@ impl Content {
             safe_join(Path::new("/"), &f.path).map_err(|_| {
                 Error::InvalidPath(format!("el modpack trae una ruta insegura: {:?}", f.path))
             })?;
+            if !nombra_un_archivo(&f.path) {
+                return Err(Error::InvalidPath(format!(
+                    "el modpack trae una ruta que no es un archivo: {:?}",
+                    f.path
+                )));
+            }
             if !seen_paths.insert(f.path.clone()) {
                 return Err(Error::InvalidInput(format!(
                     "el modpack repite la ruta {:?}",
@@ -1014,6 +1031,85 @@ impl Content {
     }
 }
 
+/// `fuzz_json_red`: un `modrinth.index.json`. Lo que `plan_mrpack` hace con él
+/// sin red: la versión de Minecraft y el loader, y por cada archivo la ruta
+/// (que `safe_join` deja dentro de la instancia) y su entrada en `content.json`.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn mrpack_para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{acotado, leer, unida_en_base};
+
+    let Some(index) = leer::<MrIndex>(bytes, "modrinth.index.json") else {
+        return;
+    };
+    let _ = index.name.as_deref();
+    match mrpack_game(&index.dependencies) {
+        Ok(g) => {
+            assert_eq!(Some(&g.mc), index.dependencies.get("minecraft"));
+            crate::loader::check_game(&g).ok();
+        }
+        Err(e) => acotado(&e.to_string(), bytes, "mrpack"),
+    }
+    for f in &index.files {
+        unida_en_base(Path::new("/"), &f.path);
+        comprobar_entrada(&f.path);
+        for u in &f.downloads {
+            let _ = modrinth_ids(u);
+        }
+        let _ = (
+            f.hashes.len(),
+            f.file_size,
+            f.env.as_ref().map(|e| e.client.as_deref()),
+        );
+    }
+}
+
+/// `fuzz_json_red`: un `manifest.json` de CurseForge. El loader sale del
+/// primero primario, la carpeta de overrides solo vale si es un nombre y los
+/// ids son números.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn curseforge_para_fuzz(bytes: &[u8]) {
+    use crate::json_red::leer;
+
+    let Some(m) = leer::<CfManifest>(bytes, "manifest.json") else {
+        return;
+    };
+    for l in &m.minecraft.mod_loaders {
+        if let Some((_, version)) = parse_cf_loader(&l.id) {
+            assert!(l.id.ends_with(&version), "versión de loader inventada");
+        }
+        let _ = l.primary;
+    }
+    if let Some(o) = &m.overrides
+        && single_segment(o).is_ok()
+    {
+        assert!(
+            !o.is_empty() && !o.contains(['/', '\\']),
+            "overrides aceptado: {o:?}"
+        );
+    }
+    for f in &m.files {
+        let _ = (f.project_id, f.file_id, f.required);
+    }
+}
+
+/// Lo que se apunta en `content.json` de un archivo del modpack: un tipo, un
+/// nombre sin carpetas (salvo `mundo/nombre` en los datapacks) y nunca vacío.
+#[cfg(any(test, fuzzing))]
+fn comprobar_entrada(path: &str) {
+    if safe_join(Path::new("/"), path).is_err() {
+        return;
+    }
+    if let Some((kind, file, _)) = classify_path(path) {
+        assert!(!file.is_empty(), "{path:?} da una entrada sin nombre");
+        let esperado = if kind == ContentKind::Datapack { 2 } else { 1 };
+        assert_eq!(file.split('/').count(), esperado, "{path:?} -> {file:?}");
+        assert!(
+            file.split('/')
+                .all(|s| !s.is_empty() && s != ".." && s != ".")
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1050,6 +1146,27 @@ mod tests {
         );
         assert_eq!(classify_path("config/a.toml"), None);
         assert_eq!(classify_path("mods/sub/a.jar"), None);
+        // Sin nombre (o sin mundo) no hay entrada en `content.json`.
+        for mala in [
+            "mods/",
+            "mods/.",
+            "mods/.disabled",
+            "saves//datapacks/d.zip",
+            "saves/w/datapacks/",
+            "saves/w/datapacks/.disabled",
+        ] {
+            assert_eq!(classify_path(mala), None, "{mala:?}");
+        }
+    }
+
+    #[test]
+    fn rutas_que_nombran_una_carpeta() {
+        for ok in ["mods/a.jar", "config/a.toml", "a", "mods/a.jar.disabled"] {
+            assert!(nombra_un_archivo(ok), "{ok:?}");
+        }
+        for mala in ["", "mods/", "mods/.", ".", "./", "saves/w/", "mods//"] {
+            assert!(!nombra_un_archivo(mala), "{mala:?}");
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+{"latest": {"release": "1.21.1", "snapshot": "24w36a"}, "versions": [{"id": "1.21.1", "type": "release", "url": "https://piston-meta.mojang.com/v1/packages/x/1.21.1.json", "sha1": "abc", "releaseTime": "2024-08-08T12:24:45+00:00"}, {"id": "../x", "type": "snapshot", "url": "u"}]}

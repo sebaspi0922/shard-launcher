@@ -237,6 +237,32 @@ async fn ensure_injector(http: &Http, jar: &Path) -> Result<()> {
     write_atomic(jar, &bytes).await
 }
 
+/// `fuzz_json_red`: la respuesta de `authenticate`/`refresh` de un servidor
+/// Yggdrasil y sus metadatos. Una sesión aceptada trae tokens y nombre de
+/// verdad, se escribe y se lee igual, y los metadatos pasan a base64 sin
+/// cambiar un byte.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{acotado, ida_y_vuelta_bytes};
+
+    match parse_credentials(bytes) {
+        Ok(c) => {
+            assert!(!c.access_token.is_empty() && !c.client_token.is_empty());
+            assert!(!c.selected_profile.name.trim().is_empty());
+            assert!(!c.selected_profile.id.is_nil());
+            ida_y_vuelta_bytes(&c);
+        }
+        Err(e) => acotado(&e.to_string(), bytes, "sesión Yggdrasil"),
+    }
+    match prefetched(bytes) {
+        Ok(b64) => assert_eq!(STANDARD.decode(b64).expect("base64 propio"), bytes),
+        Err(e) => acotado(&e.to_string(), bytes, "metadatos Yggdrasil"),
+    }
+    let _ = serde_json::from_slice::<ErrorResponse>(bytes).map(|e| (e.error, e.error_message));
+    let _ = serde_json::from_slice::<Artifact>(bytes)
+        .map(|a| (a.version, a.download_url, a.checksums.matches(bytes)));
+}
+
 #[cfg(test)]
 mod props;
 

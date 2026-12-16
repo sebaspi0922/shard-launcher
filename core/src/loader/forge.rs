@@ -860,6 +860,75 @@ async fn run_installer(
     Ok(())
 }
 
+/// `fuzz_json_red`: `promotions_slim.json`. Las promociones de una Minecraft
+/// salen de sus dos claves y, con ellas, la versión por defecto está en la lista.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn promociones_para_fuzz(bytes: &[u8]) {
+    use crate::json_red::leer;
+
+    let Some(file) = leer::<PromotionsFile>(bytes, "promociones de Forge") else {
+        return;
+    };
+    for key in file.promos.keys().take(8) {
+        let Some(mc) = key
+            .strip_suffix("-recommended")
+            .or_else(|| key.strip_suffix("-latest"))
+        else {
+            continue;
+        };
+        let promos = promos_for(&file, mc);
+        assert_eq!(
+            promos.recommended.as_ref(),
+            file.promos.get(&format!("{mc}-recommended"))
+        );
+        assert_eq!(
+            promos.latest.as_ref(),
+            file.promos.get(&format!("{mc}-latest"))
+        );
+        let Ok(src) = Source::new(Flavor::Forge, mc) else {
+            continue;
+        };
+        let todas: Vec<String> = file.promos.values().map(|v| format!("{mc}-{v}")).collect();
+        let lista = filter_versions(&src, &todas);
+        if !lista.is_empty() {
+            let elegida = pick_default(Flavor::Forge, &lista, &promos);
+            assert!(lista.contains(&elegida), "la elegida no está en la lista");
+        }
+    }
+}
+
+/// `fuzz_json_red`: un `maven-metadata.xml`. Las versiones salen sin repetir y
+/// sin espacios ni `<`; las de cada Minecraft salen de la más nueva a la más
+/// vieja y la elegida por defecto es una de ellas.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn maven_para_fuzz(bytes: &[u8]) {
+    let xml = String::from_utf8_lossy(bytes);
+    let todas = parse_maven_versions(&xml);
+    let mut vistas = std::collections::HashSet::new();
+    for v in &todas {
+        assert!(
+            !v.is_empty() && !v.contains(['<', ' ', '\n']),
+            "versión rara: {v:?}"
+        );
+        assert!(vistas.insert(v), "versión repetida: {v:?}");
+    }
+    for flavor in [Flavor::Forge, Flavor::NeoForge] {
+        for mc in ["1.20.1", "1.21.1", "1.21", "1.7.10", "26.2", "26.2.1"] {
+            let Ok(src) = Source::new(flavor, mc) else {
+                continue;
+            };
+            let lista = filter_versions(&src, &todas);
+            for par in lista.windows(2) {
+                assert!(sort_key(&par[0]) >= sort_key(&par[1]), "lista desordenada");
+            }
+            if !lista.is_empty() {
+                let elegida = pick_default(flavor, &lista, &Promos::default());
+                assert!(lista.contains(&elegida));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
