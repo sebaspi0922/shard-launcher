@@ -231,7 +231,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 }
                 // Este y los anteriores pendientes, que el núcleo juntó con él.
                 let k = i as usize % pending_saves.len();
-                let n = pending_saves.drain(..=k).last().unwrap();
+                let n = pending_saves.drain(..=k).next_back().unwrap();
                 let Ask::Save { seq, ref values } = asked[n] else {
                     unreachable!()
                 };

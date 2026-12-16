@@ -1044,13 +1044,13 @@ fn caso_foco(
             let Some(item) = item_con_foco(&a.ui) else {
                 break;
             };
-            if let Some(capa) = &ambito_capa {
-                if !dentro(&item, capa) {
-                    return Err(format!(
-                        "el foco salió de la capa: {:?}",
-                        teclado::focused(&a.ui)
-                    ));
-                }
+            if let Some(capa) = &ambito_capa
+                && !dentro(&item, capa)
+            {
+                return Err(format!(
+                    "el foco salió de la capa: {:?}",
+                    teclado::focused(&a.ui)
+                ));
             }
             if vistos.iter().any(|v| v.upgrade().as_ref() == Some(&item)) {
                 break;
@@ -1569,7 +1569,7 @@ fn activacion_con_teclas() {
                 for e in &eventos {
                     enviar(&a.ui, *e);
                     let menu = a.ui.global::<ServersState>().get_menu();
-                    if menu != "" {
+                    if !menu.is_empty() {
                         return Err(format!(
                             "el botón deshabilitado respondió a {e:?} y abrió el menú «{menu}»"
                         ));
@@ -2142,15 +2142,11 @@ fn listas_y_tarjetas() {
 fn listas_intro_y_clic() {
     let mut fallos: Vec<String> = Vec::new();
     for (vista, tipo, abre, clic) in LISTAS {
-        if abre {
-            if let Err(m) = intro_abre_la_instancia(vista, tipo) {
-                fallos.push(format!("{vista:?} ({tipo}): {m}"));
-            }
+        if abre && let Err(m) = intro_abre_la_instancia(vista, tipo) {
+            fallos.push(format!("{vista:?} ({tipo}): {m}"));
         }
-        if clic {
-            if let Err(m) = clic_se_lleva_el_foco(vista, tipo) {
-                fallos.push(format!("{vista:?} ({tipo}): {m}"));
-            }
+        if clic && let Err(m) = clic_se_lleva_el_foco(vista, tipo) {
+            fallos.push(format!("{vista:?} ({tipo}): {m}"));
         }
     }
     assert!(
