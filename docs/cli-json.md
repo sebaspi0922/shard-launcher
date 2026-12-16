@@ -156,6 +156,15 @@ nada. Con `--dry-run` solo lista.
 Para volver atrás: `shard backup restore <inst> <backup.id>`. Si una
 actualización falla después del backup, el JSON de error lo lleva en `backup`.
 
+### `content enable|disable <inst> <archivo>`
+
+Renombra el archivo (`<f>` y `<f>.disabled`) y devuelve el contenido, sin más
+campos. No hace backup ni exige el juego cerrado: es un renombrado reversible
+y sin pérdida de datos, y es la acción más frecuente; un backup completo (con
+mundos, varios GB) por cada cambio llenaría el disco. Es la excepción a «backup
+antes de tocar `mods/`»: actualizar y los arreglos del doctor sí lo hacen. Para
+deshacer, la orden contraria.
+
 ### `modpack install <archivo|url> [--name N] [--dry-run]`
 
 Con `--dry-run` lee y valida el pack (y, en CurseForge, resuelve sus archivos)
@@ -260,8 +269,12 @@ de otro loader y jars dañados. Dos tipos de arreglo usan la red:
   elegir una versión más vieja que la instalada.
 
 `--fix` con estos dos tipos busca antes la versión (sin red falla sin hacer
-backup), luego hace un backup («antes del doctor») y el mensaje dice su id para
-`shard backup restore`. Si falla después del backup, el error lleva `backup`.
+backup). Con ellos y con `disable_mod`, `delete_instance_file`,
+`select_resource_pack` y `set_shader_pack` (los que tocan `mods/`, `config/` u
+`options.txt`) hace un backup («antes del doctor») justo antes del primer
+cambio, y el mensaje dice su id para `shard backup restore`. Un arreglo
+inválido, o que ya estaba aplicado, no hace backup. Con el juego abierto falla
+sin tocar nada. Si falla después del backup, el error lleva `backup`.
 
 ### Evidencia
 
@@ -299,7 +312,8 @@ vivo (su pid va en `state.json`), nadie más la toca: jugar u otra bisección de
 esa instancia dan error (`invalid_input`). Si la instantánea tiene más de una
 hora, solo se reactivan los mods: `options*.txt` y `config/` se dejan como están,
 porque pueden tener cambios del usuario. Solo renombra `.jar` ↔ `.jar.disabled`; no
-borra nada ni abre mundos.
+borra nada ni abre mundos. Esa instantánea no es un backup de la instancia: la
+bisección todavía no hace uno antes de tocar `mods/`, `config/` y `options*.txt`.
 
 ```json
 {"outcome": {"result": "culprits", "files": ["malo.jar"]},
@@ -436,11 +450,12 @@ resto del CLI. Configuración típica de un cliente:
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
-| `set_content_enabled` | activa o desactiva un archivo | backup antes, destructiva |
-| `apply_fix` | aplica el arreglo de un diagnóstico | backup antes, destructiva |
+| `set_content_enabled` | activa o desactiva un archivo | backup antes si cambia algo, destructiva |
+| `apply_fix` | aplica el arreglo de un diagnóstico | backup antes si toca archivos, destructiva |
 | `restore_backup` | vuelve a un backup | guarda el estado actual antes, destructiva |
 
 Cada resultado es el mismo JSON que da la CLI con `--json`. Las herramientas
-que hacen backup devuelven también su `backup`. Un error del núcleo llega como
-resultado con `isError: true` y el cuerpo de arriba (`error`, `message`,
-`detail` y, si se reconoce, `cause`), sin `exit_code`.
+que hacen backup devuelven también su `backup`; `set_content_enabled` lo hace
+aunque `content enable|disable` no, porque lo llama un agente y no un clic. Un
+error del núcleo llega como resultado con `isError: true` y el cuerpo de arriba
+(`error`, `message`, `detail` y, si se reconoce, `cause`), sin `exit_code`.

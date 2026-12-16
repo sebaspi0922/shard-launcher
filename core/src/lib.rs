@@ -10,6 +10,9 @@ pub mod download;
 pub mod error;
 pub mod events;
 pub mod fsutil;
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzz_hooks;
 pub mod horizon;
 pub mod import;
 pub mod install;

@@ -332,7 +332,7 @@ impl Accounts {
             Ok(()) => self.actions.load(),
             Err(f) => {
                 tracing::warn!(detail = %f.detail, "no se pudo cambiar de cuenta");
-                self.toast("errGeneric", true);
+                self.shell.toast(&f.message, true);
             }
         }
     }
@@ -345,7 +345,7 @@ impl Accounts {
             }
             Err(f) => {
                 tracing::warn!(detail = %f.detail, "no se pudo quitar la cuenta");
-                self.toast("errGeneric", true);
+                self.shell.toast(&f.message, true);
             }
         }
     }
@@ -477,7 +477,6 @@ impl Accounts {
             Login::Code { code, .. } => {
                 let left = login.left((self.now_ms)());
                 st.set_user_code(code.user_code.as_str().into());
-                st.set_verification_uri(code.verification_uri.as_str().into());
                 st.set_verification_label(bare_uri(&code.verification_uri).into());
                 st.set_expires_label(mmss(left).into());
                 st.set_login_left(if code.expires_in == 0 { 0.0 } else { left as f32 / code.expires_in as f32 });

@@ -104,7 +104,7 @@ pub fn deliver(c: &InstContent, id: &str) {
 }
 
 impl ContentActions for Recorder {
-    fn list(&self, id: &str) {
+    fn list(&self, id: &str, _seq: u64) {
         self.push(format!("content-list {id}"));
     }
     fn icons(&self, id: &str) {

@@ -1694,3 +1694,6 @@ fn memory_checks(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
         out.push(d);
     }
 }
+
+#[cfg(test)]
+mod props;

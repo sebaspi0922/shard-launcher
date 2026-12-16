@@ -601,8 +601,8 @@ impl Skins {
         {
             return img.clone();
         }
-        let px = skin_mesh::render(&skin, cape.as_deref(), m.slim(), cam, w as f64, h as f64, scale, shadow);
-        let img = image(&px);
+        // Se pinta directo en el búfer de la imagen, sin copiarlo después.
+        let img = Image::from_rgba8(skin_mesh::render_buffer(&skin, cape.as_deref(), m.slim(), cam, w as f64, h as f64, scale, shadow));
         self.renders.borrow_mut().insert(slot, (key, img.clone()));
         img
     }
