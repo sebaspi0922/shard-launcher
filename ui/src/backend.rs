@@ -86,6 +86,14 @@ pub const PACKAGE_VERSION: &str = match option_env!("SHARD_VERSION") {
     None => "",
 };
 
+/// Puerta de las consultas automáticas de versión nueva: solo cuenta la
+/// versión del paquete (vacía en las compilaciones propias). El tipo de
+/// paquete no decide nada, tampoco `Unpackaged`: Windows, macOS y el tar.gz
+/// también avisan.
+pub fn debe_buscar_actualizaciones(version_del_paquete: &str, _paquete: &Package) -> bool {
+    !version_del_paquete.is_empty()
+}
+
 #[derive(Clone)]
 pub struct Backend {
     pub core: Core,
@@ -177,7 +185,7 @@ impl Backend {
     /// (`UpdateController._autoCheck`). Windows, macOS y el tar.gz no se
     /// sustituyen solos, pero avisan y enlazan la descarga.
     pub fn schedule_update_checks(&self) {
-        if PACKAGE_VERSION.is_empty() {
+        if !debe_buscar_actualizaciones(PACKAGE_VERSION, &Package::detect()) {
             return;
         }
         let me = self.clone();

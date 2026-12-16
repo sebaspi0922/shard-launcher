@@ -1,0 +1,72 @@
+//! Propiedades de la puerta de las consultas automáticas de versión nueva
+//! (#18): con versión de paquete se busca siempre, sea cual sea el tipo de
+//! paquete (también `Unpackaged`: Windows, macOS y el tar.gz avisan); sin ella
+//! (compilación propia) nunca. Queda fuera la espera de 20 s y el bucle de
+//! `schedule_update_checks`, que necesitan runtime.
+
+use std::path::PathBuf;
+
+use lcore::update::Package;
+use proptest::prelude::*;
+use proptest::test_runner::{Config, RngSeed};
+use shard_ui::backend::debe_buscar_actualizaciones;
+
+fn config(cases: u32) -> Config {
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
+}
+
+/// Los siete paquetes, con rutas de AppImage variadas.
+fn paquete() -> impl Strategy<Value = Package> {
+    prop_oneof![
+        "\\PC{0,24}".prop_map(|p| Package::AppImage {
+            path: PathBuf::from(p)
+        }),
+        Just(Package::Flatpak),
+        Just(Package::Arch),
+        Just(Package::WindowsInstaller),
+        Just(Package::Archive),
+        Just(Package::MacApp),
+        Just(Package::Unpackaged),
+    ]
+}
+
+/// Versión de paquete no vacía: semver con sufijo de revisión (`0.1.0.r23`),
+/// o cualquier texto con al menos un carácter (espacios incluidos).
+fn version() -> impl Strategy<Value = String> {
+    prop_oneof![
+        (
+            0u32..100,
+            0u32..100,
+            0u32..1000,
+            proptest::option::of(0u32..1000)
+        )
+            .prop_map(|(a, b, c, r)| match r {
+                Some(r) => format!("{a}.{b}.{c}.r{r}"),
+                None => format!("{a}.{b}.{c}"),
+            }),
+        "\\PC{1,16}",
+        Just(" ".to_string()),
+        Just("0".to_string()),
+    ]
+}
+
+proptest! {
+    #![proptest_config(config(128))]
+
+    /// Con versión de paquete se busca, sea cual sea el paquete.
+    #[test]
+    fn con_version_de_paquete_siempre_busca(v in version(), p in paquete()) {
+        prop_assert!(debe_buscar_actualizaciones(&v, &p), "{v:?} {p:?}");
+    }
+
+    /// Sin versión de paquete (compilación propia) nunca busca.
+    #[test]
+    fn sin_version_de_paquete_nunca_busca(p in paquete()) {
+        prop_assert!(!debe_buscar_actualizaciones("", &p), "{p:?}");
+    }
+}
