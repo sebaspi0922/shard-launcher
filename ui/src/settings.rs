@@ -15,7 +15,7 @@ use std::time::Duration;
 use lcore::events::Event;
 use lcore::java::JavaSource;
 use lcore::settings::CloseBehavior;
-use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::appearance::color;
 use crate::controller::Controller;
@@ -288,6 +288,8 @@ pub struct Settings {
     java_progress: Cell<(u64, u64)>,
     styles: RefCell<Vec<StyleCard>>,
     image_thumb: RefCell<Option<(PathBuf, Image)>>,
+    /// Foto cuya miniatura se decodifica ahora en otro hilo.
+    thumb_pending: RefCell<Option<PathBuf>>,
     javas: Rc<VecModel<JavaItem>>,
     installs: Rc<VecModel<JavaInstallItem>>,
     close_listeners: RefCell<Vec<CloseListener>>,
@@ -325,6 +327,7 @@ impl Settings {
             java_progress: Cell::new((0, 0)),
             styles: RefCell::default(),
             image_thumb: RefCell::default(),
+            thumb_pending: RefCell::default(),
             javas: Rc::new(VecModel::default()),
             installs: Rc::new(VecModel::default()),
             close_listeners: RefCell::default(),
@@ -387,7 +390,10 @@ impl Settings {
                 s.toast(&i18n::text(&s.shell.lang(), "copied"), false);
             }
         });
-        me.refresh_prefs();
+        // Las tarjetas de estilo y los valores de apariencia se preparan al
+        // abrir Ajustes; la miniatura de la foto se decodifica ya, pero en
+        // otro hilo, para que el primer fotograma no espere a la imagen.
+        me.prewarm_thumb();
         me.refresh_java();
         me
     }
@@ -661,6 +667,7 @@ impl Settings {
             let scale = self.ui.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0) as f64;
             let lang = self.shell.lang();
             *self.styles.borrow_mut() = Style::ALL.iter().map(|s| style_card(*s, &lang, scale)).collect();
+            crate::stamp!("style_cards");
         }
         let has_image = p.background_path.as_deref().is_some_and(Path::exists);
         let image = p.background_image && has_image;
@@ -693,18 +700,55 @@ impl Settings {
         });
     }
 
-    /// Miniatura de la imagen de fondo (360 de ancho, como `cacheWidth`).
+    /// Miniatura de la imagen de fondo (360 de ancho, como `cacheWidth`). Si
+    /// ya hay un hilo decodificándola, `None` ahora y llega con
+    /// [`Self::thumb_ready`]; si es una foto nueva, se decodifica aquí.
     fn thumb(&self, path: &Path) -> Option<Image> {
         if let Some((p, img)) = self.image_thumb.borrow().as_ref()
             && p == path
         {
             return Some(img.clone());
         }
-        let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-        let small = img.thumbnail(360, 360).to_rgba8();
-        let out = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(small.as_raw(), small.width(), small.height()));
+        if self.thumb_pending.borrow().as_deref() == Some(path) {
+            return None;
+        }
+        let out = Image::from_rgba8(decode_thumb(path)?);
         *self.image_thumb.borrow_mut() = Some((path.to_owned(), out.clone()));
         Some(out)
+    }
+
+    /// Decodifica en otro hilo la miniatura de la foto de fondo, si hay una.
+    fn prewarm_thumb(&self) {
+        let Some(path) = self.shell.appearance.prefs().background_path.filter(|p| p.exists()) else {
+            return;
+        };
+        *self.thumb_pending.borrow_mut() = Some(path.clone());
+        let spawned = std::thread::Builder::new().name("ajustes-miniatura".into()).spawn({
+            let path = path.clone();
+            move || {
+                let buf = decode_thumb(&path);
+                post(move |s| s.thumb_ready(&path, buf));
+            }
+        });
+        if spawned.is_err() {
+            *self.thumb_pending.borrow_mut() = None;
+        }
+    }
+
+    /// Llega la miniatura decodificada en otro hilo: se guarda y, si sigue
+    /// siendo la foto de fondo, se muestra.
+    fn thumb_ready(&self, path: &Path, buf: Option<SharedPixelBuffer<Rgba8Pixel>>) {
+        if self.thumb_pending.borrow().as_deref() == Some(path) {
+            *self.thumb_pending.borrow_mut() = None;
+        }
+        let Some(buf) = buf else { return };
+        if self.shell.appearance.prefs().background_path.as_deref() != Some(path) || !path.exists() {
+            return;
+        }
+        let img = Image::from_rgba8(buf);
+        *self.image_thumb.borrow_mut() = Some((path.to_owned(), img.clone()));
+        self.set_state(|st| st.set_image_thumb(img));
+        crate::stamp!("miniatura");
     }
 
     // --- Java -----------------------------------------------------------
@@ -859,6 +903,13 @@ impl Settings {
             self.flush();
         }
     }
+}
+
+/// Miniatura de 360 px de una foto (lo único que se ve de ella en Ajustes).
+fn decode_thumb(path: &Path) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let small = img.thumbnail(360, 360).to_rgba8();
+    Some(SharedPixelBuffer::clone_from_slice(small.as_raw(), small.width(), small.height()))
 }
 
 /// Miniatura de un estilo (StylePreview): fondo del estilo quieto, a escala

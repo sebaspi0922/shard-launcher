@@ -13,12 +13,15 @@ SHARD_READY ms=… unix_us=… n=<instancias>          el modelo de Inicio ya ti
 ```
 
 Fases del arranque: `tracing args runtime libs select ventana union ajustes
-prefs controladores shell sysinfo ajustes_ui load primer_arranque show
-primer_frame`, más `core_open` y `reconcile`, que salen del hilo del runtime
+prefs controladores shell sysinfo doctor_new settings_new ajustes_ui load
+primer_arranque show primer_frame`, más `core_open` y `reconcile`, que salen del hilo del runtime
 mientras el principal está en `libs`/`select`/`ventana`: pueden aparecer antes
 de `select` o después de `ventana`, según quién tarde más. `union` es cuando el
 hilo principal ya tiene el núcleo y los ajustes (espera lo que falte de
-`reconcile`). Después: `instancia_abre`,
+`reconcile`). Después: `style_cards` (las
+tarjetas de estilo de Ajustes, la primera vez que se abre la pantalla) y
+`miniatura` (llega la miniatura de la foto de fondo, decodificada en otro
+hilo), `instancia_abre`,
 `instancia_cargada`, `pestana`, `listed`/`loaded` (con `tab=`; en Contenido,
 `icons_list` es la lista de iconos y `loaded` que ya no queda ninguna imagen por
 llegar; en Capturas, `loaded` sale también sin capturas o si fallan), `search_filters`,
