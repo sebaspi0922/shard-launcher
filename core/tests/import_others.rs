@@ -164,6 +164,7 @@ fn deduce_version_y_loader() {
         mc: mc.into(),
         loader,
         loader_version: v.map(Into::into),
+        extra: Default::default(),
     };
     use LoaderKind::*;
     assert_eq!(g("1.20.1", None), game("1.20.1", Vanilla, None));

@@ -42,6 +42,7 @@ async fn nueva(core: &Core, nombre: &str, backups_auto: bool) -> String {
                 mc: "1.21".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
@@ -53,6 +54,7 @@ async fn nueva(core: &Core, nombre: &str, backups_auto: bool) -> String {
             auto: backups_auto,
             interval_hours: None,
             max_count: None,
+            extra: Default::default(),
         },
     )
     .await

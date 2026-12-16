@@ -148,6 +148,10 @@ pub struct Account {
     pub skin_url: Option<String>,
     pub added_at: i64,
     pub last_used: Option<i64>,
+    /// Campos que esta versión no conoce (los escribió una Shard más nueva); se guardan tal
+    /// cual al reescribir `accounts.json`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

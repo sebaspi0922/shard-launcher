@@ -32,6 +32,10 @@ pub struct AccountsFile {
     pub active: Option<String>,
     #[serde(default)]
     pub accounts: Vec<Account>,
+    /// Campos de primer nivel que esta versión no conoce (los escribió una Shard más nueva); se
+    /// guardan tal cual, igual que `Instance::extra`.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl AccountsFile {
@@ -128,7 +132,10 @@ impl Core {
     }
 
     async fn save_accounts(&self, mut file: AccountsFile) -> Result<()> {
-        file.schema = ACCOUNTS_SCHEMA;
+        // Un archivo de una versión más nueva conserva su `schema`: bajarlo lo haría pasar por
+        // uno de esta. No se rechaza la escritura: se guarda con los campos que se conocen y
+        // los desconocidos tal cual.
+        file.schema = file.schema.max(ACCOUNTS_SCHEMA);
         write_json(&self.paths().accounts_file(), &file).await?;
         self.inner.events.emit(Event::AccountsChanged);
         Ok(())
@@ -236,6 +243,7 @@ impl Core {
                         skin_url,
                         added_at: now,
                         last_used: None,
+                        extra: Default::default(),
                     };
                     file.accounts.push(a.clone());
                     a
@@ -265,6 +273,7 @@ impl Core {
                 skin_url: None,
                 added_at: now_secs(),
                 last_used: None,
+                extra: Default::default(),
             };
             file.accounts.push(account.clone());
             if file.active.is_none() {
@@ -306,6 +315,7 @@ impl Core {
                 skin_url: None,
                 added_at: now_secs(),
                 last_used: None,
+                extra: Default::default(),
             };
             file.accounts.push(account.clone());
             account

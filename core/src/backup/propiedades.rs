@@ -485,6 +485,7 @@ fn java() -> impl Strategy<Value = JavaSettings> {
             path,
             memory_mb,
             jvm_args,
+            extra: Default::default(),
         })
 }
 
