@@ -6,6 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+/// Sin entrada durante este tiempo, el fondo animado se queda quieto.
+pub const IDLE_AFTER: Duration = Duration::from_secs(60);
+
 use slint::ComponentHandle;
 
 use crate::backdrop::{self, Sphere};
@@ -79,6 +82,10 @@ pub struct Appearance {
     hidden: Cell<bool>,
     unfocused: Cell<bool>,
     occluded: Cell<bool>,
+    /// Sin entrada (ratón, teclado, rueda, foco) durante `IDLE_AFTER`: fondo
+    /// quieto hasta el primer evento. La cuenta vuelve a empezar con cada uno.
+    idle: Cell<bool>,
+    idle_timer: slint::Timer,
     /// Escala de la ventana que puso el sistema y la que aplicamos.
     base_scale: Cell<f32>,
     applied_scale: Cell<f32>,
@@ -87,7 +94,7 @@ pub struct Appearance {
 impl Appearance {
     pub fn new(ui: &MainWindow) -> Rc<Self> {
         let scale = ui.window().scale_factor();
-        Rc::new(Self {
+        let this = Rc::new(Self {
             ui: ui.as_weak(),
             prefs: RefCell::default(),
             image_accent: Cell::new(None),
@@ -103,9 +110,13 @@ impl Appearance {
             hidden: Cell::new(false),
             unfocused: Cell::new(false),
             occluded: Cell::new(false),
+            idle: Cell::new(false),
+            idle_timer: slint::Timer::default(),
             base_scale: Cell::new(scale),
             applied_scale: Cell::new(scale),
-        })
+        });
+        this.input();
+        this
     }
 
     pub fn prefs(&self) -> UiPrefs {
@@ -139,7 +150,26 @@ impl Appearance {
     /// minimizada) el fondo no gasta CPU; con el foco sigue donde estaba.
     pub fn set_focused(self: &Rc<Self>, focused: bool) {
         self.unfocused.set(!focused);
+        if focused {
+            self.input();
+        }
         self.run_motion();
+    }
+
+    /// El usuario tocó la ventana (ratón, teclado, rueda, foco, o volvió de
+    /// la bandeja): el fondo sigue o se reanuda y la cuenta de `IDLE_AFTER`
+    /// vuelve a empezar.
+    pub fn input(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.idle_timer.start(slint::TimerMode::SingleShot, IDLE_AFTER, move || {
+            if let Some(a) = weak.upgrade() {
+                a.idle.set(true);
+                a.run_motion();
+            }
+        });
+        if self.idle.replace(false) {
+            self.run_motion();
+        }
     }
 
     /// La ventana se ocultó en la bandeja o volvió. Al volver se anima
@@ -149,6 +179,7 @@ impl Appearance {
         self.hidden.set(hidden);
         if !hidden {
             self.unfocused.set(false);
+            self.input();
         }
         self.run_motion();
     }
@@ -161,7 +192,7 @@ impl Appearance {
     }
 
     fn paused(&self) -> bool {
-        self.hidden.get() || self.unfocused.get() || self.occluded.get()
+        self.hidden.get() || self.unfocused.get() || self.occluded.get() || self.idle.get()
     }
 
     /// Pone en marcha o para el movimiento del fondo: Grafito con
