@@ -8,6 +8,8 @@
 //! proceso.
 
 mod comun;
+#[path = "teclado/propiedades.rs"]
+mod propiedades;
 
 use std::rc::Rc;
 
@@ -900,4 +902,5 @@ fn recorridos_con_tab() {
     crear_instancia_foco_dentro();
     intro_confirma();
     tarjetas_y_filas();
+    propiedades::todas();
 }
