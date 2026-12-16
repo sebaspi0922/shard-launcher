@@ -36,6 +36,9 @@ SSIM_EXCEPTIONS = {
     # Doctor 5b: botón «Identificar y arreglar», que la app Flutter no tiene
     # (0,9703 sin él, 0,968 con él).
     "doctor_es": 0.96,
+    # Crédito «Interfaz con Slint.» tras la versión en Acerca de, que la app
+    # Flutter no tiene (0,9709 sin él, 0,9696 con él).
+    "settings_integrations_es": 0.965,
 }
 
 

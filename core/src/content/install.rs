@@ -189,6 +189,14 @@ async fn check_update(
         .cloned()
         .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
     validate_filename(&new_file.filename)?;
+    // Sin hash no hay con qué comprobar lo que se baje, y el informe no tiene
+    // dónde avisar: se rechaza (Modrinth siempre lo da).
+    if new_file.sha1.is_none() {
+        return Err(Error::InvalidInput(format!(
+            "no se puede actualizar {}: la versión nueva no trae hash; no se pudo verificar",
+            update.file
+        )));
+    }
     content
         .check_origin(update.latest.source, &new_file.url)
         .map_err(|motivo| {
@@ -759,16 +767,19 @@ impl Content {
         items: Vec<InstalledContent>,
     ) -> Result<Vec<UpdateAvailable>> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
+        // La búsqueda es por hash: no hace falta el id de proyecto (los
+        // archivos de modpacks importados de Roxy no lo tienen).
+        let archivos: Vec<InstalledContent> = items
+            .into_iter()
+            .filter(|i| i.source == Source::Modrinth.as_str() && !i.is_dir)
+            .collect();
+        let hashes = self
+            .core
+            .sha1_de_contenido(&game_dir, &archivos, false)
+            .await?;
         let mut mods: Vec<(InstalledContent, String)> = Vec::new();
         let mut others: Vec<(InstalledContent, String)> = Vec::new();
-        for item in items {
-            // La búsqueda es por hash: no hace falta el id de proyecto (los
-            // archivos de modpacks importados de Roxy no lo tienen).
-            if item.source != Source::Modrinth.as_str() || item.is_dir {
-                continue;
-            }
-            let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
-            let hash = sha1_file(&path).await?;
+        for (item, hash) in archivos.into_iter().zip(hashes) {
             match item.kind {
                 ContentKind::Mod => mods.push((item, hash)),
                 ContentKind::Modpack => {}
@@ -1004,15 +1015,17 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let list = self.list(&inst.id).await?;
-        let mut targets: Vec<(InstalledContent, String)> = Vec::new();
-        for item in list {
-            if item.source != SOURCE_UNKNOWN || item.is_dir {
-                continue;
-            }
-            let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
-            let hash = sha1_file(&path).await?;
-            targets.push((item, hash));
-        }
+        let archivos: Vec<InstalledContent> = list
+            .into_iter()
+            .filter(|i| i.source == SOURCE_UNKNOWN && !i.is_dir)
+            .collect();
+        // Este hash se guarda en `content.json`: se lee siempre del disco, para
+        // que un error de la caché de hashes nunca quede persistido.
+        let hashes = self
+            .core
+            .sha1_de_contenido(&game_dir, &archivos, true)
+            .await?;
+        let targets: Vec<(InstalledContent, String)> = archivos.into_iter().zip(hashes).collect();
         let hashes: Vec<String> = targets.iter().map(|(_, h)| h.clone()).collect();
         let versions = self.modrinth.versions_by_hashes(&hashes).await?;
         let mut project_ids: Vec<String> =

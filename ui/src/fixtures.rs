@@ -338,6 +338,7 @@ pub fn sample_versions(project: &str, mc: Option<&str>, loader: Option<&str>) ->
             release: (*rel).into(),
             date_published: format!("{}T00:00:00.000", dates[i]),
             file_url: Some(format!("https://cdn.modrinth.com/data/{project}/{v}.jar")),
+            file_sha1: None,
             file_size: 1_200_000 - i as u64 * 40_000,
         })
         .collect()
@@ -396,8 +397,11 @@ impl ContentActions for Recorder {
     fn pick_modpack(&self, _: &str) {
         self.push("pick-modpack".into());
     }
-    fn install_modpack(&self, source: &str, name: Option<&str>, attempt: u64) {
-        self.push(format!("modpack {source} {name:?} a{attempt}"));
+    fn install_modpack(&self, source: &str, sha1: Option<&str>, name: Option<&str>, attempt: u64) {
+        match sha1 {
+            Some(h) => self.push(format!("modpack {source} sha1={h} {name:?} a{attempt}")),
+            None => self.push(format!("modpack {source} {name:?} a{attempt}")),
+        }
     }
 }
 

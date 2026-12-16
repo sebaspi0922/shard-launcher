@@ -273,11 +273,17 @@ fn game_from_components(components: &[Component]) -> Option<GameVersion> {
     .into_iter()
     .find_map(|(uid, kind)| version(uid).map(|v| (kind, v)))
     .unwrap_or((LoaderKind::Vanilla, None));
-    Some(GameVersion {
+    let mut game = GameVersion {
         mc,
         loader,
         loader_version,
-    })
+    };
+    // Un `mmc-pack.json` editado a mano puede juntar un loader y una Minecraft que no casan
+    // (NeoForge 21.1.77 con 1.21.4): se descarta la versión del loader y queda la más reciente.
+    if crate::loader::check_game(&game).is_err() {
+        game.loader_version = None;
+    }
+    Some(game)
 }
 
 // ---------------------------------------------------------------------------
@@ -742,6 +748,47 @@ mod no_pisa {
             let r = run(caso(&carpetas, &nombres, rompe));
             prop_assert!(r.is_ok(), "{}", r.unwrap_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod componentes {
+    use super::*;
+
+    fn comp(uid: &str, version: &str) -> Component {
+        Component {
+            uid: uid.into(),
+            version: Some(version.into()),
+        }
+    }
+
+    #[test]
+    fn lo_importado_pasa_check_game() {
+        // NeoForge de otra Minecraft: se descarta su versión.
+        let g = game_from_components(&[
+            comp("net.minecraft", "1.21.4"),
+            comp("net.neoforged", "21.1.77"),
+        ])
+        .unwrap();
+        assert!(crate::loader::check_game(&g).is_ok());
+        assert_eq!(
+            (g.mc.as_str(), g.loader, g.loader_version),
+            ("1.21.4", LoaderKind::NeoForge, None)
+        );
+        // Coherente: se conserva.
+        let g = game_from_components(&[
+            comp("net.minecraft", "1.21.1"),
+            comp("net.neoforged", "21.1.77"),
+        ])
+        .unwrap();
+        assert_eq!(g.loader_version.as_deref(), Some("21.1.77"));
+        // Fabric no lleva la mc en la versión: se conserva.
+        let g = game_from_components(&[
+            comp("net.minecraft", "1.21.4"),
+            comp("net.fabricmc.fabric-loader", "0.16.9"),
+        ])
+        .unwrap();
+        assert_eq!(g.loader_version.as_deref(), Some("0.16.9"));
     }
 }
 

@@ -141,12 +141,13 @@ impl ContentActions for CoreContent {
         });
     }
 
-    fn install_modpack(&self, source: &str, name: Option<&str>, attempt: u64) {
+    fn install_modpack(&self, source: &str, sha1: Option<&str>, name: Option<&str>, attempt: u64) {
         let (backend, lang, source, name) = (self.backend.clone(), self.lang.clone(), source.to_owned(), name.map(str::to_owned));
+        let sha1 = sha1.map(str::to_owned);
         self.backend.rt.spawn(async move {
             let r = backend
                 .core
-                .install_modpack(&source, name)
+                .install_modpack_sha1(&source, name, sha1.as_deref())
                 .await
                 .map(|m| ModpackDone {
                     instance: Record::from(m.instance),

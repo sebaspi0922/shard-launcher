@@ -549,15 +549,7 @@ impl Core {
         if name.is_empty() {
             return Err(Error::InvalidInput("el nombre no puede estar vacío".into()));
         }
-        if new.game.loader == LoaderKind::Horizon {
-            // Una instancia Horizon apunta siempre a una build instalada.
-            let tag = new.game.loader_version.as_deref().ok_or_else(|| {
-                Error::InvalidInput(
-                    "una instancia Horizon necesita la build: usa `shard horizon create`".into(),
-                )
-            })?;
-            self.horizon_build(tag).await?;
-        }
+        self.validate_game(&new.game).await?;
         let instances = self.paths().instances_dir();
         tokio::fs::create_dir_all(&instances)
             .await
@@ -604,7 +596,12 @@ impl Core {
         .await
     }
 
-    /// Lee, modifica y guarda una instancia.
+    /// Lee, modifica y guarda una instancia. Si cambia el juego, el loader tiene que ser
+    /// compatible con la versión de Minecraft (`loader::check_game`); si no, no se guarda nada.
+    ///
+    /// El núcleo solo valida: no corrige el juego por su cuenta. Quien cambia `mc` o `loader`
+    /// y quiere «la más reciente» tiene que dejar `loader_version` en `None` él mismo (la CLI
+    /// en `instance set mc|loader`, el Picker de la UI); si la deja igual, es que la eligió.
     pub async fn update_instance(
         &self,
         id: &str,
@@ -615,7 +612,12 @@ impl Core {
         // `get_instance` ya devuelve el id de la carpeta (en discos que no distinguen
         // mayúsculas `Survival` abre `survival`); `f` no lo cambia.
         let id_carpeta = instance.id.clone();
+        let before = instance.game.clone();
         f(&mut instance);
+        // Solo lo que cambia: una instancia ya guardada puede seguir editándose.
+        if instance.game != before {
+            self.validate_game(&instance.game).await?;
+        }
         instance.id = id_carpeta;
         // Un archivo de una versión más nueva conserva su `schema` (bajarlo lo haría pasar por
         // uno de esta) y sus campos de primer nivel desconocidos. No se rechaza la escritura: esta

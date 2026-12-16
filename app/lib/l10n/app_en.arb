@@ -225,6 +225,7 @@
   "settingsConcurrencyDesc": "With a good connection, more is faster.",
   "settingsAbout": "About",
   "settingsAboutBody": "A personal Minecraft launcher. Core {version}.",
+  "settingsAboutCredits": "UI built with Slint.",
   "settingsDataDir": "Data folder",
   "settingsMsa": "Microsoft sign-in",
   "msaConfigured": "Available",

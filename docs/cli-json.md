@@ -81,6 +81,58 @@ Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
 | 6 | cuenta o credenciales | errores de `auth` (también `microsoft_required`), `curseforge_key_missing`, `secrets` |
 | 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict` |
 
+### `--offline`
+
+Con `--offline` el núcleo no abre ninguna conexión. Lo que necesitaría red
+falla con `error: "offline"` y código 5, sin `cause` y con la URL en `message`
+(`offline` no es `network`: no hubo fallo de red, se pidió no usarla). Lo que
+no la necesita sigue funcionando. Cuando lo que no se hace es ejecutar un
+programa y no una petición (`horizon-prepare --prepare`), `message` nombra ese
+programa en vez de una URL.
+
+Con las cuentas de Microsoft, los errores de red del login y de la renovación
+de tokens (SISU) salían como `network` y ahora salen como `offline`; las
+llamadas a los servicios de Minecraft ya no se hacen con `--offline`. El código
+de salida es el mismo (5): un script que mire `exit_code` no nota el cambio,
+pero uno que decida por `error` o por `cause` tiene que aceptar `offline`.
+
+- `account login`: `offline`.
+- `account refresh`, `account profile`, `skin set-url|upload|reset` y
+  `cape use|hide` con una cuenta Microsoft: `offline`, tenga o no caducado el
+  token.
+- `launch` con una cuenta Microsoft: sigue si la sesión guardada tiene el
+  token de Minecraft vigente y el perfil; `offline` si el token caducó (unas
+  24 h) o falta algo de eso, porque renovarlo necesita red.
+- `launch` de una instancia Forge o NeoForge cuyo loader no está instalado:
+  `offline`. No se lanza el instalador oficial, que baja librerías por su
+  cuenta.
+- `horizon prepare <inst>` con la build al día: sale bien, sin cuenta. Si no
+  lo está, antes que la red se comprueba la cuenta: sin una cuenta Microsoft
+  da `microsoft_required` (6), también con `--dry-run`. Con ella, `--dry-run`
+  sale bien y, sin `--dry-run`, es `offline`: no se ejecuta
+  `horizon-prepare --prepare`. Antes de eso se instala la versión de
+  Minecraft y se busca la Java de la build: si esa Java falta, el error es
+  `java_required` (7) y no `offline`.
+- `launch` de una instancia Horizon cuya build no está preparada: `offline`,
+  por lo mismo (el inicio la prepara antes de arrancar), o `java_required` (7)
+  si falta la Java de la build. Con la build al día
+  sigue. `horizon-prepare --check` y `--launch-api` sí se ejecutan con
+  `--offline`: se dan por modos locales de la build.
+
+Sin cuentas de por medio, `java install` y `update` dan `offline` siempre.
+`version install`, `content install|updates|identify`, `modpack install` y
+`horizon install|create` dan `offline` cuando tienen que bajar algo: una
+versión o un loader sin instalar, mods que consultar o identificar, un modpack
+por URL o con archivos que descargar, una build de Horizon sin instalar (o
+`latest`, que consulta las releases). Si no hay nada que bajar (la versión ya
+está en disco, una instancia sin mods, un `.mrpack` local sin archivos, una
+build ya instalada con su tag) salen bien. `version list`, `loader versions` y
+`content search|versions` leen una caché en disco y sin red usan la copia
+aunque esté vieja: dan `offline` solo si no hay copia. `content search --source
+curseforge` sin clave guardada no llega a la red: falla antes con
+`curseforge_key_missing` o `secrets` (6). `servers ping` con `--offline` es
+`invalid_input` (2).
+
 En el AppImage (`Shard.AppImage --cli …` o el enlace `shard`), si la glibc del
 sistema es más vieja que la que piden los binarios, el AppRun no arranca el CLI:
 lo dice en stderr, no escribe JSON y sale con 127, como el cargador.
@@ -216,6 +268,15 @@ Comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
 `version_not_found` (3). Sin red ni caché crea la instancia igualmente con un
 aviso. Con `--offline` y el manifiesto de la caché, una versión posterior a la
 última que conoce también se crea con un aviso (el manifiesto puede ser viejo).
+
+El loader tiene que ser compatible con la versión de Minecraft, si no sale
+`invalid_input` y no se guarda nada: vanilla no lleva `--loader-version` y una
+compilación de NeoForge es de su Minecraft (`21.1.x` es de 1.21.1). Forge se
+comprueba contra la lista de versiones si ya está en caché (sin red; sin lista no
+se rechaza nada). Con
+`instance set mc` en Forge o NeoForge se suelta la versión del loader (queda «la
+más reciente»; `instance set loader` también la suelta). `instance set loader
+horizon` se rechaza (la build fija la versión): usa `horizon create`.
 
 ### `doctor <inst> --identify`
 

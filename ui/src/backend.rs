@@ -125,7 +125,7 @@ impl Backend {
             let servers: Vec<Server> = list.into_iter().map(Server::from).collect();
             let addresses: Vec<String> = servers.iter().map(|s| s.address.clone()).collect();
             post(move |c| c.set_servers(servers));
-            ping(addresses).await;
+            ping(&core, addresses).await;
         });
     }
 
@@ -233,6 +233,15 @@ impl Backend {
 fn send_logs(batches: Vec<console::Batch>) {
     for (game, lines) in batches {
         console::post(move |k| k.lines(game, lines));
+    }
+}
+
+/// Estado de cada dirección. Con el núcleo en `--offline`, `Core::ping_servers`
+/// no abre ningún socket y devuelve `Offline`: todas salen como «No responde».
+pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(String, Status)> {
+    match core.ping_servers(addresses).await {
+        Ok(list) => list.into_iter().map(|s| (s.address.clone(), Status::from(s))).collect(),
+        Err(_) => addresses.iter().map(|a| (a.clone(), Status::default())).collect(),
     }
 }
 
@@ -377,12 +386,11 @@ fn resync(live: &[lcore::launch::GameInfo]) {
 }
 
 /// Pide el estado de las direcciones y lo entrega a la UI.
-async fn ping(addresses: Vec<String>) {
+async fn ping(core: &lcore::Core, addresses: Vec<String>) {
     if addresses.is_empty() {
         return;
     }
-    let list = lcore::servers::ping_servers(&addresses).await;
-    let st: Vec<(String, Status)> = list.into_iter().map(|s| (s.address.clone(), Status::from(s))).collect();
+    let st = ping_statuses(core, &addresses).await;
     post(move |c| c.set_statuses(st));
 }
 
@@ -492,7 +500,7 @@ impl Actions for CoreActions {
                 Ok(l) => l.into_iter().map(|s| s.address).collect(),
                 Err(_) => vec![],
             };
-            ping(addresses).await;
+            ping(&b.core, addresses).await;
         });
     }
 }

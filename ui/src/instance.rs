@@ -369,6 +369,9 @@ impl InstanceActions for CoreInstance {
         self.0.rt.spawn(async move {
             let r = b.core.delete_instance(&id).await.map(|_| ());
             if r.is_ok() {
+                // Sus miniaturas de capturas guardadas no vuelven (si se restaura, se rehacen).
+                let (paths, id) = (b.core.paths().clone(), id.clone());
+                tokio::task::spawn_blocking(move || crate::screenshots::ThumbCache::forget_instance(&paths, &id));
                 b.load();
             }
             post(move |d| d.deleted(&id, &name, r.map_err(|e| Failure::new(&d.lang(), &e))));

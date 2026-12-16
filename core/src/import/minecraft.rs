@@ -404,6 +404,8 @@ fn neoforge_mc(version: &str) -> Option<String> {
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
     match major {
+        // NeoForge no ha publicado compilaciones `20.1.x`: 1.20.1 usa la numeración de Forge (`47.x`).
+        20 if minor == 1 => None,
         19..=21 if minor == 0 => Some(format!("1.{major}")),
         19..=21 => Some(format!("1.{major}.{minor}")),
         // Hasta el 46: el 47 es el NeoForge de 1.20.1, que sigue la numeración de Forge.
@@ -733,6 +735,8 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
     {
         game.loader = loader;
         game.loader_version = None;
+        // Horizon necesita una build (`shard horizon create`): sin ella no existe.
+        crate::loader::check_game(&game)?;
     }
     Ok(game)
 }
@@ -897,6 +901,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn forzar_el_loader_no_deja_una_instancia_incoherente() {
+        let info = DotMinecraftInfo {
+            path: PathBuf::new(),
+            profiles: Vec::new(),
+            versions: Vec::new(),
+            sections: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let con = |loader| DotMinecraftImport {
+            mc_version: Some("1.21.1".into()),
+            loader: Some(loader),
+            ..DotMinecraftImport::new(".")
+        };
+        // Horizon sin build no existe: se rechaza en vez de guardar una instancia que no lanza.
+        let err = resolve_game(&info, &con(LoaderKind::Horizon)).unwrap_err();
+        assert_eq!(err.kind(), "invalid_input");
+        // Los demás loaders quedan con su versión por elegir.
+        for loader in [LoaderKind::Fabric, LoaderKind::NeoForge, LoaderKind::Forge] {
+            let g = resolve_game(&info, &con(loader)).unwrap();
+            assert!(crate::loader::check_game(&g).is_ok());
+            assert_eq!((g.loader, g.loader_version), (loader, None));
+        }
+    }
+
+    #[test]
     fn neoforge_sin_inherits_from() {
         for (id, mc) in [
             ("neoforge-21.1.77", Some("1.21.1")),
@@ -945,6 +974,32 @@ mod props {
             let _ = neoforge_mc(&id);
         }
 
+        /// Lo que se infiere de ids con la forma de los reales cumple la invariante de las
+        /// instancias (`loader::check_game`): las importaciones guardan sin pasar por ella.
+        #[test]
+        fn lo_inferido_es_coherente(
+            mc in "1\\.(1[6-9]|2[0-1])(\\.[0-9]{1,2})?",
+            // `20.1.x` aparte: es el límite entre NeoForge y la numeración de Forge de 1.20.1.
+            loader in prop_oneof![
+                "[1-9][0-9]?\\.(0|[1-9][0-9]?)\\.[0-9]{1,3}",
+                "20\\.[01]\\.[0-9]{1,3}",
+            ],
+            vanilla in "[0-9][0-9a-z.]{0,8}",
+        ) {
+            let ids = [
+                format!("fabric-loader-{loader}-{mc}"),
+                format!("quilt-loader-{loader}-{mc}"),
+                format!("{mc}-forge-{loader}"),
+                // Sin `inheritsFrom` la mc sale del número de NeoForge.
+                format!("neoforge-{loader}"),
+                vanilla,
+            ];
+            for id in ids {
+                let g = infer_game(&id, None);
+                prop_assert!(crate::loader::check_game(&g).is_ok(), "{id}: {g:?}");
+            }
+        }
+
         /// `neoforge_mc` deshace `neoforge_prefix`: de la versión de Minecraft que
         /// el instalador usa para elegir el loader se vuelve a la misma al importar
         /// un perfil `neoforge-<versión>` sin `inheritsFrom`, sea cual sea el esquema.
@@ -952,7 +1007,9 @@ mod props {
         fn neoforge_ida_y_vuelta(
             mc in prop_oneof![
                 "1\\.(19|20|21)",
-                "1\\.(19|20|21)\\.[1-9]",
+                // Sin 1.20.1: NeoForge no publicó `20.1.x` (usa la numeración de Forge).
+                "1\\.(19|21)\\.[1-9]",
+                "1\\.20\\.[2-9]",
                 "2[6-9]\\.[1-4]",
                 "2[6-9]\\.[1-4]\\.[1-9]",
             ],
