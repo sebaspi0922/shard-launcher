@@ -66,7 +66,9 @@ fn paquete() -> impl Strategy<Value = Package> {
 }
 
 /// Versión de paquete no vacía: semver con sufijo de revisión (`0.1.0.r23`),
-/// o cualquier texto con al menos un carácter (espacios incluidos).
+/// con prerelease o metadatos de build (`0.2.0-beta.1`, `1.0.0+abc`), texto
+/// ASCII imprimible con cualquier signo, o cualquier texto con al menos un
+/// carácter (espacios incluidos).
 fn version() -> impl Strategy<Value = String> {
     prop_oneof![
         (
@@ -79,6 +81,8 @@ fn version() -> impl Strategy<Value = String> {
                 Some(r) => format!("{a}.{b}.{c}.r{r}"),
                 None => format!("{a}.{b}.{c}"),
             }),
+        "[0-9]{1,3}(\\.[0-9]{1,3}){0,3}(-[0-9A-Za-z.]{1,8})?(\\+[0-9A-Za-z.]{1,8})?",
+        "[ -~]{1,16}",
         "\\PC{1,16}",
         Just(" ".to_string()),
         Just("0".to_string()),
