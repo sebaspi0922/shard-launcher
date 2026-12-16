@@ -771,7 +771,7 @@ impl BackupActions for CoreBackups {
         self.backend.rt.spawn(async move {
             let r = async {
                 if let Some(label) = safety {
-                    core.create_backup(&id, BackupRequest { label: Some(label), pinned: false, automatic: true }).await?;
+                    core.create_backup_before_restore(&id, &backup, label).await?;
                     let id = id.clone();
                     post(move |b| b.restore_step(&id, Step::Restore));
                 }

@@ -622,13 +622,10 @@ impl Shard {
             }
             let backup = self
                 .core
-                .create_backup(
+                .create_backup_before_restore(
                     &id,
-                    BackupRequest {
-                        label: Some(format!("antes de restaurar {}", a.backup_id)),
-                        pinned: false,
-                        automatic: true,
-                    },
+                    &a.backup_id,
+                    format!("antes de restaurar {}", a.backup_id),
                 )
                 .await?;
             let result = self

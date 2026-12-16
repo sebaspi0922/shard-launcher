@@ -13,7 +13,7 @@ use comun::*;
 
 
 use i_slint_backend_testing::ElementHandle;
-use lcore::instance::{GameVersion, INSTANCE_SCHEMA, Instance, LoaderKind};
+use lcore::instance::{BackupSettings, GameVersion, INSTANCE_SCHEMA, Instance, LoaderKind};
 use lcore::{Core, Options};
 use shard_ui::backend::Backend;
 use shard_ui::backups::{Backups, CoreBackups};
@@ -178,4 +178,22 @@ fn copias_con_el_nucleo_real() {
     let list = rt.block_on(core.list_backups(ID)).unwrap();
     assert!(list.iter().all(|x| x.id != base));
     assert!(!dir.path().join("backups").join(ID).join(format!("{base}.zip")).exists());
+
+    // Restaurar una copia automática (la «antes de restaurar» que queda) con el
+    // tope lleno: la nueva copia previa no la poda y la restauración termina.
+    let auto = list.iter().find(|x| x.automatic).expect("la copia previa es automática").id.clone();
+    rt.block_on(core.update_backup_settings(ID, BackupSettings { auto: true, interval_hours: Some(168), max_count: Some(1) })).unwrap();
+    std::fs::write(&options, "opciones v3").unwrap();
+    click(&by_id(&ui, "restore")[0]);
+    let w = ui.as_weak();
+    wait("diálogo de restaurar", move || w.unwrap().global::<BackupsState>().get_restore_open());
+    assert_eq!(ui.global::<BackupsState>().get_restore_item().id, auto.as_str());
+    click(&by_id(&ui, "filled-play")[0]);
+    let w = ui.as_weak();
+    wait("restaurada la automática", move || !w.unwrap().global::<BackupsState>().get_restore_open());
+    assert_eq!(std::fs::read_to_string(&options).unwrap(), "opciones v2");
+    let list = rt.block_on(core.list_backups(ID)).unwrap();
+    assert!(list.iter().any(|x| x.id == auto), "{list:?}");
+    assert!(dir.path().join("backups").join(ID).join(format!("{auto}.zip")).is_file());
+    assert_eq!(list.iter().filter(|x| x.id != auto && x.automatic).count(), 1, "{list:?}");
 }

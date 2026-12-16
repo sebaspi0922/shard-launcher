@@ -8,8 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lcore::backup::{BackupRequest, RestoreMode};
-use lcore::instance::BackupSettings;
-use lcore::instance::{GameVersion, LoaderKind, NewInstance};
+use lcore::instance::{BackupSettings, GameVersion, LoaderKind, NewInstance};
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
 use proptest::prelude::*;
@@ -214,22 +213,42 @@ async fn la_copia_previa_solo_se_crea_si_se_restaura() {
     );
 }
 
-/// La copia «antes de restaurar» es automática: entra en la retención, y las
-/// copias manuales (la restaurada incluida) no se podan nunca.
+/// Ajustes con copias automáticas y ese tope.
+fn con_tope(max_count: Option<u32>) -> BackupSettings {
+    BackupSettings {
+        auto: true,
+        interval_hours: None,
+        max_count,
+    }
+}
+
+fn automatica(etiqueta: &str) -> BackupRequest {
+    BackupRequest {
+        label: Some(etiqueta.into()),
+        pinned: false,
+        automatic: true,
+    }
+}
+
+/// Id de la copia previa que cuenta el informe de `restore_backup`.
+fn previa_del(informe: &lcore::backup::RestoreReport) -> String {
+    informe
+        .notes
+        .iter()
+        .find_map(|n| n.strip_prefix("el estado anterior quedó guardado en el backup "))
+        .unwrap_or_else(|| panic!("sin nota de copia previa: {:?}", informe.notes))
+        .to_owned()
+}
+
+/// La copia «antes de restaurar» es automática: entra en la retención (las
+/// más viejas se podan) y las manuales, la restaurada incluida, no se podan nunca.
 #[tokio::test]
 async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
     let tmp = tempfile::tempdir().unwrap();
     let (core, id) = abrir(tmp.path()).await;
-    core.update_backup_settings(
-        &id,
-        BackupSettings {
-            auto: true,
-            interval_hours: None,
-            max_count: Some(2),
-        },
-    )
-    .await
-    .unwrap();
+    core.update_backup_settings(&id, con_tope(Some(2)))
+        .await
+        .unwrap();
     let game = core.instance_game_dir(&id).unwrap();
     poner(&game, &[("options.txt".to_owned(), "a".to_owned())].into());
     let manual = core
@@ -247,25 +266,118 @@ async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
         .await
         .unwrap();
 
+    let mut previas = Vec::new();
     for _ in 0..5 {
-        core.restore_backup(&id, &manual.id, RestoreMode::Full)
+        let informe = core
+            .restore_backup(&id, &manual.id, RestoreMode::Full)
             .await
             .unwrap();
+        previas.push(previa_del(&informe));
     }
 
     let todos = core.list_backups(&id).await.unwrap();
-    let previas = todos
-        .iter()
-        .filter(|b| {
-            b.label
-                .as_deref()
-                .is_some_and(|l| l.starts_with("antes de restaurar"))
-        })
-        .count();
-    assert_eq!(previas, 2, "{todos:?}");
-    assert!(todos.iter().any(|b| b.id == manual.id));
-    assert!(todos.iter().any(|b| b.id == otra.id));
-    assert_eq!(todos.len(), 4, "{todos:?}");
+    let mut ids: Vec<&str> = todos.iter().map(|b| b.id.as_str()).collect();
+    ids.sort_unstable();
+    // Sobreviven las dos manuales y las dos últimas copias previas.
+    let mut esperadas = vec![manual.id.as_str(), otra.id.as_str()];
+    esperadas.extend(previas[3..].iter().map(String::as_str));
+    esperadas.sort_unstable();
+    assert_eq!(ids, esperadas, "{todos:?}");
+    for b in &todos {
+        let es_previa = previas.contains(&b.id);
+        assert_eq!(b.automatic, es_previa, "{b:?}");
+        assert!(!b.pinned, "{b:?}");
+    }
+}
+
+/// Restaurar un backup AUTOMÁTICO con el tope lleno no lo pierde: la copia
+/// previa entra en la retención y se poda otro automático, no el que se restaura.
+async fn restaurar_automatico_mas_viejo(max_count: Option<u32>, hasta: usize) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    core.update_backup_settings(&id, con_tope(max_count))
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&id).unwrap();
+    let mut autos = Vec::new();
+    for n in 0..hasta {
+        poner(&game, &[("options.txt".to_owned(), format!("v{n}"))].into());
+        autos.push(core.create_backup(&id, automatica("auto")).await.unwrap());
+    }
+    assert_eq!(core.list_backups(&id).await.unwrap().len(), hasta);
+    poner(
+        &game,
+        &[("options.txt".to_owned(), "actual".to_owned())].into(),
+    );
+
+    let informe = core
+        .restore_backup(&id, &autos[0].id, RestoreMode::Full)
+        .await
+        .unwrap();
+
+    // Lo restaurado es lo del backup y el backup sigue ahí, con su zip.
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "v0"
+    );
+    let todos = core.list_backups(&id).await.unwrap();
+    assert!(todos.iter().any(|b| b.id == autos[0].id), "{todos:?}");
+    // La copia previa guarda lo de antes de restaurar y también sigue.
+    let previa = previa_del(&informe);
+    assert!(todos.iter().any(|b| b.id == previa), "{todos:?}");
+    assert_eq!(todos.len(), hasta, "el tope se respeta: {todos:?}");
+    // Se podó el automático siguiente más viejo, que no era el restaurado.
+    assert!(todos.iter().all(|b| b.id != autos[1].id), "{todos:?}");
+}
+
+#[tokio::test]
+async fn restaurar_el_automatico_mas_viejo_con_el_tope_lleno() {
+    restaurar_automatico_mas_viejo(Some(2), 2).await;
+}
+
+/// Con el tope por defecto (5), sin tocar los ajustes de tope.
+#[tokio::test]
+async fn restaurar_el_automatico_mas_viejo_con_el_tope_por_defecto() {
+    restaurar_automatico_mas_viejo(None, 5).await;
+}
+
+/// UI y MCP restauran con `restore_backup_without_safety_copy` tras hacer la
+/// copia previa por su cuenta: esa copia protege igual al backup restaurado.
+#[tokio::test]
+async fn la_copia_previa_por_separado_tampoco_poda_el_restaurado() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    core.update_backup_settings(&id, con_tope(Some(2)))
+        .await
+        .unwrap();
+    let game = core.instance_game_dir(&id).unwrap();
+    poner(&game, &[("options.txt".to_owned(), "v0".to_owned())].into());
+    let a = core.create_backup(&id, automatica("a")).await.unwrap();
+    poner(&game, &[("options.txt".to_owned(), "v1".to_owned())].into());
+    let b = core.create_backup(&id, automatica("b")).await.unwrap();
+
+    let previa = core
+        .create_backup_before_restore(&id, &a.id, "antes de restaurar a".into())
+        .await
+        .unwrap();
+    assert!(previa.automatic && !previa.pinned);
+    core.restore_backup_without_safety_copy(&id, &a.id, RestoreMode::Full)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(game.join("options.txt")).unwrap(),
+        "v0"
+    );
+    let ids: Vec<String> = core
+        .list_backups(&id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert!(ids.contains(&a.id) && ids.contains(&previa.id), "{ids:?}");
+    assert!(!ids.contains(&b.id), "{ids:?}");
 }
 
 proptest! {
