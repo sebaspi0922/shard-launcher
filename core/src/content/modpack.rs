@@ -13,7 +13,7 @@ use sha1::{Digest, Sha1};
 use super::types::{ContentKind, Source};
 use super::{Content, ContentFile, ContentIndex, save_index};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
@@ -948,18 +948,34 @@ impl Content {
         entries: Vec<(String, ContentFile)>,
         override_prefixes: Vec<String>,
     ) -> Result<(usize, usize)> {
-        let game_dir = self.core.instance_game_dir(&instance.id)?;
         let task_id = next_task_id();
+        let tarea = TaskGuard::new(&self.core.inner.events, task_id);
+        let result = self
+            .finish_pack_tarea(task_id, instance, pack, tasks, entries, override_prefixes)
+            .await;
+        tarea.finish(&result);
+        result
+    }
+
+    async fn finish_pack_tarea(
+        &self,
+        task_id: u64,
+        instance: &Instance,
+        pack: &Path,
+        tasks: Vec<DownloadTask>,
+        entries: Vec<(String, ContentFile)>,
+        override_prefixes: Vec<String>,
+    ) -> Result<(usize, usize)> {
+        let game_dir = self.core.instance_game_dir(&instance.id)?;
         let events = self.core.inner.events.clone();
         let concurrency = self.core.settings().await.max_concurrent_downloads;
-        let ev = events.clone();
         let downloaded = download_all(
             self.core.http(),
             tasks,
             concurrency,
             Verify::Size,
             move |done, total| {
-                ev.emit(Event::Progress {
+                events.emit(Event::Progress {
                     task_id,
                     stage: "modpack".into(),
                     done,
@@ -984,11 +1000,6 @@ impl Content {
             .collect();
         let index = ContentIndex { schema: 1, files };
         save_index(&self.index_path(&instance.id)?, &index).await?;
-        events.emit(Event::TaskFinished {
-            task_id,
-            ok: true,
-            message: None,
-        });
         Ok((downloaded, written.len()))
     }
 
