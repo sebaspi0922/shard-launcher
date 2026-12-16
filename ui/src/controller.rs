@@ -441,17 +441,42 @@ impl Controller {
         let timers = self.model.borrow_mut().launches.on_event(e);
         self.timers(timers);
         let crash_changed = self.crashes.borrow_mut().on_event(e);
-        if let Event::Progress { stage, done, total, .. } = e
-            && stage == "update"
-            && *total > 0
-        {
-            self.update_progress.set((*done as f32 / *total as f32).min(1.0));
+        if self.update_progress_from(e) {
             self.refresh_notices();
         }
         if crash_changed {
             self.refresh_notices();
         }
         self.refresh();
+    }
+
+    /// Una tanda de eventos `Progress` ya en el hilo de la UI: el estado de
+    /// cada uno, como si hubieran llegado uno a uno, y un solo repintado al
+    /// final (un `Progress` no cambia los avisos de cierre inesperado).
+    pub fn on_progress(&self, events: &[Event]) {
+        let mut update = false;
+        for e in events {
+            let timers = self.model.borrow_mut().launches.on_event(e);
+            self.timers(timers);
+            update |= self.update_progress_from(e);
+        }
+        if update {
+            self.refresh_notices();
+        }
+        self.refresh();
+    }
+
+    /// Guarda el progreso de la actualización de la app si `e` es suyo (etapa
+    /// `update`). `true` si lo era.
+    fn update_progress_from(&self, e: &Event) -> bool {
+        if let Event::Progress { stage, done, total, .. } = e
+            && stage == "update"
+            && *total > 0
+        {
+            self.update_progress.set((*done as f32 / *total as f32).min(1.0));
+            return true;
+        }
+        false
     }
 
     pub fn lang(&self) -> String {
@@ -473,9 +498,23 @@ impl Controller {
         self.refresh_notices();
     }
 
+    /// Lista nueva sin orden de lectura (tests y escenas).
     pub fn set_instances(&self, list: Vec<Record>) {
         let n = list.len();
         self.model.borrow_mut().set_all(list);
+        self.listed(n);
+    }
+
+    /// Lista que trajo la lectura número `seq` (ver `backend::begin_read`):
+    /// si ya se aplicó una lectura que arrancó después, esta se descarta.
+    pub fn set_instances_read(&self, seq: u64, list: Vec<Record>) {
+        let n = list.len();
+        if self.model.borrow_mut().set_all_read(seq, list) {
+            self.listed(n);
+        }
+    }
+
+    fn listed(&self, n: usize) {
         self.refresh();
         crate::timing::ready(n);
         // El nombre de la instancia del aviso puede haber llegado ahora.
@@ -485,6 +524,13 @@ impl Controller {
     pub fn set_failed(&self, message: String, detail: String) {
         self.model.borrow_mut().load = Load::Failed { message, detail };
         self.refresh();
+    }
+
+    /// Como `set_failed`, para el fallo de la lectura número `seq`.
+    pub fn set_failed_read(&self, seq: u64, message: String, detail: String) {
+        if self.model.borrow_mut().fail_read(seq, message, detail) {
+            self.refresh();
+        }
     }
 
     /// Fija la fase de una instancia (tests y escenas; `debugSet` en Flutter).
@@ -502,6 +548,14 @@ impl Controller {
     /// Partida abierta al arrancar la app.
     pub fn restore_game(&self, id: &str, game_id: u64) {
         self.model.borrow_mut().launches.restore(id, game_id);
+        self.refresh();
+    }
+
+    /// Tras perder eventos del núcleo: las partidas que siguen vivas (ver
+    /// `Launches::resync`).
+    pub fn resync_games(&self, live: &[(String, u64)]) {
+        let timers = self.model.borrow_mut().launches.resync(live);
+        self.timers(timers);
         self.refresh();
     }
 

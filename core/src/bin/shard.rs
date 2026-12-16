@@ -982,7 +982,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         }
         Command::Version(cmd) => version(&core, out, cmd).await?,
         Command::Loader(LoaderCmd::Versions { loader, mc }) => {
-            let kind = parse_loader(&loader)?;
+            let kind = LoaderKind::parse_or_err(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
             out.value(&list, || {
                 for v in list.iter().take(30) {
@@ -1177,7 +1177,10 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 source: path.unwrap_or_else(default_dot_minecraft),
                 name,
                 mc_version: version,
-                loader: loader.as_deref().map(parse_loader).transpose()?,
+                loader: loader
+                    .as_deref()
+                    .map(LoaderKind::parse_or_err)
+                    .transpose()?,
                 sections,
                 dry_run,
             };
@@ -1253,7 +1256,7 @@ async fn mc_and_loader(
     loader: Option<&str>,
 ) -> Result<(Option<String>, Option<LoaderKind>)> {
     let mut mc_out = mc;
-    let mut loader_out = loader.map(parse_loader).transpose()?;
+    let mut loader_out = loader.map(LoaderKind::parse_or_err).transpose()?;
     if let Some(q) = instance {
         let inst = core.find_instance(q).await?;
         mc_out = mc_out.or(Some(inst.game.mc));
@@ -1622,7 +1625,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             loader,
             loader_version,
         } => {
-            let loader = parse_loader(&loader)?;
+            let loader = LoaderKind::parse_or_err(&loader)?;
             check_mc_version(core, out, &mc).await?;
             let game = GameVersion {
                 mc,
@@ -2061,10 +2064,6 @@ fn newer_than(mc: &str, latest: &str) -> bool {
         .is_some_and(|(a, b)| a > b)
 }
 
-fn parse_loader(s: &str) -> Result<LoaderKind> {
-    LoaderKind::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
-}
-
 fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply> {
     let v = value.trim().to_owned();
     let default = v == "default" || v.is_empty();
@@ -2121,7 +2120,7 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.game.mc = v)
         }
         InstanceKey::Loader => {
-            let l = parse_loader(&v)?;
+            let l = LoaderKind::parse_or_err(&v)?;
             Box::new(move |i| {
                 i.game.loader = l;
                 i.game.loader_version = None;

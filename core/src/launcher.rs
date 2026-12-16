@@ -46,6 +46,10 @@ pub(crate) struct Inner {
     pub instances_lock: Mutex<()>,
     /// Partidas en marcha por `game_id`.
     pub games: Mutex<HashMap<u64, GameInfo>>,
+    /// Serializa el cierre de partidas (`reconcile_*`, `end_watched_session`):
+    /// así el tiempo de cada una se suma una sola vez en este proceso. Se toma
+    /// antes que `games` e `instances_lock`, nunca después.
+    pub sessions_lock: Mutex<()>,
     /// Instancias con una bisección en marcha en este proceso.
     pub bisecting: std::sync::Mutex<HashSet<String>>,
 }
@@ -78,6 +82,7 @@ impl Core {
                 accounts_lock: Mutex::new(()),
                 instances_lock: Mutex::new(()),
                 games: Mutex::new(HashMap::new()),
+                sessions_lock: Mutex::new(()),
                 bisecting: std::sync::Mutex::new(HashSet::new()),
             }),
         };

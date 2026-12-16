@@ -92,9 +92,41 @@ pub struct Model {
     pub query: String,
     pub grid: bool,
     pub launches: crate::launch::Launches,
+    /// Orden de arranque de la última lectura de la lista que se aplicó.
+    pub(crate) read_applied: u64,
 }
 
 impl Model {
+    /// ¿Se aplica la lectura de la lista que arrancó en el puesto `seq`? Una
+    /// lectura que llega tarde, cuando ya se aplicó otra que arrancó después,
+    /// se descarta: la lista que vale es la de la lectura iniciada más tarde,
+    /// no la que llega más tarde.
+    fn accept_read(&mut self, seq: u64) -> bool {
+        if seq <= self.read_applied {
+            return false;
+        }
+        self.read_applied = seq;
+        true
+    }
+
+    /// La lectura `seq` trajo `list`. `false` si llegó tarde y se descartó.
+    pub fn set_all_read(&mut self, seq: u64, list: Vec<Record>) -> bool {
+        let accepted = self.accept_read(seq);
+        if accepted {
+            self.set_all(list);
+        }
+        accepted
+    }
+
+    /// La lectura `seq` falló. `false` si llegó tarde y se descartó.
+    pub fn fail_read(&mut self, seq: u64, message: String, detail: String) -> bool {
+        let accepted = self.accept_read(seq);
+        if accepted {
+            self.load = Load::Failed { message, detail };
+        }
+        accepted
+    }
+
     pub fn set_all(&mut self, mut list: Vec<Record>) {
         sort_recent(&mut list);
         self.all = list;
