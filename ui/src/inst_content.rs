@@ -182,11 +182,15 @@ pub fn plural(lang: &str, key: &str, n: usize) -> String {
 /// en pantalla × 2).
 pub const ICON_PX: u32 = 80;
 
-/// Icono de proyecto a `width` px de ancho (alto proporcional), en RGBA.
+/// Icono de proyecto de `width`×`width` px, en RGBA. Si no es cuadrado se
+/// recorta al cuadrado central (como `BoxFit.cover`, que es como se pinta):
+/// el alto no depende de lo alargada que sea la imagen. `None` si pasaría de
+/// [`MAX_DECODED`](crate::media::MAX_DECODED).
 pub fn decode_icon(bytes: &[u8], width: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let h = (f64::from(img.height()) * f64::from(width) / f64::from(img.width().max(1))).round().max(1.0) as u32;
-    let img = img.resize_exact(width, h, image::imageops::FilterType::Triangle).to_rgba8();
+    let img = crate::media::decode_rgba(bytes)?;
+    let side = img.width().min(img.height());
+    let square = image::imageops::crop_imm(&img, (img.width() - side) / 2, (img.height() - side) / 2, side, side).to_image();
+    let img = image::imageops::resize(&square, width, width, image::imageops::FilterType::Triangle);
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
@@ -255,6 +259,8 @@ pub struct InstContent {
     icons: RefCell<HashMap<String, String>>,
     /// Imagen por URL (`None` = pedida o sin imagen: icono del tipo).
     images: RefCell<HashMap<String, Option<Image>>>,
+    /// Instancia a la que pertenecen `images`: al ver otra se sueltan.
+    images_of: RefCell<Option<String>>,
     /// URL de imagen pedidas que aún no respondieron (`images` no distingue
     /// «pedida» de «sin imagen»). Solo para el sello `loaded`.
     inflight: RefCell<HashSet<String>>,
@@ -292,6 +298,7 @@ impl InstContent {
             load: RefCell::new(Load::Loading),
             icons: RefCell::default(),
             images: RefCell::default(),
+            images_of: RefCell::default(),
             inflight: RefCell::default(),
             loaded_due: Cell::new(false),
             updates: RefCell::default(),
@@ -361,6 +368,14 @@ impl InstContent {
         self.refreshes.get()
     }
 
+    /// Bytes de píxeles de las imágenes guardadas. Es `pub` solo para los
+    /// tests de integración, que no ven `cfg(test)`.
+    #[doc(hidden)]
+    pub fn images_bytes(&self) -> usize {
+        let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
+        self.images.borrow().values().flatten().map(px).sum()
+    }
+
     fn lang(&self) -> String {
         self.ctl.lang()
     }
@@ -376,6 +391,11 @@ impl InstContent {
         self.items.borrow_mut().clear();
         *self.load.borrow_mut() = Load::Loading;
         self.icons.borrow_mut().clear();
+        if self.images_of.borrow().as_deref() != Some(id) {
+            self.images.borrow_mut().clear();
+            self.inflight.borrow_mut().clear();
+            *self.images_of.borrow_mut() = Some(id.to_owned());
+        }
         self.loaded_due.set(false);
         self.updates.borrow_mut().clear();
         self.filter.set(Filter::All);
@@ -490,7 +510,11 @@ impl InstContent {
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
         let image = px.map(Image::from_rgba8);
-        self.images.borrow_mut().insert(url.to_owned(), image.clone());
+        // Solo las que se pidieron: una que llega tarde de otra instancia no.
+        match self.images.borrow_mut().get_mut(url) {
+            Some(slot) => *slot = image.clone(),
+            None => return,
+        }
         self.paint_icon(url, image);
         if crate::timing::enabled() {
             self.inflight.borrow_mut().remove(url);
