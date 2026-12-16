@@ -130,9 +130,13 @@ impl Shell {
         if remember {
             let behavior = if quit_app { CloseBehavior::Quit } else { CloseBehavior::Tray };
             self.close.set(behavior);
-            // Ajustes enseña lo mismo y no lo pisa al guardar otra cosa.
-            crate::settings::with(|s| s.close_saved_elsewhere(behavior));
-            if let Some(b) = &self.backend {
+            // Con Ajustes cargado la elección pasa por su guardado: así se ve
+            // al momento y un guardado suyo en vuelo no la deshace.
+            let handled = Cell::new(false);
+            crate::settings::with(|s| handled.set(s.remember_close(behavior)));
+            if !handled.get()
+                && let Some(b) = &self.backend
+            {
                 let core = b.core.clone();
                 b.rt.spawn(async move {
                     if let Err(e) = core.update_settings(|s| s.close_behavior = behavior).await {

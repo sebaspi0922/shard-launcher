@@ -115,11 +115,14 @@ impl Core {
         }
     }
 
-    /// Modifica los ajustes y los guarda. Parte de lo que hay en disco ahora
-    /// y no de lo leído al abrir: un cambio de otro proceso no se pierde. Si
-    /// el archivo existe y no se puede leer (permisos, un bloqueo pasajero,
-    /// JSON roto) devuelve el error y no escribe: la copia en memoria puede
-    /// ser vieja y pisaría lo que guardó otro proceso.
+    /// Modifica los ajustes y los guarda. Parte de lo que hay en `settings.json` en este momento,
+    /// no de lo leído al abrir: otra Shard (una CLI, una versión más nueva) pudo reescribirlo, y
+    /// guardar la copia en memoria borraría sus cambios y sus campos desconocidos. Si el archivo
+    /// no existe, parte de los valores por defecto, igual que `settings()` y que un proceso que
+    /// abra la carpeta de cero: si alguien lo borró para restablecer, la copia en memoria lo
+    /// resucitaría. Si existe y no se puede leer (permisos, un bloqueo pasajero, JSON roto)
+    /// devuelve el error y no escribe: la copia en memoria puede ser vieja y pisaría lo que
+    /// guardó otro proceso.
     pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let mut guard = self.inner.settings.write().await;
         let path = self.inner.paths.settings_file();
@@ -234,6 +237,31 @@ mod tests {
             let visto = app.settings().await;
             assert_eq!(visto.default_memory_mb, 8192);
             assert_eq!(visto.java_overrides.len(), 1);
+        });
+    }
+
+    #[test]
+    fn sin_archivo_leer_y_guardar_parten_de_los_valores_por_defecto() {
+        run(async {
+            let dir = tempfile::tempdir().unwrap();
+            let app = abrir(dir.path()).await;
+            app.update_settings(|s| s.default_memory_mb = 8192)
+                .await
+                .unwrap();
+            // Alguien borra `settings.json` para restablecerlo.
+            std::fs::remove_file(dir.path().join("settings.json")).unwrap();
+            // Leer y guardar dicen lo mismo: lo que vería un proceso nuevo, no la copia vieja.
+            assert_eq!(app.settings().await, Settings::default());
+            let guardado = app
+                .update_settings(|s| s.discord_rpc = false)
+                .await
+                .unwrap();
+            let esperado = Settings {
+                discord_rpc: false,
+                ..Settings::default()
+            };
+            assert_eq!(guardado, esperado);
+            assert_eq!(en_disco(dir.path()), esperado);
         });
     }
 

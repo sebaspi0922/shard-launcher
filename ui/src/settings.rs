@@ -571,19 +571,22 @@ impl Settings {
         self.refresh_values();
     }
 
-    /// El diálogo de cierre guardó «al cerrar la ventana» sin pasar por aquí.
-    pub fn close_saved_elsewhere(&self, close: CloseBehavior) {
-        let after = {
-            let mut cur = self.values.borrow_mut();
-            let Some(v) = cur.as_mut() else { return };
-            if self.unconfirmed().has(Fields::CLOSE) || v.close == close {
-                return;
-            }
-            v.close = close;
-            v.clone()
-        };
-        self.sync_outside(&after);
-        self.refresh_values();
+    /// El diálogo de cierre recordó su elección: si Ajustes tiene valores, la
+    /// elección es una edición más (sale por el mismo guardado, en orden con
+    /// los demás, y ningún `saved` viejo la deshace) y devuelve `true`. Sin
+    /// valores cargados devuelve `false` y la ventana la guarda por su cuenta.
+    pub fn remember_close(self: &Rc<Self>, close: CloseBehavior) -> bool {
+        if self.values.borrow().is_none() {
+            return false;
+        }
+        self.edit(false, |v| v.close = close);
+        // Si el selector ya decía eso, `edit` no guarda, pero el disco puede
+        // tener otra cosa.
+        if !self.unconfirmed().has(Fields::CLOSE) {
+            self.dirty.set(self.dirty.get().union(Fields::CLOSE));
+            self.flush();
+        }
+        true
     }
 
     fn refresh_values(&self) {

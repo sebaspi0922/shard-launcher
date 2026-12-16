@@ -465,16 +465,21 @@ fn cierre_recordado_y_memoria() {
     assert_eq!(a.st().get_close_behavior(), 1, "el selector sigue en «Preguntar»");
 }
 
-/// Lo mismo, pero la ventana avisa a Ajustes: el selector cambia al momento.
+/// Lo mismo, pero la ventana pasa la elección por Ajustes: el selector cambia
+/// al momento y la elección se escribe en el disco.
 fn cierre_recordado_se_ve() {
     let a = app();
     a.externo(Campo::Cierre, 2);
-    a.settings.close_saved_elsewhere(CloseBehavior::Quit);
+    assert!(a.settings.remember_close(CloseBehavior::Quit));
     assert_eq!(a.st().get_close_behavior(), 2);
-    // Si se está editando ahí mismo, manda lo de la persona.
-    a.st().invoke_close_changed(1);
-    a.settings.close_saved_elsewhere(CloseBehavior::Quit);
-    assert_eq!(a.st().get_close_behavior(), 1);
+    a.entregar();
+    assert_eq!(a.nucleo.disco.borrow().close_behavior, CloseBehavior::Quit);
+    // La última elección manda, también cuando el selector ya decía eso pero
+    // el disco no.
+    a.nucleo.disco.borrow_mut().close_behavior = CloseBehavior::Ask;
+    assert!(a.settings.remember_close(CloseBehavior::Quit));
+    a.entregar();
+    assert_eq!(a.nucleo.disco.borrow().close_behavior, CloseBehavior::Quit);
 }
 
 /// El diálogo de cierre de verdad (botones de la ventana): al elegir con
@@ -491,6 +496,31 @@ fn cierre_recordado_desde_el_dialogo() {
     click(&by_label(&a.ui, "Dejar en segundo plano"));
     assert_eq!(a.st().get_close_behavior(), 1, "Ajustes sigue enseñando «Preguntar»");
     drop(shell);
+}
+
+/// Ajustes guarda otro campo y, antes de que ese guardado llegue a la
+/// pantalla, el diálogo de cierre recuerda «Dejar en segundo plano»: el
+/// resultado viejo (con «Preguntar») no deshace la elección, ni en el
+/// selector, ni en la ventana, ni en el disco.
+fn cierre_recordado_con_guardado_en_vuelo() {
+    // SAFETY: un solo hilo de test.
+    unsafe { std::env::set_var("SHARD_TRAY", "1") };
+    let a = app();
+    let avisos = Rc::new(RefCell::new(Vec::new()));
+    let visto = avisos.clone();
+    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    let _shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    a.edita(Campo::Discord, 0);
+    assert!(!a.nucleo.disco.borrow().discord_rpc, "el primer guardado se escribió");
+    // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
+    click(&by_label(&a.ui, "Cerrar"));
+    click(&by_label(&a.ui, "Recordar mi elección"));
+    click(&by_label(&a.ui, "Dejar en segundo plano"));
+    a.entregar();
+    assert_eq!(a.nucleo.disco.borrow().close_behavior, CloseBehavior::Tray, "el disco pierde la elección");
+    assert_eq!(a.st().get_close_behavior(), 1, "el selector vuelve a «Preguntar»");
+    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Tray), "la ventana vuelve a preguntar al cerrar");
+    assert!(!a.nucleo.disco.borrow().discord_rpc);
 }
 
 /// Si el guardado falla y se reabre Ajustes, la pantalla enseña lo que hay en
@@ -527,6 +557,7 @@ fn ajustes_externos() {
     cierre_recordado_y_memoria();
     cierre_recordado_se_ve();
     cierre_recordado_desde_el_dialogo();
+    cierre_recordado_con_guardado_en_vuelo();
     fallo_y_reabrir();
     guardados_juntados();
 }

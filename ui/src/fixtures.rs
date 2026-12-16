@@ -74,6 +74,7 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
             backups: Default::default(),
             dev_console: false,
             imported_from: None,
+            extra: Default::default(),
         };
         core.save_instance(&i).await?;
     }
