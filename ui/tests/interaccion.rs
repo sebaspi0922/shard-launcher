@@ -486,11 +486,13 @@ fn aviso_de_cierre_inesperado() {
 }
 
 /// Un juego que muere por una señal (SIGSEGV del driver, OOM killer): el aviso
-/// y la tarjeta dicen cuál, aunque no haya código de salida.
+/// y la tarjeta dicen cuál, aunque no haya código de salida. Solo Unix conoce
+/// los nombres; fuera de Unix se muestra el número a secas.
 fn cierre_por_senal() {
+    let senal = if cfg!(unix) { "SIGSEGV (11)" } else { "11" };
     for (lang, aviso, detalle) in [
-        ("es", "Survival con amigos · señal SIGSEGV (11)", "El juego se cerró por la señal SIGSEGV (11)."),
-        ("en", "Survival con amigos · signal SIGSEGV (11)", "The game was closed by signal SIGSEGV (11)."),
+        ("es", format!("Survival con amigos · señal {senal}"), format!("El juego se cerró por la señal {senal}.")),
+        ("en", format!("Survival con amigos · signal {senal}"), format!("The game was closed by signal {senal}.")),
     ] {
         let a = home_app(lang);
         a.ctl.on_event(&Event::GameStarted { game_id: 12, instance_id: "survival-amigos".into(), pid: None });
