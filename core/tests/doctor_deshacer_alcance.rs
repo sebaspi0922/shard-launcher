@@ -1,5 +1,6 @@
-//! «Deshacer» del doctor solo devuelve `mods/`, `config/`, `options.txt`,
-//! `instance.json` y `content.json`: el resto de `game/` (mundos, capturas,
+//! «Deshacer» del doctor solo devuelve lo que el doctor puede cambiar: `mods/`,
+//! `config/`, `options.txt`, `servers.dat`, `optionsof.txt`, `optionsshaders.txt`,
+//! `instance.json` y `content.json`. El resto de `game/` (mundos, capturas,
 //! packs…) se queda como esté, aunque el backup lo traiga.
 
 use std::collections::BTreeMap;
@@ -8,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lcore::backup::BackupRequest;
+use lcore::doctor::FixAction;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
@@ -18,7 +20,7 @@ type Arbol = BTreeMap<String, Vec<u8>>;
 
 /// Rutas posibles dentro de `game/`: lo que se devuelve, lo que no, y nombres
 /// que solo se parecen a lo que se devuelve.
-const RUTAS: [&str; 16] = [
+const RUTAS: [&str; 18] = [
     "options.txt",
     "mods/a.jar",
     "mods/sub/b.jar.disabled",
@@ -34,12 +36,22 @@ const RUTAS: [&str; 16] = [
     "mods-extra/x.txt",
     "config.old/y.txt",
     "optionsof.txt",
+    "optionsshaders.txt",
+    "servers.dat.bak",
     "shaderpacks/s.zip",
 ];
 
 /// ¿Es de lo que «Deshacer» devuelve?
 fn se_devuelve(ruta: &str) -> bool {
-    ruta == "options.txt" || ruta.starts_with("mods/") || ruta.starts_with("config/")
+    [
+        "options.txt",
+        "servers.dat",
+        "optionsof.txt",
+        "optionsshaders.txt",
+    ]
+    .contains(&ruta)
+        || ruta.starts_with("mods/")
+        || ruta.starts_with("config/")
 }
 
 fn config(cases: u32) -> Config {
@@ -167,8 +179,61 @@ async fn deshacer_devuelve_los_arreglos_y_no_toca_los_mundos() {
     assert_eq!(q("screenshots/t.png"), b"captura-nueva");
 }
 
+/// Los arreglos del doctor que tocan archivos de la raíz de `game/` (borrar
+/// `servers.dat` y `optionsof.txt`, cambiar el shader de OptiFine) también se
+/// deshacen, y lo jugado después (un mundo) se queda.
+#[tokio::test]
+async fn deshacer_devuelve_los_archivos_de_la_raiz_que_el_doctor_toca() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    let game = core.instance_game_dir(&id).unwrap();
+    escribir(&game.join("servers.dat"), b"servidores");
+    escribir(&game.join("optionsof.txt"), b"ofOption:1");
+    escribir(&game.join("optionsshaders.txt"), b"shaderPack=A.zip\n");
+    escribir(&game.join("shaderpacks/B.zip"), b"zip");
+    escribir(&game.join("saves/m/level.dat"), b"mundo-v1");
+    let backup = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+
+    let mut hecho = Some(backup.clone());
+    for fix in [
+        FixAction::DeleteInstanceFile {
+            relative_path: "servers.dat".into(),
+        },
+        FixAction::DeleteInstanceFile {
+            relative_path: "optionsof.txt".into(),
+        },
+        FixAction::SetShaderPack {
+            file: "B.zip".into(),
+        },
+    ] {
+        core.apply_fix_with_backup(&id, &fix, &mut hecho)
+            .await
+            .unwrap();
+    }
+    assert!(!game.join("servers.dat").exists());
+    assert!(!game.join("optionsof.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(game.join("optionsshaders.txt")).unwrap(),
+        "shaderPack=B.zip\n"
+    );
+    escribir(&game.join("saves/m/level.dat"), b"mundo-v2");
+    anotar_undo(&core, &id, &backup.id);
+
+    core.undo_doctor_fix(&id).await.unwrap();
+
+    let q = |r: &str| std::fs::read(game.join(r)).unwrap();
+    assert_eq!(q("servers.dat"), b"servidores");
+    assert_eq!(q("optionsof.txt"), b"ofOption:1");
+    assert_eq!(q("optionsshaders.txt"), b"shaderPack=A.zip\n");
+    assert_eq!(q("saves/m/level.dat"), b"mundo-v2");
+}
+
 /// Lo que se añadió a `mods/` o `config/` después de la copia se quita (como
-/// al restaurar todo); un `options.txt` que la copia no tenía también.
+/// al restaurar todo); un `options.txt` o `servers.dat` que la copia no tenía
+/// también.
 #[tokio::test]
 async fn deshacer_quita_lo_que_la_copia_no_tenia_en_lo_que_devuelve() {
     let tmp = tempfile::tempdir().unwrap();
@@ -189,6 +254,7 @@ async fn deshacer_quita_lo_que_la_copia_no_tenia_en_lo_que_devuelve() {
             ("mods/a.jar".to_owned(), b"a".to_vec()),
             ("config/a/b.toml".to_owned(), b"b".to_vec()),
             ("options.txt".to_owned(), b"o".to_vec()),
+            ("servers.dat".to_owned(), b"s".to_vec()),
         ]
         .into(),
     );

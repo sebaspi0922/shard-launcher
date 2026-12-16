@@ -409,9 +409,10 @@ juntan: gana el del diagnóstico más grave.
 Con `--dry-run` solo devuelve el plan. Sin él, hace un backup («Doctor:
 identificar y arreglar»), aplica las acciones y anota el backup en
 `instances/<id>/doctor-undo.json`. `--undo` devuelve de ese backup
-`mods/`, `config/`, `options.txt`, `instance.json` y `content.json` al momento
-anterior al arreglo. Los mundos, las capturas y el resto de `game/` no se
-tocan. Antes de devolver, guarda el estado actual en otro backup («antes de
+`mods/`, `config/`, `options.txt`, `servers.dat`, `optionsof.txt`,
+`optionsshaders.txt`, `instance.json` y `content.json` al momento anterior al
+arreglo (son los archivos que el Doctor puede cambiar). Los mundos, las
+capturas y el resto de `game/` no se tocan. Antes de devolver, guarda el estado actual en otro backup («antes de
 restaurar …»). El informe trae `"mode": "mods_and_settings"`.
 
 ```json
