@@ -264,6 +264,8 @@ export struct LaunchState {
     total: int,
     // 0..1; < 0 = sin progreso conocido.
     progress: float,
+    // Línea de detalle de la tarea (descargas sin verificar); "" = ninguna.
+    notice: string,
 }
 
 // Botón «Jugar» (play_button.dart). Pequeño (34 de alto, mínimo 96),

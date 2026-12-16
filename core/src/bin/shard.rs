@@ -820,6 +820,7 @@ async fn main() -> ExitCode {
     let result = run(cli, &out)
         .await
         .and_then(|()| out.take_failure().map_or(Ok(()), Err));
+    out.esperar_avisos().await;
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -919,6 +920,10 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         ..Options::default()
     })
     .await?;
+    // El MCP lleva stdout y no tiene dónde pintar avisos de tarea.
+    if !matches!(cli.command, Command::Mcp) {
+        out.vigilar_avisos(&core);
+    }
 
     match cli.command {
         Command::Paths => {
@@ -1948,6 +1953,18 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     }
 }
 
+/// La línea de stderr de un `Event::Notice` (lo demás no la tiene): con
+/// `--json` el evento tal cual, en una línea; si no, `aviso: …`.
+fn linea_aviso(json: bool, event: &Event) -> Option<String> {
+    let Event::Notice { kind, target, .. } = event else {
+        return None;
+    };
+    if json {
+        return serde_json::to_string(event).ok();
+    }
+    Some(format!("aviso: {}", texto_seguro(&kind.message(target))))
+}
+
 /// Imprime el progreso de descargas en stderr.
 fn spawn_progress(core: &Core, quiet: bool) -> tokio::task::JoinHandle<()> {
     let mut rx = core.subscribe();
@@ -2868,6 +2885,8 @@ struct Out {
     backup: std::sync::Mutex<Option<BackupEntry>>,
     /// Resultado que no se pudo serializar: `main` lo convierte en el error JSON.
     failure: std::sync::Mutex<Option<Error>>,
+    /// Imprime los `Event::Notice` de la orden en stderr, con o sin `--json`.
+    avisos: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Out {
@@ -2877,6 +2896,43 @@ impl Out {
             warnings: std::sync::Mutex::new(Vec::new()),
             backup: std::sync::Mutex::new(None),
             failure: std::sync::Mutex::new(None),
+            avisos: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Imprime en stderr los avisos de las tareas de la orden (`Event::Notice`)
+    /// según llegan, también con `--json` (ahí como evento, una línea por aviso).
+    fn vigilar_avisos(&self, core: &Core) {
+        let mut rx = core.subscribe();
+        let json = self.json;
+        let tarea = tokio::spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match rx.recv().await {
+                    Ok(e) => {
+                        if let Some(linea) = linea_aviso(json, &e) {
+                            // `\r`: tapa el progreso a medias de la línea en curso.
+                            eprintln!("{}{linea}", if json { "" } else { "\r" });
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        });
+        *self.avisos.lock().unwrap_or_else(|e| e.into_inner()) = Some(tarea);
+    }
+
+    /// Antes de salir: da un momento a que se impriman los avisos que quedaron
+    /// en el canal (al soltarse el núcleo, el canal se cierra tras vaciarse).
+    async fn esperar_avisos(&self) {
+        let tarea = self.avisos.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(mut tarea) = tarea
+            && tokio::time::timeout(std::time::Duration::from_millis(250), &mut tarea)
+                .await
+                .is_err()
+        {
+            tarea.abort();
         }
     }
 
@@ -3491,6 +3547,40 @@ fn fmt_utc(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_aviso_de_tarea_sale_en_texto_y_como_evento_con_json() {
+        use lcore::events::NoticeKind;
+        let e = Event::Notice {
+            task_id: 4,
+            stage: "libraries".into(),
+            kind: NoticeKind::UnverifiedDownload,
+            target: "https://maven.ejemplo/a/b.jar".into(),
+        };
+        let texto = linea_aviso(false, &e).unwrap();
+        assert!(
+            texto.starts_with("aviso: https://maven.ejemplo/a/b.jar"),
+            "{texto}"
+        );
+        assert!(texto.contains("no se pudo verificar"), "{texto}");
+        let json = linea_aviso(true, &e).unwrap();
+        assert!(!json.contains('\n'), "una línea: {json}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+            serde_json::json!({"type": "notice", "task_id": 4, "stage": "libraries",
+                "kind": "unverified_download", "target": "https://maven.ejemplo/a/b.jar"})
+        );
+        // Un destino con secuencias de control no llega crudo a la terminal.
+        let sucio = Event::Notice {
+            task_id: 4,
+            stage: "libraries".into(),
+            kind: NoticeKind::UnverifiedDownload,
+            target: "https://m/\u{1b}[31mx.jar".into(),
+        };
+        assert!(!linea_aviso(false, &sucio).unwrap().contains('\u{1b}'));
+        // Lo que no es un aviso no tiene línea.
+        assert_eq!(linea_aviso(true, &Event::AccountsChanged), None);
+    }
 
     #[test]
     fn avisos_dentro_del_objeto_y_aparte_en_listas() {

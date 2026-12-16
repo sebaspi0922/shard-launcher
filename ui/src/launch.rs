@@ -89,6 +89,9 @@ pub struct Launches {
     closed: HashMap<u64, String>,
     /// Instancias que están «En juego» por una partida de otro proceso (sin evento de fin).
     external: HashSet<String>,
+    /// Descargas que el núcleo avisó sin verificar (`Event::Notice`), por
+    /// instancia y en orden de llegada, mientras se prepara su lanzamiento.
+    unverified: HashMap<String, Vec<String>>,
 }
 
 impl Launches {
@@ -100,12 +103,21 @@ impl Launches {
         self.states.get(id).map(|s| s.phase).unwrap_or_default()
     }
 
+    /// Descargas sin verificar de la preparación en curso de `id` (las URL, sin repetir).
+    pub fn unverified(&self, id: &str) -> &[String] {
+        self.unverified.get(id).map_or(&[], Vec::as_slice)
+    }
+
     /// Ids con algo que mostrar (no inactivos).
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.states.iter().filter(|(_, s)| s.phase != Phase::Idle).map(|(k, _)| k.as_str())
     }
 
     fn set(&mut self, id: &str, s: State) {
+        // El aviso es un detalle de la preparación: no sobrevive a ella.
+        if !matches!(s.phase, Phase::Preparing | Phase::Downloading { .. }) {
+            self.unverified.remove(id);
+        }
         if s.phase == Phase::Idle {
             self.states.remove(id);
         } else {
@@ -313,6 +325,17 @@ impl Launches {
                 }
                 vec![]
             }
+            Event::Notice { task_id, stage, target, .. } => {
+                if let Some(id) = self.owner_of(*task_id, stage)
+                    && matches!(self.phase(&id), Phase::Preparing | Phase::Downloading { .. })
+                {
+                    let lista = self.unverified.entry(id).or_default();
+                    if !lista.contains(target) {
+                        lista.push(target.clone());
+                    }
+                }
+                vec![]
+            }
             Event::TaskFinished { task_id, .. } => {
                 self.foreign.remove(task_id);
                 // Al terminar una descarga se vuelve a «Preparando» hasta la siguiente.
@@ -441,6 +464,53 @@ mod tests {
         assert_eq!(l.phase("a"), Phase::Running);
         l.on_event(&Event::GameExited { game_id: 3, instance_id: "a".into(), code: Some(0), seconds_played: 5 });
         assert_eq!(l.phase("a"), Phase::Idle);
+    }
+
+    fn aviso(task_id: u64, stage: &str, target: &str) -> Event {
+        Event::Notice { task_id, stage: stage.into(), kind: lcore::events::NoticeKind::UnverifiedDownload, target: target.into() }
+    }
+
+    #[test]
+    fn el_aviso_de_descarga_sin_verificar_acompana_a_la_preparacion() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.begin("b");
+        // Llega antes que el primer progreso de la tarea: la reclama la primera instancia.
+        l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
+        l.on_event(&aviso(7, "libraries", "https://m/x/b.jar"));
+        l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
+        l.on_event(&progress(7, "libraries", 1, 4));
+        assert_eq!(l.unverified("a"), ["https://m/x/a.jar", "https://m/x/b.jar"]);
+        assert!(l.unverified("b").is_empty());
+        // Sigue mientras se prepara, también entre dos descargas.
+        l.on_event(&Event::TaskFinished { task_id: 7, ok: true, message: None });
+        assert_eq!(l.unverified("a").len(), 2);
+        // Al pasar a «Iniciando» ya no hay tarea de la que hablar.
+        l.launched("a", 3);
+        assert!(l.unverified("a").is_empty());
+    }
+
+    #[test]
+    fn el_aviso_se_va_con_el_error_y_no_pasa_al_siguiente_lanzamiento() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
+        l.failed("a", Failure::Launch { kind: "network".into(), cause: None, message: String::new() });
+        assert!(l.unverified("a").is_empty());
+        l.dismiss("a");
+        l.begin("a");
+        assert!(l.unverified("a").is_empty());
+    }
+
+    #[test]
+    fn el_aviso_de_una_tarea_ajena_no_es_de_ninguna_instancia() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.foreign_task(9);
+        l.on_event(&aviso(9, "libraries", "https://m/x/a.jar"));
+        // Ni de una etapa que no es de lanzamiento.
+        l.on_event(&aviso(10, "content", "https://m/x/b.jar"));
+        assert!(l.unverified("a").is_empty());
     }
 
     #[test]
