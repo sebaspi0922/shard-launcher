@@ -79,15 +79,26 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     Ok(dest)
 }
 
+/// Ejecutable como va en el valor del registro de Windows: una ruta con
+/// espacios (`C:\Program Files\…`) entre comillas; si no, partiría en dos.
+pub fn registry_exe(exe: &str) -> String {
+    if exe.contains(' ') { format!("\"{exe}\"") } else { exe.to_owned() }
+}
+
 /// Autoarranque con la sesión en Windows (registro) y macOS (LaunchAgent), con
 /// `--background`. En Linux lo lleva `autostart_linux` (directorio XDG,
 /// `Exec` escapado e `Icon=`).
 #[cfg(not(target_os = "linux"))]
 fn autostart() -> Result<auto_launch::AutoLaunch, String> {
-    let path = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
-    // Valor del registro de Windows (`ruta args`): una ruta con espacios
-    // (C:\Program Files\…) va entre comillas.
-    let path = if cfg!(windows) && path.contains(' ') { format!("\"{path}\"") } else { path };
+    autostart_for(&std::env::current_exe().map_err(|e| e.to_string())?.display().to_string())
+}
+
+/// El autoarranque de `exe` (`build()` no toca el registro ni el LaunchAgent).
+/// Separado de `autostart` para poder probarlo con una ruta cualquiera.
+#[cfg(not(target_os = "linux"))]
+pub fn autostart_for(exe: &str) -> Result<auto_launch::AutoLaunch, String> {
+    // En macOS la ruta va tal cual (el LaunchAgent la guarda aparte).
+    let path = if cfg!(windows) { registry_exe(exe) } else { exe.to_owned() };
     auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Shard")
         .set_app_path(&path)

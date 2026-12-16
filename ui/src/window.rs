@@ -11,6 +11,19 @@ use crate::appearance::Appearance;
 use crate::backend::Backend;
 use crate::{MainWindow, ResizeEdge, ShardTray};
 
+/// Nombre de la ventana para el compositor (`app_id` en Wayland, `WM_CLASS` en
+/// X11), el `.desktop` del AppImage, el `Icon=` del autoarranque y el
+/// `CFBundleIdentifier` de macOS: todos deben ser este.
+pub const APP_ID: &str = "dev.shard.Shard";
+
+/// ¿Arranca con la ventana oculta en la bandeja? Con `--background`, sin el
+/// asistente de primer arranque pendiente y solo si hay bandeja (si no, no
+/// habría forma de volver). `tray` solo se consulta cuando hace falta: en
+/// Linux es una llamada al bus de sesión.
+pub fn start_hidden(background: bool, first_run: bool, tray: impl FnOnce() -> bool) -> bool {
+    background && !first_run && tray()
+}
+
 /// Aviso al ocultarse en la bandeja (`false`) y al volver (`true`).
 type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 

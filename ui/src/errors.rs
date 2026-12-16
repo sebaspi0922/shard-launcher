@@ -90,6 +90,18 @@ impl Failure {
         let (message, detail) = describe(lang, e);
         Self { kind: e.kind().to_owned(), cause: e.cause().map(str::to_owned), message, detail }
     }
+
+    /// Lo que ven Inicio y Ajustes sin núcleo: el error real de `Core::open`
+    /// (permiso, disco lleno…) si lo hay y, si no, uno genérico (no debería
+    /// pasar: sin núcleo siempre hay error).
+    pub fn without_core(open: Option<&Failure>, lang: &str) -> Self {
+        open.cloned().unwrap_or_else(|| Self {
+            kind: "io".into(),
+            cause: None,
+            message: crate::i18n::text(lang, "errGeneric"),
+            detail: "lcore: no se pudo abrir la carpeta de datos".into(),
+        })
+    }
 }
 
 #[cfg(test)]
