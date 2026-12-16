@@ -17,8 +17,9 @@ build/
 .env
 *.log
 /dist/
-# Configuración local de agentes (Claude, Codex)
-.claude/
+# Configuración local de agentes (Claude, Codex); las skills del proyecto sí se versionan
+.claude/*
+!.claude/skills/
 AGENTS.md
 CLAUDE.md
 !core/tests/fixtures/update/payload.AppImage

@@ -558,6 +558,18 @@ impl Core {
             crate::download::download_one(self.http(), &task).await?;
         }
 
+        // `horizon-prepare --prepare` es un programa ajeno: no se puede
+        // garantizar que no abra conexiones, así que con `offline` no se lanza.
+        // `--check` (`horizon_prepared`) y `--launch-api` (`run_launch_api`) no
+        // se bloquean: son modos locales (el primero solo recibe la carpeta ya
+        // preparada, el segundo solo imprime un JSON) y sin ellos ni se podría
+        // arrancar ni registrar una build ya lista. La invariante los da por
+        // locales; no hay forma de comprobarlo en un programa ajeno.
+        if self.http().is_offline() {
+            return Err(Error::Offline {
+                url: "horizon-prepare --prepare".into(),
+            });
+        }
         let mut cmd = Command::new(build.dir.join(exe("horizon-prepare")));
         cmd.arg("--prepare")
             .arg("--minecraft-dir")

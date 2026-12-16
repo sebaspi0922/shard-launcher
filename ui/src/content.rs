@@ -128,6 +128,8 @@ pub struct Version {
     pub release: String,
     pub date_published: String,
     pub file_url: Option<String>,
+    /// SHA-1 del archivo, si la API lo da.
+    pub file_sha1: Option<String>,
     pub file_size: u64,
 }
 
@@ -147,6 +149,7 @@ impl From<lcore::content::ContentVersion> for Version {
             loaders: v.loaders,
             date_published: v.date_published,
             file_url: file.as_ref().map(|f| f.url.clone()),
+            file_sha1: file.as_ref().and_then(|f| f.sha1.clone()),
             file_size: file.map(|f| f.size).unwrap_or(0),
         }
     }
@@ -443,8 +446,9 @@ pub trait ContentActions {
     fn load_icon(&self, url: &str, scale: f32);
     /// Elegir un `.mrpack`/`.zip` → [`Content::modpack_picked`].
     fn pick_modpack(&self, filter_label: &str);
-    /// → [`Content::modpack_done`] con el mismo `attempt`.
-    fn install_modpack(&self, source: &str, name: Option<&str>, attempt: u64);
+    /// → [`Content::modpack_done`] con el mismo `attempt`. `sha1` es el que la
+    /// API da del archivo de una URL: si no coincide, no se instala.
+    fn install_modpack(&self, source: &str, sha1: Option<&str>, name: Option<&str>, attempt: u64);
 }
 
 thread_local! {
@@ -495,6 +499,8 @@ struct Modpack {
     open: bool,
     /// Fuente fija (desde la ficha): URL del archivo.
     fixed: Option<String>,
+    /// SHA-1 que la API da del archivo de `fixed`.
+    fixed_sha1: Option<String>,
     title_name: String,
     file: Option<String>,
     busy: bool,
@@ -1072,12 +1078,12 @@ impl Content {
         let Some(s) = self.sheet.borrow().clone() else { return };
         let kind = s.project.kind().to_owned();
         if kind == "modpack" {
-            let url = match &s.versions {
-                Load::Ready(list) => list.iter().find(|v| v.id == version).and_then(|v| v.file_url.clone()),
+            let file = match &s.versions {
+                Load::Ready(list) => list.iter().find(|v| v.id == version).map(|v| (v.file_url.clone(), v.file_sha1.clone())),
                 _ => None,
             };
-            if let Some(url) = url {
-                self.open_modpack(Some(url), &s.project.title);
+            if let Some((Some(url), sha1)) = file {
+                self.open_modpack_sha1(Some(url), sha1, &s.project.title);
             }
             return;
         }
@@ -1113,8 +1119,13 @@ impl Content {
     /// Diálogo del modpack: con `fixed` (URL de la ficha) instala esa; sin
     /// ella deja elegir archivo o URL.
     pub fn open_modpack(&self, fixed: Option<String>, name: &str) {
+        self.open_modpack_sha1(fixed, None, name);
+    }
+
+    /// Como [`Self::open_modpack`], con el SHA-1 que la API da del archivo.
+    pub fn open_modpack_sha1(&self, fixed: Option<String>, fixed_sha1: Option<String>, name: &str) {
         let attempt = self.modpack.borrow().attempt + 1;
-        *self.modpack.borrow_mut() = Modpack { open: true, fixed, title_name: name.into(), attempt, ..Default::default() };
+        *self.modpack.borrow_mut() = Modpack { open: true, fixed, fixed_sha1, title_name: name.into(), attempt, ..Default::default() };
         self.modpack_progress.set(None);
         if let Some(ui) = self.ui() {
             let st = ui.global::<ContentState>();
@@ -1140,16 +1151,16 @@ impl Content {
     }
 
     fn modpack_install(&self, url: &str, name: &str) {
-        let source = {
+        let (source, sha1) = {
             let m = self.modpack.borrow();
             if m.busy {
                 return;
             }
             let from_url = self.ui().map(|u| u.global::<ContentState>().get_modpack_from_url()).unwrap_or(false);
             match &m.fixed {
-                Some(s) => Some(s.clone()),
-                None if from_url => Some(url.trim().to_owned()).filter(|u| !u.is_empty()),
-                None => m.file.clone(),
+                Some(s) => (Some(s.clone()), m.fixed_sha1.clone()),
+                None if from_url => (Some(url.trim().to_owned()).filter(|u| !u.is_empty()), None),
+                None => (m.file.clone(), None),
             }
         };
         let Some(source) = source else { return };
@@ -1161,7 +1172,7 @@ impl Content {
         };
         self.modpack_progress.set(None);
         let name = name.trim();
-        self.actions.install_modpack(&source, Some(name).filter(|n| !n.is_empty()), attempt);
+        self.actions.install_modpack(&source, sha1.as_deref(), Some(name).filter(|n| !n.is_empty()), attempt);
         self.refresh();
     }
 
@@ -1824,6 +1835,7 @@ mod tests {
             release: "release".into(),
             date_published: "2026-10-07T00:00:00.000".into(),
             file_url: None,
+            file_sha1: None,
             file_size: 1_200_000,
         };
         assert_eq!(version_meta("es", &v), "1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB");

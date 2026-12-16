@@ -146,12 +146,16 @@ impl Core {
     /// Paso 1 del login SISU: devuelve el código y deja el sondeo en una tarea
     /// cancelable al soltar `DeviceCode`.
     pub async fn begin_msa_login(&self) -> Result<DeviceCode> {
-        msa::begin_login(self.http().client()?.clone()).await
+        msa::begin_login(self.http().client()?.clone())
+            .await
+            .map_err(|e| self.http().offline_error(e))
     }
 
     /// Paso 2: espera al usuario, completa la cadena y guarda la cuenta.
     pub async fn complete_msa_login(&self, code: &DeviceCode) -> Result<Account> {
-        let manager = msa::complete_login(code).await?;
+        let manager = msa::complete_login(code)
+            .await
+            .map_err(|e| self.http().offline_error(e))?;
         self.finish_msa(manager, None).await
     }
 
@@ -164,7 +168,10 @@ impl Core {
         let launch = match manager.launch_session().await {
             Ok(launch) => launch,
             Err(minecraft_auth::Error::ProfileNotFound) => {
-                let entitlements = manager.entitlements().await.map_err(msa::map_error)?;
+                let entitlements = manager
+                    .entitlements()
+                    .await
+                    .map_err(|e| self.http().offline_error(msa::map_error(e)))?;
                 return Err(if entitlements.items.is_empty() {
                     AuthError::NotEntitled
                 } else {
@@ -172,7 +179,7 @@ impl Core {
                 }
                 .into());
             }
-            Err(error) => return Err(msa::map_error(error)),
+            Err(error) => return Err(self.http().offline_error(msa::map_error(error))),
         };
         let id = launch.player_uuid.simple().to_string();
         ensure_expected_account(&launch, expected_id)?;
@@ -229,7 +236,10 @@ impl Core {
         manager: &JavaAuthManager,
         raw: &str,
     ) -> Result<JavaLaunchSession> {
-        let launch = manager.launch_session().await.map_err(msa::map_error)?;
+        let launch = manager
+            .launch_session()
+            .await
+            .map_err(|e| self.http().offline_error(msa::map_error(e)))?;
         ensure_expected_account(&launch, Some(&account.id))?;
         let json = msa::to_saved_json(manager).await?;
         if json != raw {

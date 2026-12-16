@@ -3,6 +3,7 @@
 //! Diseño en `docs/arquitectura.md`.
 
 pub mod curseforge;
+mod hashes;
 mod icons;
 mod install;
 mod manage;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub(crate) use hashes::HashCache;
 pub use icons::ContentIcon;
 pub use install::{
     IdentifiedContent, IdentifyReport, InstallOutcome, InstalledItem, SkippedItem, UpdateAvailable,
@@ -464,5 +466,17 @@ impl Core {
         name: Option<String>,
     ) -> Result<ModpackInstall> {
         self.content().install_modpack(source, name).await
+    }
+
+    /// Como [`Core::install_modpack`], con el SHA-1 que la API da del archivo.
+    pub async fn install_modpack_sha1(
+        &self,
+        source: &str,
+        name: Option<String>,
+        sha1: Option<&str>,
+    ) -> Result<ModpackInstall> {
+        self.content()
+            .install_modpack_sha1(source, name, sha1)
+            .await
     }
 }
