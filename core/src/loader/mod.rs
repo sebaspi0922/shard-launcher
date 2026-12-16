@@ -214,6 +214,8 @@ impl Core {
             game.loader_version = None;
         }
         let instance = self.get_instance(instance_id).await?;
+        // Los campos de `game` que esta versión no conoce se quedan (los escribió una Shard más nueva).
+        game.extra = instance.game.extra.clone();
         if instance.game != game {
             self.validate_game(&game).await?;
         }
