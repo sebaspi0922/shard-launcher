@@ -1264,7 +1264,7 @@
   "doctorAutoApplying": "Aplicando…",
   "doctorAutoNothing": "No hay nada que se pueda arreglar automáticamente.",
   "doctorAutoOffline": "Sin conexión: solo se identificó lo que ya estaba en la caché.",
-  "doctorAutoBackupNote": "Antes de aplicar se hace un backup de la instancia; «Deshacer» la deja como estaba.",
+  "doctorAutoBackupNote": "Antes de aplicar se hace un backup de la instancia; «Deshacer» devuelve los mods y los ajustes, pero no toca los mundos.",
   "doctorAutoApply": "{n, plural, =1{Aplicar 1 arreglo} other{Aplicar {n} arreglos}}",
   "@doctorAutoApply": {
     "placeholders": {

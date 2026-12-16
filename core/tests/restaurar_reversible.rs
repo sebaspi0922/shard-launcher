@@ -150,24 +150,37 @@ fn arbol() -> impl Strategy<Value = Arbol> {
 }
 
 /// El caso de la ficha: el doctor arregla, se juega (mundo nuevo) y se pulsa
-/// «Deshacer» días después.
+/// «Deshacer» días después: vuelven los mods, y el mundo se queda como está.
 #[tokio::test]
 async fn deshacer_el_doctor_no_pierde_lo_jugado_despues() {
     let tmp = tempfile::tempdir().unwrap();
     let (core, id) = abrir(tmp.path()).await;
     let game = core.instance_game_dir(&id).unwrap();
-    let v1: Arbol = [("saves/m/level.dat".to_owned(), "v1".to_owned())].into();
+    let v1: Arbol = [
+        ("saves/m/level.dat".to_owned(), "v1".to_owned()),
+        ("mods/a.jar".to_owned(), "v1".to_owned()),
+    ]
+    .into();
     poner(&game, &v1);
     let backup = core
         .create_backup(&id, BackupRequest::default())
         .await
         .unwrap();
 
-    let v2: Arbol = [("saves/m/level.dat".to_owned(), "v2".to_owned())].into();
+    let v2: Arbol = [
+        ("saves/m/level.dat".to_owned(), "v2".to_owned()),
+        ("mods/a.jar".to_owned(), "v2".to_owned()),
+    ]
+    .into();
     poner(&game, &v2);
     restaurar(&core, &id, &backup.id, Via::DeshacerDoctor).await;
 
-    assert_eq!(leer_game(&game), v1);
+    let esperado: Arbol = [
+        ("saves/m/level.dat".to_owned(), "v2".to_owned()),
+        ("mods/a.jar".to_owned(), "v1".to_owned()),
+    ]
+    .into();
+    assert_eq!(leer_game(&game), esperado);
     assert!(recuperable(&core, &id, &v2).await, "v2 se perdió");
 }
 
