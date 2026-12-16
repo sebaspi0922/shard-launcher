@@ -179,7 +179,7 @@ proptest! {
             let http = Http::new(dir.path().join("cache"), false).with_retry(politica(2));
             http.seed_cache(&url, &cuerpo).await;
             let res = http.get_json_cached::<Vec<u32>>(&url, Duration::ZERO).await;
-            (res, cuerpo_en_cache(&http, &url))
+            (res, cuerpo_en_cache(&http, &url).await)
         });
         if estado == 408 || estado == 429 || estado >= 500 {
             prop_assert_eq!(res.unwrap(), copia, "estado {}", estado);
@@ -211,7 +211,7 @@ proptest! {
                 .get_json_cached::<Vec<u32>>(&url, Duration::from_secs(3600))
                 .await;
             let peticiones = server.received_requests().await.unwrap().len();
-            (res, peticiones, cuerpo_en_cache(&http, &url))
+            (res, peticiones, cuerpo_en_cache(&http, &url).await)
         });
         prop_assert_eq!(res.unwrap(), vec![1, 2, 3]);
         prop_assert_eq!(peticiones, 1);
@@ -280,11 +280,11 @@ proptest! {
             let http = Http::new(dir.path().join("cache"), false).with_retry(politica(2));
             let a = format!("{}/a.json", server.uri());
             let sin_copia = http.get_json_cached::<Vec<u32>>(&a, Duration::ZERO).await;
-            let guardado_sin = cuerpo_en_cache(&http, &a);
+            let guardado_sin = cuerpo_en_cache(&http, &a).await;
             let b = format!("{}/b.json", server.uri());
             http.seed_cache(&b, "[7]").await;
             let con_copia = http.get_json_cached::<Vec<u32>>(&b, Duration::ZERO).await;
-            (sin_copia, guardado_sin, con_copia, cuerpo_en_cache(&http, &b))
+            (sin_copia, guardado_sin, con_copia, cuerpo_en_cache(&http, &b).await)
         });
         prop_assert!(matches!(sin_copia, Err(Error::Json { .. })), "{sin_copia:?}");
         prop_assert_eq!(guardado_sin, None);
@@ -293,8 +293,10 @@ proptest! {
     }
 }
 
-/// El cuerpo guardado en la caché de `url`, si hay entrada legible.
-fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
+/// El cuerpo guardado en la caché de `url`, si hay entrada legible (tras
+/// esperar a las escrituras que quedaron en segundo plano).
+async fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
+    http.esperar_escrituras().await;
     let texto = std::fs::read_to_string(http.cache_path(url)).ok()?;
     let v: serde_json::Value = serde_json::from_str(&texto).ok()?;
     v["body"].as_str().map(str::to_owned)
