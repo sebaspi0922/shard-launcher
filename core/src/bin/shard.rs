@@ -21,7 +21,7 @@ use lcore::import::{
 use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use lcore::java::JavaInstall;
 use lcore::launch::LaunchOptions;
-use lcore::logs::LogSource;
+use lcore::logs::{LogSource, texto_seguro};
 use lcore::servers::{NewServer, Server, ServerStatus};
 use lcore::settings::{CloseBehavior, Settings};
 use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
@@ -1020,11 +1020,14 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             out.value(&info, || match &info {
                 None => println!("Shard {current} es la última versión."),
                 Some(i) => {
-                    println!("Hay una versión nueva: {} (tienes {current}).", i.version);
+                    println!(
+                        "Hay una versión nueva: {} (tienes {current}).",
+                        texto_seguro(&i.version)
+                    );
                     if let Some(notes) = &i.notes {
-                        println!("{notes}");
+                        println!("{}", texto_seguro(notes));
                     }
-                    println!("Descarga: {}", i.download_url());
+                    println!("Descarga: {}", texto_seguro(i.download_url()));
                 }
             });
         }
@@ -1305,11 +1308,11 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 for h in &page.items {
                     println!(
                         "{:<10} {:<28} {:>10} desc.  {} — {}",
-                        h.id,
-                        h.slug,
+                        texto_seguro(&h.id),
+                        texto_seguro(&h.slug),
                         h.downloads,
-                        h.title,
-                        truncate(&h.description, 70)
+                        texto_seguro(&h.title),
+                        truncate(&texto_seguro(&h.description), 70)
                     );
                 }
                 println!(
@@ -1488,11 +1491,11 @@ fn print_version(v: &ContentVersion) {
         .join(",");
     println!(
         "{:<12} {:<22} {:?} {} [{}]",
-        v.id,
-        v.version_number,
+        texto_seguro(&v.id),
+        texto_seguro(&v.version_number),
         v.release,
-        mc,
-        v.loaders.join(",")
+        texto_seguro(&mc),
+        texto_seguro(&v.loaders.join(","))
     );
 }
 
@@ -2643,23 +2646,28 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
 }
 
 fn print_status(label: &str, st: &ServerStatus) {
+    let label = &*texto_seguro(label);
     if !st.online {
         println!(
             "{label}: sin respuesta ({})",
-            st.error.as_deref().unwrap_or("error desconocido")
+            texto_seguro(st.error.as_deref().unwrap_or("error desconocido"))
         );
         return;
     }
-    let motd = st.motd_plain.replace('\n', " | ");
+    let motd = texto_seguro(&st.motd_plain).replace('\n', " | ");
     println!(
         "{label}: en línea, {} ms, {}/{} jugadores, {} ({})",
-        st.latency_ms, st.players_online, st.players_max, st.version_name, st.resolved
+        st.latency_ms,
+        st.players_online,
+        st.players_max,
+        texto_seguro(&st.version_name),
+        texto_seguro(&st.resolved)
     );
     if !motd.is_empty() {
         println!("  {motd}");
     }
     if !st.sample.is_empty() {
-        println!("  jugadores: {}", st.sample.join(", "));
+        println!("  jugadores: {}", texto_seguro(&st.sample.join(", ")));
     }
 }
 
