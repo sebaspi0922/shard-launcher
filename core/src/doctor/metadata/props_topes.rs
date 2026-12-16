@@ -470,6 +470,72 @@ fn los_registros_de_los_anidados_tienen_tope_total() {
     assert_eq!(cubre(&j), vec![("primero".to_owned(), "1".to_owned())]);
 }
 
+/// Un zip de `registros` entradas vacías con el último registro del
+/// directorio central roto y `fines` fines de directorio zip32 seguidos que
+/// apuntan todos a él: ninguno sirve, así que el crate zip prueba uno tras
+/// otro.
+fn con_fines_repetidos(registros: usize, fines: usize) -> Vec<u8> {
+    let nombres: Vec<String> = (0..registros).map(|i| format!("c/{i:04}")).collect();
+    let entradas: Vec<(&str, &[u8])> = nombres.iter().map(|n| (n.as_str(), &b""[..])).collect();
+    let mut z = jar_sin_comprimir(&entradas);
+    let fin = z.split_off(z.len() - 22);
+    assert_eq!(
+        &fin[..4],
+        b"PK\x05\x06",
+        "el zip de prueba lleva comentario"
+    );
+    let ultimo = memchr::memmem::rfind(&z, b"PK\x01\x02").unwrap();
+    z[ultimo] = b'X';
+    for _ in 0..fines {
+        z.extend(&fin);
+    }
+    z
+}
+
+/// Lee `bytes` en otro hilo y falla si tarda más de `tope`.
+fn leer_con_tope(bytes: Vec<u8>, tope: std::time::Duration) -> (JarMeta, std::time::Duration) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let inicio = std::time::Instant::now();
+    std::thread::spawn(move || tx.send(leer("hostil.jar", bytes)).unwrap());
+    let j = rx
+        .recv_timeout(tope)
+        .unwrap_or_else(|_| panic!("read_archive no terminó en {tope:?}"));
+    (j, inicio.elapsed())
+}
+
+/// Con R registros y K fines de directorio que fallan, zip 9.0.1 volvía a
+/// leer el directorio entero por cada fin: R×K registros (2000×2000 tardaba
+/// segundos). Leer el jar no depende de K y da un jar roto.
+#[test]
+fn muchos_fines_de_directorio_no_releen_el_directorio() {
+    let (j, t) = leer_con_tope(
+        con_fines_repetidos(2000, 2000),
+        std::time::Duration::from_secs(1),
+    );
+    eprintln!("exterior: {t:?}");
+    assert!(matches!(j, JarMeta::Corrupt { .. }), "{j:?}");
+}
+
+/// Lo mismo con el jar hostil anidado en uno sano: se salta y los demás
+/// anidados se leen.
+#[test]
+fn muchos_fines_de_directorio_en_un_anidado_no_releen_el_directorio() {
+    let malo = con_fines_repetidos(2000, 2000);
+    assert!(registros_declarados(&malo) <= super::MAX_NESTED_ENTRIES);
+    let (j, t) = leer_con_tope(
+        con_anidados_malos(&[malo]),
+        std::time::Duration::from_secs(1),
+    );
+    eprintln!("anidado: {t:?}");
+    assert_eq!(
+        cubre(&j),
+        vec![
+            ("primero".to_owned(), "1".to_owned()),
+            ("ultimo".to_owned(), "1".to_owned()),
+        ]
+    );
+}
+
 /// Qué archivo de metadatos se llena hasta pasar el tope.
 #[derive(Debug, Clone, Copy)]
 enum Archivo {
