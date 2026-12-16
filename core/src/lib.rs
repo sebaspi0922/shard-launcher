@@ -28,6 +28,7 @@ pub mod net;
 pub mod paths;
 #[cfg(test)]
 mod proptest_util;
+mod restos;
 pub mod secrets;
 pub mod servers;
 pub mod sessions;

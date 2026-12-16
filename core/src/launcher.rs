@@ -99,6 +99,7 @@ impl Core {
             }),
         };
         core.purge_stale_imports().await;
+        core.barrer_restos().await;
         Ok(core)
     }
 
