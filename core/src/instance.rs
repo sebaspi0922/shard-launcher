@@ -898,6 +898,10 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
                         tracing::warn!(path = %path.display(), "carpeta con nombre no UTF-8; se omite");
                         continue;
                     };
+                    if single_segment(&carpeta).is_err() {
+                        tracing::warn!(path = %path.display(), "carpeta con nombre que no es un id válido; se omite");
+                        continue;
+                    }
                     i.id = carpeta;
                     out.push(i);
                 }
@@ -2304,6 +2308,32 @@ mod tests {
         assert_eq!(ids, ["normal"]);
     }
 
+    /// Una carpeta hecha a mano con `\` en el nombre no es un id usable: no se lista.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn carpeta_con_barra_invertida_no_se_lista() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = instancia(&core, "Normal", None).await;
+        let instances = core.paths().instances_dir();
+        let rara = instances.join("a\\b");
+        std::fs::create_dir(&rara).unwrap();
+        std::fs::copy(
+            instances.join(&a.id).join("instance.json"),
+            rara.join("instance.json"),
+        )
+        .unwrap();
+        let ids: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids, ["normal"]);
+        assert!(core.get_instance("a\\b").await.is_err());
+    }
+
     #[derive(Debug, Clone)]
     enum Op {
         Crear(String),
@@ -2381,6 +2411,44 @@ mod tests {
                     comprobar_ids(&core).await;
                 }
             });
+        }
+
+        /// Todo id que devuelve `list_instances` se abre con `get_instance`, aunque haya
+        /// carpetas hechas a mano con nombres raros, y la instancia válida sigue en la lista.
+        #[cfg(unix)]
+        #[test]
+        fn ids_listados_se_abren(
+            nombres in proptest::collection::vec(
+                proptest::prop_oneof![
+                    3 => "[ab. \\\\-]{1,6}",
+                    1 => r"a\\b|\\|\.\.\.| |con|nul|a\.|\.a|a b\\c",
+                ],
+                1..8,
+            )
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core(dir.path()).await;
+                let valida = instancia(&core, "Valida", None).await;
+                let instances = core.paths().instances_dir();
+                let json = instances.join(&valida.id).join("instance.json");
+                for nombre in nombres {
+                    let carpeta = instances.join(&nombre);
+                    // «.» y «..» no se pueden crear; los que ya existen se saltan.
+                    if std::fs::create_dir(&carpeta).is_err() { continue; }
+                    std::fs::copy(&json, carpeta.join("instance.json")).unwrap();
+                }
+                let listadas = core.list_instances().await.unwrap();
+                proptest::prop_assert!(listadas.iter().any(|i| i.id == valida.id));
+                for i in &listadas {
+                    proptest::prop_assert!(
+                        core.get_instance(&i.id).await.is_ok(),
+                        "id listado que no abre: {:?}", i.id
+                    );
+                }
+                Ok(())
+            })?;
         }
 
         /// `slugify` da siempre un id válido, estable y corto.
