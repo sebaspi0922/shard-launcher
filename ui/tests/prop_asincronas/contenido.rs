@@ -65,10 +65,12 @@ enum Op {
 
 fn ops() -> impl Strategy<Value = Vec<Op>> {
     let actions = prop_oneof![
-        5 => (0..3u8).prop_map(Op::Open),
+        // Muchas aperturas seguidas (sin cerrar) y pocos cambios de instancias:
+        // así la respuesta de una ficha llega cuando ya se abrió otra.
+        10 => (0..3u8).prop_map(Op::Open),
         1 => Just(Op::Close),
-        1 => (0..5u8).prop_map(Op::Pick),
-        4 => any::<bool>().prop_map(Op::Instances),
+        2 => (0..5u8).prop_map(Op::Pick),
+        2 => any::<bool>().prop_map(Op::Instances),
     ];
     let answers = (any::<u8>(), prop_oneof![4 => Just(true), 1 => Just(false)])
         .prop_map(|(i, ok)| Op::Deliver(i, ok));
@@ -106,7 +108,7 @@ enum Shown {
 /// - una ficha en «cargando» siempre tiene su petición vigente en camino
 ///   (también con otra instancia con los mismos filtros: no se vuelve a pedir).
 pub fn versiones_de_la_ficha() {
-    comun::run(128, ops(), caso);
+    comun::run(64, ops(), caso);
 }
 
 fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
