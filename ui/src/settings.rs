@@ -442,11 +442,14 @@ impl Settings {
         match r {
             Ok(v) => {
                 let jvm = v.jvm_args.join(" ");
-                *self.values.borrow_mut() = Some(v);
+                *self.values.borrow_mut() = Some(v.clone());
                 // Lo mostrado es lo del disco: no queda nada por reenviar.
                 self.dirty.set(Fields::NONE);
                 self.in_flight.borrow_mut().clear();
                 self.set_state(|st| st.set_jvm_args(jvm.into()));
+                // Lo que cambió la CLI llega también a la ventana, no solo al
+                // selector (con un guardado en curso no se llega aquí).
+                self.sync_outside(&v);
                 self.refresh_values();
             }
             Err(f) => {
