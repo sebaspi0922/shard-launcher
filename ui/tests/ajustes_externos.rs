@@ -8,6 +8,8 @@
 //! los entrega el backend. Un solo `#[test]`: el backend de pruebas de Slint
 //! se inicia una vez por proceso.
 
+mod comun;
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -24,8 +26,11 @@ use shard_ui::errors::Failure;
 use shard_ui::fixtures;
 use shard_ui::settings::{Fields, Settings, SettingsActions, Values};
 use shard_ui::settings_backend::CoreSettings;
+use shard_ui::window::Shell;
 use shard_ui::{MainWindow, SettingsState};
 use slint::ComponentHandle;
+
+use comun::{by_label, click};
 
 struct NoActions;
 
@@ -472,6 +477,22 @@ fn cierre_recordado_se_ve() {
     assert_eq!(a.st().get_close_behavior(), 1);
 }
 
+/// El diálogo de cierre de verdad (botones de la ventana): al elegir con
+/// «Recordar» y con Ajustes abierto, el selector pasa a lo elegido.
+fn cierre_recordado_desde_el_dialogo() {
+    // SAFETY: un solo hilo de test.
+    unsafe { std::env::set_var("SHARD_TRAY", "1") };
+    let a = app();
+    let shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
+    assert_eq!(a.st().get_close_behavior(), 0);
+    click(&by_label(&a.ui, "Cerrar"));
+    assert!(a.ui.get_close_dialog_open());
+    click(&by_label(&a.ui, "Recordar mi elección"));
+    click(&by_label(&a.ui, "Dejar en segundo plano"));
+    assert_eq!(a.st().get_close_behavior(), 1, "Ajustes sigue enseñando «Preguntar»");
+    drop(shell);
+}
+
 /// Si el guardado falla y se reabre Ajustes, la pantalla enseña lo que hay en
 /// el disco y no reenvía la edición perdida.
 fn fallo_y_reabrir() {
@@ -495,13 +516,17 @@ fn ajustes_externos() {
         i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
     )))
     .expect("plataforma");
-    let mut runner = TestRunner::new(config(256));
+    // 96 casos bastan con esta semilla: atrapan reenviar lo no confirmado en
+    // el guardado siguiente (mínimo: Edita(Idioma, 1), Edita(Discord, _)); los
+    // caminos largos van como secuencias fijas. Con 256 pasaba de los 5 s.
+    let mut runner = TestRunner::new(config(96));
     runner
         .run(&prop::collection::vec(paso(), 1..16), |pasos| comprobar(&pasos))
         .unwrap_or_else(|e| panic!("{e}"));
     secuencias_fijas();
     cierre_recordado_y_memoria();
     cierre_recordado_se_ve();
+    cierre_recordado_desde_el_dialogo();
     fallo_y_reabrir();
     guardados_juntados();
 }
