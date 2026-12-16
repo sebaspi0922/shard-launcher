@@ -1423,14 +1423,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             {
                 Ok(r) => r,
                 Err(e) => {
-                    if let Some(b) = backup {
-                        out.warn(format!(
-                            "actualización a medias; para volver atrás: \
-                             `shard backup restore {instance} {}`",
-                            b.id
-                        ));
-                        out.set_backup(b);
-                    }
+                    anotar_actualizacion_a_medias(out, &instance, backup);
                     return Err(e);
                 }
             };
@@ -2821,6 +2814,19 @@ fn print_import(report: &ImportReport, dry_run: bool) {
     }
 }
 
+/// `content updates --apply` falló: si ya había backup, lo deja en `out` (aviso
+/// con la orden para volver atrás, y `backup` en el JSON de error).
+fn anotar_actualizacion_a_medias(out: &Out, instance: &str, backup: Option<BackupEntry>) {
+    if let Some(b) = backup {
+        out.warn(format!(
+            "actualización a medias; para volver atrás: \
+             `shard backup restore {instance} {}`",
+            b.id
+        ));
+        out.set_backup(b);
+    }
+}
+
 /// Salida de la CLI. Con `--json`, los avisos de la orden viajan dentro del
 /// objeto resultado (`warnings`); ver docs/cli-json.md.
 struct Out {
@@ -3528,6 +3534,86 @@ mod tests {
         assert_eq!(fmt_bytes(12), "12 B");
         assert_eq!(fmt_bytes(1536), "1.5 KB");
         assert_eq!(fmt_bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
+    }
+
+    /// Si `content updates --apply` falla tras el backup previo, el JSON de error
+    /// lo trae (`backup.id`) y avisa de cómo volver atrás.
+    mod actualizacion_a_medias_propiedades {
+        use super::*;
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        fn config() -> ProptestConfig {
+            Config {
+                cases: 256,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
+        }
+
+        fn backup(id: String, automatic: bool) -> BackupEntry {
+            BackupEntry {
+                id,
+                created_at: 1,
+                size_bytes: 0,
+                pinned: false,
+                label: None,
+                automatic,
+            }
+        }
+
+        /// Errores que `apply_updates` puede devolver a mitad (red, disco, hash).
+        fn error(n: u8) -> Error {
+            match n % 3 {
+                0 => Error::Offline { url: "x".into() },
+                1 => Error::HttpStatus {
+                    status: 503,
+                    url: "https://api.modrinth.com/v2/x".into(),
+                },
+                _ => Error::HashMismatch {
+                    url: "x".into(),
+                    expected: "a".into(),
+                    actual: "b".into(),
+                },
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn con_backup_el_error_lo_trae_y_avisa(
+                instancia in "[a-z0-9][a-z0-9_.-]{0,15}",
+                id in "backup-[0-9]{1,10}",
+                automatic in any::<bool>(),
+                n in any::<u8>(),
+            ) {
+                let out = Out::new(true);
+                anotar_actualizacion_a_medias(&out, &instancia, Some(backup(id.clone(), automatic)));
+                let e = error(n);
+                let body = error_json(&e, &out);
+                prop_assert_eq!(body["backup"]["id"].as_str(), Some(id.as_str()));
+                prop_assert_eq!(body["exit_code"].as_u64(), Some(u64::from(exit_code(&e))));
+                let avisos = body["warnings"].as_array().expect("falta warnings");
+                prop_assert_eq!(avisos.len(), 1);
+                let aviso = avisos[0].as_str().unwrap();
+                let orden = format!("shard backup restore {instancia} {id}");
+                prop_assert!(aviso.contains(&orden), "{} no contiene {}", aviso, orden);
+            }
+
+            #[test]
+            fn sin_backup_el_error_no_trae_backup_ni_avisos(
+                instancia in "[a-z0-9][a-z0-9_.-]{0,15}",
+                n in any::<u8>(),
+            ) {
+                let out = Out::new(true);
+                anotar_actualizacion_a_medias(&out, &instancia, None);
+                let body = error_json(&error(n), &out);
+                prop_assert!(body.get("backup").is_none());
+                prop_assert!(body.get("warnings").is_none());
+            }
+        }
     }
 
     /// `newer_than` compara versiones numéricas como tuplas y nunca da `true`
