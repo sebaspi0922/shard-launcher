@@ -377,6 +377,29 @@ pub(crate) fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion>
     })
 }
 
+/// Qué ofrecer al actualizar `instalada`: `ultima` (lo que Modrinth da como más
+/// nuevo) si su canal es igual o más estable; si no, la más nueva de `todas`
+/// con un canal así que además sea posterior a la instalada. Nunca se baja de
+/// canal (release > beta > alpha).
+pub(crate) fn elegir_actualizacion(
+    instalada: &ContentVersion,
+    ultima: ContentVersion,
+    todas: Vec<ContentVersion>,
+) -> Option<ContentVersion> {
+    let minimo = instalada.release.rank();
+    if ultima.release.rank() >= minimo {
+        return Some(ultima);
+    }
+    todas
+        .into_iter()
+        .filter(|v| {
+            v.release.rank() >= minimo
+                && v.id != instalada.id
+                && v.date_published > instalada.date_published
+        })
+        .max_by(|a, b| a.date_published.cmp(&b.date_published))
+}
+
 // Fachada con nombres planos para la CLI y el puente de Flutter.
 impl Core {
     pub async fn search_content(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
