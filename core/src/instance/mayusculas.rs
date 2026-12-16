@@ -317,7 +317,14 @@ async fn el_id_es_siempre_el_nombre_de_una_carpeta() {
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    for q in ["mundo", "MUNDO", "mundo.", "mundo ", "caf\u{e9}", "cafe\u{301}"] {
+    for q in [
+        "mundo",
+        "MUNDO",
+        "mundo.",
+        "mundo ",
+        "caf\u{e9}",
+        "cafe\u{301}",
+    ] {
         if let Ok(i) = core.get_instance(q).await {
             assert!(carpetas.contains(&i.id), "{q:?} -> {:?}", i.id);
         }
@@ -341,4 +348,36 @@ async fn en_windows_un_punto_final_no_es_otro_id() {
         assert!(core.delete_instance(q).await.is_err(), "{q:?}");
     }
     assert_eq!(core.list_instances().await.unwrap().len(), 1);
+}
+
+/// Recuperar `SURVIVAL` de la papelera y crear «Survival» a la vez, en hilos distintos:
+/// una de las dos gana y la otra ve su carpeta (crear da el error, recuperar toma
+/// `SURVIVAL-2`). Nunca quedan `SURVIVAL` y `survival` a la vez.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recuperar_y_crear_a_la_vez_no_dejan_dos_variantes() {
+    for _ in 0..40 {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = abrir(tmp.path()).await;
+        assert!(a_mano(&core, "SURVIVAL"));
+        let t = core.delete_instance("SURVIVAL").await.unwrap();
+        let (r, c) = tokio::join!(
+            core.restore_instance(&t.trash_id),
+            core.create_instance(NewInstance {
+                name: "Survival".into(),
+                game: juego(),
+            }),
+        );
+        let r = r.unwrap();
+        if let Err(e) = &c {
+            assert_eq!(e.kind(), "instance_id_case_conflict", "{e}");
+        }
+        let lista = core.list_instances().await.unwrap();
+        assert_eq!(
+            case_conflicts(&lista),
+            Vec::<Vec<String>>::new(),
+            "recuperada {:?}, creada {:?}",
+            r.id,
+            c.map(|i| i.id)
+        );
+    }
 }

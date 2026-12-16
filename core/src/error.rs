@@ -78,14 +78,13 @@ pub enum Error {
     /// de una carpeta de `instances` (con instancia o sin ella): en Windows y macOS serían
     /// la misma carpeta.
     #[error(
-        "ya hay una carpeta {existing} en instances, que solo se diferencia de {id} en las \
-         mayúsculas: en Windows y macOS serían la misma carpeta; usa otro nombre o cambia el \
-         nombre de esa carpeta"
+        "ya hay {existing} en instances, que solo se diferencia de {id} en las mayúsculas: en \
+         Windows y macOS serían el mismo nombre; usa otro nombre o cambia el de {existing}"
     )]
     InstanceIdCaseConflict {
         /// El id que se iba a usar.
         id: String,
-        /// El nombre de la carpeta que ya está en `instances`.
+        /// El nombre que ya está en `instances` (casi siempre una carpeta; puede ser un archivo).
         existing: String,
     },
 

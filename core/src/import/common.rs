@@ -243,25 +243,6 @@ pub(crate) fn alloc_id(
     }
 }
 
-/// `alloc_id` para los importadores de varias instancias (Prism, Roxy): si el id choca en
-/// mayúsculas con una carpeta de `instances`, `Ok(Err(motivo))` para saltar solo esa
-/// instancia y seguir con las demás (el usuario no eligió el nombre: tiene que cambiar el de
-/// la carpeta que ya está).
-pub(crate) fn alloc_id_o_saltar(
-    paths: &Paths,
-    base: &str,
-    reserved: &mut HashSet<String>,
-) -> Result<std::result::Result<String, String>> {
-    match alloc_id(paths, base, reserved) {
-        Ok(id) => Ok(Ok(id)),
-        Err(Error::InstanceIdCaseConflict { id, existing }) => Ok(Err(format!(
-            "su id {id} solo se diferencia en las mayúsculas de la carpeta {existing} de \
-             instances (en Windows y macOS serían la misma); cambia el nombre de esa carpeta"
-        ))),
-        Err(e) => Err(e),
-    }
-}
-
 /// Argumentos de JVM en lista, sin `-Xmx`/`-Xms` (los pone la memoria).
 /// En blanco = `None` (valor global).
 pub(crate) fn split_jvm_args(args: &str) -> Option<Vec<String>> {

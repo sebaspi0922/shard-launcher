@@ -1,8 +1,7 @@
-//! Una instancia cuyo id solo se diferencia en mayúsculas de una carpeta que ya está en
-//! `instances/` no se importa, también en `--dry-run`: Prism y Roxy la saltan con el motivo
-//! e importan las demás; `.minecraft` (una sola, con `--name`) da `instance_id_case_conflict`
-//! y no copia nada. La propiedad con pares de ids está en `instance/mayusculas.rs`; aquí se
-//! ve cómo llega por la API de cada uno.
+//! Cada importador (Prism, Roxy y `.minecraft`) rechaza con `instance_id_case_conflict` una
+//! instancia cuyo id solo se diferencia en mayúsculas de una que ya está en `instances/`,
+//! también en `--dry-run`, y no copia nada. La propiedad con pares de ids está en
+//! `instance/mayusculas.rs`; aquí se ve que el error llega por la API de cada uno.
 
 use std::fs;
 use std::path::Path;
@@ -38,44 +37,6 @@ fn mundo_a_mano(core: &Core) {
     );
 }
 
-/// Ids de `instances/`, ordenados.
-async fn ids(core: &Core) -> Vec<String> {
-    let mut ids: Vec<String> = core
-        .list_instances()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|i| i.id)
-        .collect();
-    ids.sort();
-    ids
-}
-
-/// Prism y Roxy: «Mundo» sale saltada con un motivo que nombra los dos ids y la carpeta
-/// que hay que renombrar; «Otra» se importa (en `dry_run`, solo se planea).
-async fn comprobar_saltada(
-    core: &Core,
-    dry_run: bool,
-    planeadas: Vec<(String, String, Option<String>)>,
-    importadas: Vec<String>,
-) {
-    let mundo = planeadas.iter().find(|p| p.0 == "Mundo").expect("Mundo en el plan");
-    let motivo = mundo.2.as_deref().expect("Mundo saltada");
-    assert!(motivo.contains("mundo") && motivo.contains("MUNDO"), "{motivo}");
-    assert!(motivo.contains("cambia el nombre de esa carpeta"), "{motivo}");
-    let otra = planeadas.iter().find(|p| p.0 == "Otra").expect("Otra en el plan");
-    assert_eq!((otra.1.as_str(), otra.2.as_deref()), ("otra", None));
-    if dry_run {
-        assert!(importadas.is_empty());
-        assert_eq!(ids(core).await, ["MUNDO"]);
-    } else {
-        assert_eq!(importadas, ["otra"]);
-        assert_eq!(ids(core).await, ["MUNDO", "otra"]);
-    }
-    let lista = core.list_instances().await.unwrap();
-    assert!(crate::instance::case_conflicts(&lista).is_empty());
-}
-
 /// Error propio con los dos ids, y en `instances/` sigue solo la hecha a mano.
 async fn comprobar<T: std::fmt::Debug>(core: &Core, r: crate::Result<T>) {
     match r {
@@ -97,15 +58,13 @@ async fn comprobar<T: std::fmt::Debug>(core: &Core, r: crate::Result<T>) {
 #[tokio::test]
 async fn prism() {
     let tmp = tempfile::tempdir().unwrap();
-    for nombre in ["Mundo", "Otra"] {
-        let src = tmp.path().join("prism/instances").join(nombre);
-        escribir(&src.join("instance.cfg"), &format!("name={nombre}\n"));
-        escribir(
-            &src.join("mmc-pack.json"),
-            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}],"formatVersion":1}"#,
-        );
-        escribir(&src.join(".minecraft/options.txt"), "fov:70");
-    }
+    let src = tmp.path().join("prism/instances/Mundo");
+    escribir(&src.join("instance.cfg"), "name=Mundo\n");
+    escribir(
+        &src.join("mmc-pack.json"),
+        r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}],"formatVersion":1}"#,
+    );
+    escribir(&src.join(".minecraft/options.txt"), "fov:70");
     let core = abrir(&tmp.path().join("data")).await;
     mundo_a_mano(&core);
     for dry_run in [true, false] {
@@ -115,9 +74,7 @@ async fn prism() {
             dry_run,
             force: false,
         };
-        let r = core.import_prism(&opts).await.unwrap();
-        let planeadas = r.instances.into_iter().map(|p| (p.name, p.new_id, p.skipped_reason));
-        comprobar_saltada(&core, dry_run, planeadas.collect(), r.imported).await;
+        comprobar(&core, core.import_prism(&opts).await).await;
     }
 }
 
@@ -125,16 +82,12 @@ async fn prism() {
 async fn roxy() {
     let tmp = tempfile::tempdir().unwrap();
     let roxy = tmp.path().join(".roxy");
-    for (carpeta, nombre) in [("mundo-1700000000", "Mundo"), ("otra-1700000001", "Otra")] {
-        let dir = roxy.join("game/accounts/acc/instances").join(carpeta);
-        escribir(
-            &dir.join("instance.json"),
-            &format!(
-                r#"{{"id":"{carpeta}","name":"{nombre}","mcVersion":"1.20.1","loaderType":"fabric","loaderVersion":"0.15.0"}}"#
-            ),
-        );
-        escribir(&dir.join("options.txt"), "fov:70");
-    }
+    let dir = roxy.join("game/accounts/acc/instances/mundo-1700000000");
+    escribir(
+        &dir.join("instance.json"),
+        r#"{"id":"mundo-1700000000","name":"Mundo","mcVersion":"1.20.1","loaderType":"fabric","loaderVersion":"0.15.0"}"#,
+    );
+    escribir(&dir.join("options.txt"), "fov:70");
     let core = abrir(&tmp.path().join("data")).await;
     mundo_a_mano(&core);
     for dry_run in [true, false] {
@@ -144,11 +97,7 @@ async fn roxy() {
             dry_run,
             ..RoxyImportOptions::default()
         };
-        // El plan es el mismo con y sin `dry_run`: se mira en `plan_roxy_import`.
-        let plan = core.plan_roxy_import(&opts).await.unwrap();
-        let r = core.import_roxy(&opts).await.unwrap();
-        let planeadas = plan.instances.into_iter().map(|p| (p.name, p.new_id, p.skipped_reason));
-        comprobar_saltada(&core, dry_run, planeadas.collect(), r.imported).await;
+        comprobar(&core, core.import_roxy(&opts).await).await;
     }
 }
 

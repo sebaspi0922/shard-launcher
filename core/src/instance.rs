@@ -578,6 +578,9 @@ impl Core {
             extra: Default::default(),
         };
         let base = slugify(name);
+        // En fila con importar y recuperar: si no, mirar las mayúsculas y reservar la carpeta
+        // no van juntos, y crear «Survival» mientras se recupera `SURVIVAL` dejaba las dos.
+        let _guard = self.inner.instances_lock.lock().await;
         self.sin_choque_de_mayusculas(&base).await?;
         let mut n = 1;
         loop {
@@ -619,7 +622,27 @@ impl Core {
         // versión guarda el archivo entero con los campos que conoce, y eso es una decisión
         // consciente, no un descuido.
         instance.schema = instance.schema.max(INSTANCE_SCHEMA);
-        self.save_instance(&instance).await?;
+        // Si la carpeta es un enlace, el JSON es el de la carpeta a la que apunta (otra
+        // instancia): se guarda con el id que ya tenía, no con el del enlace.
+        let dir = self.instance_dir(&instance.id)?;
+        let es_enlace = tokio::fs::symlink_metadata(&dir)
+            .await
+            .map_err(|e| Error::io(&dir, e))?
+            .file_type()
+            .is_symlink();
+        if es_enlace {
+            let json = dir.join("instance.json");
+            let mut guardada = instance.clone();
+            if let Some(id) = read_json::<serde_json::Value>(&json)
+                .await?
+                .and_then(|v| v.get("id")?.as_str().map(str::to_owned))
+            {
+                guardada.id = id;
+            }
+            write_json(&json, &guardada).await?;
+        } else {
+            self.save_instance(&instance).await?;
+        }
         Ok(instance)
     }
 
@@ -2109,6 +2132,30 @@ mod tests {
         assert!(std::fs::symlink_metadata(instances.join("alias")).is_err());
         assert_eq!(carpetas(&core), ["survival"]);
         assert_eq!(core.get_instance("survival").await.unwrap().id, "survival");
+        comprobar_ids(&core).await;
+    }
+
+    /// Actualizar por un enlace cambia los datos (son los mismos) pero no escribe el id
+    /// del enlace en el JSON de la original: sigue con `"id": "survival"`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn actualizar_por_un_enlace_no_cambia_el_id_de_la_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        std::os::unix::fs::symlink("survival", instances.join("alias")).unwrap();
+        let r = core
+            .update_instance("alias", |i| i.name = "Otro nombre".into())
+            .await
+            .unwrap();
+        assert_eq!(r.id, "alias");
+        let json: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(instances.join("survival/instance.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(json["id"], "survival");
+        assert_eq!(json["name"], "Otro nombre");
         comprobar_ids(&core).await;
     }
 
