@@ -85,6 +85,20 @@ fn fallo_y_volver_a_elegir_pide_otra_vez() {
     assert!(p.requests().is_empty(), "ya está pidiéndose");
 }
 
+/// «Con snapshots» es la vía de `on_snapshots`: cambiar el interruptor y
+/// volver, con la lista fallida, la pide otra vez sin tocar versión ni loader.
+#[test]
+fn fallo_y_volver_a_cambiar_snapshots_pide_otra_vez() {
+    let mut p = Picker::new(None, "vanilla", None);
+    p.set_snapshots(true);
+    p.requests();
+    p.set_versions(true, Err(fallo()));
+    assert!(p.requests().is_empty(), "sin acción del usuario no se insiste");
+    p.set_snapshots(false);
+    p.set_snapshots(true);
+    assert_eq!(p.requests(), [Request::Versions { snapshots: true }]);
+}
+
 proptest! {
     #![proptest_config(config(200))]
 
