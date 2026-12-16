@@ -1,4 +1,4 @@
-//! SHA-1 de los archivos de contenido instalados, con caché en memoria.
+//! SHA-1 de los archivos de contenido instalados, con caché en memoria y en disco.
 //!
 //! Abrir la pestaña Contenido pide el SHA-1 de cada jar (iconos, versiones
 //! nuevas) y hasta ahora se releía todo en cada apertura. Aquí se recuerda el
@@ -25,19 +25,33 @@
 //! un fallo así no quede guardado, [`Core::sha1_fresco`] lee siempre del disco
 //! (identificar archivos lo usa, porque persiste el hash en `content.json`).
 //! Lo normal, copiar o actualizar un jar, cambia al menos la fecha.
+//!
+//! Lo recordado también se guarda en `<datos>/cache/content-hashes.json` (con
+//! el mismo sello de cada archivo) para que la primera apertura de Contenido
+//! tras arrancar la app no relea los jars que no cambiaron: se carga la
+//! primera vez que se pide un hash y se escribe en segundo plano, de forma
+//! atómica, sin hacer esperar a quien pide. Un archivo ausente, corrupto, de
+//! otro formato o con entradas mal formadas solo hace que se calcule como
+//! antes, sin error. Entre sesiones el límite de Windows de arriba pesa algo
+//! más (la app cerrada es tiempo en que se pueden cambiar jars sin que nadie
+//! los mire), pero lo que sale de aquí solo busca iconos y versiones nuevas:
+//! lo que guarda `content.json` se lee siempre de disco ([`Core::sha1_fresco`]).
+//! Si dos procesos escriben a la vez gana el último; lo perdido se recalcula.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tokio::sync::{OnceCell, Semaphore};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Notify, OnceCell, Semaphore};
 use tokio::task::JoinSet;
 
 use super::manage::{InstalledContent, disk_path};
 use crate::Result;
 use crate::download::sha1_file;
-use crate::fsutil::blocking;
+use crate::fsutil::{blocking, write_atomic_std};
 use crate::launcher::Core;
 
 /// Un archivo tocado hace menos de esto no se guarda en la caché.
@@ -110,6 +124,103 @@ fn fecha_estable(mtime_ns: u128, ahora_ns: u128) -> bool {
         .is_some_and(|edad| edad >= MARGEN_RECIENTE.as_nanos())
 }
 
+/// Versión del formato de `content-hashes.json`; otra se ignora.
+const VERSION_ARCHIVO: u32 = 1;
+
+/// Contenido de `content-hashes.json`.
+#[derive(Serialize, Deserialize)]
+struct Archivo {
+    version: u32,
+    entradas: Vec<Entrada>,
+}
+
+/// Un archivo recordado, tal como va a disco.
+#[derive(Serialize, Deserialize)]
+struct Entrada {
+    ruta: String,
+    len: u64,
+    mtime_ns: u128,
+    #[serde(default)]
+    inodo: Option<u64>,
+    #[serde(default)]
+    cambio_ns: Option<u128>,
+    sha1: String,
+}
+
+impl Entrada {
+    /// `None` si la ruta no es UTF-8 (no se guarda; se recalculará).
+    fn de(sello: &Sello, sha1: &str) -> Option<Self> {
+        Some(Self {
+            ruta: sello.ruta.to_str()?.to_owned(),
+            len: sello.len,
+            mtime_ns: sello.mtime_ns,
+            inodo: sello.inodo,
+            cambio_ns: sello.cambio_ns,
+            sha1: sha1.to_owned(),
+        })
+    }
+
+    /// `None` si el hash no tiene el aspecto de un SHA-1.
+    fn a_sello(self) -> Option<(Sello, String)> {
+        let valido = self.sha1.len() == 40 && self.sha1.bytes().all(|b| b.is_ascii_hexdigit());
+        valido.then(|| {
+            let sello = Sello {
+                ruta: PathBuf::from(self.ruta),
+                len: self.len,
+                mtime_ns: self.mtime_ns,
+                inodo: self.inodo,
+                cambio_ns: self.cambio_ns,
+            };
+            (sello, self.sha1.to_ascii_lowercase())
+        })
+    }
+}
+
+/// Lo que dejó una sesión anterior; vacío si no hay archivo o no sirve.
+fn leer_archivo(ruta: &Path) -> Vec<(Sello, String)> {
+    let bytes = match std::fs::read(ruta) {
+        Ok(b) => b,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::debug!(error = %e, "no se pudo leer la caché de SHA-1");
+            }
+            return Vec::new();
+        }
+    };
+    match serde_json::from_slice::<Archivo>(&bytes) {
+        Ok(a) if a.version == VERSION_ARCHIVO => a
+            .entradas
+            .into_iter()
+            .take(MAX_ENTRADAS)
+            .filter_map(Entrada::a_sello)
+            .collect(),
+        Ok(a) => {
+            tracing::debug!(version = a.version, "caché de SHA-1 de otra versión");
+            Vec::new()
+        }
+        Err(e) => {
+            tracing::debug!(error = %e, "caché de SHA-1 ilegible");
+            Vec::new()
+        }
+    }
+}
+
+/// El archivo de la caché con lo recordado, sin lo que ya no existe (las
+/// instancias borradas no dejan basura para siempre) y en orden estable.
+fn serializar(recordado: Vec<(Sello, String)>) -> Result<Vec<u8>> {
+    let mut entradas: Vec<Entrada> = recordado
+        .iter()
+        .filter(|(s, _)| std::fs::symlink_metadata(&s.ruta).is_ok())
+        .filter_map(|(s, h)| Entrada::de(s, h))
+        .collect();
+    entradas.sort_by(|a, b| a.ruta.cmp(&b.ruta));
+    let archivo = Archivo {
+        version: VERSION_ARCHIVO,
+        entradas,
+    };
+    serde_json::to_vec(&archivo).map_err(|e| crate::Error::json("content-hashes.json", e))
+}
+
 /// Una lectura en curso, a la que se suman los que piden el mismo archivo.
 type Celda = Arc<OnceCell<Option<String>>>;
 
@@ -122,6 +233,16 @@ pub(crate) struct HashCache {
     en_curso: std::sync::Mutex<HashMap<PathBuf, (Sello, Celda)>>,
     /// Lecturas simultáneas, para todas las peticiones juntas.
     permisos: Semaphore,
+    /// `<datos>/cache/content-hashes.json`.
+    archivo: PathBuf,
+    /// Se carga de disco una sola vez, al primer uso.
+    cargado: OnceCell<()>,
+    /// Hay algo nuevo que escribir.
+    sucio: std::sync::atomic::AtomicBool,
+    /// Hay una tarea escribiendo (a lo sumo una); se mira junto con `sucio`.
+    escribiendo: std::sync::Mutex<bool>,
+    /// Avisa de que la tarea de escritura terminó (para las pruebas).
+    reposo: Notify,
     /// Archivos leídos de verdad (para comprobar en las pruebas que no se repiten).
     #[cfg(test)]
     leidos: std::sync::atomic::AtomicUsize,
@@ -131,8 +252,9 @@ pub(crate) struct HashCache {
     adelanto_ns: std::sync::atomic::AtomicU64,
 }
 
-impl Default for HashCache {
-    fn default() -> Self {
+impl HashCache {
+    /// Caché vacía que guarda lo recordado en `archivo`.
+    pub(crate) fn new(archivo: PathBuf) -> Self {
         Self {
             hashes: std::sync::Mutex::default(),
             en_curso: std::sync::Mutex::default(),
@@ -141,11 +263,26 @@ impl Default for HashCache {
                     .map_or(4, usize::from)
                     .min(MAX_PARALELO),
             ),
+            archivo,
+            cargado: OnceCell::new(),
+            sucio: std::sync::atomic::AtomicBool::new(false),
+            escribiendo: std::sync::Mutex::new(false),
+            reposo: Notify::new(),
             #[cfg(test)]
             leidos: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             adelanto_ns: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+}
+
+/// Al terminar la tarea de escritura (o cancelarse) deja de contar como activa.
+struct FinEscritura<'a>(&'a HashCache);
+
+impl Drop for FinEscritura<'_> {
+    fn drop(&mut self) {
+        *self.0.escribiendo.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.0.reposo.notify_waiters();
     }
 }
 
@@ -210,10 +347,91 @@ impl HashCache {
 
     fn guardar(&self, sello: Sello, hash: String) {
         let mut hashes = self.hashes.lock().unwrap_or_else(|e| e.into_inner());
+        if hashes
+            .get(&sello.ruta)
+            .is_some_and(|(s, h)| *s == sello && *h == hash)
+        {
+            return;
+        }
         if hashes.len() >= MAX_ENTRADAS {
             hashes.clear();
         }
         hashes.insert(sello.ruta.clone(), (sello, hash));
+        self.sucio.store(true, Ordering::SeqCst);
+    }
+
+    /// Suma a lo recordado lo que dejó una sesión anterior (una sola vez). Lo
+    /// que ya se calculó en esta manda sobre lo de disco.
+    async fn cargar(&self) {
+        self.cargado
+            .get_or_init(|| async {
+                let archivo = self.archivo.clone();
+                let leidas = blocking(move || Ok(leer_archivo(&archivo)))
+                    .await
+                    .unwrap_or_default();
+                let mut hashes = self.hashes.lock().unwrap_or_else(|e| e.into_inner());
+                for (sello, hash) in leidas {
+                    hashes.entry(sello.ruta.clone()).or_insert((sello, hash));
+                }
+            })
+            .await;
+    }
+
+    /// Escribe lo recordado mientras haya algo nuevo; la llama la única tarea
+    /// de escritura (ver [`Core::programar_escritura`]).
+    async fn escribir_pendiente(&self) {
+        // Si la tarea se cancela (el runtime se cierra) no se queda "escribiendo".
+        let _fin = FinEscritura(self);
+        loop {
+            {
+                let mut escribiendo = self.escribiendo.lock().unwrap_or_else(|e| e.into_inner());
+                if !self.sucio.swap(false, Ordering::SeqCst) {
+                    *escribiendo = false;
+                    return;
+                }
+            }
+            let recordado: Vec<(Sello, String)> = self
+                .hashes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .cloned()
+                .collect();
+            let archivo = self.archivo.clone();
+            // Todo en un solo hilo bloqueante: una vez empezada la escritura no
+            // la corta el cierre del runtime y no queda un temporal suelto.
+            let hecho = blocking(move || {
+                let bytes = serializar(recordado)?;
+                // Solo `cache/`: si la carpeta de datos desapareció no se recrea entera.
+                if let Some(dir) = archivo.parent() {
+                    match std::fs::create_dir(dir) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(crate::Error::io(dir, e)),
+                    }
+                }
+                write_atomic_std(&archivo, &bytes)
+            })
+            .await;
+            if let Err(e) = hecho {
+                tracing::warn!(error = %e, "no se pudo guardar la caché de SHA-1");
+            }
+        }
+    }
+
+    /// Solo pruebas: espera a que termine la escritura en segundo plano.
+    #[cfg(test)]
+    pub(crate) async fn esperar_escritura(&self) {
+        loop {
+            let aviso = self.reposo.notified();
+            tokio::pin!(aviso);
+            aviso.as_mut().enable();
+            let activa = *self.escribiendo.lock().unwrap_or_else(|e| e.into_inner());
+            if !activa {
+                return;
+            }
+            aviso.await;
+        }
     }
 
     /// Se suma a la lectura en curso de este archivo o abre una nueva (y
@@ -308,8 +526,27 @@ impl Core {
         self.sha1_en_paralelo(paths, true).await
     }
 
+    /// Lanza (si no hay ya una) la tarea que guarda en disco lo recordado.
+    fn programar_escritura(&self) {
+        {
+            let mut escribiendo = self
+                .inner
+                .hashes
+                .escribiendo
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if *escribiendo {
+                return;
+            }
+            *escribiendo = true;
+        }
+        let core = self.clone();
+        tokio::spawn(async move { core.inner.hashes.escribir_pendiente().await });
+    }
+
     async fn sha1_en_paralelo(&self, paths: &[PathBuf], fresco: bool) -> Vec<Result<String>> {
         let cache = &self.inner.hashes;
+        cache.cargar().await;
 
         let mut out: Vec<Option<Result<String>>> = (0..paths.len()).map(|_| None).collect();
         let mut tareas = JoinSet::new();
@@ -343,6 +580,9 @@ impl Core {
             }
         }
         drop(tareas);
+        if cache.sucio.load(Ordering::SeqCst) {
+            self.programar_escritura();
+        }
 
         let mut resultado = Vec::with_capacity(paths.len());
         for (i, r) in out.into_iter().enumerate() {
@@ -860,6 +1100,239 @@ mod tests {
         assert!(detenida.await.unwrap()[0].is_ok());
     }
 
+    /// Un núcleo nuevo sobre los mismos datos, como al volver a abrir la app
+    /// (sin adelantar el reloj: lo que recuerda viene del disco). Antes espera
+    /// a que el anterior termine de escribir su caché.
+    async fn reiniciar(dir: &Path, antes: &Core) -> Core {
+        antes.inner.hashes.esperar_escritura().await;
+        crate::testutil::core(dir).await
+    }
+
+    fn archivo_de_hashes(dir: &Path) -> PathBuf {
+        dir.join("cache").join("content-hashes.json")
+    }
+
+    #[tokio::test]
+    async fn un_nucleo_nuevo_no_relee_lo_que_dejo_el_anterior() {
+        let dir = tempfile::tempdir().unwrap();
+        let viejo = core(dir.path()).await;
+        let (a, b) = (dir.path().join("a.jar"), dir.path().join("b.jar"));
+        escribir_viejo(&a, b"aaaa", 1);
+        escribir_viejo(&b, b"", 2);
+        let r = viejo.sha1_cached(&[a.clone(), b.clone()]).await;
+        assert_eq!(r[0].as_ref().unwrap(), &sha1_hex(b"aaaa"));
+        assert_eq!(leidos(&viejo), 2);
+
+        let nuevo = reiniciar(dir.path(), &viejo).await;
+        let r = nuevo.sha1_cached(&[b.clone(), a.clone()]).await;
+        assert_eq!(r[0].as_ref().unwrap(), &sha1_hex(b""));
+        assert_eq!(r[1].as_ref().unwrap(), &sha1_hex(b"aaaa"));
+        assert_eq!(leidos(&nuevo), 0, "sale de lo que dejó la sesión anterior");
+    }
+
+    #[tokio::test]
+    async fn tras_reiniciar_un_jar_cambiado_da_el_hash_nuevo() {
+        let dir = tempfile::tempdir().unwrap();
+        let viejo = core(dir.path()).await;
+        let (a, b, c) = (
+            dir.path().join("a.jar"),
+            dir.path().join("b.jar"),
+            dir.path().join("c.jar"),
+        );
+        for (ruta, datos) in [(&a, b"aaaa"), (&b, b"bbbb"), (&c, b"cccc")] {
+            escribir_viejo(ruta, datos, 5);
+        }
+        viejo.sha1_cached(&[a.clone(), b.clone(), c.clone()]).await;
+
+        let nuevo = reiniciar(dir.path(), &viejo).await;
+        // Mismo tamaño y otra fecha.
+        escribir_viejo(&a, b"AAAA", 6);
+        // Otro archivo con el mismo nombre, tamaño y fecha (como copiar con `cp -p`).
+        let otro = dir.path().join("otro.tmp");
+        escribir_viejo(&otro, b"BBBB", 5);
+        std::fs::rename(&otro, &b).unwrap();
+        let r = nuevo.sha1_cached(&[a.clone(), b.clone(), c.clone()]).await;
+        assert_eq!(r[0].as_ref().unwrap(), &sha1_hex(b"AAAA"));
+        assert_eq!(r[1].as_ref().unwrap(), &sha1_hex(b"BBBB"));
+        assert_eq!(r[2].as_ref().unwrap(), &sha1_hex(b"cccc"));
+        assert_eq!(leidos(&nuevo), 2, "solo se releen los que cambiaron");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tras_reiniciar_un_jar_reescrito_con_la_misma_fecha_da_el_hash_nuevo() {
+        // Mismo inodo, tamaño y fecha de modificación: solo la fecha de cambio
+        // del sistema de archivos lo delata.
+        let dir = tempfile::tempdir().unwrap();
+        let viejo = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        escribir_viejo(&a, b"aaaa", 5);
+        assert_eq!(uno(&viejo, &a).await.unwrap(), sha1_hex(b"aaaa"));
+
+        let nuevo = reiniciar(dir.path(), &viejo).await;
+        reescribir_en_el_sitio(&a, b"bbbb", fecha(5));
+        assert_eq!(uno(&nuevo, &a).await.unwrap(), sha1_hex(b"bbbb"));
+        assert_eq!(leidos(&nuevo), 1);
+    }
+
+    #[tokio::test]
+    async fn tras_reiniciar_un_archivo_borrado_da_el_error_de_siempre() {
+        let dir = tempfile::tempdir().unwrap();
+        let viejo = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        escribir_viejo(&a, b"aaaa", 5);
+        uno(&viejo, &a).await.unwrap();
+
+        let nuevo = reiniciar(dir.path(), &viejo).await;
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(
+            uno(&nuevo, &a).await.unwrap_err().to_string(),
+            sha1_file(&a).await.unwrap_err().to_string()
+        );
+        // Y si vuelve a existir, su hash de ahora.
+        escribir_viejo(&a, b"otra cosa", 9);
+        assert_eq!(uno(&nuevo, &a).await.unwrap(), sha1_hex(b"otra cosa"));
+    }
+
+    #[tokio::test]
+    async fn una_cache_en_disco_que_no_sirve_se_ignora_sin_error() {
+        /// Una entrada con el sello de verdad de `a` y ese hash.
+        fn con_hash(a: &Path, sha1: &str) -> Vec<u8> {
+            let entrada = Entrada::de(&Sello::de(a).unwrap(), sha1).unwrap();
+            let archivo = Archivo {
+                version: VERSION_ARCHIVO,
+                entradas: vec![entrada],
+            };
+            serde_json::to_vec(&archivo).unwrap()
+        }
+        type Casos = Vec<(&'static str, Box<dyn Fn(&Path) -> Vec<u8>>)>;
+        let casos: Casos = vec![
+            ("vacía", Box::new(|_| Vec::new())),
+            ("no es JSON", Box::new(|_| b"esto no es json".to_vec())),
+            ("bytes sueltos", Box::new(|_| vec![0xff, 0xfe, 0x00, 0x7b])),
+            (
+                "cortada",
+                Box::new(|_| br#"{"version":1,"entradas":[{"ruta":"#.to_vec()),
+            ),
+            (
+                "otro formato",
+                Box::new(|_| br#"["a.jar","b.jar"]"#.to_vec()),
+            ),
+            (
+                "otra versión",
+                Box::new(|_| br#"{"version":2,"entradas":[]}"#.to_vec()),
+            ),
+            ("sin entradas", Box::new(|_| br#"{"version":1}"#.to_vec())),
+            (
+                "hash que no es hexadecimal",
+                Box::new(|a| con_hash(a, &"z".repeat(40))),
+            ),
+            (
+                "hash de otro largo",
+                Box::new(|a| con_hash(a, &"a".repeat(39))),
+            ),
+        ];
+        for (nombre, contenido) in casos {
+            let dir = tempfile::tempdir().unwrap();
+            let a = dir.path().join("a.jar");
+            escribir_viejo(&a, b"aaaa", 5);
+            let archivo = archivo_de_hashes(dir.path());
+            std::fs::create_dir_all(archivo.parent().unwrap()).unwrap();
+            std::fs::write(&archivo, contenido(&a)).unwrap();
+            let core = core(dir.path()).await;
+            assert_eq!(
+                uno(&core, &a).await.unwrap(),
+                sha1_hex(b"aaaa"),
+                "caché {nombre}"
+            );
+            assert_eq!(leidos(&core), 1, "caché {nombre}");
+            // Y la que se escribe después ya sirve.
+            let nuevo = reiniciar(dir.path(), &core).await;
+            assert_eq!(uno(&nuevo, &a).await.unwrap(), sha1_hex(b"aaaa"));
+            assert_eq!(leidos(&nuevo), 0, "caché {nombre}: se rehízo");
+        }
+    }
+
+    #[tokio::test]
+    async fn una_carpeta_donde_va_la_cache_no_da_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(archivo_de_hashes(dir.path())).unwrap();
+        let core = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        escribir_viejo(&a, b"aaaa", 5);
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+        core.inner.hashes.esperar_escritura().await;
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+    }
+
+    #[tokio::test]
+    async fn la_cache_se_escribe_entera_sin_temporales_y_sin_archivos_borrados() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let (a, b) = (dir.path().join("a.jar"), dir.path().join("b.jar"));
+        escribir_viejo(&a, b"aaaa", 1);
+        escribir_viejo(&b, b"bbbb", 2);
+        core.sha1_cached(&[a.clone(), b.clone()]).await;
+        core.inner.hashes.esperar_escritura().await;
+
+        let archivo = archivo_de_hashes(dir.path());
+        let leer = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&archivo).unwrap()).unwrap()
+        };
+        assert_eq!(leer()["entradas"].as_array().unwrap().len(), 2);
+
+        // Un jar borrado y otro nuevo: la siguiente escritura ya no lleva el borrado.
+        std::fs::remove_file(&a).unwrap();
+        let c = dir.path().join("c.jar");
+        escribir_viejo(&c, b"cccc", 3);
+        core.sha1_cached(std::slice::from_ref(&c)).await;
+        core.inner.hashes.esperar_escritura().await;
+        let rutas: Vec<String> = leer()["entradas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["ruta"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(rutas.len(), 2, "{rutas:?}");
+        assert!(rutas.iter().all(|r| !r.ends_with("a.jar")), "{rutas:?}");
+
+        let sobran: Vec<_> = std::fs::read_dir(archivo.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "content-hashes.json")
+            .collect();
+        assert!(sobran.is_empty(), "temporales sin borrar: {sobran:?}");
+    }
+
+    #[tokio::test]
+    async fn lo_que_no_cambia_no_vuelve_a_escribir_la_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        escribir_viejo(&a, b"aaaa", 1);
+        uno(&core, &a).await.unwrap();
+        core.inner.hashes.esperar_escritura().await;
+        let archivo = archivo_de_hashes(dir.path());
+        std::fs::remove_file(&archivo).unwrap();
+        for _ in 0..3 {
+            uno(&core, &a).await.unwrap();
+        }
+        core.inner.hashes.esperar_escritura().await;
+        assert!(!archivo.exists(), "nada nuevo que guardar");
+    }
+
+    #[tokio::test]
+    async fn un_archivo_reciente_no_se_guarda_en_disco() {
+        // Sin adelantar el reloj: el jar es de ahora y no se recuerda (ni en disco).
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        std::fs::write(&a, b"aaaa").unwrap();
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+        core.inner.hashes.esperar_escritura().await;
+        assert!(!archivo_de_hashes(dir.path()).exists());
+    }
+
     #[derive(Debug, Clone)]
     enum Op {
         /// Escribe `datos` en el sitio.
@@ -874,6 +1347,8 @@ mod tests {
         },
         Borrar(usize),
         Consultar,
+        /// Cierra y vuelve a abrir el núcleo (la caché pasa por el disco).
+        Reiniciar,
     }
 
     fn op() -> impl Strategy<Value = Op> {
@@ -885,11 +1360,13 @@ mod tests {
             2 => (0..3usize, datos).prop_map(|(archivo, datos)| Op::Reemplazar { archivo, datos }),
             1 => (0..3usize).prop_map(Op::Borrar),
             4 => Just(Op::Consultar),
+            1 => Just(Op::Reiniciar),
         ]
     }
 
-    /// Con cualquier secuencia de escribir, reemplazar, borrar y consultar, el
-    /// hash que se da es siempre el del contenido que hay en ese momento.
+    /// Con cualquier secuencia de escribir, reemplazar, borrar, consultar y
+    /// reiniciar el núcleo, el hash que se da es siempre el del contenido que
+    /// hay en ese momento.
     #[test]
     fn el_hash_es_siempre_el_del_contenido_actual() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -897,7 +1374,7 @@ mod tests {
             .build()
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let core = rt.block_on(core(dir.path()));
+        let core = std::cell::RefCell::new(rt.block_on(core(dir.path())));
         let caso = std::cell::Cell::new(0u32);
         TestRunner::new(config(96))
             .run(&prop::collection::vec(op(), 1..24), |ops| {
@@ -928,9 +1405,15 @@ mod tests {
                             let _ = std::fs::remove_file(ruta(archivo));
                             modelo[archivo] = None;
                         }
+                        Op::Reiniciar => {
+                            // Con el reloj adelantado, como el resto de estas pruebas.
+                            rt.block_on(core.borrow().inner.hashes.esperar_escritura());
+                            let nuevo = rt.block_on(self::core(dir.path()));
+                            *core.borrow_mut() = nuevo;
+                        }
                         Op::Consultar => {
                             let rutas: Vec<PathBuf> = (0..3).map(ruta).collect();
-                            let r = rt.block_on(core.sha1_cached(&rutas));
+                            let r = rt.block_on(core.borrow().sha1_cached(&rutas));
                             for (a, r) in r.into_iter().enumerate() {
                                 match (&modelo[a], r) {
                                     (Some(d), Ok(h)) => prop_assert_eq!(h, sha1_hex(d)),

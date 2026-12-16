@@ -28,6 +28,26 @@ fn reloj_adelantado(env: &Env) {
         .adelantar_reloj(Duration::from_secs(3600));
 }
 
+/// Cierra el núcleo y abre otro sobre los mismos datos, como al reiniciar la
+/// app: lo que recordaba de los jars solo puede venir de lo que dejó en disco.
+async fn reiniciar(env: &Env) -> Content {
+    env.core.inner.hashes.esperar_escritura().await;
+    let core = Core::open(Options {
+        data_dir: Some(env.dir.path().to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        retry: Some(fast_retry()),
+        ..Options::default()
+    })
+    .await
+    .unwrap();
+    core.content()
+        .with_endpoints(ContentEndpoints {
+            modrinth: format!("{}/v2", env.server.uri()),
+            curseforge: format!("{}/cf/v1", env.server.uri()),
+        })
+        .with_extra_download_hosts(vec!["127.0.0.1".into()])
+}
+
 /// Los SHA-1 que se han mandado a Modrinth en cada petición `POST` a `ruta`.
 async fn pedidos(env: &Env, ruta: &str) -> Vec<Vec<String>> {
     env.server
@@ -204,5 +224,92 @@ async fn identificar_no_guarda_un_hash_viejo_de_la_caché() {
     assert_eq!(
         pedidos(&env, "/v2/version_files").await,
         [vec![sha1_hex(b"hecho a mano")]]
+    );
+}
+
+#[tokio::test]
+async fn tras_reiniciar_las_versiones_nuevas_piden_el_hash_del_jar_de_ahora() {
+    let env = env().await;
+    reloj_adelantado(&env);
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    responder_vacio(&env, "/v2/version_files/update").await;
+    let mut index = ContentIndex::default();
+    for file in ["a.jar", "b.jar", "c.jar"] {
+        index.upsert(ContentFile {
+            kind: "mod".into(),
+            file: file.into(),
+            enabled: true,
+            source: "modrinth".into(),
+            project_id: Some("A".into()),
+            project_name: None,
+            version_id: None,
+            version_number: None,
+            sha1: None,
+            url: None,
+            category: None,
+        });
+    }
+    let ruta = env
+        .core
+        .instance_dir(&inst.id)
+        .unwrap()
+        .join("content.json");
+    save_index(&ruta, &index).await.unwrap();
+
+    jar(&mods.join("a.jar"), b"aaaa", 3);
+    jar(&mods.join("b.jar"), b"bbbb", 3);
+    jar(&mods.join("c.jar"), b"cccc", 3);
+    env.content.check_updates(&inst.id).await.unwrap();
+
+    let content = reiniciar(&env).await;
+    // Sin tocar nada: los mismos hashes.
+    content.check_updates(&inst.id).await.unwrap();
+    // Uno cambia (mismo tamaño, otra fecha) y otro se reemplaza por otro
+    // archivo con el mismo tamaño y la misma fecha.
+    jar(&mods.join("a.jar"), b"AAAA", 2);
+    jar(&mods.join("nuevo.tmp"), b"BBBB", 3);
+    std::fs::rename(mods.join("nuevo.tmp"), mods.join("b.jar")).unwrap();
+    content.check_updates(&inst.id).await.unwrap();
+
+    let antes = vec![sha1_hex(b"aaaa"), sha1_hex(b"bbbb"), sha1_hex(b"cccc")];
+    let despues = vec![sha1_hex(b"AAAA"), sha1_hex(b"BBBB"), sha1_hex(b"cccc")];
+    assert_eq!(
+        pedidos(&env, "/v2/version_files/update").await,
+        [antes.clone(), antes, despues]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tras_reiniciar_los_iconos_notan_un_jar_reescrito_con_la_fecha_restaurada() {
+    // Mismo inodo, mismo tamaño y misma fecha de modificación (`cp -p`): solo
+    // cambia la fecha de cambio del sistema de archivos.
+    let env = env().await;
+    reloj_adelantado(&env);
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let ruta = game_dir(&env, &inst).join("mods").join("raro.jar");
+    responder_vacio(&env, "/v2/version_files").await;
+
+    jar(&ruta, b"version uno", 3);
+    env.content.icons(&inst.id).await.unwrap();
+    let fecha = std::fs::metadata(&ruta).unwrap().modified().unwrap();
+    let content = reiniciar(&env).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::write(&ruta, b"version dos").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&ruta)
+        .unwrap()
+        .set_modified(fecha)
+        .unwrap();
+    content.icons(&inst.id).await.unwrap();
+
+    assert_eq!(
+        pedidos(&env, "/v2/version_files").await,
+        [
+            vec![sha1_hex(b"version uno")],
+            vec![sha1_hex(b"version dos")]
+        ]
     );
 }
