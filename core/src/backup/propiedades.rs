@@ -235,7 +235,7 @@ mod enlaces {
         let estrategia = (
             arbol(),
             prop::collection::vec(arbol(), 1..4),
-            prop::collection::vec((0usize..64, destino(), any::<bool>()), 1..10),
+            prop::collection::vec((0usize..64, destino(), any::<bool>(), 0usize..4), 1..10),
         );
         TestRunner::new(config(96))
             .run(&estrategia, |(juego, externos, enlaces)| {
@@ -260,9 +260,21 @@ mod enlaces {
                 }
                 let todas: Vec<PathBuf> = dirs_game.iter().chain(&dirs_ext).cloned().collect();
                 let mut creados: Vec<PathBuf> = Vec::new();
-                for (n, (donde, dest, relativo)) in enlaces.iter().enumerate() {
+                for (n, (donde, dest, relativo, nombre)) in enlaces.iter().enumerate() {
                     let carpeta = &todas[donde % todas.len()];
-                    let sitio = carpeta.join(format!("lk{n}"));
+                    // Una de cada cuatro se llama como lo que el backup omite por el nombre
+                    // (`logs`, `crash-reports`, `*.tmp`); si el nombre ya existe, `lk{n}`.
+                    let sitio = match nombre {
+                        1 => carpeta.join("logs"),
+                        2 => carpeta.join("crash-reports"),
+                        3 => carpeta.join(format!("lk{n}.tmp")),
+                        _ => carpeta.join(format!("lk{n}")),
+                    };
+                    let sitio = if fs::symlink_metadata(&sitio).is_ok() {
+                        carpeta.join(format!("lk{n}"))
+                    } else {
+                        sitio
+                    };
                     let objetivo = match dest {
                         Destino::Dir(i) => todas[i % todas.len()].clone(),
                         Destino::Externo(i) => dirs_ext[i % dirs_ext.len()].clone(),
@@ -563,8 +575,12 @@ fn con_el_juego_abierto_todo_da_instance_running_y_no_cambia_nada() {
         .run(
             &prop::collection::vec(prop::sample::select(&OPS_ABIERTAS[..]), 1..6),
             |ops| {
-                let id = rt.block_on(instance(&core, "Abierta"));
-                let vecina = rt.block_on(instance(&core, "Vecina"));
+                // Un nombre distinto por caso: si una operación borrara la instancia, el
+                // id no se reutiliza y la partida falsa de este caso no afecta al siguiente.
+                partida.set(partida.get() + 1);
+                let juego = partida.get().to_string();
+                let id = rt.block_on(instance(&core, &format!("Abierta {juego}")));
+                let vecina = rt.block_on(instance(&core, &format!("Vecina {juego}")));
                 for i in [&id, &vecina] {
                     let mundo = core.instance_game_dir(i).unwrap().join("saves/Mundo");
                     fs::create_dir_all(&mundo).unwrap();
@@ -575,8 +591,6 @@ fn con_el_juego_abierto_todo_da_instance_running_y_no_cambia_nada() {
                 let backup = rt
                     .block_on(core.create_backup(&id, BackupRequest::default()))
                     .unwrap();
-                partida.set(partida.get() + 1);
-                let juego = partida.get().to_string();
                 core.inner.games.try_lock().unwrap().insert(
                     juego.parse().unwrap(),
                     GameInfo {

@@ -451,7 +451,8 @@ fn url() -> impl Strategy<Value = String> {
 
 /// El producto de 1 a 3 directorios, 1 o 2 nombres finales y 1 a 3 queries: con 2 o
 /// más directorios siempre hay URL con el mismo nombre final en carpetas distintas,
-/// y con 2 o más queries, URL que solo se distinguen por la query.
+/// y con 2 o más queries, URL que solo se distinguen por la query. Sin dos que
+/// acaben siendo la misma URL al normalizarla.
 fn urls() -> impl Strategy<Value = Vec<String>> {
     (
         prop::collection::btree_set(prop::sample::select(&DIRS[..]), 1..4),
@@ -460,10 +461,18 @@ fn urls() -> impl Strategy<Value = Vec<String>> {
     )
         .prop_map(|(dirs, ultimos, queries)| {
             let mut v = Vec::new();
+            // `Url::parse` junta `/p/.` y `/p/`, `..` y `%2e%2e`, `a\b` y `a/b`: se queda
+            // una por cada URL distinta ya normalizada, para que la prueba no dependa de
+            // si el núcleo normaliza antes de calcular la clave de la caché.
+            let mut normalizadas = std::collections::HashSet::new();
             for d in &dirs {
                 for u in &ultimos {
                     for q in &queries {
-                        v.push(format!("/{d}/{u}{q}"));
+                        let ruta = format!("/{d}/{u}{q}");
+                        let normal = url::Url::parse(&format!("http://h{ruta}")).unwrap();
+                        if normalizadas.insert(normal.to_string()) {
+                            v.push(ruta);
+                        }
                     }
                 }
             }
