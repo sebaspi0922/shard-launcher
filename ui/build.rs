@@ -1,5 +1,5 @@
 //! Compila la UI Slint y empaqueta las traducciones, que salen de los ARB de
-//! la app Flutter (`app/lib/l10n`) para no tener dos fuentes de textos.
+//! `ui/i18n` (los mismos que usaba la app Flutter).
 
 #[path = "src/arb.rs"]
 #[allow(dead_code)]
@@ -11,7 +11,7 @@ const LANGS: [&str; 2] = ["es", "en"];
 
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let l10n = manifest.join("../app/lib/l10n");
+    let l10n = manifest.join("i18n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("i18n");
     let template = std::fs::read_to_string(l10n.join("app_es.arb")).expect("app_es.arb");
     for lang in LANGS {

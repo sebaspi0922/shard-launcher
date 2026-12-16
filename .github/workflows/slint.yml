@@ -1,5 +1,5 @@
 # UI Slint (ui/) y núcleo (core/): compila y prueba en Linux y Windows en cada PR;
-# en Linux además corre el arnés de paridad contra las referencias de Flutter.
+# en Linux además corre el arnés de paridad contra las referencias de tools/paridad/ref.
 # macOS no corre aquí: va en main-pesado.yml (main, cada 3 h) y, en un PR con la
 # etiqueta `ci:macos`, en macos-pr.yml.
 # Los tests de lcore van en estos jobs porque son los checks requeridos y ya
@@ -9,7 +9,7 @@ name: UI Slint
 on:
   push:
     branches: [main, "slint/**"]
-    paths: [ui/**, core/**, tools/paridad.sh, tools/paridad/**, tools/medir/**, app/lib/l10n/**, Cargo.toml, Cargo.lock, .github/workflows/slint.yml]
+    paths: [ui/**, core/**, tools/paridad.sh, tools/paridad/**, tools/medir/**, Cargo.toml, Cargo.lock, .github/workflows/slint.yml]
   pull_request:
 
 permissions:
@@ -50,7 +50,7 @@ jobs:
         run: python3 -m unittest discover -s tools/medir
       - name: Dependencias del comparador
         run: pip install numpy==2.5.5 pillow==13.0.0 scikit-image==0.26.0
-      - name: Paridad Flutter → Slint
+      - name: Paridad (escenas contra tools/paridad/ref)
         run: tools/paridad.sh all
       - name: Informe de paridad
         if: always()
