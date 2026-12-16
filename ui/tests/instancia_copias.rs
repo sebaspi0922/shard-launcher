@@ -320,7 +320,7 @@ fn ajustes_automaticos() {
     assert_eq!(st.get_interval(), 12);
     assert_eq!(a.rec.take(), [format!("backup-settings {ID} auto=true h=Some(12) max=Some(5)")]);
     // Guardado: el detalle se relee para tener `Instance.backups` al día.
-    a.b.settings_saved(ID, Ok(BackupSettings { auto: true, interval_hours: Some(12), max_count: Some(5) }));
+    a.b.settings_saved(ID, Ok(BackupSettings { auto: true, interval_hours: Some(12), max_count: Some(5), extra: Default::default() }));
     assert_eq!(a.rec.take(), [format!("load-instance {ID}")]);
 
     // Cuántas se conservan: con el teclado, guarda una vez tras 450 ms.

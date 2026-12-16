@@ -106,7 +106,7 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     let id = core
         .create_instance(NewInstance {
             name: "X".into(),
-            game: GameVersion { mc: "falsa".into(), loader: LoaderKind::Vanilla, loader_version: None },
+            game: GameVersion { mc: "falsa".into(), loader: LoaderKind::Vanilla, loader_version: None, extra: Default::default() },
         })
         .await
         .unwrap()

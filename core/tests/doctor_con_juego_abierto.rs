@@ -89,6 +89,7 @@ impl Escenario {
                     mc: "1.21.1".into(),
                     loader: LoaderKind::Fabric,
                     loader_version: Some("0.16.0".into()),
+                    extra: Default::default(),
                 },
             })
             .await

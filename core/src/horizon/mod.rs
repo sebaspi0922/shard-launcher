@@ -451,6 +451,7 @@ impl Core {
                     mc: b.info.minecraft.clone(),
                     loader: LoaderKind::Horizon,
                     loader_version: Some(b.tag.clone()),
+                    extra: Default::default(),
                 },
             })
             .await?;

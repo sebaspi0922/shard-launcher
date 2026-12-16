@@ -311,7 +311,7 @@ pub async fn change_in_core(core: &lcore::Core, c: Change) -> lcore::Result<lcor
         core.create_backup(&c.id, req).await?;
     }
     let loader_version = if kind == lcore::instance::LoaderKind::Vanilla { None } else { c.loader_version };
-    core.update_instance(&c.id, |i| i.game = lcore::instance::GameVersion { mc: c.mc, loader: kind, loader_version }).await
+    core.update_instance(&c.id, |i| i.game = lcore::instance::GameVersion { mc: c.mc, loader: kind, loader_version, extra: Default::default() }).await
 }
 
 impl ChangeVersionActions for crate::fixtures::Recorder {

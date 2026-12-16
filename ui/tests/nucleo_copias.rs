@@ -53,7 +53,7 @@ fn copias_con_el_nucleo_real() {
         schema: INSTANCE_SCHEMA,
         id: ID.into(),
         name: "Prueba".into(),
-        game: GameVersion { mc: "1.21.4".into(), loader: LoaderKind::Vanilla, loader_version: None },
+        game: GameVersion { mc: "1.21.4".into(), loader: LoaderKind::Vanilla, loader_version: None, extra: Default::default() },
         created_at: 0,
         last_played: None,
         playtime_seconds: 0,

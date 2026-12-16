@@ -116,6 +116,7 @@ fn doctor(c: &mut Criterion) {
                     mc: "1.20.1".into(),
                     loader: LoaderKind::Fabric,
                     loader_version: Some("0.16.9".into()),
+                    extra: Default::default(),
                 },
             }))
             .unwrap();
