@@ -274,32 +274,11 @@ async fn importa_una_carpeta_crea_la_instancia_y_prepara_solo_con_microsoft() {
     assert!(report.up_to_date);
 }
 
-/// Con `offline`, aunque Minecraft, Java y el jar del servidor estén en disco,
-/// `horizon-prepare --prepare` (un programa ajeno, que podría abrir conexiones)
-/// no se ejecuta.
-#[tokio::test]
-async fn offline_no_ejecuta_horizon_prepare() {
+/// Deja en disco todo lo que `prepare_horizon` pide antes de lanzar
+/// `horizon-prepare --prepare`: cuenta Microsoft, Minecraft 26.3, Java 25 y el
+/// jar del servidor.
+async fn dejar_todo_local_para_preparar(core: &Core, dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), true).await;
-    let src = tempfile::tempdir().unwrap();
-    let local = src.path().join("nightly-2026-11-13-9f42064");
-    fake_build(&local);
-    let build = core
-        .import_horizon_build(&local, None, false)
-        .await
-        .unwrap();
-
-    // `--check` no pasa y `--prepare`, si se ejecutara, deja un marcador.
-    let marker = dir.path().join("prepare-lanzado");
-    write_exe(
-        &build.dir.join("horizon-prepare"),
-        &format!(
-            "#!/bin/sh\ncase \"$1\" in --prepare) touch '{}' ;; *) exit 1 ;; esac\n",
-            marker.display()
-        ),
-    );
-
     // Cuenta Microsoft guardada.
     let account = crate::auth::Account {
         id: "11111111222233334444555555555555".into(),
@@ -329,7 +308,7 @@ async fn offline_no_ejecuta_horizon_prepare() {
     let server = core.horizon_dir().join("server");
     std::fs::create_dir_all(&server).unwrap();
     std::fs::write(server.join("26.3.jar"), b"jar!").unwrap();
-    let java = dir.path().join("java25/bin/java");
+    let java = dir.join("java25/bin/java");
     std::fs::create_dir_all(java.parent().unwrap()).unwrap();
     std::fs::write(&java, "#!/bin/sh\necho '    java.version = 25.0.1' >&2\n").unwrap();
     std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -338,6 +317,34 @@ async fn offline_no_ejecuta_horizon_prepare() {
     })
     .await
     .unwrap();
+}
+
+/// Con `offline`, aunque Minecraft, Java y el jar del servidor estén en disco,
+/// `horizon-prepare --prepare` (un programa ajeno, que podría abrir conexiones)
+/// no se ejecuta.
+#[tokio::test]
+async fn offline_no_ejecuta_horizon_prepare() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let src = tempfile::tempdir().unwrap();
+    let local = src.path().join("nightly-2026-11-13-9f42064");
+    fake_build(&local);
+    let build = core
+        .import_horizon_build(&local, None, false)
+        .await
+        .unwrap();
+
+    // `--check` no pasa y `--prepare`, si se ejecutara, deja un marcador.
+    let marker = dir.path().join("prepare-lanzado");
+    write_exe(
+        &build.dir.join("horizon-prepare"),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in --prepare) touch '{}' ;; *) exit 1 ;; esac\n",
+            marker.display()
+        ),
+    );
+
+    dejar_todo_local_para_preparar(&core, dir.path()).await;
 
     let err = core
         .prepare_horizon(&build.tag, None, false)
@@ -350,6 +357,82 @@ async fn offline_no_ejecuta_horizon_prepare() {
     let report = core.prepare_horizon(&build.tag, None, true).await.unwrap();
     assert!(report.dry_run && !report.up_to_date);
     assert!(!marker.exists());
+}
+
+/// Con `offline`, `--launch-api` y `--check` sí se ejecutan (son los modos
+/// locales de `horizon-prepare`, documentados en `docs/cli-json.md`) y
+/// devuelven lo que dice el programa; `--prepare` sigue sin ejecutarse. Cada
+/// modo deja su propio marcador.
+#[tokio::test]
+async fn offline_si_ejecuta_check_y_launch_api() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path(), true).await;
+    let launch = dir.path().join("launch-api-lanzado");
+    let check = dir.path().join("check-lanzado");
+    let prepare = dir.path().join("prepare-lanzado");
+
+    // `--check` pasa si existe `<output>/ok`.
+    let src = tempfile::tempdir().unwrap();
+    let local = src.path().join("nightly-2026-11-13-9f42064");
+    fake_build(&local);
+    write_exe(
+        &local.join("horizon-prepare"),
+        &format!(
+            r#"#!/bin/sh
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
+case "$1" in
+  --launch-api) touch '{launch}'
+    cat <<'EOF'
+{fixture}
+EOF
+  ;;
+  --check) touch '{check}'; [ -f "$out/ok" ] ;;
+  --prepare) touch '{prepare}' ;;
+  *) exit 2 ;;
+esac
+"#,
+            launch = launch.display(),
+            check = check.display(),
+            prepare = prepare.display(),
+            fixture = api::tests_fixtures::PREPARE,
+        ),
+    );
+
+    // Registrar la build pregunta `--launch-api` a los dos programas.
+    let build = core
+        .import_horizon_build(&local, None, false)
+        .await
+        .unwrap();
+    assert!(launch.exists(), "con offline no se ejecutó --launch-api");
+    assert_eq!(build.info.minecraft, "26.3");
+    assert_eq!(build.info.java_major, 25);
+
+    // Lo mismo por el camino público de la sonda, y con la misma respuesta.
+    std::fs::remove_file(&launch).unwrap();
+    let info = core.probe_horizon(&build.dir).await.unwrap();
+    assert!(launch.exists(), "con offline no se ejecutó --launch-api");
+    assert_eq!(info, build.info);
+
+    // `--check` se ejecuta y su resultado llega tal cual, en las dos direcciones.
+    assert!(!core.horizon_prepared(&build).await.unwrap());
+    assert!(check.exists(), "con offline no se ejecutó --check");
+    let out = core.horizon_prepared_dir(&build.tag).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("ok"), "").unwrap();
+    std::fs::remove_file(&check).unwrap();
+    assert!(core.horizon_prepared(&build).await.unwrap());
+    assert!(check.exists(), "con offline no se ejecutó --check");
+
+    // Contraste: `--prepare` no se lanza (hace falta que `--check` diga que no).
+    std::fs::remove_file(out.join("ok")).unwrap();
+    dejar_todo_local_para_preparar(&core, dir.path()).await;
+    let err = core
+        .prepare_horizon(&build.tag, None, false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "offline", "{err:?}");
+    assert!(!prepare.exists(), "se ejecutó --prepare con offline");
 }
 
 #[tokio::test]
