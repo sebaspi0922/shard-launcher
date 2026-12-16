@@ -101,8 +101,8 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     anadir(&a);
     assert_eq!(a.content.filters().kind, "shader");
 
-    // «Volver a la instancia» vuelve al detalle de la instancia (con el
-    // `opener` real) y quita el destino.
+    // «Volver a la instancia» vuelve al detalle de la instancia, en la
+    // pestaña Contenido (con el `opener` real), y quita el destino.
     let a = app();
     anadir(&a);
     answer(&a);
@@ -110,6 +110,8 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     click(&by_id(&a.ui, "back-to-instance")[0]);
     assert_eq!(a.ui.get_route(), Route::Instances);
     assert_eq!(a.ui.global::<InstanceState>().get_id(), ID);
+    // Vuelve a la pestaña de la que salió, no a Ajustes.
+    assert_eq!(a.ui.global::<InstanceState>().get_tab(), InstanceTab::Content);
     assert_eq!(a.content.target(), None);
 }
 

@@ -22,7 +22,7 @@ use crate::controller::{Controller, sync};
 use crate::errors::Failure;
 use crate::instances::Record;
 use crate::{
-    ContentState, InstanceItem, LaunchState, MainWindow, ModpackPhase, ProjectItem, Route, SelectOption, SheetVersion,
+    ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackPhase, ProjectItem, Route, SelectOption, SheetVersion,
     art, i18n,
 };
 
@@ -915,7 +915,7 @@ impl Content {
     fn back_to_instance(&self) {
         let id = self.target.borrow().as_ref().map(|t| t.instance_id.clone());
         if let Some(id) = id {
-            self.shell.open_instance(&id, None);
+            self.shell.open_instance(&id, Some(InstanceTab::Content));
         }
     }
 
