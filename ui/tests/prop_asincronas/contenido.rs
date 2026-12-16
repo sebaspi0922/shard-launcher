@@ -37,7 +37,7 @@ impl ContentActions for Rec {
     fn load_releases(&self) {}
     fn load_icon(&self, _: &str, _: f32) {}
     fn pick_modpack(&self, _: &str) {}
-    fn install_modpack(&self, _: &str, _: Option<&str>, _: u64) {}
+    fn install_modpack(&self, _: &str, _: Option<&str>, _: Option<&str>, _: u64) {}
 }
 
 const PROJECTS: [&str; 3] = ["sodium", "lithium", "iris"];
@@ -87,6 +87,7 @@ fn versions(q: &VersionsQuery, n: u64) -> Vec<Version> {
             release: "release".into(),
             date_published: "2026-01-01T00:00:00.000".into(),
             file_url: None,
+            file_sha1: None,
             file_size: 0,
         })
         .collect()
