@@ -9,6 +9,9 @@
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso) que corre el modelo de proptest a mano.
 
+mod comun;
+use comun::settle;
+
 use i_slint_backend_testing::ElementRoot;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
@@ -48,10 +51,6 @@ fn selector(ui: &MainWindow) -> usize {
         .match_predicate(|e| e.accessible_id().as_deref() == Some("source"))
         .find_all()
         .len()
-}
-
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
 }
 
 /// Aplica la secuencia y comprueba el invariante tras cada evento.

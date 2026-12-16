@@ -14,6 +14,7 @@ mod propiedades;
 use std::rc::Rc;
 
 use comun::teclado::{self, Foco, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
+use comun::{by_id, click_y_settle as click};
 use shard_ui::accounts::Accounts;
 use shard_ui::change_version::{ChangeVersion, Current};
 use shard_ui::console::Console;
@@ -31,7 +32,7 @@ use shard_ui::{
     AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey, DoctorState, InstanceState, InstanceTab, MainWindow,
     Route, SelectMenu, ServersState, SkinsState, TrashState,
 };
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::ElementHandle;
 use i_slint_core::items::FocusScope;
 use i_slint_core::window::WindowInner;
 use slint::platform::PointerEventButton;
@@ -249,14 +250,6 @@ fn instalar_java_con_teclado() {
     teclado::enter(&a.ui);
     let pedido = a.rec.take();
     assert!(pedido.len() == 1 && pedido[0].starts_with("install-java 17 #"), "{pedido:?}");
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
 }
 
 /// En Instancias, Tab va de izquierda a derecha por la cabecera y luego por
@@ -501,11 +494,6 @@ fn foco_tras_cerrar_dialogo() {
     }
     teclado::enter(&a.ui);
     assert_eq!(a.rec.take(), ["offline abc_9"]);
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
-    settle();
 }
 
 const BUSCADOR: &str = "Buscar por nombre, versión o loader";

@@ -4,9 +4,12 @@
 //! Un solo `#[test]`: la variable se lee una vez por proceso y el backend de
 //! pruebas de Slint se inicia una vez por proceso.
 
+mod comun;
+use comun::NoActions;
+
 use std::rc::Rc;
 
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
 use shard_ui::inst_content::InstContent;
 use shard_ui::instance::InstanceDetail;
@@ -14,15 +17,6 @@ use shard_ui::screenshots::{Pixels, Screenshots, THUMB_WIDTH};
 use shard_ui::timing::{mark, seen_since};
 use shard_ui::{InstanceTab, MainWindow};
 use slint::ComponentHandle;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 const ID: &str = "survival-amigos";
 

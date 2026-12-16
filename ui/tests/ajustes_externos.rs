@@ -21,7 +21,7 @@ use lcore::{Core, Options};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use shard_ui::backend::Backend;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures;
 use shard_ui::settings::{Fields, Settings, SettingsActions, Values};
@@ -30,16 +30,7 @@ use shard_ui::window::Shell;
 use shard_ui::{MainWindow, SettingsState};
 use slint::ComponentHandle;
 
-use comun::{by_label, click, settle};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
+use comun::{NoActions, by_label, click, settle};
 
 /// Lo que el backend entregaría a la UI.
 enum Entrega {

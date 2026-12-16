@@ -6,24 +6,16 @@
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso) que corre el modelo de proptest a mano.
 
+mod comun;
+use comun::{NoActions, settle};
+
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::{HomeState, InstanceState, MainWindow, Route};
 use slint::ComponentHandle;
-
-/// Acciones que no hacen nada: aquí solo importan los paisajes.
-struct Nada;
-
-impl Actions for Nada {
-    fn play(&self, _: &str) {}
-}
-
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-}
 
 type Tamano = (f32, f32);
 
@@ -99,7 +91,7 @@ fn hero(rafagas: &(Vec<Tamano>, Vec<Tamano>)) -> Result<(), TestCaseError> {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     ui.set_animate_background(false);
-    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(Nada));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     ctl.set_instances(fixtures::sample_instances());
     ctl.set_account(Some(fixtures::ACTIVE_ACCOUNT));
     ui.set_route(Route::Home);
@@ -121,7 +113,7 @@ fn detalle(rafagas: &(Vec<Tamano>, Vec<Tamano>)) -> Result<(), TestCaseError> {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     ui.set_animate_background(false);
-    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(Nada));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     ctl.set_instances(fixtures::sample_instances());
     ui.set_route(Route::Instances);
     ui.show().unwrap();

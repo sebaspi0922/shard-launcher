@@ -5,23 +5,17 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::NoActions;
+
 use std::path::Path;
 
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::screenshots::{Pixels, Screenshots, THUMB_WIDTH};
 use shard_ui::{InstanceTab, MainWindow, ScreenshotsState};
 use slint::ComponentHandle;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 const ID: &str = "survival-amigos";
 
