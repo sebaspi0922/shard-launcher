@@ -113,6 +113,13 @@
   "errHashMismatch": "Un archivo descargado llegó dañado. Vuelve a intentarlo.",
   "errIo": "No se pudo leer o escribir en el disco.",
   "errInvalidInput": "Hay un dato que no es válido.",
+  "errInstanceIdCase": "Ya hay una instancia con el mismo id salvo por las mayúsculas: en Windows y macOS serían la misma carpeta. Usa otro nombre.",
+  "instancesCaseConflict": "Hay instancias cuyo id solo se diferencia en las mayúsculas ({ids}): en Windows y macOS serían la misma carpeta. Cambia el nombre de una de sus carpetas en instances.",
+  "@instancesCaseConflict": {
+    "placeholders": {
+      "ids": {}
+    }
+  },
   "errGeneric": "Algo salió mal.",
   "errNetCerts": "No se pudieron cargar los certificados del sistema, así que Shard no puede usar HTTPS. Instala el paquete ca-certificates y vuelve a abrir Shard.",
   "errNetTlsCert": "El certificado del servidor no es válido. Revisa la fecha y la hora del sistema; si usas un proxy o un antivirus que inspecciona HTTPS, añade su certificado al sistema.",

@@ -845,6 +845,9 @@ fn error_body(e: &Error) -> serde_json::Value {
     if let Error::AmbiguousInstance { candidates, .. } = e {
         body["candidates"] = serde_json::json!(candidates);
     }
+    if let Error::InstanceIdCaseConflict { existing, .. } = e {
+        body["existing"] = serde_json::json!(existing);
+    }
     body
 }
 
@@ -880,7 +883,8 @@ fn exit_code(e: &Error) -> u8 {
         Error::GameAlreadyRunning
         | Error::InstanceRunning(_)
         | Error::JavaRequired { .. }
-        | Error::HorizonIncompatible(_) => 7,
+        | Error::HorizonIncompatible(_)
+        | Error::InstanceIdCaseConflict { .. } => 7,
     }
 }
 
@@ -1603,6 +1607,9 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                 out.warn(format!("no se pudieron revisar las partidas: {e}"));
             }
             let list = core.list_instances().await?;
+            for ids in lcore::instance::case_conflicts(&list) {
+                out.warn(lcore::instance::case_conflict_warning(&ids));
+            }
             out.value(&list, || {
                 if list.is_empty() {
                     println!("No hay instancias. Crea una con `shard instance create`.");

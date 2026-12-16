@@ -78,6 +78,8 @@
   "errHashMismatch": "A downloaded file arrived corrupted. Try again.",
   "errIo": "Couldn’t read from or write to disk.",
   "errInvalidInput": "Some input is not valid.",
+  "errInstanceIdCase": "There’s already an instance with the same id except for letter case: on Windows and macOS they would be the same folder. Use another name.",
+  "instancesCaseConflict": "Some instance ids differ only in letter case ({ids}): on Windows and macOS they would be the same folder. Rename one of their folders in instances.",
   "errGeneric": "Something went wrong.",
   "errNetCerts": "Couldn’t load the system certificates, so Shard can’t use HTTPS. Install the ca-certificates package and reopen Shard.",
   "errNetTlsCert": "The server’s certificate isn’t valid. Check the system date and time; if a proxy or antivirus inspects HTTPS, add its certificate to the system.",

@@ -1,0 +1,270 @@
+//! Ids que solo se diferencian en las mayúsculas (decisión de Sebas, 15-dic): el id es el
+//! nombre de la carpeta, pero crear, importar y recuperar no dejan dos que en Windows y
+//! macOS serían la misma carpeta. Si ya están en disco (copiadas a mano en Linux),
+//! `list_instances` las lista sin fallar y `case_conflicts` da el aviso.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
+
+use super::*;
+use crate::Options;
+use crate::import::common::alloc_id;
+use crate::proptest_util::config;
+use crate::secrets::MemoryStore;
+
+fn run<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(f)
+}
+
+async fn abrir(dir: &Path) -> Core {
+    Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: true,
+        ..Options::default()
+    })
+    .await
+    .unwrap()
+}
+
+fn juego() -> GameVersion {
+    GameVersion {
+        mc: "1.21".into(),
+        loader: LoaderKind::Vanilla,
+        loader_version: None,
+    }
+}
+
+fn instancia(id: &str) -> Instance {
+    Instance {
+        schema: INSTANCE_SCHEMA,
+        id: id.into(),
+        name: id.into(),
+        game: juego(),
+        created_at: 0,
+        last_played: None,
+        playtime_seconds: 0,
+        java: JavaSettings::default(),
+        window: WindowSettings::default(),
+        backups: BackupSettings::default(),
+        dev_console: false,
+        imported_from: None,
+    }
+}
+
+/// Instancia hecha a mano en `instances/<carpeta>`. `false` si ya hay una carpeta con ese
+/// nombre (en un disco que no distingue mayúsculas, la de otra variante).
+fn a_mano(core: &Core, carpeta: &str) -> bool {
+    let dir = core.paths().instances_dir().join(carpeta);
+    if dir.exists() {
+        return false;
+    }
+    std::fs::create_dir_all(dir.join("game")).unwrap();
+    let json = serde_json::to_vec(&instancia(carpeta)).unwrap();
+    std::fs::write(dir.join("instance.json"), json).unwrap();
+    true
+}
+
+/// `s` con mayúsculas en las letras que marca `mascara`.
+fn con_mascara(s: &str, mascara: &[bool]) -> String {
+    s.chars()
+        .zip(mascara.iter().chain(std::iter::repeat(&false)))
+        .flat_map(|(c, &m)| {
+            let c: Vec<char> = if m {
+                c.to_uppercase().collect()
+            } else {
+                vec![c]
+            };
+            c
+        })
+        .collect()
+}
+
+/// Un id que se va a crear (`base`, un slug) y la carpeta que ya está en disco.
+#[derive(Debug, Clone)]
+struct Par {
+    base: String,
+    existente: String,
+    /// `true`: solo se diferencian en mayúsculas; `false`: también en otra cosa.
+    solo_mayusculas: bool,
+}
+
+fn par() -> impl Strategy<Value = Par> {
+    (
+        "[a-z][a-z0-9]{0,7}(-[a-z0-9]{1,3})?",
+        prop::collection::vec(any::<bool>(), 12),
+        any::<bool>(),
+        "[a-z0-9]{1,2}",
+    )
+        .prop_map(|(base, mascara, solo, extra)| {
+            let mut existente = con_mascara(&base, &mascara);
+            if solo && existente == base {
+                // Al menos una mayúscula (la primera es siempre una letra).
+                existente = con_mascara(&base, &[true]);
+            }
+            if !solo {
+                existente.push_str(&extra);
+            }
+            Par {
+                base,
+                existente,
+                solo_mayusculas: solo,
+            }
+        })
+}
+
+/// Resultado de crear o importar `p.base` con `p.existente` en disco: si solo se diferencian
+/// en mayúsculas, el error propio con los dos ids; si no, el id pedido. Y nunca quedan en la
+/// lista dos ids así.
+async fn comprobar(core: &Core, p: &Par, r: Result<String>) -> Result<(), TestCaseError> {
+    if p.solo_mayusculas {
+        match r {
+            Err(Error::InstanceIdCaseConflict { id, existing }) => {
+                prop_assert_eq!(&id, &p.base);
+                prop_assert_eq!(&existing, &p.existente);
+            }
+            otro => prop_assert!(false, "se esperaba instance_id_case_conflict: {:?}", otro),
+        }
+    } else {
+        prop_assert_eq!(r.map_err(|e| TestCaseError::fail(e.to_string()))?, p.base.clone());
+    }
+    let lista = core.list_instances().await.unwrap();
+    prop_assert_eq!(case_conflicts(&lista), Vec::<Vec<String>>::new());
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(config(32))]
+
+    /// Crear (CLI, MCP y UI llaman a `create_instance`), importar (el plan de Prism, Roxy y
+    /// .minecraft es `alloc_id` y todos colocan con `place_imported`) y recuperar de la
+    /// papelera con una carpeta en disco que solo se diferencia en mayúsculas: crear e
+    /// importar fallan con `instance_id_case_conflict`; recuperar toma el siguiente id libre
+    /// para no dejar la instancia atrapada en la papelera. No hay renombrar ni duplicar:
+    /// `update_instance` no cambia el id (`actualizar_ignora_el_id_que_pone_el_cierre`).
+    /// Con ids que se diferencian en algo más, conviven.
+    #[test]
+    fn crear_importar_y_recuperar_no_dejan_ids_que_solo_cambian_en_mayusculas(p in par()) {
+        run(async {
+            // Crear, con el nombre en mayúsculas (el id es su slug).
+            let tmp = tempfile::tempdir().unwrap();
+            let core = abrir(tmp.path()).await;
+            prop_assert!(a_mano(&core, &p.existente));
+            let r = core
+                .create_instance(NewInstance { name: p.base.to_uppercase(), game: juego() })
+                .await;
+            comprobar(&core, &p, r.map(|i| i.id)).await?;
+
+            // Importar: el plan y, aparte, la colocación (por si la carpeta aparece después).
+            let tmp = tempfile::tempdir().unwrap();
+            let core = abrir(tmp.path()).await;
+            prop_assert!(a_mano(&core, &p.existente));
+            let plan = alloc_id(core.paths(), &p.base, &mut HashSet::new());
+            comprobar(&core, &p, plan).await?;
+            let staged = core.import_staging_dir().await.unwrap();
+            let r = core.place_imported(&staged, &p.base, &p.base, instancia("")).await;
+            comprobar(&core, &p, r.map(|i| i.id)).await?;
+
+            // Recuperar: borrada antes de que apareciera la otra carpeta.
+            let tmp = tempfile::tempdir().unwrap();
+            let core = abrir(tmp.path()).await;
+            let i = core
+                .create_instance(NewInstance { name: p.base.clone(), game: juego() })
+                .await
+                .unwrap();
+            prop_assert_eq!(&i.id, &p.base);
+            let t = core.delete_instance(&i.id).await.unwrap();
+            prop_assert!(a_mano(&core, &p.existente));
+            let r = core.restore_instance(&t.trash_id).await.unwrap();
+            let esperado = if p.solo_mayusculas { format!("{}-2", p.base) } else { p.base.clone() };
+            prop_assert_eq!(r.id, esperado);
+            let lista = core.list_instances().await.unwrap();
+            prop_assert_eq!(case_conflicts(&lista), Vec::<Vec<String>>::new());
+            Ok(())
+        })?;
+    }
+
+    /// Con carpetas en disco que solo se diferencian en mayúsculas (también fuera de ASCII:
+    /// `ñ`/`Ñ`, `ω`/`Ω`), `list_instances` no falla, las lista todas y `case_conflicts` da
+    /// justo esos grupos, con un aviso que nombra cada id. En un disco que no distingue
+    /// mayúsculas las variantes no se pueden crear y no hay grupos.
+    #[test]
+    fn listar_avisa_de_ids_que_solo_cambian_en_mayusculas(
+        bases in prop::collection::btree_set("[a-zñéøωж]{1,5}", 1..4),
+        variantes in prop::collection::vec(
+            (any::<prop::sample::Index>(), prop::collection::vec(any::<bool>(), 5)),
+            0..6,
+        ),
+    ) {
+        run(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let core = abrir(tmp.path()).await;
+            let bases: Vec<String> = bases.into_iter().collect();
+            for b in &bases {
+                a_mano(&core, b);
+            }
+            for (i, mascara) in &variantes {
+                a_mano(&core, &con_mascara(i.get(&bases), mascara));
+            }
+            // Lo que de verdad quedó en disco, agrupado por su minúscula de Unicode.
+            let mut en_disco: Vec<String> = std::fs::read_dir(core.paths().instances_dir())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            en_disco.sort();
+            let mut grupos: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for n in &en_disco {
+                grupos.entry(n.to_lowercase()).or_default().push(n.clone());
+            }
+            let esperados: Vec<Vec<String>> =
+                grupos.into_values().filter(|g| g.len() > 1).collect();
+
+            let lista = core.list_instances().await.unwrap();
+            let mut ids: Vec<String> = lista.iter().map(|i| i.id.clone()).collect();
+            ids.sort();
+            prop_assert_eq!(&ids, &en_disco);
+            let avisos = case_conflicts(&lista);
+            prop_assert_eq!(&avisos, &esperados);
+            for g in &avisos {
+                let aviso = case_conflict_warning(g);
+                prop_assert!(g.iter().all(|id| aviso.contains(id.as_str())), "{}", aviso);
+            }
+            Ok(())
+        })?;
+    }
+}
+
+/// Un caso fijo de la tabla: `Survival` hecho a mano y se crea «Survival».
+#[tokio::test]
+async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    assert!(a_mano(&core, "Survival"));
+    let e = core
+        .create_instance(NewInstance {
+            name: "Survival".into(),
+            game: juego(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), "instance_id_case_conflict");
+    assert!(e.to_string().contains("Survival"), "{e}");
+    assert!(e.to_string().contains("survival"), "{e}");
+    // Y con otro nombre sí se puede.
+    let otra = core
+        .create_instance(NewInstance {
+            name: "Survival 2".into(),
+            game: juego(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(otra.id, "survival-2");
+}

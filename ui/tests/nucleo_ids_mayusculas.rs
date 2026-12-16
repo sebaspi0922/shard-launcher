@@ -1,0 +1,62 @@
+//! Instancias cuyo id solo cambia en mayúsculas (`Mundo` y `mundo`, copiadas a mano en
+//! un disco que las distingue): la lista las trae las dos y la UI lo avisa una vez, con
+//! los ids, contra el núcleo real en una carpeta temporal.
+//!
+//! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por proceso).
+
+mod comun;
+use comun::*;
+
+use lcore::{Core, Options};
+use shard_ui::MainWindow;
+use shard_ui::backend::Backend;
+use shard_ui::controller::Controller;
+use slint::ComponentHandle;
+
+/// `instance.json` hecho a mano en `instances/<carpeta>`; `false` si la carpeta ya existe
+/// (en un disco que no distingue mayúsculas, otra variante del nombre).
+fn a_mano(data: &std::path::Path, carpeta: &str) -> bool {
+    let dir = data.join("instances").join(carpeta);
+    if dir.exists() {
+        return false;
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let json = format!(
+        r#"{{"schema":1,"id":"{carpeta}","name":"{carpeta}","game":{{"mc":"1.21.1","loader":"vanilla"}},"created_at":0}}"#
+    );
+    std::fs::write(dir.join("instance.json"), json).unwrap();
+    true
+}
+
+#[test]
+fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+    )))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(a_mano(dir.path(), "Mundo"));
+    if !a_mano(dir.path(), "mundo") {
+        return; // Disco que no distingue mayúsculas: no caben las dos.
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let core = rt
+        .block_on(Core::open(Options { data_dir: Some(dir.path().to_path_buf()), offline: true, ..Default::default() }))
+        .unwrap();
+    let backend = Backend::new(core, rt.handle().clone());
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(NoActions));
+    shard_ui::backend::install(ctl.clone());
+    ui.show().unwrap();
+    backend.load();
+    let w = ui.as_weak();
+    wait_hasta("las dos instancias", 20, move || w.unwrap().global::<shard_ui::InstancesState>().get_total() == 2);
+    let w = ui.as_weak();
+    wait_hasta("aviso", 20, move || w.unwrap().get_toast_shown());
+    let aviso = ui.get_toast_message().to_string();
+    assert!(aviso.contains("Mundo / mundo"), "{aviso}");
+    assert!(aviso.contains("mayúsculas"), "{aviso}");
+    assert!(!ui.get_toast_error());
+}

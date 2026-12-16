@@ -187,6 +187,64 @@ fn deunicode_basic(c: char) -> char {
     }
 }
 
+/// Id sin mayúsculas, para comparar ids como los discos que no las distinguen (NTFS en
+/// Windows, APFS en macOS): letra a letra con la minúscula de Unicode, no solo ASCII, porque
+/// esos discos también tratan `Ñ` y `ñ` como la misma carpeta. Es la regla simple, sin
+/// contexto: no junta `ß` con `ss` ni una `é` compuesta con `e` + tilde.
+fn sin_mayusculas(id: &str) -> String {
+    id.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Grupos de ids de `instances` que solo se diferencian en las mayúsculas (`survival` y
+/// `Survival`), ordenados. En Windows y macOS serían la misma carpeta: no se pueden crear
+/// así, pero pueden estar en disco (copiadas a mano en Linux). La CLI, el MCP y la UI lo
+/// avisan al listar.
+pub fn case_conflicts(instances: &[Instance]) -> Vec<Vec<String>> {
+    let mut grupos: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for i in instances {
+        grupos.entry(sin_mayusculas(&i.id)).or_default().push(i.id.clone());
+    }
+    let mut out: Vec<Vec<String>> = grupos
+        .into_values()
+        .filter(|g| g.len() > 1)
+        .map(|mut g| {
+            g.sort();
+            g
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Aviso de un grupo de `case_conflicts`, para la CLI y el MCP.
+pub fn case_conflict_warning(ids: &[String]) -> String {
+    format!(
+        "las instancias {} solo se diferencian en las mayúsculas: en Windows y macOS serían la \
+         misma carpeta; cambia el nombre de una de sus carpetas en instances",
+        ids.join(", ")
+    )
+}
+
+/// Otra carpeta de `instances` con el mismo nombre que `id` salvo por las mayúsculas.
+pub(crate) fn otra_con_mayusculas(instances: &Path, id: &str) -> Result<Option<String>> {
+    let entradas = match std::fs::read_dir(instances) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(Error::io(instances, e)),
+    };
+    let clave = sin_mayusculas(id);
+    for e in entradas {
+        let e = e.map_err(|e| Error::io(instances, e))?;
+        if let Ok(nombre) = e.file_name().into_string()
+            && nombre != id
+            && sin_mayusculas(&nombre) == clave
+        {
+            return Ok(Some(nombre));
+        }
+    }
+    Ok(None)
+}
+
 impl Instance {
     /// Memoria efectiva en MB.
     pub fn memory_mb(&self, default_mb: u32) -> u32 {
@@ -204,11 +262,17 @@ impl Core {
         Ok(self.instance_dir(id)?.join("game"))
     }
 
+    /// Instancias de `instances/`, con el id de su carpeta. Si hay ids que solo se diferencian
+    /// en mayúsculas (copiadas a mano), se listan igual y se avisa en el log; la CLI, el MCP y
+    /// la UI lo avisan con `case_conflicts`.
     pub async fn list_instances(&self) -> Result<Vec<Instance>> {
         let dir = self.paths().instances_dir();
         // Un solo salto al pool bloqueante: con cientos de instancias, un
         // `await` de `tokio::fs` por archivo cuesta más que leerlo.
         let mut out = blocking(move || leer_instancias(&dir)).await?;
+        for ids in case_conflicts(&out) {
+            tracing::warn!("{}", case_conflict_warning(&ids));
+        }
         out.sort_by(|a, b| {
             b.last_played
                 .cmp(&a.last_played)
@@ -243,7 +307,7 @@ impl Core {
             if name == id {
                 return Some(name);
             }
-            if similar.is_none() && name.eq_ignore_ascii_case(id) {
+            if similar.is_none() && sin_mayusculas(&name) == sin_mayusculas(id) {
                 similar = Some(name);
             }
         }
@@ -304,11 +368,30 @@ impl Core {
             let dir = self.instance_dir(&candidate)?;
             let backups = self.paths().backups_dir().join(&candidate);
             let taken = tokio::fs::try_exists(&dir).await.map_err(|e| Error::io(&dir, e))?
-                || tokio::fs::try_exists(&backups).await.map_err(|e| Error::io(&backups, e))?;
+                || tokio::fs::try_exists(&backups).await.map_err(|e| Error::io(&backups, e))?
+                || self.otra_con_mayusculas(&candidate).await?.is_some();
             if !taken {
                 return Ok(candidate);
             }
             n = n.max(1) + 1;
+        }
+    }
+
+    async fn otra_con_mayusculas(&self, id: &str) -> Result<Option<String>> {
+        let (dir, id) = (self.paths().instances_dir(), id.to_owned());
+        blocking(move || otra_con_mayusculas(&dir, &id)).await
+    }
+
+    /// Error si ya hay una instancia cuyo id solo se diferencia de `id` en las mayúsculas.
+    /// Crear e importar lo miran con el id que sale del nombre; los numerados (`id-2`) que
+    /// chocan así se saltan como ocupados (`free_id`).
+    async fn sin_choque_de_mayusculas(&self, id: &str) -> Result<()> {
+        match self.otra_con_mayusculas(id).await? {
+            Some(existing) => Err(Error::InstanceIdCaseConflict {
+                id: id.to_owned(),
+                existing,
+            }),
+            None => Ok(()),
         }
     }
 
@@ -350,6 +433,7 @@ impl Core {
         // En fila con las recuperaciones, que también mueven una carpeta a un id reservado
         // (ver `restore_instance`).
         let _guard = self.inner.instances_lock.lock().await;
+        self.sin_choque_de_mayusculas(base).await?;
         // `base-N` -> se sigue desde `N + 1`; `base` (o cualquier otra cosa) -> desde 2.
         let mut n = planned
             .strip_prefix(base)
@@ -366,8 +450,12 @@ impl Core {
             // Reservar (`create_dir` exclusivo), mover, escribir `instance.json` y sacar los
             // backups van en el mismo hilo: si se suelta el futuro a medias, el hilo acaba igual
             // y no queda una carpeta sin instancia ocupando el id.
+            let instances = self.paths().instances_dir();
+            let id = instance.id.clone();
             let colocada = blocking(move || {
-                if backups.try_exists().map_err(|e| Error::io(&backups, e))? {
+                if backups.try_exists().map_err(|e| Error::io(&backups, e))?
+                    || otra_con_mayusculas(&instances, &id)?.is_some()
+                {
                     return Ok(Err(std::io::ErrorKind::AlreadyExists.into()));
                 }
                 if let Err(e) = reservar_y_mover(&de, &a) {
@@ -449,6 +537,7 @@ impl Core {
             imported_from: None,
         };
         let base = slugify(name);
+        self.sin_choque_de_mayusculas(&base).await?;
         let mut n = 1;
         loop {
             instance.id = self.free_id(&base, n).await?;
@@ -592,7 +681,9 @@ impl Core {
         Ok(out)
     }
 
-    /// Recupera una instancia de la papelera (con otro id si el original está ocupado).
+    /// Recupera una instancia de la papelera (con otro id si el original está ocupado, también
+    /// si solo lo ocupa otro que se diferencia en mayúsculas: `Survival` en la papelera y
+    /// `survival` en `instances/` da `Survival-2`). No falla por eso, para no dejarla atrapada.
     pub async fn restore_instance(&self, trash_id: &str) -> Result<Instance> {
         // Dos recuperaciones a la vez se ponen en fila y la segunda ya no encuentra la entrada.
         // Las reservas solas no bastan: en Windows `rename` puede seguir a la carpeta abierta y
@@ -814,6 +905,9 @@ fn trash_deleted_at(trash_id: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod ida_y_vuelta;
+
+#[cfg(test)]
+mod mayusculas;
 
 #[cfg(test)]
 mod tests {
@@ -1723,8 +1817,9 @@ mod tests {
         comprobar_ids(&core).await;
     }
 
-    /// En discos que distinguen mayúsculas `survival` y `SURVIVAL` son dos instancias:
-    /// cada una es su id y listar, buscar, respaldar y borrar actúan sobre la suya.
+    /// En discos que distinguen mayúsculas `survival` y `SURVIVAL` copiadas a mano son dos
+    /// instancias: cada una es su id y listar (con aviso), buscar, respaldar y borrar actúan
+    /// sobre la suya.
     #[tokio::test]
     async fn carpetas_con_otras_mayusculas_son_otras_instancias() {
         let dir = tempfile::tempdir().unwrap();
@@ -1747,6 +1842,10 @@ mod tests {
         assert_eq!(core.find_instance("SURVIVAL").await.unwrap().id, "SURVIVAL");
         assert_eq!(core.find_instance("survival").await.unwrap().id, "survival");
         comprobar_ids(&core).await;
+        assert_eq!(
+            case_conflicts(&core.list_instances().await.unwrap()),
+            [["SURVIVAL", "survival"]]
+        );
 
         // El backup de una no cae en la carpeta de la otra.
         core.create_backup("SURVIVAL", Default::default())
@@ -1763,10 +1862,11 @@ mod tests {
         assert_eq!(t.instance.id, "SURVIVAL");
         assert_eq!(carpetas(&core), ["survival"]);
         comprobar_ids(&core).await;
+        // Recuperar no vuelve a dejar dos ids que solo cambian en mayúsculas: toma otro.
         let r = core.restore_instance(&t.trash_id).await.unwrap();
-        assert_eq!(r.id, "SURVIVAL");
-        assert!(backups.join("SURVIVAL").is_dir());
-        assert_eq!(carpetas(&core), ["SURVIVAL", "survival"]);
+        assert_eq!(r.id, "SURVIVAL-2");
+        assert!(backups.join("SURVIVAL-2").is_dir());
+        assert_eq!(carpetas(&core), ["SURVIVAL-2", "survival"]);
     }
 
     /// En discos que no distinguen mayúsculas (Windows, macOS) `update_instance("SURVIVAL")`
