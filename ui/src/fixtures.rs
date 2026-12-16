@@ -477,7 +477,6 @@ pub fn sample_values(language: Option<&str>) -> Values {
         memory_mb: 4096,
         jvm_args: vec!["-XX:+UseG1GC".into()],
         concurrency: 8,
-        discord: false,
         check_updates: true,
         msa_set: true,
     }

@@ -44,7 +44,6 @@ pub struct Settings {
     /// Java elegida a mano por versión mayor.
     pub java_overrides: BTreeMap<u32, PathBuf>,
     pub max_concurrent_downloads: usize,
-    pub discord_rpc: bool,
     /// La app busca versiones nuevas al arrancar y cada pocas horas.
     pub check_updates: bool,
     /// Lista de releases de Horizon (API de GitHub); `None` = la oficial.
@@ -68,7 +67,6 @@ impl Default for Settings {
             default_jvm_args: Vec::new(),
             java_overrides: BTreeMap::new(),
             max_concurrent_downloads: 12,
-            discord_rpc: true,
             check_updates: true,
             horizon_releases_url: None,
             extra: serde_json::Map::new(),

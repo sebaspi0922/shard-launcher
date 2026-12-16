@@ -257,7 +257,7 @@ mod tests {
     /// Claves con el mismo texto en es y en a propósito.
     const IGUALES_EN_ES: &[&str] = &[
         // Marcas y nombres propios.
-        "accountMicrosoft", "settingsCurseforge", "settingsDiscord", "firstRunRoxy", "styleSebaspi", "appearanceAurora",
+        "accountMicrosoft", "settingsCurseforge", "firstRunRoxy", "styleSebaspi", "appearanceAurora",
         "loaderVanilla", "settingsJava", "doctorTitle", "firstRunFeatureDoctor",
         // Términos de Minecraft que en español se usan tal cual.
         "navSkins", "skinsTitle", "kindMod", "kindMods", "kindShader", "kindShaders", "kindDatapack", "kindDatapacks",

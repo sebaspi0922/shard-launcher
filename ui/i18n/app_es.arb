@@ -899,8 +899,6 @@
   "settingsIntegrations": "Integraciones",
   "settingsCurseforge": "CurseForge",
   "settingsCurseforgeDesc": "Con tu clave de API personal, Contenido también busca en CurseForge.",
-  "settingsDiscord": "Discord Rich Presence",
-  "settingsDiscordDesc": "Muestra en Discord a qué estás jugando.",
   "serverPlayersText": "{online} / {max}",
   "@serverPlayersText": {
     "placeholders": {

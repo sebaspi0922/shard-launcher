@@ -718,7 +718,6 @@ enum SettingKey {
     AllowMultipleGames,
     DefaultMemoryMb,
     MaxConcurrentDownloads,
-    DiscordRpc,
     CheckUpdates,
 }
 
@@ -3004,7 +3003,6 @@ fn print_settings(s: &Settings) {
     println!("allow-multiple-games:     {}", s.allow_multiple_games);
     println!("default-memory-mb:        {}", s.default_memory_mb);
     println!("max-concurrent-downloads: {}", s.max_concurrent_downloads);
-    println!("discord-rpc:              {}", s.discord_rpc);
     println!("check-updates:            {}", s.check_updates);
 }
 
@@ -3055,10 +3053,6 @@ fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
                 .filter(|n| (1..=64).contains(n))
                 .ok_or_else(|| bad("max-concurrent-downloads (1-64)"))?;
             Box::new(move |s| s.max_concurrent_downloads = n)
-        }
-        SettingKey::DiscordRpc => {
-            let b = parse_bool(&v).ok_or_else(|| bad("discord-rpc"))?;
-            Box::new(move |s| s.discord_rpc = b)
         }
         SettingKey::CheckUpdates => {
             let b = parse_bool(&v).ok_or_else(|| bad("check-updates"))?;

@@ -457,8 +457,6 @@
   "settingsIntegrations": "Integrations",
   "settingsCurseforge": "CurseForge",
   "settingsCurseforgeDesc": "With your personal API key, Content also searches CurseForge.",
-  "settingsDiscord": "Discord Rich Presence",
-  "settingsDiscordDesc": "Shows what you are playing on Discord.",
   "serverPlayersText": "{online} / {max}",
   "homeSeeAllServers": "See all",
   "settingsAppearance": "Appearance",
