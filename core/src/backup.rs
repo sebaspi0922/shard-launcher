@@ -136,6 +136,40 @@ impl Core {
         instance_id: &str,
         request: BackupRequest,
     ) -> Result<BackupEntry> {
+        self.create_backup_protegiendo(instance_id, request, None)
+            .await
+    }
+
+    /// La copia del estado actual que va antes de restaurar `backup_id`: la
+    /// misma que hace [`Core::restore_backup`], para quien restaura con
+    /// [`Core::restore_backup_without_safety_copy`] (UI, MCP). Es automática y
+    /// sin fijar (entra en la retención), pero la poda nunca toca `backup_id`,
+    /// que es justo el que se va a restaurar.
+    pub async fn create_backup_before_restore(
+        &self,
+        instance_id: &str,
+        backup_id: &str,
+        label: String,
+    ) -> Result<BackupEntry> {
+        self.create_backup_protegiendo(
+            instance_id,
+            BackupRequest {
+                label: Some(label),
+                pinned: false,
+                automatic: true,
+            },
+            Some(backup_id),
+        )
+        .await
+    }
+
+    /// Como [`Core::create_backup`]; la retención no poda `protegido`.
+    async fn create_backup_protegiendo(
+        &self,
+        instance_id: &str,
+        request: BackupRequest,
+        protegido: Option<&str>,
+    ) -> Result<BackupEntry> {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
         let label = clean_label(request.label);
@@ -194,7 +228,10 @@ impl Core {
                 // `now` se toma aquí, dentro del bloqueo: `entry.created_at` se fijó antes
                 // de esperarlo y otra copia pudo entrar mientras tanto.
                 let now = now_secs().max(entry.created_at);
-                apply_retention(&dir, &mut entries, max as usize, &entry.id, now).await;
+                let keep: Vec<&str> = std::iter::once(entry.id.as_str())
+                    .chain(protegido)
+                    .collect();
+                apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
             }
             self.save_entries(&instance.id, entries).await?;
         }
@@ -278,8 +315,9 @@ impl Core {
     /// de la instancia está en marcha.
     ///
     /// Antes guarda el estado actual en otro backup («antes de restaurar <id>»,
-    /// manual y sin fijar), para que restaurar siempre se pueda deshacer; su id
-    /// va en las notas del informe. Cuesta una copia más de `game/`: quien ya
+    /// automático y sin fijar: entra en la retención, pero no poda el que se
+    /// restaura), para que restaurar siempre se pueda deshacer; su id va en las
+    /// notas del informe. Cuesta una copia más de `game/`: quien ya
     /// guardó la suya, o el usuario que renuncia a ella, usa
     /// [`Core::restore_backup_without_safety_copy`].
     pub async fn restore_backup(
@@ -294,13 +332,10 @@ impl Core {
         // Antes de la copia de seguridad: si la versión guardada ya no vale, no se empieza.
         self.backup_game(&zip, mode, &instance.game).await?;
         let safety = self
-            .create_backup(
+            .create_backup_before_restore(
                 &instance.id,
-                BackupRequest {
-                    label: Some(format!("antes de restaurar {backup_id}")),
-                    pinned: false,
-                    automatic: false,
-                },
+                backup_id,
+                format!("antes de restaurar {backup_id}"),
             )
             .await?;
         let mut report = self
@@ -619,25 +654,27 @@ fn es_futura(created_at: i64, now: i64) -> bool {
 }
 
 /// Deja como mucho `max` automáticos sin fijar (los más nuevos). Manuales y
-/// fijados no se tocan jamás, ni tampoco `keep` (la copia recién hecha). Una
+/// fijados no se tocan jamás, ni tampoco los de `keep` (la copia recién hecha y,
+/// si la hay, el backup que se va a restaurar). Una
 /// fecha futura (ver `es_futura`) cuenta como la más vieja: así no hace pasar por
 /// vieja a la recién hecha ni ocupa para siempre uno de los `max` sitios.
 async fn apply_retention(
     dir: &Path,
     entries: &mut Vec<BackupEntry>,
     max: usize,
-    keep: &str,
+    keep: &[&str],
     now: i64,
 ) {
     let mut candidates: Vec<&BackupEntry> = entries
         .iter()
-        .filter(|e| e.automatic && !e.pinned && e.id != keep)
+        .filter(|e| e.automatic && !e.pinned && !keep.contains(&e.id.as_str()))
         .collect();
-    // Si `keep` cuenta como automático sin fijar, ocupa uno de los `max` sitios.
+    // Los de `keep` que cuentan como automáticos sin fijar ocupan sitios de los `max`.
     let keep_cuenta = entries
         .iter()
-        .any(|e| e.id == keep && e.automatic && !e.pinned);
-    let max = max.saturating_sub(usize::from(keep_cuenta));
+        .filter(|e| keep.contains(&e.id.as_str()) && e.automatic && !e.pinned)
+        .count();
+    let max = max.saturating_sub(keep_cuenta);
     if candidates.len() <= max {
         return;
     }
@@ -2474,7 +2511,7 @@ mod tests {
         for e in &entries {
             fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
         }
-        apply_retention(tmp.path(), &mut entries, 1, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-1700000003"]);
         assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1700000003.zip"]);
     }
@@ -2489,7 +2526,7 @@ mod tests {
         ];
         // Solo queda en disco el más nuevo: los otros dos dan NotFound al borrarlos.
         fs::write(tmp.path().join("backup-3.zip"), "").unwrap();
-        apply_retention(tmp.path(), &mut entries, 1, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-3"]);
         assert!(tmp.path().join("backup-3.zip").exists());
     }
@@ -2507,15 +2544,15 @@ mod tests {
             fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
         }
         let mut entries = base.clone();
-        apply_retention(tmp.path(), &mut entries, 1, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-1", "backup-2", "backup-4"]);
         assert!(!tmp.path().join("backup-3.zip").exists());
-        apply_retention(tmp.path(), &mut entries, 0, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 0, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-1", "backup-2"]);
         assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1.zip", "backup-2.zip"]);
         // Con sitio de sobra no se toca nada.
         let mut entries = base.clone();
-        apply_retention(tmp.path(), &mut entries, 5, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 5, &[], i64::MAX).await;
         assert_eq!(entries, base);
     }
 }
