@@ -120,8 +120,10 @@ impl Http {
     }
 
     /// El cliente HTTP; si aún no existe, se intenta crear. Con `offline` es
-    /// un cliente que no puede conectar con nada: también sirve para el código
-    /// de otros crates (SISU) que hace sus propias peticiones.
+    /// un cliente que no resuelve nombres y cuyo único camino es un proxy
+    /// inexistente: ni nombres ni IP literales llegan a conectar. También
+    /// sirve para el código de otros crates (SISU) que hace sus propias
+    /// peticiones.
     pub fn client(&self) -> Result<&reqwest::Client> {
         let perezoso = &*self.client;
         if let Some(c) = perezoso.cliente.get() {
@@ -366,12 +368,14 @@ fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(60));
     if offline {
-        // Ni DNS ni proxy: ningún nombre se resuelve, así que nada conecta. Sin
-        // raíces de certificados: no hay conexión que verificar y así no se
-        // leen del sistema (`send` lo crea solo para armar la URL del error).
+        // Ningún nombre se resuelve (`SinRed`) y todo el tráfico va a un proxy
+        // que tampoco se resuelve: así una IP literal no conecta directo, sino
+        // que falla al buscar el proxy. Sin raíces de certificados: no hay
+        // conexión que verificar y así no se leen del sistema (`send` lo crea
+        // solo para armar la URL del error).
         return builder
             .dns_resolver(SinRed)
-            .no_proxy()
+            .proxy(reqwest::Proxy::all("http://sin-red.invalid:1")?)
             .tls_certs_only(Vec::new())
             .build();
     }
@@ -735,6 +739,12 @@ mod tests {
             offline.offline_error(err.into()),
             Error::Offline { .. }
         ));
+
+        // Tampoco con una IP literal (no pasa por el resolutor de nombres).
+        let ip = format!("{}/x", server.uri());
+        assert!(ip.contains("127.0.0.1"), "{ip}");
+        let err = offline.client().unwrap().get(&ip).send().await.unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
 
         assert!(server.received_requests().await.unwrap().is_empty());
     }

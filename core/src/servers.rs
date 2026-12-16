@@ -1352,7 +1352,7 @@ mod tests {
     async fn core_con_offline_no_hace_ping() {
         let fake = fake_server(Mode::Normal, status_json(), Duration::ZERO).await;
         let dir = tempfile::tempdir().unwrap();
-        let direcciones = vec![fake.address.clone(), "no.existe:25565".into()];
+        let direcciones = vec![fake.address.clone()];
 
         // Control: sin `offline` el ping llega al servidor.
         let online = Core::open(Options {
@@ -1368,7 +1368,9 @@ mod tests {
         assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
 
         let offline = core(&dir.path().join("offline")).await;
-        let err = offline.ping_servers(&direcciones).await.unwrap_err();
+        // Con `offline` ni siquiera se intenta resolver un nombre.
+        let con_nombre = vec![fake.address.clone(), "no.existe:25565".into()];
+        let err = offline.ping_servers(&con_nombre).await.unwrap_err();
         assert_eq!(err.kind(), "offline");
         assert_eq!(fake.connections.load(Ordering::SeqCst), 1, "con offline se abrió una conexión");
         // Sin direcciones no hay nada que consultar.

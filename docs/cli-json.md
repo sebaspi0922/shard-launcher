@@ -107,9 +107,12 @@ pero uno que decida por `error` o por `cause` tiene que aceptar `offline`.
   lo está, antes que la red se comprueba la cuenta: sin una cuenta Microsoft
   da `microsoft_required` (6), también con `--dry-run`. Con ella, `--dry-run`
   sale bien y, sin `--dry-run`, es `offline`: no se ejecuta
-  `horizon-prepare --prepare`.
+  `horizon-prepare --prepare`. Antes de eso se instala la versión de
+  Minecraft y se busca la Java de la build: si esa Java falta, el error es
+  `java_required` (7) y no `offline`.
 - `launch` de una instancia Horizon cuya build no está preparada: `offline`,
-  por lo mismo (el inicio la prepara antes de arrancar). Con la build al día
+  por lo mismo (el inicio la prepara antes de arrancar), o `java_required` (7)
+  si falta la Java de la build. Con la build al día
   sigue. `horizon-prepare --check` y `--launch-api` sí se ejecutan con
   `--offline`: se dan por modos locales de la build.
 
