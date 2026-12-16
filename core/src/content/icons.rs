@@ -145,8 +145,9 @@ impl Content {
         let mut ids: Vec<String> = modrinth_ids.into_iter().collect();
         ids.sort();
         let mut modrinth_ok = true;
-        for chunk in ids.chunks(PROJECTS_CHUNK) {
-            match self.modrinth.projects(chunk).await {
+        // Todos los trozos a la vez: pedirlos uno tras otro sumaba un viaje por trozo.
+        for resultado in self.modrinth.projects_en_trozos(&ids, PROJECTS_CHUNK).await {
+            match resultado {
                 Ok(projects) => {
                     for p in projects {
                         if let Some(url) = p.icon_url {
