@@ -118,6 +118,8 @@
   "launchExitCode": "The game exited with code {code}.",
   "launchCrashReport": "Crash report: {path}",
   "launchSeeLogs": "View logs",
+  "launchUnverified": "Couldn’t verify {file}: Maven doesn’t publish its SHA-1.",
+  "launchUnverifiedMore": "Couldn’t verify {file} and {n} more: Maven doesn’t publish its SHA-1.",
   "stageLibraries": "Libraries",
   "stageAssets": "Assets",
   "stageOther": "Files",

@@ -8,10 +8,11 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 
 - **stdout** lleva un único documento JSON: el resultado o el error.
 - **stderr** lleva el progreso de descargas (solo sin `--json`) y el log de
-  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo, con una excepción:
+  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo, con dos excepciones. Una:
   `account login` escribe ahí, en una línea, el código que hay que introducir
   (`{"verification_uri": "…", "user_code": "…"}`) en cuanto lo tiene, porque
-  stdout no sale hasta que termina el inicio de sesión.
+  stdout no sale hasta que termina el inicio de sesión. La otra son los
+  avisos de tarea (`notice`, ver «Avisos de tarea»).
 - El resultado es un objeto o una lista, según la orden.
 
 ### `launch`
@@ -169,6 +170,33 @@ hash, un log que no existe) va en `warnings`, una lista de textos:
 - Si el resultado es una lista (`instance list`, `content list`…), la lista no
   cambia de forma y los avisos salen en stderr como una línea
   `{"warnings": [...]}`.
+
+## Avisos de tarea
+
+Una descarga que no se pudo verificar (hoy, una librería cuyo Maven responde
+404 a su `.sha1` y cuyo JSON de versión tampoco trae hash) no impide terminar,
+pero la CLI lo dice siempre, con `--json` o sin él, en **stderr**, según
+ocurre:
+
+- Sin `--json`, una línea de texto: `aviso: <url>: Maven no publica su SHA-1; no se pudo verificar`.
+- Con `--json`, el evento del núcleo en una línea (stdout sigue llevando solo
+  el resultado):
+
+```json
+{"type":"notice","task_id":4,"stage":"libraries","kind":"unverified_download","target":"https://maven.ejemplo/org/q/lib/1/lib-1.jar"}
+```
+
+- `type` es siempre `notice`; `task_id` y `stage` son los de la tarea de
+  descarga que lo causó (los mismos que en sus eventos de progreso); `kind` dice
+  qué avisa (hoy solo `unverified_download`: se bajó sin comprobar) y `target`
+  es la URL descargada. `kind` puede ganar valores nuevos.
+- Es una línea JSON por aviso, en el orden en que ocurren, mezcladas con las
+  líneas del log de `tracing` (que no son JSON): quien las lea debe ignorar las
+  que no empiezan por `{`.
+
+El instalador de Forge/NeoForge es distinto: como se ejecuta con Java, su
+`.sha1` es obligatorio. Sin él (404 u otro fallo) la orden falla con
+`invalid_input` (exit 2) y el instalador no llega a ejecutarse.
 
 ## `--dry-run`
 

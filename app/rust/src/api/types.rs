@@ -211,6 +211,8 @@ impl UiEvent {
                 pid,
             },
             Event::GameLog { .. } => return None,
+            // Los avisos de una tarea los pinta la UI nueva; el bridge antiguo no los usa.
+            Event::Notice { .. } => return None,
             Event::GameCrashed {
                 game_id,
                 instance_id,
