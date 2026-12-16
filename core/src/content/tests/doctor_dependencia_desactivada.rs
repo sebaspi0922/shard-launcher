@@ -10,6 +10,7 @@ use crate::proptest_util::config;
 
 const PROYECTO: &str = "P7dR8mSH";
 const DEPENDENCIA: &str = "fabric-screen-api-v1";
+const OTRA_DEPENDENCIA: &str = "fabric-key-binding-api-v1";
 
 fn arreglo() -> FixAction {
     FixAction::InstallDependency {
@@ -18,11 +19,35 @@ fn arreglo() -> FixAction {
 }
 
 fn jar_de_la_dependencia() -> Vec<u8> {
-    fabric_mod("fabric-api", "0.140.0", json!({"provides": [DEPENDENCIA]}))
+    fabric_mod(
+        "fabric-api",
+        "0.140.0",
+        json!({"provides": [DEPENDENCIA, OTRA_DEPENDENCIA]}),
+    )
 }
 
-/// Modrinth con Fabric API (que provee la dependencia) y su archivo.
+/// Una versión vieja de Fabric API que no da la dependencia.
+fn jar_de_la_version_vieja() -> Vec<u8> {
+    fabric_mod("fabric-api", "0.100.0", json!({}))
+}
+
+/// Modrinth con Fabric API (que provee la dependencia) y su archivo; además,
+/// su versión vieja (`fa-0`), que solo se instala si se pide por id.
 async fn montar_modrinth(env: &Env) {
+    let vieja = Cand {
+        id: "fa-0",
+        project: PROYECTO,
+        file: "fabric-api-old.jar",
+        date: "2026-01-01T00:00:00Z",
+        beta: false,
+        jar: jar_de_la_version_vieja(),
+    };
+    Mock::given(method("GET"))
+        .and(path("/v2/version/fa-0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(vieja.json(&env.server)))
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, vieja.file, &vieja.jar).await;
     let jar = jar_de_la_dependencia();
     let api = Cand {
         id: "fa-1",
@@ -67,6 +92,20 @@ async fn instalar_dependencia(env: &Env, inst: &Instance) {
         .install(&inst.id, Source::Modrinth, PROYECTO, None, None)
         .await
         .unwrap();
+}
+
+/// Instala la versión vieja (`fa-0`) y, si se pide, la desactiva.
+async fn instalar_version_vieja(env: &Env, inst: &Instance, desactivada: bool) {
+    env.content
+        .install(&inst.id, Source::Modrinth, PROYECTO, Some("fa-0"), None)
+        .await
+        .unwrap();
+    if desactivada {
+        env.content
+            .set_enabled(&inst.id, "fabric-api-old.jar", false)
+            .await
+            .unwrap();
+    }
 }
 
 async fn aplicar(env: &Env, inst: &Instance) -> Result<String> {
@@ -118,16 +157,61 @@ async fn instalar_la_dependencia_desactivada_la_reactiva() {
     assert!(api[0].enabled && api[0].tracked);
 }
 
-/// Una dependencia activa que no resuelve el arreglo (ya estaba instalada)
-/// no se da por hecha: falla en vez de decir «Hecho».
+/// Dos dependencias del mismo proyecto (dos módulos de Fabric API): la
+/// primera instala y la segunda ya está cubierta, no es un fallo.
 #[tokio::test]
-async fn si_ya_esta_activa_y_no_hay_nada_que_reactivar_falla() {
+async fn dos_dependencias_del_mismo_proyecto_se_arreglan_las_dos() {
+    let env = env().await;
+    montar_modrinth(&env).await;
+    let inst = instance(&env, "26.3", LoaderKind::Fabric).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(
+        mods.join("modmenu.jar"),
+        fabric_mod(
+            "modmenu",
+            "17.0.0",
+            json!({"depends": {DEPENDENCIA: "*", OTRA_DEPENDENCIA: "*"}}),
+        ),
+    )
+    .unwrap();
+
+    let plan = env.content.identify_and_fix(&inst.id, false).await.unwrap();
+
+    assert_eq!(plan.results.len(), 2, "{:?}", plan.results);
+    assert!(plan.results.iter().all(|r| r.ok), "{:?}", plan.results);
+    assert!(mods.join("fabric-api.jar").is_file());
+    let informe = env.core.diagnose(&inst.id).await.unwrap();
+    assert!(!pide_la_dependencia(&informe), "{:?}", informe.diagnoses);
+}
+
+/// Una activa de otra versión que no da la dependencia: el arreglo no la
+/// resuelve y no dice «Hecho».
+#[tokio::test]
+async fn si_la_activa_es_de_otra_version_y_no_da_la_dependencia_falla() {
     let env = env().await;
     montar_modrinth(&env).await;
     let inst = instancia_con_modmenu(&env).await;
-    instalar_dependencia(&env, &inst).await;
+    instalar_version_vieja(&env, &inst, false).await;
     let err = aplicar(&env, &inst).await.unwrap_err();
     assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+}
+
+/// Una desactivada de otra versión no se activa a ciegas: nadie ha
+/// comprobado que sirva, y el arreglo falla sin tocar nada.
+#[tokio::test]
+async fn una_desactivada_de_otra_version_no_se_activa() {
+    let env = env().await;
+    montar_modrinth(&env).await;
+    let inst = instancia_con_modmenu(&env).await;
+    let mods = game_dir(&env, &inst).join("mods");
+    instalar_version_vieja(&env, &inst, true).await;
+
+    let err = aplicar(&env, &inst).await.unwrap_err();
+
+    assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+    assert!(mods.join("fabric-api-old.jar.disabled").is_file());
+    assert!(!mods.join("fabric-api-old.jar").exists());
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -137,6 +221,10 @@ enum Escenario {
     Ausente,
     /// Un `.disabled` en disco que `content.json` no conoce.
     SinProcedencia,
+    /// Otra versión (que no da la dependencia), instalada y desactivada.
+    DesactivadaDeOtraVersion,
+    /// Otra versión (que no da la dependencia), instalada y activa.
+    ActivaDeOtraVersion,
 }
 
 /// Sea cual sea el estado de la dependencia: si el arreglo da Ok, el
@@ -157,8 +245,10 @@ fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
         Just(Escenario::Desactivada),
         Just(Escenario::Ausente),
         Just(Escenario::SinProcedencia),
+        Just(Escenario::DesactivadaDeOtraVersion),
+        Just(Escenario::ActivaDeOtraVersion),
     ];
-    TestRunner::new(config(8))
+    TestRunner::new(config(24))
         .run(&estrategia, |escenario| {
             rt.block_on(async {
                 let inst = instancia_con_modmenu(&env).await;
@@ -173,6 +263,12 @@ fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
                             .unwrap();
                     }
                     Escenario::Ausente => {}
+                    Escenario::DesactivadaDeOtraVersion => {
+                        instalar_version_vieja(&env, &inst, true).await;
+                    }
+                    Escenario::ActivaDeOtraVersion => {
+                        instalar_version_vieja(&env, &inst, false).await;
+                    }
                     Escenario::SinProcedencia => {
                         std::fs::write(
                             mods.join("fabric-api.jar.disabled"),

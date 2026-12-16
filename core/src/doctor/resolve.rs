@@ -508,10 +508,19 @@ impl Content {
         if backup.is_none() && !changes.is_empty() {
             *backup = Some(self.backup_before(&inst.id, "antes del doctor").await?);
         }
-        self.apply_changes(&inst.id, &changes).await
+        let mod_id = match fix {
+            FixAction::InstallDependency { mod_id } | FixAction::UpdateMod { mod_id, .. } => mod_id,
+            _ => "",
+        };
+        self.apply_changes(&inst.id, mod_id, &changes).await
     }
 
-    async fn apply_changes(&self, instance: &str, changes: &[PlannedChange]) -> Result<String> {
+    async fn apply_changes(
+        &self,
+        instance: &str,
+        mod_id: &str,
+        changes: &[PlannedChange],
+    ) -> Result<String> {
         let inst = self.core.find_instance(instance).await?;
         let mut done = Vec::new();
         for c in changes {
@@ -547,7 +556,7 @@ impl Content {
                         )
                         .await?;
                     let omitido = outcome.skipped.iter().any(|s| s.project_id == c.project_id);
-                    self.activate_installed(&inst.id, c, omitido).await?;
+                    self.activate_installed(&inst.id, mod_id, c, omitido).await?;
                 }
             }
             done.push(c.describe());
@@ -560,13 +569,15 @@ impl Content {
     /// `install` da por instalado un proyecto con su archivo `.disabled`
     /// (lo omite, o registra el idéntico que ya había desactivado), pero el
     /// diagnóstico solo cuenta los mods activos: si el proyecto no tiene
-    /// ninguna copia activa, se activa la desactivada (la de la versión
-    /// pedida si hay varias). Es un renombrado sin backup propio: ya lo
-    /// cubre el del arreglo. Si se omitió y no hay nada que activar, el
-    /// arreglo no ha hecho nada y no puede decir «Hecho».
+    /// ninguna copia activa, se activa la desactivada de la versión pedida.
+    /// Una desactivada de otra versión no se toca: nadie ha comprobado que
+    /// arregle nada. Es un renombrado sin backup propio: ya lo cubre el del
+    /// arreglo. Si se omitió y no queda la dependencia (`mod_id`) entre los
+    /// mods activos, el arreglo no ha hecho nada y no puede decir «Hecho».
     async fn activate_installed(
         &self,
         instance: &str,
+        mod_id: &str,
         change: &PlannedChange,
         omitido: bool,
     ) -> Result<()> {
@@ -581,30 +592,45 @@ impl Content {
             })
             .collect();
         if copies.iter().any(|f| f.enabled) {
-            return match omitido {
-                true => Err(Error::InvalidInput(format!(
-                    "«{}» ya está instalado y activo: instalarlo no lo arregla",
-                    change.file
-                ))),
-                false => Ok(()),
-            };
+            // Dos dependencias del mismo proyecto (p. ej. dos módulos de
+            // Fabric API): la primera instala y la segunda se omite, pero ya
+            // está cubierta.
+            if !omitido || self.dependency_is_active(instance, mod_id).await? {
+                return Ok(());
+            }
+            return Err(Error::InvalidInput(format!(
+                "«{}» ya está instalado y activo: instalarlo no lo arregla",
+                change.file
+            )));
         }
         let Some(off) = copies
             .iter()
             .find(|f| f.version_id.as_deref() == Some(change.version_id.as_str()))
-            .or_else(|| copies.first())
         else {
-            return match omitido {
-                true => Err(Error::InvalidInput(format!(
+            return match (omitido, copies.is_empty()) {
+                (false, _) => Ok(()),
+                (true, true) => Err(Error::InvalidInput(format!(
                     "«{}» se omitió al instalar y no hay ninguna copia que activar",
                     change.file
                 ))),
-                false => Ok(()),
+                (true, false) => Err(Error::InvalidInput(format!(
+                    "hay otra versión de «{}» desactivada: actívala o actualízala",
+                    change.file
+                ))),
             };
         };
         self.set_enabled(instance, &format!("mod/{}", off.file), true)
             .await?;
         Ok(())
+    }
+
+    /// ¿Algún mod activo es `mod_id` o lo provee?
+    async fn dependency_is_active(&self, instance: &str, mod_id: &str) -> Result<bool> {
+        let game_dir = self.core.instance_game_dir(instance)?;
+        let jars = read_mods_dir(&game_dir.join("mods")).await?;
+        Ok(jars.iter().flat_map(jar_mods).any(|m| {
+            m.enabled && (m.id == mod_id || m.provides.iter().any(|(id, _)| id == mod_id))
+        }))
     }
 }
 
