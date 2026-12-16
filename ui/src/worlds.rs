@@ -24,28 +24,44 @@ use crate::instances::Phase;
 use crate::{DatapackItem, InstanceTab, MainWindow, WorldItem, WorldsState, i18n};
 
 /// Modos en el orden de los segmentos.
-pub const MODES: [GameMode; 4] = [GameMode::Survival, GameMode::Creative, GameMode::Adventure, GameMode::Spectator];
+pub const MODES: [GameMode; 4] = [
+    GameMode::Survival,
+    GameMode::Creative,
+    GameMode::Adventure,
+    GameMode::Spectator,
+];
 /// Dificultades en el orden de los segmentos.
-pub const DIFFICULTIES: [Difficulty; 4] = [Difficulty::Peaceful, Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
+pub const DIFFICULTIES: [Difficulty; 4] = [
+    Difficulty::Peaceful,
+    Difficulty::Easy,
+    Difficulty::Normal,
+    Difficulty::Hard,
+];
 
 /// Índice del segmento de un modo (-1 = desconocido: ninguno elegido).
 pub fn mode_index(m: Option<GameMode>) -> i32 {
-    m.and_then(|m| MODES.iter().position(|x| *x == m)).map_or(-1, |i| i as i32)
+    m.and_then(|m| MODES.iter().position(|x| *x == m))
+        .map_or(-1, |i| i as i32)
 }
 
 /// Índice del segmento de una dificultad (-1 = desconocida).
 pub fn difficulty_index(d: Option<Difficulty>) -> i32 {
-    d.and_then(|d| DIFFICULTIES.iter().position(|x| *x == d)).map_or(-1, |i| i as i32)
+    d.and_then(|d| DIFFICULTIES.iter().position(|x| *x == d))
+        .map_or(-1, |i| i as i32)
 }
 
 /// Segundos desde la última partida (`lastPlayedMs`) hasta `now`; -1 = nunca.
 pub fn last_ago(now: i64, last_played_ms: Option<i64>) -> i32 {
-    last_played_ms.map_or(-1, |ms| (now - ms.div_euclid(1000)).clamp(0, i32::MAX as i64) as i32)
+    last_played_ms.map_or(-1, |ms| {
+        (now - ms.div_euclid(1000)).clamp(0, i32::MAX as i64) as i32
+    })
 }
 
 /// Mundo elegido: el de `folder` o, si ya no está, el primero.
 pub fn selected_index(list: &[WorldInfo], folder: Option<&str>) -> usize {
-    folder.and_then(|f| list.iter().position(|w| w.folder == f)).unwrap_or(0)
+    folder
+        .and_then(|f| list.iter().position(|w| w.folder == f))
+        .unwrap_or(0)
 }
 
 /// Lo que el controlador pide fuera de la UI. Todas responden con [`post`].
@@ -100,7 +116,12 @@ pub struct Worlds {
 }
 
 impl Worlds {
-    pub fn new(ui: &MainWindow, detail: &Rc<InstanceDetail>, actions: Box<dyn WorldActions>, now: Box<dyn Fn() -> i64>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        detail: &Rc<InstanceDetail>,
+        actions: Box<dyn WorldActions>,
+        now: Box<dyn Fn() -> i64>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             detail: detail.clone(),
@@ -122,13 +143,28 @@ impl Worlds {
         st.on_name_valid(|n| !n.trim().is_empty());
         on!(me, st, on_select, |w, folder| w.select(&folder));
         on!(me, st, on_rename, |w, name| w.rename(&name));
-        on!(me, st, on_set_mode, |w, i| w.patch(WorldPatch { game_mode: MODES.get(i as usize).copied(), ..Default::default() }));
-        on!(me, st, on_set_difficulty, |w, i| w.patch(WorldPatch { difficulty: DIFFICULTIES.get(i as usize).copied(), ..Default::default() }));
-        on!(me, st, on_set_hardcore, |w, v| w.patch(WorldPatch { hardcore: Some(v), ..Default::default() }));
-        on!(me, st, on_set_cheats, |w, v| w.patch(WorldPatch { allow_commands: Some(v), ..Default::default() }));
-        on!(me, st, on_set_datapack, |w, name, v| w.with_world(|i, f| w.actions.set_datapack(i, f, &name, v)));
-        on!(me, st, on_remove_datapack, |w, name| w.with_world(|i, f| w.actions.remove_datapack(i, f, &name)));
-        on!(me, st, on_add_datapacks, |w| w.with_world(|i, f| w.actions.add_datapacks(i, f)));
+        on!(me, st, on_set_mode, |w, i| w.patch(WorldPatch {
+            game_mode: MODES.get(i as usize).copied(),
+            ..Default::default()
+        }));
+        on!(me, st, on_set_difficulty, |w, i| w.patch(WorldPatch {
+            difficulty: DIFFICULTIES.get(i as usize).copied(),
+            ..Default::default()
+        }));
+        on!(me, st, on_set_hardcore, |w, v| w.patch(WorldPatch {
+            hardcore: Some(v),
+            ..Default::default()
+        }));
+        on!(me, st, on_set_cheats, |w, v| w.patch(WorldPatch {
+            allow_commands: Some(v),
+            ..Default::default()
+        }));
+        on!(me, st, on_set_datapack, |w, name, v| w
+            .with_world(|i, f| w.actions.set_datapack(i, f, &name, v)));
+        on!(me, st, on_remove_datapack, |w, name| w
+            .with_world(|i, f| w.actions.remove_datapack(i, f, &name)));
+        on!(me, st, on_add_datapacks, |w| w
+            .with_world(|i, f| w.actions.add_datapacks(i, f)));
         on!(me, st, on_delete, |w| w.delete());
         on!(me, st, on_open_folder, |w| w.open_folder());
         let weak = Rc::downgrade(&me);
@@ -142,11 +178,16 @@ impl Worlds {
         let weak = Rc::downgrade(&me);
         detail.controller().on_refresh(move |m| {
             if let Some(w) = weak.upgrade() {
-                let Some(id) = w.instance.borrow().clone() else { return };
+                let Some(id) = w.instance.borrow().clone() else {
+                    return;
+                };
                 let running = m.phase(&id) == Phase::Running;
                 if w.running.replace(running) != running {
                     w.set_running(running);
-                    if !running && w.detail.tab() == InstanceTab::Worlds && w.detail.id().as_deref() == Some(id.as_str()) {
+                    if !running
+                        && w.detail.tab() == InstanceTab::Worlds
+                        && w.detail.id().as_deref() == Some(id.as_str())
+                    {
                         w.actions.list(&id);
                     }
                 }
@@ -182,7 +223,8 @@ impl Worlds {
         *self.selected.borrow_mut() = None;
         self.items.set_vec(Vec::new());
         self.packs.set_vec(Vec::new());
-        let running = id.is_some_and(|id| self.detail.controller().model.borrow().phase(id) == Phase::Running);
+        let running = id
+            .is_some_and(|id| self.detail.controller().model.borrow().phase(id) == Phase::Running);
         self.running.set(running);
         self.set_running(running);
         if let Some(ui) = self.ui.upgrade() {
@@ -204,7 +246,9 @@ impl Worlds {
 
     /// Pide la lista (al mostrarse la pestaña).
     pub fn load(&self) {
-        let Some(id) = self.instance.borrow().clone() else { return };
+        let Some(id) = self.instance.borrow().clone() else {
+            return;
+        };
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<WorldsState>().set_loading(true);
         }
@@ -281,7 +325,10 @@ impl Worlds {
             None => {
                 // BlockLandscape(seed: carpeta, block: size / 8) dentro del borde.
                 let ctl = self.detail.controller();
-                (ctl.landscape(&w.folder, 52.0 / 8.0, 50.0, 50.0), ctl.landscape(&w.folder, 72.0 / 8.0, 70.0, 70.0))
+                (
+                    ctl.landscape(&w.folder, 52.0 / 8.0, 50.0, 50.0),
+                    ctl.landscape(&w.folder, 72.0 / 8.0, 70.0, 70.0),
+                )
             }
         };
         WorldItem {
@@ -303,13 +350,19 @@ impl Worlds {
     /// icon.png del mundo (64 × 64: se lee aquí, una vez).
     fn icon(&self, path: Option<&Path>) -> Option<Image> {
         let path = path?;
-        self.icons.borrow_mut().entry(path.to_owned()).or_insert_with(|| load_icon(path)).clone()
+        self.icons
+            .borrow_mut()
+            .entry(path.to_owned())
+            .or_insert_with(|| load_icon(path))
+            .clone()
     }
 
     /// Suelta los iconos de mundos que ya no están en la lista.
     fn forget_icons(&self) {
         let list = self.list.borrow();
-        self.icons.borrow_mut().retain(|p, _| list.iter().any(|w| w.icon.as_deref() == Some(p.as_path())));
+        self.icons
+            .borrow_mut()
+            .retain(|p, _| list.iter().any(|w| w.icon.as_deref() == Some(p.as_path())));
     }
 
     /// Bytes de píxeles de los iconos guardados. Es `pub` solo para los
@@ -323,7 +376,12 @@ impl Worlds {
     fn current(&self) -> Option<(String, WorldInfo)> {
         let id = self.instance.borrow().clone()?;
         let folder = self.selected.borrow().clone()?;
-        let w = self.list.borrow().iter().find(|w| w.folder == folder)?.clone();
+        let w = self
+            .list
+            .borrow()
+            .iter()
+            .find(|w| w.folder == folder)?
+            .clone();
         Some((id, w))
     }
 
@@ -362,7 +420,8 @@ impl Worlds {
 
     fn open_folder(&self) {
         if let (Some(d), Some(folder)) = (self.detail.detail(), self.selected.borrow().clone()) {
-            self.actions.open_folder(&d.game_dir.join("saves").join(folder));
+            self.actions
+                .open_folder(&d.game_dir.join("saves").join(folder));
         }
     }
 
@@ -374,7 +433,12 @@ impl Worlds {
         }
         match result {
             Ok(w) => {
-                if let Some(x) = self.list.borrow_mut().iter_mut().find(|x| x.folder == w.folder) {
+                if let Some(x) = self
+                    .list
+                    .borrow_mut()
+                    .iter_mut()
+                    .find(|x| x.folder == w.folder)
+                {
                     *x = w;
                 }
                 self.refresh(false);
@@ -404,8 +468,14 @@ impl Worlds {
     }
 
     /// Resultado de [`WorldActions::list_datapacks`].
-    pub fn datapacks_listed(&self, instance: &str, world: &str, result: Result<Vec<DatapackInfo>, Failure>) {
-        let current = self.instance.borrow().as_deref() == Some(instance) && self.selected.borrow().as_deref() == Some(world);
+    pub fn datapacks_listed(
+        &self,
+        instance: &str,
+        world: &str,
+        result: Result<Vec<DatapackInfo>, Failure>,
+    ) {
+        let current = self.instance.borrow().as_deref() == Some(instance)
+            && self.selected.borrow().as_deref() == Some(world);
         if !current {
             return;
         }
@@ -466,7 +536,12 @@ impl WorldActions for CoreWorlds {
     }
 
     fn rename(&self, instance: &str, folder: &str, name: &str) {
-        let (core, id, folder, name) = (self.0.core.clone(), instance.to_owned(), folder.to_owned(), name.to_owned());
+        let (core, id, folder, name) = (
+            self.0.core.clone(),
+            instance.to_owned(),
+            folder.to_owned(),
+            name.to_owned(),
+        );
         self.0.rt.spawn(async move {
             let r = core.rename_world(&id, &folder, &name).await;
             post(move |w| w.changed(&id, r.map_err(|e| fail(w, &e))));
@@ -482,7 +557,12 @@ impl WorldActions for CoreWorlds {
     }
 
     fn delete(&self, instance: &str, folder: &str, name: &str) {
-        let (core, id, folder, name) = (self.0.core.clone(), instance.to_owned(), folder.to_owned(), name.to_owned());
+        let (core, id, folder, name) = (
+            self.0.core.clone(),
+            instance.to_owned(),
+            folder.to_owned(),
+            name.to_owned(),
+        );
         self.0.rt.spawn(async move {
             let r = core.delete_world(&id, &folder).await;
             post(move |w| w.deleted(&id, &folder, &name, r.map_err(|e| fail(w, &e))));
@@ -498,7 +578,12 @@ impl WorldActions for CoreWorlds {
     }
 
     fn set_datapack(&self, instance: &str, world: &str, name: &str, enabled: bool) {
-        let (core, id, world, name) = (self.0.core.clone(), instance.to_owned(), world.to_owned(), name.to_owned());
+        let (core, id, world, name) = (
+            self.0.core.clone(),
+            instance.to_owned(),
+            world.to_owned(),
+            name.to_owned(),
+        );
         self.0.rt.spawn(async move {
             let r = core.set_datapack_enabled(&id, &world, &name, enabled).await;
             post(move |w| w.datapack_done(&id, &world, r.map_err(|e| fail(w, &e))));
@@ -506,7 +591,12 @@ impl WorldActions for CoreWorlds {
     }
 
     fn remove_datapack(&self, instance: &str, world: &str, name: &str) {
-        let (core, id, world, name) = (self.0.core.clone(), instance.to_owned(), world.to_owned(), name.to_owned());
+        let (core, id, world, name) = (
+            self.0.core.clone(),
+            instance.to_owned(),
+            world.to_owned(),
+            name.to_owned(),
+        );
         self.0.rt.spawn(async move {
             let r = core.remove_datapack(&id, &world, &name).await;
             post(move |w| w.datapack_done(&id, &world, r.map_err(|e| fail(w, &e))));
@@ -516,7 +606,11 @@ impl WorldActions for CoreWorlds {
     fn add_datapacks(&self, instance: &str, world: &str) {
         let (core, id, world) = (self.0.core.clone(), instance.to_owned(), world.to_owned());
         self.0.rt.spawn(async move {
-            let Some(files) = rfd::AsyncFileDialog::new().add_filter("Datapack", &["zip", "ZIP"]).pick_files().await else {
+            let Some(files) = rfd::AsyncFileDialog::new()
+                .add_filter("Datapack", &["zip", "ZIP"])
+                .pick_files()
+                .await
+            else {
                 return;
             };
             let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_owned()).collect();
@@ -532,7 +626,12 @@ impl WorldActions for CoreWorlds {
 
 /// Copia cada `.zip` al mundo; sigue con los demás si uno falla y devuelve
 /// el primer error.
-pub async fn add_all(core: &lcore::Core, instance: &str, world: &str, paths: &[PathBuf]) -> lcore::Result<()> {
+pub async fn add_all(
+    core: &lcore::Core,
+    instance: &str,
+    world: &str,
+    paths: &[PathBuf],
+) -> lcore::Result<()> {
     let mut first = None;
     for p in paths {
         if let Err(e) = core.add_datapack(instance, world, p).await {
@@ -587,15 +686,39 @@ pub const ICON_SIDE: u32 = 128;
 pub fn load_icon(path: &Path) -> Option<Image> {
     use std::io::Read as _;
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(crate::media::MAX_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .take(crate::media::MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.len() > crate::media::MAX_BYTES {
         return None;
     }
     let rgba = crate::media::decode_rgba(&bytes)?;
     let side = rgba.width().min(rgba.height());
-    let square = image::imageops::crop_imm(&rgba, (rgba.width() - side) / 2, (rgba.height() - side) / 2, side, side).to_image();
-    let square = if side > ICON_SIDE { image::imageops::resize(&square, ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Triangle) } else { square };
-    Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(square.as_raw(), square.width(), square.height())))
+    let square = image::imageops::crop_imm(
+        &rgba,
+        (rgba.width() - side) / 2,
+        (rgba.height() - side) / 2,
+        side,
+        side,
+    )
+    .to_image();
+    let square = if side > ICON_SIDE {
+        image::imageops::resize(
+            &square,
+            ICON_SIDE,
+            ICON_SIDE,
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        square
+    };
+    Some(Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+        square.as_raw(),
+        square.width(),
+        square.height(),
+    )))
 }
 
 #[cfg(test)]

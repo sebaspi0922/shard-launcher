@@ -17,7 +17,13 @@ const ESCALA: f64 = 2.0;
 
 fn pss_kb() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
-    s.lines().find_map(|l| l.strip_prefix("Pss:")?.split_whitespace().next()?.parse().ok())
+    s.lines().find_map(|l| {
+        l.strip_prefix("Pss:")?
+            .split_whitespace()
+            .next()?
+            .parse()
+            .ok()
+    })
 }
 
 fn fase(nombre: &str) {
@@ -35,14 +41,37 @@ fn main() {
     // Entrar en Skins: los tres visores y un arrastre de 60 pasos del principal.
     let mut cache: Vec<Image> = Vec::new();
     let (w, h) = PRINCIPAL;
-    cache.push(Image::from_rgba8(render_buffer(&textura, None, false, DEFAULT_CAMERA, w, h, ESCALA, true)));
+    cache.push(Image::from_rgba8(render_buffer(
+        &textura,
+        None,
+        false,
+        DEFAULT_CAMERA,
+        w,
+        h,
+        ESCALA,
+        true,
+    )));
     for yaw in [0.0, std::f64::consts::PI] {
         let (w, h) = PEQUENO;
-        cache.push(Image::from_rgba8(render_buffer(&textura, None, false, Camera { yaw, pitch: 0.0 }, w, h, ESCALA, false)));
+        cache.push(Image::from_rgba8(render_buffer(
+            &textura,
+            None,
+            false,
+            Camera { yaw, pitch: 0.0 },
+            w,
+            h,
+            ESCALA,
+            false,
+        )));
     }
     for paso in 0..60 {
-        let cam = Camera { yaw: DEFAULT_CAMERA.yaw + paso as f64 * 4.0 * DRAG_YAW, ..DEFAULT_CAMERA };
-        cache[0] = Image::from_rgba8(render_buffer(&textura, None, false, cam, w, h, ESCALA, true));
+        let cam = Camera {
+            yaw: DEFAULT_CAMERA.yaw + paso as f64 * 4.0 * DRAG_YAW,
+            ..DEFAULT_CAMERA
+        };
+        cache[0] = Image::from_rgba8(render_buffer(
+            &textura, None, false, cam, w, h, ESCALA, true,
+        ));
     }
     fase("skins_abierto");
 

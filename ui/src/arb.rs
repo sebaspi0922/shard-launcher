@@ -149,7 +149,9 @@ pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, 
     let Some(pi) = ps.iter().position(|p| matches!(p, Part::Plural(..))) else {
         return Ok(vec![("", Msg::Simple(render(msg, order, None)?))]);
     };
-    let Part::Plural(var, cases) = &ps[pi] else { unreachable!() };
+    let Part::Plural(var, cases) = &ps[pi] else {
+        unreachable!()
+    };
     // El texto de fuera del plural (prefijo y sufijo) se copia en cada forma.
     let piece = |range: std::ops::Range<usize>| -> String {
         ps[range]
@@ -185,12 +187,18 @@ pub fn convert(msg: &str, order: &[String]) -> Result<Vec<(&'static str, Msg)>, 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Firma {
     pub args: std::collections::BTreeSet<String>,
-    pub plurales: Vec<(String, std::collections::BTreeMap<String, std::collections::BTreeSet<String>>)>,
+    pub plurales: Vec<(
+        String,
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    )>,
 }
 
 #[cfg(test)]
 pub(crate) fn firma(msg: &str) -> Result<Firma, String> {
-    let mut f = Firma { args: Default::default(), plurales: Vec::new() };
+    let mut f = Firma {
+        args: Default::default(),
+        plurales: Vec::new(),
+    };
     for p in parts(msg)? {
         match p {
             Part::Text(_) => {}
@@ -263,13 +271,22 @@ mod tests {
     #[test]
     fn simple_y_argumentos() {
         assert_eq!(conv("Instancias"), [("", Msg::Simple("Instancias".into()))]);
-        assert_eq!(conv("Instancia «{name}» creada"), [("", Msg::Simple("Instancia «{0}» creada".into()))]);
-        assert_eq!(conv("{a} y {b} y {a}"), [("", Msg::Simple("{0} y {1} y {0}".into()))]);
+        assert_eq!(
+            conv("Instancia «{name}» creada"),
+            [("", Msg::Simple("Instancia «{0}» creada".into()))]
+        );
+        assert_eq!(
+            conv("{a} y {b} y {a}"),
+            [("", Msg::Simple("{0} y {1} y {0}".into()))]
+        );
     }
 
     #[test]
     fn firma_sin_confundir_las_palabras_de_los_casos() {
-        let f = firma("{count, plural, =0{Nada} one{1 día · {size}} other{{count} días · {size}}} en {name}").unwrap();
+        let f = firma(
+            "{count, plural, =0{Nada} one{1 día · {size}} other{{count} días · {size}}} en {name}",
+        )
+        .unwrap();
         assert_eq!(f.args, ["name".to_owned()].into());
         let (var, casos) = &f.plurales[0];
         assert_eq!(var, "count");
@@ -303,8 +320,14 @@ mod tests {
         let es = r#"{"k": "{count, plural, other{{count} omitidas}} al instalar {name}"}"#;
         let en = r#"{"k": "{name} installed, but {count, plural, =1{1 was} other{{count} were}} skipped"}"#;
         let po = to_po(en, es).unwrap();
-        assert!(po.contains("msgstr[0] \"{0} installed, but 1 was skipped\""), "{po}");
-        assert!(po.contains("msgstr[1] \"{0} installed, but {n} were skipped\""), "{po}");
+        assert!(
+            po.contains("msgstr[0] \"{0} installed, but 1 was skipped\""),
+            "{po}"
+        );
+        assert!(
+            po.contains("msgstr[1] \"{0} installed, but {n} were skipped\""),
+            "{po}"
+        );
     }
 
     #[test]

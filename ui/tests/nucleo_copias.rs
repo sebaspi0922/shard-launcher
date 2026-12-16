@@ -11,7 +11,6 @@
 mod comun;
 use comun::*;
 
-
 use i_slint_backend_testing::ElementHandle;
 use lcore::instance::{GameVersion, INSTANCE_SCHEMA, Instance, LoaderKind};
 use lcore::{Core, Options};
@@ -31,29 +30,51 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
 }
 
 fn last_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label).last().unwrap_or_else(|| panic!("no hay «{label}»"))
+    ElementHandle::find_by_accessible_label(ui, label)
+        .last()
+        .unwrap_or_else(|| panic!("no hay «{label}»"))
 }
 
 /// Espera a que la UI tenga `n` copias.
 fn wait_items(ui: &MainWindow, n: usize) {
     let w = ui.as_weak();
-    wait(&format!("{n} copias"), move || w.unwrap().global::<BackupsState>().get_items().row_count() == n);
+    wait(&format!("{n} copias"), move || {
+        w.unwrap().global::<BackupsState>().get_items().row_count() == n
+    });
 }
 
 #[test]
 fn copias_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let core = rt.block_on(Core::open(Options { data_dir: Some(dir.path().to_path_buf()), offline: true, ..Default::default() })).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let core = rt
+        .block_on(Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            offline: true,
+            ..Default::default()
+        }))
+        .unwrap();
     let instance = Instance {
         schema: INSTANCE_SCHEMA,
         id: ID.into(),
         name: "Prueba".into(),
-        game: GameVersion { mc: "1.21.4".into(), loader: LoaderKind::Vanilla, loader_version: None },
+        game: GameVersion {
+            mc: "1.21.4".into(),
+            loader: LoaderKind::Vanilla,
+            loader_version: None,
+        },
         created_at: 0,
         last_played: None,
         playtime_seconds: 0,
@@ -76,7 +97,12 @@ fn copias_con_el_nucleo_real() {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     ui.set_animate_background(false);
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
     let ctl = Controller::new(&ui, "es", Box::new(now), Box::new(NoActions));
     ctl.set_instances(vec![Record {
         id: ID.into(),
@@ -88,7 +114,11 @@ fn copias_con_el_nucleo_real() {
         playtime_seconds: 0,
     }]);
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(CoreInstance(backend.clone())));
-    let _b = Backups::new(&ui, detail.clone(), Box::new(CoreBackups::new(backend.clone())));
+    let _b = Backups::new(
+        &ui,
+        detail.clone(),
+        Box::new(CoreBackups::new(backend.clone())),
+    );
     ui.set_route(Route::Instances);
     ui.show().unwrap();
     detail.open(ID, Some(InstanceTab::Backups));
@@ -104,22 +134,38 @@ fn copias_con_el_nucleo_real() {
     // Crear con etiqueta (Intro en el campo).
     click(&by_id(&ui, "create-play")[0]);
     let w = ui.as_weak();
-    wait("diálogo de crear", move || w.unwrap().global::<BackupsState>().get_create_open());
+    wait("diálogo de crear", move || {
+        w.unwrap().global::<BackupsState>().get_create_open()
+    });
     type_line(&ui, "Base");
     let w = ui.as_weak();
-    wait("copia creada", move || w.unwrap().get_toast_message() == "Copia creada");
+    wait("copia creada", move || {
+        w.unwrap().get_toast_message() == "Copia creada"
+    });
     wait_items(&ui, 1);
     let list = rt.block_on(core.list_backups(ID)).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].label.as_deref(), Some("Base"));
     assert!(!list[0].automatic && !list[0].pinned);
-    assert!(dir.path().join("backups").join(ID).join(format!("{}.zip", list[0].id)).is_file());
+    assert!(
+        dir.path()
+            .join("backups")
+            .join(ID)
+            .join(format!("{}.zip", list[0].id))
+            .is_file()
+    );
     let base = list[0].id.clone();
 
     // Fijar.
     click(&by_id(&ui, "pin")[0]);
     let w = ui.as_weak();
-    wait("fijada", move || w.unwrap().global::<BackupsState>().get_items().row_data(0).is_some_and(|i| i.pinned));
+    wait("fijada", move || {
+        w.unwrap()
+            .global::<BackupsState>()
+            .get_items()
+            .row_data(0)
+            .is_some_and(|i| i.pinned)
+    });
     assert!(rt.block_on(core.list_backups(ID)).unwrap()[0].pinned);
 
     // Cambia el juego y se restauran solo los mundos, con copia previa.
@@ -127,55 +173,92 @@ fn copias_con_el_nucleo_real() {
     std::fs::write(&options, "opciones v2").unwrap();
     click(&by_id(&ui, "restore")[0]);
     let w = ui.as_weak();
-    wait("diálogo de restaurar", move || w.unwrap().global::<BackupsState>().get_restore_open());
+    wait("diálogo de restaurar", move || {
+        w.unwrap().global::<BackupsState>().get_restore_open()
+    });
     click(&by_id(&ui, "mode")[1]);
     click(&by_id(&ui, "filled-play")[0]);
     let w = ui.as_weak();
-    wait("restaurada", move || w.unwrap().get_toast_message() == "Copia «Base» restaurada");
+    wait("restaurada", move || {
+        w.unwrap().get_toast_message() == "Copia «Base» restaurada"
+    });
     assert!(!ui.global::<BackupsState>().get_restore_open());
     assert_eq!(std::fs::read_to_string(&level).unwrap(), "mundo v1");
     assert_eq!(std::fs::read_to_string(&options).unwrap(), "opciones v2");
     wait_items(&ui, 2);
     let list = rt.block_on(core.list_backups(ID)).unwrap();
-    assert_eq!(list.iter().filter(|b| b.label.as_deref() == Some("Antes de restaurar")).count(), 1);
+    assert_eq!(
+        list.iter()
+            .filter(|b| b.label.as_deref() == Some("Antes de restaurar"))
+            .count(),
+        1
+    );
 
     // Restaurar todo sin copia previa: también vuelve options.txt.
     click(&by_id(&ui, "restore")[1]);
     let w = ui.as_weak();
-    wait("diálogo de restaurar", move || w.unwrap().global::<BackupsState>().get_restore_open());
-    assert_eq!(ui.global::<BackupsState>().get_restore_item().id, base.as_str());
+    wait("diálogo de restaurar", move || {
+        w.unwrap().global::<BackupsState>().get_restore_open()
+    });
+    assert_eq!(
+        ui.global::<BackupsState>().get_restore_item().id,
+        base.as_str()
+    );
     click(&by_id(&ui, "safety")[0]);
     click(&by_id(&ui, "filled-play")[0]);
     let w = ui.as_weak();
-    wait("restaurada todo", move || !w.unwrap().global::<BackupsState>().get_restore_open());
+    wait("restaurada todo", move || {
+        !w.unwrap().global::<BackupsState>().get_restore_open()
+    });
     assert_eq!(std::fs::read_to_string(&options).unwrap(), "opciones v1");
     assert_eq!(rt.block_on(core.list_backups(ID)).unwrap().len(), 2);
 
     // Copias automáticas: encender y elegir semanal queda en instance.json.
     click(&by_id(&ui, "auto-switch")[0]);
     let (c, r) = (core.clone(), rt.handle().clone());
-    wait("automáticas encendidas", move || r.block_on(c.get_instance(ID)).unwrap().backups.auto);
+    wait("automáticas encendidas", move || {
+        r.block_on(c.get_instance(ID)).unwrap().backups.auto
+    });
     click(&last_label(&ui, "Semanal"));
     let (c, r) = (core.clone(), rt.handle().clone());
-    wait("semanal", move || r.block_on(c.get_instance(ID)).unwrap().backups.interval_hours == Some(168));
+    wait("semanal", move || {
+        r.block_on(c.get_instance(ID))
+            .unwrap()
+            .backups
+            .interval_hours
+            == Some(168)
+    });
 
     // Cambiar etiqueta y eliminar desde el menú ⋮.
     click(&by_id(&ui, "dots")[1]);
     click(&last_label(&ui, "Cambiar etiqueta"));
     let w = ui.as_weak();
-    wait("diálogo de etiqueta", move || w.unwrap().global::<BackupsState>().get_rename_open());
+    wait("diálogo de etiqueta", move || {
+        w.unwrap().global::<BackupsState>().get_rename_open()
+    });
     type_line(&ui, "Inicial");
     let (c, r, b) = (core.clone(), rt.handle().clone(), base.clone());
     wait("etiqueta nueva", move || {
-        r.block_on(c.list_backups(ID)).unwrap().iter().any(|x| x.id == b && x.label.as_deref() == Some("Inicial"))
+        r.block_on(c.list_backups(ID))
+            .unwrap()
+            .iter()
+            .any(|x| x.id == b && x.label.as_deref() == Some("Inicial"))
     });
     click(&by_id(&ui, "dots")[1]);
     click(&last_label(&ui, "Eliminar"));
     let w = ui.as_weak();
-    wait("confirmación", move || w.unwrap().global::<BackupsState>().get_delete_open());
+    wait("confirmación", move || {
+        w.unwrap().global::<BackupsState>().get_delete_open()
+    });
     click(&last_label(&ui, "Eliminar"));
     wait_items(&ui, 1);
     let list = rt.block_on(core.list_backups(ID)).unwrap();
     assert!(list.iter().all(|x| x.id != base));
-    assert!(!dir.path().join("backups").join(ID).join(format!("{base}.zip")).exists());
+    assert!(
+        !dir.path()
+            .join("backups")
+            .join(ID)
+            .join(format!("{base}.zip"))
+            .exists()
+    );
 }

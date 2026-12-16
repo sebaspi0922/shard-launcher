@@ -22,7 +22,9 @@ use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::settings::Settings;
 use shard_ui::theme::Style;
-use shard_ui::{AccountsState, DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState};
+use shard_ui::{
+    AccountsState, DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState,
+};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
@@ -67,19 +69,44 @@ fn app(lang: &str) -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     let rec = Recorder::default();
-    let ctl = Controller::new(&ui, lang, Box::new(|| fixtures::NOW), Box::new(Act(rec.clone())));
+    let ctl = Controller::new(
+        &ui,
+        lang,
+        Box::new(|| fixtures::NOW),
+        Box::new(Act(rec.clone())),
+    );
     ctl.set_instances(fixtures::sample_instances());
     ui.set_animate_background(false);
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
-    let settings = Settings::new(&ui, ctl.clone(), Box::new(rec.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
+    let settings = Settings::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
     let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let first_run = FirstRun::new(&ui, ctl.clone(), Box::new(rec.clone()), Some(lang.to_owned()));
+    let first_run = FirstRun::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        Some(lang.to_owned()),
+    );
     let keys = shard_ui::curseforge::Keys::new(&ui, ctl.clone(), Box::new(Keys(rec.clone())));
     ui.show().unwrap();
     settle();
     rec.take();
-    App { keys, ui, ctl, settings, doctor, first_run, rec }
+    App {
+        keys,
+        ui,
+        ctl,
+        settings,
+        doctor,
+        first_run,
+        rec,
+    }
 }
 
 fn settle() {
@@ -87,12 +114,17 @@ fn settle() {
 }
 
 fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label).next().unwrap_or_else(|| panic!("no hay «{label}»"))
+    ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .unwrap_or_else(|| panic!("no hay «{label}»"))
 }
 
 /// Botón principal del paso del asistente.
 fn primary(ui: &MainWindow) -> ElementHandle {
-    by_id(ui, "filled").into_iter().next().expect("botón principal")
+    by_id(ui, "filled")
+        .into_iter()
+        .next()
+        .expect("botón principal")
 }
 
 fn click(e: &ElementHandle) {
@@ -103,8 +135,10 @@ fn click(e: &ElementHandle) {
 fn type_text(ui: &MainWindow, text: &str) {
     for ch in text.chars() {
         let t: slint::SharedString = ch.to_string().into();
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t });
     }
 }
 
@@ -115,9 +149,15 @@ fn open_settings(a: &App) {
     settle();
     let asked = a.rec.take();
     for want in ["settings", "autostart?", "java"] {
-        assert!(asked.iter().any(|x| x == want), "al entrar se pide {want}: {asked:?}");
+        assert!(
+            asked.iter().any(|x| x == want),
+            "al entrar se pide {want}: {asked:?}"
+        );
     }
-    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
+    a.settings.loaded(
+        a.settings.last_load(),
+        Ok(fixtures::sample_values(Some("es"))),
+    );
     a.settings.java_listed(Ok(fixtures::sample_javas()));
     a.settings.autostart_loaded(false);
     settle();
@@ -130,7 +170,10 @@ fn scroll(a: &App, y: f32) {
 
 /// El último guardado de ajustes apuntado.
 fn last_save(rec: &Recorder) -> String {
-    rec.take().into_iter().rfind(|x| x.starts_with("save ")).unwrap_or_default()
+    rec.take()
+        .into_iter()
+        .rfind(|x| x.starts_with("save "))
+        .unwrap_or_default()
 }
 
 fn ajustes(a: &App) {
@@ -139,8 +182,12 @@ fn ajustes(a: &App) {
     let first = a.settings.last_load();
     a.settings.open();
     a.rec.take();
-    a.settings.loaded(first, Ok(fixtures::sample_values(Some("es"))));
-    assert_eq!(a.ui.global::<SettingsState>().get_state(), LoadState::Loading);
+    a.settings
+        .loaded(first, Ok(fixtures::sample_values(Some("es"))));
+    assert_eq!(
+        a.ui.global::<SettingsState>().get_state(),
+        LoadState::Loading
+    );
     open_settings(a);
     let st = a.ui.global::<SettingsState>();
     assert_eq!(st.get_state(), LoadState::Ready);
@@ -161,14 +208,24 @@ fn ajustes(a: &App) {
     assert!(last_save(&a.rec).contains("close: Tray"));
     assert_eq!(st.get_close_behavior(), 1);
     // Con el guardado sin confirmar, una lectura vieja no pisa lo editado.
-    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
+    a.settings.loaded(
+        a.settings.last_load(),
+        Ok(fixtures::sample_values(Some("es"))),
+    );
     assert_eq!(st.get_close_behavior(), 1, "lectura vieja ignorada");
     // Aunque el guardado ya se haya confirmado: la lectura se pidió antes.
     let mut guardado = fixtures::sample_values(Some("es"));
     guardado.close = lcore::settings::CloseBehavior::Tray;
     a.settings.saved(u64::MAX, Ok(guardado));
-    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
-    assert_eq!(st.get_close_behavior(), 1, "lectura pedida antes del cambio");
+    a.settings.loaded(
+        a.settings.last_load(),
+        Ok(fixtures::sample_values(Some("es"))),
+    );
+    assert_eq!(
+        st.get_close_behavior(),
+        1,
+        "lectura pedida antes del cambio"
+    );
     // Reabrir pide otra: la respuesta a la anterior ya no vale.
     let old = a.settings.last_load();
     a.settings.open();
@@ -176,7 +233,11 @@ fn ajustes(a: &App) {
     let mut stale = fixtures::sample_values(Some("es"));
     stale.close = lcore::settings::CloseBehavior::Ask;
     a.settings.loaded(old, Ok(stale.clone()));
-    assert_eq!(st.get_close_behavior(), 1, "respuesta a una lectura anterior");
+    assert_eq!(
+        st.get_close_behavior(),
+        1,
+        "respuesta a una lectura anterior"
+    );
     stale.close = lcore::settings::CloseBehavior::Tray;
     a.settings.loaded(a.settings.last_load(), Ok(stale));
     assert_eq!(st.get_close_behavior(), 1);
@@ -193,14 +254,25 @@ fn ajustes(a: &App) {
     scroll(a, 300.0);
     click(&by_label(&a.ui, "Paisaje"));
     let saved = a.rec.take();
-    assert!(saved.iter().any(|x| x.starts_with("prefs ") && x.contains("\"style\":\"landscape\"")), "{saved:?}");
+    assert!(
+        saved
+            .iter()
+            .any(|x| x.starts_with("prefs ") && x.contains("\"style\":\"landscape\"")),
+        "{saved:?}"
+    );
     assert_eq!(a.ctl.appearance.prefs().style, Style::Landscape);
     assert!(st.get_tunable(), "con paisaje se puede desenfocar");
     let swatches = by_id(&a.ui, "swatch");
     assert_eq!(swatches.len(), 8);
     click(&swatches[1]);
     let saved = a.rec.take();
-    assert!(saved.iter().any(|x| x.contains("\"accent\":\"preset\"") && x.contains(&format!("{}", 0xFF4FA8FFu32))), "{saved:?}");
+    assert!(
+        saved
+            .iter()
+            .any(|x| x.contains("\"accent\":\"preset\"")
+                && x.contains(&format!("{}", 0xFF4FA8FFu32))),
+        "{saved:?}"
+    );
     assert_eq!(st.get_preset(), 1);
     // Volver al estilo por defecto para el resto.
     click(&by_label(&a.ui, "Grafito"));
@@ -231,7 +303,10 @@ fn ajustes(a: &App) {
     type_text(&a.ui, " -Xss2M");
     settle();
     let s = last_save(&a.rec);
-    assert!(s.contains("jvm_args: [\"-XX:+UseG1GC\", \"-Xss2M\"]"), "{s}");
+    assert!(
+        s.contains("jvm_args: [\"-XX:+UseG1GC\", \"-Xss2M\"]"),
+        "{s}"
+    );
 
     // Java: instalar 17 → progreso → instalada (aviso y nueva lista).
     scroll(a, 1300.0);
@@ -239,7 +314,9 @@ fn ajustes(a: &App) {
     assert_eq!(installs.len(), 4);
     click(&installs[1]);
     let pedido = a.rec.take();
-    let (orden, task) = pedido[0].split_once(" #").expect("install-java lleva la tarea");
+    let (orden, task) = pedido[0]
+        .split_once(" #")
+        .expect("install-java lleva la tarea");
     assert_eq!((pedido.len(), orden), (1, "install-java 17"));
     let task: u64 = task.parse().unwrap();
     assert!(st.get_java_installing());
@@ -251,16 +328,32 @@ fn ajustes(a: &App) {
         unit: lcore::events::ProgressUnit::Bytes,
     };
     a.settings.on_event(&progreso(task, 10 * 1024 * 1024));
-    assert_eq!(st.get_install_description(), "Instalando Java 17: 10 MB de 40 MB");
+    assert_eq!(
+        st.get_install_description(),
+        "Instalando Java 17: 10 MB de 40 MB"
+    );
     // La Java que descarga un lanzamiento no es la de esta instalación.
     a.settings.on_event(&progreso(task + 1, 30 * 1024 * 1024));
-    assert_eq!(st.get_install_description(), "Instalando Java 17: 10 MB de 40 MB");
+    assert_eq!(
+        st.get_install_description(),
+        "Instalando Java 17: 10 MB de 40 MB"
+    );
     // Y al revés: una instancia preparándose no enseña la Java de Ajustes.
     let id = "survival-amigos";
     assert!(a.ctl.model.borrow_mut().launches.begin(id));
     a.ctl.on_event(&progreso(task, 10 * 1024 * 1024));
-    assert_eq!(a.ctl.model.borrow().launches.phase(id), shard_ui::instances::Phase::Preparing);
-    a.ctl.model.borrow_mut().launches.failed(id, shard_ui::launch::Failure::Launch { kind: "io".into(), cause: None, message: String::new() });
+    assert_eq!(
+        a.ctl.model.borrow().launches.phase(id),
+        shard_ui::instances::Phase::Preparing
+    );
+    a.ctl.model.borrow_mut().launches.failed(
+        id,
+        shard_ui::launch::Failure::Launch {
+            kind: "io".into(),
+            cause: None,
+            message: String::new(),
+        },
+    );
     a.ctl.model.borrow_mut().launches.dismiss(id);
     let mut javas = fixtures::sample_javas();
     javas[1].source = lcore::java::JavaSource::Managed;
@@ -269,7 +362,15 @@ fn ajustes(a: &App) {
     assert_eq!(a.rec.take(), ["java"], "se vuelve a buscar");
     assert_eq!(a.ui.get_toast_message(), "Java 17 instalada (17.0.13)");
     // Un fallo deja un aviso de error.
-    a.settings.java_installed(25, Err(Failure { kind: "network".into(), cause: None, message: "Sin conexión".into(), detail: "x".into() }));
+    a.settings.java_installed(
+        25,
+        Err(Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "Sin conexión".into(),
+            detail: "x".into(),
+        }),
+    );
     assert!(a.ui.get_toast_error());
 
     // Integraciones (diálogo de la clave de F4): quitar pide confirmación.
@@ -282,7 +383,8 @@ fn ajustes(a: &App) {
     assert_eq!(a.rec.take(), ["cf-clear"]);
     click(&by_label(&a.ui, "Cambiar clave"));
     assert!(a.ui.global::<shard_ui::CurseforgeKey>().get_dialog_open());
-    a.ui.global::<shard_ui::CurseforgeKey>().set_dialog_open(false);
+    a.ui.global::<shard_ui::CurseforgeKey>()
+        .set_dialog_open(false);
     settle();
 
     // Acerca de: copiar la carpeta de datos y buscar versión nueva.
@@ -295,7 +397,10 @@ fn ajustes(a: &App) {
     assert!(st.get_update_checking());
     assert_eq!(st.get_update_description(), "Buscando…");
     a.ctl.update_checked(None, true);
-    assert_eq!(st.get_update_description(), format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION")));
+    assert_eq!(
+        st.get_update_description(),
+        format!("Tienes la última versión ({}).", env!("CARGO_PKG_VERSION"))
+    );
     // Con la actualización instalada («Listo») «Buscar» no consulta ni cambia el estado.
     a.ctl.update_installed(Ok("/x/Shard.AppImage".into()));
     let listo = st.get_update_description();
@@ -306,13 +411,29 @@ fn ajustes(a: &App) {
     assert_eq!(st.get_update_description(), listo);
 
     // Un guardado fallido avisa.
-    a.settings.saved(99, Err(Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "x".into() }));
+    a.settings.saved(
+        99,
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "x".into(),
+            detail: "x".into(),
+        }),
+    );
     a.settings.flush();
-    let seq_err = Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "disco".into() };
+    let seq_err = Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "x".into(),
+        detail: "disco".into(),
+    };
     a.rec.take();
     // El último `seq` es el del `flush`: su error sí avisa.
     a.settings.saved(u64::MAX, Err(seq_err.clone()));
-    assert!(a.ui.get_toast_message() != "No se pudieron guardar los ajustes", "un resultado viejo no avisa");
+    assert!(
+        a.ui.get_toast_message() != "No se pudieron guardar los ajustes",
+        "un resultado viejo no avisa"
+    );
 
     // Al salir de Ajustes se guarda lo pendiente.
     a.ui.set_route(Route::Home);
@@ -322,28 +443,44 @@ fn ajustes(a: &App) {
 
 fn doctor(a: &App) {
     // Desde «Diagnosticar» (Actions::diagnose) se abre con el nombre.
-    a.ui.global::<shard_ui::HomeState>().invoke_diagnose("survival-amigos".into());
+    a.ui.global::<shard_ui::HomeState>()
+        .invoke_diagnose("survival-amigos".into());
     settle();
     let st = a.ui.global::<DoctorState>();
     assert!(st.get_open());
     assert_eq!(st.get_instance_name(), "Survival con amigos");
     assert_eq!(st.get_state(), LoadState::Loading);
     let asked = a.rec.take();
-    assert_eq!(asked, ["diagnose-from-ui survival-amigos", "diagnose survival-amigos 1"]);
+    assert_eq!(
+        asked,
+        [
+            "diagnose-from-ui survival-amigos",
+            "diagnose survival-amigos 1"
+        ]
+    );
     // Un informe viejo no pisa al actual.
     a.doctor.report(0, Ok(Default::default()));
     assert_eq!(st.get_state(), LoadState::Loading);
     a.doctor.report(1, Ok(fixtures::sample_report()));
     settle();
     assert_eq!(st.get_state(), LoadState::Ready);
-    assert_eq!((st.get_critical(), st.get_warnings(), st.get_notes()), (1, 1, 1));
+    assert_eq!(
+        (st.get_critical(), st.get_warnings(), st.get_notes()),
+        (1, 1, 1)
+    );
     assert_eq!(st.get_diagnoses().row_count(), 3);
-    assert!(by_id(&a.ui, "diag").len() >= 2, "las que caben sin desplazar");
+    assert!(
+        by_id(&a.ui, "diag").len() >= 2,
+        "las que caben sin desplazar"
+    );
 
     // Abrir el crash report.
     click(&by_label(&a.ui, "Abrir crash report"));
     let asked = a.rec.take();
-    assert!(asked[0].starts_with("open-path /home/user/.local/share/shard/instances/survival-amigos"), "{asked:?}");
+    assert!(
+        asked[0].starts_with("open-path /home/user/.local/share/shard/instances/survival-amigos"),
+        "{asked:?}"
+    );
 
     // Aplicar el primer arreglo: los demás esperan, luego aviso y nuevo análisis.
     let apply = by_id(&a.ui, "apply-fix");
@@ -361,12 +498,24 @@ fn doctor(a: &App) {
     a.doctor.report(2, Ok(Default::default()));
     settle();
     assert_eq!(st.get_diagnoses().row_count(), 0);
-    assert!(ElementHandle::find_by_accessible_label(&a.ui, "No vemos ningún problema").next().is_some());
+    assert!(
+        ElementHandle::find_by_accessible_label(&a.ui, "No vemos ningún problema")
+            .next()
+            .is_some()
+    );
 
     // Volver a analizar y error.
     click(&by_label(&a.ui, "Volver a analizar"));
     assert_eq!(a.rec.take(), ["diagnose survival-amigos 3"]);
-    a.doctor.report(3, Err(Failure { kind: "instance_not_found".into(), cause: None, message: "No existe".into(), detail: "d".into() }));
+    a.doctor.report(
+        3,
+        Err(Failure {
+            kind: "instance_not_found".into(),
+            cause: None,
+            message: "No existe".into(),
+            detail: "d".into(),
+        }),
+    );
     assert_eq!(st.get_state(), LoadState::Failed);
     assert_eq!(st.get_error_message(), "No existe");
 
@@ -378,7 +527,15 @@ fn doctor(a: &App) {
     assert_eq!(a.rec.take(), ["fix survival-amigos mod_dependency"]);
     a.doctor.open("create-aeronautica");
     assert_eq!(a.rec.take(), ["diagnose create-aeronautica 4"]);
-    a.doctor.report(4, Err(Failure { kind: "io".into(), cause: None, message: "Falló".into(), detail: "d".into() }));
+    a.doctor.report(
+        4,
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "Falló".into(),
+            detail: "d".into(),
+        }),
+    );
     assert!(st.get_applying(), "el de A sigue en marcha");
     a.doctor.fixed("survival-amigos", Ok(String::new()));
     assert!(!st.get_applying());
@@ -393,15 +550,39 @@ fn doctor(a: &App) {
     settle();
     click(&by_id(&a.ui, "apply-fix")[0]);
     a.doctor.open("create-aeronautica");
-    a.doctor.report(7, Err(Failure { kind: "io".into(), cause: None, message: "Falló".into(), detail: "d".into() }));
+    a.doctor.report(
+        7,
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "Falló".into(),
+            detail: "d".into(),
+        }),
+    );
     a.rec.take();
-    a.doctor.fixed("survival-amigos", Err(Failure { kind: "io".into(), cause: None, message: "No".into(), detail: "d".into() }));
+    a.doctor.fixed(
+        "survival-amigos",
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "No".into(),
+            detail: "d".into(),
+        }),
+    );
     assert!(!st.get_applying());
     assert_eq!(st.get_state(), LoadState::Failed, "el error de B se queda");
-    assert!(a.rec.take().is_empty(), "no se analiza B por el arreglo de A");
+    assert!(
+        a.rec.take().is_empty(),
+        "no se analiza B por el arreglo de A"
+    );
 
     // Cerrar.
-    click(&by_id(&a.ui, "filled").into_iter().find(|e| e.accessible_label().as_deref() == Some("Cerrar")).unwrap());
+    click(
+        &by_id(&a.ui, "filled")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some("Cerrar"))
+            .unwrap(),
+    );
     assert!(!st.get_open());
 }
 
@@ -426,19 +607,32 @@ fn identificar_y_arreglar(a: &App) {
     // Buscar arreglos: plan sin aplicar nada.
     click(&by_id(&a.ui, "auto-fix")[0]);
     let asked = a.rec.take();
-    assert!(asked[0].starts_with("auto-fix survival-amigos ") && asked[0].ends_with(" plan"), "{asked:?}");
+    assert!(
+        asked[0].starts_with("auto-fix survival-amigos ") && asked[0].ends_with(" plan"),
+        "{asked:?}"
+    );
     assert_eq!(st.get_auto_stage(), 1);
     assert!(st.get_applying(), "los arreglos sueltos esperan");
     // Un resultado viejo no pisa.
     a.doctor.planned(0, Ok(fixtures::sample_plan(false)));
     assert_eq!(st.get_auto_stage(), 1);
-    a.doctor.planned(last_seq(&asked), Ok(fixtures::sample_plan(false)));
+    a.doctor
+        .planned(last_seq(&asked), Ok(fixtures::sample_plan(false)));
     settle();
     assert_eq!(st.get_auto_stage(), 2);
     assert_eq!(st.get_plan().row_count(), 3);
     assert_eq!(st.get_plan_runnable(), 2);
-    assert!(st.get_plan().row_data(2).unwrap().error.contains("Modrinth"));
-    assert!(by_id(&a.ui, "auto-fix").is_empty(), "el botón se oculta mientras hay plan");
+    assert!(
+        st.get_plan()
+            .row_data(2)
+            .unwrap()
+            .error
+            .contains("Modrinth")
+    );
+    assert!(
+        by_id(&a.ui, "auto-fix").is_empty(),
+        "el botón se oculta mientras hay plan"
+    );
 
     // Cancelar vuelve atrás sin pedir nada.
     click(&by_id(&a.ui, "auto-cancel")[0]);
@@ -448,34 +642,57 @@ fn identificar_y_arreglar(a: &App) {
     // Aplicar: backup y arreglos en el núcleo; resumen y nuevo análisis.
     click(&by_id(&a.ui, "auto-fix")[0]);
     let asked = a.rec.take();
-    a.doctor.planned(last_seq(&asked), Ok(fixtures::sample_plan(false)));
+    a.doctor
+        .planned(last_seq(&asked), Ok(fixtures::sample_plan(false)));
     settle();
     click(&by_label(&a.ui, "Aplicar 2 arreglos"));
     let asked = a.rec.take();
     assert!(asked[0].ends_with(" apply"), "{asked:?}");
     assert_eq!(st.get_auto_stage(), 3);
-    a.doctor.planned(last_seq(&asked), Ok(fixtures::sample_plan(true)));
+    a.doctor
+        .planned(last_seq(&asked), Ok(fixtures::sample_plan(true)));
     settle();
     assert_eq!(st.get_auto_stage(), 4);
-    assert_eq!(a.ui.get_toast_message(), "Arreglos aplicados; hay un backup por si quieres deshacerlos");
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "Arreglos aplicados; hay un backup por si quieres deshacerlos"
+    );
     let asked = a.rec.take();
-    assert!(asked[0].starts_with("diagnose survival-amigos "), "{asked:?}");
+    assert!(
+        asked[0].starts_with("diagnose survival-amigos "),
+        "{asked:?}"
+    );
     assert!(st.get_plan().row_data(0).unwrap().ok);
     let mut r = fixtures::sample_report();
     r.can_undo = true;
     a.doctor.report(last_seq(&asked), Ok(r));
     settle();
-    assert_eq!(st.get_auto_stage(), 4, "el resumen sigue tras el nuevo análisis");
+    assert_eq!(
+        st.get_auto_stage(),
+        4,
+        "el resumen sigue tras el nuevo análisis"
+    );
 
     // Deshacer.
     click(&by_id(&a.ui, "auto-undo")[0]);
     assert_eq!(a.rec.take(), ["undo survival-amigos"]);
     a.doctor.undone("survival-amigos", Ok(()));
-    assert_eq!(a.ui.get_toast_message(), "La instancia volvió a como estaba antes del arreglo");
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "La instancia volvió a como estaba antes del arreglo"
+    );
     assert_eq!(st.get_auto_stage(), 0);
     let asked = a.rec.take();
-    assert!(asked[0].starts_with("diagnose survival-amigos "), "{asked:?}");
-    click(&by_id(&a.ui, "filled").into_iter().find(|e| e.accessible_label().as_deref() == Some("Cerrar")).unwrap());
+    assert!(
+        asked[0].starts_with("diagnose survival-amigos "),
+        "{asked:?}"
+    );
+    click(
+        &by_id(&a.ui, "filled")
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some("Cerrar"))
+            .unwrap(),
+    );
 }
 
 fn primer_arranque(a: &App) {
@@ -497,7 +714,11 @@ fn primer_arranque(a: &App) {
     click(&primary(&a.ui));
     assert_eq!(st.get_step(), 1);
     a.first_run.sources(Ok(fixtures::sample_sources()));
-    assert_eq!(a.rec.take(), ["plan-roxy"], "Roxy viene marcado: se calcula su plan");
+    assert_eq!(
+        a.rec.take(),
+        ["plan-roxy"],
+        "Roxy viene marcado: se calcula su plan"
+    );
     a.first_run.roxy_plan(Ok(fixtures::sample_roxy_plan()));
     settle();
     assert_eq!(st.get_roxy_count(), 3, "la omitida no cuenta");
@@ -508,9 +729,14 @@ fn primer_arranque(a: &App) {
     click(&mc);
     assert!(st.get_minecraft_selected());
     assert_eq!(a.rec.take(), ["plan-minecraft"]);
-    a.first_run.minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
+    a.first_run
+        .minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
     settle();
-    assert_eq!(st.get_minecraft_tags().row_count(), 5, "solo las secciones presentes");
+    assert_eq!(
+        st.get_minecraft_tags().row_count(),
+        5,
+        "solo las secciones presentes"
+    );
 
     // Importar: progreso por origen y resultado.
     click(&primary(&a.ui));
@@ -533,12 +759,20 @@ fn primer_arranque(a: &App) {
     assert_eq!(st.get_import_phase(), 2);
     assert_eq!(st.get_import_count(), 3);
     assert_eq!(a.rec.take(), ["reload"]);
-    assert!(ElementHandle::find_by_accessible_label(&a.ui, "3 instancias importadas").next().is_some());
+    assert!(
+        ElementHandle::find_by_accessible_label(&a.ui, "3 instancias importadas")
+            .next()
+            .is_some()
+    );
 
     // Siguiente → cuenta: las tarjetas abren los diálogos de cuentas.
     click(&primary(&a.ui));
     assert_eq!(st.get_step(), 2);
-    assert_eq!(by_id(&a.ui, "choice").len(), 2, "Microsoft y offline (sin cuenta Shard)");
+    assert_eq!(
+        by_id(&a.ui, "choice").len(),
+        2,
+        "Microsoft y offline (sin cuenta Shard)"
+    );
     click(&by_label(&a.ui, "Añadir cuenta offline"));
     assert!(a.ui.global::<AccountsState>().get_offline_open());
     a.ui.global::<AccountsState>().set_offline_open(false);
@@ -554,7 +788,12 @@ fn primer_arranque(a: &App) {
     assert_eq!(a.ui.get_route(), Route::Home);
     assert_eq!(a.ctl.appearance.prefs().first_run_done, Some(true));
     let saved = a.rec.take();
-    assert!(saved.iter().any(|x| x.starts_with("prefs ") && x.contains("\"first_run_done\":true")), "{saved:?}");
+    assert!(
+        saved
+            .iter()
+            .any(|x| x.starts_with("prefs ") && x.contains("\"first_run_done\":true")),
+        "{saved:?}"
+    );
 
     // Saltar desde cualquier paso hace lo mismo.
     a.first_run.show(1);
@@ -566,7 +805,11 @@ fn primer_arranque(a: &App) {
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
     )))
     .expect("plataforma");
     let a = app("es");

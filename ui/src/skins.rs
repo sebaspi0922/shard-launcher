@@ -45,12 +45,21 @@ impl Profile {
             skins: p
                 .skins
                 .iter()
-                .map(|s| SkinRef { url: s.url.clone(), slim: s.variant.eq_ignore_ascii_case("slim"), active: s.state == "ACTIVE" })
+                .map(|s| SkinRef {
+                    url: s.url.clone(),
+                    slim: s.variant.eq_ignore_ascii_case("slim"),
+                    active: s.state == "ACTIVE",
+                })
                 .collect(),
             capes: p
                 .capes
                 .iter()
-                .map(|c| CapeRef { id: c.id.clone(), url: c.url.clone(), alias: c.alias.clone(), active: c.state == "ACTIVE" })
+                .map(|c| CapeRef {
+                    id: c.id.clone(),
+                    url: c.url.clone(),
+                    alias: c.alias.clone(),
+                    active: c.state == "ACTIVE",
+                })
                 .collect(),
         }
     }
@@ -94,10 +103,19 @@ pub enum ProfileLoad {
 /// Qué hace «Aplicar skin».
 #[derive(Clone, Debug, PartialEq)]
 pub enum Apply {
-    Upload { path: String, slim: bool },
-    Url { url: String, slim: bool },
+    Upload {
+        path: String,
+        slim: bool,
+    },
+    Url {
+        url: String,
+        slim: bool,
+    },
     /// Solo cambia el modelo: la misma textura con otros brazos.
-    Model { url: String, slim: bool },
+    Model {
+        url: String,
+        slim: bool,
+    },
     /// El PNG elegido no es una skin válida.
     InvalidPng,
     Nothing,
@@ -136,7 +154,9 @@ impl Model {
     }
 
     pub fn slim(&self) -> bool {
-        self.slim.or_else(|| self.profile().and_then(|p| p.active_skin()).map(|s| s.slim)).unwrap_or(false)
+        self.slim
+            .or_else(|| self.profile().and_then(|p| p.active_skin()).map(|s| s.slim))
+            .unwrap_or(false)
     }
 
     fn preview_tex(&self) -> Option<&Rc<SkinTexture>> {
@@ -153,7 +173,10 @@ impl Model {
 
     /// El PNG elegido ya se leyó y no sirve.
     pub fn preview_error(&self) -> bool {
-        !self.from_url && self.file.is_some() && !matches!(self.local, None | Some(Tex::Loading)) && !self.show_preview()
+        !self.from_url
+            && self.file.is_some()
+            && !matches!(self.local, None | Some(Tex::Loading))
+            && !self.show_preview()
     }
 
     fn current(&self) -> Option<&SkinRef> {
@@ -189,13 +212,26 @@ impl Model {
         if !self.from_url
             && let Some(path) = &self.file
         {
-            return if self.show_preview() { Apply::Upload { path: path.clone(), slim } } else { Apply::InvalidPng };
+            return if self.show_preview() {
+                Apply::Upload {
+                    path: path.clone(),
+                    slim,
+                }
+            } else {
+                Apply::InvalidPng
+            };
         }
         if self.from_url && !self.url.trim().is_empty() {
-            return Apply::Url { url: self.url.trim().to_owned(), slim };
+            return Apply::Url {
+                url: self.url.trim().to_owned(),
+                slim,
+            };
         }
         match self.current() {
-            Some(s) => Apply::Model { url: s.url.clone(), slim },
+            Some(s) => Apply::Model {
+                url: s.url.clone(),
+                slim,
+            },
             None => Apply::Nothing,
         }
     }
@@ -247,7 +283,9 @@ pub struct Skins {
 }
 
 fn image(p: &Pixels) -> Image {
-    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&p.rgba, p.width, p.height))
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+        &p.rgba, p.width, p.height,
+    ))
 }
 
 /// Huella de lo que pinta el visor (textura a la vista, capa y modelo): si
@@ -265,8 +303,18 @@ fn visual_revision(m: &Model) -> i32 {
 /// Fondo de «estudio» (SkinStage): `RadialGradient` centrado en (0, −0,2),
 /// radio 0,9 del lado corto, del acento al 16 % a la superficie 1. Los dos
 /// colores son blancos en Grafito: solo cambia el alfa.
-pub fn stage_pixels(w: f64, h: f64, scale: f64, accent: [u8; 3], from_alpha: f64, to_alpha: f64) -> Pixels {
-    let (pw, ph) = ((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32);
+pub fn stage_pixels(
+    w: f64,
+    h: f64,
+    scale: f64,
+    accent: [u8; 3],
+    from_alpha: f64,
+    to_alpha: f64,
+) -> Pixels {
+    let (pw, ph) = (
+        (w * scale).round().max(1.0) as u32,
+        (h * scale).round().max(1.0) as u32,
+    );
     let (cx, cy) = (w * scale / 2.0, h * scale * 0.4);
     let r = 0.9 * (w.min(h)) * scale;
     let mut rgba = Vec::with_capacity((pw * ph * 4) as usize);
@@ -278,11 +326,20 @@ pub fn stage_pixels(w: f64, h: f64, scale: f64, accent: [u8; 3], from_alpha: f64
             rgba.extend_from_slice(&[accent[0], accent[1], accent[2], (a * 255.0).round() as u8]);
         }
     }
-    Pixels { width: pw, height: ph, rgba }
+    Pixels {
+        width: pw,
+        height: ph,
+        rgba,
+    }
 }
 
 impl Skins {
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, accounts: Rc<Accounts>, actions: Box<dyn SkinActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        accounts: Rc<Accounts>,
+        actions: Box<dyn SkinActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
@@ -298,7 +355,11 @@ impl Skins {
         let st = ui.global::<SkinsState>();
         st.set_capes(ModelRc::from(me.capes.clone()));
         let weak = Rc::downgrade(&me);
-        st.on_render(move |view, w, h, yaw, pitch, _| weak.upgrade().map(|s| s.render(view, w, h, yaw, pitch)).unwrap_or_default());
+        st.on_render(move |view, w, h, yaw, pitch, _| {
+            weak.upgrade()
+                .map(|s| s.render(view, w, h, yaw, pitch))
+                .unwrap_or_default()
+        });
         let weak = Rc::downgrade(&me);
         st.on_stage(move |w, h| weak.upgrade().map(|s| s.stage(w, h)).unwrap_or_default());
         let weak = Rc::downgrade(&me);
@@ -325,7 +386,8 @@ impl Skins {
         let weak = Rc::downgrade(&me);
         st.on_pick_file(move || {
             if let Some(s) = weak.upgrade() {
-                s.actions.pick_file(&i18n::text(&s.shell.lang(), "skinsPngFiles"));
+                s.actions
+                    .pick_file(&i18n::text(&s.shell.lang(), "skinsPngFiles"));
             }
         });
         let weak = Rc::downgrade(&me);
@@ -391,7 +453,8 @@ impl Skins {
         let changed = {
             let mut m = self.model.borrow_mut();
             m.accounts_loaded = true;
-            let changed = m.account.as_ref().map(|x| (&x.id, x.microsoft)) != a.as_ref().map(|x| (&x.id, x.microsoft));
+            let changed = m.account.as_ref().map(|x| (&x.id, x.microsoft))
+                != a.as_ref().map(|x| (&x.id, x.microsoft));
             m.account = a;
             if changed {
                 m.profile = ProfileLoad::Loading;
@@ -469,7 +532,10 @@ impl Skins {
     pub fn texture_loaded(&self, url: &str, tex: Option<SkinTexture>) {
         let mut m = self.model.borrow_mut();
         m.tex_seq += 1;
-        m.textures.insert(url.to_owned(), tex.map_or(Tex::Missing, |t| Tex::Ready(Rc::new(t))));
+        m.textures.insert(
+            url.to_owned(),
+            tex.map_or(Tex::Missing, |t| Tex::Ready(Rc::new(t))),
+        );
         drop(m);
         self.refresh();
     }
@@ -502,7 +568,9 @@ impl Skins {
         let plan = self.model.borrow().plan_apply();
         match plan {
             Apply::Nothing => {}
-            Apply::InvalidPng => self.shell.toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true),
+            Apply::InvalidPng => self
+                .shell
+                .toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true),
             what => {
                 self.model.borrow_mut().busy = true;
                 self.refresh();
@@ -532,7 +600,17 @@ impl Skins {
                     m.slim = None;
                 }
                 self.use_profile(p);
-                self.shell.toast(&i18n::text(&self.lang(), if reset { "skinsResetDone" } else { "skinsApplied" }), false);
+                self.shell.toast(
+                    &i18n::text(
+                        &self.lang(),
+                        if reset {
+                            "skinsResetDone"
+                        } else {
+                            "skinsApplied"
+                        },
+                    ),
+                    false,
+                );
                 // La cara del avatar sale de la cuenta guardada.
                 self.accounts.reload();
             }
@@ -544,7 +622,9 @@ impl Skins {
     }
 
     fn select_cape(&self, id: &str) {
-        let Some(account) = self.account_id() else { return };
+        let Some(account) = self.account_id() else {
+            return;
+        };
         {
             let mut m = self.model.borrow_mut();
             if m.cape_busy.is_some() {
@@ -574,19 +654,47 @@ impl Skins {
         }
     }
 
-
     fn scale(&self) -> f64 {
-        self.ui.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0) as f64
+        self.ui
+            .upgrade()
+            .map(|u| u.window().scale_factor())
+            .unwrap_or(1.0) as f64
     }
 
     fn render(&self, view: SkinView, w: f32, h: f32, yaw: f32, pitch: f32) -> Image {
         let scale = self.scale();
         let m = self.model.borrow();
-        let Some(skin) = m.shown() else { return Image::default() };
+        let Some(skin) = m.shown() else {
+            return Image::default();
+        };
         let (cam, cape, shadow, slot) = match view {
-            SkinView::Main => (Camera { yaw: yaw as f64, pitch: pitch as f64 }, m.cape_tex(), true, 0),
-            SkinView::Front => (Camera { yaw: 0.0, pitch: 0.0 }, None, false, 1),
-            SkinView::Back => (Camera { yaw: std::f64::consts::PI, pitch: 0.0 }, m.cape_tex(), false, 2),
+            SkinView::Main => (
+                Camera {
+                    yaw: yaw as f64,
+                    pitch: pitch as f64,
+                },
+                m.cape_tex(),
+                true,
+                0,
+            ),
+            SkinView::Front => (
+                Camera {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
+                None,
+                false,
+                1,
+            ),
+            SkinView::Back => (
+                Camera {
+                    yaw: std::f64::consts::PI,
+                    pitch: 0.0,
+                },
+                m.cape_tex(),
+                false,
+                2,
+            ),
         };
         let key: RenderKey = (
             slot,
@@ -602,14 +710,26 @@ impl Skins {
             return img.clone();
         }
         // Se pinta directo en el búfer de la imagen, sin copiarlo después.
-        let img = Image::from_rgba8(skin_mesh::render_buffer(&skin, cape.as_deref(), m.slim(), cam, w as f64, h as f64, scale, shadow));
+        let img = Image::from_rgba8(skin_mesh::render_buffer(
+            &skin,
+            cape.as_deref(),
+            m.slim(),
+            cam,
+            w as f64,
+            h as f64,
+            scale,
+            shadow,
+        ));
         self.renders.borrow_mut().insert(slot, (key, img.clone()));
         img
     }
 
     fn stage(&self, w: f32, h: f32) -> Image {
         let scale = self.scale();
-        let key = ((w as f64 * scale * 4.0) as u32, (h as f64 * scale * 4.0) as u32);
+        let key = (
+            (w as f64 * scale * 4.0) as u32,
+            (h as f64 * scale * 4.0) as u32,
+        );
         if let Some(img) = self.stages.borrow().get(&key) {
             return img.clone();
         }
@@ -618,7 +738,14 @@ impl Skins {
                 let pal = ui.global::<crate::Palette>();
                 let (acc, s1) = (pal.get_accent(), pal.get_surface1());
                 let to = s1.alpha() as f64 / 255.0;
-                image(&stage_pixels(w as f64, h as f64, scale, [acc.red(), acc.green(), acc.blue()], 0.16, to))
+                image(&stage_pixels(
+                    w as f64,
+                    h as f64,
+                    scale,
+                    [acc.red(), acc.green(), acc.blue()],
+                    0.16,
+                    to,
+                ))
             }
             None => Image::default(),
         };
@@ -666,7 +793,11 @@ impl Skins {
         st.set_preview(m.show_preview());
         st.set_slim(m.slim());
         st.set_from_url(m.from_url);
-        let name = m.file.as_deref().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f)).unwrap_or("");
+        let name = m
+            .file
+            .as_deref()
+            .map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f))
+            .unwrap_or("");
         st.set_file_name(name.into());
         st.set_preview_error(m.preview_error());
         if st.get_url() != m.url.as_str() {
@@ -687,10 +818,16 @@ impl Skins {
         }];
         for c in &capes {
             let tex = m.textures.get(&c.url);
-            let preview = tex.and_then(Tex::ready).map(|t| self.cape_preview(&c.url, t));
+            let preview = tex
+                .and_then(Tex::ready)
+                .map(|t| self.cape_preview(&c.url, t));
             rows.push(CapeItem {
                 id: c.id.as_str().into(),
-                label: c.alias.clone().unwrap_or_else(|| i18n::text(&lang, "skinsCape")).into(),
+                label: c
+                    .alias
+                    .clone()
+                    .unwrap_or_else(|| i18n::text(&lang, "skinsCape"))
+                    .into(),
                 selected: c.active,
                 busy: m.cape_busy.as_deref() == Some(c.id.as_str()),
                 loading: matches!(tex, Some(Tex::Loading)),
@@ -713,12 +850,22 @@ mod tests {
     fn model() -> Model {
         let mut m = Model {
             profile: ProfileLoad::Ready(Profile {
-                skins: vec![SkinRef { url: "s".into(), slim: true, active: true }],
-                capes: vec![CapeRef { id: "c1".into(), url: "c".into(), alias: None, active: true }],
+                skins: vec![SkinRef {
+                    url: "s".into(),
+                    slim: true,
+                    active: true,
+                }],
+                capes: vec![CapeRef {
+                    id: "c1".into(),
+                    url: "c".into(),
+                    alias: None,
+                    active: true,
+                }],
             }),
             ..Default::default()
         };
-        m.textures.insert("s".into(), Tex::Ready(Rc::new(sample_skin())));
+        m.textures
+            .insert("s".into(), Tex::Ready(Rc::new(sample_skin())));
         m
     }
 
@@ -727,7 +874,13 @@ mod tests {
         let m = model();
         assert!(m.slim());
         assert!(!m.can_apply());
-        assert_eq!(m.plan_apply(), Apply::Model { url: "s".into(), slim: true });
+        assert_eq!(
+            m.plan_apply(),
+            Apply::Model {
+                url: "s".into(),
+                slim: true
+            }
+        );
     }
 
     #[test]
@@ -735,7 +888,13 @@ mod tests {
         let mut m = model();
         m.slim = Some(false);
         assert!(m.can_apply());
-        assert_eq!(m.plan_apply(), Apply::Model { url: "s".into(), slim: false });
+        assert_eq!(
+            m.plan_apply(),
+            Apply::Model {
+                url: "s".into(),
+                slim: false
+            }
+        );
         m.busy = true;
         assert!(!m.can_apply());
     }
@@ -747,19 +906,35 @@ mod tests {
         m.url = "  ".into();
         assert!(!m.can_apply());
         m.url = " https://x/skin.png ".into();
-        assert_eq!(m.plan_apply(), Apply::Url { url: "https://x/skin.png".into(), slim: true });
+        assert_eq!(
+            m.plan_apply(),
+            Apply::Url {
+                url: "https://x/skin.png".into(),
+                slim: true
+            }
+        );
 
         let mut m = model();
         m.file = Some("/tmp/a.png".into());
         m.local = Some(Tex::Loading);
         assert!(!m.can_apply() && !m.preview_error());
         // Una capa (64 × 32 pero no de skin… sí mide 64 × 32): vale como plantilla antigua.
-        m.local = Some(Tex::Ready(Rc::new(SkinTexture { width: 32, height: 32, argb: vec![0; 1024] })));
+        m.local = Some(Tex::Ready(Rc::new(SkinTexture {
+            width: 32,
+            height: 32,
+            argb: vec![0; 1024],
+        })));
         assert!(m.preview_error() && !m.can_apply());
         assert_eq!(m.plan_apply(), Apply::InvalidPng);
         m.local = Some(Tex::Ready(Rc::new(sample_cape(0xFF000000, 0xFFFFFFFF))));
         assert!(m.show_preview() && m.can_apply());
-        assert_eq!(m.plan_apply(), Apply::Upload { path: "/tmp/a.png".into(), slim: true });
+        assert_eq!(
+            m.plan_apply(),
+            Apply::Upload {
+                path: "/tmp/a.png".into(),
+                slim: true
+            }
+        );
         // Con «URL» elegido, el PNG no cuenta.
         m.from_url = true;
         assert!(!m.show_preview());

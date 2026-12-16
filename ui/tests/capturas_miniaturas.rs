@@ -254,7 +254,10 @@ fn al_listar_se_borran_los_tmp_de_una_escritura_cortada_y_no_los_recientes() {
     let cache = ThumbCache::new(cache_dir.clone());
     // Una escritura cortada (la app se cerró al guardar) de hace una hora y
     // otra en curso ahora mismo.
-    let (vieja, reciente) = (cache_dir.join(".tmp-999999-0"), cache_dir.join(".tmp-999999-1"));
+    let (vieja, reciente) = (
+        cache_dir.join(".tmp-999999-0"),
+        cache_dir.join(".tmp-999999-1"),
+    );
     fs::write(&vieja, b"a medias").unwrap();
     fs::write(&reciente, b"a medias").unwrap();
     poner_fecha(&vieja, SystemTime::now() - Duration::from_secs(3600));
@@ -262,7 +265,10 @@ fn al_listar_se_borran_los_tmp_de_una_escritura_cortada_y_no_los_recientes() {
     cache.keep_only(&[]);
 
     assert!(!vieja.exists(), "el .tmp de una escritura cortada se queda");
-    assert!(reciente.exists(), "se borró el .tmp de una escritura en curso");
+    assert!(
+        reciente.exists(),
+        "se borró el .tmp de una escritura en curso"
+    );
 }
 
 /// Con la carpeta sin permiso de escritura se devuelve la miniatura igual,
@@ -283,7 +289,10 @@ fn con_la_carpeta_de_solo_lectura_la_miniatura_se_ve_y_no_quedan_restos() {
     let con = thumbnail(Some(&ThumbCache::new(cache_dir.clone())), &cap, THUMB_WIDTH);
     fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o755)).unwrap();
 
-    assert_eq!(bytes(&con.unwrap()), bytes(&decode(&cap, THUMB_WIDTH).unwrap()));
+    assert_eq!(
+        bytes(&con.unwrap()),
+        bytes(&decode(&cap, THUMB_WIDTH).unwrap())
+    );
     sin_restos(&cache_dir);
     if !escribible {
         assert!(entradas(&cache_dir).is_empty());
@@ -771,19 +780,18 @@ fn una_instancia_borrada_con_miniaturas_en_cola_no_recupera_su_carpeta() {
     // La de otra instancia avisa de cuándo se ha guardado la cola.
     let cache2 = Arc::new(ThumbCache::for_screenshot(&paths, &otra).unwrap());
     let (tx, rx2) = mpsc::channel();
-    spawn_load(
-        rt.handle(),
-        Some(cache2),
-        otra,
-        THUMB_WIDTH,
-        move |_| tx.send(()).unwrap(),
-    );
+    spawn_load(rt.handle(), Some(cache2), otra, THUMB_WIDTH, move |_| {
+        tx.send(()).unwrap()
+    });
     puerta.abrir();
     rx2.recv_timeout(Duration::from_secs(30)).expect("llega");
     esperar_quieta(&ThumbCache::instance_dir(&paths, "dos").unwrap());
 
     let uno = ThumbCache::instance_dir(&paths, "uno").unwrap();
-    assert!(!uno.exists(), "la carpeta de la instancia borrada reapareció");
+    assert!(
+        !uno.exists(),
+        "la carpeta de la instancia borrada reapareció"
+    );
 }
 
 proptest! {

@@ -171,19 +171,23 @@ impl Appearance {
         let paused = self.paused();
         ui.global::<Backdrop>().set_paused(paused);
         let p = self.prefs.borrow();
-        let spin = !paused && !p.performance && self.sphere_at.get().is_none() && kind_for(&p) == Kind::Sphere;
+        let spin = !paused
+            && !p.performance
+            && self.sphere_at.get().is_none()
+            && kind_for(&p) == Kind::Sphere;
         drop(p);
         if !spin {
             self.sphere_timer.stop();
         } else if !self.sphere_timer.running() {
             let step = Duration::from_millis(1000 / backdrop::SPHERE_FPS as u64);
             let weak = Rc::downgrade(self);
-            self.sphere_timer.start(slint::TimerMode::Repeated, step, move || {
-                if let Some(a) = weak.upgrade() {
-                    a.sphere_clock.set(a.sphere_clock.get() + step);
-                    a.paint_sphere();
-                }
-            });
+            self.sphere_timer
+                .start(slint::TimerMode::Repeated, step, move || {
+                    if let Some(a) = weak.upgrade() {
+                        a.sphere_clock.set(a.sphere_clock.get() + step);
+                        a.paint_sphere();
+                    }
+                });
         }
     }
 
@@ -214,7 +218,10 @@ impl Appearance {
         pal.set_danger(color(c.danger));
         pal.set_info(color(c.info));
         pal.set_panel_base(color(c.panel_base));
-        let brand: Vec<slint::Color> = brand_tones(c.accent.accent).into_iter().map(color).collect();
+        let brand: Vec<slint::Color> = brand_tones(c.accent.accent)
+            .into_iter()
+            .map(color)
+            .collect();
         pal.set_brand(slint::ModelRc::new(slint::VecModel::from(brand)));
         let (control, card, panel) = p.style.radii();
         let th = ui.global::<Theme>();
@@ -238,11 +245,15 @@ impl Appearance {
         }
         // Mientras se arrastra el borde se estira la imagen vieja.
         let weak = Rc::downgrade(self);
-        self.repaint.start(slint::TimerMode::SingleShot, Duration::from_millis(120), move || {
-            if let Some(a) = weak.upgrade() {
-                a.paint_backdrop();
-            }
-        });
+        self.repaint.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(120),
+            move || {
+                if let Some(a) = weak.upgrade() {
+                    a.paint_backdrop();
+                }
+            },
+        );
     }
 
     /// `UiScale`: toda la UI escala con la ventana respecto a 1280 × 800.
@@ -262,11 +273,17 @@ impl Appearance {
         ui.global::<Theme>().set_ui_scale(u);
         self.applied_scale.set(target);
         if (target - current).abs() > 1e-4 {
-            ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: target });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                    scale_factor: target,
+                });
             // Slint conserva el tamaño lógico al cambiar la escala: el mismo
             // tamaño físico, medido con la escala nueva (lo que haría winit).
             let k = current / target;
-            ui.window().dispatch_event(slint::platform::WindowEvent::Resized { size: slint::LogicalSize::new(w * k, h * k) });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::Resized {
+                    size: slint::LogicalSize::new(w * k, h * k),
+                });
             self.reshape_text_later();
         }
     }
@@ -282,13 +299,19 @@ impl Appearance {
     fn reshape_text_later(&self) {
         for (timer, ms) in self.reshape.iter().zip([0, 150]) {
             let weak = self.ui.clone();
-            timer.start(slint::TimerMode::SingleShot, Duration::from_millis(ms), move || {
-                let Some(ui) = weak.upgrade() else { return };
-                let scale = ui.window().scale_factor();
-                for s in [scale * 1.001, scale] {
-                    ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: s });
-                }
-            });
+            timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(ms),
+                move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    let scale = ui.window().scale_factor();
+                    for s in [scale * 1.001, scale] {
+                        ui.window().dispatch_event(
+                            slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: s },
+                        );
+                    }
+                },
+            );
         }
     }
 
@@ -331,7 +354,9 @@ impl Appearance {
                     Err(e) => {
                         // Como `errorBuilder`: el fondo de halos.
                         tracing::warn!(path = %path.display(), error = %e, "no se pudo leer la imagen de fondo");
-                        bd.set_base(backdrop::aurora(c.accent.glow, c.background_deep, wf, hf, sf).image());
+                        bd.set_base(
+                            backdrop::aurora(c.accent.glow, c.background_deep, wf, hf, sf).image(),
+                        );
                     }
                 }
             }
@@ -354,9 +379,18 @@ impl Appearance {
         if w < 1.0 {
             return;
         }
-        let t = self.sphere_at.get().unwrap_or_else(|| self.sphere_clock.get().as_secs_f64());
+        let t = self
+            .sphere_at
+            .get()
+            .unwrap_or_else(|| self.sphere_clock.get().as_secs_f64());
         let scale = ui.window().scale_factor() as f64;
-        let f = self.sphere.borrow_mut().frame(t, w as f64, h as f64, scale, self.colors.get().accent.accent);
+        let f = self.sphere.borrow_mut().frame(
+            t,
+            w as f64,
+            h as f64,
+            scale,
+            self.colors.get().accent.accent,
+        );
         let bd = ui.global::<Backdrop>();
         bd.set_sphere(f.image());
         bd.set_sphere_x(f.x as f32);
@@ -401,7 +435,11 @@ mod tests {
         p.accent = AccentMode::Preset;
         assert_eq!(accent_override(&p, Some(1)), Some(0xFF35D69B));
         p.accent = AccentMode::Auto;
-        assert_eq!(accent_override(&p, Some(1)), None, "sin imagen elegida no hay acento automático");
+        assert_eq!(
+            accent_override(&p, Some(1)),
+            None,
+            "sin imagen elegida no hay acento automático"
+        );
         p.background_image = true;
         p.background_path = Some("/x.png".into());
         assert_eq!(accent_override(&p, Some(7)), Some(7));

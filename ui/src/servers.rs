@@ -22,7 +22,9 @@ use crate::{MainWindow, ServerCard, ServerMenu, ServersState, i18n};
 /// `host`, `host:puerto` o un nombre con puntos y guiones (`_addressRe`).
 pub fn valid_address(a: &str) -> bool {
     let a = a.trim();
-    !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c))
+    !a.is_empty()
+        && a.chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_[]:".contains(c))
 }
 
 /// Lo que se guarda desde el diálogo.
@@ -87,7 +89,12 @@ pub struct Servers {
 }
 
 impl Servers {
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, accounts: Rc<Accounts>, actions: Box<dyn ServerActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        accounts: Rc<Accounts>,
+        actions: Box<dyn ServerActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
@@ -109,7 +116,8 @@ impl Servers {
         on!(me, st, on_copy, |c, id| c.copy(&id));
         on!(me, st, on_remove, |c, id| c.remove(&id));
         on!(me, st, on_import, |c, id| c.import(&id));
-        on!(me, st, on_move, |c, id, index| c.move_to(&id, index.max(0) as usize));
+        on!(me, st, on_move, |c, id, index| c
+            .move_to(&id, index.max(0) as usize));
         on!(me, st, on_dialog_instance_changed, |c, v| {
             c.dialog.borrow_mut().instance = Some(v.to_string()).filter(|s| !s.is_empty());
             c.refresh();
@@ -130,14 +138,23 @@ impl Servers {
     }
 
     fn server(&self, id: &str) -> Option<Server> {
-        self.shell.servers().unwrap_or_default().into_iter().find(|s| s.id == id)
+        self.shell
+            .servers()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|s| s.id == id)
     }
 
     /// Lista en el orden que se ve (con un arrastre a medio guardar).
     fn list(&self) -> Vec<Server> {
         let mut list = self.shell.servers().unwrap_or_default();
         if let Some(order) = self.order.borrow().as_ref() {
-            list.sort_by_key(|s| order.iter().position(|id| *id == s.id).unwrap_or(usize::MAX));
+            list.sort_by_key(|s| {
+                order
+                    .iter()
+                    .position(|id| *id == s.id)
+                    .unwrap_or(usize::MAX)
+            });
         }
         list
     }
@@ -189,7 +206,12 @@ impl Servers {
     }
 
     fn import(&self, instance_id: &str) {
-        let name = self.shell.model.borrow().by_id(instance_id).map(|r| r.name.clone());
+        let name = self
+            .shell
+            .model
+            .borrow()
+            .by_id(instance_id)
+            .map(|r| r.name.clone());
         if let Some(name) = name {
             self.actions.import(instance_id, &name);
         }
@@ -198,9 +220,16 @@ impl Servers {
     pub fn imported(&self, instance_name: &str, result: Result<usize, Failure>) {
         let lang = self.lang();
         match result {
-            Ok(0) => self.shell.toast(&i18n::text(&lang, "serversImportNone").replace("{instance}", instance_name), false),
+            Ok(0) => self.shell.toast(
+                &i18n::text(&lang, "serversImportNone").replace("{instance}", instance_name),
+                false,
+            ),
             Ok(n) => {
-                let text = crate::content::message(&lang, "serversImported", &[("count", &n.to_string()), ("instance", instance_name)]);
+                let text = crate::content::message(
+                    &lang,
+                    "serversImported",
+                    &[("count", &n.to_string()), ("instance", instance_name)],
+                );
                 self.shell.toast(&text, false);
                 self.actions.reload();
             }
@@ -211,7 +240,9 @@ impl Servers {
     /// Arrastre soltado: se ve ya en su sitio y se guarda.
     pub fn move_to(&self, id: &str, index: usize) {
         let mut ids: Vec<String> = self.list().into_iter().map(|s| s.id).collect();
-        let Some(from) = ids.iter().position(|x| x == id) else { return };
+        let Some(from) = ids.iter().position(|x| x == id) else {
+            return;
+        };
         let index = index.min(ids.len() - 1);
         if from == index {
             return;
@@ -247,11 +278,29 @@ impl Servers {
             Some(s) => (s.instance_id.clone(), s.account_id.clone()),
             None => (self.shell.home_instance_id(), None),
         };
-        *self.dialog.borrow_mut() = Dialog { open: true, editing: server.as_ref().map(|s| s.id.clone()), instance, account, ..Default::default() };
+        *self.dialog.borrow_mut() = Dialog {
+            open: true,
+            editing: server.as_ref().map(|s| s.id.clone()),
+            instance,
+            account,
+            ..Default::default()
+        };
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<ServersState>();
-            st.set_dialog_address(server.as_ref().map(|s| s.address.clone()).unwrap_or_default().into());
-            st.set_dialog_name(server.as_ref().map(|s| s.name.clone()).unwrap_or_default().into());
+            st.set_dialog_address(
+                server
+                    .as_ref()
+                    .map(|s| s.address.clone())
+                    .unwrap_or_default()
+                    .into(),
+            );
+            st.set_dialog_name(
+                server
+                    .as_ref()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default()
+                    .into(),
+            );
         }
         self.refresh();
     }
@@ -332,9 +381,13 @@ impl Servers {
             Some(_) => t("serverUnreachable"),
         };
         let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
-        let ls = instance.map(|r| m.launches.state(&r.id)).unwrap_or_default();
+        let ls = instance
+            .map(|r| m.launches.state(&r.id))
+            .unwrap_or_default();
         let running = ls.phase == crate::instances::Phase::Running;
-        let favicon = st.and_then(|st| st.favicon_png_base64.as_deref()).and_then(|b64| self.shell.favicon(b64));
+        let favicon = st
+            .and_then(|st| st.favicon_png_base64.as_deref())
+            .and_then(|b64| self.shell.favicon(b64));
         ServerCard {
             id: s.id.as_str().into(),
             name: s.name.as_str().into(),
@@ -342,13 +395,22 @@ impl Servers {
             motd: motd.into(),
             known: st.is_some(),
             online,
-            version: st.filter(|s| s.online).map(|s| s.version_name.clone()).unwrap_or_default().into(),
+            version: st
+                .filter(|s| s.online)
+                .map(|s| s.version_name.clone())
+                .unwrap_or_default()
+                .into(),
             players: home::players(lang, st).into(),
             sample: st.map(|s| s.sample.join("\n")).unwrap_or_default().into(),
             level: home::ping_level(st),
-            ping: if online { t("serverPing").replace("{ms}", &st.map(|s| s.latency_ms).unwrap_or(0).to_string()) } else { "—".into() }
-                .into(),
-            icon: favicon.unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
+            ping: if online {
+                t("serverPing").replace("{ms}", &st.map(|s| s.latency_ms).unwrap_or(0).to_string())
+            } else {
+                "—".into()
+            }
+            .into(),
+            icon: favicon
+                .unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),
             instance: instance.map(instance_badge).unwrap_or_default(),
             can_join: instance.is_some() && !ls.busy() && !running,
@@ -371,7 +433,8 @@ impl Servers {
         let st = ui.global::<ServersState>();
         let loaded = self.shell.servers();
         let list = self.list();
-        let statuses: Vec<Option<Status>> = list.iter().map(|s| self.shell.status(&s.address)).collect();
+        let statuses: Vec<Option<Status>> =
+            list.iter().map(|s| self.shell.status(&s.address)).collect();
         let online = statuses.iter().flatten().filter(|s| s.online).count();
         // La consulta termina cuando todas las direcciones tienen estado.
         if self.pinging.get() && loaded.is_some() && statuses.iter().all(Option::is_some) {
@@ -382,19 +445,34 @@ impl Servers {
             if list.is_empty() {
                 t("serversSubtitle")
             } else {
-                crate::content::message(&lang, "serversCount", &[("count", &list.len().to_string()), ("online", &online.to_string())])
+                crate::content::message(
+                    &lang,
+                    "serversCount",
+                    &[
+                        ("count", &list.len().to_string()),
+                        ("online", &online.to_string()),
+                    ],
+                )
             }
             .into(),
         );
         st.set_pinging(self.pinging.get());
-        let cards: Vec<ServerCard> = list.iter().zip(&statuses).map(|(s, st)| self.card(&lang, s, st.as_ref())).collect();
+        let cards: Vec<ServerCard> = list
+            .iter()
+            .zip(&statuses)
+            .map(|(s, st)| self.card(&lang, s, st.as_ref()))
+            .collect();
         sync(&self.cards, cards);
         // Importar: las instancias, como en el menú de Flutter.
         let m = self.shell.model.borrow();
         let imports: Vec<ServerMenu> = m
             .all
             .iter()
-            .map(|r| ServerMenu { value: r.id.as_str().into(), label: r.name.as_str().into(), instance: instance_badge(r) })
+            .map(|r| ServerMenu {
+                value: r.id.as_str().into(),
+                label: r.name.as_str().into(),
+                instance: instance_badge(r),
+            })
             .collect();
         st.set_has_instances(!imports.is_empty());
         st.set_import_items(ModelRc::from(Rc::new(VecModel::from(imports))));
@@ -408,18 +486,32 @@ impl Servers {
         st.set_dialog_editing(d.editing.is_some());
         st.set_dialog_busy(d.busy);
         let address = st.get_dialog_address();
-        st.set_dialog_error(if d.touched && !valid_address(&address) { t("serverAddressInvalid") } else { String::new() }.into());
+        st.set_dialog_error(
+            if d.touched && !valid_address(&address) {
+                t("serverAddressInvalid")
+            } else {
+                String::new()
+            }
+            .into(),
+        );
         let mut iopts = vec![plain_option("", &t("serverInstanceNone"))];
         iopts.extend(m.all.iter().map(|r| instance_option(&lang, r)));
         st.set_dialog_instance_options(ModelRc::from(Rc::new(VecModel::from(iopts))));
         st.set_dialog_instance(d.instance.clone().unwrap_or_default().into());
         let mut aopts = vec![plain_option("", &t("serverAccountActive"))];
-        aopts.extend(self.accounts.accounts().iter().map(|a| crate::SelectOption {
-            value: a.id.as_str().into(),
-            label: a.name.as_str().into(),
-            subtitle: t(if a.microsoft { "accountMicrosoft" } else { "accountOffline" }).into(),
-            lead_image: self.accounts.face(a),
-            ..Default::default()
+        aopts.extend(self.accounts.accounts().iter().map(|a| {
+            crate::SelectOption {
+                value: a.id.as_str().into(),
+                label: a.name.as_str().into(),
+                subtitle: t(if a.microsoft {
+                    "accountMicrosoft"
+                } else {
+                    "accountOffline"
+                })
+                .into(),
+                lead_image: self.accounts.face(a),
+                ..Default::default()
+            }
         }));
         st.set_dialog_account_options(ModelRc::from(Rc::new(VecModel::from(aopts))));
         st.set_dialog_account(d.account.clone().unwrap_or_default().into());
@@ -474,7 +566,11 @@ impl ServerActions for CoreServers {
     fn remove(&self, id: &str, _name: &str) {
         let (core, lang, id) = (self.backend.core.clone(), self.lang.clone(), id.to_owned());
         self.backend.rt.spawn(async move {
-            let r = core.remove_server(&id).await.map(|_| ()).map_err(|e| Failure::new(&lang, &e));
+            let r = core
+                .remove_server(&id)
+                .await
+                .map(|_| ())
+                .map_err(|e| Failure::new(&lang, &e));
             post(move |s| s.removed(r));
         });
     }
@@ -492,9 +588,17 @@ impl ServerActions for CoreServers {
     }
 
     fn import(&self, instance_id: &str, instance_name: &str) {
-        let (core, lang, id, name) = (self.backend.core.clone(), self.lang.clone(), instance_id.to_owned(), instance_name.to_owned());
+        let (core, lang, id, name) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            instance_id.to_owned(),
+            instance_name.to_owned(),
+        );
         self.backend.rt.spawn(async move {
-            let r = core.import_servers_dat(&id).await.map_err(|e| Failure::new(&lang, &e));
+            let r = core
+                .import_servers_dat(&id)
+                .await
+                .map_err(|e| Failure::new(&lang, &e));
             post(move |s| s.imported(&name, r));
         });
     }

@@ -21,7 +21,12 @@ pub const BACKGROUND_ARG: &str = "--background";
 /// `$HOST_XDG_CONFIG_HOME/autostart` (el `XDG_CONFIG_HOME` del sandbox apunta a
 /// `~/.var/app/<id>/config` y el escritorio no lo lee). Un valor vacío o
 /// relativo no vale (spec XDG Base Directory): se usa `~/.config`.
-pub fn autostart_dir(flatpak: bool, xdg: Option<OsString>, host_xdg: Option<OsString>, home: &Path) -> PathBuf {
+pub fn autostart_dir(
+    flatpak: bool,
+    xdg: Option<OsString>,
+    host_xdg: Option<OsString>,
+    home: &Path,
+) -> PathBuf {
     let base = if flatpak { host_xdg } else { xdg };
     base.map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -95,7 +100,9 @@ pub fn is_ours(content: &str) -> bool {
     let (mut name, mut exec) = (false, false);
     for l in content.lines().map(str::trim_end) {
         name |= l == "Name=Shard";
-        exec |= l.strip_prefix("Exec=").is_some_and(|e| e.ends_with(&format!(" {BACKGROUND_ARG}")));
+        exec |= l
+            .strip_prefix("Exec=")
+            .is_some_and(|e| e.ends_with(&format!(" {BACKGROUND_ARG}")));
     }
     name && exec
 }
@@ -147,7 +154,9 @@ pub fn is_enabled_in(dir: &Path, legacy: Option<&Path>) -> bool {
 
 /// Directorio y archivo viejo según el entorno del proceso.
 fn system_paths() -> Result<(PathBuf, Option<PathBuf>), String> {
-    let home = std::env::home_dir().filter(|h| h.is_absolute()).ok_or("no se encuentra la carpeta personal")?;
+    let home = std::env::home_dir()
+        .filter(|h| h.is_absolute())
+        .ok_or("no se encuentra la carpeta personal")?;
     let dir = autostart_dir(
         lcore::paths::in_flatpak(),
         std::env::var_os("XDG_CONFIG_HOME"),
@@ -163,13 +172,21 @@ fn system_paths() -> Result<(PathBuf, Option<PathBuf>), String> {
 fn command() -> Result<Vec<String>, String> {
     if let Some(id) = std::env::var_os("FLATPAK_ID") {
         let id = id.into_string().map_err(|_| "FLATPAK_ID no es UTF-8")?;
-        return Ok(vec!["flatpak".into(), "run".into(), id, BACKGROUND_ARG.into()]);
+        return Ok(vec![
+            "flatpak".into(),
+            "run".into(),
+            id,
+            BACKGROUND_ARG.into(),
+        ]);
     }
     let program = match std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) {
         Some(appimage) => PathBuf::from(appimage),
         None => std::env::current_exe().map_err(|e| e.to_string())?,
     };
-    let program = program.into_os_string().into_string().map_err(|p| format!("ruta no UTF-8: {}", p.display()))?;
+    let program = program
+        .into_os_string()
+        .into_string()
+        .map_err(|p| format!("ruta no UTF-8: {}", p.display()))?;
     Ok(vec![program, BACKGROUND_ARG.into()])
 }
 
@@ -185,7 +202,10 @@ pub fn set(on: bool) -> lcore::Result<bool> {
     } else {
         disable_in(&dir, legacy.as_deref())
     };
-    r.map_err(|source| lcore::Error::Io { path: dir.clone(), source })?;
+    r.map_err(|source| lcore::Error::Io {
+        path: dir.clone(),
+        source,
+    })?;
     Ok(is_enabled_in(&dir, legacy.as_deref()))
 }
 
@@ -209,9 +229,20 @@ mod tests {
         let home = Path::new("/home/ana");
         let def = PathBuf::from("/home/ana/.config/autostart");
         assert_eq!(autostart_dir(false, None, None, home), def);
-        assert_eq!(autostart_dir(false, os(""), None, home), def, "vacío no vale");
-        assert_eq!(autostart_dir(false, os("conf"), None, home), def, "relativo no vale");
-        assert_eq!(autostart_dir(false, os("/x/conf"), None, home), PathBuf::from("/x/conf/autostart"));
+        assert_eq!(
+            autostart_dir(false, os(""), None, home),
+            def,
+            "vacío no vale"
+        );
+        assert_eq!(
+            autostart_dir(false, os("conf"), None, home),
+            def,
+            "relativo no vale"
+        );
+        assert_eq!(
+            autostart_dir(false, os("/x/conf"), None, home),
+            PathBuf::from("/x/conf/autostart")
+        );
         // Fuera de Flatpak, HOST_XDG_CONFIG_HOME no cuenta.
         assert_eq!(autostart_dir(false, None, os("/h/conf"), home), def);
     }
@@ -220,16 +251,31 @@ mod tests {
     fn en_flatpak_nunca_el_xdg_del_sandbox() {
         let home = Path::new("/home/ana");
         let sandbox = os("/home/ana/.var/app/dev.shard.Shard/config");
-        assert_eq!(autostart_dir(true, sandbox.clone(), None, home), PathBuf::from("/home/ana/.config/autostart"));
-        assert_eq!(autostart_dir(true, sandbox.clone(), os("/h/conf"), home), PathBuf::from("/h/conf/autostart"));
-        assert_eq!(autostart_dir(true, sandbox.clone(), os(""), home), PathBuf::from("/home/ana/.config/autostart"));
-        assert_eq!(autostart_dir(true, sandbox, os("rel"), home), PathBuf::from("/home/ana/.config/autostart"));
+        assert_eq!(
+            autostart_dir(true, sandbox.clone(), None, home),
+            PathBuf::from("/home/ana/.config/autostart")
+        );
+        assert_eq!(
+            autostart_dir(true, sandbox.clone(), os("/h/conf"), home),
+            PathBuf::from("/h/conf/autostart")
+        );
+        assert_eq!(
+            autostart_dir(true, sandbox.clone(), os(""), home),
+            PathBuf::from("/home/ana/.config/autostart")
+        );
+        assert_eq!(
+            autostart_dir(true, sandbox, os("rel"), home),
+            PathBuf::from("/home/ana/.config/autostart")
+        );
     }
 
     #[test]
     fn archivo_viejo_solo_si_es_otro_directorio() {
         let home = Path::new("/home/ana");
-        assert_eq!(legacy_file(home, Path::new("/home/ana/.config/autostart")), None);
+        assert_eq!(
+            legacy_file(home, Path::new("/home/ana/.config/autostart")),
+            None
+        );
         assert_eq!(
             legacy_file(home, Path::new("/x/conf/autostart")),
             Some(PathBuf::from("/home/ana/.config/autostart/Shard.desktop"))
@@ -238,7 +284,10 @@ mod tests {
 
     #[test]
     fn exec_simple_y_flatpak_sin_comillas() {
-        assert_eq!(exec_line(&["/opt/shard/shard-ui", "--background"]), "/opt/shard/shard-ui --background");
+        assert_eq!(
+            exec_line(&["/opt/shard/shard-ui", "--background"]),
+            "/opt/shard/shard-ui --background"
+        );
         assert_eq!(
             exec_line(&["flatpak", "run", "dev.shard.Shard", "--background"]),
             "flatpak run dev.shard.Shard --background"
@@ -247,7 +296,10 @@ mod tests {
 
     #[test]
     fn exec_escapa_segun_la_spec() {
-        assert_eq!(exec_line(&["/mis apps/Shard.AppImage", "--background"]), r#""/mis apps/Shard.AppImage" --background"#);
+        assert_eq!(
+            exec_line(&["/mis apps/Shard.AppImage", "--background"]),
+            r#""/mis apps/Shard.AppImage" --background"#
+        );
         // `$` y `"` llevan `\` dentro de las comillas; luego cada `\` se duplica.
         assert_eq!(exec_line(&["/a$b/c\"d"]), r#""/a\\$b/c\\"d""#);
         assert_eq!(exec_line(&["/a\\b"]), r#""/a\\\\b""#);
@@ -278,11 +330,16 @@ mod tests {
         let mut it = unescaped.chars();
         while let Some(c) = it.next() {
             if c == '%' {
-                assert_eq!(it.next(), Some('%'), "solo se admite %% (sin códigos de campo)");
+                assert_eq!(
+                    it.next(),
+                    Some('%'),
+                    "solo se admite %% (sin códigos de campo)"
+                );
             }
             expanded.push(c);
         }
-        let (mut args, mut cur, mut quoted, mut started) = (Vec::new(), String::new(), false, false);
+        let (mut args, mut cur, mut quoted, mut started) =
+            (Vec::new(), String::new(), false, false);
         let mut it = expanded.chars();
         while let Some(c) = it.next() {
             match c {
@@ -290,7 +347,10 @@ mod tests {
                 '"' => (quoted, started) = (true, true),
                 '\\' if quoted => {
                     let n = it.next().unwrap();
-                    assert!(matches!(n, '"' | '`' | '$' | '\\'), "escape no permitido entre comillas: {n}");
+                    assert!(
+                        matches!(n, '"' | '`' | '$' | '\\'),
+                        "escape no permitido entre comillas: {n}"
+                    );
                     cur.push(n);
                 }
                 ' ' if !quoted => {
@@ -300,8 +360,14 @@ mod tests {
                     }
                 }
                 c => {
-                    assert!(!(quoted && matches!(c, '$' | '`')), "entre comillas, {c:?} va escapado (spec)");
-                    assert!(quoted || !"\t\n\"'\\><~|&;$*?#()`".contains(c), "reservado sin comillas: {c:?}");
+                    assert!(
+                        !(quoted && matches!(c, '$' | '`')),
+                        "entre comillas, {c:?} va escapado (spec)"
+                    );
+                    assert!(
+                        quoted || !"\t\n\"'\\><~|&;$*?#()`".contains(c),
+                        "reservado sin comillas: {c:?}"
+                    );
                     cur.push(c);
                     started = true;
                 }
@@ -319,13 +385,20 @@ mod tests {
         let casos: &[&[&str]] = &[
             &["/opt/shard/shard-ui", "--background"],
             &["/mis apps/Shard.AppImage", "--background"],
-            &["/raro/$HOME/`x`/\"y\"/'z'/a\\b/100%/(1)&;|<>~*?#", "--background"],
+            &[
+                "/raro/$HOME/`x`/\"y\"/'z'/a\\b/100%/(1)&;|<>~*?#",
+                "--background",
+            ],
             &["/con\ttab/y\nsalto", "--background"],
             &["flatpak", "run", "dev.shard.Shard", "--background"],
         ];
         for argv in casos {
             let line = exec_line(argv);
-            assert_eq!(parse_exec(&line), argv.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "Exec={line}");
+            assert_eq!(
+                parse_exec(&line),
+                argv.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                "Exec={line}"
+            );
             assert!(!line.contains('\n'), "una sola línea: {line:?}");
         }
     }
@@ -335,37 +408,56 @@ mod tests {
         let d = desktop_entry("/opt/shard/shard-ui --background");
         assert!(d.starts_with("[Desktop Entry]\n"));
         assert!(d.lines().any(|l| l == "Icon=dev.shard.Shard"), "{d}");
-        assert!(d.lines().any(|l| l == "Exec=/opt/shard/shard-ui --background"), "{d}");
+        assert!(
+            d.lines()
+                .any(|l| l == "Exec=/opt/shard/shard-ui --background"),
+            "{d}"
+        );
         assert!(d.lines().any(|l| l == "Type=Application"), "{d}");
         assert!(d.ends_with('\n') && !d.ends_with("\n\n"), "{d:?}");
         assert!(is_ours(&d), "reconoce el suyo");
     }
 
     const AUTO_LAUNCH: &str = "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Shard\nComment=Shard startup script\nExec=/opt/shard/shard-ui --background\nStartupNotify=false\nTerminal=false";
-    const AJENO: &str = "[Desktop Entry]\nType=Application\nName=Shard\nExec=/usr/bin/shard-sync --daemon\n";
+    const AJENO: &str =
+        "[Desktop Entry]\nType=Application\nName=Shard\nExec=/usr/bin/shard-sync --daemon\n";
 
     #[test]
     fn reconoce_los_archivos_de_shard() {
         assert!(is_ours(AUTO_LAUNCH), "el de auto-launch, sin salto final");
-        assert!(is_ours("[Desktop Entry]\nName=Shard\nExec=flatpak run dev.shard.Shard --background\n"));
+        assert!(is_ours(
+            "[Desktop Entry]\nName=Shard\nExec=flatpak run dev.shard.Shard --background\n"
+        ));
         assert!(!is_ours(AJENO));
-        assert!(!is_ours("[Desktop Entry]\nName=Otro\nExec=/x/shard-ui --background\n"));
+        assert!(!is_ours(
+            "[Desktop Entry]\nName=Otro\nExec=/x/shard-ui --background\n"
+        ));
     }
 
     #[test]
     fn activar_escribe_en_el_directorio_nuevo_y_migra_el_viejo() {
         let t = tempfile::tempdir().unwrap();
-        let (dir, old_dir) = (t.path().join("xdg/autostart"), t.path().join("home/.config/autostart"));
+        let (dir, old_dir) = (
+            t.path().join("xdg/autostart"),
+            t.path().join("home/.config/autostart"),
+        );
         fs::create_dir_all(&old_dir).unwrap();
         let legacy = old_dir.join(FILE);
         fs::write(&legacy, AUTO_LAUNCH).unwrap();
-        assert!(is_enabled_in(&dir, Some(&legacy)), "el viejo cuenta como activado");
+        assert!(
+            is_enabled_in(&dir, Some(&legacy)),
+            "el viejo cuenta como activado"
+        );
 
         let content = desktop_entry("/opt/shard/shard-ui --background");
         enable_in(&dir, Some(&legacy), &content).unwrap();
         assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), content);
         assert!(!legacy.exists(), "el viejo se borra al activar");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no queda el temporal");
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no queda el temporal"
+        );
         assert!(is_enabled_in(&dir, Some(&legacy)));
 
         // Reescribir encima también vale.
@@ -397,8 +489,16 @@ mod tests {
         let real = t.path().join("home/.config");
         fs::create_dir_all(real.join("autostart")).unwrap();
         std::os::unix::fs::symlink(&real, t.path().join("conf")).unwrap();
-        let (dir, legacy) = (t.path().join("conf/autostart"), real.join("autostart").join(FILE));
-        enable_in(&dir, Some(&legacy), &desktop_entry("/x/shard-ui --background")).unwrap();
+        let (dir, legacy) = (
+            t.path().join("conf/autostart"),
+            real.join("autostart").join(FILE),
+        );
+        enable_in(
+            &dir,
+            Some(&legacy),
+            &desktop_entry("/x/shard-ui --background"),
+        )
+        .unwrap();
         assert!(dir.join(FILE).exists(), "sigue activado");
         assert!(is_enabled_in(&dir, Some(&legacy)));
         disable_in(&dir, Some(&legacy)).unwrap();
@@ -414,10 +514,23 @@ mod tests {
         fs::write(&legacy, AJENO).unwrap();
         assert!(!is_enabled_in(&dir, Some(&legacy)), "el ajeno no cuenta");
 
-        enable_in(&dir, Some(&legacy), &desktop_entry("/x/shard-ui --background")).unwrap();
-        assert_eq!(fs::read_to_string(&legacy).unwrap(), AJENO, "activar no lo borra");
+        enable_in(
+            &dir,
+            Some(&legacy),
+            &desktop_entry("/x/shard-ui --background"),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&legacy).unwrap(),
+            AJENO,
+            "activar no lo borra"
+        );
         disable_in(&dir, Some(&legacy)).unwrap();
-        assert_eq!(fs::read_to_string(&legacy).unwrap(), AJENO, "desactivar no lo borra");
+        assert_eq!(
+            fs::read_to_string(&legacy).unwrap(),
+            AJENO,
+            "desactivar no lo borra"
+        );
 
         // Uno ajeno en el directorio nuevo tampoco se borra ni cuenta.
         fs::create_dir_all(&dir).unwrap();
@@ -436,7 +549,12 @@ mod tests {
         use super::*;
 
         fn config(cases: u32) -> Config {
-            Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+            Config {
+                cases,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
         }
 
         /// Un `XDG_CONFIG_HOME` posible: sin definir, vacío, relativo o absoluto
@@ -493,11 +611,15 @@ mod tests {
         }
 
         fn orden() -> impl Strategy<Value = Vec<String>> {
-            (argumento().prop_filter("sin programa vacío", |s| !s.is_empty()), prop::collection::vec(argumento(), 0..4)).prop_map(|(p, mut resto)| {
-                resto.insert(0, p);
-                resto.push(BACKGROUND_ARG.to_owned());
-                resto
-            })
+            (
+                argumento().prop_filter("sin programa vacío", |s| !s.is_empty()),
+                prop::collection::vec(argumento(), 0..4),
+            )
+                .prop_map(|(p, mut resto)| {
+                    resto.insert(0, p);
+                    resto.push(BACKGROUND_ARG.to_owned());
+                    resto
+                })
         }
 
         proptest! {

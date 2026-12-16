@@ -233,7 +233,14 @@ mod tests {
             assert!(safe_join(base, bad).is_err(), "{bad:?}");
         }
         #[cfg(windows)]
-        for bad in ["a/C:/x", "mods/C:/x.jar", "28y//c:..", ".//c:..", "a/C:", "C:x"] {
+        for bad in [
+            "a/C:/x",
+            "mods/C:/x.jar",
+            "28y//c:..",
+            ".//c:..",
+            "a/C:",
+            "C:x",
+        ] {
             assert!(safe_join(base, bad).is_err(), "{bad:?}");
         }
     }

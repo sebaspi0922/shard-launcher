@@ -23,17 +23,29 @@ use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
 fn names(ui: &MainWindow) -> Vec<String> {
-    ui.global::<InstContentState>().get_rows().iter().map(|r| r.name.to_string()).collect()
+    ui.global::<InstContentState>()
+        .get_rows()
+        .iter()
+        .map(|r| r.name.to_string())
+        .collect()
 }
 
 #[test]
 fn contenido_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -65,9 +77,15 @@ fn contenido_con_el_nucleo_real() {
 
     // Lista leída de disco; sin red no hay versiones nuevas ni iconos.
     let w = ui.as_weak();
-    wait("lista", move || w.unwrap().global::<InstContentState>().get_load() == LoadState::Ready);
+    wait("lista", move || {
+        w.unwrap().global::<InstContentState>().get_load() == LoadState::Ready
+    });
     let w = ui.as_weak();
-    wait("actualizaciones", move || !w.unwrap().global::<InstContentState>().get_updates_loading());
+    wait("actualizaciones", move || {
+        !w.unwrap()
+            .global::<InstContentState>()
+            .get_updates_loading()
+    });
     assert_eq!(names(&ui), ["alfa.jar", "beta.jar", "pack.zip"]);
     let st = ui.global::<InstContentState>();
     assert_eq!(st.get_counts().iter().collect::<Vec<_>>(), [3, 2, 1, 0]);
@@ -77,18 +95,32 @@ fn contenido_con_el_nucleo_real() {
     // Desactivar alfa.jar: en disco pasa a alfa.jar.disabled.
     by_id(&ui, "content-switch")[0].mock_single_click(PointerEventButton::Left);
     let m = mods.clone();
-    wait("alfa desactivado en disco", move || m.join("alfa.jar.disabled").exists() && !m.join("alfa.jar").exists());
-    assert!(!ui.global::<InstContentState>().get_rows().row_data(0).unwrap().enabled);
+    wait("alfa desactivado en disco", move || {
+        m.join("alfa.jar.disabled").exists() && !m.join("alfa.jar").exists()
+    });
+    assert!(
+        !ui.global::<InstContentState>()
+            .get_rows()
+            .row_data(0)
+            .unwrap()
+            .enabled
+    );
 
     // Quitar beta con la confirmación: el archivo desaparece y la lista se
     // vuelve a leer.
     by_id(&ui, "content-remove")[1].mock_single_click(PointerEventButton::Left);
     let w = ui.as_weak();
-    wait("diálogo", move || !by_id(&w.unwrap(), "confirm-remove").is_empty());
-    let accept = ElementHandle::find_by_accessible_label(&ui, "Quitar").last().unwrap();
+    wait("diálogo", move || {
+        !by_id(&w.unwrap(), "confirm-remove").is_empty()
+    });
+    let accept = ElementHandle::find_by_accessible_label(&ui, "Quitar")
+        .last()
+        .unwrap();
     accept.mock_single_click(PointerEventButton::Left);
     let w = ui.as_weak();
-    wait("beta quitado", move || names(&w.unwrap()) == ["alfa.jar", "pack.zip"]);
+    wait("beta quitado", move || {
+        names(&w.unwrap()) == ["alfa.jar", "pack.zip"]
+    });
     assert!(!mods.join("beta.jar.disabled").exists());
     assert_eq!(ui.get_toast_message(), "«beta.jar» quitado");
 
@@ -99,7 +131,10 @@ fn contenido_con_el_nucleo_real() {
         let ui = w.unwrap();
         ui.get_toast_error() && !ui.global::<InstContentState>().get_identifying()
     });
-    assert_eq!(ui.get_toast_message(), shard_ui::i18n::text("es", "errOffline"));
+    assert_eq!(
+        ui.get_toast_message(),
+        shard_ui::i18n::text("es", "errOffline")
+    );
     assert!(mods.join("alfa.jar.disabled").exists());
     drop(rt);
 }

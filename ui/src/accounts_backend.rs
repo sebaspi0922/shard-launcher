@@ -10,9 +10,9 @@ use tokio::task::AbortHandle;
 use crate::accounts::{self, Account, AccountActions, DeviceCode};
 use crate::backend::Backend;
 use crate::errors::Failure;
+use crate::media;
 use crate::skin::{SkinTexture, secure_texture_url};
 use crate::skins::{self, Apply, Profile, SkinActions};
-use crate::media;
 
 /// Idioma de los textos de error (el de la UI al arrancar).
 fn fail(lang: &str, e: &lcore::Error) -> Failure {
@@ -32,7 +32,12 @@ pub struct CoreAccounts {
 
 impl CoreAccounts {
     pub fn new(backend: Backend, lang: &str) -> Self {
-        Self { backend, lang: lang.to_owned(), login: Arc::default(), loads: Arc::default() }
+        Self {
+            backend,
+            lang: lang.to_owned(),
+            login: Arc::default(),
+            loads: Arc::default(),
+        }
     }
 }
 
@@ -45,7 +50,10 @@ impl AccountActions for CoreAccounts {
             let _turn = loads.lock().await;
             let r = core.accounts().await.map(|f| {
                 let active = f.active.as_deref();
-                f.accounts.iter().map(|a| Account::from_core(a, active)).collect()
+                f.accounts
+                    .iter()
+                    .map(|a| Account::from_core(a, active))
+                    .collect()
             });
             let r = r.map_err(|e| fail(&lang, &e));
             accounts::post(move |a| a.set_accounts(r));
@@ -55,23 +63,43 @@ impl AccountActions for CoreAccounts {
     fn set_active(&self, id: &str) {
         let (core, lang, id) = (self.backend.core.clone(), self.lang.clone(), id.to_owned());
         self.backend.rt.spawn(async move {
-            let r = core.set_active_account(&id).await.map_err(|e| fail(&lang, &e));
+            let r = core
+                .set_active_account(&id)
+                .await
+                .map_err(|e| fail(&lang, &e));
             accounts::post(move |a| a.activated(r));
         });
     }
 
     fn remove(&self, id: &str, name: &str) {
-        let (core, lang, id, name) = (self.backend.core.clone(), self.lang.clone(), id.to_owned(), name.to_owned());
+        let (core, lang, id, name) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            id.to_owned(),
+            name.to_owned(),
+        );
         self.backend.rt.spawn(async move {
-            let r = core.remove_account(&id).await.map(|_| ()).map_err(|e| fail(&lang, &e));
+            let r = core
+                .remove_account(&id)
+                .await
+                .map(|_| ())
+                .map_err(|e| fail(&lang, &e));
             accounts::post(move |a| a.removed(&name, r));
         });
     }
 
     fn add_offline(&self, name: &str, attempt: u64) {
-        let (core, lang, name) = (self.backend.core.clone(), self.lang.clone(), name.to_owned());
+        let (core, lang, name) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            name.to_owned(),
+        );
         self.backend.rt.spawn(async move {
-            let r = core.add_offline_account(&name).await.map(|a| a.name).map_err(|e| fail(&lang, &e));
+            let r = core
+                .add_offline_account(&name)
+                .await
+                .map(|a| a.name)
+                .map_err(|e| fail(&lang, &e));
             accounts::post(move |a| a.offline_added(attempt, r));
         });
     }
@@ -88,7 +116,11 @@ impl AccountActions for CoreAccounts {
                     return;
                 }
             };
-            let view = DeviceCode { user_code: code.user_code.clone(), verification_uri: code.verification_uri.clone(), expires_in: code.expires_in };
+            let view = DeviceCode {
+                user_code: code.user_code.clone(),
+                verification_uri: code.verification_uri.clone(),
+                expires_in: code.expires_in,
+            };
             accounts::post(move |a| a.login_code(attempt, view));
             match core.complete_msa_login(&code).await {
                 Ok(acc) => accounts::post(move |a| a.login_done(attempt, &acc.name)),
@@ -116,7 +148,9 @@ impl AccountActions for CoreAccounts {
     fn load_face(&self, url: &str) {
         let (core, url) = (self.backend.core.clone(), url.to_owned());
         self.backend.rt.spawn(async move {
-            let face = media::cached_image(&core, &secure_texture_url(&url)).await.and_then(|b| accounts::face_from_png(&b));
+            let face = media::cached_image(&core, &secure_texture_url(&url))
+                .await
+                .and_then(|b| accounts::face_from_png(&b));
             accounts::post(move |a| a.face_loaded(&url, face));
         });
     }
@@ -129,7 +163,11 @@ pub struct CoreSkins {
 }
 
 fn variant(slim: bool) -> SkinVariant {
-    if slim { SkinVariant::Slim } else { SkinVariant::Classic }
+    if slim {
+        SkinVariant::Slim
+    } else {
+        SkinVariant::Classic
+    }
 }
 
 /// Tamaño máximo de un PNG local para la vista previa.
@@ -137,9 +175,17 @@ const MAX_LOCAL: u64 = 2 * 1024 * 1024;
 
 impl SkinActions for CoreSkins {
     fn load_profile(&self, account: &str, seq: u64) {
-        let (core, lang, account) = (self.backend.core.clone(), self.lang.clone(), account.to_owned());
+        let (core, lang, account) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            account.to_owned(),
+        );
         self.backend.rt.spawn(async move {
-            let r = core.profile(Some(&account)).await.map(|p| Profile::from_core(&p)).map_err(|e| fail(&lang, &e));
+            let r = core
+                .profile(Some(&account))
+                .await
+                .map(|p| Profile::from_core(&p))
+                .map_err(|e| fail(&lang, &e));
             skins::post(move |s| s.set_profile(&account, seq, r));
         });
     }
@@ -147,7 +193,9 @@ impl SkinActions for CoreSkins {
     fn load_texture(&self, url: &str) {
         let (core, url) = (self.backend.core.clone(), url.to_owned());
         self.backend.rt.spawn(async move {
-            let tex = media::cached_image(&core, &secure_texture_url(&url)).await.and_then(|b| SkinTexture::decode(&b));
+            let tex = media::cached_image(&core, &secure_texture_url(&url))
+                .await
+                .and_then(|b| SkinTexture::decode(&b));
             skins::post(move |s| s.texture_loaded(&url, tex));
         });
     }
@@ -155,7 +203,10 @@ impl SkinActions for CoreSkins {
     fn pick_file(&self, filter_label: &str) {
         let label = filter_label.to_owned();
         self.backend.rt.spawn(async move {
-            let f = rfd::AsyncFileDialog::new().add_filter(label, &["png", "PNG"]).pick_file().await;
+            let f = rfd::AsyncFileDialog::new()
+                .add_filter(label, &["png", "PNG"])
+                .pick_file()
+                .await;
             let path = f.map(|h| h.path().display().to_string());
             skins::post(move |s| s.file_picked(path));
         });
@@ -164,41 +215,77 @@ impl SkinActions for CoreSkins {
     fn load_local(&self, path: &str) {
         let path = path.to_owned();
         self.backend.rt.spawn(async move {
-            let ok = tokio::fs::metadata(&path).await.is_ok_and(|m| m.len() <= MAX_LOCAL);
-            let tex = if ok { tokio::fs::read(&path).await.ok().and_then(|b| SkinTexture::decode(&b)) } else { None };
+            let ok = tokio::fs::metadata(&path)
+                .await
+                .is_ok_and(|m| m.len() <= MAX_LOCAL);
+            let tex = if ok {
+                tokio::fs::read(&path)
+                    .await
+                    .ok()
+                    .and_then(|b| SkinTexture::decode(&b))
+            } else {
+                None
+            };
             skins::post(move |s| s.local_loaded(&path, tex));
         });
     }
 
     fn apply(&self, account: &str, what: &Apply) {
-        let (core, lang, account, what) = (self.backend.core.clone(), self.lang.clone(), account.to_owned(), what.clone());
+        let (core, lang, account, what) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            account.to_owned(),
+            what.clone(),
+        );
         self.backend.rt.spawn(async move {
             let r = match &what {
-                Apply::Upload { path, slim } => core.upload_skin(Some(&account), std::path::Path::new(path), variant(*slim)).await,
-                Apply::Url { url, slim } | Apply::Model { url, slim } => core.set_skin_url(Some(&account), url, variant(*slim)).await,
+                Apply::Upload { path, slim } => {
+                    core.upload_skin(Some(&account), std::path::Path::new(path), variant(*slim))
+                        .await
+                }
+                Apply::Url { url, slim } | Apply::Model { url, slim } => {
+                    core.set_skin_url(Some(&account), url, variant(*slim)).await
+                }
                 Apply::InvalidPng | Apply::Nothing => return,
             };
-            let r = r.map(|p| Profile::from_core(&p)).map_err(|e| fail(&lang, &e));
+            let r = r
+                .map(|p| Profile::from_core(&p))
+                .map_err(|e| fail(&lang, &e));
             skins::post(move |s| s.changed(&account, false, r));
         });
     }
 
     fn reset(&self, account: &str) {
-        let (core, lang, account) = (self.backend.core.clone(), self.lang.clone(), account.to_owned());
+        let (core, lang, account) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            account.to_owned(),
+        );
         self.backend.rt.spawn(async move {
-            let r = core.reset_skin(Some(&account)).await.map(|p| Profile::from_core(&p)).map_err(|e| fail(&lang, &e));
+            let r = core
+                .reset_skin(Some(&account))
+                .await
+                .map(|p| Profile::from_core(&p))
+                .map_err(|e| fail(&lang, &e));
             skins::post(move |s| s.changed(&account, true, r));
         });
     }
 
     fn cape(&self, account: &str, id: Option<&str>) {
-        let (core, lang, account, id) = (self.backend.core.clone(), self.lang.clone(), account.to_owned(), id.map(str::to_owned));
+        let (core, lang, account, id) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            account.to_owned(),
+            id.map(str::to_owned),
+        );
         self.backend.rt.spawn(async move {
             let r = match &id {
                 Some(id) => core.show_cape(Some(&account), id).await,
                 None => core.hide_cape(Some(&account)).await,
             };
-            let r = r.map(|p| Profile::from_core(&p)).map_err(|e| fail(&lang, &e));
+            let r = r
+                .map(|p| Profile::from_core(&p))
+                .map_err(|e| fail(&lang, &e));
             skins::post(move |s| s.cape_done(&account, r));
         });
     }

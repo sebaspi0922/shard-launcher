@@ -5,8 +5,15 @@ use super::{Camera, Pixels, Quad, build_mesh, skin_scale};
 use crate::skin::SkinTexture;
 
 fn nuevo(w: f64, h: f64, s: f64) -> Pixels {
-    let (width, height) = ((w * s).round().max(0.0) as u32, (h * s).round().max(0.0) as u32);
-    Pixels { width, height, rgba: vec![0; (width * height * 4) as usize] }
+    let (width, height) = (
+        (w * s).round().max(0.0) as u32,
+        (h * s).round().max(0.0) as u32,
+    );
+    Pixels {
+        width,
+        height,
+        rgba: vec![0; (width * height * 4) as usize],
+    }
 }
 
 fn blend_ref(p: &mut Pixels, x: i64, y: i64, argb: u32) {
@@ -59,7 +66,11 @@ fn triangle_ref(width: u32, height: u32, p: [(f64, f64); 3], mut plot: impl FnMu
         let mut xs = [0.0; 2];
         let mut n = 0;
         for e in 0..3 {
-            let (a, b) = if p[e].1 <= p[(e + 1) % 3].1 { (p[e], p[(e + 1) % 3]) } else { (p[(e + 1) % 3], p[e]) };
+            let (a, b) = if p[e].1 <= p[(e + 1) % 3].1 {
+                (p[e], p[(e + 1) % 3])
+            } else {
+                (p[(e + 1) % 3], p[e])
+            };
             if round(a.1) <= row && row < round(b.1) && n < 2 {
                 xs[n] = a.0 + (b.0 - a.0) * (yc - a.1) / (b.1 - a.1);
                 n += 1;
@@ -78,7 +89,16 @@ fn triangle_ref(width: u32, height: u32, p: [(f64, f64); 3], mut plot: impl FnMu
 /// Pinta el jugador en `w × h` lógicos a `scale_factor` (fondo transparente),
 /// con la sombra elíptica bajo los pies si `shadow`.
 #[allow(clippy::too_many_arguments)]
-pub fn render_referencia(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: Camera, w: f64, h: f64, scale_factor: f64, shadow: bool) -> Pixels {
+pub fn render_referencia(
+    skin: &SkinTexture,
+    cape: Option<&SkinTexture>,
+    slim: bool,
+    cam: Camera,
+    w: f64,
+    h: f64,
+    scale_factor: f64,
+    shadow: bool,
+) -> Pixels {
     let s = scale_factor;
     let mut out = nuevo(w, h, s);
     if w <= 0.0 || h <= 0.0 {
@@ -113,7 +133,9 @@ pub fn render_referencia(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: b
     // después, del fondo al frente, y sin escribir profundidad.
     let (pw, ph, inv_s) = (out.width, out.height, 1.0 / s);
     let mut zbuf = vec![f64::NEG_INFINITY; (pw * ph) as usize];
-    let (opaque, mut translucent): (Vec<Quad>, Vec<Quad>) = build_mesh(skin, cape, slim, cam, w, h).into_iter().partition(|q| q.color >> 24 == 0xFF);
+    let (opaque, mut translucent): (Vec<Quad>, Vec<Quad>) = build_mesh(skin, cape, slim, cam, w, h)
+        .into_iter()
+        .partition(|q| q.color >> 24 == 0xFF);
     translucent.sort_by(|a, b| a.depth.total_cmp(&b.depth));
     for q in opaque.into_iter().chain(translucent) {
         // Hacia fuera en el espacio del cuadrilátero, no hacia arriba a la
@@ -121,7 +143,12 @@ pub fn render_referencia(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: b
         // arriba, eso metía el borde hacia dentro y dejaba una grieta.
         let (eu, ev) = (E / q.ux.hypot(q.uy), E / q.vx.hypot(q.vy));
         let (x0, y0) = (q.x - q.ux * eu - q.vx * ev, q.y - q.uy * eu - q.vy * ev);
-        let (ux, uy, vx, vy) = (q.ux * (1.0 + 2.0 * eu), q.uy * (1.0 + 2.0 * eu), q.vx * (1.0 + 2.0 * ev), q.vy * (1.0 + 2.0 * ev));
+        let (ux, uy, vx, vy) = (
+            q.ux * (1.0 + 2.0 * eu),
+            q.uy * (1.0 + 2.0 * eu),
+            q.vx * (1.0 + 2.0 * ev),
+            q.vy * (1.0 + 2.0 * ev),
+        );
         let a = (x0 * s, y0 * s);
         let b = ((x0 + ux) * s, (y0 + uy) * s);
         let c = ((x0 + vx) * s, (y0 + vy) * s);
@@ -144,4 +171,3 @@ pub fn render_referencia(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: b
     }
     out
 }
-

@@ -22,8 +22,8 @@ use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{
-    AccountsState, Backdrop, BackdropKind, HomeState, InstanceState, InstancesState, LaunchPhase, LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase,
-    fixtures,
+    AccountsState, Backdrop, BackdropKind, HomeState, InstanceState, InstancesState, LaunchPhase,
+    LoadState, MainWindow, Notices, Palette, Route, Theme, Tips, UpdatePhase, fixtures,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -46,7 +46,9 @@ impl Actions for Log {
         self.0.borrow_mut().push("trash".into());
     }
     fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
-        self.0.borrow_mut().push(format!("join {id} {address} {account:?}"));
+        self.0
+            .borrow_mut()
+            .push(format!("join {id} {address} {account:?}"));
     }
     fn diagnose(&self, id: &str) {
         self.0.borrow_mut().push(format!("diagnose {id}"));
@@ -58,7 +60,9 @@ impl Actions for Log {
         self.0.borrow_mut().push("install".into());
     }
     fn restart_update(&self, path: &std::path::Path) {
-        self.0.borrow_mut().push(format!("restart {}", path.display()));
+        self.0
+            .borrow_mut()
+            .push(format!("restart {}", path.display()));
     }
     fn open_url(&self, url: &str) {
         self.0.borrow_mut().push(format!("url {url}"));
@@ -93,7 +97,9 @@ fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
 
 fn visible_names(ui: &MainWindow) -> Vec<String> {
     let items = ui.global::<InstancesState>().get_items();
-    (0..items.row_count()).map(|i| items.row_data(i).unwrap().name.to_string()).collect()
+    (0..items.row_count())
+        .map(|i| items.row_data(i).unwrap().name.to_string())
+        .collect()
 }
 
 fn buscar_filtra_y_borrar_restaura() {
@@ -126,15 +132,21 @@ fn buscar_filtra_y_borrar_restaura() {
 fn key_times(ui: &MainWindow, k: Key, n: usize) {
     let t: slint::SharedString = k.into();
     for _ in 0..n {
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t.clone() });
     }
     settle();
 }
 
 /// El TextInput de dentro del TextField (sin rol accesible: se busca por id).
 fn text_input(field: &ElementHandle) -> ElementHandle {
-    field.query_descendants().match_id("TextField::input").find_first().expect("TextInput del campo")
+    field
+        .query_descendants()
+        .match_id("TextField::input")
+        .find_first()
+        .expect("TextInput del campo")
 }
 
 /// Borde derecho de la parte del campo donde se ve el texto: antes de la ✕
@@ -157,19 +169,42 @@ fn buscador_se_desplaza_hasta_el_cursor() {
     assert_eq!(a.ctl.model.borrow().query, long);
     let right = text_area_right(&field, true);
     // El TextInput crece con el texto y se corre a la izquierda…
-    assert!(input.size().width > field.size().width, "ancho {}", input.size().width);
-    assert!(input.absolute_position().x < x0 - 10.0, "x {} vs {x0}", input.absolute_position().x);
+    assert!(
+        input.size().width > field.size().width,
+        "ancho {}",
+        input.size().width
+    );
+    assert!(
+        input.absolute_position().x < x0 - 10.0,
+        "x {} vs {x0}",
+        input.absolute_position().x
+    );
     // …hasta que su final (con el cursor) queda a la vista, antes de la ✕.
     let end = input.absolute_position().x + input.size().width;
-    assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
+    assert!(
+        end <= right + 0.5 && end > right - 4.0,
+        "final {end}, visible hasta {right}"
+    );
 
     // Clic en el borde izquierdo de lo visible: el cursor cae a mitad del
     // texto, no al principio (el clic respeta el desplazamiento).
-    let p = slint::LogicalPosition::new(x0 + 2.0, field.absolute_position().y + field.size().height / 2.0);
-    a.ui.window().dispatch_event(WindowEvent::PointerPressed { position: p, button: PointerEventButton::Left });
-    a.ui.window().dispatch_event(WindowEvent::PointerReleased { position: p, button: PointerEventButton::Left });
+    let p = slint::LogicalPosition::new(
+        x0 + 2.0,
+        field.absolute_position().y + field.size().height / 2.0,
+    );
+    a.ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position: p,
+        button: PointerEventButton::Left,
+    });
+    a.ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: p,
+        button: PointerEventButton::Left,
+    });
     settle();
-    assert!(input.absolute_position().x < x0 - 10.0, "un clic dentro no debe mover el texto");
+    assert!(
+        input.absolute_position().x < x0 - 10.0,
+        "un clic dentro no debe mover el texto"
+    );
     type_text(&a.ui, "#");
     let q = a.ctl.model.borrow().query.clone();
     let at = q.find('#').unwrap();
@@ -181,13 +216,18 @@ fn buscador_se_desplaza_hasta_el_cursor() {
     // Al final: otra vez el final a la vista.
     key_times(&a.ui, Key::RightArrow, q.chars().count());
     let end = input.absolute_position().x + input.size().width;
-    assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
+    assert!(
+        end <= right + 0.5 && end > right - 4.0,
+        "final {end}, visible hasta {right}"
+    );
 
     // Limpiar: el campo vuelve a su sitio y a su ancho.
     click(&by_label(&a.ui, "Limpiar"));
     assert_eq!(a.ctl.model.borrow().query, "");
     assert_eq!(input.absolute_position().x, x0);
-    assert!(input.absolute_position().x + input.size().width <= text_area_right(&field, false) + 0.5);
+    assert!(
+        input.absolute_position().x + input.size().width <= text_area_right(&field, false) + 0.5
+    );
     // Un clic en el campo vacío sigue dándole el foco.
     comun::teclado::quitar_foco(&a.ui);
     type_text(&a.ui, "x");
@@ -249,23 +289,37 @@ fn partida_en_marcha_en_tarjeta_y_titulo() {
 fn estados_de_carga_error_y_vacio() {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
-    let ctl = Controller::new(&ui, "en", Box::new(|| fixtures::NOW), Box::new(Log::default()));
+    let ctl = Controller::new(
+        &ui,
+        "en",
+        Box::new(|| fixtures::NOW),
+        Box::new(Log::default()),
+    );
     ui.set_route(Route::Instances);
     ui.show().unwrap();
     settle();
-    assert_eq!(ui.global::<InstancesState>().get_state(), LoadState::Loading);
+    assert_eq!(
+        ui.global::<InstancesState>().get_state(),
+        LoadState::Loading
+    );
     assert_eq!(by_id(&ui, "loading").len(), 1);
 
     ctl.set_failed("Disk error".into(), "io: denied".into());
     settle();
     assert_eq!(ui.global::<InstancesState>().get_state(), LoadState::Failed);
-    assert_eq!(by_id(&ui, "error")[0].accessible_label().as_deref(), Some("Disk error"));
+    assert_eq!(
+        by_id(&ui, "error")[0].accessible_label().as_deref(),
+        Some("Disk error")
+    );
 
     ctl.set_instances(vec![]);
     settle();
     assert_eq!(by_id(&ui, "empty").len(), 1);
     // En inglés.
-    assert_eq!(by_id(&ui, "txt-count")[0].accessible_label().as_deref(), Some("No instances"));
+    assert_eq!(
+        by_id(&ui, "txt-count")[0].accessible_label().as_deref(),
+        Some("No instances")
+    );
 }
 
 fn navegar_por_el_rail() {
@@ -310,7 +364,10 @@ fn sin_bandeja_minimiza_en_vez_de_ocultar() {
     let a = app("es");
     let shell = Shell::new(&a.ui, CloseBehavior::Tray, None);
     click(&by_label(&a.ui, "Cerrar"));
-    assert!(a.ui.window().is_visible(), "sin bandeja la ventana no puede quedar oculta");
+    assert!(
+        a.ui.window().is_visible(),
+        "sin bandeja la ventana no puede quedar oculta"
+    );
     assert!(a.ui.window().is_minimized());
     drop(shell);
 }
@@ -321,7 +378,10 @@ fn home_app(lang: &str) -> App {
     a.ctl.set_account(Some(fixtures::ACTIVE_ACCOUNT));
     a.ctl.set_servers(fixtures::sample_servers());
     a.ctl.set_statuses(fixtures::sample_statuses());
-    click(&by_label(&a.ui, if lang == "es" { "Inicio" } else { "Home" }));
+    click(&by_label(
+        &a.ui,
+        if lang == "es" { "Inicio" } else { "Home" },
+    ));
     a
 }
 
@@ -337,19 +397,36 @@ fn inicio_y_cambiar_instancia() {
     let a = home_app("es");
     settle();
     assert_eq!(a.ui.get_route(), Route::Home);
-    assert_eq!(by_id(&a.ui, "txt-greeting")[0].accessible_label().as_deref(), Some("Hola, NadiaK"));
+    assert_eq!(
+        by_id(&a.ui, "txt-greeting")[0]
+            .accessible_label()
+            .as_deref(),
+        Some("Hola, NadiaK")
+    );
     // La tarjeta grande es la última jugada; las recientes, las tres siguientes.
     assert_eq!(hero_id(&a.ui), "survival-amigos");
-    let recent: Vec<String> = by_id(&a.ui, "recent").iter().map(|e| e.accessible_label().unwrap().to_string()).collect();
-    assert_eq!(recent, ["Vanilla puro", "Create: Aeronáutica", "Skyblock técnico"]);
+    let recent: Vec<String> = by_id(&a.ui, "recent")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        recent,
+        ["Vanilla puro", "Create: Aeronáutica", "Skyblock técnico"]
+    );
     click(&by_id(&a.ui, "hero-picker-btn")[0]);
     // Menú con todas, en orden «recientes».
     let items = by_id(&a.ui, "picker-item");
     assert_eq!(items.len(), 5);
     click(&items[3]);
     assert_eq!(hero_id(&a.ui), "skyblock-tecnico");
-    let recent: Vec<String> = by_id(&a.ui, "recent").iter().map(|e| e.accessible_label().unwrap().to_string()).collect();
-    assert_eq!(recent, ["Survival con amigos", "Vanilla puro", "Create: Aeronáutica"]);
+    let recent: Vec<String> = by_id(&a.ui, "recent")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        recent,
+        ["Survival con amigos", "Vanilla puro", "Create: Aeronáutica"]
+    );
     // «Ver todas» lleva a Instancias.
     click(&by_label(&a.ui, "Ver todas"));
     assert_eq!(a.ui.get_route(), Route::Instances);
@@ -375,7 +452,11 @@ fn paisaje_del_hero_una_vez_por_rafaga() {
 /// Lo mismo con la cabecera del detalle de una instancia.
 fn paisaje_del_detalle_una_vez_por_rafaga() {
     let a = app("es");
-    let _detail = InstanceDetail::new(&a.ui, a.ctl.clone(), Box::new(fixtures::Recorder::default()));
+    let _detail = InstanceDetail::new(
+        &a.ui,
+        a.ctl.clone(),
+        Box::new(fixtures::Recorder::default()),
+    );
     a.ctl.open_instance("survival-amigos", None);
     settle();
     let st = a.ui.global::<InstanceState>();
@@ -398,25 +479,52 @@ fn jugar_con_progreso_hasta_en_juego() {
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     assert_eq!(a.log.0.borrow().len(), 1);
     // Descargas del núcleo (Progress / TaskFinished).
-    a.ctl.on_event(&Event::Progress { task_id: 7, stage: "assets".into(), done: 1834, total: 3920, unit: ProgressUnit::Files });
+    a.ctl.on_event(&Event::Progress {
+        task_id: 7,
+        stage: "assets".into(),
+        done: 1834,
+        total: 3920,
+        unit: ProgressUnit::Files,
+    });
     settle();
     let hero = a.ui.global::<HomeState>().get_hero();
-    assert_eq!((hero.launch.phase, hero.launch.done, hero.launch.total), (LaunchPhase::Downloading, 1834, 3920));
-    assert_eq!(by_id(&a.ui, "hero-play-btn")[0].accessible_label().as_deref(), Some("Descargando 1834/3920"));
+    assert_eq!(
+        (hero.launch.phase, hero.launch.done, hero.launch.total),
+        (LaunchPhase::Downloading, 1834, 3920)
+    );
+    assert_eq!(
+        by_id(&a.ui, "hero-play-btn")[0]
+            .accessible_label()
+            .as_deref(),
+        Some("Descargando 1834/3920")
+    );
     assert_eq!(by_id(&a.ui, "pill").len(), 1);
-    a.ctl.on_event(&Event::TaskFinished { task_id: 7, ok: true, message: None });
+    a.ctl.on_event(&Event::TaskFinished {
+        task_id: 7,
+        ok: true,
+        message: None,
+    });
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Preparing);
     // Arranca el proceso y el juego dice que ya abrió su ventana.
     a.ctl.launch_done("survival-amigos", Ok(3));
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Starting);
-    a.ctl.on_event(&Event::GameLog { game_id: 3, stream: LogStream::Stdout, line: "[Sound Library Loader/INFO]: Sound engine started".into() });
+    a.ctl.on_event(&Event::GameLog {
+        game_id: 3,
+        stream: LogStream::Stdout,
+        line: "[Sound Library Loader/INFO]: Sound engine started".into(),
+    });
     settle();
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Running);
     let running = a.ui.global::<HomeState>().get_running();
     assert_eq!(running.row_count(), 1);
     assert_eq!(running.row_data(0).unwrap().id, "survival-amigos");
     // Cierre normal: vuelve a «Jugar» y no hay aviso.
-    a.ctl.on_event(&Event::GameExited { game_id: 3, instance_id: "survival-amigos".into(), code: Some(0), seconds_played: 60 });
+    a.ctl.on_event(&Event::GameExited {
+        game_id: 3,
+        instance_id: "survival-amigos".into(),
+        code: Some(0),
+        seconds_played: 60,
+    });
     settle();
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Idle);
     assert!(!a.ui.global::<Notices>().get_crash_shown());
@@ -442,15 +550,27 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     a.ctl.launch_done(
         "survival-amigos",
-        Err(Failure::Launch { kind: "java_required".into(), cause: None, message: "hace falta Java 21".into() }),
+        Err(Failure::Launch {
+            kind: "java_required".into(),
+            cause: None,
+            message: "hace falta Java 21".into(),
+        }),
     );
     settle();
     let f = a.ui.global::<HomeState>().get_hero_failure();
     assert_eq!(f.title, "No se pudo iniciar");
-    assert_eq!(f.detail, "Falta la versión de Java que necesita esta instancia.");
+    assert_eq!(
+        f.detail,
+        "Falta la versión de Java que necesita esta instancia."
+    );
     assert_eq!(f.tech, "java_required: hace falta Java 21");
     assert_eq!(by_id(&a.ui, "hero-failure").len(), 1);
-    assert_eq!(by_id(&a.ui, "hero-play-btn")[0].accessible_label().as_deref(), Some("Reintentar"));
+    assert_eq!(
+        by_id(&a.ui, "hero-play-btn")[0]
+            .accessible_label()
+            .as_deref(),
+        Some("Reintentar")
+    );
     click(&inside(&by_id(&a.ui, "hero-failure")[0], "Cerrar"));
     assert!(by_id(&a.ui, "hero-failure").is_empty());
     assert_eq!(hero_phase(&a.ui), LaunchPhase::Idle);
@@ -458,27 +578,50 @@ fn fallo_al_lanzar_y_cerrar_el_aviso() {
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     a.ctl.launch_done(
         "survival-amigos",
-        Err(Failure::Launch { kind: "network".into(), cause: Some("dns".into()), message: "dns error".into() }),
+        Err(Failure::Launch {
+            kind: "network".into(),
+            cause: Some("dns".into()),
+            message: "dns error".into(),
+        }),
     );
     settle();
     let f = a.ui.global::<HomeState>().get_hero_failure();
-    assert_eq!(f.detail, "No se encontró el servidor. Comprueba que tienes conexión a internet.");
+    assert_eq!(
+        f.detail,
+        "No se encontró el servidor. Comprueba que tienes conexión a internet."
+    );
     assert_eq!(f.tech, "network/dns: dns error");
 }
 
 fn aviso_de_cierre_inesperado() {
     let a = home_app("es");
-    a.ctl.on_event(&Event::GameStarted { game_id: 9, instance_id: "create-aeronautica".into(), pid: None });
-    a.ctl.on_event(&Event::GameExited { game_id: 9, instance_id: "create-aeronautica".into(), code: Some(1), seconds_played: 5 });
+    a.ctl.on_event(&Event::GameStarted {
+        game_id: 9,
+        instance_id: "create-aeronautica".into(),
+        pid: None,
+    });
+    a.ctl.on_event(&Event::GameExited {
+        game_id: 9,
+        instance_id: "create-aeronautica".into(),
+        code: Some(1),
+        seconds_played: 5,
+    });
     settle();
     let n = a.ui.global::<Notices>();
     assert!(n.get_crash_shown());
     assert_eq!(n.get_crash_line(), "Create: Aeronáutica · código 1");
     click(&by_id(&a.ui, "crash-diagnose")[0]);
     assert!(!n.get_crash_shown());
-    assert_eq!(a.log.0.borrow().last().unwrap(), "diagnose create-aeronautica");
+    assert_eq!(
+        a.log.0.borrow().last().unwrap(),
+        "diagnose create-aeronautica"
+    );
     // Otra partida que se cierra mal: «Ver registros».
-    a.ctl.on_event(&Event::GameCrashed { game_id: 10, instance_id: "vanilla-puro".into(), crash_report: None });
+    a.ctl.on_event(&Event::GameCrashed {
+        game_id: 10,
+        instance_id: "vanilla-puro".into(),
+        crash_report: None,
+    });
     settle();
     assert!(n.get_crash_shown());
     click(&by_id(&a.ui, "crash-logs")[0]);
@@ -491,7 +634,10 @@ fn aviso_de_version_nueva() {
     settle();
     let n = a.ui.global::<Notices>();
     assert!(n.get_update_shown());
-    assert_eq!(n.get_update_status(), "Actualizador integrado y arreglos de la bandeja.");
+    assert_eq!(
+        n.get_update_status(),
+        "Actualizador integrado y arreglos de la bandeja."
+    );
     click(&by_id(&a.ui, "update-install")[0]);
     assert_eq!(a.log.0.borrow().last().unwrap(), "install");
     assert_eq!(n.get_update_phase(), UpdatePhase::Installing);
@@ -499,9 +645,15 @@ fn aviso_de_version_nueva() {
     settle();
     assert_eq!(n.get_update_phase(), UpdatePhase::Ready);
     click(&by_label(&a.ui, "Reiniciar"));
-    assert_eq!(a.log.0.borrow().last().unwrap(), "restart /tmp/Shard.AppImage");
+    assert_eq!(
+        a.log.0.borrow().last().unwrap(),
+        "restart /tmp/Shard.AppImage"
+    );
     click(&by_label(&a.ui, "Novedades"));
-    assert_eq!(a.log.0.borrow().last().unwrap(), "url https://shardlauncher.com/novedades");
+    assert_eq!(
+        a.log.0.borrow().last().unwrap(),
+        "url https://shardlauncher.com/novedades"
+    );
     // Cerrado no vuelve con la misma versión en una consulta automática.
     click(&inside(&by_id(&a.ui, "update-banner")[0], "Cerrar"));
     assert!(!n.get_update_shown());
@@ -524,15 +676,34 @@ fn entrar_a_un_servidor() {
     let servers = a.ui.global::<HomeState>().get_servers();
     assert_eq!(servers.row_count(), 3);
     assert_eq!(servers.row_data(1).unwrap().status, "31.8K / 200K · 118 ms");
-    assert_eq!(servers.row_data(0).unwrap().tooltip, "Join with Survival con amigos");
+    assert_eq!(
+        servers.row_data(0).unwrap().tooltip,
+        "Join with Survival con amigos"
+    );
     click(&by_id(&a.ui, "server-join")[0]);
-    assert_eq!(*a.log.0.borrow(), ["join survival-amigos mc.amigos.example None"]);
+    assert_eq!(
+        *a.log.0.borrow(),
+        ["join survival-amigos mc.amigos.example None"]
+    );
     // Lanzándose: el botón queda ocupado.
-    assert!(a.ui.global::<HomeState>().get_servers().row_data(0).unwrap().busy);
+    assert!(
+        a.ui.global::<HomeState>()
+            .get_servers()
+            .row_data(0)
+            .unwrap()
+            .busy
+    );
     // Sin instancias no se puede entrar.
     a.ctl.set_instances(vec![]);
     settle();
-    assert!(!a.ui.global::<HomeState>().get_servers().row_data(0).unwrap().can_join);
+    assert!(
+        !a.ui
+            .global::<HomeState>()
+            .get_servers()
+            .row_data(0)
+            .unwrap()
+            .can_join
+    );
 }
 
 fn jugar_visible_en_ventanas_bajas() {
@@ -541,8 +712,12 @@ fn jugar_visible_en_ventanas_bajas() {
     for (width, height) in [(1280., 680.), (1366., 728.), (960., 600.)] {
         resize_physical(&a.ui, width, height);
         let play = &by_id(&a.ui, "hero-play-btn")[0];
-        let bottom = (play.absolute_position().y + play.size().height) * a.ui.window().scale_factor();
-        assert!(bottom <= height, "Jugar queda fuera a {width} × {height}: {bottom}");
+        let bottom =
+            (play.absolute_position().y + play.size().height) * a.ui.window().scale_factor();
+        assert!(
+            bottom <= height,
+            "Jugar queda fuera a {width} × {height}: {bottom}"
+        );
     }
 }
 
@@ -559,7 +734,12 @@ fn sin_cuenta_ni_instancias() {
     a.ctl.set_account(None);
     a.ctl.set_instances(vec![]);
     settle();
-    assert_eq!(by_id(&a.ui, "txt-greeting")[0].accessible_label().as_deref(), Some("Welcome"));
+    assert_eq!(
+        by_id(&a.ui, "txt-greeting")[0]
+            .accessible_label()
+            .as_deref(),
+        Some("Welcome")
+    );
     assert_eq!(by_id(&a.ui, "no-instances").len(), 1);
     // Sin cuenta: Microsoft u offline.
     by_label(&a.ui, "Add offline account");
@@ -573,29 +753,41 @@ fn tooltip_del_rail_tras_la_espera() {
     let p = item.absolute_position();
     let s = item.size();
     let center = slint::LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
-    a.ui.window().dispatch_event(WindowEvent::PointerMoved { position: center });
+    a.ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: center });
     i_slint_backend_testing::testing_backend::mock_elapsed_time(100);
     assert!(!a.ui.global::<Tips>().get_shown(), "Material espera 350 ms");
     i_slint_backend_testing::testing_backend::mock_elapsed_time(400);
     slint::platform::update_timers_and_animations();
     assert!(a.ui.global::<Tips>().get_shown());
     assert_eq!(a.ui.global::<Tips>().get_text(), "Contenido");
-    a.ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(640.0, 400.0) });
+    a.ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(640.0, 400.0),
+    });
     settle();
     assert!(!a.ui.global::<Tips>().get_shown());
 }
 
 fn estilos_y_escala_de_ui() {
     let a = home_app("es");
-    a.ctl.set_prefs(UiPrefs { style: Style::Aurora, ..Default::default() });
+    a.ctl.set_prefs(UiPrefs {
+        style: Style::Aurora,
+        ..Default::default()
+    });
     settle();
     let pal = a.ui.global::<Palette>();
     // Acento de «aurora»: tonos del jade (AccentSet.fromSeed).
     assert_ne!(pal.get_accent(), slint::Color::from_rgb_u8(255, 255, 255));
     assert_eq!(a.ui.global::<Backdrop>().get_kind(), BackdropKind::Image);
     assert_eq!(a.ui.global::<Theme>().get_radius_card(), 12.0);
-    a.ctl.set_prefs(UiPrefs { style: Style::Graphite, ..Default::default() });
-    assert_eq!(a.ui.global::<Backdrop>().get_kind(), BackdropKind::Atmosphere);
+    a.ctl.set_prefs(UiPrefs {
+        style: Style::Graphite,
+        ..Default::default()
+    });
+    assert_eq!(
+        a.ui.global::<Backdrop>().get_kind(),
+        BackdropKind::Atmosphere
+    );
     assert_eq!(pal.get_accent(), slint::Color::from_rgb_u8(255, 255, 255));
     // Ventana al mínimo (960 × 600): la UI escala a 0,8 (1200 × 750 lógicos).
     resize_physical(&a.ui, 960.0, 600.0);
@@ -616,13 +808,19 @@ fn estilos_y_escala_de_ui() {
 fn cabe_en_1366x768_con_escala_alta() {
     let a = home_app("es");
     for system in [2.0, 1.5] {
-        a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: system });
+        a.ui.window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: system,
+            });
         // Ventana mínima: 960 × 600 lógicos son 768 × 480 físicos.
         resize_physical(&a.ui, 768.0, 480.0);
         let sf = a.ui.window().scale_factor();
         assert!((sf - 0.8).abs() < 1e-4, "a {system}: escala total {sf}");
         let height = by_id(&a.ui, "rail")[0].size().height;
-        assert!((height - 600.0).abs() < 0.01, "a {system}: alto lógico {height}");
+        assert!(
+            (height - 600.0).abs() < 0.01,
+            "a {system}: alto lógico {height}"
+        );
         // Maximizada, sin la barra de tareas: «Jugar» se ve.
         resize_physical(&a.ui, 1366.0, 728.0);
         let sf = a.ui.window().scale_factor();
@@ -630,7 +828,8 @@ fn cabe_en_1366x768_con_escala_alta() {
         let bottom = (play.absolute_position().y + play.size().height) * sf;
         assert!(bottom <= 728.0, "a {system}: Jugar queda fuera ({bottom})");
     }
-    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
+    a.ui.window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
     resize_physical(&a.ui, 1280.0, 800.0);
 }
 
@@ -647,7 +846,10 @@ fn se_adapta_al_ancho_de_la_ventana() {
     let side = by_id(&a.ui, "session")[0].absolute_position().x;
     let recent = by_id(&a.ui, "recent");
     assert_eq!(recent.len(), 3);
-    assert!(right(&recent[2]) <= side, "la tercera reciente pisa la lateral");
+    assert!(
+        right(&recent[2]) <= side,
+        "la tercera reciente pisa la lateral"
+    );
 
     // Ventana mínima (960 × 600 lógicos): el raíl cede sitio y solo caben dos
     // recientes, anchas para que se lea el nombre; la tercera no se pinta.
@@ -655,9 +857,16 @@ fn se_adapta_al_ancho_de_la_ventana() {
     assert_eq!(by_id(&a.ui, "rail")[0].size().width, 60.0);
     let side = by_id(&a.ui, "session")[0].absolute_position().x;
     let recent = by_id(&a.ui, "recent");
-    assert!(recent[0].size().width >= 200.0, "reciente de {} px", recent[0].size().width);
+    assert!(
+        recent[0].size().width >= 200.0,
+        "reciente de {} px",
+        recent[0].size().width
+    );
     assert_eq!(recent.len(), 2);
-    assert!(right(&recent[1]) <= side, "la segunda reciente pisa la lateral");
+    assert!(
+        right(&recent[1]) <= side,
+        "la segunda reciente pisa la lateral"
+    );
 
     // Ultrawide (2293 × 960 lógicos): la sección no pasa de 1600 y va centrada.
     resize_physical(&a.ui, 3440.0, 1440.0);
@@ -667,7 +876,10 @@ fn se_adapta_al_ancho_de_la_ventana() {
     let side = &by_id(&a.ui, "session")[0];
     let (left, end) = (hero.absolute_position().x, right(side));
     assert!(end - left <= 1600.0, "la sección mide {}", end - left);
-    assert!(((left - 76.0) - (width - end)).abs() < 1.0, "no está centrada: {left} … {end} de {width}");
+    assert!(
+        ((left - 76.0) - (width - end)).abs() < 1.0,
+        "no está centrada: {left} … {end} de {width}"
+    );
 
     // Lista de instancias: dos columnas en ultrawide, una en el tamaño de diseño.
     click(&by_label(&a.ui, "Instancias"));
@@ -685,7 +897,9 @@ fn se_adapta_al_ancho_de_la_ventana() {
 /// escala actual de la ventana (el backend de pruebas usaría escala 1).
 fn resize_physical(ui: &MainWindow, w: f32, h: f32) {
     let sf = ui.window().scale_factor();
-    ui.window().dispatch_event(WindowEvent::Resized { size: slint::LogicalSize::new(w / sf, h / sf) });
+    ui.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(w / sf, h / sf),
+    });
     settle();
 }
 

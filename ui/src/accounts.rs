@@ -45,7 +45,10 @@ impl Account {
 /// Cuenta activa: la marcada o, si no hay, la primera (`activeAccountProvider`).
 pub fn active(list: &[Account]) -> Option<&Account> {
     let mut available = list.iter().filter(|a| !a.unavailable);
-    available.clone().find(|a| a.active).or_else(|| available.next())
+    available
+        .clone()
+        .find(|a| a.active)
+        .or_else(|| available.next())
 }
 
 /// Nombre de cuenta offline válido: 3–16 letras ASCII, dígitos o `_`.
@@ -61,7 +64,9 @@ pub fn mmss(secs: u64) -> String {
 
 /// URL sin `http(s)://` (lo que se muestra bajo el código).
 pub fn bare_uri(uri: &str) -> &str {
-    uri.strip_prefix("https://").or_else(|| uri.strip_prefix("http://")).unwrap_or(uri)
+    uri.strip_prefix("https://")
+        .or_else(|| uri.strip_prefix("http://"))
+        .unwrap_or(uri)
 }
 
 /// Código de dispositivo de Microsoft (sin el secreto, que se queda en el
@@ -79,7 +84,10 @@ pub enum Login {
     Closed,
     Requesting,
     /// Código a la vista; `started_ms` en el reloj del controlador.
-    Code { code: DeviceCode, started_ms: u64 },
+    Code {
+        code: DeviceCode,
+        started_ms: u64,
+    },
     Expired,
     Failed(Failure),
 }
@@ -88,7 +96,9 @@ impl Login {
     /// Segundos que le quedan al código en `now_ms`.
     pub fn left(&self, now_ms: u64) -> u64 {
         match self {
-            Login::Code { code, started_ms } => code.expires_in.saturating_sub(now_ms.saturating_sub(*started_ms) / 1000),
+            Login::Code { code, started_ms } => code
+                .expires_in
+                .saturating_sub(now_ms.saturating_sub(*started_ms) / 1000),
             _ => 0,
         }
     }
@@ -149,7 +159,12 @@ fn rgba_image(px: &[u8], w: u32, h: u32) -> Image {
 
 impl Accounts {
     /// Crea el controlador, lo registra para [`post`] y pide la lista.
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn AccountActions>, now_ms: Box<dyn Fn() -> u64>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        actions: Box<dyn AccountActions>,
+        now_ms: Box<dyn Fn() -> u64>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
@@ -200,7 +215,10 @@ impl Accounts {
         let weak = Rc::downgrade(&me);
         st.on_select(move |id| {
             if let Some(a) = weak.upgrade()
-                && a.list.borrow().iter().any(|item| item.id == id.as_str() && !item.unavailable)
+                && a.list
+                    .borrow()
+                    .iter()
+                    .any(|item| item.id == id.as_str() && !item.unavailable)
             {
                 a.actions.set_active(&id);
             }
@@ -208,7 +226,13 @@ impl Accounts {
         let weak = Rc::downgrade(&me);
         st.on_remove(move |id| {
             if let Some(a) = weak.upgrade() {
-                let name = a.list.borrow().iter().find(|x| x.id == id.as_str()).map(|x| x.name.clone()).unwrap_or_default();
+                let name = a
+                    .list
+                    .borrow()
+                    .iter()
+                    .find(|x| x.id == id.as_str())
+                    .map(|x| x.name.clone())
+                    .unwrap_or_default();
                 a.actions.remove(&id, &name);
             }
         });
@@ -219,7 +243,8 @@ impl Accounts {
     /// Abre el diálogo de alta offline, limpio.
     fn open_credentials(&self) {
         // Diálogo nuevo: lo que llegue de envíos anteriores ya no es suyo.
-        self.credentials_attempt.set(self.credentials_attempt.get() + 1);
+        self.credentials_attempt
+            .set(self.credentials_attempt.get() + 1);
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<AccountsState>();
         st.set_offline_error("".into());
@@ -237,7 +262,8 @@ impl Accounts {
     }
 
     fn toast_with(&self, key: &str, arg: &str) {
-        self.shell.toast(&fill(&i18n::text(&self.lang(), key), arg), false);
+        self.shell
+            .toast(&fill(&i18n::text(&self.lang(), key), arg), false);
     }
 
     /// Llama a `f` con la cuenta activa y su cara cada vez que cambian.
@@ -269,8 +295,14 @@ impl Accounts {
     }
 
     fn chip(&self, a: Option<&Account>) -> AccountChip {
-        let Some(a) = a else { return AccountChip::default() };
-        AccountChip { present: true, name: a.name.as_str().into(), face: self.face(a) }
+        let Some(a) = a else {
+            return AccountChip::default();
+        };
+        AccountChip {
+            present: true,
+            name: a.name.as_str().into(),
+            face: self.face(a),
+        }
     }
 
     /// Lista del núcleo (o el error al leerla: sin cuentas, como Flutter).
@@ -291,7 +323,9 @@ impl Accounts {
     }
 
     pub fn face_loaded(&self, url: &str, face: Option<Vec<u8>>) {
-        self.faces.borrow_mut().insert(url.to_owned(), face.map(|px| rgba_image(&px, 8, 8)));
+        self.faces
+            .borrow_mut()
+            .insert(url.to_owned(), face.map(|px| rgba_image(&px, 8, 8)));
         self.refresh();
     }
 
@@ -317,8 +351,12 @@ impl Accounts {
         // Raíl e Inicio: la cara generada pintada a su tamaño (Controller),
         // o la de la skin cuando ya está.
         self.shell.set_account(act.map(|a| a.name.as_str()));
-        self.shell.set_account_kind(act.is_some_and(|a| a.microsoft));
-        if let Some(face) = act.and_then(|a| a.skin_url.as_ref()).and_then(|u| self.faces.borrow().get(u).cloned().flatten()) {
+        self.shell
+            .set_account_kind(act.is_some_and(|a| a.microsoft));
+        if let Some(face) = act
+            .and_then(|a| a.skin_url.as_ref())
+            .and_then(|u| self.faces.borrow().get(u).cloned().flatten())
+        {
             ui.set_account(chip.clone());
             ui.global::<crate::HomeState>().set_session_face(face);
         }
@@ -415,18 +453,25 @@ impl Accounts {
         if attempt != self.attempt.get() {
             return;
         }
-        *self.login.borrow_mut() = Login::Code { code, started_ms: (self.now_ms)() };
+        *self.login.borrow_mut() = Login::Code {
+            code,
+            started_ms: (self.now_ms)(),
+        };
         self.show_login();
         let weak = self.ui.clone();
-        self.tick.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
-            if weak.upgrade().is_some() {
-                ACCOUNTS.with(|c| {
-                    if let Some(a) = c.borrow().as_ref() {
-                        a.on_tick();
-                    }
-                });
-            }
-        });
+        self.tick.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(1),
+            move || {
+                if weak.upgrade().is_some() {
+                    ACCOUNTS.with(|c| {
+                        if let Some(a) = c.borrow().as_ref() {
+                            a.on_tick();
+                        }
+                    });
+                }
+            },
+        );
     }
 
     fn on_tick(&self) {
@@ -456,7 +501,11 @@ impl Accounts {
             return;
         }
         self.tick.stop();
-        *self.login.borrow_mut() = if f.kind == "auth_device_code_expired" { Login::Expired } else { Login::Failed(f) };
+        *self.login.borrow_mut() = if f.kind == "auth_device_code_expired" {
+            Login::Expired
+        } else {
+            Login::Failed(f)
+        };
         self.show_login();
     }
 
@@ -479,7 +528,11 @@ impl Accounts {
                 st.set_user_code(code.user_code.as_str().into());
                 st.set_verification_label(bare_uri(&code.verification_uri).into());
                 st.set_expires_label(mmss(left).into());
-                st.set_login_left(if code.expires_in == 0 { 0.0 } else { left as f32 / code.expires_in as f32 });
+                st.set_login_left(if code.expires_in == 0 {
+                    0.0
+                } else {
+                    left as f32 / code.expires_in as f32
+                });
                 st.set_login_phase(LoginPhase::Code);
             }
         }
@@ -518,24 +571,44 @@ mod tests {
         assert_eq!(mmss(900), "15:00");
         assert_eq!(mmss(61), "1:01");
         assert_eq!(mmss(0), "0:00");
-        let code = DeviceCode { user_code: "X".into(), verification_uri: "https://www.microsoft.com/link".into(), expires_in: 900 };
-        let l = Login::Code { code, started_ms: 1_000 };
+        let code = DeviceCode {
+            user_code: "X".into(),
+            verification_uri: "https://www.microsoft.com/link".into(),
+            expires_in: 900,
+        };
+        let l = Login::Code {
+            code,
+            started_ms: 1_000,
+        };
         assert_eq!(l.left(1_000), 900);
         assert_eq!(l.left(1_999), 900);
         assert_eq!(l.left(2_000), 899);
         assert_eq!(l.left(1_000_000), 0);
-        assert_eq!(bare_uri("https://www.microsoft.com/link"), "www.microsoft.com/link");
+        assert_eq!(
+            bare_uri("https://www.microsoft.com/link"),
+            "www.microsoft.com/link"
+        );
     }
 
     #[test]
     fn textos_con_un_argumento() {
-        assert_eq!(fill("Cuenta «{name}» quitada", "Pruebas_01"), "Cuenta «Pruebas_01» quitada");
+        assert_eq!(
+            fill("Cuenta «{name}» quitada", "Pruebas_01"),
+            "Cuenta «Pruebas_01» quitada"
+        );
         assert_eq!(fill("sin nada", "x"), "sin nada");
     }
 
     #[test]
     fn activa_es_la_marcada_o_la_primera() {
-        let a = |id: &str, active| Account { id: id.into(), name: id.into(), microsoft: true, unavailable: false, skin_url: None, active };
+        let a = |id: &str, active| Account {
+            id: id.into(),
+            name: id.into(),
+            microsoft: true,
+            unavailable: false,
+            skin_url: None,
+            active,
+        };
         assert_eq!(active(&[a("1", false), a("2", true)]).unwrap().id, "2");
         assert_eq!(active(&[a("1", false), a("2", false)]).unwrap().id, "1");
         assert!(active(&[]).is_none());

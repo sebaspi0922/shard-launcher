@@ -24,7 +24,8 @@ fn platform() -> impl Strategy<Value = Platform> {
 
 fn features() -> impl Strategy<Value = Features> {
     prop::collection::btree_map(
-        prop::sample::select(&["is_demo_user", "has_custom_resolution", "x"][..]).prop_map(str::to_owned),
+        prop::sample::select(&["is_demo_user", "has_custom_resolution", "x"][..])
+            .prop_map(str::to_owned),
         any::<bool>(),
         0..3,
     )
@@ -37,7 +38,8 @@ fn rule() -> impl Strategy<Value = Rule> {
             weird_string(),
         ]),
         prop::option::of(prop_oneof![
-            prop::sample::select(&["x86", "x86_64", "amd64", "arm64", "aarch64"][..]).prop_map(str::to_owned),
+            prop::sample::select(&["x86", "x86_64", "amd64", "arm64", "aarch64"][..])
+                .prop_map(str::to_owned),
             weird_string(),
         ]),
         // Expresiones regulares válidas, rotas y enormes.
@@ -48,7 +50,11 @@ fn rule() -> impl Strategy<Value = Rule> {
             weird_string(),
         ]),
     )
-        .prop_map(|(name, arch, version)| OsRule { name, arch, version });
+        .prop_map(|(name, arch, version)| OsRule {
+            name,
+            arch,
+            version,
+        });
     (
         prop::sample::select(&[RuleAction::Allow, RuleAction::Disallow][..]),
         prop::option::of(os),

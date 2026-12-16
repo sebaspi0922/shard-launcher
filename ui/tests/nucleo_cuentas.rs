@@ -20,8 +20,8 @@ use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::skins::Skins;
 use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
-use slint::{ComponentHandle, Model};
 use slint::platform::PointerEventButton;
+use slint::{ComponentHandle, Model};
 
 fn click_label(ui: &MainWindow, label: &str) {
     by_label(ui, label).mock_single_click(PointerEventButton::Left);
@@ -31,24 +31,36 @@ fn click_label(ui: &MainWindow, label: &str) {
 fn open_dialog(ui: &MainWindow) {
     ui.global::<AccountsState>().set_panel_open(true);
     let w = ui.as_weak();
-    wait("panel", move || w.unwrap().global::<AccountsState>().get_panel_open());
+    wait("panel", move || {
+        w.unwrap().global::<AccountsState>().get_panel_open()
+    });
     let label = "Añadir cuenta offline";
     let item = ElementHandle::find_by_accessible_label(ui, label)
         .find(|e| e.accessible_id().as_deref() == Some("action"))
         .unwrap_or_else(|| panic!("no hay «{label}» en el panel"));
     item.mock_single_click(PointerEventButton::Left);
     let w = ui.as_weak();
-    wait("diálogo de alta", move || w.unwrap().global::<AccountsState>().get_offline_open());
+    wait("diálogo de alta", move || {
+        w.unwrap().global::<AccountsState>().get_offline_open()
+    });
 }
 
 #[test]
 fn cuentas_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -64,13 +76,28 @@ fn cuentas_con_el_nucleo_real() {
     ui.set_animate_background(false);
     let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(NoActions));
     let clock = Instant::now();
-    let acc = Accounts::new(&ui, ctl.clone(), Box::new(CoreAccounts::new(backend.clone(), "es")), Box::new(move || clock.elapsed().as_millis() as u64));
-    let _skins = Skins::new(&ui, ctl, acc.clone(), Box::new(CoreSkins { backend: backend.clone(), lang: "es".into() }));
+    let acc = Accounts::new(
+        &ui,
+        ctl.clone(),
+        Box::new(CoreAccounts::new(backend.clone(), "es")),
+        Box::new(move || clock.elapsed().as_millis() as u64),
+    );
+    let _skins = Skins::new(
+        &ui,
+        ctl,
+        acc.clone(),
+        Box::new(CoreSkins {
+            backend: backend.clone(),
+            lang: "es".into(),
+        }),
+    );
     ui.show().unwrap();
 
     // Sin cuentas.
     let s = ui.as_weak();
-    wait("lista vacía", move || !s.unwrap().global::<AccountsState>().get_loading());
+    wait("lista vacía", move || {
+        !s.unwrap().global::<AccountsState>().get_loading()
+    });
     assert!(!ui.get_account().present);
 
     // Alta offline desde el panel, con teclado.
@@ -78,10 +105,14 @@ fn cuentas_con_el_nucleo_real() {
         open_dialog(&ui);
         type_line(&ui, name);
         let (w, n) = (ui.as_weak(), name.to_owned());
-        wait("cuenta añadida", move || w.unwrap().get_toast_message() == format!("Cuenta «{n}» añadida"));
+        wait("cuenta añadida", move || {
+            w.unwrap().get_toast_message() == format!("Cuenta «{n}» añadida")
+        });
     }
     let s = ui.as_weak();
-    wait("dos cuentas", move || s.unwrap().global::<AccountsState>().get_items().row_count() == 2);
+    wait("dos cuentas", move || {
+        s.unwrap().global::<AccountsState>().get_items().row_count() == 2
+    });
     let file = rt.block_on(core.accounts()).unwrap();
     let names: Vec<_> = file.accounts.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, ["Steve_01", "Alex"]);
@@ -100,8 +131,17 @@ fn cuentas_con_el_nucleo_real() {
     ui.global::<AccountsState>().set_panel_open(true);
     click_label(&ui, other);
     let (w, o) = (ui.as_weak(), other.to_owned());
-    wait("cuenta activa", move || w.unwrap().get_account().name == o.as_str());
-    assert_eq!(rt.block_on(core.accounts()).unwrap().active_account().unwrap().name, other);
+    wait("cuenta activa", move || {
+        w.unwrap().get_account().name == o.as_str()
+    });
+    assert_eq!(
+        rt.block_on(core.accounts())
+            .unwrap()
+            .active_account()
+            .unwrap()
+            .name,
+        other
+    );
 
     // Skins con una cuenta offline: el estado vacío de offline.
     ui.set_route(Route::Skins);
@@ -114,7 +154,10 @@ fn cuentas_con_el_nucleo_real() {
     ui.global::<AccountsState>().invoke_add_microsoft();
     let s = ui.as_weak();
     wait("respuesta del login", move || {
-        matches!(s.unwrap().global::<AccountsState>().get_login_phase(), LoginPhase::Failed | LoginPhase::Code)
+        matches!(
+            s.unwrap().global::<AccountsState>().get_login_phase(),
+            LoginPhase::Failed | LoginPhase::Code
+        )
     });
     if ui.global::<AccountsState>().get_login_phase() == LoginPhase::Failed {
         assert!(!ui.global::<AccountsState>().get_login_error().is_empty());
@@ -126,11 +169,17 @@ fn cuentas_con_el_nucleo_real() {
 
     // Quitar con confirmación.
     ui.global::<AccountsState>().set_panel_open(true);
-    let remove = ElementHandle::find_by_accessible_label(&ui, "Quitar").next().unwrap();
+    let remove = ElementHandle::find_by_accessible_label(&ui, "Quitar")
+        .next()
+        .unwrap();
     remove.mock_single_click(PointerEventButton::Left);
-    let confirm = ElementHandle::find_by_accessible_label(&ui, "Quitar").last().unwrap();
+    let confirm = ElementHandle::find_by_accessible_label(&ui, "Quitar")
+        .last()
+        .unwrap();
     confirm.mock_single_click(PointerEventButton::Left);
     let s = ui.as_weak();
-    wait("una cuenta", move || s.unwrap().global::<AccountsState>().get_items().row_count() == 1);
+    wait("una cuenta", move || {
+        s.unwrap().global::<AccountsState>().get_items().row_count() == 1
+    });
     assert_eq!(rt.block_on(core.accounts()).unwrap().accounts.len(), 1);
 }

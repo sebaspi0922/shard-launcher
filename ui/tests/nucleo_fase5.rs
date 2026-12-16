@@ -21,8 +21,8 @@ use shard_ui::first_run::{CoreFirstRun, FirstRun};
 use shard_ui::settings::Settings;
 use shard_ui::settings_backend::CoreSettings;
 use shard_ui::{DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState};
-use slint::{ComponentHandle, Model};
 use slint::platform::WindowEvent;
+use slint::{ComponentHandle, Model};
 
 /// Como `comun::wait`, pero con 20 s de tope.
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
@@ -32,18 +32,28 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
 /// Deja correr el bucle `ms` (temporizadores de guardado).
 fn pause(ms: u64) {
     let start = Instant::now();
-    wait("pausa", move || start.elapsed() >= Duration::from_millis(ms));
+    wait("pausa", move || {
+        start.elapsed() >= Duration::from_millis(ms)
+    });
 }
 
 #[test]
 fn fase5_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("datos");
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(data.clone()),
@@ -68,20 +78,41 @@ fn fase5_con_el_nucleo_real() {
         &data.display().to_string(),
         "0.1.0",
     );
-    let doctor = Doctor::new(&ui, ctl.clone(), Box::new(CoreDoctor { backend: backend.clone(), lang: "es".into() }));
-    let first_run = FirstRun::new(&ui, ctl.clone(), Box::new(CoreFirstRun { backend: backend.clone(), lang: "es".into() }), None);
+    let doctor = Doctor::new(
+        &ui,
+        ctl.clone(),
+        Box::new(CoreDoctor {
+            backend: backend.clone(),
+            lang: "es".into(),
+        }),
+    );
+    let first_run = FirstRun::new(
+        &ui,
+        ctl.clone(),
+        Box::new(CoreFirstRun {
+            backend: backend.clone(),
+            lang: "es".into(),
+        }),
+        None,
+    );
     ui.show().unwrap();
     backend.load();
     let w = ui.as_weak();
-    wait("instancias", move || w.unwrap().global::<shard_ui::InstancesState>().get_total() == 5);
+    wait("instancias", move || {
+        w.unwrap().global::<shard_ui::InstancesState>().get_total() == 5
+    });
 
     // --- Ajustes: lo que se toca llega a settings.json y ui.json. ----------
     ui.set_route(Route::Settings);
     ui.invoke_route_changed(Route::Settings);
     let w = ui.as_weak();
-    wait("ajustes", move || w.unwrap().global::<SettingsState>().get_state() == LoadState::Ready);
+    wait("ajustes", move || {
+        w.unwrap().global::<SettingsState>().get_state() == LoadState::Ready
+    });
     let w = ui.as_weak();
-    wait("java", move || w.unwrap().global::<SettingsState>().get_java_state() != LoadState::Loading);
+    wait("java", move || {
+        w.unwrap().global::<SettingsState>().get_java_state() != LoadState::Loading
+    });
     click(&by_label(&ui, "Salir"));
     click(&by_id(&ui, "switch")[0]);
     click(&by_label(&ui, "English"));
@@ -89,7 +120,9 @@ fn fase5_con_el_nucleo_real() {
     let h = rt.handle().clone();
     wait("settings.json", move || {
         let s = h.block_on(c.settings());
-        s.language.as_deref() == Some("en") && s.close_behavior == lcore::settings::CloseBehavior::Quit && s.allow_multiple_games
+        s.language.as_deref() == Some("en")
+            && s.close_behavior == lcore::settings::CloseBehavior::Quit
+            && s.allow_multiple_games
     });
     assert_eq!(ctl.lang(), "en");
     // Argumentos de JVM: se guardan tras la espera.
@@ -98,20 +131,32 @@ fn fase5_con_el_nucleo_real() {
     click(&by_id(&ui, "field")[0]);
     for ch in " -Xss4M".chars() {
         let t: slint::SharedString = ch.to_string().into();
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t });
     }
     let c = core.clone();
     let h = rt.handle().clone();
-    wait("jvm", move || h.block_on(c.settings()).default_jvm_args.iter().any(|a| a == "-Xss4M"));
+    wait("jvm", move || {
+        h.block_on(c.settings())
+            .default_jvm_args
+            .iter()
+            .any(|a| a == "-Xss4M")
+    });
     // Estilo: ui.json.
     settings.scroll_to(300.0);
     pause(100);
     click(&by_label(&ui, "Aurora"));
     let ui_json = data.join("ui.json");
     let path = ui_json.clone();
-    wait("ui.json", move || std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"aurora\"")));
-    assert_eq!(shard_ui::prefs::load(&data).style, shard_ui::theme::Style::Aurora);
+    wait("ui.json", move || {
+        std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"aurora\""))
+    });
+    assert_eq!(
+        shard_ui::prefs::load(&data).style,
+        shard_ui::theme::Style::Aurora
+    );
     // El backend arrancó en español. Tanto la propuesta como el resultado
     // deben seguir el idioma que se acaba de elegir.
     let game = core.instance_game_dir("survival-amigos").unwrap();
@@ -120,9 +165,16 @@ fn fase5_con_el_nucleo_real() {
     std::fs::write(game.join("options.txt"), "datos de prueba").unwrap();
     doctor.open("survival-amigos");
     let w = ui.as_weak();
-    wait("diagnóstico", move || w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready);
+    wait("diagnóstico", move || {
+        w.unwrap().global::<DoctorState>().get_state() == LoadState::Ready
+    });
     let st = ui.global::<DoctorState>();
-    let proposal = st.get_diagnoses().iter().find(|d| d.id == "corrupted_options").unwrap().fix;
+    let proposal = st
+        .get_diagnoses()
+        .iter()
+        .find(|d| d.id == "corrupted_options")
+        .unwrap()
+        .fix;
     click(&by_id(&ui, "apply-fix")[0]);
     let w = ui.as_weak();
     wait("arreglo", move || {
@@ -131,10 +183,13 @@ fn fase5_con_el_nucleo_real() {
         !doctor.get_applying() && doctor.get_state() == LoadState::Ready
     });
     assert!(!game.join("options.txt").exists());
-    assert_eq!((proposal.as_str(), ui.get_toast_message().as_str()), (
-        "Delete options.txt (the game recreates it on startup)",
-        "Deleted options.txt. The game will recreate it on startup.",
-    ));
+    assert_eq!(
+        (proposal.as_str(), ui.get_toast_message().as_str()),
+        (
+            "Delete options.txt (the game recreates it on startup)",
+            "Deleted options.txt. The game will recreate it on startup.",
+        )
+    );
     click(&by_label(&ui, "Close"));
 
     // Volver a español para los textos de abajo.
@@ -143,16 +198,25 @@ fn fase5_con_el_nucleo_real() {
     click(&by_label(&ui, "Español"));
     let c = core.clone();
     let h = rt.handle().clone();
-    wait("es", move || h.block_on(c.settings()).language.as_deref() == Some("es"));
+    wait("es", move || {
+        h.block_on(c.settings()).language.as_deref() == Some("es")
+    });
 
     // --- Doctor sobre una instancia que nunca se jugó. ----------------------
     // Una salida encolada no debe cancelar la espera del informe.
     slint::quit_event_loop().unwrap();
     doctor.open("survival-amigos");
     let w = ui.as_weak();
-    wait("informe", move || w.unwrap().global::<DoctorState>().get_state() != LoadState::Loading);
+    wait("informe", move || {
+        w.unwrap().global::<DoctorState>().get_state() != LoadState::Loading
+    });
     let st = ui.global::<DoctorState>();
-    assert_eq!(st.get_state(), LoadState::Ready, "{}", st.get_error_detail());
+    assert_eq!(
+        st.get_state(),
+        LoadState::Ready,
+        "{}",
+        st.get_error_detail()
+    );
     assert_eq!(st.get_instance_name(), "Survival con amigos");
     click(&by_label(&ui, "Cerrar"));
     assert!(!st.get_open());
@@ -168,7 +232,9 @@ fn fase5_con_el_nucleo_real() {
         assert_eq!(lcore::import::minecraft::default_source_root(), mc);
         first_run.show(1);
         let w = ui.as_weak();
-        wait("orígenes", move || w.unwrap().global::<FirstRunState>().get_sources_state() == LoadState::Ready);
+        wait("orígenes", move || {
+            w.unwrap().global::<FirstRunState>().get_sources_state() == LoadState::Ready
+        });
         let fr = ui.global::<FirstRunState>();
         assert_eq!(fr.get_minecraft_path(), mc.display().to_string());
         assert_eq!(fr.get_roxy_path(), "", "no hay Roxy");
@@ -177,19 +243,40 @@ fn fase5_con_el_nucleo_real() {
             .expect("casilla");
         click(&check);
         let w = ui.as_weak();
-        wait("plan", move || w.unwrap().global::<FirstRunState>().get_minecraft_plan_state() != LoadState::Loading);
-        assert_eq!(fr.get_minecraft_plan_state(), LoadState::Ready, "{}", fr.get_minecraft_plan_error());
+        wait("plan", move || {
+            w.unwrap()
+                .global::<FirstRunState>()
+                .get_minecraft_plan_state()
+                != LoadState::Loading
+        });
+        assert_eq!(
+            fr.get_minecraft_plan_state(),
+            LoadState::Ready,
+            "{}",
+            fr.get_minecraft_plan_error()
+        );
         click(&by_id(&ui, "filled")[0]);
         let w = ui.as_weak();
-        wait("importado", move || w.unwrap().global::<FirstRunState>().get_import_phase() == 2);
-        assert_eq!(fr.get_import_error(), "", "{}", fr.get_import_error_detail());
+        wait("importado", move || {
+            w.unwrap().global::<FirstRunState>().get_import_phase() == 2
+        });
+        assert_eq!(
+            fr.get_import_error(),
+            "",
+            "{}",
+            fr.get_import_error_detail()
+        );
         assert_eq!(fr.get_import_count(), 1);
         let w = ui.as_weak();
-        wait("6 instancias", move || w.unwrap().global::<shard_ui::InstancesState>().get_total() == 6);
+        wait("6 instancias", move || {
+            w.unwrap().global::<shard_ui::InstancesState>().get_total() == 6
+        });
         // Saltar al final: ui.json queda con el asistente hecho.
         click(&by_label(&ui, "Saltar asistente"));
         let path = ui_json.clone();
-        wait("first_run_done", move || std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"first_run_done\": true")));
+        wait("first_run_done", move || {
+            std::fs::read_to_string(&path).is_ok_and(|t| t.contains("\"first_run_done\": true"))
+        });
         assert!(!ui.get_first_run());
     }
     drop(first_run);

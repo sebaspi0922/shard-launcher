@@ -20,8 +20,8 @@ use lcore::events::{Event, EventBus, ProgressUnit};
 use shard_ui::MainWindow;
 use shard_ui::backend::{self, relay};
 use shard_ui::controller::Controller;
-use shard_ui::instances::Phase;
 use shard_ui::fixtures::sample_instances;
+use shard_ui::instances::Phase;
 
 /// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho).
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
@@ -29,14 +29,18 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     let timer = slint::Timer::default();
     let ok = Rc::new(Cell::new(false));
     let ok2 = ok.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {
-        if cond() {
-            ok2.set(true);
-            let _ = slint::quit_event_loop();
-        } else if start.elapsed() > Duration::from_secs(30) {
-            let _ = slint::quit_event_loop();
-        }
-    });
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(5),
+        move || {
+            if cond() {
+                ok2.set(true);
+                let _ = slint::quit_event_loop();
+            } else if start.elapsed() > Duration::from_secs(30) {
+                let _ = slint::quit_event_loop();
+            }
+        },
+    );
     while !ok.get() && start.elapsed() <= Duration::from_secs(30) {
         slint::run_event_loop().unwrap();
     }
@@ -44,13 +48,23 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
 }
 
 fn progreso(task_id: u64, stage: &str, done: u64, total: u64) -> Event {
-    Event::Progress { task_id, stage: stage.into(), done, total, unit: ProgressUnit::Files }
+    Event::Progress {
+        task_id,
+        stage: stage.into(),
+        done,
+        total,
+        unit: ProgressUnit::Files,
+    }
 }
 
 #[test]
 fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let ui = MainWindow::new().unwrap();
@@ -65,7 +79,10 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     let r = refrescos.clone();
     ctl.on_refresh(move |_| r.set(r.get() + 1));
 
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let bus = EventBus::new();
     rt.spawn(relay(bus.subscribe(), || async { vec![] }, || {}));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
@@ -78,7 +95,11 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     for done in 1..=N {
         bus.emit(progreso(7, "libraries", done, N));
     }
-    bus.emit(Event::TaskFinished { task_id: 7, ok: true, message: None });
+    bus.emit(Event::TaskFinished {
+        task_id: 7,
+        ok: true,
+        message: None,
+    });
     for done in 1..=N {
         bus.emit(progreso(8, "assets", done, N + 1));
     }
@@ -89,9 +110,16 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     // «Preparando»; así acaba en el último valor de la segunda tarea.
     let c = ctl.clone();
     let id2 = id.clone();
-    wait("la barra acaba en el último valor de la segunda tarea", move || {
-        c.model.borrow().phase(&id2) == (Phase::Downloading { done: N, total: N + 1 })
-    });
+    wait(
+        "la barra acaba en el último valor de la segunda tarea",
+        move || {
+            c.model.borrow().phase(&id2)
+                == (Phase::Downloading {
+                    done: N,
+                    total: N + 1,
+                })
+        },
+    );
     assert!(
         refrescos.get() <= 4,
         "{} repintados para {} eventos de progreso: debería ser uno por tanda",
@@ -104,6 +132,10 @@ fn los_progress_acumulados_se_pintan_una_vez_por_tanda() {
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
     let c = ctl.clone();
     wait("un progreso posterior", move || {
-        c.model.borrow().phase(&id) == (Phase::Downloading { done: N + 1, total: N + 1 })
+        c.model.borrow().phase(&id)
+            == (Phase::Downloading {
+                done: N + 1,
+                total: N + 1,
+            })
     });
 }

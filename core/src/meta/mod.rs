@@ -130,13 +130,15 @@ impl Core {
         let resp = match self.http().send(|c| c.get(&entry.url)).await {
             Ok(resp) => resp,
             // Sin red, el JSON local desactualizado es mejor que nada.
-            Err(e @ Error::Network(_)) if local_exists => match self.installed_version_json(id).await? {
-                Some(info) => {
-                    tracing::warn!(error = %e, "sin red; uso el JSON local de {id} aunque no esté al día");
-                    return Ok(info);
+            Err(e @ Error::Network(_)) if local_exists => {
+                match self.installed_version_json(id).await? {
+                    Some(info) => {
+                        tracing::warn!(error = %e, "sin red; uso el JSON local de {id} aunque no esté al día");
+                        return Ok(info);
+                    }
+                    None => return Err(e),
                 }
-                None => return Err(e),
-            },
+            }
             Err(e) => return Err(e),
         };
         let bytes = crate::net::leer_cuerpo(crate::net::check_status(resp)?).await?;
@@ -242,7 +244,9 @@ mod tests {
             .map(|(id, url, sha1)| json!({"id": id, "type": "release", "url": url, "sha1": sha1}))
             .collect();
         let body = json!({"latest": {"release": "x", "snapshot": "x"}, "versions": versions});
-        core.http().seed_cache(MANIFEST_URL, &body.to_string()).await;
+        core.http()
+            .seed_cache(MANIFEST_URL, &body.to_string())
+            .await;
     }
 
     async fn servidor(body: &[u8], peticiones: u64) -> MockServer {
@@ -281,7 +285,11 @@ mod tests {
         let raw = local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
         let server = servidor(b"{}", 0).await;
         let url = format!("{}/1.21.1.json", server.uri());
-        manifiesto(&core, &[("1.21.1", &url, Some(&sha1_hex(&raw).to_uppercase()))]).await;
+        manifiesto(
+            &core,
+            &[("1.21.1", &url, Some(&sha1_hex(&raw).to_uppercase()))],
+        )
+        .await;
 
         let info = core.vanilla_version("1.21.1").await.unwrap();
         assert_eq!(info.main_class.as_deref(), Some("local"));
@@ -300,7 +308,11 @@ mod tests {
         let info = core.vanilla_version("1.21.1").await.unwrap();
         assert_eq!(info.main_class.as_deref(), Some("nuevo"));
         // Y queda guardado: la siguiente vez no se descarga (`expect(1)`).
-        let guardado = core.installed_version_json("1.21.1").await.unwrap().unwrap();
+        let guardado = core
+            .installed_version_json("1.21.1")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(guardado.main_class.as_deref(), Some("nuevo"));
         core.vanilla_version("1.21.1").await.unwrap();
     }
@@ -316,7 +328,12 @@ mod tests {
 
         let err = core.vanilla_version("1.21.1").await.unwrap_err();
         assert!(matches!(err, Error::HashMismatch { .. }), "{err:?}");
-        assert!(core.installed_version_json("1.21.1").await.unwrap().is_none());
+        assert!(
+            core.installed_version_json("1.21.1")
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -326,7 +343,10 @@ mod tests {
         manifiesto(&core, &[("1.20.1", "http://127.0.0.1:9/no", None)]).await;
 
         let err = core.vanilla_version("1.21.1").await.unwrap_err();
-        assert!(matches!(&err, Error::VersionNotFound(id) if id == "1.21.1"), "{err:?}");
+        assert!(
+            matches!(&err, Error::VersionNotFound(id) if id == "1.21.1"),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]
@@ -356,7 +376,15 @@ mod tests {
         let core = core_un_intento(dir.path(), false).await;
         local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
         // Puerto cerrado: la descarga falla por red.
-        manifiesto(&core, &[("1.21.1", "http://127.0.0.1:9/1.21.1.json", Some(&"0".repeat(40)))]).await;
+        manifiesto(
+            &core,
+            &[(
+                "1.21.1",
+                "http://127.0.0.1:9/1.21.1.json",
+                Some(&"0".repeat(40)),
+            )],
+        )
+        .await;
 
         let info = core.vanilla_version("1.21.1").await.unwrap();
         assert_eq!(info.main_class.as_deref(), Some("local"));
@@ -403,7 +431,10 @@ mod tests {
         let libs: Vec<&str> = info.libraries.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(libs, ["g:z:1", "g:y:9", "g:x:2", "g:base:1"]);
         let game = &info.arguments.unwrap().game;
-        assert_eq!(serde_json::to_value(game).unwrap(), json!(["--a", "--b", "--c"]));
+        assert_eq!(
+            serde_json::to_value(game).unwrap(),
+            json!(["--a", "--b", "--c"])
+        );
     }
 
     #[tokio::test]
@@ -412,14 +443,21 @@ mod tests {
         let core = core_un_intento(dir.path(), true).await;
         local(&core, json!({"id": "v0", "mainClass": "base"})).await;
         for i in 1..10 {
-            local(&core, json!({"id": format!("v{i}"), "inheritsFrom": format!("v{}", i - 1)})).await;
+            local(
+                &core,
+                json!({"id": format!("v{i}"), "inheritsFrom": format!("v{}", i - 1)}),
+            )
+            .await;
         }
         // v8 → … → v0 son nueve versiones: vale.
         let info = core.resolve_version("v8").await.unwrap();
         assert_eq!(info.main_class.as_deref(), Some("base"));
         // Diez, no.
         let err = core.resolve_version("v9").await.unwrap_err();
-        assert!(matches!(&err, Error::InvalidInput(m) if m.contains("v9")), "{err:?}");
+        assert!(
+            matches!(&err, Error::InvalidInput(m) if m.contains("v9")),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]

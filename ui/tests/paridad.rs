@@ -25,27 +25,27 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use i_slint_backend_testing::ElementHandle;
-use shard_ui::controller::Controller;
-use shard_ui::fixtures;
-use shard_ui::instances::Phase;
 use shard_ui::accounts::Accounts;
+use shard_ui::backups::Backups; // F3 copias
+use shard_ui::console::Console;
 use shard_ui::content::Content;
-use shard_ui::servers::Servers;
+use shard_ui::controller::Controller;
+use shard_ui::doctor::Doctor;
+use shard_ui::first_run::FirstRun;
+use shard_ui::fixtures;
+use shard_ui::inst_content::InstContent;
+use shard_ui::inst_settings::InstSettings;
+use shard_ui::instance::InstanceDetail;
+use shard_ui::instances::Phase;
 use shard_ui::launch::Failure;
 use shard_ui::notices::CrashNotice;
 use shard_ui::prefs::UiPrefs;
-use shard_ui::doctor::Doctor;
-use shard_ui::first_run::FirstRun;
+use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::skins::Skins;
 use shard_ui::theme::Style;
-use shard_ui::instance::InstanceDetail;
-use shard_ui::inst_content::InstContent;
-use shard_ui::console::Console;
-use shard_ui::inst_settings::InstSettings;
-use shard_ui::backups::Backups; // F3 copias
-use shard_ui::{change_version, create_instance, trash};
 use shard_ui::{AccountsState, Backdrop, InstanceTab, InstancesState, MainWindow, Route};
+use shard_ui::{change_version, create_instance, trash};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -80,7 +80,10 @@ struct Ctx<'a> {
 fn detail(c: &Ctx, id: &str, tab: InstanceTab) {
     c.ctl.set_instances(fixtures::sample_instances());
     c.detail.open(id, Some(tab));
-    c.detail.loaded(id, Ok(fixtures::detail::sample_detail(id).expect("instancia de ejemplo")));
+    c.detail.loaded(
+        id,
+        Ok(fixtures::detail::sample_detail(id).expect("instancia de ejemplo")),
+    );
 }
 
 /// Una escena: idioma y qué hacer después de cargar los datos de ejemplo.
@@ -94,9 +97,15 @@ struct Scene {
 
 /// Perfil de ejemplo con sus texturas ya descargadas.
 fn sample_skins(c: &Ctx) {
-    c.skins.set_profile("a1", c.skins.profile_seq(), Ok(fixtures::sample_profile()));
-    for url in [fixtures::SKIN_URL, fixtures::CAPE_1_URL, fixtures::CAPE_2_URL] {
-        c.skins.texture_loaded(url, Some(fixtures::sample_texture(url)));
+    c.skins
+        .set_profile("a1", c.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    for url in [
+        fixtures::SKIN_URL,
+        fixtures::CAPE_1_URL,
+        fixtures::CAPE_2_URL,
+    ] {
+        c.skins
+            .texture_loaded(url, Some(fixtures::sample_texture(url)));
     }
 }
 
@@ -112,7 +121,13 @@ fn home(c: &Controller, ui: &MainWindow) {
 
 /// `home_style_*`: el estilo con el desenfoque y oscurecido del golden.
 fn styled(c: &Controller, ui: &MainWindow, style: Style) {
-    c.set_prefs(UiPrefs { style, blur: 10.0, dim: 0.5, first_run_done: Some(true), ..Default::default() });
+    c.set_prefs(UiPrefs {
+        style,
+        blur: 10.0,
+        dim: 0.5,
+        first_run_done: Some(true),
+        ..Default::default()
+    });
     home(c, ui);
 }
 
@@ -134,7 +149,14 @@ fn content_ready(c: &Ctx) {
 /// Responde la búsqueda en curso con los datos de ejemplo.
 fn answer_search(c: &Ctx) {
     let s = c.content.search_state();
-    c.content.page(s.generation(), Ok(fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE)));
+    c.content.page(
+        s.generation(),
+        Ok(fixtures::search_page(
+            &s.filters,
+            0,
+            shard_ui::content::PAGE,
+        )),
+    );
     for p in fixtures::sample_projects() {
         let url = p.icon_url.unwrap();
         c.content.icon_loaded(&url, fixtures::sample_icon(&url));
@@ -147,7 +169,8 @@ fn content_target(c: &Ctx) {
     with_key(c);
     c.content.open_for("survival-amigos", Some("mod"), None);
     c.ctl.set_instances(fixtures::sample_instances());
-    c.content.installed_loaded("survival-amigos", fixtures::sample_installed());
+    c.content
+        .installed_loaded("survival-amigos", fixtures::sample_installed());
     c.content.shown();
     answer_search(c);
 }
@@ -166,7 +189,10 @@ fn settings(c: &Ctx, language: Option<&str>) {
     c.ui.set_route(Route::Settings);
     // Como al llegar por el raíl: abrir Ajustes prepara tarjetas y valores.
     c.ui.invoke_route_changed(Route::Settings);
-    c.settings.loaded(c.settings.last_load(), Ok(fixtures::sample_values(language)));
+    c.settings.loaded(
+        c.settings.last_load(),
+        Ok(fixtures::sample_values(language)),
+    );
     c.settings.java_listed(Ok(fixtures::sample_javas()));
     c.settings.autostart_loaded(false);
     c.settings.scroll_to(c.scroll);
@@ -175,7 +201,8 @@ fn settings(c: &Ctx, language: Option<&str>) {
 const SCENES: &[Scene] = &[
     Scene {
         name: "instances_grid_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.ctl.set_phase("create-aeronautica", Phase::Running);
@@ -183,17 +210,24 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "instances_list_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.ui.global::<InstancesState>().set_grid(false);
             c.ctl.model.borrow_mut().grid = false;
         },
     },
-    Scene { name: "instances_empty_es", lang: "es", language: Some("es"), setup: |c| c.ctl.set_instances(vec![]) },
+    Scene {
+        name: "instances_empty_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| c.ctl.set_instances(vec![]),
+    },
     Scene {
         name: "instances_search_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             type_into(c.ui, "search", "sur");
@@ -201,7 +235,8 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "instances_noresults_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             type_into(c.ui, "search", "zzz");
@@ -210,7 +245,8 @@ const SCENES: &[Scene] = &[
     // Fase 2. Panel y diálogos sobre Instancias (como sus referencias).
     Scene {
         name: "accounts_panel_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             by_label(c.ui, "NadiaK").mock_single_click(PointerEventButton::Left);
@@ -218,7 +254,8 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "ms_login_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.ui.global::<AccountsState>().invoke_add_microsoft();
@@ -227,7 +264,8 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "offline_account_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.ui.global::<AccountsState>().invoke_add_offline();
@@ -235,7 +273,8 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "skins_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ui.set_route(Route::Skins);
             sample_skins(c);
@@ -243,37 +282,56 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "skins_offline_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |c| {
             c.acc.set_accounts(Ok(fixtures::offline_accounts()));
             c.ui.set_route(Route::Skins);
         },
     },
-    Scene { name: "home_es", lang: "es", language: Some("es"), setup: |x| home(x.ctl, x.ui) },
+    Scene {
+        name: "home_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| home(x.ctl, x.ui),
+    },
     Scene {
         name: "home_downloading_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             home(c, ui);
-            c.set_phase("survival-amigos", Phase::Downloading { done: 1834, total: 3920 });
+            c.set_phase(
+                "survival-amigos",
+                Phase::Downloading {
+                    done: 1834,
+                    total: 3920,
+                },
+            );
         },
     },
     Scene {
         name: "home_error_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             home(c, ui);
             c.set_failure(
                 "survival-amigos",
-                Failure::Launch { kind: "java_required".into(), cause: None, message: "hace falta Java 21: instálala con `lcore java install 21`".into() },
+                Failure::Launch {
+                    kind: "java_required".into(),
+                    cause: None,
+                    message: "hace falta Java 21: instálala con `lcore java install 21`".into(),
+                },
             );
         },
     },
     Scene {
         name: "home_empty_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             home(c, ui);
@@ -281,13 +339,34 @@ const SCENES: &[Scene] = &[
             c.set_instances(vec![]);
         },
     },
-    Scene { name: "home_style_graphite_es", lang: "es", language: Some("es"), setup: |x| styled(x.ctl, x.ui, Style::Graphite) },
-    Scene { name: "home_style_sebaspi_es", lang: "es", language: Some("es"), setup: |x| styled(x.ctl, x.ui, Style::Sebaspi) },
-    Scene { name: "home_style_landscape_es", lang: "es", language: Some("es"), setup: |x| styled(x.ctl, x.ui, Style::Landscape) },
-    Scene { name: "home_style_aurora_es", lang: "es", language: Some("es"), setup: |x| styled(x.ctl, x.ui, Style::Aurora) },
+    Scene {
+        name: "home_style_graphite_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| styled(x.ctl, x.ui, Style::Graphite),
+    },
+    Scene {
+        name: "home_style_sebaspi_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| styled(x.ctl, x.ui, Style::Sebaspi),
+    },
+    Scene {
+        name: "home_style_landscape_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| styled(x.ctl, x.ui, Style::Landscape),
+    },
+    Scene {
+        name: "home_style_aurora_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |x| styled(x.ctl, x.ui, Style::Aurora),
+    },
     Scene {
         name: "web_home_graphite_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             ui.global::<Backdrop>().set_hidden(true);
@@ -296,16 +375,23 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "crash_banner_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             home(c, ui);
-            c.show_crash(CrashNotice { game_id: 2, instance_id: "create-aeronautica".into(), code: Some(1), crash_report: None });
+            c.show_crash(CrashNotice {
+                game_id: 2,
+                instance_id: "create-aeronautica".into(),
+                code: Some(1),
+                crash_report: None,
+            });
         },
     },
     Scene {
         name: "update_banner_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             home(c, ui);
@@ -317,18 +403,25 @@ const SCENES: &[Scene] = &[
     // F3 menú
     Scene {
         name: "instance_menu_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Worlds);
-            c.worlds.listed("survival-amigos", Ok(fixtures::worlds::sample_worlds()));
-            c.worlds.datapacks_listed("survival-amigos", "Mundo de verano", Ok(fixtures::worlds::sample_datapacks()));
+            c.worlds
+                .listed("survival-amigos", Ok(fixtures::worlds::sample_worlds()));
+            c.worlds.datapacks_listed(
+                "survival-amigos",
+                "Mundo de verano",
+                Ok(fixtures::worlds::sample_datapacks()),
+            );
             by_label(c.ui, "Más opciones").mock_single_click(PointerEventButton::Left);
         },
     },
     // F3 contenido
     Scene {
         name: "instance_content_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Content);
             fixtures::inst_content::deliver(c.inst_content, "survival-amigos");
@@ -337,44 +430,59 @@ const SCENES: &[Scene] = &[
     // F3 mundos
     Scene {
         name: "instance_worlds_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Worlds);
-            c.worlds.listed("survival-amigos", Ok(fixtures::worlds::sample_worlds()));
-            c.worlds.datapacks_listed("survival-amigos", "Mundo de verano", Ok(fixtures::worlds::sample_datapacks()));
+            c.worlds
+                .listed("survival-amigos", Ok(fixtures::worlds::sample_worlds()));
+            c.worlds.datapacks_listed(
+                "survival-amigos",
+                "Mundo de verano",
+                Ok(fixtures::worlds::sample_datapacks()),
+            );
         },
     },
     // F3 capturas
     Scene {
         name: "instance_screenshots_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Screenshots);
-            c.shots.listed("survival-amigos", Ok(fixtures::screenshots::sample_screenshots()));
+            c.shots.listed(
+                "survival-amigos",
+                Ok(fixtures::screenshots::sample_screenshots()),
+            );
         },
     },
     // F3 copias
     Scene {
         name: "instance_backups_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Backups);
-            c.backups.listed("survival-amigos", Ok(fixtures::backups::sample_backups()));
+            c.backups
+                .listed("survival-amigos", Ok(fixtures::backups::sample_backups()));
         },
     },
     Scene {
         name: "backup_restore_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Backups);
-            c.backups.listed("survival-amigos", Ok(fixtures::backups::sample_backups()));
+            c.backups
+                .listed("survival-amigos", Ok(fixtures::backups::sample_backups()));
             by_id(c.ui, "restore")[1].mock_single_click(PointerEventButton::Left);
         },
     },
     // F3 registros
     Scene {
         name: "instance_logs_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Logs);
             c.ctl.set_phase("survival-amigos", Phase::Running);
@@ -385,41 +493,62 @@ const SCENES: &[Scene] = &[
     // F3 ajustes
     Scene {
         name: "instance_settings_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Settings);
-            c.inst_settings.globals_loaded(fixtures::logs::sample_globals());
+            c.inst_settings
+                .globals_loaded(fixtures::logs::sample_globals());
         },
     },
     // F3 crear instancia
     Scene {
         name: "create_instance_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             by_id(c.ui, "new")[0].mock_single_click(PointerEventButton::Left);
-            create_instance::with(|d| d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false))));
+            create_instance::with(|d| {
+                d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false)))
+            });
             by_label(c.ui, "Fabric").mock_single_click(PointerEventButton::Left);
-            create_instance::with(|d| d.loader_versions_loaded("fabric", "1.21.5", Ok(fixtures::versions::sample_loader_versions())));
+            create_instance::with(|d| {
+                d.loader_versions_loaded(
+                    "fabric",
+                    "1.21.5",
+                    Ok(fixtures::versions::sample_loader_versions()),
+                )
+            });
         },
     },
     // F3 cambiar versión
     Scene {
         name: "change_version_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             detail(c, "survival-amigos", InstanceTab::Settings);
             by_label(c.ui, "Más opciones").mock_single_click(PointerEventButton::Left);
             by_label(c.ui, "Cambiar versión").mock_single_click(PointerEventButton::Left);
-            change_version::with(|d| d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false))));
+            change_version::with(|d| {
+                d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false)))
+            });
             by_label(c.ui, "NeoForge").mock_single_click(PointerEventButton::Left);
-            change_version::with(|d| d.loader_versions_loaded("neoforge", "1.21.4", Ok(fixtures::versions::sample_loader_versions())));
+            change_version::with(|d| {
+                d.loader_versions_loaded(
+                    "neoforge",
+                    "1.21.4",
+                    Ok(fixtures::versions::sample_loader_versions()),
+                )
+            });
         },
     },
     // F3 papelera
     Scene {
         name: "trash_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             by_id(c.ui, "trash")[0].mock_single_click(PointerEventButton::Left);
@@ -427,32 +556,60 @@ const SCENES: &[Scene] = &[
         },
     },
     // Fase 4: contenido y servidores.
-    Scene { name: "content_search_es", lang: "es", language: Some("es"), setup: content_ready },
-    Scene { name: "content_target_es", lang: "es", language: Some("es"), setup: content_target },
+    Scene {
+        name: "content_search_es",
+        lang: "es",
+        language: Some("es"),
+        setup: content_ready,
+    },
+    Scene {
+        name: "content_target_es",
+        lang: "es",
+        language: Some("es"),
+        setup: content_target,
+    },
     Scene {
         name: "project_sheet_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             content_target(c);
             c.content.open_sheet("sodium");
-            c.content.versions_loaded(c.content.versions_seq(), Ok(fixtures::sample_versions("sodium", Some("1.21.4"), Some("fabric"))));
+            c.content.versions_loaded(
+                c.content.versions_seq(),
+                Ok(fixtures::sample_versions(
+                    "sodium",
+                    Some("1.21.4"),
+                    Some("fabric"),
+                )),
+            );
         },
     },
     Scene {
         name: "modpack_installing_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             content_ready(c);
-            c.content.open_modpack(Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()), "Fabulously Optimized");
+            c.content.open_modpack(
+                Some("https://cdn.modrinth.com/data/fo/pack.mrpack".into()),
+                "Fabulously Optimized",
+            );
             by_id(c.ui, "filled")[0].mock_single_click(PointerEventButton::Left);
             c.content.set_modpack_progress(87, 212);
         },
     },
-    Scene { name: "servers_es", lang: "es", language: Some("es"), setup: servers_ready },
+    Scene {
+        name: "servers_es",
+        lang: "es",
+        language: Some("es"),
+        setup: servers_ready,
+    },
     Scene {
         name: "server_dialog_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |c| {
             servers_ready(c);
             c.servers.open_dialog(None);
@@ -462,7 +619,8 @@ const SCENES: &[Scene] = &[
     // Primer arranque. Bienvenida: idioma del sistema (en el test, inglés).
     Scene {
         name: "first_run_welcome_es",
-        lang: "en", language: None,
+        lang: "en",
+        language: None,
         setup: |c| {
             c.acc.set_accounts(Ok(vec![]));
             c.ctl.set_account(None);
@@ -472,7 +630,8 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "first_run_import_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.acc.set_accounts(Ok(vec![]));
             c.ctl.set_account(None);
@@ -484,12 +643,14 @@ const SCENES: &[Scene] = &[
             let st = c.ui.global::<shard_ui::FirstRunState>();
             st.set_minecraft_selected(true);
             st.invoke_minecraft_toggled(true);
-            c.first_run.minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
+            c.first_run
+                .minecraft_plan(Ok(fixtures::sample_minecraft_plan()));
         },
     },
     Scene {
         name: "first_run_account_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |c| {
             c.ctl.set_instances(vec![]);
             c.first_run.show(2);
@@ -497,7 +658,8 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "first_run_done_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.first_run.show(3);
@@ -505,19 +667,36 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "doctor_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ctl.set_instances(fixtures::sample_instances());
             c.doctor.open("survival-amigos");
             c.doctor.report(1, Ok(fixtures::sample_report()));
         },
     },
-    Scene { name: "settings_es", lang: "es", language: Some("es"), setup: |c| settings(c, Some("es")) },
-    Scene { name: "settings_appearance_es", lang: "es", language: Some("es"), setup: |c| settings(c, Some("es")) },
-    Scene { name: "settings_java_es", lang: "es", language: Some("es"), setup: |c| settings(c, Some("es")) },
+    Scene {
+        name: "settings_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| settings(c, Some("es")),
+    },
+    Scene {
+        name: "settings_appearance_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| settings(c, Some("es")),
+    },
+    Scene {
+        name: "settings_java_es",
+        lang: "es",
+        language: Some("es"),
+        setup: |c| settings(c, Some("es")),
+    },
     Scene {
         name: "settings_integrations_es",
-        lang: "es", language: Some("es"),
+        lang: "es",
+        language: Some("es"),
         setup: |c| {
             c.ui.global::<shard_ui::CurseforgeKey>().set_has_key(true);
             settings(c, Some("es"));
@@ -525,9 +704,11 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "settings_update_en",
-        lang: "en", language: Some("en"),
+        lang: "en",
+        language: Some("en"),
         setup: |c| {
-            c.ctl.update_checked(Some(fixtures::flatpak_update()), false);
+            c.ctl
+                .update_checked(Some(fixtures::flatpak_update()), false);
             c.ctl.update.borrow_mut().dismissed = true;
             c.ctl.refresh_notices();
             settings(c, Some("en"));
@@ -536,7 +717,9 @@ const SCENES: &[Scene] = &[
 ];
 
 fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label).next().unwrap_or_else(|| panic!("no hay «{label}»"))
+    ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .unwrap_or_else(|| panic!("no hay «{label}»"))
 }
 
 /// Clic en el elemento y teclear `text` (como un usuario).
@@ -545,8 +728,10 @@ fn type_into(ui: &MainWindow, id: &str, text: &str) {
     field.mock_single_click(PointerEventButton::Left);
     for ch in text.chars() {
         let t: slint::SharedString = ch.to_string().into();
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t });
     }
 }
 
@@ -582,15 +767,67 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
         }
     }
     for name in [
-        "rail", "titlebar", "pill", "txt-title", "txt-count", "search", "view-toggle", "trash", "new", "empty", "txt-greeting",
-        "txt-subtitle", "txt-hero-name", "txt-recent", "hero", "hero-icon", "hero-play-btn", "hero-picker-btn", "hero-failure",
-        "no-instances", "session", "running", "servers", "update-banner", "crash-banner",
+        "rail",
+        "titlebar",
+        "pill",
+        "txt-title",
+        "txt-count",
+        "search",
+        "view-toggle",
+        "trash",
+        "new",
+        "empty",
+        "txt-greeting",
+        "txt-subtitle",
+        "txt-hero-name",
+        "txt-recent",
+        "hero",
+        "hero-icon",
+        "hero-play-btn",
+        "hero-picker-btn",
+        "hero-failure",
+        "no-instances",
+        "session",
+        "running",
+        "servers",
+        "update-banner",
+        "crash-banner",
         // Fase 2.
-        "panel", "txt-panel-title", "dialog", "txt-dialog-title", "field", "field-2", "code", "outlined", "filled", "cancel",
-        "progress", "chip", "empty-action", "excerpt", "steps", "wizard", "viewer", "change", "source", "reset", "apply", "capes",
+        "panel",
+        "txt-panel-title",
+        "dialog",
+        "txt-dialog-title",
+        "field",
+        "field-2",
+        "code",
+        "outlined",
+        "filled",
+        "cancel",
+        "progress",
+        "chip",
+        "empty-action",
+        "excerpt",
+        "steps",
+        "wizard",
+        "viewer",
+        "change",
+        "source",
+        "reset",
+        "apply",
+        "capes",
         // Fase 4.
-        "txt-subtitle", "import", "target", "txt-results", "sheet", "sheet-icon", "txt-sheet-title", "sheet-select",
-        "txt-installed", "txt-versions", "latest-play", "add",
+        "txt-subtitle",
+        "import",
+        "target",
+        "txt-results",
+        "sheet",
+        "sheet-icon",
+        "txt-sheet-title",
+        "sheet-select",
+        "txt-installed",
+        "txt-versions",
+        "latest-play",
+        "add",
     ] {
         if let Some(e) = by_id(ui, name).first() {
             let r = rect(e);
@@ -600,12 +837,38 @@ fn boxes(ui: &MainWindow, wanted: &[String]) -> BTreeMap<String, [f32; 4]> {
             }
         }
     }
-    for (kind, name) in [("filter", "filter"), ("select", "select"), ("kind-pill", "kind")] {
+    for (kind, name) in [
+        ("filter", "filter"),
+        ("select", "select"),
+        ("kind-pill", "kind"),
+    ] {
         for (i, e) in by_id(ui, kind).iter().enumerate() {
             out.insert(format!("{name}-{i}"), rect(e));
         }
     }
-    for kind in ["account", "action", "stage", "model", "cape", "group", "panel", "seg", "switch", "slider", "option", "swatch", "java", "install", "diag", "step", "choice", "feature", "source", "summary-row", "text-btn"] {
+    for kind in [
+        "account",
+        "action",
+        "stage",
+        "model",
+        "cape",
+        "group",
+        "panel",
+        "seg",
+        "switch",
+        "slider",
+        "option",
+        "swatch",
+        "java",
+        "install",
+        "diag",
+        "step",
+        "choice",
+        "feature",
+        "source",
+        "summary-row",
+        "text-btn",
+    ] {
         for (i, e) in by_id(ui, kind).iter().enumerate() {
             out.insert(format!("{kind}-{i}"), rect(e));
         }
@@ -641,7 +904,11 @@ fn ref_box_names(refs: &Path, scene: &str) -> Vec<String> {
     std::fs::read_to_string(refs.join(format!("{scene}.json")))
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("boxes").and_then(|b| b.as_object()).map(|o| o.keys().cloned().collect()))
+        .and_then(|v| {
+            v.get("boxes")
+                .and_then(|b| b.as_object())
+                .map(|o| o.keys().cloned().collect())
+        })
         .unwrap_or_default()
 }
 
@@ -650,36 +917,55 @@ fn write_png(path: &Path, buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    enc.write_header().unwrap().write_image_data(buf.as_bytes()).unwrap();
+    enc.write_header()
+        .unwrap()
+        .write_image_data(buf.as_bytes())
+        .unwrap();
 }
 
 /// `PARIDAD_VIEWPORT`: tamaño físico y escala del sistema de la ventana.
 fn viewport() -> Option<(u32, u32, f32)> {
     let v = std::env::var("PARIDAD_VIEWPORT").ok()?;
     let (size, scale) = v.split_once('@').unwrap_or((&v, "1"));
-    let (w, h) = size.split_once('x').expect("PARIDAD_VIEWPORT=ANCHOxALTO[@ESCALA]");
-    Some((w.parse().expect("ancho"), h.parse().expect("alto"), scale.parse().expect("escala")))
+    let (w, h) = size
+        .split_once('x')
+        .expect("PARIDAD_VIEWPORT=ANCHOxALTO[@ESCALA]");
+    Some((
+        w.parse().expect("ancho"),
+        h.parse().expect("alto"),
+        scale.parse().expect("escala"),
+    ))
 }
 
 fn render(scene: &Scene, refs: &Path, out: &Path) {
     let ui = MainWindow::new().unwrap();
     match viewport() {
         Some((w, h, scale)) => {
-            ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+            ui.window().dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
             ui.window().set_size(slint::PhysicalSize::new(w, h));
         }
         None => ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0)),
     }
     ui.set_animate_background(false);
-    ui.set_background_still_at((ref_clock(refs, scene.name, "atmosphere_s").unwrap_or(0.0) * 1000.0).round() as i64);
-    let ctl = Controller::new(&ui, scene.lang, Box::new(|| fixtures::NOW), Box::new(NoActions));
+    ui.set_background_still_at(
+        (ref_clock(refs, scene.name, "atmosphere_s").unwrap_or(0.0) * 1000.0).round() as i64,
+    );
+    let ctl = Controller::new(
+        &ui,
+        scene.lang,
+        Box::new(|| fixtures::NOW),
+        Box::new(NoActions),
+    );
     // Sin bucle de eventos el `changed width` de la ventana no siempre
     // llega: la escala de UI se pide a mano, como haría ese aviso.
     if viewport().is_some() {
         let size = ui.window().size().to_logical(ui.window().scale_factor());
         ctl.appearance.resized(size.width, size.height);
     }
-    ctl.appearance.set_sphere_time(Some(ref_clock(refs, scene.name, "sphere_s").unwrap_or(0.0)));
+    ctl.appearance
+        .set_sphere_time(Some(ref_clock(refs, scene.name, "sphere_s").unwrap_or(0.0)));
     let rec = fixtures::Recorder::default();
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
@@ -689,7 +975,14 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
         let s = servers.clone();
         ctl.on_refresh(move |_| s.refresh());
     }
-    let settings = Settings::new(&ui, ctl.clone(), Box::new(rec.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
+    let settings = Settings::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     // Fase 3: detalle, pestañas y diálogos (cada uno añade aquí su controlador).
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
@@ -700,20 +993,58 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
     // F3 copias
     let backups = Backups::new(&ui, detail.clone(), Box::new(rec.clone()));
     backups.set_utc_offset(|_| fixtures::backups::UTC_OFFSET);
-    let worlds = shard_ui::worlds::Worlds::new(&ui, &detail, Box::new(rec.clone()), Box::new(|| fixtures::NOW));
-    let shots = shard_ui::screenshots::Screenshots::new(&ui, &detail, Box::new(rec.clone()), Box::new(|_| fixtures::screenshots::UTC_OFFSET));
+    let worlds = shard_ui::worlds::Worlds::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
+    let shots = shard_ui::screenshots::Screenshots::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|_| fixtures::screenshots::UTC_OFFSET),
+    );
     // F3 crear instancia, cambiar versión y papelera (se alcanzan con `with`).
     let create = create_instance::CreateInstance::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let trash_ctl = trash::Trash::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| fixtures::NOW));
+    let trash_ctl = trash::Trash::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
     create_instance::dialog_hooks(&ctl, &create, &trash_ctl);
     change_version::ChangeVersion::new(&ui, detail.clone(), Box::new(rec.clone()));
     // (fin de la fase 3)
     ui.set_route(Route::Instances);
     ui.show().unwrap();
     let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let first_run = FirstRun::new(&ui, ctl.clone(), Box::new(rec.clone()), scene.language.map(str::to_owned));
+    let first_run = FirstRun::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        scene.language.map(str::to_owned),
+    );
     let scroll = ref_clock(refs, scene.name, "scroll_y").unwrap_or(0.0) as f32;
-    (scene.setup)(&Ctx { ui: &ui, ctl: &ctl, acc: &acc, skins: &skins, content: &content, servers: &servers, detail: &detail, worlds: &worlds, shots: &shots, backups: &backups, console: &console, inst_settings: &inst_settings, inst_content: &inst_content, settings: &settings, doctor: &doctor, first_run: &first_run, scroll });
+    (scene.setup)(&Ctx {
+        ui: &ui,
+        ctl: &ctl,
+        acc: &acc,
+        skins: &skins,
+        content: &content,
+        servers: &servers,
+        detail: &detail,
+        worlds: &worlds,
+        shots: &shots,
+        backups: &backups,
+        console: &console,
+        inst_settings: &inst_settings,
+        inst_content: &inst_content,
+        settings: &settings,
+        doctor: &doctor,
+        first_run: &first_run,
+        scroll,
+    });
     // El fondo animado de Flutter va quieto en el modo de la escena.
     ui.set_animate_background(false);
     // Que terminen las transiciones (150–260 ms) antes de capturar.
@@ -724,7 +1055,11 @@ fn render(scene: &Scene, refs: &Path, out: &Path) {
     let snap = ui.window().take_snapshot().expect("captura");
     write_png(&out.join(format!("{}.png", scene.name)), &snap);
     let json = serde_json::json!({ "boxes": boxes(&ui, &ref_box_names(refs, scene.name)) });
-    std::fs::write(out.join(format!("{}.json", scene.name)), serde_json::to_string_pretty(&json).unwrap()).unwrap();
+    std::fs::write(
+        out.join(format!("{}.json", scene.name)),
+        serde_json::to_string_pretty(&json).unwrap(),
+    )
+    .unwrap();
     ui.hide().unwrap();
 }
 
@@ -733,7 +1068,9 @@ fn escenas_de_paridad() {
     i_slint_core_platform_init();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let refs = root.join("tools/paridad/ref");
-    let out = std::env::var_os("PARIDAD_OUT").map(PathBuf::from).unwrap_or_else(|| root.join("target/paridad/slint"));
+    let out = std::env::var_os("PARIDAD_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/paridad/slint"));
     std::fs::create_dir_all(&out).unwrap();
     let wanted = std::env::var("PARIDAD_SCENES").unwrap_or_else(|_| "all".into());
     let mut done = 0;

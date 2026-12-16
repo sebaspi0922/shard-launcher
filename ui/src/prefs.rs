@@ -59,7 +59,11 @@ impl Default for UiPrefs {
 impl UiPrefs {
     /// Imagen propia elegida (`usesImage`).
     pub fn uses_image(&self) -> Option<&Path> {
-        if self.background_image { self.background_path.as_deref() } else { None }
+        if self.background_image {
+            self.background_path.as_deref()
+        } else {
+            None
+        }
     }
 }
 
@@ -69,7 +73,12 @@ pub fn parse(json: &str) -> UiPrefs {
     let Ok(serde_json::Value::Object(j)) = serde_json::from_str::<serde_json::Value>(json) else {
         return d;
     };
-    let number = |k: &str, def: f64, min: f64, max: f64| j.get(k).and_then(|v| v.as_f64()).map(|v| v.clamp(min, max)).unwrap_or(def);
+    let number = |k: &str, def: f64, min: f64, max: f64| {
+        j.get(k)
+            .and_then(|v| v.as_f64())
+            .map(|v| v.clamp(min, max))
+            .unwrap_or(def)
+    };
     // Los archivos anteriores a los estilos no tienen `style`: empiezan con
     // el acento del estilo y conservan su imagen.
     let legacy = !j.contains_key("style");
@@ -81,9 +90,16 @@ pub fn parse(json: &str) -> UiPrefs {
             Some("preset") => AccentMode::Preset,
             _ => AccentMode::Style,
         },
-        accent_preset: j.get("accent_preset").and_then(|v| v.as_i64()).map(|v| v as u32).unwrap_or(d.accent_preset),
+        accent_preset: j
+            .get("accent_preset")
+            .and_then(|v| v.as_i64())
+            .map(|v| v as u32)
+            .unwrap_or(d.accent_preset),
         background_image: j.get("background").and_then(|v| v.as_str()) == Some("image"),
-        background_path: j.get("background_path").and_then(|v| v.as_str()).map(PathBuf::from),
+        background_path: j
+            .get("background_path")
+            .and_then(|v| v.as_str())
+            .map(PathBuf::from),
         blur: number("blur", d.blur, 0.0, 40.0),
         dim: number("dim", d.dim, 0.0, 0.85),
         performance: j.get("performance").and_then(|b| b.as_bool()) == Some(true),
@@ -106,9 +122,20 @@ impl UiPrefs {
             .into(),
         );
         j.insert("accent_preset".into(), self.accent_preset.into());
-        j.insert("background".into(), if self.background_image { "image" } else { "style" }.into());
+        j.insert(
+            "background".into(),
+            if self.background_image {
+                "image"
+            } else {
+                "style"
+            }
+            .into(),
+        );
         if let Some(p) = &self.background_path {
-            j.insert("background_path".into(), p.to_string_lossy().into_owned().into());
+            j.insert(
+                "background_path".into(),
+                p.to_string_lossy().into_owned().into(),
+            );
         }
         j.insert("blur".into(), self.blur.into());
         j.insert("dim".into(), self.dim.into());
@@ -135,7 +162,9 @@ pub fn load(root: &Path) -> UiPrefs {
     if !ok {
         return UiPrefs::default();
     }
-    std::fs::read_to_string(&path).map(|s| parse(&s)).unwrap_or_default()
+    std::fs::read_to_string(&path)
+        .map(|s| parse(&s))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

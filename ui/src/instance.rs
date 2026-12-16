@@ -86,7 +86,11 @@ pub struct InstanceDetail {
 }
 
 impl InstanceDetail {
-    pub fn new(ui: &MainWindow, ctl: Rc<Controller>, actions: Box<dyn InstanceActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        ctl: Rc<Controller>,
+        actions: Box<dyn InstanceActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             ctl: ctl.clone(),
@@ -126,7 +130,13 @@ impl InstanceDetail {
         });
         on!(me, st, on_delete, |d| {
             if let Some(id) = d.id() {
-                let name = d.ctl.model.borrow().by_id(&id).map(|r| r.name.clone()).unwrap_or_default();
+                let name = d
+                    .ctl
+                    .model
+                    .borrow()
+                    .by_id(&id)
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default();
                 d.actions.delete(&id, &name);
             }
         });
@@ -140,11 +150,15 @@ impl InstanceDetail {
             d.art_size.set((w, h));
             // Solo el último de una ráfaga de tamaños (como el hero de Inicio).
             let weak = Rc::downgrade(&d);
-            d.art_timer.start(slint::TimerMode::SingleShot, std::time::Duration::ZERO, move || {
-                if let Some(d) = weak.upgrade() {
-                    d.refresh_art();
-                }
-            });
+            d.art_timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::ZERO,
+                move || {
+                    if let Some(d) = weak.upgrade() {
+                        d.refresh_art();
+                    }
+                },
+            );
         });
         // Abrir desde Instancias, Inicio, la píldora o «Ver registros».
         let weak = Rc::downgrade(&me);
@@ -199,7 +213,11 @@ impl InstanceDetail {
     /// como `parseTab`).
     pub fn open(&self, id: &str, tab: Option<InstanceTab>) {
         let Some(ui) = self.ui.upgrade() else { return };
-        crate::stamp!("instancia_abre", "id={id} tab={}", tab_name(tab.unwrap_or(InstanceTab::Settings)));
+        crate::stamp!(
+            "instancia_abre",
+            "id={id} tab={}",
+            tab_name(tab.unwrap_or(InstanceTab::Settings))
+        );
         let same = self.current.borrow().as_deref() == Some(id);
         if !same {
             *self.current.borrow_mut() = Some(id.to_owned());
@@ -220,7 +238,10 @@ impl InstanceDetail {
         }
         self.refresh();
         self.refresh_art();
-        self.emit(&DetailEvent::Shown { id, tab: self.tab.get() });
+        self.emit(&DetailEvent::Shown {
+            id,
+            tab: self.tab.get(),
+        });
     }
 
     pub fn select_tab(&self, tab: InstanceTab) {
@@ -292,7 +313,10 @@ impl InstanceDetail {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(id) = self.id() else { return };
         let st = ui.global::<InstanceState>();
-        let loading = matches!(self.ctl.model.borrow().load, crate::instances::Load::Loading);
+        let loading = matches!(
+            self.ctl.model.borrow().load,
+            crate::instances::Load::Loading
+        );
         st.set_loading(loading);
         match self.ctl.instance_item(&id) {
             Some(item) => {
@@ -311,7 +335,8 @@ impl InstanceDetail {
             && w >= 1.0
             && h >= 1.0
         {
-            ui.global::<InstanceState>().set_art(self.ctl.landscape(&id, 16.0, w, h));
+            ui.global::<InstanceState>()
+                .set_art(self.ctl.landscape(&id, 16.0, w, h));
         }
     }
 }
@@ -371,7 +396,9 @@ impl InstanceActions for CoreInstance {
             if r.is_ok() {
                 // Sus miniaturas de capturas guardadas no vuelven (si se restaura, se rehacen).
                 let (paths, id) = (b.core.paths().clone(), id.clone());
-                tokio::task::spawn_blocking(move || crate::screenshots::ThumbCache::forget_instance(&paths, &id));
+                tokio::task::spawn_blocking(move || {
+                    crate::screenshots::ThumbCache::forget_instance(&paths, &id)
+                });
                 b.load();
             }
             post(move |d| d.deleted(&id, &name, r.map_err(|e| Failure::new(&d.lang(), &e))));

@@ -22,7 +22,9 @@ use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
 use shard_ui::backend::Backend;
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
-use shard_ui::inst_settings::{CoreInstSettings, Fields, InstSettings, InstSettingsActions, Values};
+use shard_ui::inst_settings::{
+    CoreInstSettings, Fields, InstSettings, InstSettingsActions, Values,
+};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::{InstSettingsState, InstanceTab, MainWindow, Route};
 use slint::ComponentHandle;
@@ -32,14 +34,23 @@ const ID: &str = "survival-amigos";
 
 /// Semilla fija y sin persistencia: el mismo recorrido en cada ejecución.
 fn config(casos: u32) -> Config {
-    Config { cases: casos, rng_seed: RngSeed::Fixed(0x1457), failure_persistence: None, ..Config::default() }
+    Config {
+        cases: casos,
+        rng_seed: RngSeed::Fixed(0x1457),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 /// Con el formulario abierto, otro cambia memoria, JVM y ancho; se guarda
 /// solo el nombre.
 fn con_el_nucleo_real() {
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -56,7 +67,11 @@ fn con_el_nucleo_real() {
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     ui.set_animate_background(false);
     shard_ui::backend::install(ctl.clone());
-    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(shard_ui::instance::CoreInstance(backend.clone())));
+    let detail = InstanceDetail::new(
+        &ui,
+        ctl.clone(),
+        Box::new(shard_ui::instance::CoreInstance(backend.clone())),
+    );
     let _settings = InstSettings::new(&ui, &detail, Box::new(CoreInstSettings(backend.clone())));
     ui.set_route(Route::Instances);
     ui.show().unwrap();
@@ -66,9 +81,14 @@ fn con_el_nucleo_real() {
 
     detail.open(ID, Some(InstanceTab::Settings));
     let w = ui.as_weak();
-    wait("formulario", move || w.unwrap().global::<InstSettingsState>().get_ready());
+    wait("formulario", move || {
+        w.unwrap().global::<InstSettingsState>().get_ready()
+    });
     let st = ui.global::<InstSettingsState>();
-    assert!(!st.get_custom_memory(), "la instancia sembrada usa la memoria global");
+    assert!(
+        !st.get_custom_memory(),
+        "la instancia sembrada usa la memoria global"
+    );
 
     // Con el formulario abierto, el Doctor pone memoria propia y quita un
     // argumento de la JVM, y la CLI cambia el ancho.
@@ -85,14 +105,25 @@ fn con_el_nucleo_real() {
     type_text(&ui, " II");
     click(&by_id(&ui, "save").remove(0));
     let w = ui.as_weak();
-    wait("guardado", move || w.unwrap().get_toast_message() == "Cambios guardados");
+    wait("guardado", move || {
+        w.unwrap().get_toast_message() == "Cambios guardados"
+    });
 
     let i = rt.block_on(core.get_instance(ID)).unwrap();
     assert_eq!(i.name, "Survival con amigos II");
-    assert_eq!(i.java.memory_mb, Some(2048), "el guardado pisa la memoria que cambió el Doctor");
-    assert_eq!(i.java.jvm_args, Some(vec!["-Dexterno=1".to_owned()]), "el guardado pisa los argumentos de la JVM");
+    assert_eq!(
+        i.java.memory_mb,
+        Some(2048),
+        "el guardado pisa la memoria que cambió el Doctor"
+    );
+    assert_eq!(
+        i.java.jvm_args,
+        Some(vec!["-Dexterno=1".to_owned()]),
+        "el guardado pisa los argumentos de la JVM"
+    );
     assert_eq!(i.window.width, Some(1111), "el guardado pisa el ancho");
-    let json = std::fs::read_to_string(dir.path().join("instances").join(ID).join("instance.json")).unwrap();
+    let json = std::fs::read_to_string(dir.path().join("instances").join(ID).join("instance.json"))
+        .unwrap();
     assert!(json.contains("\"memory_mb\": 2048"), "{json}");
     // Y el formulario enseña lo que quedó en el disco.
     assert!(st.get_custom_memory());
@@ -115,7 +146,9 @@ impl InstSettingsActions for Nucleo {
     fn load_globals(&self) {}
     fn save(&self, _: &str, values: &Values, fields: Fields) {
         values.apply(&mut self.disco.borrow_mut(), fields);
-        self.cola.borrow_mut().push_back(self.disco.borrow().clone());
+        self.cola
+            .borrow_mut()
+            .push_back(self.disco.borrow().clone());
     }
 }
 
@@ -137,12 +170,21 @@ fn app() -> App {
     let rec = Recorder::default();
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec));
     let base = fixtures::detail::sample_detail(ID).unwrap();
-    let nucleo = Nucleo { disco: Rc::new(RefCell::new(base.instance.clone())), cola: Rc::default() };
+    let nucleo = Nucleo {
+        disco: Rc::new(RefCell::new(base.instance.clone())),
+        cola: Rc::default(),
+    };
     let settings = InstSettings::new(&ui, &detail, Box::new(nucleo.clone()));
     detail.open(ID, Some(InstanceTab::Settings));
     detail.loaded(ID, Ok(base));
     settings.globals_loaded(fixtures::logs::sample_globals());
-    App { ui, settings, nucleo, _ctl: ctl, _detail: detail }
+    App {
+        ui,
+        settings,
+        nucleo,
+        _ctl: ctl,
+        _detail: detail,
+    }
 }
 
 /// Los campos van por bit: nombre, memoria, JVM, ancho, alto, pantalla
@@ -199,7 +241,9 @@ impl App {
     fn guarda_y_entrega(&self) {
         self.ui.global::<InstSettingsState>().invoke_save();
         loop {
-            let Some(i) = self.nucleo.cola.borrow_mut().pop_front() else { break };
+            let Some(i) = self.nucleo.cola.borrow_mut().pop_front() else {
+                break;
+            };
             self.settings.saved(ID, Ok(i));
         }
     }
@@ -227,19 +271,51 @@ fn comprobar(editados: u8, externos: u8) -> Result<(), TestCaseError> {
     let t = |x: &dyn std::fmt::Debug| format!("{x:?}");
     let o = &original;
     let casos = [
-        ("nombre", t(&disco.name), esperado(1, t(&"Editado"), t(&"Externo"), t(&o.name))),
-        ("memoria", t(&disco.java.memory_mb), esperado(2, t(&Some(1024)), t(&Some(3000)), t(&o.java.memory_mb))),
+        (
+            "nombre",
+            t(&disco.name),
+            esperado(1, t(&"Editado"), t(&"Externo"), t(&o.name)),
+        ),
+        (
+            "memoria",
+            t(&disco.java.memory_mb),
+            esperado(2, t(&Some(1024)), t(&Some(3000)), t(&o.java.memory_mb)),
+        ),
         (
             "jvm",
             t(&disco.java.jvm_args),
-            esperado(4, t(&Some(vec!["-Xmx1G", "-Dpropio"])), t(&Some(vec!["-Dexterno"])), t(&o.java.jvm_args)),
+            esperado(
+                4,
+                t(&Some(vec!["-Xmx1G", "-Dpropio"])),
+                t(&Some(vec!["-Dexterno"])),
+                t(&o.java.jvm_args),
+            ),
         ),
-        ("ancho", t(&disco.window.width), esperado(8, t(&Some(1000)), t(&Some(1111)), t(&o.window.width))),
-        ("alto", t(&disco.window.height), esperado(16, t(&Some(500)), t(&Some(222)), t(&o.window.height))),
-        ("pantalla completa", t(&disco.window.fullscreen), esperado(32, t(&true), t(&true), t(&o.window.fullscreen))),
+        (
+            "ancho",
+            t(&disco.window.width),
+            esperado(8, t(&Some(1000)), t(&Some(1111)), t(&o.window.width)),
+        ),
+        (
+            "alto",
+            t(&disco.window.height),
+            esperado(16, t(&Some(500)), t(&Some(222)), t(&o.window.height)),
+        ),
+        (
+            "pantalla completa",
+            t(&disco.window.fullscreen),
+            esperado(32, t(&true), t(&true), t(&o.window.fullscreen)),
+        ),
     ];
     for (campo, obtenido, esperado) in casos {
-        prop_assert_eq!(obtenido, esperado, "{} (editados {:06b}, externos {:06b})", campo, editados, externos);
+        prop_assert_eq!(
+            obtenido,
+            esperado,
+            "{} (editados {:06b}, externos {:06b})",
+            campo,
+            editados,
+            externos
+        );
     }
     // El formulario termina enseñando lo que hay en el disco.
     let f = a.settings.form().unwrap();
@@ -251,10 +327,18 @@ fn comprobar(editados: u8, externos: u8) -> Result<(), TestCaseError> {
 #[test]
 fn ajustes_instancia_externos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .expect("plataforma");
     con_el_nucleo_real();
     let mut runner = TestRunner::new(config(64));
-    runner.run(&(0u8..64, 0u8..64), |(editados, externos)| comprobar(editados, externos)).unwrap_or_else(|e| panic!("{e}"));
+    runner
+        .run(&(0u8..64, 0u8..64), |(editados, externos)| {
+            comprobar(editados, externos)
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
 }

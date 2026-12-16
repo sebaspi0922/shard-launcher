@@ -33,7 +33,9 @@ impl Tanda {
     /// Suma un `Progress` a la tanda. `Err` con el mismo evento si la tanda ya
     /// se entregó (la UI la atendió antes de que llegara este).
     pub fn sumar(&mut self, e: Event) -> Result<(), Event> {
-        let Event::Progress { task_id, stage, .. } = &e else { return Err(e) };
+        let Event::Progress { task_id, stage, .. } = &e else {
+            return Err(e);
+        };
         if self.entregada {
             return Err(e);
         }
@@ -42,7 +44,10 @@ impl Tanda {
         match self.claves.entry((*task_id, stage.clone())) {
             std::collections::hash_map::Entry::Occupied(mut c) => c.get_mut().ultimo = (n, e),
             std::collections::hash_map::Entry::Vacant(v) => {
-                v.insert(Clave { primero: (n, e.clone()), ultimo: (n, e) });
+                v.insert(Clave {
+                    primero: (n, e.clone()),
+                    ultimo: (n, e),
+                });
             }
         }
         Ok(())
@@ -56,7 +61,11 @@ impl Tanda {
         let claves: Vec<Clave> = std::mem::take(&mut self.claves).into_values().collect();
         // Primer evento de una clave con varios: el último valor de la clave
         // lo repite al final, así que ningún valor viejo pisa a uno nuevo.
-        let primer_ultimo = claves.iter().filter(|c| c.primero.0 != c.ultimo.0).map(|c| c.ultimo.0).min();
+        let primer_ultimo = claves
+            .iter()
+            .filter(|c| c.primero.0 != c.ultimo.0)
+            .map(|c| c.ultimo.0)
+            .min();
         let mut primeros = Vec::new();
         let mut ultimos = Vec::new();
         for c in claves {
@@ -64,7 +73,8 @@ impl Tanda {
             // una vez (si no, la UI lo atendería dos veces). Solo se repite si
             // llegó después del último de otra clave: esa se entrega luego y
             // dejaría la barra con un valor más viejo.
-            let repetir = c.primero.0 != c.ultimo.0 || primer_ultimo.is_some_and(|m| c.ultimo.0 > m);
+            let repetir =
+                c.primero.0 != c.ultimo.0 || primer_ultimo.is_some_and(|m| c.ultimo.0 > m);
             if repetir {
                 ultimos.push(c.ultimo);
             }
@@ -72,7 +82,11 @@ impl Tanda {
         }
         primeros.sort_by_key(|(n, _)| *n);
         ultimos.sort_by_key(|(n, _)| *n);
-        primeros.into_iter().chain(ultimos).map(|(_, e)| e).collect()
+        primeros
+            .into_iter()
+            .chain(ultimos)
+            .map(|(_, e)| e)
+            .collect()
     }
 }
 
@@ -84,11 +98,22 @@ mod tests {
     use proptest::test_runner::{Config, RngSeed};
 
     fn config(cases: u32) -> Config {
-        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+        Config {
+            cases,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        }
     }
 
     fn progress(task_id: u64, stage: &str, done: u64) -> Event {
-        Event::Progress { task_id, stage: stage.into(), done, total: 1000, unit: lcore::events::ProgressUnit::Files }
+        Event::Progress {
+            task_id,
+            stage: stage.into(),
+            done,
+            total: 1000,
+            unit: lcore::events::ProgressUnit::Files,
+        }
     }
 
     fn hecho(e: &Event) -> u64 {
@@ -159,7 +184,9 @@ mod tests {
     }
 
     fn fases(l: &Launches) -> Vec<String> {
-        IDS.iter().map(|id| format!("{id}: {:?}", l.state(id))).collect()
+        IDS.iter()
+            .map(|id| format!("{id}: {:?}", l.state(id)))
+            .collect()
     }
 
     proptest! {

@@ -39,7 +39,9 @@ impl CreateActions for WithHorizon {
 fn out_dir() -> PathBuf {
     let dir = std::env::var_os("HORIZON_CAPTURAS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/horizon-capturas"));
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/horizon-capturas")
+        });
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -53,11 +55,16 @@ fn snap(ui: &MainWindow, path: &Path) {
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    enc.write_header().unwrap().write_image_data(buf.as_bytes()).unwrap();
+    enc.write_header()
+        .unwrap()
+        .write_image_data(buf.as_bytes())
+        .unwrap();
 }
 
 fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label).next().unwrap_or_else(|| panic!("no está «{label}»"))
+    ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .unwrap_or_else(|| panic!("no está «{label}»"))
 }
 
 fn instances() -> Vec<Record> {
@@ -85,7 +92,11 @@ fn item(kind: &str, file: &str, enabled: bool) -> Item {
 #[test]
 fn horizon_en_crear_y_en_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
     )))
     .expect("plataforma");
     let out = out_dir();
@@ -96,8 +107,14 @@ fn horizon_en_crear_y_en_contenido() {
     let rec = Recorder::default();
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = InstContent::new(&ui, &detail, Box::new(rec.clone()));
-    let create = create_instance::CreateInstance::new(&ui, ctl.clone(), Box::new(WithHorizon(rec.clone())));
-    let trash_ctl = trash::Trash::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| fixtures::NOW));
+    let create =
+        create_instance::CreateInstance::new(&ui, ctl.clone(), Box::new(WithHorizon(rec.clone())));
+    let trash_ctl = trash::Trash::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
     create_instance::dialog_hooks(&ctl, &create, &trash_ctl);
     ui.set_route(Route::Instances);
     ui.show().unwrap();
@@ -105,20 +122,42 @@ fn horizon_en_crear_y_en_contenido() {
 
     // Nueva instancia → Horizon: sin lista de versiones, con las builds.
     ctl.new_instance();
-    create_instance::with(|d| d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false))));
+    create_instance::with(|d| {
+        d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false)))
+    });
     by_label(&ui, "Horizon").invoke_accessible_default_action();
-    assert!(rec.take().iter().any(|l| l == "loader-versions horizon "), "pide las builds sin versión de MC");
-    create_instance::with(|d| d.loader_versions_loaded("horizon", "", Ok(vec!["nightly-2026-11-13-9f42064".into()])));
+    assert!(
+        rec.take().iter().any(|l| l == "loader-versions horizon "),
+        "pide las builds sin versión de MC"
+    );
+    create_instance::with(|d| {
+        d.loader_versions_loaded("horizon", "", Ok(vec!["nightly-2026-11-13-9f42064".into()]))
+    });
     snap(&ui, &out.join("1-crear-horizon.png"));
     let pending = create.pending().unwrap();
-    assert_eq!((pending.name.as_str(), pending.loader.as_str(), pending.loader_version), ("Horizon", "horizon", None));
+    assert_eq!(
+        (
+            pending.name.as_str(),
+            pending.loader.as_str(),
+            pending.loader_version
+        ),
+        ("Horizon", "horizon", None)
+    );
     by_label(&ui, "Crear").mock_single_click(PointerEventButton::Left);
-    assert!(rec.take().iter().any(|l| l.starts_with("create Horizon|1.21.5|horizon|-")), "«La más reciente» baja la última");
+    assert!(
+        rec.take()
+            .iter()
+            .any(|l| l.starts_with("create Horizon|1.21.5|horizon|-")),
+        "«La más reciente» baja la última"
+    );
     create.close();
 
     // Pestaña Contenido de una instancia Horizon: «Añadir archivo» y shaders .hshader.
     detail.open("survival-amigos", Some(InstanceTab::Content));
-    detail.loaded("survival-amigos", Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()));
+    detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
     content.listed(
         "survival-amigos",
         Ok(vec![

@@ -34,7 +34,18 @@ fn skin(c: &mut Criterion) {
     let mut group = c.benchmark_group("skin/fotograma_imagen");
     for escala in [1.0, 1.5, 2.0] {
         group.bench_with_input(BenchmarkId::new("clasica", escala), &escala, |b, &s| {
-            b.iter(|| Image::from_rgba8(render_buffer(&textura, None, false, DEFAULT_CAMERA, W, H, s, true)));
+            b.iter(|| {
+                Image::from_rgba8(render_buffer(
+                    &textura,
+                    None,
+                    false,
+                    DEFAULT_CAMERA,
+                    W,
+                    H,
+                    s,
+                    true,
+                ))
+            });
         });
     }
     group.finish();

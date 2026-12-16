@@ -7,8 +7,8 @@
 //! proceso.
 
 mod comun;
-use comun::*;
 use comun::click_y_settle as click;
+use comun::*;
 
 use std::rc::Rc;
 
@@ -48,9 +48,19 @@ fn app(lang: &str) -> App {
     settle();
     assert_eq!(
         rec.take(),
-        [format!("load-instance {ID}"), format!("content-list {ID}"), format!("content-updates {ID}"), format!("content-icons {ID}")]
+        [
+            format!("load-instance {ID}"),
+            format!("content-list {ID}"),
+            format!("content-updates {ID}"),
+            format!("content-icons {ID}")
+        ]
     );
-    App { ui, detail, content, rec }
+    App {
+        ui,
+        detail,
+        content,
+        rec,
+    }
 }
 
 /// Con todo lo del puente falso entregado.
@@ -61,7 +71,11 @@ fn loaded(lang: &str) -> App {
     // Pidió las imágenes de los 8 iconos conocidos (el desconocido no tiene).
     let asked = a.rec.take();
     assert_eq!(asked.len(), 8, "{asked:?}");
-    assert!(asked.iter().all(|s| s.starts_with("content-icon https://cdn.modrinth.com/data/test/")));
+    assert!(
+        asked
+            .iter()
+            .all(|s| s.starts_with("content-icon https://cdn.modrinth.com/data/test/"))
+    );
     a
 }
 
@@ -70,8 +84,10 @@ fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
 }
 
 fn key(ui: &MainWindow, text: &str) {
-    ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.into() });
-    ui.window().dispatch_event(WindowEvent::KeyReleased { text: text.into() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.into() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: text.into() });
     settle();
 }
 
@@ -87,7 +103,11 @@ fn st(a: &App) -> InstContentState<'_> {
 
 /// Nombres de las filas visibles (en orden).
 fn names(a: &App) -> Vec<String> {
-    st(a).get_rows().iter().map(|r| r.name.to_string()).collect()
+    st(a)
+        .get_rows()
+        .iter()
+        .map(|r| r.name.to_string())
+        .collect()
 }
 
 fn toast(a: &App) -> String {
@@ -95,7 +115,12 @@ fn toast(a: &App) -> String {
 }
 
 fn failure(kind: &str, message: &str) -> Failure {
-    Failure { kind: kind.into(), cause: None, message: message.into(), detail: format!("{kind}: detalle") }
+    Failure {
+        kind: kind.into(),
+        cause: None,
+        message: message.into(),
+        detail: format!("{kind}: detalle"),
+    }
 }
 
 fn carga_lista_iconos_y_avisos() {
@@ -119,26 +144,56 @@ fn carga_lista_iconos_y_avisos() {
     // Dos avisos: 2 actualizaciones y 1 archivo desconocido.
     let banners = by_id(&a.ui, "banner");
     assert_eq!(banners.len(), 2);
-    assert_eq!(banners[0].accessible_label().unwrap(), "2 actualizaciones disponibles");
-    assert_eq!(banners[1].accessible_label().unwrap(), "1 archivo de origen desconocido");
+    assert_eq!(
+        banners[0].accessible_label().unwrap(),
+        "2 actualizaciones disponibles"
+    );
+    assert_eq!(
+        banners[1].accessible_label().unwrap(),
+        "1 archivo de origen desconocido"
+    );
     // Iconos del proyecto donde los hay; el desconocido, el de su tipo.
     let rows: Vec<_> = st(&a).get_rows().iter().collect();
-    assert!(rows.iter().filter(|r| r.source != "unknown").all(|r| r.has_icon));
+    assert!(
+        rows.iter()
+            .filter(|r| r.source != "unknown")
+            .all(|r| r.has_icon)
+    );
     let unknown = rows.iter().find(|r| r.source == "unknown").unwrap();
     assert!(!unknown.has_icon);
     assert_eq!(unknown.name, "mi-mod-casero.jar");
     assert_eq!(unknown.details, "48 KB");
-    assert_eq!(rows[0].details, "fabric-api-0.119.2+1.21.4.jar  ·  0.119.2+1.21.4  ·  2,2 MB");
+    assert_eq!(
+        rows[0].details,
+        "fabric-api-0.119.2+1.21.4.jar  ·  0.119.2+1.21.4  ·  2,2 MB"
+    );
     // Solo Sodium y Fresh Animations tienen versión nueva.
-    let with_update: Vec<_> = rows.iter().filter(|r| !r.update.is_empty()).map(|r| (r.name.to_string(), r.update.to_string())).collect();
-    assert_eq!(with_update, [("Sodium".into(), "0.6.14+mc1.21.4".into()), ("Fresh Animations".into(), "1.9.4".into())]);
+    let with_update: Vec<_> = rows
+        .iter()
+        .filter(|r| !r.update.is_empty())
+        .map(|r| (r.name.to_string(), r.update.to_string()))
+        .collect();
+    assert_eq!(
+        with_update,
+        [
+            ("Sodium".into(), "0.6.14+mc1.21.4".into()),
+            ("Fresh Animations".into(), "1.9.4".into())
+        ]
+    );
 
     // Refrescar: actualizaciones e iconos otra vez (la lista no).
     click(&by_label(&a.ui, "Buscar actualizaciones")[0]);
-    assert_eq!(a.rec.take(), [format!("content-updates {ID}"), format!("content-icons {ID}")]);
+    assert_eq!(
+        a.rec.take(),
+        [
+            format!("content-updates {ID}"),
+            format!("content-icons {ID}")
+        ]
+    );
     assert!(st(&a).get_updates_loading());
     // Un error al buscar: sin aviso de actualizaciones (sin toast).
-    a.content.updates_loaded(ID, Err(failure("network", "Sin conexión")));
+    a.content
+        .updates_loaded(ID, Err(failure("network", "Sin conexión")));
     settle();
     assert!(!st(&a).get_updates_loading());
     assert_eq!(by_id(&a.ui, "banner").len(), 1);
@@ -159,7 +214,16 @@ fn filtros_texto_y_anadir() {
     click(&by_label(&a.ui, "Todo")[0]);
     click(&by_id(&a.ui, "content-search")[0]);
     type_text(&a.ui, "FAB");
-    assert_eq!(names(&a), ["Fabric API", "Sodium", "Iris Shaders", "Lithium", "AppleSkin"]);
+    assert_eq!(
+        names(&a),
+        [
+            "Fabric API",
+            "Sodium",
+            "Iris Shaders",
+            "Lithium",
+            "AppleSkin"
+        ]
+    );
     type_text(&a.ui, "ric-api");
     assert_eq!(names(&a), ["Fabric API"]);
     // Nada coincide: el texto de «sin resultados», no el estado vacío.
@@ -177,7 +241,14 @@ fn filtros_texto_y_anadir() {
     a.detail.select_tab(InstanceTab::Content);
     settle();
     assert_eq!(st(&a).get_filter(), 0);
-    assert_eq!(a.rec.take(), [format!("content-list {ID}"), format!("content-updates {ID}"), format!("content-icons {ID}")]);
+    assert_eq!(
+        a.rec.take(),
+        [
+            format!("content-list {ID}"),
+            format!("content-updates {ID}"),
+            format!("content-icons {ID}")
+        ]
+    );
     assert_eq!(st(&a).get_load(), LoadState::Loading);
     // Un resultado de otra instancia no se mezcla.
     a.content.listed("vanilla-puro", Ok(vec![]));
@@ -204,10 +275,18 @@ fn activar_desactivar_con_vuelta_atras() {
     assert!(st(&a).get_rows().row_data(0).unwrap().enabled);
     assert!(by_label(&a.ui, "Desactivado").is_empty());
     // El núcleo falla: vuelve atrás (también el interruptor) y avisa.
-    a.content.enabled_set(ID, key, true, Err(failure("io", "No se pudo leer o escribir un archivo.")));
+    a.content.enabled_set(
+        ID,
+        key,
+        true,
+        Err(failure("io", "No se pudo leer o escribir un archivo.")),
+    );
     settle();
     assert!(!st(&a).get_rows().row_data(0).unwrap().enabled);
-    assert_eq!(by_id(&a.ui, "content-switch")[0].accessible_checked(), Some(false));
+    assert_eq!(
+        by_id(&a.ui, "content-switch")[0].accessible_checked(),
+        Some(false)
+    );
     assert_eq!(toast(&a), "No se pudo leer o escribir un archivo.");
     assert!(a.ui.get_toast_error());
     // También se lee el disco: el archivo pudo renombrarse antes del fallo.
@@ -242,14 +321,23 @@ fn quitar_con_confirmacion() {
     let dialog_btn = by_label(&a.ui, "Quitar").into_iter().last().unwrap();
     click(&dialog_btn);
     assert!(by_id(&a.ui, "confirm-remove").is_empty());
-    assert_eq!(a.rec.take(), [format!("content-remove {ID} mod/lithium-fabric-0.14.7+mc1.21.4.jar Lithium")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "content-remove {ID} mod/lithium-fabric-0.14.7+mc1.21.4.jar Lithium"
+        )]
+    );
     a.content.removed(ID, "Lithium", Ok(()));
     settle();
     assert_eq!(toast(&a), "«Lithium» quitado");
     assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
     // Error: aviso en rojo y se lee el disco (el núcleo borra el archivo y
     // después escribe el índice: puede fallar con el archivo ya borrado).
-    a.content.removed(ID, "Lithium", Err(failure("io", "No se pudo leer o escribir un archivo.")));
+    a.content.removed(
+        ID,
+        "Lithium",
+        Err(failure("io", "No se pudo leer o escribir un archivo.")),
+    );
     settle();
     assert!(a.ui.get_toast_error());
     assert_eq!(a.rec.take(), [format!("content-list {ID}")]);
@@ -267,12 +355,20 @@ fn actualizar_uno_y_todos() {
     // Ocupado: otro clic no repite.
     click(&by_label(&a.ui, "Actualizar a 0.6.14+mc1.21.4")[0]);
     assert!(a.rec.take().is_empty());
-    a.content.updated(ID, key, "Sodium", Ok(Some("0.6.14+mc1.21.4".into())));
+    a.content
+        .updated(ID, key, "Sodium", Ok(Some("0.6.14+mc1.21.4".into())));
     settle();
     assert_eq!(toast(&a), "Sodium actualizado a 0.6.14+mc1.21.4");
     assert!(!st(&a).get_rows().row_data(1).unwrap().updating);
     // Recarga lista, actualizaciones e iconos.
-    assert_eq!(a.rec.take(), [format!("content-list {ID}"), format!("content-updates {ID}"), format!("content-icons {ID}")]);
+    assert_eq!(
+        a.rec.take(),
+        [
+            format!("content-list {ID}"),
+            format!("content-updates {ID}"),
+            format!("content-icons {ID}")
+        ]
+    );
     a.content.updates_loaded(ID, Ok(fx::sample_updates()));
     settle();
 
@@ -280,7 +376,9 @@ fn actualizar_uno_y_todos() {
     click(&by_id(&a.ui, "update-all-play")[0]);
     assert_eq!(
         a.rec.take(),
-        [format!("content-update-all {ID} {key},resourcepack/FreshAnimations_v1.9.3.zip")]
+        [format!(
+            "content-update-all {ID} {key},resourcepack/FreshAnimations_v1.9.3.zip"
+        )]
     );
     assert!(st(&a).get_updating_all());
     assert!(st(&a).get_rows().iter().all(|r| r.updating));
@@ -310,10 +408,18 @@ fn identificar_desconocidos() {
     settle();
     assert_eq!(toast(&a), "Reconocidos: 1. Sin reconocer: 1.");
     assert!(!st(&a).get_identifying());
-    assert_eq!(a.rec.take(), [format!("content-list {ID}"), format!("content-updates {ID}"), format!("content-icons {ID}")]);
+    assert_eq!(
+        a.rec.take(),
+        [
+            format!("content-list {ID}"),
+            format!("content-updates {ID}"),
+            format!("content-icons {ID}")
+        ]
+    );
     // Error del núcleo: aviso con su texto.
     click(&by_id(&a.ui, "identify-play")[0]);
-    a.content.identified(ID, Err(failure("offline", "Sin conexión")));
+    a.content
+        .identified(ID, Err(failure("offline", "Sin conexión")));
     settle();
     assert_eq!(toast(&a), "Sin conexión");
     assert!(a.ui.get_toast_error());
@@ -335,7 +441,13 @@ fn vacio_error_e_ingles() {
 
     // Error al leer: la nota con su texto y su detalle.
     let a = app("es");
-    a.content.listed(ID, Err(failure("instance_not_found", "No se encontró la instancia.")));
+    a.content.listed(
+        ID,
+        Err(failure(
+            "instance_not_found",
+            "No se encontró la instancia.",
+        )),
+    );
     settle();
     assert_eq!(st(&a).get_load(), LoadState::Failed);
     assert!(!by_label(&a.ui, "No se encontró la instancia.").is_empty());
@@ -344,7 +456,10 @@ fn vacio_error_e_ingles() {
 
     // Inglés: textos del ARB en.
     let a = loaded("en");
-    assert_eq!(by_id(&a.ui, "banner")[0].accessible_label().unwrap(), "2 updates available");
+    assert_eq!(
+        by_id(&a.ui, "banner")[0].accessible_label().unwrap(),
+        "2 updates available"
+    );
     assert!(!by_label(&a.ui, "Resource packs").is_empty());
     a.content.updated_all(ID, 1, 0);
     settle();

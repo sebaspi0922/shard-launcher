@@ -52,7 +52,10 @@ impl Delatores {
                 textos.push((lit.to_owned(), key.clone(), prefix));
             }
         }
-        Delatores { keys: es.into_keys().collect(), es: textos }
+        Delatores {
+            keys: es.into_keys().collect(),
+            es: textos,
+        }
     }
 
     fn check(&self, text: &str) -> Option<String> {
@@ -85,7 +88,11 @@ fn settle() {
 
 fn platform() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: None },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: None,
+        },
     )))
     .expect("plataforma");
 }
@@ -109,7 +116,14 @@ fn app() -> App {
     let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| 0));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
-    let settings = Settings::new(&ui, ctl.clone(), Box::new(rec.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
+    let settings = Settings::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
     let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     ctl.set_account_kind(true);
@@ -117,14 +131,26 @@ fn app() -> App {
     ctl.set_servers(fixtures::sample_servers());
     ctl.set_statuses(fixtures::sample_statuses_all());
     ui.show().unwrap();
-    App { ui, _ctl: ctl, _acc: acc, content, _servers: servers, settings, doctor }
+    App {
+        ui,
+        _ctl: ctl,
+        _acc: acc,
+        content,
+        _servers: servers,
+        settings,
+        doctor,
+    }
 }
 
 /// Comprueba la pantalla actual y devuelve los problemas con su nombre.
 fn revisar(a: &App, d: &Delatores, pantalla: &str, errs: &mut BTreeSet<String>) {
     settle();
     let ts = textos(&a.ui);
-    assert!(ts.len() > 5, "{pantalla}: solo {} textos, ¿no se pintó?", ts.len());
+    assert!(
+        ts.len() > 5,
+        "{pantalla}: solo {} textos, ¿no se pintó?",
+        ts.len()
+    );
     for t in ts {
         if let Some(e) = d.check(&t) {
             errs.insert(format!("{pantalla}: {e}"));
@@ -134,7 +160,12 @@ fn revisar(a: &App, d: &Delatores, pantalla: &str, errs: &mut BTreeSet<String>) 
 
 fn sin_errores(errs: &BTreeSet<String>) {
     let lines: Vec<_> = errs.iter().map(String::as_str).collect();
-    assert!(errs.is_empty(), "textos sin traducir en inglés ({}):\n{}", errs.len(), lines.join("\n"));
+    assert!(
+        errs.is_empty(),
+        "textos sin traducir en inglés ({}):\n{}",
+        errs.len(),
+        lines.join("\n")
+    );
 }
 
 #[test]
@@ -151,7 +182,10 @@ fn pantallas_principales_en_ingles() {
     revisar(&a, &d, "Instancias", &mut errs);
 
     a.ui.set_route(Route::Settings);
-    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("en"))));
+    a.settings.loaded(
+        a.settings.last_load(),
+        Ok(fixtures::sample_values(Some("en"))),
+    );
     a.settings.java_listed(Ok(fixtures::sample_javas()));
     a.settings.autostart_loaded(false);
     revisar(&a, &d, "Ajustes", &mut errs);
@@ -162,7 +196,14 @@ fn pantallas_principales_en_ingles() {
     a.ui.set_route(Route::Content);
     a.content.shown();
     let s = a.content.search_state();
-    a.content.page(s.generation(), Ok(fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE)));
+    a.content.page(
+        s.generation(),
+        Ok(fixtures::search_page(
+            &s.filters,
+            0,
+            shard_ui::content::PAGE,
+        )),
+    );
     revisar(&a, &d, "Contenido", &mut errs);
 
     a.ui.set_route(Route::Instances);
@@ -190,21 +231,44 @@ fn doctor_en_ingles() {
         mods: (0..87).map(|i| ModFile { file_name: format!("mod{i}.jar"), enabled: true }).collect(),
         ..Default::default()
     };
-    let report = DoctorReport { healthy: false, diagnoses: analyze(&input), crash_excerpt: None, crash_report_path: None };
+    let report = DoctorReport {
+        healthy: false,
+        diagnoses: analyze(&input),
+        crash_excerpt: None,
+        crash_report_path: None,
+    };
     a.doctor.open("survival-amigos");
     a.doctor.report(1, Ok(Report::localized(&report, "en")));
     let mut errs = BTreeSet::new();
     revisar(&a, &Delatores::new(), "Doctor", &mut errs);
     let items = a.ui.global::<DoctorState>().get_diagnoses();
-    let item = |id: &str| items.iter().find(|d| d.id == id).unwrap_or_else(|| panic!("falta {id}"));
+    let item = |id: &str| {
+        items
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("falta {id}"))
+    };
     let memory = item("low_memory_for_mods");
     assert_eq!(memory.title, "Low memory for this many mods");
     assert!(memory.explanation.contains("87 mods and 1024 MB"));
     assert!(memory.fix.contains("4096 MB"));
     assert_eq!(item("session_lock_corrupted").title, "Leftover world lock");
-    assert!(item("missing_dependency").explanation.contains("fabric-api"));
+    assert!(
+        item("missing_dependency")
+            .explanation
+            .contains("fabric-api")
+    );
     for t in textos(&a.ui) {
-        if ["Falta una dependencia", "Poca memoria", "Quedó un bloqueo", "Desactivar el mod", "Asignar 4096 MB"].iter().any(|p| t.contains(p)) {
+        if [
+            "Falta una dependencia",
+            "Poca memoria",
+            "Quedó un bloqueo",
+            "Desactivar el mod",
+            "Asignar 4096 MB",
+        ]
+        .iter()
+        .any(|p| t.contains(p))
+        {
             errs.insert(format!("Doctor: «{t}» viene del núcleo en español"));
         }
     }

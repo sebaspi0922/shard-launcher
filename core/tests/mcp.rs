@@ -1203,23 +1203,38 @@ fn ids_que_solo_cambian_en_mayusculas() {
     );
     c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
 
-    let (err, e) = c.tool(2, "create_instance", json!({"name": "mundo", "mc": "1.21.1"}));
+    let (err, e) = c.tool(
+        2,
+        "create_instance",
+        json!({"name": "mundo", "mc": "1.21.1"}),
+    );
     assert!(err, "{e}");
     assert_eq!(e["error"], "instance_id_case_conflict");
     assert_eq!(e["existing"], "Mundo");
 
-    let r = c.call(3, "tools/call", json!({"name": "list_instances", "arguments": {}}));
+    let r = c.call(
+        3,
+        "tools/call",
+        json!({"name": "list_instances", "arguments": {}}),
+    );
     assert_eq!(r["content"].as_array().unwrap().len(), 1, "sin aviso: {r}");
     if !instancia_a_mano(dir.path(), "mundo") {
         return; // Disco que no distingue mayúsculas: no caben las dos.
     }
-    let r = c.call(4, "tools/call", json!({"name": "list_instances", "arguments": {}}));
+    let r = c.call(
+        4,
+        "tools/call",
+        json!({"name": "list_instances", "arguments": {}}),
+    );
     let bloques = r["content"].as_array().unwrap();
     let lista: Value = serde_json::from_str(bloques[0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(lista.as_array().unwrap().len(), 2);
     let avisos: Value = serde_json::from_str(bloques[1]["text"].as_str().unwrap()).unwrap();
     assert!(
-        avisos["warnings"][0].as_str().unwrap().contains("Mundo, mundo"),
+        avisos["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("Mundo, mundo"),
         "{avisos}"
     );
 }

@@ -94,10 +94,18 @@ pub enum Filter {
 }
 
 impl Filter {
-    pub const ALL: [Filter; 4] = [Filter::All, Filter::Mod, Filter::ResourcePack, Filter::Shader];
+    pub const ALL: [Filter; 4] = [
+        Filter::All,
+        Filter::Mod,
+        Filter::ResourcePack,
+        Filter::Shader,
+    ];
 
     pub fn from_index(i: i32) -> Self {
-        usize::try_from(i).ok().and_then(|i| Self::ALL.get(i).copied()).unwrap_or_default()
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or_default()
     }
 
     pub fn index(self) -> i32 {
@@ -127,7 +135,11 @@ pub fn listed(items: &[Item]) -> impl Iterator<Item = &Item> {
 
 /// Cuántos hay de cada filtro, en el orden de [`Filter::ALL`].
 pub fn counts(items: &[Item]) -> [i32; 4] {
-    Filter::ALL.map(|f| listed(items).filter(|c| f.kind().is_none_or(|k| c.kind == k)).count() as i32)
+    Filter::ALL.map(|f| {
+        listed(items)
+            .filter(|c| f.kind().is_none_or(|k| c.kind == k))
+            .count() as i32
+    })
 }
 
 /// `_matches`: tipo del filtro y texto en «proyecto archivo», sin mayúsculas.
@@ -136,7 +148,10 @@ pub fn matches(c: &Item, filter: Filter, query: &str) -> bool {
         return false;
     }
     let q = query.trim().to_lowercase();
-    q.is_empty() || format!("{} {}", c.project_name.as_deref().unwrap_or(""), c.file).to_lowercase().contains(&q)
+    q.is_empty()
+        || format!("{} {}", c.project_name.as_deref().unwrap_or(""), c.file)
+            .to_lowercase()
+            .contains(&q)
 }
 
 /// Archivos de origen desconocido (los que «Identificar» intenta reconocer).
@@ -164,7 +179,10 @@ pub fn details(lang: &str, c: &Item) -> String {
 /// para `n`, con la variable sustituida. Español e inglés: «one» solo para 1.
 pub fn plural(lang: &str, key: &str, n: usize) -> String {
     let msg = i18n::text(lang, key);
-    let form = match crate::arb::convert(&msg, &[]).ok().and_then(|v| v.into_iter().next()) {
+    let form = match crate::arb::convert(&msg, &[])
+        .ok()
+        .and_then(|v| v.into_iter().next())
+    {
         Some((_, crate::arb::Msg::Plural { one, other })) => {
             if n == 1 {
                 one
@@ -189,15 +207,32 @@ pub const ICON_PX: u32 = 80;
 pub fn decode_icon(bytes: &[u8], width: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     let img = crate::media::decode_rgba(bytes)?;
     let side = img.width().min(img.height());
-    let square = image::imageops::crop_imm(&img, (img.width() - side) / 2, (img.height() - side) / 2, side, side).to_image();
+    let square = image::imageops::crop_imm(
+        &img,
+        (img.width() - side) / 2,
+        (img.height() - side) / 2,
+        side,
+        side,
+    )
+    .to_image();
     let img = image::imageops::resize(&square, width, width, image::imageops::FilterType::Triangle);
-    Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
+    Some(SharedPixelBuffer::clone_from_slice(
+        img.as_raw(),
+        img.width(),
+        img.height(),
+    ))
 }
 
 /// [`decode_icon`] en el pool de hilos de bloqueo de tokio: un icono grande
 /// no ocupa uno de los pocos workers async, que atienden el resto de peticiones.
-pub async fn decode_icon_blocking(bytes: Vec<u8>, width: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-    tokio::task::spawn_blocking(move || decode_icon(&bytes, width)).await.ok().flatten()
+pub async fn decode_icon_blocking(
+    bytes: Vec<u8>,
+    width: u32,
+) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    tokio::task::spawn_blocking(move || decode_icon(&bytes, width))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve al
@@ -288,7 +323,11 @@ pub struct InstContent {
 }
 
 impl InstContent {
-    pub fn new(ui: &MainWindow, detail: &InstanceDetail, actions: Box<dyn ContentActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        detail: &InstanceDetail,
+        actions: Box<dyn ContentActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             ctl: detail.controller().clone(),
@@ -333,7 +372,11 @@ impl InstContent {
         });
         on!(me, st, on_add_file, |c| {
             if let Some(id) = c.id() {
-                c.actions.add_files(&id, c.filter.get().kind(), &i18n::text(&c.lang(), "contentAddFileFilter"));
+                c.actions.add_files(
+                    &id,
+                    c.filter.get().kind(),
+                    &i18n::text(&c.lang(), "contentAddFileFilter"),
+                );
             }
         });
         on!(me, st, on_update_all, |c| c.update_all());
@@ -345,7 +388,10 @@ impl InstContent {
         detail.on(move |e| {
             let Some(c) = weak.upgrade() else { return };
             match e {
-                DetailEvent::Shown { id, tab: InstanceTab::Content } => c.show(id),
+                DetailEvent::Shown {
+                    id,
+                    tab: InstanceTab::Content,
+                } => c.show(id),
                 DetailEvent::Shown { .. } | DetailEvent::Closed => *c.id.borrow_mut() = None,
                 _ => {}
             }
@@ -458,7 +504,11 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
-        crate::stamp!("listed", "tab=contenido n={}", result.as_ref().map_or(0, Vec::len));
+        crate::stamp!(
+            "listed",
+            "tab=contenido n={}",
+            result.as_ref().map_or(0, Vec::len)
+        );
         match result {
             Ok(list) => {
                 *self.items.borrow_mut() = list;
@@ -528,7 +578,9 @@ impl InstContent {
     fn paint_icon(&self, url: &str, image: Option<Image>) {
         let icons = self.icons.borrow();
         for i in 0..self.rows.row_count() {
-            let Some(mut row) = self.rows.row_data(i) else { continue };
+            let Some(mut row) = self.rows.row_data(i) else {
+                continue;
+            };
             if icons.get(row.key.as_str()).is_some_and(|u| u == url) {
                 row.has_icon = image.is_some();
                 row.icon = image.clone().unwrap_or_default();
@@ -612,7 +664,10 @@ impl InstContent {
     pub fn removed(&self, id: &str, name: &str, result: Result<(), Failure>) {
         match result {
             Ok(()) => {
-                let msg = fill(i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
+                let msg = fill(
+                    i18n::text(&self.lang(), "contentRemoved"),
+                    &[("name", name)],
+                );
                 self.ctl.toast(&msg, false);
             }
             Err(f) => self.toast_error(&f),
@@ -624,12 +679,21 @@ impl InstContent {
 
     /// Resultado de [`ContentActions::update`]: versión nueva (`None` = ya
     /// estaba al día).
-    pub fn updated(&self, id: &str, key: &str, name: &str, result: Result<Option<String>, Failure>) {
+    pub fn updated(
+        &self,
+        id: &str,
+        key: &str,
+        name: &str,
+        result: Result<Option<String>, Failure>,
+    ) {
         self.updating.borrow_mut().remove(key);
         match result {
             Ok(v) => {
                 if let Some(v) = v {
-                    let msg = fill(i18n::text(&self.lang(), "contentUpdated"), &[("name", name), ("version", &v)]);
+                    let msg = fill(
+                        i18n::text(&self.lang(), "contentUpdated"),
+                        &[("name", name), ("version", &v)],
+                    );
                     self.ctl.toast(&msg, false);
                 }
                 if self.is_current(id) {
@@ -647,9 +711,13 @@ impl InstContent {
         self.updating_all.set(false);
         let lang = self.lang();
         if failed == 0 {
-            self.ctl.toast(&plural(&lang, "contentUpdatedAll", ok), false);
+            self.ctl
+                .toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = fill(i18n::text(&lang, "contentUpdatedSome"), &[("ok", &ok.to_string()), ("failed", &failed.to_string())]);
+            let msg = fill(
+                i18n::text(&lang, "contentUpdatedSome"),
+                &[("ok", &ok.to_string()), ("failed", &failed.to_string())],
+            );
             self.ctl.toast(&msg, true);
         }
         if self.is_current(id) {
@@ -666,7 +734,10 @@ impl InstContent {
             Ok((found, missing)) => {
                 let msg = fill(
                     i18n::text(&self.lang(), "contentIdentified"),
-                    &[("found", &found.to_string()), ("missing", &missing.to_string())],
+                    &[
+                        ("found", &found.to_string()),
+                        ("missing", &missing.to_string()),
+                    ],
                 );
                 self.ctl.toast(&msg, false);
                 if self.is_current(id) {
@@ -681,7 +752,12 @@ impl InstContent {
     // --- Acciones ---------------------------------------------------------
 
     fn name_of(&self, key: &str) -> String {
-        self.items.borrow().iter().find(|c| c.key() == key).map(|c| c.name().to_owned()).unwrap_or_default()
+        self.items
+            .borrow()
+            .iter()
+            .find(|c| c.key() == key)
+            .map(|c| c.name().to_owned())
+            .unwrap_or_default()
     }
 
     /// Activa o desactiva al momento y avisa al núcleo (setEnabled).
@@ -689,7 +765,11 @@ impl InstContent {
         let Some(id) = self.id() else { return };
         self.patch_enabled(key, enabled);
         // Si ya hay uno en vuelo, solo se anota: se pedirá al terminar.
-        let busy = self.toggles.borrow_mut().insert((id.clone(), key.to_owned()), enabled).is_some();
+        let busy = self
+            .toggles
+            .borrow_mut()
+            .insert((id.clone(), key.to_owned()), enabled)
+            .is_some();
         if busy {
             return;
         }
@@ -708,7 +788,15 @@ impl InstContent {
         if self.updating_all.get() || self.updating.borrow().contains(key) {
             return;
         }
-        let Some(u) = self.updates.borrow().iter().find(|u| u.key() == key).cloned() else { return };
+        let Some(u) = self
+            .updates
+            .borrow()
+            .iter()
+            .find(|u| u.key() == key)
+            .cloned()
+        else {
+            return;
+        };
         self.updating.borrow_mut().insert(key.to_owned());
         let name = u.project_name.unwrap_or(u.file);
         self.actions.update(&id, key, &name);
@@ -746,7 +834,11 @@ impl InstContent {
     /// Va a la pantalla Contenido (lo pide `CoreContent::browse`).
     /// Pendiente de F4: que esa pantalla reciba la instancia y el tipo.
     pub fn go_browse(&self, id: &str, kind: &str) {
-        tracing::info!(id, kind, "Añadir contenido: pantalla Contenido (F4 la enlazará con la instancia y el tipo)");
+        tracing::info!(
+            id,
+            kind,
+            "Añadir contenido: pantalla Contenido (F4 la enlazará con la instancia y el tipo)"
+        );
         if let Some(ui) = self.ui.upgrade() {
             ui.set_route(Route::Content);
             ui.invoke_route_changed(Route::Content);
@@ -768,7 +860,10 @@ impl InstContent {
         let icons = self.icons.borrow();
         let images = self.images.borrow();
         let updates = self.updates.borrow();
-        let latest: HashMap<String, &str> = updates.iter().map(|u| (u.key(), u.latest.as_str())).collect();
+        let latest: HashMap<String, &str> = updates
+            .iter()
+            .map(|u| (u.key(), u.latest.as_str()))
+            .collect();
         let updating = self.updating.borrow();
         let rows: Vec<ContentRow> = items
             .iter()
@@ -834,7 +929,10 @@ impl ContentActions for CoreContent {
     fn list(&self, id: &str, seq: u64) {
         let (core, id) = (self.0.core.clone(), id.to_owned());
         self.0.rt.spawn(async move {
-            let r = core.list_content(&id).await.map(|v| v.iter().map(Item::from_core).collect::<Vec<_>>());
+            let r = core
+                .list_content(&id)
+                .await
+                .map(|v| v.iter().map(Item::from_core).collect::<Vec<_>>());
             post(move |c| c.listed_seq(&id, seq, r.map_err(|e| fail(c, &e))));
         });
     }
@@ -843,7 +941,10 @@ impl ContentActions for CoreContent {
         let (core, id) = (self.0.core.clone(), id.to_owned());
         self.0.rt.spawn(async move {
             let icons = match core.content_icons(&id).await {
-                Ok(v) => v.into_iter().map(|i| (key(i.kind.as_str(), &i.file), i.icon_url)).collect(),
+                Ok(v) => v
+                    .into_iter()
+                    .map(|i| (key(i.kind.as_str(), &i.file), i.icon_url))
+                    .collect(),
                 Err(e) => {
                     tracing::debug!(error = %e, "sin iconos de contenido");
                     Vec::new()
@@ -869,7 +970,12 @@ impl ContentActions for CoreContent {
         self.0.rt.spawn(async move {
             let r = core.check_content_updates(&id).await.map(|v| {
                 v.into_iter()
-                    .map(|u| Update { kind: u.kind.as_str().into(), file: u.file, project_name: u.project_name, latest: u.latest.version_number })
+                    .map(|u| Update {
+                        kind: u.kind.as_str().into(),
+                        file: u.file,
+                        project_name: u.project_name,
+                        latest: u.latest.version_number,
+                    })
                     .collect::<Vec<_>>()
             });
             post(move |c| c.updates_loaded(&id, r.map_err(|e| fail(c, &e))));
@@ -879,13 +985,21 @@ impl ContentActions for CoreContent {
     fn set_enabled(&self, id: &str, key: &str, enabled: bool) {
         let (core, id, key) = (self.0.core.clone(), id.to_owned(), key.to_owned());
         self.0.rt.spawn(async move {
-            let r = core.set_content_enabled(&id, &key, enabled).await.map(|_| ());
+            let r = core
+                .set_content_enabled(&id, &key, enabled)
+                .await
+                .map(|_| ());
             post(move |c| c.enabled_set(&id, &key, enabled, r.map_err(|e| fail(c, &e))));
         });
     }
 
     fn remove(&self, id: &str, key: &str, name: &str) {
-        let (core, id, key, name) = (self.0.core.clone(), id.to_owned(), key.to_owned(), name.to_owned());
+        let (core, id, key, name) = (
+            self.0.core.clone(),
+            id.to_owned(),
+            key.to_owned(),
+            name.to_owned(),
+        );
         self.0.rt.spawn(async move {
             let r = core.remove_content(&id, &key).await.map(|_| ());
             post(move |c| c.removed(&id, &name, r.map_err(|e| fail(c, &e))));
@@ -893,9 +1007,17 @@ impl ContentActions for CoreContent {
     }
 
     fn update(&self, id: &str, key: &str, name: &str) {
-        let (core, id, key, name) = (self.0.core.clone(), id.to_owned(), key.to_owned(), name.to_owned());
+        let (core, id, key, name) = (
+            self.0.core.clone(),
+            id.to_owned(),
+            key.to_owned(),
+            name.to_owned(),
+        );
         self.0.rt.spawn(async move {
-            let r = core.update_content(&id, &key).await.map(|u| u.map(|u| u.to_version));
+            let r = core
+                .update_content(&id, &key)
+                .await
+                .map(|u| u.map(|u| u.to_version));
             post(move |c| c.updated(&id, &key, &name, r.map_err(|e| fail(c, &e))));
         });
     }
@@ -922,7 +1044,10 @@ impl ContentActions for CoreContent {
     fn identify(&self, id: &str) {
         let (core, id) = (self.0.core.clone(), id.to_owned());
         self.0.rt.spawn(async move {
-            let r = core.identify_content(&id).await.map(|r| (r.identified.len(), r.unmatched.len()));
+            let r = core
+                .identify_content(&id)
+                .await
+                .map(|r| (r.identified.len(), r.unmatched.len()));
             post(move |c| c.identified(&id, r.map_err(|e| fail(c, &e))));
         });
     }
@@ -931,7 +1056,11 @@ impl ContentActions for CoreContent {
         let (core, id, label) = (self.0.core.clone(), id.to_owned(), filter_label.to_owned());
         let kind = kind.and_then(lcore::content::ContentKind::parse);
         self.0.rt.spawn(async move {
-            let Some(files) = rfd::AsyncFileDialog::new().add_filter(label, &["zip", "ZIP", "hshader"]).pick_files().await else {
+            let Some(files) = rfd::AsyncFileDialog::new()
+                .add_filter(label, &["zip", "ZIP", "hshader"])
+                .pick_files()
+                .await
+            else {
                 return;
             };
             let mut added = 0;
@@ -989,14 +1118,27 @@ mod tests {
         let list = vec![
             item("mod", "sodium-fabric.jar", Some("Sodium"), "modrinth"),
             item("mod", "mi-mod.jar", None, "unknown"),
-            item("resourcepack", "Fresh.zip", Some("Fresh Animations"), "modrinth"),
+            item(
+                "resourcepack",
+                "Fresh.zip",
+                Some("Fresh Animations"),
+                "modrinth",
+            ),
             item("shader", "Compl.zip", Some("Complementary"), "modrinth"),
             item("datapack", "mundo/dp.zip", Some("Terralith"), "modrinth"),
         ];
         assert_eq!(counts(&list), [4, 2, 1, 1]);
         assert_eq!(unknown(&list), 1);
-        let names = |f, q| list.iter().filter(|c| matches(c, f, q)).map(|c| c.name().to_owned()).collect::<Vec<_>>();
-        assert_eq!(names(Filter::All, ""), ["Sodium", "mi-mod.jar", "Fresh Animations", "Complementary"]);
+        let names = |f, q| {
+            list.iter()
+                .filter(|c| matches(c, f, q))
+                .map(|c| c.name().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(Filter::All, ""),
+            ["Sodium", "mi-mod.jar", "Fresh Animations", "Complementary"]
+        );
         assert_eq!(names(Filter::Mod, ""), ["Sodium", "mi-mod.jar"]);
         // Busca en el proyecto y en el archivo, sin mayúsculas ni espacios.
         assert_eq!(names(Filter::All, "  FRESH "), ["Fresh Animations"]);
@@ -1016,8 +1158,14 @@ mod tests {
 
     #[test]
     fn plurales_de_los_avisos() {
-        assert_eq!(plural("es", "contentUpdatedAll", 1), "1 archivo actualizado");
-        assert_eq!(plural("es", "contentUpdatedAll", 3), "3 archivos actualizados");
+        assert_eq!(
+            plural("es", "contentUpdatedAll", 1),
+            "1 archivo actualizado"
+        );
+        assert_eq!(
+            plural("es", "contentUpdatedAll", 3),
+            "3 archivos actualizados"
+        );
         assert_eq!(plural("en", "contentUpdatedAll", 2), "2 files updated");
     }
 }

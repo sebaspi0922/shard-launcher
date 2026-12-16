@@ -79,16 +79,27 @@ fn corre(eventos: &[Evento]) -> Result<(), TestCaseError> {
     for (i, e) in eventos.iter().enumerate() {
         match e {
             // Por los callbacks de Slint, como el selector y el campo de búsqueda.
-            Evento::Fuente(s) => ui.global::<ContentState>().invoke_source_changed((*s).into()),
+            Evento::Fuente(s) => ui
+                .global::<ContentState>()
+                .invoke_source_changed((*s).into()),
             Evento::Clave(has) => {
                 keys.state(*has);
                 clave = Some(*has);
             }
             Evento::Tipo(k) => ui.global::<ContentState>().invoke_kind_changed((*k).into()),
-            Evento::Texto(t) => ui.global::<ContentState>().invoke_text_edited(t.as_str().into()),
+            Evento::Texto(t) => ui
+                .global::<ContentState>()
+                .invoke_text_edited(t.as_str().into()),
             Evento::Responder => {
                 let s = content.search_state();
-                content.page(s.generation(), Ok(fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE)));
+                content.page(
+                    s.generation(),
+                    Ok(fixtures::search_page(
+                        &s.filters,
+                        0,
+                        shard_ui::content::PAGE,
+                    )),
+                );
             }
         }
         settle();
@@ -96,16 +107,25 @@ fn corre(eventos: &[Evento]) -> Result<(), TestCaseError> {
         prop_assert!(
             f.source != "curseforge" || clave == Some(true),
             "tras {:?} (paso {}) la fuente es CurseForge con clave {:?}",
-            e, i, clave
+            e,
+            i,
+            clave
         );
         for pedido in rec.take().into_iter().filter(|x| x.starts_with("search ")) {
             prop_assert!(
                 !pedido.starts_with("search curseforge") || clave == Some(true),
                 "tras {:?} (paso {}) se busca sin clave: {}",
-                e, i, pedido
+                e,
+                i,
+                pedido
             );
         }
-        prop_assert_eq!(selector(&ui), usize::from(clave == Some(true)), "selector de fuentes tras {:?}", e);
+        prop_assert_eq!(
+            selector(&ui),
+            usize::from(clave == Some(true)),
+            "selector de fuentes tras {:?}",
+            e
+        );
     }
     Ok(())
 }
@@ -122,11 +142,30 @@ fn curseforge_solo_con_clave_sea_cual_sea_el_orden() {
     .unwrap();
     // Los casos que el azar no siempre alcanza con pocas secuencias: elegir
     // CurseForge con clave y luego quitarla, y elegirlo sin clave.
-    corre(&[Evento::Clave(true), Evento::Fuente("curseforge"), Evento::Responder, Evento::Clave(false), Evento::Responder])
-        .unwrap();
-    corre(&[Evento::Fuente("curseforge"), Evento::Clave(true), Evento::Fuente("curseforge"), Evento::Clave(false)]).unwrap();
-    let config = Config { cases: 8, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() };
+    corre(&[
+        Evento::Clave(true),
+        Evento::Fuente("curseforge"),
+        Evento::Responder,
+        Evento::Clave(false),
+        Evento::Responder,
+    ])
+    .unwrap();
+    corre(&[
+        Evento::Fuente("curseforge"),
+        Evento::Clave(true),
+        Evento::Fuente("curseforge"),
+        Evento::Clave(false),
+    ])
+    .unwrap();
+    let config = Config {
+        cases: 8,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    };
     TestRunner::new(config)
-        .run(&prop::collection::vec(evento(), 1..12), |eventos| corre(&eventos))
+        .run(&prop::collection::vec(evento(), 1..12), |eventos| {
+            corre(&eventos)
+        })
         .unwrap();
 }

@@ -28,7 +28,11 @@ pub struct Pixels {
 
 impl Pixels {
     pub fn image(&self) -> Image {
-        Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&self.px, self.w as u32, self.h as u32))
+        Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            &self.px,
+            self.w as u32,
+            self.h as u32,
+        ))
     }
 }
 
@@ -46,7 +50,9 @@ fn box_sizes(sigma: f64) -> [usize; 3] {
         wl -= 1;
     }
     let wu = wl + 2;
-    let m = ((12.0 * sigma * sigma - n * (wl * wl) as f64 - 4.0 * n * wl as f64 - 3.0 * n) / (-4.0 * wl as f64 - 4.0)).round() as i64;
+    let m = ((12.0 * sigma * sigma - n * (wl * wl) as f64 - 4.0 * n * wl as f64 - 3.0 * n)
+        / (-4.0 * wl as f64 - 4.0))
+        .round() as i64;
     let mut out = [0; 3];
     for (i, o) in out.iter_mut().enumerate() {
         *o = (if (i as i64) < m { wl } else { wu }).max(1) as usize;
@@ -70,7 +76,11 @@ fn box_fila(src: &[f32], dst: &mut [f32], radius: usize) {
         }
     }
     // Donde ni el que entra ni el que sale necesitan recorte: `a..b`.
-    let (a, b) = if w > 2 * radius + 1 { (radius, w - radius - 1) } else { (w, w) };
+    let (a, b) = if w > 2 * radius + 1 {
+        (radius, w - radius - 1)
+    } else {
+        (w, w)
+    };
     let borde = |x: usize, acc: &mut [f32; 3], out: &mut [f32]| {
         let (hi, lo) = ((x + radius + 1).min(w - 1), x.saturating_sub(radius));
         for c in 0..3 {
@@ -84,7 +94,13 @@ fn box_fila(src: &[f32], dst: &mut [f32], radius: usize) {
     if a < b {
         let sale = src[(a - radius) * 3..].as_chunks::<3>().0.iter();
         let entra = src[(a + radius + 1) * 3..].as_chunks::<3>().0.iter();
-        for ((o, e), s) in dst[a * 3..b * 3].as_chunks_mut::<3>().0.iter_mut().zip(entra).zip(sale) {
+        for ((o, e), s) in dst[a * 3..b * 3]
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(entra)
+            .zip(sale)
+        {
             for c in 0..3 {
                 o[c] = acc[c] * norm;
                 acc[c] += e[c] - s[c];
@@ -105,7 +121,10 @@ fn box_columnas(src: &[&mut [f32]], dst: &mut [&mut [f32]], radius: usize) {
     let norm = 1.0 / (2 * radius + 1) as f32;
     let mut acc = vec![0f32; src[0].len()];
     for i in 0..=2 * radius {
-        for (a, v) in acc.iter_mut().zip(src[i.saturating_sub(radius).min(h - 1)].iter()) {
+        for (a, v) in acc
+            .iter_mut()
+            .zip(src[i.saturating_sub(radius).min(h - 1)].iter())
+        {
             *a += v;
         }
     }
@@ -123,8 +142,17 @@ fn box_columnas(src: &[&mut [f32]], dst: &mut [&mut [f32]], radius: usize) {
 /// ancho `w`, fila a fila (cada una cabe en la caché): `a` y `b` son
 /// búferes de trabajo de las mismas filas; el resultado queda en `b`.
 fn filas_horizontales(px: &[u8], a: &mut [f32], b: &mut [f32], w: usize, radios: [usize; 3]) {
-    for ((px, a), b) in px.chunks_exact(w * 4).zip(a.chunks_exact_mut(w * 3)).zip(b.chunks_exact_mut(w * 3)) {
-        for (c, a) in px.as_chunks::<4>().0.iter().zip(a.as_chunks_mut::<3>().0.iter_mut()) {
+    for ((px, a), b) in px
+        .chunks_exact(w * 4)
+        .zip(a.chunks_exact_mut(w * 3))
+        .zip(b.chunks_exact_mut(w * 3))
+    {
+        for (c, a) in px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(a.as_chunks_mut::<3>().0.iter_mut())
+        {
             a.copy_from_slice(&[c[0] as f32, c[1] as f32, c[2] as f32]);
         }
         box_fila(a, b, radios[0]);
@@ -136,12 +164,22 @@ fn filas_horizontales(px: &[u8], a: &mut [f32], b: &mut [f32], w: usize, radios:
 /// Las tres pasadas verticales de una franja de columnas, que parten de `b`,
 /// y el paso de vuelta a bytes en `px`. Las columnas no dependen unas de
 /// otras, así que cada franja va por su cuenta. El resultado queda en `px`.
-fn franja_vertical(b: &mut [&mut [f32]], a: &mut [&mut [f32]], px: &mut [&mut [u8]], radios: [usize; 3]) {
+fn franja_vertical(
+    b: &mut [&mut [f32]],
+    a: &mut [&mut [f32]],
+    px: &mut [&mut [u8]],
+    radios: [usize; 3],
+) {
     box_columnas(b, a, radios[0]);
     box_columnas(a, b, radios[1]);
     box_columnas(b, a, radios[2]);
     for (a, px) in a.iter().zip(px.iter_mut()) {
-        for (c, a) in px.as_chunks_mut::<4>().0.iter_mut().zip(a.as_chunks::<3>().0.iter()) {
+        for (c, a) in px
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(a.as_chunks::<3>().0.iter())
+        {
             for k in 0..3 {
                 c[k] = a[k].round().clamp(0.0, 255.0) as u8;
             }
@@ -152,7 +190,13 @@ fn franja_vertical(b: &mut [&mut [f32]], a: &mut [&mut [f32]], px: &mut [&mut [u
 
 /// Parte las filas (de `w` píxeles de `n` elementos) de `buf` en `franjas`
 /// franjas de `ancho` píxeles: para cada una, su trozo de cada fila.
-fn en_franjas<T>(buf: &mut [T], w: usize, n: usize, franjas: usize, ancho: usize) -> Vec<Vec<&mut [T]>> {
+fn en_franjas<T>(
+    buf: &mut [T],
+    w: usize,
+    n: usize,
+    franjas: usize,
+    ancho: usize,
+) -> Vec<Vec<&mut [T]>> {
     let mut trozos: Vec<Vec<&mut [T]>> = (0..franjas).map(|_| Vec::new()).collect();
     for fila in buf.chunks_exact_mut(w * n) {
         let mut resto = fila;
@@ -171,7 +215,11 @@ fn hilos_para(w: usize, h: usize) -> usize {
     if w * h < 1 << 16 {
         return 1;
     }
-    std::thread::available_parallelism().map_or(1, |n| n.get()).min(h / 8).min(w / 8).max(1)
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(h / 8)
+        .min(w / 8)
+        .max(1)
 }
 
 /// Desenfoque gaussiano (aprox. de tres cajas) de una imagen opaca.
@@ -196,7 +244,10 @@ fn blur_con_hilos(p: &mut Pixels, sigma: f64, hilos: usize) {
     // Horizontal: las filas son independientes; cada hilo, un grupo de filas.
     let filas = h.div_ceil(hilos);
     std::thread::scope(|sc| {
-        let trozos = p.px.chunks(filas * w * 4).zip(a.chunks_mut(filas * w * 3)).zip(b.chunks_mut(filas * w * 3));
+        let trozos =
+            p.px.chunks(filas * w * 4)
+                .zip(a.chunks_mut(filas * w * 3))
+                .zip(b.chunks_mut(filas * w * 3));
         for ((px, a), b) in trozos {
             if hilos == 1 {
                 filas_horizontales(px, a, b, w, radios);
@@ -234,23 +285,46 @@ pub fn landscape(w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
         // Bajo el paisaje hay un fondo opaco: la viñeta ya va mezclada.
         p[3] = 255;
     }
-    let mut p = Pixels { w: cv.w, h: cv.h, px };
+    let mut p = Pixels {
+        w: cv.w,
+        h: cv.h,
+        px,
+    };
     blur(&mut p, sigma * scale);
     p
 }
 
 /// Imagen propia recortada para cubrir la ventana (`BoxFit.cover`) y
 /// desenfocada.
-pub fn photo(path: &Path, w: f64, h: f64, scale: f64, sigma: f64) -> Result<Pixels, image::ImageError> {
-    let img = image::ImageReader::open(path)?.with_guessed_format()?.decode()?.to_rgba8();
+pub fn photo(
+    path: &Path,
+    w: f64,
+    h: f64,
+    scale: f64,
+    sigma: f64,
+) -> Result<Pixels, image::ImageError> {
+    let img = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .decode()?
+        .to_rgba8();
     let (pw, ph) = (physical(w, scale) as u32, physical(h, scale) as u32);
     let (iw, ih) = (img.width() as f64, img.height() as f64);
     let k = (pw as f64 / iw).max(ph as f64 / ih);
-    let (cw, ch) = ((pw as f64 / k).round().max(1.0) as u32, (ph as f64 / k).round().max(1.0) as u32);
-    let (cx, cy) = ((img.width().saturating_sub(cw)) / 2, (img.height().saturating_sub(ch)) / 2);
+    let (cw, ch) = (
+        (pw as f64 / k).round().max(1.0) as u32,
+        (ph as f64 / k).round().max(1.0) as u32,
+    );
+    let (cx, cy) = (
+        (img.width().saturating_sub(cw)) / 2,
+        (img.height().saturating_sub(ch)) / 2,
+    );
     let crop = image::imageops::crop_imm(&img, cx, cy, cw.min(img.width()), ch.min(img.height()));
     let out = image::imageops::resize(&*crop, pw, ph, image::imageops::FilterType::Triangle);
-    let mut p = Pixels { w: pw as usize, h: ph as usize, px: out.into_raw() };
+    let mut p = Pixels {
+        w: pw as usize,
+        h: ph as usize,
+        px: out.into_raw(),
+    };
     // Lo transparente se ve sobre el fondo profundo (aquí, negro).
     for c in p.px.as_chunks_mut::<4>().0.iter_mut() {
         let a = c[3] as u32;
@@ -265,7 +339,12 @@ pub fn photo(path: &Path, w: f64, h: f64, scale: f64, sigma: f64) -> Result<Pixe
 
 /// Color de 0–255 + alfa 0–1 de un ARGB.
 fn rgba(argb: u32) -> [f64; 4] {
-    [((argb >> 16) & 0xff) as f64, ((argb >> 8) & 0xff) as f64, (argb & 0xff) as f64, ((argb >> 24) & 0xff) as f64 / 255.0]
+    [
+        ((argb >> 16) & 0xff) as f64,
+        ((argb >> 8) & 0xff) as f64,
+        (argb & 0xff) as f64,
+        ((argb >> 24) & 0xff) as f64 / 255.0,
+    ]
 }
 
 /// Mezcla `src` (alfa `a`) sobre `dst` opaco.
@@ -290,7 +369,11 @@ struct Radial {
 impl Radial {
     fn sample(&self, x: f64, y: f64) -> ([f64; 3], f64) {
         let t = (((x - self.cx).powi(2) + (y - self.cy).powi(2)).sqrt() / self.r).min(1.0);
-        let c = if self.to_black { self.color.map(|v| v * (1.0 - t)) } else { self.color };
+        let c = if self.to_black {
+            self.color.map(|v| v * (1.0 - t))
+        } else {
+            self.color
+        };
         (c, self.a0 * (1.0 - t))
     }
 }
@@ -306,7 +389,12 @@ fn paint(w: usize, h: usize, base: u32, layers: &[Radial]) -> Pixels {
                 let (s, a) = l.sample(fx, fy);
                 over(&mut c, s, a);
             }
-            px.extend_from_slice(&[c[0].round() as u8, c[1].round() as u8, c[2].round() as u8, 255]);
+            px.extend_from_slice(&[
+                c[0].round() as u8,
+                c[1].round() as u8,
+                c[2].round() as u8,
+                255,
+            ]);
         }
     }
     Pixels { w, h, px }
@@ -328,8 +416,22 @@ pub fn aurora(glow: u32, deep: u32, w: f64, h: f64, scale: f64) -> Pixels {
         ph,
         deep,
         &[
-            Radial { cx: c1x, cy: c1y, r: 1.25 * short, color: [g[0], g[1], g[2]], a0: 0.20, to_black: true },
-            Radial { cx: c2x, cy: c2y, r: 1.1 * short, color: [g2[0], g2[1], g2[2]], a0: 0.10, to_black: true },
+            Radial {
+                cx: c1x,
+                cy: c1y,
+                r: 1.25 * short,
+                color: [g[0], g[1], g[2]],
+                a0: 0.20,
+                to_black: true,
+            },
+            Radial {
+                cx: c2x,
+                cy: c2y,
+                r: 1.1 * short,
+                color: [g2[0], g2[1], g2[2]],
+                a0: 0.10,
+                to_black: true,
+            },
         ],
     )
 }
@@ -348,7 +450,14 @@ pub fn sebaspi_base(accent: u32, w: f64, h: f64, scale: f64) -> Pixels {
         pw,
         ph,
         0xFF000000,
-        &[Radial { cx: cx * scale, cy: cy * scale, r: r * 1.6 * scale, color: [a[0], a[1], a[2]], a0: 0.10, to_black: false }],
+        &[Radial {
+            cx: cx * scale,
+            cy: cy * scale,
+            r: r * 1.6 * scale,
+            color: [a[0], a[1], a[2]],
+            a0: 0.10,
+            to_black: false,
+        }],
     )
 }
 
@@ -488,7 +597,12 @@ impl Sphere {
         // (medido con TextPainter: alto 14, línea base 10,8636).
         let rounded = block.round();
         let baseline = asc / (asc + desc) * block + (rounded - block);
-        let adv = RAMP.iter().map(|c| font.h_advance_unscaled(font.glyph_id(*c))).fold(0f32, f32::max) / upm * FONT_PX;
+        let adv = RAMP
+            .iter()
+            .map(|c| font.h_advance_unscaled(font.glyph_id(*c)))
+            .fold(0f32, f32::max)
+            / upm
+            * FONT_PX;
         Self {
             font,
             cell: (adv as f64, rounded as f64),
@@ -514,7 +628,10 @@ impl Sphere {
         let w = ((cw * RAMP.len() as f64 + 2.0) * scale).ceil() as usize;
         let h = (ch * scale).ceil() as usize;
         let mut cov = vec![0f32; w * h];
-        let px = self.font.pt_to_px_scale(FONT_PX * scale as f32 * 72.0 / 96.0).unwrap_or(PxScale::from(FONT_PX));
+        let px = self
+            .font
+            .pt_to_px_scale(FONT_PX * scale as f32 * 72.0 / 96.0)
+            .unwrap_or(PxScale::from(FONT_PX));
         for (i, c) in RAMP.iter().enumerate() {
             let origin = point((i as f64 * cw * scale) as f32, self.baseline * scale as f32);
             let g = self.font.glyph_id(*c).with_scale_and_position(px, origin);
@@ -539,7 +656,14 @@ impl Sphere {
                 }
             }
         }
-        self.atlas = Some(Atlas { scale, w, h, cov, col_ink, row_ink });
+        self.atlas = Some(Atlas {
+            scale,
+            w,
+            h,
+            cov,
+            col_ink,
+            row_ink,
+        });
     }
 
     /// Calcula las celdas de la esfera para una ventana `w`×`h` lógica si el
@@ -577,7 +701,10 @@ impl Sphere {
                 // Celda en píxeles físicos de la capa.
                 let (gx, gy) = ((x - cw / 2.0 - ox) * scale, (y - ch / 2.0 - oy) * scale);
                 let (x0, y0) = (gx.floor() as i64, gy.floor() as i64);
-                let (x1, y1) = ((gx + cw * scale).ceil() as i64, (gy + ch * scale).ceil() as i64);
+                let (x1, y1) = (
+                    (gx + cw * scale).ceil() as i64,
+                    (gy + ch * scale).ceil() as i64,
+                );
                 cells.push(Cell {
                     gx,
                     gy,
@@ -586,21 +713,35 @@ impl Sphere {
                     y0: y0.max(0),
                     y1: y1.min(ph as i64),
                     lit: 0.12 + 0.88 * diffuse,
-                    band: if (lat * 16.0).sin().abs() < 0.14 { 0.55 } else { 1.0 },
+                    band: if (lat * 16.0).sin().abs() < 0.14 {
+                        0.55
+                    } else {
+                        1.0
+                    },
                     lon0: nx.atan2(nz),
                     cos2: (lat * 2.0).cos(),
                     lat5: lat * 5.0,
                 });
             }
         }
-        self.layout = Some(Layout { key, ox, oy, pw, ph, cells });
+        self.layout = Some(Layout {
+            key,
+            ox,
+            oy,
+            pw,
+            ph,
+            cells,
+        });
     }
 
     /// Fotograma en `t` segundos de giro para una ventana `w`×`h` lógica.
     pub fn frame(&mut self, t: f64, w: f64, h: f64, scale: f64, accent: u32) -> SphereFrame {
         self.ensure_atlas(scale);
         self.ensure_layout(w, h, scale);
-        let (atlas, layout) = (self.atlas.as_ref().expect("atlas"), self.layout.as_ref().expect("capa"));
+        let (atlas, layout) = (
+            self.atlas.as_ref().expect("atlas"),
+            self.layout.as_ref().expect("capa"),
+        );
         let (cw, _) = self.cell;
         let theta = t * 2.0 * std::f64::consts::PI / TURN_S;
         let (pw, ph) = (layout.pw, layout.ph);
@@ -672,7 +813,11 @@ impl Sphere {
                 }
             }
         }
-        let frame = SphereFrame { pixels: buf.clone(), x: layout.ox, y: layout.oy };
+        let frame = SphereFrame {
+            pixels: buf.clone(),
+            x: layout.ox,
+            y: layout.oy,
+        };
         self.layers[self.turn] = Some(buf);
         self.turn ^= 1;
         frame
@@ -693,13 +838,26 @@ mod tests {
 
     #[test]
     fn desenfocar_conserva_un_color_liso_y_reparte_un_borde() {
-        let mut p = Pixels { w: 40, h: 10, px: [10u8, 200, 30, 255].repeat(400) };
+        let mut p = Pixels {
+            w: 40,
+            h: 10,
+            px: [10u8, 200, 30, 255].repeat(400),
+        };
         blur(&mut p, 4.0);
-        assert!(p.px.as_chunks::<4>().0.iter().all(|c| *c == [10, 200, 30, 255]));
+        assert!(
+            p.px.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|c| *c == [10, 200, 30, 255])
+        );
         let mut px = Vec::new();
         for _ in 0..10 {
             for x in 0..40 {
-                px.extend_from_slice(&if x < 20 { [0, 0, 0, 255] } else { [255, 255, 255, 255] });
+                px.extend_from_slice(&if x < 20 {
+                    [0, 0, 0, 255]
+                } else {
+                    [255, 255, 255, 255]
+                });
             }
         }
         let mut p = Pixels { w: 40, h: 10, px };
@@ -707,7 +865,10 @@ mod tests {
         let row: Vec<u8> = (0..40).map(|x| p.px[(5 * 40 + x) * 4]).collect();
         assert_eq!(row[0], 0);
         assert_eq!(row[39], 255);
-        assert!((100..156).contains(&row[19]) || (100..156).contains(&row[20]), "{row:?}");
+        assert!(
+            (100..156).contains(&row[19]) || (100..156).contains(&row[20]),
+            "{row:?}"
+        );
         assert!(row.windows(2).all(|w| w[0] <= w[1]));
     }
 
@@ -755,7 +916,12 @@ mod tests {
             return;
         }
         let (w, h) = (p.w, p.h);
-        let mut a: Vec<f32> = p.px.as_chunks::<4>().0.iter().flat_map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
+        let mut a: Vec<f32> =
+            p.px.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|c| [c[0] as f32, c[1] as f32, c[2] as f32])
+                .collect();
         let mut b = vec![0f32; a.len()];
         let sizes = box_sizes(sigma);
         for s in sizes {
@@ -779,15 +945,33 @@ mod tests {
 
     /// La foto de antes (con la copia del recorte) y el desenfoque viejo.
     fn photo_de_referencia(path: &Path, w: f64, h: f64, scale: f64, sigma: f64) -> Pixels {
-        let img = image::ImageReader::open(path).unwrap().with_guessed_format().unwrap().decode().unwrap().to_rgba8();
+        let img = image::ImageReader::open(path)
+            .unwrap()
+            .with_guessed_format()
+            .unwrap()
+            .decode()
+            .unwrap()
+            .to_rgba8();
         let (pw, ph) = (physical(w, scale) as u32, physical(h, scale) as u32);
         let (iw, ih) = (img.width() as f64, img.height() as f64);
         let k = (pw as f64 / iw).max(ph as f64 / ih);
-        let (cw, ch) = ((pw as f64 / k).round().max(1.0) as u32, (ph as f64 / k).round().max(1.0) as u32);
-        let (cx, cy) = ((img.width().saturating_sub(cw)) / 2, (img.height().saturating_sub(ch)) / 2);
-        let crop = image::imageops::crop_imm(&img, cx, cy, cw.min(img.width()), ch.min(img.height())).to_image();
+        let (cw, ch) = (
+            (pw as f64 / k).round().max(1.0) as u32,
+            (ph as f64 / k).round().max(1.0) as u32,
+        );
+        let (cx, cy) = (
+            (img.width().saturating_sub(cw)) / 2,
+            (img.height().saturating_sub(ch)) / 2,
+        );
+        let crop =
+            image::imageops::crop_imm(&img, cx, cy, cw.min(img.width()), ch.min(img.height()))
+                .to_image();
         let out = image::imageops::resize(&crop, pw, ph, image::imageops::FilterType::Triangle);
-        let mut p = Pixels { w: pw as usize, h: ph as usize, px: out.into_raw() };
+        let mut p = Pixels {
+            w: pw as usize,
+            h: ph as usize,
+            px: out.into_raw(),
+        };
         for c in p.px.as_chunks_mut::<4>().0.iter_mut() {
             let a = c[3] as u32;
             for v in &mut c[..3] {
@@ -851,9 +1035,20 @@ mod tests {
     fn el_desenfoque_publico_es_el_viejo_en_imagenes_grandes() {
         // Por encima del umbral de hilos y con radios mayores que la imagen
         // en una dimensión (la caja no cabe y se recorta por los dos lados).
-        for (w, h, sigma) in [(400, 300, 24.0), (700, 40, 30.0), (30, 700, 30.0), (1, 500, 5.0), (500, 1, 5.0), (301, 223, 9.5)] {
+        for (w, h, sigma) in [
+            (400, 300, 24.0),
+            (700, 40, 30.0),
+            (30, 700, 30.0),
+            (1, 500, 5.0),
+            (500, 1, 5.0),
+            (301, 223, 9.5),
+        ] {
             let base = pixeles_al_azar(w, h, (w * 31 + h) as u64);
-            let mut viejo = Pixels { w, h, px: base.px.clone() };
+            let mut viejo = Pixels {
+                w,
+                h,
+                px: base.px.clone(),
+            };
             blur_viejo(&mut viejo, sigma);
             let mut nuevo = Pixels { w, h, px: base.px };
             blur(&mut nuevo, sigma);
@@ -865,15 +1060,28 @@ mod tests {
     fn la_foto_es_la_de_antes_al_bit() {
         let dir = tempfile::tempdir().unwrap();
         // Varias formas de imagen: más ancha, más alta y menor que la ventana.
-        for (i, (iw, ih)) in [(640u32, 360u32), (200, 500), (50, 40)].into_iter().enumerate() {
+        for (i, (iw, ih)) in [(640u32, 360u32), (200, 500), (50, 40)]
+            .into_iter()
+            .enumerate()
+        {
             let img = pixeles_al_azar(iw as usize, ih as usize, 7 + i as u64);
             let ruta = dir.path().join(format!("foto{i}.png"));
-            image::RgbaImage::from_raw(iw, ih, img.px).unwrap().save(&ruta).unwrap();
-            for (w, h, scale, sigma) in [(320.0, 200.0, 1.0, 6.0), (150.0, 220.0, 1.5, 3.0), (400.0, 120.0, 1.0, 0.0)] {
+            image::RgbaImage::from_raw(iw, ih, img.px)
+                .unwrap()
+                .save(&ruta)
+                .unwrap();
+            for (w, h, scale, sigma) in [
+                (320.0, 200.0, 1.0, 6.0),
+                (150.0, 220.0, 1.5, 3.0),
+                (400.0, 120.0, 1.0, 0.0),
+            ] {
                 let viejo = photo_de_referencia(&ruta, w, h, scale, sigma);
                 let nuevo = photo(&ruta, w, h, scale, sigma).unwrap();
                 assert_eq!((viejo.w, viejo.h), (nuevo.w, nuevo.h));
-                assert!(viejo.px == nuevo.px, "{iw}x{ih} en {w}x{h} a {scale}x σ={sigma}");
+                assert!(
+                    viejo.px == nuevo.px,
+                    "{iw}x{ih} en {w}x{h} a {scale}x σ={sigma}"
+                );
             }
         }
     }
@@ -892,19 +1100,37 @@ mod tests {
         let mut s = Sphere::new();
         let a = s.frame(0.0, 1280.0, 800.0, 1.0, 0xFFF1C40F);
         let b = s.frame(10.0, 1280.0, 800.0, 1.0, 0xFFF1C40F);
-        let lit = a.bytes().as_chunks::<4>().0.iter().filter(|c| c[3] > 0).count();
+        let lit = a
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|c| c[3] > 0)
+            .count();
         assert!(lit > 10_000, "{lit}");
         assert_ne!(a.bytes(), b.bytes());
         // Centrada en (0,70 w, 0,53 h).
         let (r, cx, cy) = sphere_geometry(1280.0, 800.0);
-        assert!((a.x + a.width() as f64 / 2.0 - cx).abs() < 8.0 && (a.y + a.height() as f64 / 2.0 - cy).abs() < 10.0, "{} {}", a.x, a.y);
+        assert!(
+            (a.x + a.width() as f64 / 2.0 - cx).abs() < 8.0
+                && (a.y + a.height() as f64 / 2.0 - cy).abs() < 10.0,
+            "{} {}",
+            a.x,
+            a.y
+        );
         assert!(a.width() as f64 >= 2.0 * r);
     }
 
-
     /// El pintado de antes de cachear la geometría y reutilizar los búferes,
     /// tal cual: referencia para comprobar que los fotogramas no cambian.
-    fn frame_de_referencia(s: &mut Sphere, t: f64, w: f64, h: f64, scale: f64, accent: u32) -> (usize, usize, f64, f64, Vec<u8>) {
+    fn frame_de_referencia(
+        s: &mut Sphere,
+        t: f64,
+        w: f64,
+        h: f64,
+        scale: f64,
+        accent: u32,
+    ) -> (usize, usize, f64, f64, Vec<u8>) {
         let (r, cx, cy) = sphere_geometry(w, h);
         let (cw, ch) = s.cell;
         let theta = t * 2.0 * std::f64::consts::PI / TURN_S;
@@ -926,7 +1152,11 @@ mod tests {
             let (x0, y0) = (fx.floor(), fy.floor());
             let (tx, ty) = ((fx - x0) as f32, (fy - y0) as f32);
             let at = |x: f64, y: f64| -> f32 {
-                if x < 0.0 || y < 0.0 || x as usize >= aw || y as usize >= ah { 0.0 } else { atlas[y as usize * aw + x as usize] }
+                if x < 0.0 || y < 0.0 || x as usize >= aw || y as usize >= ah {
+                    0.0
+                } else {
+                    atlas[y as usize * aw + x as usize]
+                }
             };
             let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;
             let bot = at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx;
@@ -946,8 +1176,14 @@ mod tests {
                 let lon = nx.atan2(nz) + theta;
                 let lat = ny.asin();
                 let diffuse = (nx * lx + ny * ly + nz * lz).max(0.0);
-                let tex = 0.5 + 0.35 * (lon * 3.0).sin() * (lat * 2.0).cos() + 0.15 * (lon * 7.0 + lat * 5.0).sin();
-                let band = if (lat * 16.0).sin().abs() < 0.14 { 0.55 } else { 1.0 };
+                let tex = 0.5
+                    + 0.35 * (lon * 3.0).sin() * (lat * 2.0).cos()
+                    + 0.15 * (lon * 7.0 + lat * 5.0).sin();
+                let band = if (lat * 16.0).sin().abs() < 0.14 {
+                    0.55
+                } else {
+                    1.0
+                };
                 let v = ((0.12 + 0.88 * diffuse) * (0.4 + 0.6 * tex) * band).clamp(0.0, 1.0);
                 let idx = (v * (RAMP.len() as f64 - 0.01)).floor() as usize;
                 if idx == 0 {
@@ -957,7 +1193,10 @@ mod tests {
                 let (gx, gy) = ((x - cw / 2.0 - ox) * scale, (y - ch / 2.0 - oy) * scale);
                 let src = idx as f64 * cw * scale;
                 let (x0, y0) = (gx.floor() as i64, gy.floor() as i64);
-                let (x1, y1) = ((gx + cw * scale).ceil() as i64, (gy + ch * scale).ceil() as i64);
+                let (x1, y1) = (
+                    (gx + cw * scale).ceil() as i64,
+                    (gy + ch * scale).ceil() as i64,
+                );
                 for py in y0.max(0)..y1.min(ph as i64) {
                     for pxx in x0.max(0)..x1.min(pw as i64) {
                         let c = sample(src + pxx as f64 + 0.5 - gx, py as f64 + 0.5 - gy);
@@ -999,7 +1238,8 @@ mod tests {
         for ronda in 0..2 {
             for (t, w, h, escala, acento) in casos {
                 let f = esfera.frame(t, w, h, escala, acento);
-                let (pw, ph, x, y, px) = frame_de_referencia(&mut referencia, t, w, h, escala, acento);
+                let (pw, ph, x, y, px) =
+                    frame_de_referencia(&mut referencia, t, w, h, escala, acento);
                 let donde = format!("ronda {ronda}, t={t} {w}x{h} @{escala}");
                 assert_eq!((f.width(), f.height(), f.x, f.y), (pw, ph, x, y), "{donde}");
                 assert!(f.bytes() == px, "{donde}: los píxeles cambiaron");

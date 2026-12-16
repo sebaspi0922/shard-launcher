@@ -31,7 +31,11 @@ fn a_mano(data: &std::path::Path, carpeta: &str) -> bool {
 #[test]
 fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -39,9 +43,17 @@ fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
     if !a_mano(dir.path(), "mundo") {
         return; // Disco que no distingue mayúsculas: no caben las dos.
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
-        .block_on(Core::open(Options { data_dir: Some(dir.path().to_path_buf()), offline: true, ..Default::default() }))
+        .block_on(Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            offline: true,
+            ..Default::default()
+        }))
         .unwrap();
     let backend = Backend::new(core, rt.handle().clone());
     let ui = MainWindow::new().unwrap();
@@ -52,7 +64,9 @@ fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
     ui.show().unwrap();
     backend.load();
     let w = ui.as_weak();
-    wait_hasta("las dos instancias", 20, move || w.unwrap().global::<shard_ui::InstancesState>().get_total() == 2);
+    wait_hasta("las dos instancias", 20, move || {
+        w.unwrap().global::<shard_ui::InstancesState>().get_total() == 2
+    });
     let w = ui.as_weak();
     wait_hasta("aviso", 20, move || w.unwrap().get_toast_shown());
     let aviso = ui.get_toast_message().to_string();
@@ -65,5 +79,8 @@ fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
     ctl.set_instances_read(0, Vec::new(), viejos);
     assert_eq!(ui.global::<shard_ui::InstancesState>().get_total(), 2);
     let aviso = ui.get_toast_message().to_string();
-    assert!(aviso.contains("Mundo / mundo") && !aviso.contains("Otra"), "{aviso}");
+    assert!(
+        aviso.contains("Mundo / mundo") && !aviso.contains("Otra"),
+        "{aviso}"
+    );
 }

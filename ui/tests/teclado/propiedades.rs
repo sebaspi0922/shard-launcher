@@ -2458,7 +2458,8 @@ fn selector_del_heroe() {
         |(n, con_clic, secuencia)| {
             let abrir = |a: &App| -> Result<(), String> {
                 if con_clic {
-                    let centro = centro_del_selector(&a.ui).ok_or("no hay botón «Cambiar instancia»")?;
+                    let centro =
+                        centro_del_selector(&a.ui).ok_or("no hay botón «Cambiar instancia»")?;
                     clic_en(&a.ui, centro);
                 } else {
                     tab_hasta(&a.ui, 80, |f| f.id == "hero-picker-btn")
@@ -2469,7 +2470,8 @@ fn selector_del_heroe() {
             };
             let nuevo = || {
                 let a = app(Route::Home);
-                a.ctl.set_instances(fixtures::sample_instances()[..n].to_vec());
+                a.ctl
+                    .set_instances(fixtures::sample_instances()[..n].to_vec());
                 settle();
                 a
             };
@@ -2485,8 +2487,14 @@ fn selector_del_heroe() {
             }
             let filas = a.ui.global::<shard_ui::HomeState>().get_picker();
             let total = filas.row_count();
-            let nombre = |k: usize| filas.row_data(k).map(|f| f.name.to_string()).unwrap_or_default();
-            let foco = teclado::focused(&a.ui).ok_or(format!("con {como} el selector se abre sin foco"))?;
+            let nombre = |k: usize| {
+                filas
+                    .row_data(k)
+                    .map(|f| f.name.to_string())
+                    .unwrap_or_default()
+            };
+            let foco = teclado::focused(&a.ui)
+                .ok_or(format!("con {como} el selector se abre sin foco"))?;
             if foco.id != "picker-item" || foco.etiqueta != nombre(0) {
                 return Err(format!(
                     "con {como} el foco no está en la primera fila «{}»: {foco}",
@@ -2512,10 +2520,17 @@ fn selector_del_heroe() {
                 }
             }
             // Intro elige la fila con el foco.
-            let esperado = filas.row_data(k).map(|f| f.id.to_string()).unwrap_or_default();
+            let esperado = filas
+                .row_data(k)
+                .map(|f| f.id.to_string())
+                .unwrap_or_default();
             teclado::enter(&a.ui);
             settle();
-            let heroe = a.ui.global::<shard_ui::HomeState>().get_hero().id.to_string();
+            let heroe =
+                a.ui.global::<shard_ui::HomeState>()
+                    .get_hero()
+                    .id
+                    .to_string();
             if heroe != esperado {
                 return Err(format!(
                     "Intro en la fila {k} dejó de héroe a «{heroe}» y se esperaba «{esperado}»"

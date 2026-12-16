@@ -11,7 +11,15 @@ use crate::inst_content::{ContentActions, ICON_PX, InstContent, Item, Update, de
 pub const ICON_BASE: &str = "https://cdn.modrinth.com/data/test/";
 
 /// `_c(...)`: `kb` en KiB; sin fuente conocida, sin proyecto.
-fn c(kind: &str, file: &str, source: &str, name: Option<&str>, version: Option<&str>, kb: u64, enabled: bool) -> Item {
+fn c(
+    kind: &str,
+    file: &str,
+    source: &str,
+    name: Option<&str>,
+    version: Option<&str>,
+    kb: u64,
+    enabled: bool,
+) -> Item {
     Item {
         kind: kind.into(),
         file: file.into(),
@@ -28,15 +36,79 @@ fn c(kind: &str, file: &str, source: &str, name: Option<&str>, version: Option<&
 pub fn sample_content() -> Vec<Item> {
     let m = "modrinth";
     vec![
-        c("mod", "fabric-api-0.119.2+1.21.4.jar", m, Some("Fabric API"), Some("0.119.2+1.21.4"), 2210, true),
-        c("mod", "sodium-fabric-0.6.13+mc1.21.4.jar", m, Some("Sodium"), Some("0.6.13+mc1.21.4"), 1180, true),
-        c("mod", "iris-fabric-1.8.8+mc1.21.4.jar", m, Some("Iris Shaders"), Some("1.8.8+mc1.21.4"), 2780, true),
-        c("mod", "lithium-fabric-0.14.7+mc1.21.4.jar", m, Some("Lithium"), Some("0.14.7"), 760, true),
-        c("mod", "journeymap-1.21.4-6.0.0.jar", "curseforge", Some("JourneyMap"), Some("6.0.0"), 6020, true),
-        c("mod", "appleskin-fabric-mc1.21.4-3.0.6.jar", m, Some("AppleSkin"), Some("3.0.6"), 120, false),
+        c(
+            "mod",
+            "fabric-api-0.119.2+1.21.4.jar",
+            m,
+            Some("Fabric API"),
+            Some("0.119.2+1.21.4"),
+            2210,
+            true,
+        ),
+        c(
+            "mod",
+            "sodium-fabric-0.6.13+mc1.21.4.jar",
+            m,
+            Some("Sodium"),
+            Some("0.6.13+mc1.21.4"),
+            1180,
+            true,
+        ),
+        c(
+            "mod",
+            "iris-fabric-1.8.8+mc1.21.4.jar",
+            m,
+            Some("Iris Shaders"),
+            Some("1.8.8+mc1.21.4"),
+            2780,
+            true,
+        ),
+        c(
+            "mod",
+            "lithium-fabric-0.14.7+mc1.21.4.jar",
+            m,
+            Some("Lithium"),
+            Some("0.14.7"),
+            760,
+            true,
+        ),
+        c(
+            "mod",
+            "journeymap-1.21.4-6.0.0.jar",
+            "curseforge",
+            Some("JourneyMap"),
+            Some("6.0.0"),
+            6020,
+            true,
+        ),
+        c(
+            "mod",
+            "appleskin-fabric-mc1.21.4-3.0.6.jar",
+            m,
+            Some("AppleSkin"),
+            Some("3.0.6"),
+            120,
+            false,
+        ),
         c("mod", "mi-mod-casero.jar", "unknown", None, None, 48, true),
-        c("resourcepack", "FreshAnimations_v1.9.3.zip", m, Some("Fresh Animations"), Some("1.9.3"), 5400, true),
-        c("shader", "ComplementaryReimagined_r5.4.zip", m, Some("Complementary Shaders - Reimagined"), Some("r5.4"), 900, true),
+        c(
+            "resourcepack",
+            "FreshAnimations_v1.9.3.zip",
+            m,
+            Some("Fresh Animations"),
+            Some("1.9.3"),
+            5400,
+            true,
+        ),
+        c(
+            "shader",
+            "ComplementaryReimagined_r5.4.zip",
+            m,
+            Some("Complementary Shaders - Reimagined"),
+            Some("r5.4"),
+            900,
+            true,
+        ),
     ]
 }
 
@@ -62,7 +134,14 @@ pub fn sample_updates() -> Vec<Update> {
 /// tienen icono).
 fn icon_slug(file: &str) -> Option<&'static str> {
     let f = file.to_lowercase();
-    for slug in ["fabric-api", "sodium", "iris", "lithium", "journeymap", "appleskin"] {
+    for slug in [
+        "fabric-api",
+        "sodium",
+        "iris",
+        "lithium",
+        "journeymap",
+        "appleskin",
+    ] {
         if f.starts_with(slug) {
             return Some(slug);
         }
@@ -78,14 +157,21 @@ fn icon_slug(file: &str) -> Option<&'static str> {
 
 /// `contentIcons` del puente falso: `(key, url)` de lo que tiene icono.
 pub fn sample_icons(items: &[Item]) -> Vec<(String, String)> {
-    items.iter().filter_map(|c| icon_slug(&c.file).map(|s| (key(&c.kind, &c.file), format!("{ICON_BASE}{s}.png")))).collect()
+    items
+        .iter()
+        .filter_map(|c| {
+            icon_slug(&c.file).map(|s| (key(&c.kind, &c.file), format!("{ICON_BASE}{s}.png")))
+        })
+        .collect()
 }
 
 /// `fixtureIconPath`: el PNG de `ui/tests/data/icons` de una URL de
 /// ejemplo.
 pub fn icon_path(url: &str) -> Option<PathBuf> {
     let name = url.strip_prefix(ICON_BASE)?;
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/icons").join(name);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/icons")
+        .join(name);
     p.exists().then_some(p)
 }
 
@@ -98,7 +184,9 @@ pub fn deliver(c: &InstContent, id: &str) {
     c.updates_loaded(id, Ok(sample_updates()));
     c.icons_loaded(id, icons.clone());
     for (_, url) in icons {
-        let px = icon_path(&url).and_then(|p| std::fs::read(p).ok()).and_then(|b| decode_icon(&b, ICON_PX));
+        let px = icon_path(&url)
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| decode_icon(&b, ICON_PX));
         c.icon_loaded(&url, px);
     }
 }

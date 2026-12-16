@@ -14,14 +14,24 @@ use shard_ui::errors::Failure;
 
 /// Semilla fija y sin persistencia: CI determinista.
 fn config(cases: u32) -> Config {
-    Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 const LOADERS: [&str; 5] = ["vanilla", "fabric", "quilt", "neoforge", "horizon"];
 const MCS: [&str; 3] = ["1.21.5", "1.21.4", "1.20.1"];
 
 fn fallo() -> Failure {
-    Failure { kind: "network".into(), cause: None, message: "sin red".into(), detail: "network: x".into() }
+    Failure {
+        kind: "network".into(),
+        cause: None,
+        message: "sin red".into(),
+        detail: "network: x".into(),
+    }
 }
 
 fn lista() -> Vec<Version> {
@@ -31,10 +41,18 @@ fn lista() -> Vec<Version> {
 /// Responde a una petición, con éxito o con fallo.
 fn responder(p: &mut Picker, r: &Request, ok: bool) {
     match r {
-        Request::Versions { snapshots } => p.set_versions(*snapshots, if ok { Ok(lista()) } else { Err(fallo()) }),
-        Request::LoaderVersions { loader, mc } => {
-            p.set_loader_versions(loader, mc, if ok { Ok(vec!["0.16.0".into()]) } else { Err(fallo()) })
+        Request::Versions { snapshots } => {
+            p.set_versions(*snapshots, if ok { Ok(lista()) } else { Err(fallo()) })
         }
+        Request::LoaderVersions { loader, mc } => p.set_loader_versions(
+            loader,
+            mc,
+            if ok {
+                Ok(vec!["0.16.0".into()])
+            } else {
+                Err(fallo())
+            },
+        ),
     }
 }
 
@@ -76,11 +94,20 @@ fn fallo_y_volver_a_elegir_pide_otra_vez() {
     assert_eq!(p.requests().len(), 2);
     p.set_versions(false, Err(fallo()));
     p.set_loader_versions("fabric", "1.21.5", Err(fallo()));
-    assert!(p.requests().is_empty(), "sin acción del usuario no se insiste");
+    assert!(
+        p.requests().is_empty(),
+        "sin acción del usuario no se insiste"
+    );
     p.select_mc("1.21.5");
     assert_eq!(
         p.requests(),
-        [Request::Versions { snapshots: false }, Request::LoaderVersions { loader: "fabric".into(), mc: "1.21.5".into() }]
+        [
+            Request::Versions { snapshots: false },
+            Request::LoaderVersions {
+                loader: "fabric".into(),
+                mc: "1.21.5".into()
+            }
+        ]
     );
     assert!(p.requests().is_empty(), "ya está pidiéndose");
 }
@@ -93,7 +120,10 @@ fn fallo_y_volver_a_cambiar_snapshots_pide_otra_vez() {
     p.set_snapshots(true);
     p.requests();
     p.set_versions(true, Err(fallo()));
-    assert!(p.requests().is_empty(), "sin acción del usuario no se insiste");
+    assert!(
+        p.requests().is_empty(),
+        "sin acción del usuario no se insiste"
+    );
     p.set_snapshots(false);
     p.set_snapshots(true);
     assert_eq!(p.requests(), [Request::Versions { snapshots: true }]);

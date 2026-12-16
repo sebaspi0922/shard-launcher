@@ -33,7 +33,8 @@ fn index(r: i64, g: i64, b: i64) -> usize {
 
 /// Suma de un momento sobre la caja (inclusión-exclusión en el cubo acumulado).
 fn volume<T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T>>(c: &Cube, m: &[T]) -> T {
-    m[index(c.r1, c.g1, c.b1)] - m[index(c.r1, c.g1, c.b0)] - m[index(c.r1, c.g0, c.b1)] + m[index(c.r1, c.g0, c.b0)]
+    m[index(c.r1, c.g1, c.b1)] - m[index(c.r1, c.g1, c.b0)] - m[index(c.r1, c.g0, c.b1)]
+        + m[index(c.r1, c.g0, c.b0)]
         - m[index(c.r0, c.g1, c.b1)]
         + m[index(c.r0, c.g1, c.b0)]
         + m[index(c.r0, c.g0, c.b1)]
@@ -42,17 +43,35 @@ fn volume<T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T>>(c: &C
 
 fn bottom(c: &Cube, d: Dir, m: &[i64]) -> i64 {
     match d {
-        Dir::R => -m[index(c.r0, c.g1, c.b1)] + m[index(c.r0, c.g1, c.b0)] + m[index(c.r0, c.g0, c.b1)] - m[index(c.r0, c.g0, c.b0)],
-        Dir::G => -m[index(c.r1, c.g0, c.b1)] + m[index(c.r1, c.g0, c.b0)] + m[index(c.r0, c.g0, c.b1)] - m[index(c.r0, c.g0, c.b0)],
-        Dir::B => -m[index(c.r1, c.g1, c.b0)] + m[index(c.r1, c.g0, c.b0)] + m[index(c.r0, c.g1, c.b0)] - m[index(c.r0, c.g0, c.b0)],
+        Dir::R => {
+            -m[index(c.r0, c.g1, c.b1)] + m[index(c.r0, c.g1, c.b0)] + m[index(c.r0, c.g0, c.b1)]
+                - m[index(c.r0, c.g0, c.b0)]
+        }
+        Dir::G => {
+            -m[index(c.r1, c.g0, c.b1)] + m[index(c.r1, c.g0, c.b0)] + m[index(c.r0, c.g0, c.b1)]
+                - m[index(c.r0, c.g0, c.b0)]
+        }
+        Dir::B => {
+            -m[index(c.r1, c.g1, c.b0)] + m[index(c.r1, c.g0, c.b0)] + m[index(c.r0, c.g1, c.b0)]
+                - m[index(c.r0, c.g0, c.b0)]
+        }
     }
 }
 
 fn top(c: &Cube, d: Dir, p: i64, m: &[i64]) -> i64 {
     match d {
-        Dir::R => m[index(p, c.g1, c.b1)] - m[index(p, c.g1, c.b0)] - m[index(p, c.g0, c.b1)] + m[index(p, c.g0, c.b0)],
-        Dir::G => m[index(c.r1, p, c.b1)] - m[index(c.r1, p, c.b0)] - m[index(c.r0, p, c.b1)] + m[index(c.r0, p, c.b0)],
-        Dir::B => m[index(c.r1, c.g1, p)] - m[index(c.r1, c.g0, p)] - m[index(c.r0, c.g1, p)] + m[index(c.r0, c.g0, p)],
+        Dir::R => {
+            m[index(p, c.g1, c.b1)] - m[index(p, c.g1, c.b0)] - m[index(p, c.g0, c.b1)]
+                + m[index(p, c.g0, c.b0)]
+        }
+        Dir::G => {
+            m[index(c.r1, p, c.b1)] - m[index(c.r1, p, c.b0)] - m[index(c.r0, p, c.b1)]
+                + m[index(c.r0, p, c.b0)]
+        }
+        Dir::B => {
+            m[index(c.r1, c.g1, p)] - m[index(c.r1, c.g0, p)] - m[index(c.r0, c.g1, p)]
+                + m[index(c.r0, c.g0, p)]
+        }
     }
 }
 
@@ -66,17 +85,31 @@ struct Wu {
 
 impl Wu {
     fn variance(&self, c: &Cube) -> f64 {
-        let (dr, dg, db) = (volume(c, &self.mr), volume(c, &self.mg), volume(c, &self.mb));
+        let (dr, dg, db) = (
+            volume(c, &self.mr),
+            volume(c, &self.mg),
+            volume(c, &self.mb),
+        );
         let xx = volume(c, &self.m2);
         xx - (dr * dr + dg * dg + db * db) as f64 / volume(c, &self.w) as f64
     }
 
     /// Mejor corte en una dirección: (posición o -1, máximo).
     fn maximize(&self, c: &Cube, d: Dir, first: i64, last: i64, whole: [i64; 4]) -> (i64, f64) {
-        let [br, bg, bb, bw] = [bottom(c, d, &self.mr), bottom(c, d, &self.mg), bottom(c, d, &self.mb), bottom(c, d, &self.w)];
+        let [br, bg, bb, bw] = [
+            bottom(c, d, &self.mr),
+            bottom(c, d, &self.mg),
+            bottom(c, d, &self.mb),
+            bottom(c, d, &self.w),
+        ];
         let (mut max, mut cut) = (0.0, -1);
         for i in first..last {
-            let (hr, hg, hb, hw) = (br + top(c, d, i, &self.mr), bg + top(c, d, i, &self.mg), bb + top(c, d, i, &self.mb), bw + top(c, d, i, &self.w));
+            let (hr, hg, hb, hw) = (
+                br + top(c, d, i, &self.mr),
+                bg + top(c, d, i, &self.mg),
+                bb + top(c, d, i, &self.mb),
+                bw + top(c, d, i, &self.w),
+            );
             if hw == 0 {
                 continue;
             }
@@ -95,7 +128,12 @@ impl Wu {
     }
 
     fn cut(&self, one: &mut Cube, two: &mut Cube) -> bool {
-        let whole = [volume(one, &self.mr), volume(one, &self.mg), volume(one, &self.mb), volume(one, &self.w)];
+        let whole = [
+            volume(one, &self.mr),
+            volume(one, &self.mg),
+            volume(one, &self.mb),
+            volume(one, &self.w),
+        ];
         let (cr, max_r) = self.maximize(one, Dir::R, one.r0 + 1, one.r1, whole);
         let (cg, max_g) = self.maximize(one, Dir::G, one.g0 + 1, one.g1, whole);
         let (cb, max_b) = self.maximize(one, Dir::B, one.b0 + 1, one.b1, whole);
@@ -130,7 +168,13 @@ pub fn quantize(pixels: &[u32], max_colors: usize) -> Vec<Rgb> {
     for &p in pixels.iter().filter(|&&p| p >> 24 == 255) {
         *counts.entry(Rgb::from_u32(p)).or_insert(0) += 1;
     }
-    let mut wu = Wu { w: vec![0; TOTAL], mr: vec![0; TOTAL], mg: vec![0; TOTAL], mb: vec![0; TOTAL], m2: vec![0.0; TOTAL] };
+    let mut wu = Wu {
+        w: vec![0; TOTAL],
+        mr: vec![0; TOTAL],
+        mg: vec![0; TOTAL],
+        mb: vec![0; TOTAL],
+        m2: vec![0.0; TOTAL],
+    };
     for (p, &n) in &counts {
         let (r, g, b) = (p.red as i64, p.green as i64, p.blue as i64);
         let i = index((r >> 3) + 1, (g >> 3) + 1, (b >> 3) + 1);
@@ -142,10 +186,12 @@ pub fn quantize(pixels: &[u32], max_colors: usize) -> Vec<Rgb> {
     }
     // computeMoments: acumulado 3D.
     for r in 1..SIDE {
-        let (mut area, mut area_r, mut area_g, mut area_b) = ([0i64; 33], [0i64; 33], [0i64; 33], [0i64; 33]);
+        let (mut area, mut area_r, mut area_g, mut area_b) =
+            ([0i64; 33], [0i64; 33], [0i64; 33], [0i64; 33]);
         let mut area2 = [0f64; 33];
         for g in 1..SIDE {
-            let (mut line, mut line_r, mut line_g, mut line_b, mut line2) = (0i64, 0i64, 0i64, 0i64, 0f64);
+            let (mut line, mut line_r, mut line_g, mut line_b, mut line2) =
+                (0i64, 0i64, 0i64, 0i64, 0f64);
             for b in 1..SIDE {
                 let (i, prev, k) = (index(r, g, b), index(r - 1, g, b), b as usize);
                 line += wu.w[i];
@@ -168,7 +214,12 @@ pub fn quantize(pixels: &[u32], max_colors: usize) -> Vec<Rgb> {
     }
     // createBoxes
     let mut cubes = vec![Cube::default(); max_colors];
-    cubes[0] = Cube { r1: MAX_INDEX, g1: MAX_INDEX, b1: MAX_INDEX, ..Cube::default() };
+    cubes[0] = Cube {
+        r1: MAX_INDEX,
+        g1: MAX_INDEX,
+        b1: MAX_INDEX,
+        ..Cube::default()
+    };
     let mut variance = vec![0f64; max_colors];
     let (mut next, mut generated) = (0usize, max_colors);
     let mut i = 1;

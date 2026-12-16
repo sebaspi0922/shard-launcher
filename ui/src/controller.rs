@@ -20,8 +20,9 @@ use crate::launch::{self, Failure};
 use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
-    AccountChip, Activity, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState, LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow,
-    Notices, Route, ServerItem, SettingsState, UpdatePhase, art, errors, face, i18n,
+    AccountChip, Activity, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
+    LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, Route, ServerItem,
+    SettingsState, UpdatePhase, art, errors, face, i18n,
 };
 
 /// Lo que la UI pide hacer fuera de ella (núcleo, diálogos).
@@ -122,8 +123,17 @@ fn phase_state(p: Phase) -> LaunchState {
         Phase::Running => (LaunchPhase::Running, 0, 0),
         Phase::Error => (LaunchPhase::Error, 0, 0),
     };
-    let progress = if total > 0 { (done as f32 / total as f32).min(1.0) } else { -1.0 };
-    LaunchState { phase, done: done.min(i32::MAX as u64) as i32, total: total.min(i32::MAX as u64) as i32, progress }
+    let progress = if total > 0 {
+        (done as f32 / total as f32).min(1.0)
+    } else {
+        -1.0
+    };
+    LaunchState {
+        phase,
+        done: done.min(i32::MAX as u64) as i32,
+        total: total.min(i32::MAX as u64) as i32,
+        progress,
+    }
 }
 
 /// Copia `new` en `model` tocando solo las filas que cambian (así Slint no
@@ -142,16 +152,25 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 
 /// `{nombre}` → valor en un texto del ARB.
 pub(crate) fn fill(text: String, args: &[(&str, &str)]) -> String {
-    args.iter().fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
+    args.iter()
+        .fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
 }
 
 impl Controller {
-    pub fn new(ui: &MainWindow, lang: &str, now: Box<dyn Fn() -> i64>, actions: Box<dyn Actions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        lang: &str,
+        now: Box<dyn Fn() -> i64>,
+        actions: Box<dyn Actions>,
+    ) -> Rc<Self> {
         i18n::select(lang);
         let ctl = Rc::new(Self {
             ui: ui.as_weak(),
             lang: RefCell::new(lang.to_owned()),
-            model: RefCell::new(instances::Model { grid: true, ..Default::default() }),
+            model: RefCell::new(instances::Model {
+                grid: true,
+                ..Default::default()
+            }),
             now,
             art: RefCell::new(Capped::new(ART_BYTES)),
             items: Rc::new(VecModel::default()),
@@ -186,13 +205,18 @@ impl Controller {
             c.model.borrow_mut().query = q.to_string();
             c.refresh();
         });
-        on!(ctl, st, on_grid_changed, |c, g| c.model.borrow_mut().grid = g);
+        on!(ctl, st, on_grid_changed, |c, g| c.model.borrow_mut().grid =
+            g);
         on!(ctl, st, on_open, |c, id| c.open_instance(&id, None));
         on!(ctl, st, on_play, |c, id| c.play(&id));
         on!(ctl, st, on_new_instance, |c| c.new_instance());
         on!(ctl, st, on_show_trash, |c| c.show_trash());
         let weak = Rc::downgrade(&ctl);
-        st.on_art(move |id, width| weak.upgrade().map(|c| c.landscape(&id, 12.0, width, 104.0)).unwrap_or_default());
+        st.on_art(move |id, width| {
+            weak.upgrade()
+                .map(|c| c.landscape(&id, 12.0, width, 104.0))
+                .unwrap_or_default()
+        });
 
         let hs = ui.global::<HomeState>();
         hs.set_recent(ModelRc::from(ctl.home_recent.clone()));
@@ -209,7 +233,8 @@ impl Controller {
             c.refresh();
         });
         on!(ctl, hs, on_open, |c, id| c.open_instance(&id, None));
-        on!(ctl, hs, on_see_all_instances, |c| c.navigate(Route::Instances));
+        on!(ctl, hs, on_see_all_instances, |c| c
+            .navigate(Route::Instances));
         on!(ctl, hs, on_see_all_servers, |c| c.navigate(Route::Servers));
         on!(ctl, hs, on_join, |c, id| c.join(&id));
         on!(ctl, hs, on_new_instance, |c| c.new_instance());
@@ -221,11 +246,15 @@ impl Controller {
             // Al arrancar llegan varios tamaños de paso seguidos: se pinta
             // solo el último, en la siguiente vuelta del bucle.
             let weak = Rc::downgrade(&c);
-            c.hero_timer.start(slint::TimerMode::SingleShot, std::time::Duration::ZERO, move || {
-                if let Some(c) = weak.upgrade() {
-                    c.refresh_hero_art();
-                }
-            });
+            c.hero_timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::ZERO,
+                move || {
+                    if let Some(c) = weak.upgrade() {
+                        c.refresh_hero_art();
+                    }
+                },
+            );
         });
 
         let nt = ui.global::<Notices>();
@@ -248,13 +277,23 @@ impl Controller {
             }
         });
         on!(ctl, nt, on_update_download, |c| {
-            let url = c.update.borrow().info.as_ref().map(|i| i.download_url.clone());
+            let url = c
+                .update
+                .borrow()
+                .info
+                .as_ref()
+                .map(|i| i.download_url.clone());
             if let Some(u) = url {
                 c.actions.open_url(&u);
             }
         });
         on!(ctl, nt, on_update_notes, |c| {
-            let url = c.update.borrow().info.as_ref().and_then(|i| i.notes_url.clone());
+            let url = c
+                .update
+                .borrow()
+                .info
+                .as_ref()
+                .and_then(|i| i.notes_url.clone());
             if let Some(u) = url {
                 c.actions.open_url(&u);
             }
@@ -274,7 +313,8 @@ impl Controller {
             }
         });
 
-        on!(ctl, ui, on_activity_clicked, |c, id| c.open_instance(&id, None));
+        on!(ctl, ui, on_activity_clicked, |c, id| c
+            .open_instance(&id, None));
         on!(ctl, ui, on_route_changed, |c, r| {
             if r == Route::Home {
                 c.actions.refresh_servers();
@@ -371,7 +411,12 @@ impl Controller {
 
     /// Cierra el aviso de cierre inesperado y devuelve su instancia.
     fn take_crash(&self) -> Option<String> {
-        let id = self.crashes.borrow().notice.as_ref().map(|n| n.instance_id.clone());
+        let id = self
+            .crashes
+            .borrow()
+            .notice
+            .as_ref()
+            .map(|n| n.instance_id.clone());
         self.crashes.borrow_mut().dismiss();
         self.refresh_notices();
         id
@@ -388,16 +433,23 @@ impl Controller {
 
     /// «Entrar» de un servidor (Inicio y Servidores).
     pub fn join(&self, server_id: &str) {
-        let server = self.servers.borrow().as_ref().and_then(|l| l.iter().find(|s| s.id == server_id).cloned());
+        let server = self
+            .servers
+            .borrow()
+            .as_ref()
+            .and_then(|l| l.iter().find(|s| s.id == server_id).cloned());
         let Some(s) = server else { return };
-        let Some(id) = s.instance_id.clone() else { return };
+        let Some(id) = s.instance_id.clone() else {
+            return;
+        };
         if self.model.borrow().by_id(&id).is_none() {
             return;
         }
         let begun = self.model.borrow_mut().launches.begin(&id);
         if begun {
             self.refresh();
-            self.actions.join_server(&id, &s.address, s.account_id.as_deref());
+            self.actions
+                .join_server(&id, &s.address, s.account_id.as_deref());
         }
     }
 
@@ -421,12 +473,16 @@ impl Controller {
                     let timer = slint::Timer::default();
                     let key = id.clone();
                     let weak = self.ui.clone();
-                    timer.start(slint::TimerMode::SingleShot, launch::STARTING_TIMEOUT, move || {
-                        if weak.upgrade().is_none() {
-                            return;
-                        }
-                        crate::backend::with_controller(|c| c.starting_timeout(&key));
-                    });
+                    timer.start(
+                        slint::TimerMode::SingleShot,
+                        launch::STARTING_TIMEOUT,
+                        move || {
+                            if weak.upgrade().is_none() {
+                                return;
+                            }
+                            crate::backend::with_controller(|c| c.starting_timeout(&key));
+                        },
+                    );
                     self.starting.borrow_mut().insert(id, timer);
                 }
                 launch::Timer::Cancel(id) => {
@@ -476,11 +532,14 @@ impl Controller {
     /// Guarda el progreso de la actualización de la app si `e` es suyo (etapa
     /// `update`). `true` si lo era.
     fn update_progress_from(&self, e: &Event) -> bool {
-        if let Event::Progress { stage, done, total, .. } = e
+        if let Event::Progress {
+            stage, done, total, ..
+        } = e
             && stage == "update"
             && *total > 0
         {
-            self.update_progress.set((*done as f32 / *total as f32).min(1.0));
+            self.update_progress
+                .set((*done as f32 / *total as f32).min(1.0));
             return true;
         }
         false
@@ -550,7 +609,10 @@ impl Controller {
 
     /// Como `set_phase`, con el motivo de un fallo.
     pub fn set_failure(&self, id: &str, failure: Failure) {
-        self.model.borrow_mut().launches.force(id, Phase::Error, Some(failure));
+        self.model
+            .borrow_mut()
+            .launches
+            .force(id, Phase::Error, Some(failure));
         self.refresh();
     }
 
@@ -583,8 +645,18 @@ impl Controller {
             return;
         }
         if !groups.is_empty() {
-            let ids = groups.iter().map(|g| g.join(" / ")).collect::<Vec<_>>().join(", ");
-            self.toast(&fill(i18n::text(&self.lang(), "instancesCaseConflict"), &[("ids", &ids)]), false);
+            let ids = groups
+                .iter()
+                .map(|g| g.join(" / "))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.toast(
+                &fill(
+                    i18n::text(&self.lang(), "instancesCaseConflict"),
+                    &[("ids", &ids)],
+                ),
+                false,
+            );
         }
         *self.case_conflicts.borrow_mut() = groups;
     }
@@ -596,11 +668,15 @@ impl Controller {
         ui.set_toast_error(error);
         ui.set_toast_shown(true);
         let weak = self.ui.clone();
-        self.toast_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(4), move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_toast_shown(false);
-            }
-        });
+        self.toast_timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_secs(4),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_toast_shown(false);
+                }
+            },
+        );
     }
 
     /// Cuenta activa del raíl (`None` = sin cuenta).
@@ -609,10 +685,17 @@ impl Controller {
         // Caras pintadas al tamaño de cada avatar (dentro de su borde de 1 px).
         let scale = ui.window().scale_factor() as f64;
         ui.set_account(match name {
-            Some(n) => AccountChip { present: true, name: n.into(), face: face::painted_face(n, 38.0, scale) },
+            Some(n) => AccountChip {
+                present: true,
+                name: n.into(),
+                face: face::painted_face(n, 38.0, scale),
+            },
             None => AccountChip::default(),
         });
-        ui.global::<HomeState>().set_session_face(name.map(|n| face::painted_face(n, 42.0, scale)).unwrap_or_default());
+        ui.global::<HomeState>().set_session_face(
+            name.map(|n| face::painted_face(n, 42.0, scale))
+                .unwrap_or_default(),
+        );
     }
 
     /// Tipo de la cuenta activa (tarjeta Sesión de Inicio).
@@ -714,9 +797,18 @@ impl Controller {
     /// Paisaje de bloques (art.dart) a un tamaño lógico, pintado a la escala
     /// de la ventana y guardado para no repetirlo.
     pub fn landscape(&self, seed: &str, block: f64, width: f32, height: f32) -> Image {
-        let scale = self.ui.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0) as f64;
+        let scale = self
+            .ui
+            .upgrade()
+            .map(|u| u.window().scale_factor())
+            .unwrap_or(1.0) as f64;
         let (w, h) = ((width as f64).max(1.0), (height as f64).max(1.0));
-        let key = (seed.to_owned(), (block * 10.0) as u32, (w * scale).round() as u32, (h * scale).round() as u32);
+        let key = (
+            seed.to_owned(),
+            (block * 10.0) as u32,
+            (w * scale).round() as u32,
+            (h * scale).round() as u32,
+        );
         if let Some(img) = self.art.borrow_mut().get(&key) {
             return img;
         }
@@ -726,7 +818,11 @@ impl Controller {
         for p in px.as_chunks_mut::<4>().0.iter_mut() {
             p.swap(0, 2);
         }
-        let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&px, cv.w as u32, cv.h as u32));
+        let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+            &px,
+            cv.w as u32,
+            cv.h as u32,
+        ));
         self.art.borrow_mut().insert(key, img.clone());
         img
     }
@@ -741,7 +837,8 @@ impl Controller {
         let (w, h) = self.hero_size.get();
         let id = ui.global::<HomeState>().get_hero().id;
         if w >= 1.0 && h >= 1.0 && !id.is_empty() {
-            ui.global::<HomeState>().set_hero_art(self.landscape(&id, 18.0, w, h));
+            ui.global::<HomeState>()
+                .set_hero_art(self.landscape(&id, 18.0, w, h));
         }
     }
 
@@ -754,7 +851,10 @@ impl Controller {
             mc: r.mc.as_str().into(),
             loader: r.loader.as_str().into(),
             playtime: r.playtime_seconds.min(i32::MAX as u64) as i32,
-            last_ago: r.last_played.map(|t| (now - t).clamp(0, i32::MAX as i64) as i32).unwrap_or(-1),
+            last_ago: r
+                .last_played
+                .map(|t| (now - t).clamp(0, i32::MAX as i64) as i32)
+                .unwrap_or(-1),
             initials: art::initials(&r.name).into(),
             icon_from: from.into(),
             icon_to: to.into(),
@@ -767,11 +867,20 @@ impl Controller {
         let t = |k| i18n::text(&lang, k);
         match f {
             None => LaunchFailure::default(),
-            Some(Failure::Launch { kind, cause, message }) => LaunchFailure {
+            Some(Failure::Launch {
+                kind,
+                cause,
+                message,
+            }) => LaunchFailure {
                 present: true,
                 title: t("launchFailed").into(),
                 detail: t(errors::key(kind, cause.as_deref())).into(),
-                tech: if message.is_empty() { String::new() } else { errors::tech(kind, cause.as_deref(), message) }.into(),
+                tech: if message.is_empty() {
+                    String::new()
+                } else {
+                    errors::tech(kind, cause.as_deref(), message)
+                }
+                .into(),
                 crashed: false,
             },
             Some(Failure::Crash { code, crash_report }) => {
@@ -782,7 +891,13 @@ impl Controller {
                 if let Some(p) = crash_report {
                     lines.push(fill(t("launchCrashReport"), &[("path", p)]));
                 }
-                LaunchFailure { present: true, title: t("launchCrashed").into(), detail: lines.join("\n").into(), tech: "".into(), crashed: true }
+                LaunchFailure {
+                    present: true,
+                    title: t("launchCrashed").into(),
+                    detail: lines.join("\n").into(),
+                    tech: "".into(),
+                    crashed: true,
+                }
             }
         }
     }
@@ -792,14 +907,24 @@ impl Controller {
         let statuses = self.statuses.borrow();
         let st = statuses.get(&s.address);
         let instance = s.instance_id.as_deref().and_then(|id| m.by_id(id));
-        let ls = instance.map(|r| m.launches.state(&r.id)).unwrap_or_default();
+        let ls = instance
+            .map(|r| m.launches.state(&r.id))
+            .unwrap_or_default();
         let running = ls.phase == Phase::Running;
         let tooltip = match instance {
             None => i18n::text(&lang, "serverNoInstance"),
-            Some(r) if running => fill(i18n::text(&lang, "serverAlreadyRunning"), &[("instance", &r.name)]),
-            Some(r) => fill(i18n::text(&lang, "serverJoinWith"), &[("instance", &r.name)]),
+            Some(r) if running => fill(
+                i18n::text(&lang, "serverAlreadyRunning"),
+                &[("instance", &r.name)],
+            ),
+            Some(r) => fill(
+                i18n::text(&lang, "serverJoinWith"),
+                &[("instance", &r.name)],
+            ),
         };
-        let favicon = st.and_then(|st| st.favicon_png_base64.as_deref()).and_then(|b64| self.favicon(b64));
+        let favicon = st
+            .and_then(|st| st.favicon_png_base64.as_deref())
+            .and_then(|b64| self.favicon(b64));
         ServerItem {
             id: s.id.as_str().into(),
             name: s.name.as_str().into(),
@@ -825,9 +950,15 @@ impl Controller {
         }
         use base64::Engine as _;
         let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(clean).ok()?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(clean)
+            .ok()?;
         let rgba = crate::media::decode_rgba(&bytes)?;
-        let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()));
+        let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+            rgba.as_raw(),
+            rgba.width(),
+            rgba.height(),
+        ));
         self.favicons.borrow_mut().insert(key, img.clone());
         Some(img)
     }
@@ -855,20 +986,28 @@ impl Controller {
                 (UpdateStatus::Ready, _) => t("updateReady"),
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
                 _ if !info.can_install => t("updateManualHint"),
-                _ => info.notes.clone().unwrap_or_else(|| fill(t("updateAvailableBody"), &[("current", &info.current)])),
+                _ => info.notes.clone().unwrap_or_else(|| {
+                    fill(t("updateAvailableBody"), &[("current", &info.current)])
+                }),
             };
             nt.set_update_status(status.into());
         }
         nt.set_update_progress(self.update_progress.get());
         // Fila de Ajustes › Acerca de (_UpdateRow).
-        let version = if crate::backend::PACKAGE_VERSION.is_empty() { env!("CARGO_PKG_VERSION") } else { crate::backend::PACKAGE_VERSION };
+        let version = if crate::backend::PACKAGE_VERSION.is_empty() {
+            env!("CARGO_PKG_VERSION")
+        } else {
+            crate::backend::PACKAGE_VERSION
+        };
         let ss = ui.global::<SettingsState>();
         ss.set_update_details(u.info.is_some() && u.status != UpdateStatus::Checking);
         ss.set_update_checking(u.status == UpdateStatus::Checking);
         ss.set_update_description(
             match (&u.status, &u.error) {
                 (UpdateStatus::Checking, _) => t("settingsUpdatesChecking"),
-                (UpdateStatus::UpToDate, _) => fill(t("settingsUpdatesUpToDate"), &[("version", version)]),
+                (UpdateStatus::UpToDate, _) => {
+                    fill(t("settingsUpdatesUpToDate"), &[("version", version)])
+                }
                 (UpdateStatus::Failed, Some((msg, _))) => format!("{}: {msg}", t("updateFailed")),
                 _ => fill(t("settingsUpdatesCurrent"), &[("version", version)]),
             }
@@ -894,7 +1033,11 @@ impl Controller {
         let lang = self.lang();
         let m = self.model.borrow();
         let st = ui.global::<InstancesState>();
-        let items: Vec<InstanceItem> = m.visible(&lang).into_iter().map(|r| self.item(&m, r)).collect();
+        let items: Vec<InstanceItem> = m
+            .visible(&lang)
+            .into_iter()
+            .map(|r| self.item(&m, r))
+            .collect();
         sync(&self.items, items);
         st.set_total(m.all.len() as i32);
         st.set_grid(m.grid);
@@ -924,13 +1067,30 @@ impl Controller {
             hs.set_hero(self.item(&m, h));
             hs.set_hero_failure(self.failure(m.launches.state(&h.id).failure.as_ref()));
         }
-        let recent: Vec<InstanceItem> =
-            home::recent_cards(&m.all, hero.map(|r| r.id.as_str())).into_iter().map(|r| self.item(&m, r)).collect();
+        let recent: Vec<InstanceItem> = home::recent_cards(&m.all, hero.map(|r| r.id.as_str()))
+            .into_iter()
+            .map(|r| self.item(&m, r))
+            .collect();
         sync(&self.home_recent, recent);
-        sync(&self.home_picker, m.all.iter().map(|r| self.item(&m, r)).collect());
-        let running: Vec<InstanceItem> = m.all.iter().filter(|r| m.phase(&r.id) == Phase::Running).map(|r| self.item(&m, r)).collect();
+        sync(
+            &self.home_picker,
+            m.all.iter().map(|r| self.item(&m, r)).collect(),
+        );
+        let running: Vec<InstanceItem> = m
+            .all
+            .iter()
+            .filter(|r| m.phase(&r.id) == Phase::Running)
+            .map(|r| self.item(&m, r))
+            .collect();
         sync(&self.home_running, running);
-        let servers: Vec<ServerItem> = self.servers.borrow().iter().flatten().take(3).map(|s| self.server_item(&m, s)).collect();
+        let servers: Vec<ServerItem> = self
+            .servers
+            .borrow()
+            .iter()
+            .flatten()
+            .take(3)
+            .map(|s| self.server_item(&m, s))
+            .collect();
         sync(&self.home_servers, servers);
 
         for f in self.listeners.borrow().iter() {

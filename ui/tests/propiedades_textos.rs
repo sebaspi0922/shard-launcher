@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use lcore::doctor::{ActionResult, DoctorReport, FixAction, FixPlan, PlannedAction, PlannedChange};
 use lcore::Error;
+use lcore::doctor::{ActionResult, DoctorReport, FixAction, FixPlan, PlannedAction, PlannedChange};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use shard_ui::accounts::{self, Account};
@@ -21,7 +21,12 @@ use shard_ui::{arb, i18n, settings_backend};
 
 /// Semilla fija y sin persistencia: CI es determinista.
 fn config(cases: u32) -> Config {
-    Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 /// Textos con lo que suele romper plantillas: llaves, marcadores, unicode,
@@ -73,16 +78,31 @@ fn existe(lang: &str, key: &str) -> bool {
 fn kinds_de(src: &str, desde: &str) -> Vec<String> {
     let src = src.replace("\r\n", "\n");
     let aviso = "el núcleo cambió la forma de `fn kind`: ajusta `kinds_de` en ui/tests/propiedades_textos.rs";
-    let body = src.split_once(desde).unwrap_or_else(|| panic!("no está `{desde}`: {aviso}")).1;
-    let body = body.split_once("\n    }\n").unwrap_or_else(|| panic!("no se encuentra el fin de `fn kind`: {aviso}")).0;
-    body.lines().filter_map(|l| l.split_once("=> \"")).map(|(_, r)| r.split('"').next().unwrap().to_owned()).collect()
+    let body = src
+        .split_once(desde)
+        .unwrap_or_else(|| panic!("no está `{desde}`: {aviso}"))
+        .1;
+    let body = body
+        .split_once("\n    }\n")
+        .unwrap_or_else(|| panic!("no se encuentra el fin de `fn kind`: {aviso}"))
+        .0;
+    body.lines()
+        .filter_map(|l| l.split_once("=> \""))
+        .map(|(_, r)| r.split('"').next().unwrap().to_owned())
+        .collect()
 }
 
 /// Todos los `Error::kind()` del núcleo, leídos de su código: si aparece uno
 /// nuevo, el test lo recoge solo.
 fn kinds() -> Vec<String> {
-    let mut all = kinds_de(include_str!("../../core/src/error.rs"), "pub fn kind(&self) -> &'static str");
-    all.extend(kinds_de(include_str!("../../core/src/auth/mod.rs"), "pub fn kind(&self) -> &'static str"));
+    let mut all = kinds_de(
+        include_str!("../../core/src/error.rs"),
+        "pub fn kind(&self) -> &'static str",
+    );
+    all.extend(kinds_de(
+        include_str!("../../core/src/auth/mod.rs"),
+        "pub fn kind(&self) -> &'static str",
+    ));
     all.sort();
     all.dedup();
     assert!(all.len() >= 25, "pocos kinds leídos: {all:?}");
@@ -91,9 +111,23 @@ fn kinds() -> Vec<String> {
 
 /// Todas las causas que da `Error::cause` (red, HTTP y disco).
 const CAUSAS: [&str; 17] = [
-    "no_ca_certs", "tls_cert_time", "tls_cert_untrusted", "tls", "dns", "timeout", "connect", "interrupted",
-    "server_error", "rate_limited", "forbidden", "not_found", "disk_full", "quota", "permission_denied",
-    "read_only", "file_too_large",
+    "no_ca_certs",
+    "tls_cert_time",
+    "tls_cert_untrusted",
+    "tls",
+    "dns",
+    "timeout",
+    "connect",
+    "interrupted",
+    "server_error",
+    "rate_limited",
+    "forbidden",
+    "not_found",
+    "disk_full",
+    "quota",
+    "permission_denied",
+    "read_only",
+    "file_too_large",
 ];
 
 /// (kind, causa) → clave propia; el resto de pares, la del kind.
@@ -189,7 +223,10 @@ fn cada_kind_del_nucleo_da_la_clave_escrita_a_mano() {
         }
     }
     for (kind, _) in CLAVE_DE_KIND {
-        assert!(del_nucleo.iter().any(|k| k == kind), "CLAVE_DE_KIND tiene {kind}, que el núcleo ya no da");
+        assert!(
+            del_nucleo.iter().any(|k| k == kind),
+            "CLAVE_DE_KIND tiene {kind}, que el núcleo ya no da"
+        );
     }
 }
 
@@ -201,14 +238,23 @@ fn el_error_de_la_cuenta_shard_no_menciona_microsoft() {
     for lang in i18n::LANGS {
         let (shard, _) = errors::describe(lang, &Error::Auth(AuthError::InvalidCredentials));
         assert!(!shard.contains("Microsoft"), "{lang}: «{shard}»");
-        let (msa, _) = errors::describe(lang, &Error::Auth(AuthError::Msa { code: "c".into(), description: "d".into() }));
+        let (msa, _) = errors::describe(
+            lang,
+            &Error::Auth(AuthError::Msa {
+                code: "c".into(),
+                description: "d".into(),
+            }),
+        );
         assert!(msa.contains("Microsoft"), "{lang}: «{msa}»");
     }
 }
 
 /// Clave que debe salir para (kind, causa) según `PROPIAS`.
 fn esperada_de(kind: &str, causa: &str) -> &'static str {
-    PROPIAS.iter().find(|(k, c, _)| *k == kind && *c == causa).map_or_else(|| errors::key(kind, None), |p| p.2)
+    PROPIAS
+        .iter()
+        .find(|(k, c, _)| *k == kind && *c == causa)
+        .map_or_else(|| errors::key(kind, None), |p| p.2)
 }
 
 /// Todos los pares, sin azar: cada causa propia da su clave (certificados,
@@ -219,10 +265,17 @@ fn esperada_de(kind: &str, causa: &str) -> &'static str {
 fn cada_causa_propia_da_su_clave_y_en_otro_kind_la_del_kind() {
     let kinds = kinds();
     for (kind, causa, clave) in PROPIAS {
-        assert!(kinds.iter().any(|k| k == kind), "el kind {kind} ya no existe en el núcleo");
+        assert!(
+            kinds.iter().any(|k| k == kind),
+            "el kind {kind} ya no existe en el núcleo"
+        );
         assert!(CAUSAS.contains(&causa), "{causa} falta en CAUSAS");
         assert_eq!(errors::key(kind, Some(causa)), clave, "{kind}/{causa}");
-        assert_ne!(clave, errors::key(kind, None), "{kind}/{causa} no afina nada");
+        assert_ne!(
+            clave,
+            errors::key(kind, None),
+            "{kind}/{causa} no afina nada"
+        );
     }
     for kind in &kinds {
         let base = errors::key(kind, None);
@@ -233,7 +286,10 @@ fn cada_causa_propia_da_su_clave_y_en_otro_kind_la_del_kind() {
                 assert_eq!(key, base, "{causa} no es de {kind}");
             }
             for lang in i18n::LANGS {
-                assert!(existe(lang, key), "{lang}: {kind}/{causa} → {key} no existe");
+                assert!(
+                    existe(lang, key),
+                    "{lang}: {kind}/{causa} → {key} no existe"
+                );
             }
         }
     }
@@ -379,13 +435,23 @@ fn abrir_la_carpeta_de_datos_con_un_archivo_en_medio_dice_el_error_real() {
             std::fs::write(&archivo, b"x").unwrap();
             let root = archivo.join("datos");
             let e = rt
-                .block_on(lcore::Core::open(lcore::Options { data_dir: Some(root.clone()), ..Default::default() }))
+                .block_on(lcore::Core::open(lcore::Options {
+                    data_dir: Some(root.clone()),
+                    ..Default::default()
+                }))
                 .err()
                 .expect("un archivo en medio del camino impide abrir");
             let f = Failure::new(lang, &e);
             prop_assert_ne!(&f.message, &i18n::text(lang, "errGeneric"), "{}", f.detail);
-            prop_assert_eq!(&f.message, &i18n::text(lang, errors::key(e.kind(), e.cause())));
-            prop_assert!(f.detail.contains(&nombre), "la ruta va en el detalle: {}", f.detail);
+            prop_assert_eq!(
+                &f.message,
+                &i18n::text(lang, errors::key(e.kind(), e.cause()))
+            );
+            prop_assert!(
+                f.detail.contains(&nombre),
+                "la ruta va en el detalle: {}",
+                f.detail
+            );
             Ok(())
         })
         .unwrap();
@@ -468,7 +534,10 @@ fn copiar_el_fondo_rechaza_lo_que_pasa_del_tope_y_acepta_el_tope() {
     let grande = imagen_de(t.path(), MAX_FONDO + 1);
     let e = settings_backend::copy_background(&grande, &dir).expect_err("pasa del tope");
     assert_eq!(e.kind(), "invalid_input", "{e}");
-    assert!(std::fs::read_dir(&dir).map_or(true, |mut d| d.next().is_none()), "no deja nada a medias");
+    assert!(
+        std::fs::read_dir(&dir).map_or(true, |mut d| d.next().is_none()),
+        "no deja nada a medias"
+    );
     let justo = imagen_de(t.path(), MAX_FONDO);
     let copia = settings_backend::copy_background(&justo, &dir).expect("justo en el tope");
     assert_eq!(std::fs::metadata(copia).unwrap().len(), MAX_FONDO);
@@ -502,14 +571,21 @@ fn copiar_el_fondo_en_una_carpeta_de_solo_lectura_dice_io() {
 fn account() -> impl Strategy<Value = Account> {
     // Pocos ids y nombres para que se repitan y se crucen entre cuentas.
     let texto = prop::sample::select(vec!["a", "b", "c", "Steve", "", "{x}", "ñ"]);
-    (texto.clone(), texto, any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(id, name, microsoft, unavailable, active)| Account {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        microsoft,
-        unavailable,
-        skin_url: None,
-        active,
-    })
+    (
+        texto.clone(),
+        texto,
+        any::<bool>(),
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(|(id, name, microsoft, unavailable, active)| Account {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            microsoft,
+            unavailable,
+            skin_url: None,
+            active,
+        })
 }
 
 proptest! {
@@ -562,7 +638,8 @@ fn fix_action() -> impl Strategy<Value = FixAction> {
         weird().prop_map(|mod_id| FixAction::InstallDependency { mod_id }),
         weird().prop_map(|file| FixAction::SelectResourcePack { file }),
         weird().prop_map(|file| FixAction::SetShaderPack { file }),
-        (weird(), prop::option::of(weird())).prop_map(|(mod_id, file_name)| FixAction::UpdateMod { mod_id, file_name }),
+        (weird(), prop::option::of(weird()))
+            .prop_map(|(mod_id, file_name)| FixAction::UpdateMod { mod_id, file_name }),
     ]
 }
 
@@ -581,12 +658,20 @@ fn nombre_y_valor(fix: &FixAction) -> (&'static str, Option<String>) {
         InstallDependency { mod_id } => ("InstallDependency", Some(mod_id.clone())),
         SelectResourcePack { file } => ("SelectResourcePack", Some(file.clone())),
         SetShaderPack { file } => ("SetShaderPack", Some(file.clone())),
-        UpdateMod { mod_id, file_name } => ("UpdateMod", Some(file_name.as_ref().unwrap_or(mod_id).clone())),
+        UpdateMod { mod_id, file_name } => (
+            "UpdateMod",
+            Some(file_name.as_ref().unwrap_or(mod_id).clone()),
+        ),
     }
 }
 
 fn report_vacio() -> DoctorReport {
-    DoctorReport { healthy: true, diagnoses: Vec::new(), crash_excerpt: None, crash_report_path: None }
+    DoctorReport {
+        healthy: true,
+        diagnoses: Vec::new(),
+        crash_excerpt: None,
+        crash_report_path: None,
+    }
 }
 
 /// Códigos de error del núcleo (kind, causa) y la clave que les toca, escrita
@@ -624,7 +709,15 @@ fn escenario() -> impl Strategy<Value = Escenario> {
         prop::option::of(0..CODIGOS.len()),
         prop::option::of((any::<bool>(), prop::option::of(0..CODIGOS.len()))),
     )
-        .prop_map(|(fix, con_diagnostico, cambios, error, resultado)| Escenario { fix, con_diagnostico, cambios, error, resultado })
+        .prop_map(
+            |(fix, con_diagnostico, cambios, error, resultado)| Escenario {
+                fix,
+                con_diagnostico,
+                cambios,
+                error,
+                resultado,
+            },
+        )
 }
 
 fn plan_de(e: &Escenario) -> FixPlan {
@@ -688,7 +781,11 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
     let (nombre, valor) = nombre_y_valor(&e.fix);
     let accion = Plan::localized(&plan_de(e), lang).actions.remove(0);
     // Título: el del diagnóstico en el catálogo, o el del núcleo si no hay.
-    let titulo = if e.con_diagnostico { i18n::text(lang, "diagAccessDeniedWritingTitle") } else { "Título del núcleo".to_owned() };
+    let titulo = if e.con_diagnostico {
+        i18n::text(lang, "diagAccessDeniedWritingTitle")
+    } else {
+        "Título del núcleo".to_owned()
+    };
     prop_assert_eq!(&accion.title, &titulo);
     // Propuesta: la del arreglo, o la lista de cambios.
     let propuesta = if e.cambios.is_empty() {
@@ -699,8 +796,14 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
             .iter()
             .map(|(file, version, replaces)| match replaces {
                 Some(old) => format!("{old} → {file} ({version})"),
-                None => esperado(&instalar, &BTreeMap::from([("file".to_owned(), file.clone()), ("version".to_owned(), version.clone())]))
-                    .expect("la plantilla solo usa {file} y {version}"),
+                None => esperado(
+                    &instalar,
+                    &BTreeMap::from([
+                        ("file".to_owned(), file.clone()),
+                        ("version".to_owned(), version.clone()),
+                    ]),
+                )
+                .expect("la plantilla solo usa {file} y {version}"),
             })
             .collect::<Vec<_>>()
             .join(" · ")
@@ -708,12 +811,18 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
     prop_assert_eq!(&accion.description, &propuesta);
     prop_assert_ne!(&accion.description, "Descripción en español del núcleo");
     // Error de la acción: el texto de su código en el idioma, no el del núcleo.
-    prop_assert_eq!(&accion.error, &e.error.map(|i| i18n::text(lang, CODIGOS[i].1)));
+    prop_assert_eq!(
+        &accion.error,
+        &e.error.map(|i| i18n::text(lang, CODIGOS[i].1))
+    );
     // Resultado: el estado tal cual, y el texto del código o el del arreglo.
     let resultado = e.resultado.map(|(ok, code)| {
         let texto = match code {
             Some(i) => i18n::text(lang, CODIGOS[i].1),
-            None => con_valor(&i18n::text(lang, &format!("fix{nombre}Done")), valor.as_deref()),
+            None => con_valor(
+                &i18n::text(lang, &format!("fix{nombre}Done")),
+                valor.as_deref(),
+            ),
         };
         (ok, texto)
     });
@@ -728,7 +837,10 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
     // Y los dos idiomas dicen cosas distintas.
     let otro = if lang == "en" { "es" } else { "en" };
     if e.cambios.is_empty() {
-        prop_assert_ne!(&Plan::localized(&plan_de(e), otro).actions[0].description, &accion.description);
+        prop_assert_ne!(
+            &Plan::localized(&plan_de(e), otro).actions[0].description,
+            &accion.description
+        );
     }
     Ok(())
 }
@@ -751,24 +863,50 @@ proptest! {
 #[test]
 fn los_valores_dificiles_salen_enteros_en_cada_arreglo() {
     let valores = [
-        "mods\\sodium.jar", "C:\\Program Files\\x y\\a.jar", "a/b\\c", "a,b", "a, b", "a,b, c", "{value}", "a{value}x",
-        "{value}{value}", "{", "}", "ñ😀",
+        "mods\\sodium.jar",
+        "C:\\Program Files\\x y\\a.jar",
+        "a/b\\c",
+        "a,b",
+        "a, b",
+        "a,b, c",
+        "{value}",
+        "a{value}x",
+        "{value}{value}",
+        "{",
+        "}",
+        "ñ😀",
     ];
     for v in valores {
         let v = v.to_owned();
         let fixes = [
-            FixAction::DisableMod { file_name: v.clone() },
+            FixAction::DisableMod {
+                file_name: v.clone(),
+            },
             FixAction::RemoveJvmArg { arg: v.clone() },
-            FixAction::DeleteInstanceFile { relative_path: v.clone() },
+            FixAction::DeleteInstanceFile {
+                relative_path: v.clone(),
+            },
             FixAction::InstallDependency { mod_id: v.clone() },
             FixAction::SelectResourcePack { file: v.clone() },
             FixAction::SetShaderPack { file: v.clone() },
-            FixAction::UpdateMod { mod_id: v.clone(), file_name: None },
-            FixAction::UpdateMod { mod_id: "x".into(), file_name: Some(v.clone()) },
+            FixAction::UpdateMod {
+                mod_id: v.clone(),
+                file_name: None,
+            },
+            FixAction::UpdateMod {
+                mod_id: "x".into(),
+                file_name: Some(v.clone()),
+            },
         ];
         for fix in fixes {
             for lang in i18n::LANGS {
-                let e = Escenario { fix: fix.clone(), con_diagnostico: true, cambios: Vec::new(), error: None, resultado: Some((true, None)) };
+                let e = Escenario {
+                    fix: fix.clone(),
+                    con_diagnostico: true,
+                    cambios: Vec::new(),
+                    error: None,
+                    resultado: Some((true, None)),
+                };
                 comprobar_plan(&e, lang).unwrap_or_else(|f| panic!("{fix:?} en {lang}: {f}"));
             }
         }
@@ -788,7 +926,12 @@ fn variantes() -> Vec<String> {
     claves.sort_unstable();
     let mut out = Vec::new();
     for key in claves {
-        let Some(name) = key.strip_prefix("diag").and_then(|k| k.strip_suffix("Title")) else { continue };
+        let Some(name) = key
+            .strip_prefix("diag")
+            .and_then(|k| k.strip_suffix("Title"))
+        else {
+            continue;
+        };
         let mut snake = String::new();
         for (i, c) in name.chars().enumerate() {
             if c.is_uppercase() && i > 0 {
@@ -805,13 +948,21 @@ fn variantes() -> Vec<String> {
 /// Parámetros que usa una variante en alguno de sus textos o idiomas.
 fn parametros(variante: &str) -> Vec<String> {
     let prefijo: String = std::iter::once("diag".to_owned())
-        .chain(variante.split(['_', '-']).map(|w| w[..1].to_uppercase() + &w[1..]))
+        .chain(
+            variante
+                .split(['_', '-'])
+                .map(|w| w[..1].to_uppercase() + &w[1..]),
+        )
         .collect();
     let mut names = Vec::new();
     for lang in i18n::LANGS {
         for suffix in ["Title", "Body"] {
             let plantilla = i18n::text(lang, &format!("{prefijo}{suffix}"));
-            assert_ne!(plantilla, format!("{prefijo}{suffix}"), "{lang}: falta {prefijo}{suffix}");
+            assert_ne!(
+                plantilla,
+                format!("{prefijo}{suffix}"),
+                "{lang}: falta {prefijo}{suffix}"
+            );
             names.extend(arb::arg_order(&plantilla).unwrap());
         }
     }
@@ -837,7 +988,11 @@ fn esperado(plantilla: &str, valores: &BTreeMap<String, String>) -> Option<Strin
 /// Valor de un parámetro: texto raro, con llaves y con marcadores de la
 /// propia plantilla (`{file}`, `{expected}`…) que no deben reinterpretarse.
 fn valor_de(names: Vec<String>) -> impl Strategy<Value = String> {
-    let marcadores: Vec<String> = names.iter().map(|n| format!("{{{n}}}")).chain(["{".to_owned(), "}".to_owned()]).collect();
+    let marcadores: Vec<String> = names
+        .iter()
+        .map(|n| format!("{{{n}}}"))
+        .chain(["{".to_owned(), "}".to_owned()])
+        .collect();
     let trozo = prop_oneof![
         prop::sample::select(marcadores),
         "[a-zñ ]{0,4}",
@@ -846,27 +1001,54 @@ fn valor_de(names: Vec<String>) -> impl Strategy<Value = String> {
         Just(", ".to_owned()),
         Just("\\".to_owned())
     ];
-    prop_oneof![weird(), prop::collection::vec(trozo, 0..4).prop_map(|v| v.concat())]
+    prop_oneof![
+        weird(),
+        prop::collection::vec(trozo, 0..4).prop_map(|v| v.concat())
+    ]
 }
 /// Variantes que el Doctor elige a partir del `kind` y de los datos del
 /// diagnóstico: (variante, kind del núcleo, datos extra que la seleccionan o
 /// que no deben hacerla saltar a otra, sin aparecer en su texto). El resto de
 /// variantes son su propio kind.
-type Compuesta = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+type Compuesta = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
 
 const COMPUESTAS: [Compuesta; 15] = [
     ("java_version_mismatch_mod", "java_version_mismatch", &[]),
-    ("java_version_mismatch_tool", "java_version_mismatch", &[("class_file_major", "61")]),
+    (
+        "java_version_mismatch_tool",
+        "java_version_mismatch",
+        &[("class_file_major", "61")],
+    ),
     ("java_version_mismatch_flag", "java_version_mismatch", &[]),
-    ("java_version_mismatch_required", "java_version_mismatch", &[]),
+    (
+        "java_version_mismatch_required",
+        "java_version_mismatch",
+        &[],
+    ),
     ("out_of_memory", "out_of_memory", &[("scope", "heap")]),
-    ("out_of_memory_native", "out_of_memory", &[("scope", "native")]),
+    (
+        "out_of_memory_native",
+        "out_of_memory",
+        &[("scope", "native")],
+    ),
     ("bad_jvm_flag", "bad_jvm_flag", &[("flag", "-XmX2G")]),
     ("bad_jvm_flag_arg", "bad_jvm_flag", &[]),
     ("missing_dependency_list", "missing_dependency", &[]),
     ("missing_dependency_by", "missing_dependency", &[]),
-    ("dependency_version_mismatch_class", "dependency_version_mismatch", &[]),
-    ("dependency_version_mismatch_exact", "dependency_version_mismatch", &[]),
+    (
+        "dependency_version_mismatch_class",
+        "dependency_version_mismatch",
+        &[],
+    ),
+    (
+        "dependency_version_mismatch_exact",
+        "dependency_version_mismatch",
+        &[],
+    ),
     ("duplicate_mods_files", "duplicate_mods", &[]),
     ("corrupted_archive_mod", "corrupted_archive", &[]),
     ("bisect_culprit_pair", "bisect_culprit", &[]),
@@ -997,18 +1179,37 @@ proptest! {
 fn bisect_distingue_la_pareja_por_la_coma_con_espacio() {
     for files in ["a,b", "a, b", "a,b, c", "a ,b", "a,  b", ",", ", ", "x"] {
         let pareja = files.contains(", ");
-        let variante = if pareja { "bisect_culprit_pair" } else { "bisect_culprit" };
+        let variante = if pareja {
+            "bisect_culprit_pair"
+        } else {
+            "bisect_culprit"
+        };
         for lang in i18n::LANGS {
             // `files` va siempre: es lo que decide entre una variante y otra.
-            let mut params: BTreeMap<String, String> = parametros(variante).into_iter().map(|n| (n, "z".to_owned())).collect();
+            let mut params: BTreeMap<String, String> = parametros(variante)
+                .into_iter()
+                .map(|n| (n, "z".to_owned()))
+                .collect();
             params.insert("files".to_owned(), files.to_owned());
             let d = diagnostico("bisect_culprit", &params);
-            let r = DoctorReport { healthy: false, diagnoses: vec![d], ..report_vacio() };
+            let r = DoctorReport {
+                healthy: false,
+                diagnoses: vec![d],
+                ..report_vacio()
+            };
             let got = &Report::localized(&r, lang).diagnoses[0];
-            let prefijo = if pareja { "diagBisectCulpritPair" } else { "diagBisectCulprit" };
+            let prefijo = if pareja {
+                "diagBisectCulpritPair"
+            } else {
+                "diagBisectCulprit"
+            };
             let titulo = esperado(&i18n::text(lang, &format!("{prefijo}Title")), &params).unwrap();
             let cuerpo = esperado(&i18n::text(lang, &format!("{prefijo}Body")), &params).unwrap();
-            assert_eq!((&got.title, &got.explanation), (&titulo, &cuerpo), "{files:?} en {lang}");
+            assert_eq!(
+                (&got.title, &got.explanation),
+                (&titulo, &cuerpo),
+                "{files:?} en {lang}"
+            );
         }
     }
 }

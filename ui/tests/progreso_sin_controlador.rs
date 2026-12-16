@@ -25,12 +25,16 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
     let timer = slint::Timer::default();
     let ok = Rc::new(Cell::new(false));
     let ok2 = ok.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {
-        if cond() || start.elapsed() > Duration::from_secs(30) {
-            ok2.set(cond());
-            let _ = slint::quit_event_loop();
-        }
-    });
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(5),
+        move || {
+            if cond() || start.elapsed() > Duration::from_secs(30) {
+                ok2.set(cond());
+                let _ = slint::quit_event_loop();
+            }
+        },
+    );
     while !ok.get() && start.elapsed() <= Duration::from_secs(30) {
         slint::run_event_loop().unwrap();
     }
@@ -38,23 +42,37 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
 }
 
 fn progreso(done: u64) -> Event {
-    Event::Progress { task_id: 7, stage: "assets".into(), done, total: 10, unit: ProgressUnit::Files }
+    Event::Progress {
+        task_id: 7,
+        stage: "assets".into(),
+        done,
+        total: 10,
+        unit: ProgressUnit::Files,
+    }
 }
 
 /// Deja que el relé procese lo emitido y que la UI atienda lo que le mandó.
 fn asentar(rt: &tokio::runtime::Runtime) {
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
     let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::SingleShot, Duration::from_millis(50), || {
-        let _ = slint::quit_event_loop();
-    });
+    timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_millis(50),
+        || {
+            let _ = slint::quit_event_loop();
+        },
+    );
     slint::run_event_loop().unwrap();
 }
 
 #[test]
 fn un_progress_sin_controlador_no_traga_los_siguientes() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let ui = MainWindow::new().unwrap();
@@ -63,7 +81,10 @@ fn un_progress_sin_controlador_no_traga_los_siguientes() {
     let id = sample_instances().remove(0).id;
     ctl.play(&id);
 
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let bus = EventBus::new();
     rt.spawn(relay(bus.subscribe(), || async { vec![] }, || {}));
     rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });

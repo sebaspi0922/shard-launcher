@@ -37,7 +37,11 @@ pub fn apply_window_event(
     use slint::winit_030::winit::event::WindowEvent as Ev;
     match ev {
         Ev::Focused(f) => {
-            let f = if cfg!(target_os = "macos") { has_focus().unwrap_or(*f) } else { *f };
+            let f = if cfg!(target_os = "macos") {
+                has_focus().unwrap_or(*f)
+            } else {
+                *f
+            };
             a.set_focused(f);
         }
         Ev::Occluded(o) => a.set_occluded(*o),
@@ -58,7 +62,13 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(ui: &MainWindow, close: CloseBehavior, backend: Option<Backend>) -> Rc<Self> {
-        let shell = Rc::new(Self { ui: ui.as_weak(), tray: RefCell::default(), close: Cell::new(close), backend, shown: Rc::default() });
+        let shell = Rc::new(Self {
+            ui: ui.as_weak(),
+            tray: RefCell::default(),
+            close: Cell::new(close),
+            backend,
+            shown: Rc::default(),
+        });
         let weak = ui.as_weak();
         ui.on_minimize(move || {
             if let Some(u) = weak.upgrade() {
@@ -152,7 +162,11 @@ impl Shell {
 
     fn chosen(&self, quit_app: bool, remember: bool) {
         if remember {
-            let behavior = if quit_app { CloseBehavior::Quit } else { CloseBehavior::Tray };
+            let behavior = if quit_app {
+                CloseBehavior::Quit
+            } else {
+                CloseBehavior::Tray
+            };
             self.close.set(behavior);
             // Con Ajustes cargado la elección pasa por su guardado: así se ve
             // al momento y un guardado suyo en vuelo no la deshace.
@@ -169,7 +183,11 @@ impl Shell {
                 });
             }
         }
-        if quit_app { quit() } else { self.to_background() }
+        if quit_app {
+            quit()
+        } else {
+            self.to_background()
+        }
     }
 
     /// Oculta la ventana dejando el icono en la bandeja. Sin bandeja en el

@@ -31,8 +31,8 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
@@ -77,7 +77,13 @@ impl Patron {
     /// Emite el patrón en el bus.
     fn emitir(self, bus: &EventBus, task_id: u64) {
         let progreso = |done: u64, total: u64| {
-            bus.emit(Event::Progress { task_id, stage: "assets".into(), done, total, unit: ProgressUnit::Files });
+            bus.emit(Event::Progress {
+                task_id,
+                stage: "assets".into(),
+                done,
+                total,
+                unit: ProgressUnit::Files,
+            });
         };
         match self {
             Patron::Stat64 => {
@@ -157,7 +163,14 @@ fn app(n: usize) -> App {
     acc.set_accounts(Ok(fixtures::sample_accounts()));
     let content = Content::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let servers = Servers::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
-    let settings = Settings::new(&ui, ctl.clone(), Box::new(rec.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
+    let settings = Settings::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
     {
         let (c, s) = (content.clone(), servers.clone());
@@ -174,7 +187,11 @@ fn app(n: usize) -> App {
     ui.show().unwrap();
     ctl.play("inst-000");
 
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let bus = EventBus::new();
     let recargas = Arc::new(AtomicUsize::new(0));
     let cierre = Arc::new(AtomicBool::new(false));
@@ -205,13 +222,24 @@ fn app(n: usize) -> App {
         latencia: Default::default(),
         refrescos,
         tarea: Cell::new(1000),
-        _resto: vec![Box::new(acc), Box::new(content), Box::new(servers), Box::new(settings), Box::new(detail)],
+        _resto: vec![
+            Box::new(acc),
+            Box::new(content),
+            Box::new(servers),
+            Box::new(settings),
+            Box::new(detail),
+        ],
     }
 }
 
 /// Nanosegundos que lleva corriendo en CPU el hilo actual.
 fn cpu_del_hilo() -> Option<u64> {
-    std::fs::read_to_string("/proc/thread-self/schedstat").ok()?.split_whitespace().next()?.parse().ok()
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 impl App {
@@ -230,7 +258,11 @@ impl App {
             let t0 = Instant::now();
             let hilo = std::thread::spawn(move || {
                 p.emitir(&bus, task_id);
-                bus.emit(Event::TaskFinished { task_id, ok: true, message: None });
+                bus.emit(Event::TaskFinished {
+                    task_id,
+                    ok: true,
+                    message: None,
+                });
                 cierre.store(true, Ordering::SeqCst);
                 *fin2.lock().unwrap() = Some(Instant::now());
                 bus.emit(Event::AccountsChanged);
@@ -248,7 +280,9 @@ impl App {
                 self.cpu.borrow_mut().push(b - a);
             }
             let fin = fin.lock().unwrap().expect("el productor terminó");
-            self.latencia.borrow_mut().push((t0 + t).saturating_duration_since(fin).as_nanos() as u64);
+            self.latencia
+                .borrow_mut()
+                .push((t0 + t).saturating_duration_since(fin).as_nanos() as u64);
             return t;
         }
     }
@@ -270,13 +304,23 @@ impl App {
 
 fn progreso(c: &mut Criterion) {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let patrones = [
         Patron::Stat64,
-        Patron::Ritmo { n: 500, por_segundo: 250 },
-        Patron::Ritmo { n: 1000, por_segundo: 1000 },
+        Patron::Ritmo {
+            n: 500,
+            por_segundo: 250,
+        },
+        Patron::Ritmo {
+            n: 1000,
+            por_segundo: 1000,
+        },
         Patron::Rafaga,
     ];
     let mut group = c.benchmark_group("progreso");
@@ -289,17 +333,30 @@ fn progreso(c: &mut Criterion) {
             a.descarga(p); // calienta
             a.vaciar();
             a.descarga(p);
-            eprintln!("progreso/{nombre}: refrescos de Inicio por descarga = {}", a.repintados.get());
+            eprintln!(
+                "progreso/{nombre}: refrescos de Inicio por descarga = {}",
+                a.repintados.get()
+            );
             assert_eq!(a.ctl.model.borrow().phase("inst-000"), Phase::Preparing);
-            group.bench_function(BenchmarkId::new(p.nombre(), format!("{n}_instancias")), |b| {
-                b.iter_custom(|iters| (0..iters).map(|_| a.descarga(p)).sum());
-            });
-            eprintln!("progreso/{nombre}: descargas repetidas por Lagged = {}", a.lagged.get());
+            group.bench_function(
+                BenchmarkId::new(p.nombre(), format!("{n}_instancias")),
+                |b| {
+                    b.iter_custom(|iters| (0..iters).map(|_| a.descarga(p)).sum());
+                },
+            );
+            eprintln!(
+                "progreso/{nombre}: descargas repetidas por Lagged = {}",
+                a.lagged.get()
+            );
             if let Some((m, lo, hi)) = App::resumen(&a.cpu) {
-                eprintln!("progreso/{nombre}: CPU del hilo de la UI por descarga = {m:.2} ms (mín {lo:.2}, máx {hi:.2})");
+                eprintln!(
+                    "progreso/{nombre}: CPU del hilo de la UI por descarga = {m:.2} ms (mín {lo:.2}, máx {hi:.2})"
+                );
             }
             if let Some((m, lo, hi)) = App::resumen(&a.latencia) {
-                eprintln!("progreso/{nombre}: latencia del cierre = {m:.2} ms (mín {lo:.2}, máx {hi:.2})");
+                eprintln!(
+                    "progreso/{nombre}: latencia del cierre = {m:.2} ms (mín {lo:.2}, máx {hi:.2})"
+                );
             }
             a.vaciar();
         }

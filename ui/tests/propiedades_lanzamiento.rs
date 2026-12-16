@@ -26,7 +26,12 @@ use proptest::test_runner::{Config, RngSeed, TestRunner};
 use shard_ui::backend::launch_account;
 
 fn config(cases: u32) -> Config {
-    Config { cases, rng_seed: RngSeed::Fixed(0x4c41_4e5a), failure_persistence: None, ..Config::default() }
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x4c41_4e5a),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 /// Nombres que se repiten entre cuentas (también de mayúsculas distintas).
@@ -34,12 +39,36 @@ const NOMBRES: [&str; 4] = ["Steve", "steve", "Alex_01", "Notch"];
 
 /// Una cuenta de partida y, a veces, el índice de otra cuyo id pasa a ser su nombre.
 fn cuenta_sembrada() -> impl Strategy<Value = (Account, Option<usize>)> {
-    let kind = prop::sample::select(vec![AccountKind::Msa, AccountKind::Offline, AccountKind::Shard]);
+    let kind = prop::sample::select(vec![
+        AccountKind::Msa,
+        AccountKind::Offline,
+        AccountKind::Shard,
+    ]);
     let nombre_de_otra = prop_oneof![3 => Just(None), 1 => (0usize..8).prop_map(Some)];
-    (kind, "[0-9a-f]{32}", prop::sample::select(NOMBRES.to_vec()), nombre_de_otra).prop_map(|(kind, hex, name, otra)| {
-        let id = if kind == AccountKind::Shard { format!("shard{hex}{hex}") } else { hex };
-        (Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None }, otra)
-    })
+    (
+        kind,
+        "[0-9a-f]{32}",
+        prop::sample::select(NOMBRES.to_vec()),
+        nombre_de_otra,
+    )
+        .prop_map(|(kind, hex, name, otra)| {
+            let id = if kind == AccountKind::Shard {
+                format!("shard{hex}{hex}")
+            } else {
+                hex
+            };
+            (
+                Account {
+                    id,
+                    name: name.to_owned(),
+                    kind,
+                    skin_url: None,
+                    added_at: 1,
+                    last_used: None,
+                },
+                otra,
+            )
+        })
 }
 
 /// Lo que pide el lanzamiento (`opts.account`); los índices son módulo la lista.
@@ -65,7 +94,11 @@ fn pide() -> impl Strategy<Value = Pide> {
 #[test]
 fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -110,9 +143,18 @@ fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
 
             let pedida: Option<String> = match &pide {
                 Pide::Nada => None,
-                Pide::Id(i) => cuentas.get(i % cuentas.len().max(1)).map(|a| a.id.clone()).or(Some("fantasma".into())),
-                Pide::IdEnMayusculas(i) => cuentas.get(i % cuentas.len().max(1)).map(|a| a.id.to_uppercase()).or(Some("FANTASMA".into())),
-                Pide::Nombre(i) => cuentas.get(i % cuentas.len().max(1)).map(|a| a.name.clone()).or(Some("Nadie".into())),
+                Pide::Id(i) => cuentas
+                    .get(i % cuentas.len().max(1))
+                    .map(|a| a.id.clone())
+                    .or(Some("fantasma".into())),
+                Pide::IdEnMayusculas(i) => cuentas
+                    .get(i % cuentas.len().max(1))
+                    .map(|a| a.id.to_uppercase())
+                    .or(Some("FANTASMA".into())),
+                Pide::Nombre(i) => cuentas
+                    .get(i % cuentas.len().max(1))
+                    .map(|a| a.name.clone())
+                    .or(Some("Nadie".into())),
                 Pide::Fantasma => Some("fantasma".into()),
             };
 
@@ -128,7 +170,11 @@ fn el_lanzamiento_nunca_usa_una_cuenta_de_shard_y_respeta_la_pedida() {
             let resultado = rt.block_on(launch_account(&core, pedida.as_deref()));
             match (esperada, resultado) {
                 (Some(esperada), Ok(usada)) => {
-                    prop_assert!(usada.kind != AccountKind::Shard, "lanzó con una cuenta de Shard: {:?}", usada.id);
+                    prop_assert!(
+                        usada.kind != AccountKind::Shard,
+                        "lanzó con una cuenta de Shard: {:?}",
+                        usada.id
+                    );
                     prop_assert_eq!(&usada, esperada, "pedida {:?}, activa {:?}", pedida, activa);
                 }
                 (None, Err(lcore::Error::AccountNotFound(_))) => {}

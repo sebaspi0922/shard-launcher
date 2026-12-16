@@ -37,7 +37,10 @@ pub struct Version {
 
 impl Version {
     pub fn new(id: &str, kind: &str) -> Self {
-        Self { id: id.into(), kind: kind.into() }
+        Self {
+            id: id.into(),
+            kind: kind.into(),
+        }
     }
 }
 
@@ -47,13 +50,18 @@ pub fn from_manifest(entries: Vec<lcore::meta::ManifestEntry>, snapshots: bool) 
     entries
         .into_iter()
         .filter(|v| v.kind == "release" || (snapshots && v.kind == "snapshot"))
-        .map(|v| Version { id: v.id, kind: v.kind })
+        .map(|v| Version {
+            id: v.id,
+            kind: v.kind,
+        })
         .collect()
 }
 
 /// Última release de la lista (la etiqueta «Última»).
 pub fn latest_release(list: &[Version]) -> Option<&str> {
-    list.iter().find(|v| v.kind == "release").map(|v| v.id.as_str())
+    list.iter()
+        .find(|v| v.kind == "release")
+        .map(|v| v.id.as_str())
 }
 
 /// Versión que se elige al cargar: la última release o, si no hay, la primera.
@@ -65,7 +73,9 @@ pub fn default_version(list: &[Version]) -> Option<&str> {
 /// bordes).
 pub fn filter<'a>(list: &'a [Version], query: &str) -> Vec<&'a Version> {
     let q = query.trim().to_lowercase();
-    list.iter().filter(|v| q.is_empty() || v.id.to_lowercase().contains(&q)).collect()
+    list.iter()
+        .filter(|v| q.is_empty() || v.id.to_lowercase().contains(&q))
+        .collect()
 }
 
 /// Nombre propuesto: «Minecraft 1.21.5» o «Fabric 1.21.5».
@@ -143,7 +153,11 @@ impl Picker {
     /// Versión de Minecraft con la que se piden las del loader. Horizon no
     /// depende de ella (`""`).
     fn loader_mc(&self) -> Option<String> {
-        if self.loader == HORIZON { Some(String::new()) } else { self.mc.clone() }
+        if self.loader == HORIZON {
+            Some(String::new())
+        } else {
+            self.mc.clone()
+        }
     }
 
     /// Hay lo necesario para crear (Horizon no usa la lista de versiones).
@@ -184,11 +198,15 @@ impl Picker {
     }
 
     pub fn set_versions(&mut self, snapshots: bool, r: Result<Vec<Version>, Failure>) {
-        self.versions.insert(snapshots, r.map_or_else(Load::Failed, Load::Ready));
+        self.versions
+            .insert(snapshots, r.map_or_else(Load::Failed, Load::Ready));
     }
 
     pub fn set_loader_versions(&mut self, loader: &str, mc: &str, r: Result<Vec<String>, Failure>) {
-        self.loader_versions.insert((loader.to_owned(), mc.to_owned()), r.map_or_else(Load::Failed, Load::Ready));
+        self.loader_versions.insert(
+            (loader.to_owned(), mc.to_owned()),
+            r.map_or_else(Load::Failed, Load::Ready),
+        );
     }
 
     /// Lo que falta pedir para lo que se ve; lo marca como «cargando» para no
@@ -197,21 +215,32 @@ impl Picker {
         let mut out = Vec::new();
         if !self.versions.contains_key(&self.snapshots) {
             self.versions.insert(self.snapshots, Load::Loading);
-            out.push(Request::Versions { snapshots: self.snapshots });
+            out.push(Request::Versions {
+                snapshots: self.snapshots,
+            });
         }
         if let Some(mc) = self.loader_mc()
             && self.loader != "vanilla"
-            && let Entry::Vacant(e) = self.loader_versions.entry((self.loader.clone(), mc.clone()))
+            && let Entry::Vacant(e) = self
+                .loader_versions
+                .entry((self.loader.clone(), mc.clone()))
         {
             e.insert(Load::Loading);
-            out.push(Request::LoaderVersions { loader: self.loader.clone(), mc });
+            out.push(Request::LoaderVersions {
+                loader: self.loader.clone(),
+                mc,
+            });
         }
         out
     }
 
     /// Versión del loader que se guarda (`None` en vanilla o «la más reciente»).
     pub fn chosen_loader_version(&self) -> Option<String> {
-        if self.loader == "vanilla" { None } else { self.loader_version.clone() }
+        if self.loader == "vanilla" {
+            None
+        } else {
+            self.loader_version.clone()
+        }
     }
 
     /// Lo que pinta Slint.
@@ -224,19 +253,33 @@ impl Picker {
         let latest = latest_release(all);
         let rows: Vec<VersionRow> = filter(all, &self.query)
             .into_iter()
-            .map(|v| VersionRow { id: v.id.as_str().into(), kind: v.kind.as_str().into(), latest: Some(v.id.as_str()) == latest })
+            .map(|v| VersionRow {
+                id: v.id.as_str().into(),
+                kind: v.kind.as_str().into(),
+                latest: Some(v.id.as_str()) == latest,
+            })
             .collect();
         let latest_label = i18n::text(lang, "createLoaderLatest");
         let mut data = PickerData {
             rows: ModelRc::new(VecModel::from(rows)),
             loading,
-            error: failure.map(|f| f.message.as_str()).unwrap_or_default().into(),
-            error_detail: failure.map(|f| f.detail.as_str()).unwrap_or_default().into(),
+            error: failure
+                .map(|f| f.message.as_str())
+                .unwrap_or_default()
+                .into(),
+            error_detail: failure
+                .map(|f| f.detail.as_str())
+                .unwrap_or_default()
+                .into(),
             snapshots: self.snapshots,
             selected: self.mc.clone().unwrap_or_default().into(),
             loader: self.loader.as_str().into(),
             lv_value: self.loader_version.clone().unwrap_or_default().into(),
-            lv_label: self.loader_version.clone().unwrap_or(latest_label.clone()).into(),
+            lv_label: self
+                .loader_version
+                .clone()
+                .unwrap_or(latest_label.clone())
+                .into(),
             ..Default::default()
         };
         // 0 = sin campo, 1 = cargando, 2 = lista, 3 = vacía, 4 = error.
@@ -252,8 +295,16 @@ impl Picker {
                 3
             }
             Some(Load::Ready(l)) => {
-                let mut opts = vec![SelectOption { value: "".into(), label: latest_label.into(), ..Default::default() }];
-                opts.extend(l.iter().map(|v| SelectOption { value: v.as_str().into(), label: v.as_str().into(), ..Default::default() }));
+                let mut opts = vec![SelectOption {
+                    value: "".into(),
+                    label: latest_label.into(),
+                    ..Default::default()
+                }];
+                opts.extend(l.iter().map(|v| SelectOption {
+                    value: v.as_str().into(),
+                    label: v.as_str().into(),
+                    ..Default::default()
+                }));
                 data.lv_options = ModelRc::new(VecModel::from(opts));
                 2
             }
@@ -331,8 +382,18 @@ pub struct CreateInstance {
 impl CreateInstance {
     /// Crea el controlador y lo registra para [`post`]. Lo abre
     /// [`CreateInstance::open`] (ver [`dialog_hooks`]).
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn CreateActions>) -> Rc<Self> {
-        let me = Rc::new(Self { ui: ui.as_weak(), shell, actions, session: RefCell::default(), attempt: Cell::new(0) });
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        actions: Box<dyn CreateActions>,
+    ) -> Rc<Self> {
+        let me = Rc::new(Self {
+            ui: ui.as_weak(),
+            shell,
+            actions,
+            session: RefCell::default(),
+            attempt: Cell::new(0),
+        });
         CREATE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<CreateInstanceState>();
         on!(me, st, on_cancel, |c| c.close());
@@ -341,14 +402,20 @@ impl CreateInstance {
             s.name = t.to_string();
             s.name_edited = true;
         }));
-        on!(me, st, on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
+        on!(me, st, on_search_edited, |c, t| c
+            .update(|s| s.picker.query = t.to_string()));
         on!(me, st, on_snapshots, |c, v| c.update(|s| {
             s.picker.set_snapshots(v);
             s.picker.mc = None;
         }));
-        on!(me, st, on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
-        on!(me, st, on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
-        on!(me, st, on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
+        on!(me, st, on_select_version, |c, id| c
+            .update(|s| s.picker.select_mc(&id)));
+        on!(me, st, on_select_loader, |c, l| c
+            .update(|s| s.picker.select_loader(&l)));
+        on!(me, st, on_select_loader_version, |c, v| c
+            .update(
+                |s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())
+            ));
         me
     }
 
@@ -427,7 +494,9 @@ impl CreateInstance {
         for r in requests {
             match r {
                 Request::Versions { snapshots } => self.actions.list_versions(snapshots),
-                Request::LoaderVersions { loader, mc } => self.actions.loader_versions(&loader, &mc),
+                Request::LoaderVersions { loader, mc } => {
+                    self.actions.loader_versions(&loader, &mc)
+                }
             }
         }
         self.refresh();
@@ -443,13 +512,29 @@ impl CreateInstance {
         if st.get_name().as_str() != s.name {
             st.set_name(s.name.as_str().into());
         }
-        let name_error = if s.touched && s.name.trim().is_empty() { i18n::text(&lang, "createNameRequired").into() } else { SharedString::new() };
+        let name_error = if s.touched && s.name.trim().is_empty() {
+            i18n::text(&lang, "createNameRequired").into()
+        } else {
+            SharedString::new()
+        };
         st.set_name_error(name_error);
         st.set_busy(s.busy);
         st.set_can_create(!s.busy && s.picker.ready());
         st.set_horizon(self.actions.horizon());
-        st.set_error(s.error.as_ref().map(|f| f.message.as_str()).unwrap_or_default().into());
-        st.set_error_detail(s.error.as_ref().map(|f| f.detail.as_str()).unwrap_or_default().into());
+        st.set_error(
+            s.error
+                .as_ref()
+                .map(|f| f.message.as_str())
+                .unwrap_or_default()
+                .into(),
+        );
+        st.set_error_detail(
+            s.error
+                .as_ref()
+                .map(|f| f.detail.as_str())
+                .unwrap_or_default()
+                .into(),
+        );
     }
 
     /// «Crear»: valida y pide crear.
@@ -458,7 +543,12 @@ impl CreateInstance {
             let mut guard = self.session.borrow_mut();
             let Some(s) = guard.as_mut() else { return };
             s.touched = true;
-            match s.picker.mc.clone().or_else(|| s.picker.ready().then(String::new)) {
+            match s
+                .picker
+                .mc
+                .clone()
+                .or_else(|| s.picker.ready().then(String::new))
+            {
                 Some(mc) if !s.name.trim().is_empty() && !s.busy => {
                     s.busy = true;
                     s.error = None;
@@ -495,7 +585,8 @@ impl CreateInstance {
         match r {
             Ok((id, name)) => {
                 self.close();
-                self.shell.toast(&fill(&i18n::text(&self.lang(), "createDone"), &name), false);
+                self.shell
+                    .toast(&fill(&i18n::text(&self.lang(), "createDone"), &name), false);
                 self.shell.open_instance(&id, None);
             }
             Err(f) => self.update(|s| {
@@ -508,7 +599,11 @@ impl CreateInstance {
 
 /// Registra «Nueva instancia» (Instancias e Inicio) y la papelera en el
 /// controlador principal.
-pub fn dialog_hooks(ctl: &Controller, create: &Rc<CreateInstance>, trash: &Rc<crate::trash::Trash>) {
+pub fn dialog_hooks(
+    ctl: &Controller,
+    create: &Rc<CreateInstance>,
+    trash: &Rc<crate::trash::Trash>,
+) {
     let (c, t) = (Rc::downgrade(create), Rc::downgrade(trash));
     ctl.set_dialog_hooks(
         move || {
@@ -525,18 +620,38 @@ pub fn dialog_hooks(ctl: &Controller, create: &Rc<CreateInstance>, trash: &Rc<cr
 }
 
 /// Versiones de Minecraft del núcleo (`list_versions` del bridge).
-pub(crate) async fn core_versions(core: &lcore::Core, snapshots: bool) -> lcore::Result<Vec<Version>> {
-    Ok(from_manifest(core.version_manifest().await?.versions, snapshots))
+pub(crate) async fn core_versions(
+    core: &lcore::Core,
+    snapshots: bool,
+) -> lcore::Result<Vec<Version>> {
+    Ok(from_manifest(
+        core.version_manifest().await?.versions,
+        snapshots,
+    ))
 }
 
 /// Versiones de un loader del núcleo (`list_loader_versions` del bridge). En
 /// Horizon, las builds instaladas («La más reciente» baja la última).
-pub(crate) async fn core_loader_versions(core: &lcore::Core, loader: &str, mc: &str) -> lcore::Result<Vec<String>> {
+pub(crate) async fn core_loader_versions(
+    core: &lcore::Core,
+    loader: &str,
+    mc: &str,
+) -> lcore::Result<Vec<String>> {
     if loader == HORIZON {
-        return Ok(core.horizon_builds().await?.into_iter().map(|b| b.tag).collect());
+        return Ok(core
+            .horizon_builds()
+            .await?
+            .into_iter()
+            .map(|b| b.tag)
+            .collect());
     }
     let kind = lcore::instance::LoaderKind::parse_or_err(loader)?;
-    Ok(core.loader_versions(kind, mc).await?.into_iter().map(|v| v.version).collect())
+    Ok(core
+        .loader_versions(kind, mc)
+        .await?
+        .into_iter()
+        .map(|v| v.version)
+        .collect())
 }
 
 /// Recarga la lista de instancias del controlador principal (el `refresh()`
@@ -562,7 +677,9 @@ impl CreateActions for CoreCreate {
         let (loader, mc) = (loader.to_owned(), mc.to_owned());
         self.0.rt.spawn(async move {
             let r = core_loader_versions(&core, &loader, &mc).await;
-            post(move |c| c.loader_versions_loaded(&loader, &mc, r.map_err(|e| Failure::new(&c.lang(), &e))));
+            post(move |c| {
+                c.loader_versions_loaded(&loader, &mc, r.map_err(|e| Failure::new(&c.lang(), &e)))
+            });
         });
     }
 
@@ -585,14 +702,28 @@ impl CreateActions for CoreCreate {
 }
 
 /// `create_instance` del bridge.
-pub async fn create_in_core(core: &lcore::Core, new: NewInstance) -> lcore::Result<lcore::instance::Instance> {
+pub async fn create_in_core(
+    core: &lcore::Core,
+    new: NewInstance,
+) -> lcore::Result<lcore::instance::Instance> {
     if new.loader == HORIZON {
         let build = new.loader_version.as_deref().unwrap_or("latest");
-        let (instance, _) = core.create_horizon_instance(&new.name, build, false).await?;
-        return instance.ok_or_else(|| lcore::Error::InvalidInput("no se creó la instancia".into()));
+        let (instance, _) = core
+            .create_horizon_instance(&new.name, build, false)
+            .await?;
+        return instance
+            .ok_or_else(|| lcore::Error::InvalidInput("no se creó la instancia".into()));
     }
-    let game = lcore::instance::GameVersion { mc: new.mc, loader: lcore::instance::LoaderKind::parse_or_err(&new.loader)?, loader_version: new.loader_version };
-    core.create_instance(lcore::instance::NewInstance { name: new.name, game }).await
+    let game = lcore::instance::GameVersion {
+        mc: new.mc,
+        loader: lcore::instance::LoaderKind::parse_or_err(&new.loader)?,
+        loader_version: new.loader_version,
+    };
+    core.create_instance(lcore::instance::NewInstance {
+        name: new.name,
+        game,
+    })
+    .await
 }
 
 impl CreateActions for crate::fixtures::Recorder {
@@ -604,7 +735,10 @@ impl CreateActions for crate::fixtures::Recorder {
     }
     fn create(&self, new: &NewInstance, attempt: u64) {
         let lv = new.loader_version.as_deref().unwrap_or("-");
-        self.push(format!("create {}|{}|{}|{lv} #{attempt}", new.name, new.mc, new.loader));
+        self.push(format!(
+            "create {}|{}|{}|{lv} #{attempt}",
+            new.name, new.mc, new.loader
+        ));
     }
 }
 
@@ -615,7 +749,12 @@ mod tests {
     use slint::Model;
 
     fn failure() -> Failure {
-        Failure { kind: "network".into(), cause: None, message: "sin red".into(), detail: "network: x".into() }
+        Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "sin red".into(),
+            detail: "network: x".into(),
+        }
     }
 
     #[test]
@@ -633,7 +772,12 @@ mod tests {
     #[test]
     fn buscar_por_id_sin_mayusculas() {
         let list = sample_versions(true);
-        let ids = |q| filter(&list, q).into_iter().map(|v| v.id.clone()).collect::<Vec<_>>();
+        let ids = |q| {
+            filter(&list, q)
+                .into_iter()
+                .map(|v| v.id.clone())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ids(" 1.21. "), ["1.21.5", "1.21.4", "1.21.3", "1.21.1"]);
         assert_eq!(ids("W14"), ["25w14a"]);
         assert_eq!(ids("").len(), list.len());
@@ -649,33 +793,71 @@ mod tests {
             sha1: None,
             release_time: None,
         };
-        let all = || vec![e("25w14a", "snapshot"), e("1.21.5", "release"), e("b1.7.3", "old_beta"), e("a1.0", "old_alpha")];
-        assert_eq!(from_manifest(all(), false), [Version::new("1.21.5", "release")]);
-        assert_eq!(from_manifest(all(), true), [Version::new("25w14a", "snapshot"), Version::new("1.21.5", "release")]);
+        let all = || {
+            vec![
+                e("25w14a", "snapshot"),
+                e("1.21.5", "release"),
+                e("b1.7.3", "old_beta"),
+                e("a1.0", "old_alpha"),
+            ]
+        };
+        assert_eq!(
+            from_manifest(all(), false),
+            [Version::new("1.21.5", "release")]
+        );
+        assert_eq!(
+            from_manifest(all(), true),
+            [
+                Version::new("25w14a", "snapshot"),
+                Version::new("1.21.5", "release")
+            ]
+        );
     }
 
     #[test]
     fn horizon_lista_sus_builds_aunque_no_haya_ninguna() {
         let mut p = Picker::new(Some("1.21.5".into()), HORIZON, None);
-        assert_eq!(p.requests(), [Request::Versions { snapshots: false }, Request::LoaderVersions { loader: HORIZON.into(), mc: "".into() }]);
+        assert_eq!(
+            p.requests(),
+            [
+                Request::Versions { snapshots: false },
+                Request::LoaderVersions {
+                    loader: HORIZON.into(),
+                    mc: "".into()
+                }
+            ]
+        );
         p.mc = None;
         assert!(p.ready(), "Horizon no necesita la lista de versiones");
         p.set_loader_versions(HORIZON, "", Ok(vec![]));
         let v = p.view("es");
-        assert_eq!((v.lv_state, v.lv_label.as_str()), (2, "La más reciente"), "sin builds se baja la última");
+        assert_eq!(
+            (v.lv_state, v.lv_label.as_str()),
+            (2, "La más reciente"),
+            "sin builds se baja la última"
+        );
         assert_eq!(v.lv_options.row_count(), 1);
         p.set_loader_versions(HORIZON, "", Ok(vec!["nightly-2026-11-13-9f42064".into()]));
         p.loader_version = Some("nightly-2026-11-13-9f42064".into());
         assert_eq!(p.view("es").lv_options.row_count(), 2);
-        assert_eq!(p.chosen_loader_version().as_deref(), Some("nightly-2026-11-13-9f42064"));
+        assert_eq!(
+            p.chosen_loader_version().as_deref(),
+            Some("nightly-2026-11-13-9f42064")
+        );
         assert_eq!(suggested_name("es", HORIZON, "1.21.5"), "Horizon");
     }
 
     #[test]
     fn nombre_propuesto() {
-        assert_eq!(suggested_name("es", "vanilla", "1.21.5"), "Minecraft 1.21.5");
+        assert_eq!(
+            suggested_name("es", "vanilla", "1.21.5"),
+            "Minecraft 1.21.5"
+        );
         assert_eq!(suggested_name("es", "fabric", "1.21.5"), "Fabric 1.21.5");
-        assert_eq!(suggested_name("en", "neoforge", "1.20.1"), "NeoForge 1.20.1");
+        assert_eq!(
+            suggested_name("en", "neoforge", "1.20.1"),
+            "NeoForge 1.20.1"
+        );
         assert_eq!(version_line("en", "1.21.4", "vanilla"), "1.21.4 · Vanilla");
     }
 
@@ -686,9 +868,18 @@ mod tests {
         assert!(p.requests().is_empty(), "ya se está cargando");
         p.set_versions(false, Ok(sample_versions(false)));
         p.select_mc("1.21.5");
-        assert!(p.requests().is_empty(), "vanilla no tiene versiones de loader");
+        assert!(
+            p.requests().is_empty(),
+            "vanilla no tiene versiones de loader"
+        );
         p.select_loader("fabric");
-        assert_eq!(p.requests(), [Request::LoaderVersions { loader: "fabric".into(), mc: "1.21.5".into() }]);
+        assert_eq!(
+            p.requests(),
+            [Request::LoaderVersions {
+                loader: "fabric".into(),
+                mc: "1.21.5".into()
+            }]
+        );
         p.snapshots = true;
         assert_eq!(p.requests(), [Request::Versions { snapshots: true }]);
         // Volver a lo ya cargado no pide nada.
@@ -708,7 +899,11 @@ mod tests {
         p.select_loader("vanilla");
         assert_eq!(p.chosen_loader_version(), None);
         p.loader_version = Some("x".into());
-        assert_eq!(p.chosen_loader_version(), None, "vanilla nunca guarda versión de loader");
+        assert_eq!(
+            p.chosen_loader_version(),
+            None,
+            "vanilla nunca guarda versión de loader"
+        );
     }
 
     #[test]
@@ -719,11 +914,17 @@ mod tests {
         assert_eq!(p.view("es").lv_state, 1);
         p.set_loader_versions("fabric", "1.21.5", Ok(sample_loader_versions()));
         let v = p.view("es");
-        assert_eq!((v.lv_state, v.lv_label.as_str(), v.lv_value.as_str()), (2, "La más reciente", ""));
+        assert_eq!(
+            (v.lv_state, v.lv_label.as_str(), v.lv_value.as_str()),
+            (2, "La más reciente", "")
+        );
         assert_eq!(v.lv_options.row_count(), 5);
         p.set_loader_versions("fabric", "1.21.5", Ok(vec![]));
         let v = p.view("es");
-        assert_eq!((v.lv_state, v.lv_empty.as_str()), (3, "No hay versiones de Fabric para 1.21.5."));
+        assert_eq!(
+            (v.lv_state, v.lv_empty.as_str()),
+            (3, "No hay versiones de Fabric para 1.21.5.")
+        );
         p.set_loader_versions("fabric", "1.21.5", Err(failure()));
         assert_eq!(p.view("es").lv_state, 4);
     }
@@ -736,7 +937,11 @@ mod tests {
         p.query = "1.21".into();
         let v = p.view("es");
         assert!(!v.loading);
-        let rows: Vec<_> = v.rows.iter().map(|r| (r.id.to_string(), r.latest)).collect();
+        let rows: Vec<_> = v
+            .rows
+            .iter()
+            .map(|r| (r.id.to_string(), r.latest))
+            .collect();
         assert_eq!(rows[0], ("1.21.5".to_string(), true));
         assert_eq!(rows.len(), 5);
         assert!(rows[1..].iter().all(|r| !r.1));

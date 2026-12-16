@@ -16,17 +16,17 @@ use lcore::{Core, Options};
 use shard_ui::accounts::Accounts;
 use shard_ui::accounts_backend::{CoreAccounts, CoreSkins};
 use shard_ui::backend::{self, Backend, CoreActions};
-use shard_ui::settings::Settings;
-use shard_ui::settings_backend::CoreSettings;
-use shard_ui::skins::Skins;
 use shard_ui::content::Content;
 use shard_ui::content_backend::CoreContent;
 use shard_ui::controller::Controller;
-use shard_ui::servers::{CoreServers, Servers};
 use shard_ui::curseforge::{CoreKeys, Keys, NoKeys};
+use shard_ui::servers::{CoreServers, Servers};
+use shard_ui::settings::Settings;
+use shard_ui::settings_backend::CoreSettings;
+use shard_ui::skins::Skins;
+use shard_ui::stamp;
 use shard_ui::window::Shell;
 use shard_ui::{MainWindow, i18n, prefs};
-use shard_ui::stamp;
 use slint::ComponentHandle;
 
 struct Args {
@@ -36,11 +36,17 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut out = Args { data_dir: std::env::var_os("SHARD_DATA_DIR").map(PathBuf::from), seed: None, background: false };
+    let mut out = Args {
+        data_dir: std::env::var_os("SHARD_DATA_DIR").map(PathBuf::from),
+        seed: None,
+        background: false,
+    };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--data-dir" => out.data_dir = Some(it.next().ok_or("--data-dir necesita una carpeta")?.into()),
+            "--data-dir" => {
+                out.data_dir = Some(it.next().ok_or("--data-dir necesita una carpeta")?.into())
+            }
             "--seed" => out.seed = Some(it.next().ok_or("--seed necesita una carpeta")?.into()),
             "--background" => out.background = true,
             o => return Err(format!("argumento desconocido: {o}")),
@@ -53,11 +59,15 @@ fn parse_args() -> Result<Args, String> {
 /// X11): el del `.desktop` (`dev.shard.Shard`), para que la ventana tome su
 /// icono y se agrupe con el acceso de la barra de tareas. Sin esto winit no
 /// pone app_id y en X11 la clase es «shard-ui».
-fn app_id(attrs: slint::winit_030::winit::window::WindowAttributes) -> slint::winit_030::winit::window::WindowAttributes {
+fn app_id(
+    attrs: slint::winit_030::winit::window::WindowAttributes,
+) -> slint::winit_030::winit::window::WindowAttributes {
     #[cfg(target_os = "linux")]
     {
-        use slint::winit_030::winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
         use shard_ui::window::APP_ID;
+        use slint::winit_030::winit::platform::{
+            wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11,
+        };
         let attrs = WindowAttributesExtWayland::with_name(attrs, APP_ID, "");
         WindowAttributesExtX11::with_name(attrs, APP_ID, APP_ID)
     }
@@ -85,7 +95,10 @@ fn main() {
     shard_ui::arenas::limitar();
     let started = shard_ui::timing::init();
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("SHARD_LOG").unwrap_or_else(|_| "warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("SHARD_LOG")
+                .unwrap_or_else(|_| "warn".into()),
+        )
         .init();
     stamp!("tracing");
     let args = parse_args().unwrap_or_else(|e| {
@@ -93,12 +106,21 @@ fn main() {
         std::process::exit(2)
     });
     stamp!("args");
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio");
     stamp!("runtime");
 
     if let Some(dir) = args.seed {
         let r = rt.block_on(async {
-            let core = Core::open(Options { data_dir: Some(dir.clone()), offline: true, ..Default::default() }).await?;
+            let core = Core::open(Options {
+                data_dir: Some(dir.clone()),
+                offline: true,
+                ..Default::default()
+            })
+            .await?;
             shard_ui::fixtures::seed(&core).await
         });
         match r {
@@ -116,7 +138,11 @@ fn main() {
     // runtime, y se unen justo antes de necesitar el idioma y los ajustes.
     let data_dir = args.data_dir;
     let mut abrir = rt.spawn(async move {
-        let core = Core::open(Options { data_dir, ..Default::default() }).await;
+        let core = Core::open(Options {
+            data_dir,
+            ..Default::default()
+        })
+        .await;
         stamp!("core_open");
         match core {
             Ok(core) => {
@@ -133,7 +159,9 @@ fn main() {
 
     let mut selector = slint::BackendSelector::new().with_winit_window_attributes_hook(app_id);
     if std::env::var_os("SLINT_BACKEND").is_none() {
-        selector = selector.backend_name("winit".into()).renderer_name("software".into());
+        selector = selector
+            .backend_name("winit".into())
+            .renderer_name("software".into());
     }
     // Sin sesión gráfica o sin las bibliotecas que winit abre con dlopen:
     // mensaje con el paquete a instalar en vez del error genérico de winit.
@@ -159,7 +187,8 @@ fn main() {
     }
     stamp!("select");
 
-    let ui = MainWindow::new().unwrap_or_else(|e| sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir))));
+    let ui = MainWindow::new()
+        .unwrap_or_else(|e| sin_ventana(&e.to_string(), || drop(rt.block_on(&mut abrir))));
     stamp!("ventana");
     // Con el primer fotograma ya con idioma y ajustes.
     let (core, settings) = rt.block_on(abrir).expect("abrir el núcleo");
@@ -171,29 +200,54 @@ fn main() {
             (None, Some(e))
         }
     };
-    let lang = i18n::resolve(settings.language.as_deref(), i18n::system_locale().as_deref());
+    let lang = i18n::resolve(
+        settings.language.as_deref(),
+        i18n::system_locale().as_deref(),
+    );
     // Sin núcleo, el error real (permiso, disco lleno…) va a Inicio y Ajustes.
     let open_failure = open_error.map(|e| shard_ui::errors::Failure::new(lang, &e));
     let backend = core.map(|core| Backend::new(core, rt.handle().clone()));
     stamp!("ajustes");
-    let ui_prefs = backend.as_ref().map(|b| prefs::load(b.core.paths().root())).unwrap_or_default();
+    let ui_prefs = backend
+        .as_ref()
+        .map(|b| prefs::load(b.core.paths().root()))
+        .unwrap_or_default();
     stamp!("prefs");
 
     let actions: Box<dyn shard_ui::controller::Actions> = match &backend {
         Some(b) => Box::new(CoreActions(b.clone())),
         None => Box::new(NoCore),
     };
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    };
     let ctl = Controller::new(&ui, lang, Box::new(now), actions);
     ctl.set_prefs(ui_prefs.clone());
     backend::install(ctl.clone());
     // Cuentas y skins (sin núcleo no hay cuentas: listas vacías).
-    let (acc_actions, skin_actions): (Box<dyn shard_ui::accounts::AccountActions>, Box<dyn shard_ui::skins::SkinActions>) = match &backend {
-        Some(b) => (Box::new(CoreAccounts::new(b.clone(), lang)), Box::new(CoreSkins { backend: b.clone(), lang: lang.to_owned() })),
+    let (acc_actions, skin_actions): (
+        Box<dyn shard_ui::accounts::AccountActions>,
+        Box<dyn shard_ui::skins::SkinActions>,
+    ) = match &backend {
+        Some(b) => (
+            Box::new(CoreAccounts::new(b.clone(), lang)),
+            Box::new(CoreSkins {
+                backend: b.clone(),
+                lang: lang.to_owned(),
+            }),
+        ),
         None => (Box::new(NoCore), Box::new(NoCore)),
     };
     let clock = Instant::now();
-    let accounts = Accounts::new(&ui, ctl.clone(), acc_actions, Box::new(move || clock.elapsed().as_millis() as u64));
+    let accounts = Accounts::new(
+        &ui,
+        ctl.clone(),
+        acc_actions,
+        Box::new(move || clock.elapsed().as_millis() as u64),
+    );
     let _skins = Skins::new(&ui, ctl.clone(), accounts.clone(), skin_actions);
     // Fase 3: detalle de instancia, pestañas y diálogos de instancias.
     let detail_actions: Box<dyn shard_ui::instance::InstanceActions> = match &backend {
@@ -209,11 +263,13 @@ fn main() {
     let _content = shard_ui::inst_content::InstContent::new(&ui, &detail, content_actions);
     // F3 registros y ajustes: la consola recibe las líneas de `pump_events`.
     let _console = shard_ui::console::Console::new(&ui, &detail);
-    let inst_settings_actions: Box<dyn shard_ui::inst_settings::InstSettingsActions> = match &backend {
-        Some(b) => Box::new(shard_ui::inst_settings::CoreInstSettings(b.clone())),
-        None => Box::new(NoCore),
-    };
-    let _inst_settings = shard_ui::inst_settings::InstSettings::new(&ui, &detail, inst_settings_actions);
+    let inst_settings_actions: Box<dyn shard_ui::inst_settings::InstSettingsActions> =
+        match &backend {
+            Some(b) => Box::new(shard_ui::inst_settings::CoreInstSettings(b.clone())),
+            None => Box::new(NoCore),
+        };
+    let _inst_settings =
+        shard_ui::inst_settings::InstSettings::new(&ui, &detail, inst_settings_actions);
     // F3 copias
     let backup_actions: Box<dyn shard_ui::backups::BackupActions> = match &backend {
         Some(b) => Box::new(shard_ui::backups::CoreBackups::new(b.clone())),
@@ -231,9 +287,12 @@ fn main() {
         None => Box::new(NoCore),
     };
     let utc_offset = |t: i64| {
-        chrono::DateTime::from_timestamp(t, 0).map_or(0, |d| i64::from(d.with_timezone(&chrono::Local).offset().local_minus_utc()))
+        chrono::DateTime::from_timestamp(t, 0).map_or(0, |d| {
+            i64::from(d.with_timezone(&chrono::Local).offset().local_minus_utc())
+        })
     };
-    let _screenshots = shard_ui::screenshots::Screenshots::new(&ui, &detail, shot_actions, Box::new(utc_offset));
+    let _screenshots =
+        shard_ui::screenshots::Screenshots::new(&ui, &detail, shot_actions, Box::new(utc_offset));
     // F3 crear instancia, cambiar versión y papelera.
     let (create_actions, change_actions, trash_actions): (
         Box<dyn shard_ui::create_instance::CreateActions>,
@@ -254,13 +313,19 @@ fn main() {
     // (fin de la fase 3)
     // Clave de CurseForge (Contenido y Ajustes).
     let key_actions: Box<dyn shard_ui::curseforge::KeyActions> = match &backend {
-        Some(b) => Box::new(CoreKeys { backend: b.clone(), lang: lang.to_owned() }),
+        Some(b) => Box::new(CoreKeys {
+            backend: b.clone(),
+            lang: lang.to_owned(),
+        }),
         None => Box::new(NoKeys),
     };
     let keys = Keys::new(&ui, ctl.clone(), key_actions);
     // Contenido (Modrinth y CurseForge).
     let content_actions: Box<dyn shard_ui::content::ContentActions> = match &backend {
-        Some(b) => Box::new(CoreContent { backend: b.clone(), lang: lang.to_owned() }),
+        Some(b) => Box::new(CoreContent {
+            backend: b.clone(),
+            lang: lang.to_owned(),
+        }),
         None => Box::new(NoCore),
     };
     let content = Content::new(&ui, ctl.clone(), content_actions);
@@ -283,7 +348,10 @@ fn main() {
     }
     // Servidores (la lista y los estados los lleva el controlador).
     let server_actions: Box<dyn shard_ui::servers::ServerActions> = match &backend {
-        Some(b) => Box::new(CoreServers { backend: b.clone(), lang: lang.to_owned() }),
+        Some(b) => Box::new(CoreServers {
+            backend: b.clone(),
+            lang: lang.to_owned(),
+        }),
         None => Box::new(NoCore),
     };
     let servers = Servers::new(&ui, ctl.clone(), accounts.clone(), server_actions);
@@ -306,16 +374,37 @@ fn main() {
         sys.total_memory() / (1024 * 1024)
     };
     stamp!("sysinfo");
-    let data_dir = backend.as_ref().map(|b| b.core.paths().root().display().to_string()).unwrap_or_default();
-    let settings_actions: Box<dyn shard_ui::settings::SettingsActions> = match (&backend, &open_failure) {
-        (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
-        (None, f) => Box::new(NoCoreSettings(shard_ui::errors::Failure::without_core(f.as_ref(), lang))),
-    };
+    let data_dir = backend
+        .as_ref()
+        .map(|b| b.core.paths().root().display().to_string())
+        .unwrap_or_default();
+    let settings_actions: Box<dyn shard_ui::settings::SettingsActions> =
+        match (&backend, &open_failure) {
+            (Some(b), _) => Box::new(CoreSettings::new(b.clone(), lang)),
+            (None, f) => Box::new(NoCoreSettings(shard_ui::errors::Failure::without_core(
+                f.as_ref(),
+                lang,
+            ))),
+        };
     let _doctor = backend.as_ref().map(|b| {
-        shard_ui::doctor::Doctor::new(&ui, ctl.clone(), Box::new(shard_ui::doctor::CoreDoctor { backend: b.clone(), lang: lang.to_owned() }))
+        shard_ui::doctor::Doctor::new(
+            &ui,
+            ctl.clone(),
+            Box::new(shard_ui::doctor::CoreDoctor {
+                backend: b.clone(),
+                lang: lang.to_owned(),
+            }),
+        )
     });
     stamp!("doctor_new");
-    let settings_ctl = Settings::new(&ui, ctl.clone(), settings_actions, total_mb, &data_dir, env!("CARGO_PKG_VERSION"));
+    let settings_ctl = Settings::new(
+        &ui,
+        ctl.clone(),
+        settings_actions,
+        total_mb,
+        &data_dir,
+        env!("CARGO_PKG_VERSION"),
+    );
     stamp!("settings_new");
     {
         let shell = shell.clone();
@@ -323,7 +412,9 @@ fn main() {
     }
     {
         let shell = shell.clone();
-        ctl.on_refresh(move |m| shell.set_tray_last(m.all.first().map(|r| r.name.as_str()).unwrap_or("")));
+        ctl.on_refresh(move |m| {
+            shell.set_tray_last(m.all.first().map(|r| r.name.as_str()).unwrap_or(""))
+        });
     }
     stamp!("ajustes_ui");
     match &backend {
@@ -349,8 +440,12 @@ fn main() {
     // instante (main.dart).
     let first_run = match &backend {
         Some(b) if ui_prefs.first_run_done != Some(true) => {
-            let has_instances = rt.block_on(b.core.list_instances()).is_ok_and(|l| !l.is_empty());
-            let has_accounts = rt.block_on(b.core.accounts()).is_ok_and(|a| !a.accounts.is_empty());
+            let has_instances = rt
+                .block_on(b.core.list_instances())
+                .is_ok_and(|l| !l.is_empty());
+            let has_accounts = rt
+                .block_on(b.core.accounts())
+                .is_ok_and(|a| !a.accounts.is_empty());
             shard_ui::first_run::needs_first_run(&ui_prefs, has_instances, has_accounts)
         }
         _ => false,
@@ -359,7 +454,10 @@ fn main() {
         let fr = shard_ui::first_run::FirstRun::new(
             &ui,
             ctl.clone(),
-            Box::new(shard_ui::first_run::CoreFirstRun { backend: b.clone(), lang: lang.to_owned() }),
+            Box::new(shard_ui::first_run::CoreFirstRun {
+                backend: b.clone(),
+                lang: lang.to_owned(),
+            }),
             settings.language.clone(),
         );
         if first_run {
@@ -374,7 +472,11 @@ fn main() {
     }
     // Con el asistente pendiente no se arranca oculta.
     // Oculta solo con bandeja (como Flutter): si no, no habría forma de volver.
-    if shard_ui::window::start_hidden(args.background, first_run, shard_ui::window::tray_host_available) {
+    if shard_ui::window::start_hidden(
+        args.background,
+        first_run,
+        shard_ui::window::tray_host_available,
+    ) {
         shell.to_background();
     } else {
         ui.show().expect("mostrar la ventana");
@@ -385,15 +487,19 @@ fn main() {
     let _http = backend.as_ref().map(|b| {
         let (http, rt) = (b.core.http().clone(), b.rt.clone());
         let timer = slint::Timer::default();
-        timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(150), move || {
-            let listo = shard_ui::backend::precalentar_http(&http, &rt);
-            if shard_ui::timing::enabled() {
-                rt.spawn(async move {
-                    let ok = listo.await.unwrap_or(false);
-                    stamp!("http_listo", "ok={}", u8::from(ok));
-                });
-            }
-        });
+        timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(150),
+            move || {
+                let listo = shard_ui::backend::precalentar_http(&http, &rt);
+                if shard_ui::timing::enabled() {
+                    rt.spawn(async move {
+                        let ok = listo.await.unwrap_or(false);
+                        stamp!("http_listo", "ok={}", u8::from(ok));
+                    });
+                }
+            },
+        );
         timer
     });
     slint::run_event_loop_until_quit().expect("bucle de eventos");
@@ -443,7 +549,13 @@ impl shard_ui::inst_content::ContentActions for NoCore {
 
 impl shard_ui::inst_settings::InstSettingsActions for NoCore {
     fn load_globals(&self) {}
-    fn save(&self, _: &str, _: &shard_ui::inst_settings::Values, _: shard_ui::inst_settings::Fields) {}
+    fn save(
+        &self,
+        _: &str,
+        _: &shard_ui::inst_settings::Values,
+        _: shard_ui::inst_settings::Fields,
+    ) {
+    }
 }
 
 // F3 copias
@@ -539,7 +651,10 @@ impl shard_ui::skins::SkinActions for NoCore {
 
 impl shard_ui::content::ContentActions for NoCore {
     fn search(&self, _: &shard_ui::content::Filters, _: u32, generation: u64) {
-        let page = shard_ui::content::Page { items: Vec::new(), total: 0 };
+        let page = shard_ui::content::Page {
+            items: Vec::new(),
+            total: 0,
+        };
         shard_ui::content::post(move |c| c.page(generation, Ok(page)));
     }
     fn versions(&self, _: &shard_ui::content::VersionsQuery, seq: u64) {
@@ -570,8 +685,14 @@ impl shard_ui::servers::ServerActions for NoCore {
 /// del bucle, cuando ese fotograma ya se pidió).
 fn stamp_first_frame(ui: &MainWindow, started: Instant) {
     let print = move |note: &str| {
-        let unix_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        println!("SHARD_FIRST_FRAME unix_ms={unix_ms} desde_main_ms={}{note}", started.elapsed().as_millis());
+        let unix_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        println!(
+            "SHARD_FIRST_FRAME unix_ms={unix_ms} desde_main_ms={}{note}",
+            started.elapsed().as_millis()
+        );
         stamp!("primer_frame", "aprox={}", u8::from(!note.is_empty()));
     };
     let mut done = false;
@@ -582,6 +703,8 @@ fn stamp_first_frame(ui: &MainWindow, started: Instant) {
         }
     });
     if r.is_err() {
-        slint::Timer::single_shot(std::time::Duration::ZERO, move || print(" (aprox, software)"));
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            print(" (aprox, software)")
+        });
     }
 }

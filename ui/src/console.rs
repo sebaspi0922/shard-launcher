@@ -50,7 +50,9 @@ pub enum Group {
 
 impl Group {
     pub fn from_index(i: i32) -> Option<Group> {
-        [Group::Error, Group::Warn, Group::Info, Group::Debug].get(usize::try_from(i).ok()?).copied()
+        [Group::Error, Group::Warn, Group::Info, Group::Debug]
+            .get(usize::try_from(i).ok()?)
+            .copied()
     }
 }
 
@@ -66,7 +68,9 @@ impl Level {
 }
 
 /// En el orden de la alternativa de las expresiones de Dart.
-const LEVELS: [&str; 8] = ["TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL", "SEVERE"];
+const LEVELS: [&str; 8] = [
+    "TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL", "SEVERE",
+];
 
 fn level_name(s: &str) -> Level {
     match s {
@@ -91,7 +95,9 @@ fn bracket(s: &str) -> Option<&str> {
 /// corchete opcional se prueba primero, como la expresión).
 fn leading_level(line: &str) -> Option<&str> {
     let s = line.trim_start();
-    let after_first = s.strip_prefix('[').and_then(|r| r.find(']').map(|i| r[i + 1..].trim_start()));
+    let after_first = s
+        .strip_prefix('[')
+        .and_then(|r| r.find(']').map(|i| r[i + 1..].trim_start()));
     after_first.and_then(bracket).or_else(|| bracket(s))
 }
 
@@ -155,7 +161,10 @@ pub struct RawLine {
 
 impl RawLine {
     pub fn new(text: impl Into<String>, stderr: bool) -> Self {
-        Self { text: text.into(), stderr }
+        Self {
+            text: text.into(),
+            stderr,
+        }
     }
 }
 
@@ -173,7 +182,13 @@ pub struct Batcher {
 
 impl Batcher {
     /// Apunta una línea; devuelve el lote de su partida si ya está lleno.
-    pub fn push(&mut self, game_id: u64, stream: LogStream, text: String, now: Instant) -> Option<Batch> {
+    pub fn push(
+        &mut self,
+        game_id: u64,
+        stream: LogStream,
+        text: String,
+        now: Instant,
+    ) -> Option<Batch> {
         self.since.get_or_insert(now);
         let i = match self.pending.iter().position(|(g, _)| *g == game_id) {
             Some(i) => i,
@@ -182,7 +197,10 @@ impl Batcher {
                 self.pending.len() - 1
             }
         };
-        self.pending[i].1.push(RawLine { text, stderr: stream == LogStream::Stderr });
+        self.pending[i].1.push(RawLine {
+            text,
+            stderr: stream == LogStream::Stderr,
+        });
         if self.pending[i].1.len() < BATCH {
             return None;
         }
@@ -231,7 +249,12 @@ impl Default for Buffer {
 
 impl Buffer {
     pub fn new(capacity: usize) -> Self {
-        Self { lines: VecDeque::new(), counts: [0; 4], capacity: capacity.max(1), game: None }
+        Self {
+            lines: VecDeque::new(),
+            counts: [0; 4],
+            capacity: capacity.max(1),
+            game: None,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -263,7 +286,10 @@ impl Buffer {
             let level = parse_level(&l.text, prev, l.stderr);
             prev = Some(level);
             self.counts[level.group() as usize] += 1;
-            self.lines.push_back(Entry { text: l.text, level });
+            self.lines.push_back(Entry {
+                text: l.text,
+                level,
+            });
             if self.lines.len() > self.capacity
                 && let Some(old) = self.lines.pop_front()
             {
@@ -308,7 +334,8 @@ impl Filter {
     }
 
     pub fn matches(&self, e: &Entry) -> bool {
-        !self.hidden[e.level.group() as usize] && (self.query.is_empty() || e.text.to_lowercase().contains(&self.query))
+        !self.hidden[e.level.group() as usize]
+            && (self.query.is_empty() || e.text.to_lowercase().contains(&self.query))
     }
 }
 
@@ -317,14 +344,24 @@ fn visible(buffer: &Buffer, filter: &Filter) -> Vec<usize> {
     if filter.is_empty() {
         return (0..buffer.len()).collect();
     }
-    buffer.iter().enumerate().filter(|(_, e)| filter.matches(e)).map(|(i, _)| i).collect()
+    buffer
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| filter.matches(e))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// Texto que copia «Copiar»: las líneas visibles, una por renglón, y
 /// cuántas son.
 pub fn copy_text(buffer: &Buffer, filter: &Filter) -> (String, usize) {
     let rows = visible(buffer, filter);
-    let text = rows.iter().filter_map(|&i| buffer.get(i)).map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n");
+    let text = rows
+        .iter()
+        .filter_map(|&i| buffer.get(i))
+        .map(|e| e.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     (text, rows.len())
 }
 
@@ -369,7 +406,9 @@ impl Hub {
     }
 
     fn lines(&mut self, game_id: u64, lines: Vec<RawLine>) -> Change {
-        let Some(id) = self.games.get(&game_id).cloned() else { return Change::None };
+        let Some(id) = self.games.get(&game_id).cloned() else {
+            return Change::None;
+        };
         let b = self.buffers.entry(id.clone()).or_default();
         // Restos de una partida anterior de la instancia: ya no se ven.
         if b.game != Some(game_id) {
@@ -384,12 +423,19 @@ impl Hub {
         }
         let b = &self.buffers[&id];
         let old = self.rows.len();
-        self.rows.extend((before..b.len()).filter(|&i| self.filter.matches(&b.lines[i])));
-        if self.rows.len() > old { Change::Added(old, self.rows.len() - old) } else { Change::None }
+        self.rows
+            .extend((before..b.len()).filter(|&i| self.filter.matches(&b.lines[i])));
+        if self.rows.len() > old {
+            Change::Added(old, self.rows.len() - old)
+        } else {
+            Change::None
+        }
     }
 
     fn clear_shown(&mut self) -> Change {
-        let Some(id) = self.shown.clone() else { return Change::None };
+        let Some(id) = self.shown.clone() else {
+            return Change::None;
+        };
         if let Some(b) = self.buffers.get_mut(&id) {
             b.clear();
         }
@@ -403,12 +449,19 @@ impl Hub {
     }
 
     fn refilter(&mut self) -> Change {
-        self.rows = self.shown_buffer().map(|b| visible(b, &self.filter)).unwrap_or_default();
+        self.rows = self
+            .shown_buffer()
+            .map(|b| visible(b, &self.filter))
+            .unwrap_or_default();
         Change::Reset
     }
 
     fn refilter_if_shown(&mut self, id: &str) -> Change {
-        if self.shown.as_deref() == Some(id) { self.refilter() } else { Change::None }
+        if self.shown.as_deref() == Some(id) {
+            self.refilter()
+        } else {
+            Change::None
+        }
     }
 
     /// Fila `i` de lo que se ve (número = posición en lo que se ve, como
@@ -421,7 +474,11 @@ impl Hub {
             Group::Info => LogGroup::Info,
             Group::Debug => LogGroup::Debug,
         };
-        Some(LogRow { number: i as i32 + 1, text: e.text.as_str().into(), level })
+        Some(LogRow {
+            number: i as i32 + 1,
+            text: e.text.as_str().into(),
+            level,
+        })
     }
 }
 
@@ -470,8 +527,15 @@ impl Console {
     /// de qué instancia se ve.
     pub fn new(ui: &MainWindow, detail: &InstanceDetail) -> Rc<Self> {
         let hub = Rc::new(RefCell::new(Hub::default()));
-        let model = Rc::new(LogModel { hub: hub.clone(), notify: ModelNotify::default() });
-        let me = Rc::new(Self { ui: ui.as_weak(), hub, model });
+        let model = Rc::new(LogModel {
+            hub: hub.clone(),
+            notify: ModelNotify::default(),
+        });
+        let me = Rc::new(Self {
+            ui: ui.as_weak(),
+            hub,
+            model,
+        });
         CONSOLE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<ConsoleState>();
         st.set_rows(ModelRc::from(me.model.clone()));
@@ -498,7 +562,11 @@ impl Console {
             }
         });
         let weak = Rc::downgrade(&me);
-        st.on_copy_text(move || weak.upgrade().map(|k| k.copy_text().0.into()).unwrap_or_default());
+        st.on_copy_text(move || {
+            weak.upgrade()
+                .map(|k| k.copy_text().0.into())
+                .unwrap_or_default()
+        });
         let ctl = Rc::downgrade(detail.controller());
         st.on_copied(move |msg| {
             if let Some(c) = ctl.upgrade() {
@@ -512,7 +580,10 @@ impl Console {
                 // Cada vez que se abre la pestaña, la vista empieza de cero
                 // (filtro, niveles y seguir al final), como el widget nuevo
                 // de Flutter.
-                DetailEvent::Shown { id, tab: InstanceTab::Logs } => k.show(Some(id)),
+                DetailEvent::Shown {
+                    id,
+                    tab: InstanceTab::Logs,
+                } => k.show(Some(id)),
                 DetailEvent::Shown { .. } | DetailEvent::Closed => k.show(None),
                 _ => {}
             }
@@ -590,7 +661,9 @@ impl Console {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ConsoleState>();
         let h = self.hub.borrow();
-        let (total, counts) = h.shown_buffer().map_or((0, [0; 4]), |b| (b.len(), b.counts()));
+        let (total, counts) = h
+            .shown_buffer()
+            .map_or((0, [0; 4]), |b| (b.len(), b.counts()));
         st.set_total(total as i32);
         st.set_shown(h.rows.len() as i32);
         let model = st.get_counts();
@@ -620,16 +693,31 @@ mod tests {
     fn niveles_como_flutter() {
         assert_eq!(lvl("[18:02:11] [main/INFO]: Loading"), Level::Info);
         assert_eq!(lvl("[18:02:12] [main/WARN]: Mod resolution"), Level::Warn);
-        assert_eq!(lvl("[18:02:16] [Render thread/DEBUG]: Created"), Level::Debug);
+        assert_eq!(
+            lvl("[18:02:16] [Render thread/DEBUG]: Created"),
+            Level::Debug
+        );
         assert_eq!(lvl("[main/ERROR] algo"), Level::Error);
         assert_eq!(lvl("  [FATAL] x"), Level::Error);
-        assert_eq!(lvl("[a/b/INFO] x"), Level::Other, "dos barras no casan con _levelRe");
-        assert_eq!(lvl("[12:34:56 WARN]: x"), Level::Warn, "por _bareLevelRe (`WARN]:`)");
+        assert_eq!(
+            lvl("[a/b/INFO] x"),
+            Level::Other,
+            "dos barras no casan con _levelRe"
+        );
+        assert_eq!(
+            lvl("[12:34:56 WARN]: x"),
+            Level::Warn,
+            "por _bareLevelRe (`WARN]:`)"
+        );
         assert_eq!(lvl("2026-10-11 12:34:56 WARNING: lento"), Level::Warn);
         assert_eq!(lvl("Loader INFO: x"), Level::Info);
         assert_eq!(lvl("XINFO: x"), Level::Other, "\\b antes del nivel");
         assert_eq!(lvl("[Thread] [SEVERE] mal"), Level::Error);
-        assert_eq!(lvl("[INFO] [main/WARN] x"), Level::Warn, "el primer corchete opcional se salta primero");
+        assert_eq!(
+            lvl("[INFO] [main/WARN] x"),
+            Level::Warn,
+            "el primer corchete opcional se salta primero"
+        );
         assert_eq!(lvl("java.io.FileNotFoundException: x"), Level::Error);
         assert_eq!(lvl("algo Error: y"), Level::Error);
         assert_eq!(lvl("salida suelta"), Level::Other);
@@ -639,13 +727,33 @@ mod tests {
     #[test]
     fn las_continuaciones_heredan() {
         let e = Some(Level::Error);
-        assert_eq!(parse_level("\tat net.minecraft.Foo(Foo.java:1)", e, true), Level::Error);
+        assert_eq!(
+            parse_level("\tat net.minecraft.Foo(Foo.java:1)", e, true),
+            Level::Error
+        );
         assert_eq!(parse_level("    at x", e, false), Level::Error);
-        assert_eq!(parse_level("Caused by: java.lang.NullPointerException", Some(Level::Info), false), Level::Info);
+        assert_eq!(
+            parse_level(
+                "Caused by: java.lang.NullPointerException",
+                Some(Level::Info),
+                false
+            ),
+            Level::Info
+        );
         assert_eq!(parse_level("\t... 12 more", e, false), Level::Error);
-        assert_eq!(parse_level("... 12 more", Some(Level::Info), false), Level::Info);
-        assert_eq!(parse_level("at x", Some(Level::Info), false), Level::Other, "sin sangría no es continuación");
-        assert_eq!(parse_level("\t- sodium", Some(Level::Info), false), Level::Info);
+        assert_eq!(
+            parse_level("... 12 more", Some(Level::Info), false),
+            Level::Info
+        );
+        assert_eq!(
+            parse_level("at x", Some(Level::Info), false),
+            Level::Other,
+            "sin sangría no es continuación"
+        );
+        assert_eq!(
+            parse_level("\t- sodium", Some(Level::Info), false),
+            Level::Info
+        );
         assert_eq!(parse_level("\t- sodium", None, false), Level::Other);
     }
 
@@ -661,7 +769,10 @@ mod tests {
     #[test]
     fn el_bufer_se_acota_y_lleva_la_cuenta() {
         let mut b = Buffer::new(3);
-        let d = b.push(["[a/ERROR] 1", "[a/INFO] 2", "[a/INFO] 3", "[a/WARN] 4"].map(|t| RawLine::new(t, false)));
+        let d = b.push(
+            ["[a/ERROR] 1", "[a/INFO] 2", "[a/INFO] 3", "[a/WARN] 4"]
+                .map(|t| RawLine::new(t, false)),
+        );
         assert_eq!(d, 1);
         assert_eq!(b.len(), 3);
         assert_eq!(b.get(0).unwrap().text, "[a/INFO] 2");
@@ -683,7 +794,11 @@ mod tests {
         f.set_query("  RENDER thread ");
         assert_eq!(visible(&b, &f).len(), 7);
         f.toggle(Group::Info);
-        assert_eq!(visible(&b, &f), vec![8], "solo la de depuración del hilo de render");
+        assert_eq!(
+            visible(&b, &f),
+            vec![8],
+            "solo la de depuración del hilo de render"
+        );
         f.set_query("");
         f.toggle(Group::Info);
         f.toggle(Group::Error);
@@ -704,24 +819,49 @@ mod tests {
     fn el_hub_reparte_por_partida_y_avisa_solo_de_lo_que_se_ve() {
         let mut h = Hub::default();
         let l = |t: &str| vec![RawLine::new(t, false)];
-        assert_eq!(h.lines(9, l("sin partida")), Change::None, "partida desconocida: se ignora");
+        assert_eq!(
+            h.lines(9, l("sin partida")),
+            Change::None,
+            "partida desconocida: se ignora"
+        );
         h.started(1, "a");
         h.started(2, "b");
         assert_eq!(h.show(Some("a")), Change::Reset);
         assert_eq!(h.lines(2, l("[x/INFO] de b")), Change::None);
         assert_eq!(h.lines(1, l("[x/INFO] de a")), Change::Added(0, 1));
-        assert_eq!(h.lines(1, vec![RawLine::new("[x/INFO] 2", false), RawLine::new("[x/INFO] 3", false)]), Change::Added(1, 2));
+        assert_eq!(
+            h.lines(
+                1,
+                vec![
+                    RawLine::new("[x/INFO] 2", false),
+                    RawLine::new("[x/INFO] 3", false)
+                ]
+            ),
+            Change::Added(1, 2)
+        );
         h.filter.set_query("3");
         h.refilter();
-        assert_eq!(h.lines(1, l("[x/INFO] 4")), Change::None, "no pasa el filtro");
+        assert_eq!(
+            h.lines(1, l("[x/INFO] 4")),
+            Change::None,
+            "no pasa el filtro"
+        );
         assert_eq!(h.lines(1, l("[x/INFO] 33")), Change::Added(1, 1));
-        assert_eq!(h.row(1).unwrap().number, 2, "número = posición en lo que se ve");
+        assert_eq!(
+            h.row(1).unwrap().number,
+            2,
+            "número = posición en lo que se ve"
+        );
         // La misma partida otra vez no borra nada; una nueva, sí.
         assert_eq!(h.started(1, "a"), Change::None);
         assert_eq!(h.buffer("a").unwrap().len(), 5);
         assert_eq!(h.started(3, "a"), Change::Reset);
         assert!(h.buffer("a").unwrap().is_empty());
-        assert_eq!(h.lines(1, l("[x/INFO] tarde")), Change::None, "línea tardía de la partida vieja");
+        assert_eq!(
+            h.lines(1, l("[x/INFO] tarde")),
+            Change::None,
+            "línea tardía de la partida vieja"
+        );
         assert!(h.buffer("a").unwrap().is_empty());
         assert_eq!(h.buffer("b").unwrap().len(), 1);
     }
@@ -731,7 +871,9 @@ mod tests {
         let mut h = Hub::default();
         h.started(1, "a");
         h.show(Some("a"));
-        let many: Vec<RawLine> = (0..CAPACITY + 10).map(|i| RawLine::new(format!("[x/INFO] {i}"), false)).collect();
+        let many: Vec<RawLine> = (0..CAPACITY + 10)
+            .map(|i| RawLine::new(format!("[x/INFO] {i}"), false))
+            .collect();
         assert_eq!(h.lines(1, many), Change::Reset);
         assert_eq!(h.rows.len(), CAPACITY);
         assert_eq!(h.row(0).unwrap().text, "[x/INFO] 10");
@@ -743,12 +885,26 @@ mod tests {
         let mut b = Batcher::default();
         assert_eq!(b.deadline(), None);
         assert!(b.push(1, LogStream::Stdout, "a".into(), t0).is_none());
-        assert!(b.push(2, LogStream::Stderr, "b".into(), t0 + Duration::from_millis(10)).is_none());
-        assert_eq!(b.deadline(), Some(t0 + FLUSH), "cuenta desde la primera pendiente");
+        assert!(
+            b.push(
+                2,
+                LogStream::Stderr,
+                "b".into(),
+                t0 + Duration::from_millis(10)
+            )
+            .is_none()
+        );
+        assert_eq!(
+            b.deadline(),
+            Some(t0 + FLUSH),
+            "cuenta desde la primera pendiente"
+        );
         for i in 1..BATCH - 1 {
             assert!(b.push(1, LogStream::Stdout, format!("{i}"), t0).is_none());
         }
-        let (g, lines) = b.push(1, LogStream::Stdout, "última".into(), t0).expect("lote lleno");
+        let (g, lines) = b
+            .push(1, LogStream::Stdout, "última".into(), t0)
+            .expect("lote lleno");
         assert_eq!((g, lines.len()), (1, BATCH));
         assert_eq!(lines[0], RawLine::new("a", false));
         assert!(b.deadline().is_some(), "queda la línea de la partida 2");
@@ -767,7 +923,12 @@ mod propiedades {
     use super::*;
 
     fn config(cases: u32) -> Config {
-        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+        Config {
+            cases,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        }
     }
 
     /// Qué le llega al agrupador: una ráfaga de líneas de una partida (a
@@ -787,7 +948,10 @@ mod propiedades {
     }
 
     /// Apunta lo entregado por partida; devuelve cuántas líneas eran.
-    fn entregar(batches: Vec<Batch>, recibido: &mut HashMap<u64, Vec<RawLine>>) -> Result<usize, TestCaseError> {
+    fn entregar(
+        batches: Vec<Batch>,
+        recibido: &mut HashMap<u64, Vec<RawLine>>,
+    ) -> Result<usize, TestCaseError> {
         let mut n = 0;
         for (game, lines) in batches {
             prop_assert!(!lines.is_empty(), "lote vacío de la partida {}", game);
@@ -815,7 +979,10 @@ mod propiedades {
     }
 
     fn lineas() -> impl Strategy<Value = Vec<RawLine>> {
-        prop::collection::vec((texto(), any::<bool>()).prop_map(|(t, e)| RawLine::new(t, e)), 0..12)
+        prop::collection::vec(
+            (texto(), any::<bool>()).prop_map(|(t, e)| RawLine::new(t, e)),
+            0..12,
+        )
     }
 
     /// Qué le llega al búfer.

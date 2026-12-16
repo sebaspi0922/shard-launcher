@@ -9,8 +9,8 @@
 //! proceso.
 
 mod comun;
-use comun::*;
 use comun::click_y_settle as click;
+use comun::*;
 
 use std::rc::Rc;
 
@@ -63,11 +63,20 @@ fn app(lang: &str) -> App {
     ui.set_route(Route::Instances);
     ui.show().unwrap();
     detail.open(ID, Some(InstanceTab::Backups));
-    assert_eq!(rec.take(), [format!("load-instance {ID}"), format!("backups {ID}")]);
+    assert_eq!(
+        rec.take(),
+        [format!("load-instance {ID}"), format!("backups {ID}")]
+    );
     detail.loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
     b.listed(ID, Ok(fixtures::backups::sample_backups()));
     settle();
-    App { ui, ctl, detail, b, rec }
+    App {
+        ui,
+        ctl,
+        detail,
+        b,
+        rec,
+    }
 }
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
@@ -75,11 +84,19 @@ fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
 }
 
 fn failure(message: &str) -> Failure {
-    Failure { kind: "io".into(), cause: None, message: message.into(), detail: "io: detalle".into() }
+    Failure {
+        kind: "io".into(),
+        cause: None,
+        message: message.into(),
+        detail: "io: detalle".into(),
+    }
 }
 
 fn entry(id: &str, pinned: bool, label: Option<&str>) -> BackupEntry {
-    let mut e = fixtures::backups::sample_backups().into_iter().find(|e| e.id == id).unwrap();
+    let mut e = fixtures::backups::sample_backups()
+        .into_iter()
+        .find(|e| e.id == id)
+        .unwrap();
     e.pinned = pinned;
     e.label = label.map(Into::into);
     e
@@ -91,7 +108,14 @@ fn lista_resumen_y_ajustes() {
     assert_eq!(st.get_items().row_count(), 4);
     assert_eq!(st.get_total(), "4,3 GB");
     let first = a.item(0);
-    assert_eq!((first.title.as_str(), first.date.as_str(), first.size.as_str()), ("Copia automática", "11 oct 2026 15:30", "1,2 GB"));
+    assert_eq!(
+        (
+            first.title.as_str(),
+            first.date.as_str(),
+            first.size.as_str()
+        ),
+        ("Copia automática", "11 oct 2026 15:30", "1,2 GB")
+    );
     assert_eq!(first.ago, 3 * 3600);
     assert!(first.automatic && !first.pinned);
     let second = a.item(1);
@@ -102,7 +126,13 @@ fn lista_resumen_y_ajustes() {
     // Ajustes de la instancia: a diario, se conservan 5.
     assert!(st.get_settings_ready() && st.get_auto());
     assert_eq!((st.get_interval(), st.get_keep()), (24, 5));
-    assert_eq!(by_id(&a.ui, "interval").iter().filter(|e| e.accessible_checked() == Some(true)).count(), 1);
+    assert_eq!(
+        by_id(&a.ui, "interval")
+            .iter()
+            .filter(|e| e.accessible_checked() == Some(true))
+            .count(),
+        1
+    );
 
     // Al volver a la pestaña se vuelve a leer la lista (sin vaciarla).
     a.detail.select_tab(InstanceTab::Worlds);
@@ -149,9 +179,17 @@ fn crear_con_etiqueta_fijada_y_progreso() {
     type_text(&a.ui, "  Antes de Create ");
     click(&by_id(&a.ui, "pin-on-create")[0]);
     let dialog = &by_id(&a.ui, "create-dialog")[0];
-    let create = by_id(&a.ui, "filled").into_iter().find(|e| e.absolute_position().y > dialog.absolute_position().y).unwrap();
+    let create = by_id(&a.ui, "filled")
+        .into_iter()
+        .find(|e| e.absolute_position().y > dialog.absolute_position().y)
+        .unwrap();
     click(&create);
-    assert_eq!(a.rec.take(), [format!("backup-create {ID} Some(\"Antes de Create\") pinned=true")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "backup-create {ID} Some(\"Antes de Create\") pinned=true"
+        )]
+    );
     assert!(st.get_create_busy());
     // Mientras se crea no se cierra ni se pide otra.
     click(&by_id(&a.ui, "cancel")[0]);
@@ -162,7 +200,10 @@ fn crear_con_etiqueta_fijada_y_progreso() {
     a.b.progress("restore", 1, 2, false);
     assert!(st.get_progress() < 0.0);
     a.b.progress("backup", 32, 64, false);
-    assert_eq!((st.get_progress(), st.get_progress_text().as_str()), (0.5, "32 / 64"));
+    assert_eq!(
+        (st.get_progress(), st.get_progress_text().as_str()),
+        (0.5, "32 / 64")
+    );
     assert_eq!(by_id(&a.ui, "progress").len(), 1);
 
     // Error: se ve en el diálogo, que sigue abierto.
@@ -175,7 +216,12 @@ fn crear_con_etiqueta_fijada_y_progreso() {
     by_id(&a.ui, "field")[0].mock_single_click(PointerEventButton::Left);
     key(&a.ui, "\n".into());
     settle();
-    assert_eq!(a.rec.take(), [format!("backup-create {ID} Some(\"Antes de Create\") pinned=true")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "backup-create {ID} Some(\"Antes de Create\") pinned=true"
+        )]
+    );
     a.b.created(ID, Ok(entry("backup-4", true, Some("Antes de Create"))));
     settle();
     assert!(!st.get_create_open());
@@ -197,14 +243,22 @@ fn restaurar_solo_mundos_con_copia_previa() {
     assert!(st.get_restore_open());
     assert_eq!(st.get_restore_item().id, "backup-3");
     assert!(st.get_restore_safety() && !st.get_restore_worlds());
-    assert_eq!(by_id(&a.ui, "filled-play")[0].accessible_label().unwrap(), "Restaurar todo");
+    assert_eq!(
+        by_id(&a.ui, "filled-play")[0].accessible_label().unwrap(),
+        "Restaurar todo"
+    );
     // Solo los mundos.
     click(&by_id(&a.ui, "mode")[1]);
     assert!(st.get_restore_worlds());
     let go = &by_id(&a.ui, "filled-play")[0];
     assert_eq!(go.accessible_label().unwrap(), "Restaurar mundos");
     click(go);
-    assert_eq!(a.rec.take(), [format!("backup-restore {ID} backup-3 worlds safety=Some(\"Antes de restaurar\")")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "backup-restore {ID} backup-3 worlds safety=Some(\"Antes de restaurar\")"
+        )]
+    );
     assert_eq!(st.get_restore_step(), 1);
     // En curso: no se cierra, no se cambia de modo.
     click(&by_id(&a.ui, "cancel")[0]);
@@ -220,9 +274,15 @@ fn restaurar_solo_mundos_con_copia_previa() {
     a.b.restored(ID, Ok(()));
     settle();
     assert!(!st.get_restore_open());
-    assert_eq!(a.ui.get_toast_message(), "Copia «Antes de la actualización 1.21.4» restaurada");
+    assert_eq!(
+        a.ui.get_toast_message(),
+        "Copia «Antes de la actualización 1.21.4» restaurada"
+    );
     // El detalle (mundos, contenido) y la lista (la copia previa) se releen.
-    assert_eq!(a.rec.take(), [format!("load-instance {ID}"), format!("backups {ID}")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!("load-instance {ID}"), format!("backups {ID}")]
+    );
 
     // Todo, sin copia previa; un error se queda en el diálogo.
     click(&by_id(&a.ui, "restore")[0]);
@@ -230,12 +290,18 @@ fn restaurar_solo_mundos_con_copia_previa() {
     click(&by_id(&a.ui, "safety")[0]);
     assert!(!st.get_restore_safety());
     click(&by_id(&a.ui, "filled-play")[0]);
-    assert_eq!(a.rec.take(), [format!("backup-restore {ID} backup-4 full safety=None")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!("backup-restore {ID} backup-4 full safety=None")]
+    );
     assert_eq!(st.get_restore_step(), 2);
     a.b.restored(ID, Err(failure("El juego está abierto")));
     settle();
     assert!(st.get_restore_open());
-    assert_eq!((st.get_restore_step(), st.get_restore_error().as_str()), (0, "El juego está abierto"));
+    assert_eq!(
+        (st.get_restore_step(), st.get_restore_error().as_str()),
+        (0, "El juego está abierto")
+    );
     click(&by_id(&a.ui, "cancel")[0]);
     assert!(!st.get_restore_open());
 
@@ -258,18 +324,31 @@ fn menu_cambiar_etiqueta_y_eliminar() {
     click(&by_id(&a.ui, "dots")[1]);
     assert!(st.get_menu_open());
     assert_eq!(by_id(&a.ui, "backup-menu").len(), 1);
-    click(&by_label(&a.ui, "Cambiar etiqueta").into_iter().last().unwrap());
+    click(
+        &by_label(&a.ui, "Cambiar etiqueta")
+            .into_iter()
+            .last()
+            .unwrap(),
+    );
     assert!(st.get_rename_open() && !st.get_menu_open());
     // El texto empieza seleccionado: lo escrito lo sustituye.
     type_text(&a.ui, "Mundo nuevo\n");
     assert!(!st.get_rename_open());
-    assert_eq!(a.rec.take(), [format!("backup-label {ID} backup-3 Some(\"Mundo nuevo\")")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!("backup-label {ID} backup-3 Some(\"Mundo nuevo\")")]
+    );
     a.b.updated(ID, Ok(entry("backup-3", true, Some("Mundo nuevo"))));
     assert_eq!(a.item(1).title, "Mundo nuevo");
 
     // Vacía = quitar la etiqueta (la automática sin etiqueta empieza vacía).
     click(&by_id(&a.ui, "dots")[0]);
-    click(&by_label(&a.ui, "Cambiar etiqueta").into_iter().last().unwrap());
+    click(
+        &by_label(&a.ui, "Cambiar etiqueta")
+            .into_iter()
+            .last()
+            .unwrap(),
+    );
     let field = &by_id(&a.ui, "field")[0];
     assert_eq!(field.accessible_value().unwrap(), "");
     key(&a.ui, "\n".into());
@@ -306,7 +385,12 @@ fn ajustes_automaticos() {
     // El interruptor guarda enseguida y se ve ya apagado.
     click(&by_id(&a.ui, "auto-switch")[0]);
     assert!(!st.get_auto());
-    assert_eq!(a.rec.take(), [format!("backup-settings {ID} auto=false h=Some(24) max=Some(5)")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "backup-settings {ID} auto=false h=Some(24) max=Some(5)"
+        )]
+    );
     // Apagadas, las opciones no responden.
     click(&by_id(&a.ui, "interval")[0]);
     assert!(a.rec.take().is_empty());
@@ -318,9 +402,21 @@ fn ajustes_automaticos() {
     // Frecuencia: cada 12 h.
     click(&by_label(&a.ui, "Cada 12 h")[0]);
     assert_eq!(st.get_interval(), 12);
-    assert_eq!(a.rec.take(), [format!("backup-settings {ID} auto=true h=Some(12) max=Some(5)")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "backup-settings {ID} auto=true h=Some(12) max=Some(5)"
+        )]
+    );
     // Guardado: el detalle se relee para tener `Instance.backups` al día.
-    a.b.settings_saved(ID, Ok(BackupSettings { auto: true, interval_hours: Some(12), max_count: Some(5) }));
+    a.b.settings_saved(
+        ID,
+        Ok(BackupSettings {
+            auto: true,
+            interval_hours: Some(12),
+            max_count: Some(5),
+        }),
+    );
     assert_eq!(a.rec.take(), [format!("load-instance {ID}")]);
 
     // Cuántas se conservan: con el teclado, guarda una vez tras 450 ms.
@@ -331,17 +427,29 @@ fn ajustes_automaticos() {
     assert_eq!(st.get_keep(), 7);
     assert!(a.rec.take().is_empty());
     // Llega una lectura vieja del detalle: no pisa el cambio pendiente.
-    a.detail.loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
+    a.detail
+        .loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
     assert_eq!(st.get_keep(), 7);
     i_slint_backend_testing::testing_backend::mock_elapsed_time(300);
-    assert_eq!(a.rec.take(), [format!("backup-settings {ID} auto=true h=Some(12) max=Some(7)")]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "backup-settings {ID} auto=true h=Some(12) max=Some(7)"
+        )]
+    );
 
     // Una frecuencia propia de la instancia sale al final.
     let mut d = fixtures::detail::sample_detail(ID).unwrap();
     d.instance.backups.interval_hours = Some(48);
     a.detail.loaded(ID, Ok(d));
     settle();
-    assert_eq!(by_id(&a.ui, "interval").iter().filter(|e| e.is_valid() && e.accessible_label().is_some_and(|l| l == "Cada 48 h")).count(), 1);
+    assert_eq!(
+        by_id(&a.ui, "interval")
+            .iter()
+            .filter(|e| e.is_valid() && e.accessible_label().is_some_and(|l| l == "Cada 48 h"))
+            .count(),
+        1
+    );
 }
 
 fn en_ingles() {
@@ -355,7 +463,11 @@ fn en_ingles() {
 #[test]
 fn pestana_copias() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     lista_resumen_y_ajustes();

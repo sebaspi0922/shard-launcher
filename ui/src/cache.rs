@@ -122,7 +122,12 @@ mod tests {
         use super::*;
 
         fn config(cases: u32) -> Config {
-            Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+            Config {
+                cases,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
         }
 
         #[derive(Clone, Debug)]

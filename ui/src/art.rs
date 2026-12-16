@@ -105,7 +105,12 @@ impl Rgba {
 
 impl From<Rgba> for slint::Color {
     fn from(c: Rgba) -> Self {
-        slint::Color::from_argb_u8((c.a * 255.0).round() as u8, c.r.round() as u8, c.g.round() as u8, c.b.round() as u8)
+        slint::Color::from_argb_u8(
+            (c.a * 255.0).round() as u8,
+            c.r.round() as u8,
+            c.g.round() as u8,
+            c.b.round() as u8,
+        )
     }
 }
 
@@ -129,12 +134,54 @@ struct Biome {
 }
 
 const BIOMES: [Biome; 6] = [
-    Biome { hue: 135.0, chroma: 34.0, tone: 34.0, top_hue: 128.0, top_chroma: 52.0, top_tone: 52.0 },
-    Biome { hue: 80.0, chroma: 30.0, tone: 60.0, top_hue: 85.0, top_chroma: 34.0, top_tone: 74.0 },
-    Biome { hue: 230.0, chroma: 10.0, tone: 70.0, top_hue: 230.0, top_chroma: 6.0, top_tone: 94.0 },
-    Biome { hue: 40.0, chroma: 46.0, tone: 42.0, top_hue: 55.0, top_chroma: 40.0, top_tone: 58.0 },
-    Biome { hue: 140.0, chroma: 26.0, tone: 32.0, top_hue: 350.0, top_chroma: 40.0, top_tone: 78.0 },
-    Biome { hue: 150.0, chroma: 28.0, tone: 22.0, top_hue: 145.0, top_chroma: 40.0, top_tone: 36.0 },
+    Biome {
+        hue: 135.0,
+        chroma: 34.0,
+        tone: 34.0,
+        top_hue: 128.0,
+        top_chroma: 52.0,
+        top_tone: 52.0,
+    },
+    Biome {
+        hue: 80.0,
+        chroma: 30.0,
+        tone: 60.0,
+        top_hue: 85.0,
+        top_chroma: 34.0,
+        top_tone: 74.0,
+    },
+    Biome {
+        hue: 230.0,
+        chroma: 10.0,
+        tone: 70.0,
+        top_hue: 230.0,
+        top_chroma: 6.0,
+        top_tone: 94.0,
+    },
+    Biome {
+        hue: 40.0,
+        chroma: 46.0,
+        tone: 42.0,
+        top_hue: 55.0,
+        top_chroma: 40.0,
+        top_tone: 58.0,
+    },
+    Biome {
+        hue: 140.0,
+        chroma: 26.0,
+        tone: 32.0,
+        top_hue: 350.0,
+        top_chroma: 40.0,
+        top_tone: 78.0,
+    },
+    Biome {
+        hue: 150.0,
+        chroma: 28.0,
+        tone: 22.0,
+        top_hue: 145.0,
+        top_chroma: 40.0,
+        top_tone: 36.0,
+    },
 ];
 
 /// Lienzo RGBA en CPU con mezcla "source over" y cobertura de borde.
@@ -146,7 +193,11 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { w, h, px: vec![[0.0; 4]; w * h] }
+        Self {
+            w,
+            h,
+            px: vec![[0.0; 4]; w * h],
+        }
     }
 
     fn blend(&mut self, x: usize, y: usize, c: Rgba, cover: f64) {
@@ -167,8 +218,14 @@ impl Canvas {
 
     /// Rectángulo con cobertura fraccional en los bordes (antialias).
     pub fn rect(&mut self, l: f64, t: f64, r: f64, b: f64, color: impl Fn(f64, f64) -> Rgba) {
-        let (x0, x1) = (l.max(0.0).floor() as usize, (r.min(self.w as f64)).ceil() as usize);
-        let (y0, y1) = (t.max(0.0).floor() as usize, (b.min(self.h as f64)).ceil() as usize);
+        let (x0, x1) = (
+            l.max(0.0).floor() as usize,
+            (r.min(self.w as f64)).ceil() as usize,
+        );
+        let (y0, y1) = (
+            t.max(0.0).floor() as usize,
+            (b.min(self.h as f64)).ceil() as usize,
+        );
         for y in y0..y1 {
             let cy = (b.min(y as f64 + 1.0) - t.max(y as f64)).clamp(0.0, 1.0);
             for x in x0..x1 {
@@ -203,21 +260,42 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
 
     let sky_top = tone(sky_hue, 36.0, 18.0);
     let sky_bottom = tone(sky_hue + 25.0, 44.0, 46.0);
-    cv.rect(0.0, 0.0, pw as f64, ph as f64, |_, y| sky_top.lerp(sky_bottom, y / ph as f64));
+    cv.rect(0.0, 0.0, pw as f64, ph as f64, |_, y| {
+        sky_top.lerp(sky_bottom, y / ph as f64)
+    });
 
-    let sun = (w * (0.6 + rnd.next_double() * 0.28), h * (0.2 + rnd.next_double() * 0.12));
+    let sun = (
+        w * (0.6 + rnd.next_double() * 0.28),
+        h * (0.2 + rnd.next_double() * 0.12),
+    );
     let r = (w.min(h) * 0.045).clamp(5.0, 18.0);
     let halo = tone(sky_hue + 40.0, 40.0, 85.0);
     let (hx, hy, hr) = (sun.0 * s, sun.1 * s, r * 5.0 * s);
     cv.rect(hx - hr, hy - hr, hx + hr, hy + hr, |x, y| {
         let d = ((x - hx).powi(2) + (y - hy).powi(2)).sqrt() / hr;
-        if d >= 1.0 { halo.alpha(0.0) } else { halo.alpha(0.32 * (1.0 - d)) }
+        if d >= 1.0 {
+            halo.alpha(0.0)
+        } else {
+            halo.alpha(0.32 * (1.0 - d))
+        }
     });
     let outer = tone(sky_hue + 40.0, 24.0, 90.0).alpha(0.9);
-    cv.rect((sun.0 - r) * s, (sun.1 - r) * s, (sun.0 + r) * s, (sun.1 + r) * s, |_, _| outer);
+    cv.rect(
+        (sun.0 - r) * s,
+        (sun.1 - r) * s,
+        (sun.0 + r) * s,
+        (sun.1 + r) * s,
+        |_, _| outer,
+    );
     let inner = tone(sky_hue + 40.0, 10.0, 98.0);
     let ir = r * 0.6;
-    cv.rect((sun.0 - ir) * s, (sun.1 - ir) * s, (sun.0 + ir) * s, (sun.1 + ir) * s, |_, _| inner);
+    cv.rect(
+        (sun.0 - ir) * s,
+        (sun.1 - ir) * s,
+        (sun.0 + ir) * s,
+        (sun.1 + ir) * s,
+        |_, _| inner,
+    );
 
     let layers = [(0.56, 0.14, 0.5), (0.70, 0.12, 0.22), (0.84, 0.08, 0.0)];
     let cols = (w / block).ceil() as usize + 1;
@@ -225,7 +303,11 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
         let shade = 1.0 - (2 - i) as f64 * 0.12;
         let fogged = |c: Rgba| c.lerp(sky_bottom, fog);
         let body = fogged(tone(biome.hue, biome.chroma, biome.tone * shade));
-        let top = fogged(tone(biome.top_hue, biome.top_chroma, biome.top_tone * shade));
+        let top = fogged(tone(
+            biome.top_hue,
+            biome.top_chroma,
+            biome.top_tone * shade,
+        ));
         let mut y = base + (rnd.next_double() - 0.5) * amp;
         let mut run: i32 = 0;
         for c in 0..cols {
@@ -238,7 +320,13 @@ pub fn landscape(seed: &str, block: f64, w: f64, h: f64, scale: f64) -> Canvas {
             let py = (y * h / block).round() * block;
             let x = c as f64 * block;
             cv.rect(x * s, py * s, (x + block + 0.5) * s, h * s, |_, _| body);
-            cv.rect(x * s, py * s, (x + block + 0.5) * s, (py + block * 0.34) * s, |_, _| top);
+            cv.rect(
+                x * s,
+                py * s,
+                (x + block + 0.5) * s,
+                (py + block * 0.34) * s,
+                |_, _| top,
+            );
         }
     }
 

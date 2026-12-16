@@ -34,12 +34,21 @@ fn app(tab: InstanceTab) -> App {
     let rec = Recorder::default();
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let content = InstContent::new(&ui, &detail, Box::new(rec.clone()));
-    let shots = Screenshots::new(&ui, &detail, Box::new(rec.clone()), Box::new(|_| fixtures::screenshots::UTC_OFFSET));
+    let shots = Screenshots::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|_| fixtures::screenshots::UTC_OFFSET),
+    );
     ui.show().unwrap();
     detail.open(ID, Some(tab));
     detail.loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
     i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-    App { _ui: ui, content, shots }
+    App {
+        _ui: ui,
+        content,
+        shots,
+    }
 }
 
 fn icons() -> Vec<(String, String)> {
@@ -58,9 +67,16 @@ fn contenido() {
     let m = mark();
     a.content.icons_loaded(ID, lista.clone());
     assert!(seen_since(m, "icons_list tab=contenido"));
-    assert!(!seen_since(m, "loaded tab=contenido"), "no hay imágenes todavía");
+    assert!(
+        !seen_since(m, "loaded tab=contenido"),
+        "no hay imágenes todavía"
+    );
     for (i, (_, url)) in lista.iter().enumerate() {
-        assert!(!seen_since(m, "loaded tab=contenido"), "faltan {} imágenes", lista.len() - i);
+        assert!(
+            !seen_since(m, "loaded tab=contenido"),
+            "faltan {} imágenes",
+            lista.len() - i
+        );
         a.content.icon_loaded(url, (i % 2 == 0).then(miniatura));
     }
     assert!(seen_since(m, "loaded tab=contenido"));
@@ -90,7 +106,11 @@ fn capturas() {
     assert!(seen_since(m, "listed tab=capturas n=9"));
     assert!(!seen_since(m, "loaded tab=capturas"));
     for (i, s) in lista.iter().enumerate() {
-        assert!(!seen_since(m, "loaded tab=capturas"), "faltan {} miniaturas", lista.len() - i);
+        assert!(
+            !seen_since(m, "loaded tab=capturas"),
+            "faltan {} miniaturas",
+            lista.len() - i
+        );
         let px = (i != lista.len() - 1).then(miniatura);
         a.shots.image_loaded(&s.path, THUMB_WIDTH, px);
     }

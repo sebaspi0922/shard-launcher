@@ -22,8 +22,8 @@ use crate::controller::{Controller, sync};
 use crate::errors::Failure;
 use crate::instances::Record;
 use crate::{
-    ContentState, InstanceItem, LaunchState, MainWindow, ModpackPhase, ProjectItem, Route, SelectOption, SheetVersion,
-    art, i18n,
+    ContentState, InstanceItem, LaunchState, MainWindow, ModpackPhase, ProjectItem, Route,
+    SelectOption, SheetVersion, art, i18n,
 };
 
 // --- Lógica pura ---------------------------------------------------------
@@ -58,14 +58,23 @@ pub struct Filters {
 
 impl Default for Filters {
     fn default() -> Self {
-        Self { source: "modrinth".into(), kind: "mod".into(), text: String::new(), mc: None, loader: None, sort: "relevance".into() }
+        Self {
+            source: "modrinth".into(),
+            kind: "mod".into(),
+            text: String::new(),
+            mc: None,
+            loader: None,
+            sort: "relevance".into(),
+        }
     }
 }
 
 impl Filters {
     /// Loader que se manda al núcleo (solo si el tipo lo usa).
     pub fn query_loader(&self) -> Option<&str> {
-        self.loader.as_deref().filter(|_| kind_uses_loader(&self.kind))
+        self.loader
+            .as_deref()
+            .filter(|_| kind_uses_loader(&self.kind))
     }
 }
 
@@ -200,7 +209,11 @@ impl Search {
         if f == self.filters && self.started {
             return None;
         }
-        *self = Search { filters: f, generation: self.generation, ..Default::default() };
+        *self = Search {
+            filters: f,
+            generation: self.generation,
+            ..Default::default()
+        };
         Some(self.reload())
     }
 
@@ -248,7 +261,8 @@ impl Search {
         match result {
             Ok(p) => {
                 let mut seen: HashSet<String> = self.items.iter().map(|x| x.id.clone()).collect();
-                self.items.extend(p.items.into_iter().filter(|x| seen.insert(x.id.clone())));
+                self.items
+                    .extend(p.items.into_iter().filter(|x| seen.insert(x.id.clone())));
                 self.total = p.total;
             }
             Err(f) => self.error = Some(f),
@@ -263,11 +277,19 @@ impl Search {
 pub fn format_date(lang: &str, iso: &str) -> Option<String> {
     let d = iso.get(..10)?;
     let mut it = d.split('-');
-    let (y, m, day): (u32, usize, u32) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+    let (y, m, day): (u32, usize, u32) = (
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+    );
     if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
         return None;
     }
-    Some(if lang == "es" { format!("{day} {} {y}", i18n::MONTHS_ES[m - 1]) } else { format!("{} {day}, {y}", i18n::MONTHS_EN[m - 1]) })
+    Some(if lang == "es" {
+        format!("{day} {} {y}", i18n::MONTHS_ES[m - 1])
+    } else {
+        format!("{} {day}, {y}", i18n::MONTHS_EN[m - 1])
+    })
 }
 
 /// `loaderName` (format.dart).
@@ -282,7 +304,9 @@ pub fn loader_name(lang: &str, id: &str) -> String {
         other => {
             // Loaders de shaders y otros que da Modrinth («iris», «optifine»).
             let mut c = other.chars();
-            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
         }
     }
 }
@@ -290,7 +314,9 @@ pub fn loader_name(lang: &str, id: &str) -> String {
 /// «1.21.4 · Fabric» (`versionLine`).
 pub fn version_line(lang: &str, mc: &str, loader: &str) -> String {
     let name = match loader {
-        "vanilla" | "fabric" | "quilt" | "forge" | "neoforge" | "labymod" => loader_name(lang, loader),
+        "vanilla" | "fabric" | "quilt" | "forge" | "neoforge" | "labymod" => {
+            loader_name(lang, loader)
+        }
         _ => i18n::text(lang, "loaderCustom"),
     };
     format!("{mc} · {name}")
@@ -299,11 +325,20 @@ pub fn version_line(lang: &str, mc: &str, loader: &str) -> String {
 /// Línea de datos de una versión: «1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB».
 pub fn version_meta(lang: &str, v: &Version) -> String {
     let mc = if v.mc_versions.len() > 3 {
-        format!("{} – {}", v.mc_versions[0], v.mc_versions[v.mc_versions.len() - 1])
+        format!(
+            "{} – {}",
+            v.mc_versions[0],
+            v.mc_versions[v.mc_versions.len() - 1]
+        )
     } else {
         v.mc_versions.join(", ")
     };
-    let loaders = v.loaders.iter().map(|l| loader_name(lang, l)).collect::<Vec<_>>().join(", ");
+    let loaders = v
+        .loaders
+        .iter()
+        .map(|l| loader_name(lang, l))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut parts = vec![];
     if !mc.is_empty() {
         parts.push(mc);
@@ -328,10 +363,16 @@ pub fn message(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
     let mut rest = src.as_str();
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
-        let Ok(close) = crate::arb::matching(rest, open) else { break };
+        let Ok(close) = crate::arb::matching(rest, open) else {
+            break;
+        };
         let inner = &rest[open + 1..close];
         let name = inner.split(',').next().unwrap_or("").trim();
-        let value = args.iter().find(|(k, _)| *k == name).map(|(_, v)| *v).unwrap_or("");
+        let value = args
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| *v)
+            .unwrap_or("");
         if let Some(cases) = inner.split_once("plural,").map(|(_, c)| c) {
             let n: i64 = value.parse().unwrap_or(0);
             let pick = plural_case(cases, n);
@@ -352,7 +393,9 @@ fn plural_case(cases: &str, n: i64) -> &str {
     let mut rest = cases;
     while let Some(open) = rest.find('{') {
         let sel = rest[..open].trim();
-        let Ok(close) = crate::arb::matching(rest, open) else { break };
+        let Ok(close) = crate::arb::matching(rest, open) else {
+            break;
+        };
         found.insert(sel, &rest[open + 1..close]);
         rest = &rest[close + 1..];
     }
@@ -377,12 +420,29 @@ fn message_inline(text: &str, args: &[(&str, &str)], var: &str, value: &str) -> 
 pub fn install_toast(lang: &str, project: &str, instance: &str, out: &Outcome) -> (String, bool) {
     if out.skipped > 0 {
         let n = out.skipped.to_string();
-        (message(lang, "installPartial", &[("name", project), ("count", &n)]), true)
+        (
+            message(lang, "installPartial", &[("name", project), ("count", &n)]),
+            true,
+        )
     } else if out.new_dependencies > 0 {
         let n = out.new_dependencies.to_string();
-        (message(lang, "installedWithDeps", &[("name", project), ("instance", instance), ("count", &n)]), false)
+        (
+            message(
+                lang,
+                "installedWithDeps",
+                &[("name", project), ("instance", instance), ("count", &n)],
+            ),
+            false,
+        )
     } else {
-        (message(lang, "installedIn", &[("name", project), ("instance", instance)]), false)
+        (
+            message(
+                lang,
+                "installedIn",
+                &[("name", project), ("instance", instance)],
+            ),
+            false,
+        )
     }
 }
 
@@ -605,7 +665,11 @@ pub fn instance_option(lang: &str, r: &Record) -> SelectOption {
 }
 
 pub fn plain_option(value: &str, label: &str) -> SelectOption {
-    SelectOption { value: value.into(), label: label.into(), ..Default::default() }
+    SelectOption {
+        value: value.into(),
+        label: label.into(),
+        ..Default::default()
+    }
 }
 
 fn sort_key(s: &str) -> &'static str {
@@ -654,28 +718,49 @@ pub fn scale_icon_px(src: Rgba, scale: f32) -> Option<IconPx> {
     let img = image::RgbaImage::from_raw(w, h, src.pixels)?;
     // `BoxFit.cover`: recorta al cuadrado central.
     let side = w.min(h);
-    let square = if w == h { img } else { image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image() };
+    let square = if w == h {
+        img
+    } else {
+        image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image()
+    };
     let fit = |logical: f32| {
         let px = (logical * scale).round() as u32;
         if side == px {
             SharedPixelBuffer::clone_from_slice(square.as_raw(), px, px)
         } else {
-            SharedPixelBuffer::clone_from_slice(image::imageops::resize(&square, px, px, image::imageops::FilterType::Triangle).as_raw(), px, px)
+            SharedPixelBuffer::clone_from_slice(
+                image::imageops::resize(&square, px, px, image::imageops::FilterType::Triangle)
+                    .as_raw(),
+                px,
+                px,
+            )
         }
     };
-    Some(IconPx { card: fit(CARD_ICON), sheet: fit(SHEET_ICON), scale })
+    Some(IconPx {
+        card: fit(CARD_ICON),
+        sheet: fit(SHEET_ICON),
+        scale,
+    })
 }
 
 /// Decodifica una imagen (PNG, JPEG, WebP) a RGBA (`None` si pasaría de
 /// [`MAX_DECODED`](crate::media::MAX_DECODED)).
 pub fn decode_icon(bytes: &[u8]) -> Option<Rgba> {
     let img = crate::media::decode_rgba(bytes)?;
-    Some(Rgba { width: img.width(), height: img.height(), pixels: img.into_raw() })
+    Some(Rgba {
+        width: img.width(),
+        height: img.height(),
+        pixels: img.into_raw(),
+    })
 }
 
 impl Content {
     /// Crea el controlador y lo registra para [`post`].
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn ContentActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        actions: Box<dyn ContentActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
@@ -704,12 +789,22 @@ impl Content {
         st.set_items(ModelRc::from(me.items.clone()));
         st.set_sheet_versions(ModelRc::from(me.versions.clone()));
         on!(me, st, on_shown, |c| c.shown());
-        on!(me, st, on_source_changed, |c, v| c.update_filters(|f| f.source = v.to_string(), false));
-        on!(me, st, on_kind_changed, |c, v| c.update_filters(|f| f.kind = v.to_string(), false));
-        on!(me, st, on_mc_changed, |c, v| c.update_filters(|f| f.mc = Some(v.to_string()).filter(|s| !s.is_empty()), false));
-        on!(me, st, on_loader_changed, |c, v| c.update_filters(|f| f.loader = Some(v.to_string()).filter(|s| !s.is_empty()), false));
-        on!(me, st, on_sort_changed, |c, v| c.update_filters(|f| f.sort = v.to_string(), false));
-        on!(me, st, on_text_edited, |c, v| c.update_filters(|f| f.text = v.to_string(), true));
+        on!(me, st, on_source_changed, |c, v| c
+            .update_filters(|f| f.source = v.to_string(), false));
+        on!(me, st, on_kind_changed, |c, v| c
+            .update_filters(|f| f.kind = v.to_string(), false));
+        on!(me, st, on_mc_changed, |c, v| c.update_filters(
+            |f| f.mc = Some(v.to_string()).filter(|s| !s.is_empty()),
+            false
+        ));
+        on!(me, st, on_loader_changed, |c, v| c.update_filters(
+            |f| f.loader = Some(v.to_string()).filter(|s| !s.is_empty()),
+            false
+        ));
+        on!(me, st, on_sort_changed, |c, v| c
+            .update_filters(|f| f.sort = v.to_string(), false));
+        on!(me, st, on_text_edited, |c, v| c
+            .update_filters(|f| f.text = v.to_string(), true));
         on!(me, st, on_retry, |c| c.retry());
         on!(me, st, on_retry_more, |c| c.retry_more());
         on!(me, st, on_scrolled, |c, after| {
@@ -723,14 +818,19 @@ impl Content {
         on!(me, st, on_back_to_instance, |c| c.back_to_instance());
         on!(me, st, on_clear_target, |c| c.clear_target());
         on!(me, st, on_sheet_close, |c| c.close_sheet());
-        on!(me, st, on_sheet_pick_instance, |c, id| c.sheet_instance(&id));
+        on!(me, st, on_sheet_pick_instance, |c, id| c
+            .sheet_instance(&id));
         on!(me, st, on_sheet_pick_world, |c, w| c.sheet_world(&w));
         on!(me, st, on_sheet_install, |c, v| c.sheet_install(&v));
         on!(me, st, on_modpack_from, |c, url| c.modpack_from(url));
-        on!(me, st, on_modpack_pick, |c| c.actions.pick_modpack(&i18n::text(&c.lang(), "modpackFiles")));
-        on!(me, st, on_modpack_install, |c, url, name| c.modpack_install(&url, &name));
+        on!(me, st, on_modpack_pick, |c| c
+            .actions
+            .pick_modpack(&i18n::text(&c.lang(), "modpackFiles")));
+        on!(me, st, on_modpack_install, |c, url, name| c
+            .modpack_install(&url, &name));
         on!(me, st, on_modpack_close, |c| c.modpack_close());
-        on!(me, st, on_modpack_open_instance, |c| c.modpack_open_instance());
+        on!(me, st, on_modpack_open_instance, |c| c
+            .modpack_open_instance());
         me.refresh();
         me
     }
@@ -764,7 +864,11 @@ impl Content {
 
     fn fetch(&self, generation: u64, offset: u32) {
         let f = self.search.borrow().filters.clone();
-        crate::stamp!("search_fetch", "gen={generation} offset={offset} q={}", f.text.chars().count());
+        crate::stamp!(
+            "search_fetch",
+            "gen={generation} offset={offset} q={}",
+            f.text.chars().count()
+        );
         self.actions.search(&f, offset, generation);
     }
 
@@ -790,15 +894,16 @@ impl Content {
         self.debounce.stop();
         if debounce {
             let weak = self.ui.clone();
-            self.debounce.start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
-                if weak.upgrade().is_some() {
-                    with(|c| {
-                        if c.search.borrow().generation() == g {
-                            c.fetch(g, 0);
-                        }
-                    });
-                }
-            });
+            self.debounce
+                .start(slint::TimerMode::SingleShot, DEBOUNCE, move || {
+                    if weak.upgrade().is_some() {
+                        with(|c| {
+                            if c.search.borrow().generation() == g {
+                                c.fetch(g, 0);
+                            }
+                        });
+                    }
+                });
         } else {
             self.fetch(g, 0);
         }
@@ -865,7 +970,10 @@ impl Content {
     /// &kind=…&world=…`). Ajusta tipo, versión y loader a la instancia (si
     /// ya se conoce).
     pub fn open_for(&self, instance_id: &str, kind: Option<&str>, world: Option<&str>) {
-        *self.target.borrow_mut() = Some(Target { instance_id: instance_id.into(), world: world.map(Into::into) });
+        *self.target.borrow_mut() = Some(Target {
+            instance_id: instance_id.into(),
+            world: world.map(Into::into),
+        });
         let record = self.shell.model.borrow().by_id(instance_id).cloned();
         let mut f = self.filters();
         if let Some(k) = kind.filter(|k| KINDS.contains(k)) {
@@ -873,7 +981,9 @@ impl Content {
         }
         if let Some(r) = &record {
             f.mc = Some(r.mc.clone());
-            f.loader = FILTER_LOADERS.contains(&r.loader.as_str()).then(|| r.loader.clone());
+            f.loader = FILTER_LOADERS
+                .contains(&r.loader.as_str())
+                .then(|| r.loader.clone());
         }
         self.actions.load_installed(instance_id);
         if kind.is_some() || record.is_some() {
@@ -913,7 +1023,13 @@ impl Content {
     }
 
     fn installed_ids(&self, instance: &str) -> HashSet<String> {
-        self.installed.borrow().get(instance).into_iter().flatten().filter_map(|x| x.project_id.clone()).collect()
+        self.installed
+            .borrow()
+            .get(instance)
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.project_id.clone())
+            .collect()
     }
 
     // --- Instalar ---
@@ -954,7 +1070,13 @@ impl Content {
         match result {
             Ok(out) => {
                 self.actions.load_installed(&req.instance_id);
-                let name = self.shell.model.borrow().by_id(&req.instance_id).map(|r| r.name.clone()).unwrap_or(req.instance_id.clone());
+                let name = self
+                    .shell
+                    .model
+                    .borrow()
+                    .by_id(&req.instance_id)
+                    .map(|r| r.name.clone())
+                    .unwrap_or(req.instance_id.clone());
                 let (text, error) = install_toast(&lang, &req.project_title, &name, &out);
                 self.shell.toast(&text, error);
             }
@@ -982,9 +1104,18 @@ impl Content {
         let Some(p) = self.project(id) else { return };
         let t = self.target.borrow().clone();
         // Sin destino, la instancia de Inicio (`homeInstanceProvider`).
-        let instance = t.as_ref().map(|t| t.instance_id.clone()).or_else(|| self.shell.home_instance_id());
-        *self.sheet.borrow_mut() =
-            Some(Sheet { project: p, instance, world: t.and_then(|t| t.world), query: None, versions: Load::Ready(vec![]), installing: None });
+        let instance = t
+            .as_ref()
+            .map(|t| t.instance_id.clone())
+            .or_else(|| self.shell.home_instance_id());
+        *self.sheet.borrow_mut() = Some(Sheet {
+            project: p,
+            instance,
+            world: t.and_then(|t| t.world),
+            query: None,
+            versions: Load::Ready(vec![]),
+            installing: None,
+        });
         // Una respuesta de la ficha anterior no es de esta.
         self.sheet_seq.set(self.sheet_seq.get() + 1);
         self.sheet_changed();
@@ -993,10 +1124,19 @@ impl Content {
     /// Instancia o mundo de la ficha cambiaron: lo instalado, los mundos y
     /// las versiones que tocan.
     fn sheet_changed(&self) {
-        let Some((project, instance)) = self.sheet.borrow().as_ref().map(|s| (s.project.clone(), s.instance.clone())) else { return };
+        let Some((project, instance)) = self
+            .sheet
+            .borrow()
+            .as_ref()
+            .map(|s| (s.project.clone(), s.instance.clone()))
+        else {
+            return;
+        };
         let kind = project.kind().to_owned();
         let pack = kind == "modpack";
-        let record = instance.as_deref().and_then(|id| self.shell.model.borrow().by_id(id).cloned());
+        let record = instance
+            .as_deref()
+            .and_then(|id| self.shell.model.borrow().by_id(id).cloned());
         if let Some(id) = &instance {
             if !pack && !self.installed.borrow().contains_key(id) {
                 self.actions.load_installed(id);
@@ -1007,7 +1147,12 @@ impl Content {
         }
         let f = self.filters();
         let query = if pack {
-            Some(VersionsQuery { source: project.source.clone(), project: project.id.clone(), mc: f.mc.clone(), loader: f.loader.clone() })
+            Some(VersionsQuery {
+                source: project.source.clone(),
+                project: project.id.clone(),
+                mc: f.mc.clone(),
+                loader: f.loader.clone(),
+            })
         } else {
             record.as_ref().map(|r| VersionsQuery {
                 source: project.source.clone(),
@@ -1022,7 +1167,11 @@ impl Content {
         if let Some(s) = self.sheet.borrow_mut().as_mut() {
             if s.query != query || matches!(s.versions, Load::Failed(_)) {
                 self.sheet_seq.set(self.sheet_seq.get() + 1);
-                s.versions = if query.is_some() { Load::Loading } else { Load::Ready(vec![]) };
+                s.versions = if query.is_some() {
+                    Load::Loading
+                } else {
+                    Load::Ready(vec![])
+                };
                 ask = query.clone();
             }
             s.query = query;
@@ -1076,11 +1225,16 @@ impl Content {
     /// «Instalar» de una versión (`""` = la última) o, en un modpack, el
     /// diálogo del modpack con el archivo de esa versión.
     fn sheet_install(&self, version: &str) {
-        let Some(s) = self.sheet.borrow().clone() else { return };
+        let Some(s) = self.sheet.borrow().clone() else {
+            return;
+        };
         let kind = s.project.kind().to_owned();
         if kind == "modpack" {
             let file = match &s.versions {
-                Load::Ready(list) => list.iter().find(|v| v.id == version).map(|v| (v.file_url.clone(), v.file_sha1.clone())),
+                Load::Ready(list) => list
+                    .iter()
+                    .find(|v| v.id == version)
+                    .map(|v| (v.file_url.clone(), v.file_sha1.clone())),
                 _ => None,
             };
             if let Some((Some(url), sha1)) = file {
@@ -1088,7 +1242,9 @@ impl Content {
             }
             return;
         }
-        let Some(instance) = s.instance.clone() else { return };
+        let Some(instance) = s.instance.clone() else {
+            return;
+        };
         if s.installing.is_some() || (kind == "datapack" && s.world.is_none()) {
             return;
         }
@@ -1101,7 +1257,11 @@ impl Content {
             project: s.project.id.clone(),
             project_title: s.project.title.clone(),
             version: Some(version.to_owned()).filter(|v| !v.is_empty()),
-            world: if kind == "datapack" { s.world.clone() } else { None },
+            world: if kind == "datapack" {
+                s.world.clone()
+            } else {
+                None
+            },
         });
         self.refresh();
     }
@@ -1126,7 +1286,14 @@ impl Content {
     /// Como [`Self::open_modpack`], con el SHA-1 que la API da del archivo.
     pub fn open_modpack_sha1(&self, fixed: Option<String>, fixed_sha1: Option<String>, name: &str) {
         let attempt = self.modpack.borrow().attempt + 1;
-        *self.modpack.borrow_mut() = Modpack { open: true, fixed, fixed_sha1, title_name: name.into(), attempt, ..Default::default() };
+        *self.modpack.borrow_mut() = Modpack {
+            open: true,
+            fixed,
+            fixed_sha1,
+            title_name: name.into(),
+            attempt,
+            ..Default::default()
+        };
         self.modpack_progress.set(None);
         if let Some(ui) = self.ui() {
             let st = ui.global::<ContentState>();
@@ -1157,7 +1324,10 @@ impl Content {
             if m.busy {
                 return;
             }
-            let from_url = self.ui().map(|u| u.global::<ContentState>().get_modpack_from_url()).unwrap_or(false);
+            let from_url = self
+                .ui()
+                .map(|u| u.global::<ContentState>().get_modpack_from_url())
+                .unwrap_or(false);
             match &m.fixed {
                 Some(s) => (Some(s.clone()), m.fixed_sha1.clone()),
                 None if from_url => (Some(url.trim().to_owned()).filter(|u| !u.is_empty()), None),
@@ -1173,7 +1343,12 @@ impl Content {
         };
         self.modpack_progress.set(None);
         let name = name.trim();
-        self.actions.install_modpack(&source, sha1.as_deref(), Some(name).filter(|n| !n.is_empty()), attempt);
+        self.actions.install_modpack(
+            &source,
+            sha1.as_deref(),
+            Some(name).filter(|n| !n.is_empty()),
+            attempt,
+        );
         self.refresh();
     }
 
@@ -1209,7 +1384,12 @@ impl Content {
     }
 
     fn modpack_open_instance(&self) {
-        let id = self.modpack.borrow().done.as_ref().map(|d| d.instance.id.clone());
+        let id = self
+            .modpack
+            .borrow()
+            .done
+            .as_ref()
+            .map(|d| d.instance.id.clone());
         self.modpack_close();
         if let Some(id) = id {
             self.shell.actions().open_instance(&id);
@@ -1218,7 +1398,9 @@ impl Content {
 
     /// Progreso de las tareas del núcleo (etapa `modpack`).
     pub fn on_event(&self, e: &lcore::events::Event) {
-        if let lcore::events::Event::Progress { stage, done, total, .. } = e
+        if let lcore::events::Event::Progress {
+            stage, done, total, ..
+        } = e
             && stage == "modpack"
             && self.modpack.borrow().busy
         {
@@ -1264,7 +1446,13 @@ impl Content {
 
     /// Urls de los iconos que se ven: los de la página y el de la ficha.
     fn visible_icon_urls(&self) -> Vec<String> {
-        let mut urls: Vec<String> = self.search.borrow().items.iter().filter_map(|p| p.icon_url.clone()).collect();
+        let mut urls: Vec<String> = self
+            .search
+            .borrow()
+            .items
+            .iter()
+            .filter_map(|p| p.icon_url.clone())
+            .collect();
         if let Some(s) = self.sheet.borrow().as_ref()
             && let Some(u) = &s.project.icon_url
         {
@@ -1285,12 +1473,23 @@ impl Content {
             for url in self.visible_icon_urls() {
                 match icons.get_mut(&url) {
                     None => {
-                        icons.insert(url.clone(), Icon { loading: true, asked: scale, used: tick, ..Icon::default() });
+                        icons.insert(
+                            url.clone(),
+                            Icon {
+                                loading: true,
+                                asked: scale,
+                                used: tick,
+                                ..Icon::default()
+                            },
+                        );
                         ask.push(url);
                     }
                     Some(i) => {
                         i.used = tick;
-                        if !i.loading && i.asked != scale && i.scaled.as_ref().is_some_and(|s| s.scale != scale) {
+                        if !i.loading
+                            && i.asked != scale
+                            && i.scaled.as_ref().is_some_and(|s| s.scale != scale)
+                        {
                             i.loading = true;
                             i.asked = scale;
                             ask.push(url);
@@ -1317,8 +1516,14 @@ impl Content {
     /// Guarda el icono ya escalado (no el original) y pinta solo las filas y
     /// la ficha que lo muestran, sin rehacer el resto de la pantalla.
     pub fn icon_scaled(&self, url: &str, px: Option<IconPx>) {
-        let scaled = px.map(|p| Scaled { card: Image::from_rgba8(p.card), sheet: Image::from_rgba8(p.sheet), scale: p.scale });
-        let stale = scaled.as_ref().is_some_and(|s| s.scale != self.window_scale());
+        let scaled = px.map(|p| Scaled {
+            card: Image::from_rgba8(p.card),
+            sheet: Image::from_rgba8(p.sheet),
+            scale: p.scale,
+        });
+        let stale = scaled
+            .as_ref()
+            .is_some_and(|s| s.scale != self.window_scale());
         let tick = self.next_tick();
         let repaint = {
             let mut icons = self.icons.borrow_mut();
@@ -1332,14 +1537,26 @@ impl Content {
                 (scaled, prev) => {
                     let (had, asked) = prev.map_or((false, 0.0), |i| (i.scaled.is_some(), i.asked));
                     let repaint = had || scaled.is_some();
-                    icons.insert(url.into(), Icon { scaled, loading: false, asked, used: tick });
+                    icons.insert(
+                        url.into(),
+                        Icon {
+                            scaled,
+                            loading: false,
+                            asked,
+                            used: tick,
+                        },
+                    );
                     repaint
                 }
             }
         };
         self.trim_icons();
         if crate::timing::enabled() && self.icons_pending() == 0 {
-            crate::stamp!("search_icons_done", "cache=0 n={}", self.icons.borrow().len());
+            crate::stamp!(
+                "search_icons_done",
+                "cache=0 n={}",
+                self.icons.borrow().len()
+            );
         }
         if repaint {
             self.paint_icon(url);
@@ -1353,14 +1570,22 @@ impl Content {
 
     /// Suelta los iconos más viejos que no se ven si pasan del tope.
     fn trim_icons(&self) {
-        let mut n = self.icons.borrow().values().filter(|i| i.scaled.is_some()).count();
+        let mut n = self
+            .icons
+            .borrow()
+            .values()
+            .filter(|i| i.scaled.is_some())
+            .count();
         if n <= ICONS_CAP {
             return;
         }
         let visible: HashSet<String> = self.visible_icon_urls().into_iter().collect();
         let mut icons = self.icons.borrow_mut();
-        let mut old: Vec<(u64, String)> =
-            icons.iter().filter(|(u, i)| i.scaled.is_some() && !i.loading && !visible.contains(*u)).map(|(u, i)| (i.used, u.clone())).collect();
+        let mut old: Vec<(u64, String)> = icons
+            .iter()
+            .filter(|(u, i)| i.scaled.is_some() && !i.loading && !visible.contains(*u))
+            .map(|(u, i)| (i.used, u.clone()))
+            .collect();
         old.sort();
         for (_, url) in old {
             if n <= ICONS_CAP {
@@ -1384,14 +1609,23 @@ impl Content {
         };
         let rows: Vec<(usize, String)> = {
             let s = self.search.borrow();
-            s.items.iter().enumerate().filter(|(_, p)| p.icon_url.as_deref() == Some(url)).map(|(i, p)| (i, p.id.clone())).collect()
+            s.items
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.icon_url.as_deref() == Some(url))
+                .map(|(i, p)| (i, p.id.clone()))
+                .collect()
         };
         // Si la lista de la UI no es la de la búsqueda, se rehace entera.
         if self.items.row_count() != self.search.borrow().items.len() {
             return self.refresh();
         }
         for (i, id) in &rows {
-            let Some(mut row) = self.items.row_data(*i).filter(|r| r.id.as_str() == id.as_str()) else {
+            let Some(mut row) = self
+                .items
+                .row_data(*i)
+                .filter(|r| r.id.as_str() == id.as_str())
+            else {
                 return self.refresh();
             };
             row.has_icon = card.is_some();
@@ -1399,7 +1633,12 @@ impl Content {
             self.items.set_row_data(*i, row);
         }
         let st = ui.global::<ContentState>();
-        if self.sheet.borrow().as_ref().is_some_and(|s| s.project.icon_url.as_deref() == Some(url)) {
+        if self
+            .sheet
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.project.icon_url.as_deref() == Some(url))
+        {
             st.set_sheet_has_icon(sheet.is_some());
             st.set_sheet_icon(sheet.unwrap_or_default());
             let mut project = st.get_sheet_project();
@@ -1421,14 +1660,23 @@ impl Content {
     #[doc(hidden)]
     pub fn icons_bytes(&self) -> usize {
         let px = |m: &Image| m.size().width as usize * m.size().height as usize * 4;
-        self.icons.borrow().values().filter_map(|i| i.scaled.as_ref()).map(|s| px(&s.card) + px(&s.sheet)).sum()
+        self.icons
+            .borrow()
+            .values()
+            .filter_map(|i| i.scaled.as_ref())
+            .map(|s| px(&s.card) + px(&s.sheet))
+            .sum()
     }
 
     /// Icono de la tarjeta o de la ficha, al tamaño en que se pinta.
     fn icon(&self, url: Option<&str>, sheet: bool) -> Option<Image> {
         let icons = self.icons.borrow();
         let s = icons.get(url?)?.scaled.as_ref()?;
-        Some(if sheet { s.sheet.clone() } else { s.card.clone() })
+        Some(if sheet {
+            s.sheet.clone()
+        } else {
+            s.card.clone()
+        })
     }
 
     fn item(&self, lang: &str, p: &Project, installed: &HashSet<String>) -> ProjectItem {
@@ -1437,7 +1685,12 @@ impl Content {
         ProjectItem {
             id: p.id.as_str().into(),
             title: p.title.as_str().into(),
-            author: p.author.as_deref().map(|a| message(lang, "byAuthor", &[("author", a)])).unwrap_or_default().into(),
+            author: p
+                .author
+                .as_deref()
+                .map(|a| message(lang, "byAuthor", &[("author", a)]))
+                .unwrap_or_default()
+                .into(),
             description: p.description.as_str().into(),
             downloads: crate::home::compact(lang, p.downloads).into(),
             follows: crate::home::compact(lang, p.follows).into(),
@@ -1469,7 +1722,14 @@ impl Content {
         st.set_loader(f.loader.clone().unwrap_or_default().into());
         st.set_sort(f.sort.as_str().into());
         st.set_uses_loader(kind_uses_loader(&f.kind));
-        st.set_search_hint(message(&lang, "contentSearchHint", &[("kind", &t(kind_plural_key(&f.kind)).to_lowercase())]).into());
+        st.set_search_hint(
+            message(
+                &lang,
+                "contentSearchHint",
+                &[("kind", &t(kind_plural_key(&f.kind)).to_lowercase())],
+            )
+            .into(),
+        );
         // Versión: «Cualquiera», la del filtro si no está en la lista y las releases.
         let releases = self.releases.borrow().clone().unwrap_or_default();
         let mut mc_opts = vec![plain_option("", &t("filterAny"))];
@@ -1481,9 +1741,16 @@ impl Content {
         mc_opts.extend(releases.iter().map(|v| plain_option(v, v)));
         st.set_mc_options(ModelRc::from(Rc::new(VecModel::from(mc_opts))));
         let mut lo_opts = vec![plain_option("", &t("filterAny"))];
-        lo_opts.extend(FILTER_LOADERS.iter().map(|l| plain_option(l, &loader_name(&lang, l))));
+        lo_opts.extend(
+            FILTER_LOADERS
+                .iter()
+                .map(|l| plain_option(l, &loader_name(&lang, l))),
+        );
         st.set_loader_options(ModelRc::from(Rc::new(VecModel::from(lo_opts))));
-        let sort_opts: Vec<SelectOption> = SORTS.iter().map(|x| plain_option(x, &t(sort_key(x)))).collect();
+        let sort_opts: Vec<SelectOption> = SORTS
+            .iter()
+            .map(|x| plain_option(x, &t(sort_key(x))))
+            .collect();
         st.set_sort_options(ModelRc::from(Rc::new(VecModel::from(sort_opts))));
 
         st.set_started(s.started);
@@ -1498,17 +1765,35 @@ impl Content {
 
         // Destino.
         let target = self.target.borrow().clone();
-        let record = target.as_ref().and_then(|t| self.shell.model.borrow().by_id(&t.instance_id).cloned());
+        let record = target
+            .as_ref()
+            .and_then(|t| self.shell.model.borrow().by_id(&t.instance_id).cloned());
         st.set_has_target(record.is_some());
         if let (Some(r), Some(tg)) = (&record, &target) {
             st.set_target(instance_badge(r));
             st.set_target_line(format!("  ·  {}", version_line(&lang, &r.mc, &r.loader)).into());
             st.set_target_world(
-                tg.world.as_deref().map(|w| format!("  ·  {}", message(&lang, "contentTargetWorld", &[("world", w)]))).unwrap_or_default().into(),
+                tg.world
+                    .as_deref()
+                    .map(|w| {
+                        format!(
+                            "  ·  {}",
+                            message(&lang, "contentTargetWorld", &[("world", w)])
+                        )
+                    })
+                    .unwrap_or_default()
+                    .into(),
             );
         }
-        let installed = target.as_ref().map(|t| self.installed_ids(&t.instance_id)).unwrap_or_default();
-        let items: Vec<ProjectItem> = s.items.iter().map(|p| self.item(&lang, p, &installed)).collect();
+        let installed = target
+            .as_ref()
+            .map(|t| self.installed_ids(&t.instance_id))
+            .unwrap_or_default();
+        let items: Vec<ProjectItem> = s
+            .items
+            .iter()
+            .map(|p| self.item(&lang, p, &installed))
+            .collect();
         drop(s);
         sync(&self.items, items);
 
@@ -1536,9 +1821,19 @@ impl Content {
         st.set_sheet_icon(icon.unwrap_or_default());
         st.set_sheet_kind(kind.into());
         st.set_sheet_kind_label(t(kind_singular_key(kind)).into());
-        st.set_sheet_source_label(if p.source == "curseforge" { "CurseForge" } else { "Modrinth" }.into());
+        st.set_sheet_source_label(
+            if p.source == "curseforge" {
+                "CurseForge"
+            } else {
+                "Modrinth"
+            }
+            .into(),
+        );
         st.set_sheet_categories(ModelRc::from(Rc::new(VecModel::from(
-            p.categories.iter().map(|c| slint::SharedString::from(c.as_str())).collect::<Vec<_>>(),
+            p.categories
+                .iter()
+                .map(|c| slint::SharedString::from(c.as_str()))
+                .collect::<Vec<_>>(),
         ))));
         st.set_sheet_pack(pack);
         let m = self.shell.model.borrow();
@@ -1549,32 +1844,54 @@ impl Content {
         opts.extend(m.all.iter().map(|r| instance_option(lang, r)));
         st.set_sheet_instance_options(ModelRc::from(Rc::new(VecModel::from(opts))));
         st.set_sheet_instance(s.instance.clone().unwrap_or_default().into());
-        let has_instance = s.instance.as_deref().is_some_and(|id| m.by_id(id).is_some());
+        let has_instance = s
+            .instance
+            .as_deref()
+            .is_some_and(|id| m.by_id(id).is_some());
         drop(m);
-        let worlds = s.instance.as_deref().and_then(|id| self.worlds.borrow().get(id).cloned()).unwrap_or_default();
+        let worlds = s
+            .instance
+            .as_deref()
+            .and_then(|id| self.worlds.borrow().get(id).cloned())
+            .unwrap_or_default();
         st.set_sheet_has_worlds(!worlds.is_empty());
         let mut wopts = vec![];
         if s.world.is_none() {
             wopts.push(plain_option("", &t("chooseWorld")));
         }
-        wopts.extend(worlds.iter().map(|(folder, name)| plain_option(folder, name)));
+        wopts.extend(
+            worlds
+                .iter()
+                .map(|(folder, name)| plain_option(folder, name)),
+        );
         st.set_sheet_world_options(ModelRc::from(Rc::new(VecModel::from(wopts))));
         st.set_sheet_world(s.world.clone().unwrap_or_default().into());
         let already = if pack {
             None
         } else {
             s.instance.as_deref().and_then(|id| {
-                self.installed.borrow().get(id).and_then(|l| l.iter().find(|x| x.project_id.as_deref() == Some(p.id.as_str())).cloned())
+                self.installed.borrow().get(id).and_then(|l| {
+                    l.iter()
+                        .find(|x| x.project_id.as_deref() == Some(p.id.as_str()))
+                        .cloned()
+                })
             })
         };
         st.set_sheet_installed(
             already
-                .map(|x| message(lang, "contentAlreadyInstalled", &[("version", x.version_number.as_deref().unwrap_or(&x.file))]))
+                .map(|x| {
+                    message(
+                        lang,
+                        "contentAlreadyInstalled",
+                        &[("version", x.version_number.as_deref().unwrap_or(&x.file))],
+                    )
+                })
                 .unwrap_or_default()
                 .into(),
         );
         let can = |installing: &Option<String>| {
-            installing.is_none() && (pack || (has_instance && (kind != "datapack" || s.world.is_some())))
+            installing.is_none()
+                && (pack || (has_instance && (kind != "datapack" || s.world.is_some())))
         };
         let (state, versions) = match &s.versions {
             Load::Loading => (crate::LoadState::Loading, vec![]),
@@ -1586,9 +1903,26 @@ impl Content {
             Load::Ready(v) => (crate::LoadState::Ready, v.clone()),
         };
         st.set_sheet_state(state);
-        st.set_sheet_count(if matches!(s.versions, Load::Ready(_)) { versions.len() as i32 } else { -1 });
-        st.set_sheet_empty_text(if !has_instance && !pack { t("chooseInstanceFirst") } else { t("versionsNoneCompatible") }.into());
-        st.set_sheet_can_latest(!pack && s.installing.is_none() && has_instance && (kind != "datapack" || s.world.is_some()) && !versions.is_empty());
+        st.set_sheet_count(if matches!(s.versions, Load::Ready(_)) {
+            versions.len() as i32
+        } else {
+            -1
+        });
+        st.set_sheet_empty_text(
+            if !has_instance && !pack {
+                t("chooseInstanceFirst")
+            } else {
+                t("versionsNoneCompatible")
+            }
+            .into(),
+        );
+        st.set_sheet_can_latest(
+            !pack
+                && s.installing.is_none()
+                && has_instance
+                && (kind != "datapack" || s.world.is_some())
+                && !versions.is_empty(),
+        );
         st.set_sheet_latest_busy(s.installing.as_deref() == Some(""));
         let rows: Vec<SheetVersion> = versions
             .iter()
@@ -1613,8 +1947,12 @@ impl Content {
         }
         st.set_modpack_fixed(m.fixed.is_some());
         st.set_modpack_title(
-            if m.fixed.is_some() { message(lang, "modpackInstallTitle", &[("name", &m.title_name)]) } else { i18n::text(lang, "modpackImportTitle") }
-                .into(),
+            if m.fixed.is_some() {
+                message(lang, "modpackInstallTitle", &[("name", &m.title_name)])
+            } else {
+                i18n::text(lang, "modpackImportTitle")
+            }
+            .into(),
         );
         st.set_modpack_file(m.file.clone().unwrap_or_default().into());
         st.set_modpack_phase(if m.done.is_some() {
@@ -1627,7 +1965,11 @@ impl Content {
         let (done, total) = self.modpack_progress.get().unwrap_or((0, 0));
         st.set_modpack_done_count(done.min(i32::MAX as u64) as i32);
         st.set_modpack_total(total.min(i32::MAX as u64) as i32);
-        st.set_modpack_progress(if total > 0 { (done as f32 / total as f32).min(1.0) } else { -1.0 });
+        st.set_modpack_progress(if total > 0 {
+            (done as f32 / total as f32).min(1.0)
+        } else {
+            -1.0
+        });
         st.set_modpack_has_error(m.error.is_some());
         if let Some(e) = &m.error {
             st.set_modpack_error_message(e.message.as_str().into());
@@ -1635,11 +1977,26 @@ impl Content {
         }
         if let Some(d) = &m.done {
             st.set_modpack_instance(instance_badge(&d.instance));
-            st.set_modpack_instance_line(version_line(lang, &d.instance.mc, &d.instance.loader).into());
-            st.set_modpack_done_body(
-                message(lang, "modpackDoneBody", &[("done", &d.files_downloaded.to_string()), ("total", &d.files_total.to_string())]).into(),
+            st.set_modpack_instance_line(
+                version_line(lang, &d.instance.mc, &d.instance.loader).into(),
             );
-            let warnings: Vec<slint::SharedString> = d.warnings.iter().take(4).map(|w| format!("• {w}").into()).collect();
+            st.set_modpack_done_body(
+                message(
+                    lang,
+                    "modpackDoneBody",
+                    &[
+                        ("done", &d.files_downloaded.to_string()),
+                        ("total", &d.files_total.to_string()),
+                    ],
+                )
+                .into(),
+            );
+            let warnings: Vec<slint::SharedString> = d
+                .warnings
+                .iter()
+                .take(4)
+                .map(|w| format!("• {w}").into())
+                .collect();
             st.set_modpack_warnings(ModelRc::from(Rc::new(VecModel::from(warnings))));
         }
     }
@@ -1667,7 +2024,12 @@ mod tests {
     }
 
     fn fail() -> Failure {
-        Failure { kind: "network".into(), cause: None, message: "sin red".into(), detail: "network: x".into() }
+        Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "sin red".into(),
+            detail: "network: x".into(),
+        }
     }
 
     #[test]
@@ -1677,17 +2039,43 @@ mod tests {
         assert!(s.loading);
         assert_eq!(s.ensure_loaded(), None, "no repite si ya está cargando");
         // Cambia el filtro antes de que llegue: la respuesta vieja se ignora.
-        let g2 = s.set_filters(Filters { kind: "shader".into(), ..Default::default() }).unwrap();
-        assert!(!s.page(g1, Ok(Page { items: vec![p("viejo")], total: 1 })));
+        let g2 = s
+            .set_filters(Filters {
+                kind: "shader".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(!s.page(
+            g1,
+            Ok(Page {
+                items: vec![p("viejo")],
+                total: 1
+            })
+        ));
         assert!(s.items.is_empty());
-        assert!(s.page(g2, Ok(Page { items: vec![p("a"), p("b")], total: 3 })));
+        assert!(s.page(
+            g2,
+            Ok(Page {
+                items: vec![p("a"), p("b")],
+                total: 3
+            })
+        ));
         assert!(s.has_more());
         // Siguiente página, sin repetir ids.
         let (g, offset) = s.load_more().unwrap();
         assert_eq!((g, offset), (g2, 2));
         assert_eq!(s.load_more(), None, "una a la vez");
-        s.page(g, Ok(Page { items: vec![p("b"), p("c")], total: 3 }));
-        assert_eq!(s.items.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        s.page(
+            g,
+            Ok(Page {
+                items: vec![p("b"), p("c")],
+                total: 3,
+            }),
+        );
+        assert_eq!(
+            s.items.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
         assert!(!s.has_more());
         assert_eq!(s.load_more(), None);
         // Mismos filtros: no busca otra vez.
@@ -1738,7 +2126,10 @@ mod tests {
             Just(Op::Bajar),
             Just(Op::Pie),
             // Pocos ids para que se repitan (también dentro de una página).
-            (any::<usize>(), prop::option::weighted(0.75, (prop::collection::vec(0u8..6, 0..5), 0u32..9)))
+            (
+                any::<usize>(),
+                prop::option::weighted(0.75, (prop::collection::vec(0u8..6, 0..5), 0u32..9))
+            )
                 .prop_map(|(i, r)| Op::Responde(i, r)),
         ];
         prop::collection::vec(op, 1..40)
@@ -1811,18 +2202,33 @@ mod tests {
 
     #[test]
     fn loader_solo_en_mods_y_modpacks() {
-        let f = Filters { loader: Some("fabric".into()), ..Default::default() };
+        let f = Filters {
+            loader: Some("fabric".into()),
+            ..Default::default()
+        };
         assert_eq!(f.query_loader(), Some("fabric"));
-        let f = Filters { kind: "shader".into(), ..f };
+        let f = Filters {
+            kind: "shader".into(),
+            ..f
+        };
         assert_eq!(f.query_loader(), None);
         assert!(kind_uses_loader("modpack"));
     }
 
     #[test]
     fn fechas_como_intl() {
-        assert_eq!(format_date("es", "2026-10-07T00:00:00.000").as_deref(), Some("7 oct 2026"));
-        assert_eq!(format_date("es", "2026-09-15T00:00:00Z").as_deref(), Some("15 sept 2026"));
-        assert_eq!(format_date("en", "2026-08-31").as_deref(), Some("Aug 31, 2026"));
+        assert_eq!(
+            format_date("es", "2026-10-07T00:00:00.000").as_deref(),
+            Some("7 oct 2026")
+        );
+        assert_eq!(
+            format_date("es", "2026-09-15T00:00:00Z").as_deref(),
+            Some("15 sept 2026")
+        );
+        assert_eq!(
+            format_date("en", "2026-08-31").as_deref(),
+            Some("Aug 31, 2026")
+        );
         assert_eq!(format_date("es", "mañana"), None);
     }
 
@@ -1839,26 +2245,73 @@ mod tests {
             file_sha1: None,
             file_size: 1_200_000,
         };
-        assert_eq!(version_meta("es", &v), "1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB");
-        let many = Version { mc_versions: vec!["1.20".into(), "1.20.1".into(), "1.20.2".into(), "1.21".into()], file_size: 0, ..v };
-        assert_eq!(version_meta("en", &many), "1.20 – 1.21  ·  Fabric  ·  Oct 7, 2026");
+        assert_eq!(
+            version_meta("es", &v),
+            "1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB"
+        );
+        let many = Version {
+            mc_versions: vec![
+                "1.20".into(),
+                "1.20.1".into(),
+                "1.20.2".into(),
+                "1.21".into(),
+            ],
+            file_size: 0,
+            ..v
+        };
+        assert_eq!(
+            version_meta("en", &many),
+            "1.20 – 1.21  ·  Fabric  ·  Oct 7, 2026"
+        );
     }
 
     #[test]
     fn textos_con_plural() {
-        let out = Outcome { new_dependencies: 2, skipped: 0 };
+        let out = Outcome {
+            new_dependencies: 2,
+            skipped: 0,
+        };
         assert_eq!(
             install_toast("es", "Sodium", "Survival", &out),
-            ("Sodium instalado en Survival con 2 dependencias".into(), false)
+            (
+                "Sodium instalado en Survival con 2 dependencias".into(),
+                false
+            )
         );
-        let one = Outcome { new_dependencies: 1, skipped: 0 };
-        assert_eq!(install_toast("en", "Sodium", "Survival", &one).0, "Sodium installed in Survival with 1 dependency");
-        assert_eq!(install_toast("es", "Sodium", "Survival", &Outcome::default()).0, "Sodium instalado en Survival");
-        let (text, error) = install_toast("es", "Sodium", "Survival", &Outcome { new_dependencies: 0, skipped: 1 });
+        let one = Outcome {
+            new_dependencies: 1,
+            skipped: 0,
+        };
+        assert_eq!(
+            install_toast("en", "Sodium", "Survival", &one).0,
+            "Sodium installed in Survival with 1 dependency"
+        );
+        assert_eq!(
+            install_toast("es", "Sodium", "Survival", &Outcome::default()).0,
+            "Sodium instalado en Survival"
+        );
+        let (text, error) = install_toast(
+            "es",
+            "Sodium",
+            "Survival",
+            &Outcome {
+                new_dependencies: 0,
+                skipped: 1,
+            },
+        );
         assert!(error);
         assert_eq!(text, "Sodium instalado, pero se omitieron 1 dependencia");
-        assert_eq!(message("es", "contentResults", &[("count", "6")]), "6 resultados");
-        assert_eq!(message("es", "contentResults", &[("count", "1")]), "1 resultado");
-        assert_eq!(message("es", "serversCount", &[("count", "4"), ("online", "3")]), "4 servidores · 3 en línea");
+        assert_eq!(
+            message("es", "contentResults", &[("count", "6")]),
+            "6 resultados"
+        );
+        assert_eq!(
+            message("es", "contentResults", &[("count", "1")]),
+            "1 resultado"
+        );
+        assert_eq!(
+            message("es", "serversCount", &[("count", "4"), ("online", "3")]),
+            "4 servidores · 3 en línea"
+        );
     }
 }

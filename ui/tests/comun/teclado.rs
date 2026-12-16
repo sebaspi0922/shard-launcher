@@ -7,8 +7,8 @@
 use std::fmt;
 
 use i_slint_core::accessibility::AccessibleStringProperty;
-use i_slint_core::item_tree::ParentItemTraversalMode;
 use i_slint_core::input::FocusReason;
+use i_slint_core::item_tree::ParentItemTraversalMode;
 use i_slint_core::items::{FocusScope, TextInput};
 use i_slint_core::window::WindowInner;
 use slint::ComponentHandle;
@@ -47,7 +47,17 @@ impl Foco {
 
 impl fmt::Display for Foco {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({}, {} «{}» id={}, {}x{})", self.nombre(), self.elemento, self.rol, self.etiqueta, self.id, self.ancho, self.alto)
+        write!(
+            f,
+            "{} ({}, {} «{}» id={}, {}x{})",
+            self.nombre(),
+            self.elemento,
+            self.rol,
+            self.etiqueta,
+            self.id,
+            self.ancho,
+            self.alto
+        )
     }
 }
 
@@ -57,9 +67,16 @@ impl fmt::Display for Foco {
 /// `focus_item` el último elemento que lo rechazó (p. ej. un `TouchArea`).
 /// Por eso solo cuenta un `TextInput` o `FocusScope` con `has-focus`.
 pub fn focused<C: ComponentHandle>(ui: &C) -> Option<Foco> {
-    let item = WindowInner::from_pub(ui.window()).focus_item.borrow().upgrade()?;
-    let tiene = item.downcast::<TextInput>().is_some_and(|t| t.as_pin_ref().has_focus())
-        || item.downcast::<FocusScope>().is_some_and(|f| f.as_pin_ref().has_focus());
+    let item = WindowInner::from_pub(ui.window())
+        .focus_item
+        .borrow()
+        .upgrade()?;
+    let tiene = item
+        .downcast::<TextInput>()
+        .is_some_and(|t| t.as_pin_ref().has_focus())
+        || item
+            .downcast::<FocusScope>()
+            .is_some_and(|f| f.as_pin_ref().has_focus());
     if !tiene {
         return None;
     }
@@ -67,16 +84,33 @@ pub fn focused<C: ComponentHandle>(ui: &C) -> Option<Foco> {
         .element_type_names_and_ids(0)
         .unwrap_or_default()
         .iter()
-        .map(|(t, i)| if i.is_empty() { t.to_string() } else { format!("{t}#{i}") })
+        .map(|(t, i)| {
+            if i.is_empty() {
+                t.to_string()
+            } else {
+                format!("{t}#{i}")
+            }
+        })
         .collect::<Vec<_>>()
         .join(" < ");
     let g = item.geometry();
-    let mut foco = Foco { elemento, rol: String::new(), etiqueta: String::new(), id: String::new(), ancho: g.size.width, alto: g.size.height };
+    let mut foco = Foco {
+        elemento,
+        rol: String::new(),
+        etiqueta: String::new(),
+        id: String::new(),
+        ancho: g.size.width,
+        alto: g.size.height,
+    };
     let mut cur = Some(item);
     while let Some(it) = cur {
         if it.is_accessible() {
-            let etiqueta = it.accessible_string_property(AccessibleStringProperty::Label).unwrap_or_default();
-            let id = it.accessible_string_property(AccessibleStringProperty::Id).unwrap_or_default();
+            let etiqueta = it
+                .accessible_string_property(AccessibleStringProperty::Label)
+                .unwrap_or_default();
+            let id = it
+                .accessible_string_property(AccessibleStringProperty::Id)
+                .unwrap_or_default();
             if foco.rol.is_empty() || !etiqueta.is_empty() || !id.is_empty() {
                 foco.rol = format!("{:?}", it.accessible_role());
                 foco.etiqueta = etiqueta.to_string();
@@ -131,7 +165,8 @@ fn press<C: ComponentHandle>(ui: &C, text: slint::SharedString) {
 }
 
 fn release<C: ComponentHandle>(ui: &C, text: slint::SharedString) {
-    ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
 /// Pulsa y suelta `texto` (una tecla o un carácter) con `mods` pulsados.
@@ -207,7 +242,10 @@ pub fn recorrer_con_tab_focos<C: ComponentHandle>(ui: &C, max: usize) -> Vec<Foc
 
 /// Como [`recorrer_con_tab_focos`], con el nombre de cada parada.
 pub fn recorrer_con_tab<C: ComponentHandle>(ui: &C, max: usize) -> Vec<String> {
-    recorrer_con_tab_focos(ui, max).iter().map(Foco::nombre).collect()
+    recorrer_con_tab_focos(ui, max)
+        .iter()
+        .map(Foco::nombre)
+        .collect()
 }
 
 /// El ciclo de Tab es exactamente `esperado` (por nombre).
@@ -220,7 +258,11 @@ pub fn assert_orden_tab<C: ComponentHandle>(ui: &C, esperado: &[&str]) {
 /// Ninguna parada de Tab es invisible (tamaño 0) ni le falta etiqueta.
 #[track_caller]
 pub fn assert_tab_sin_paradas_invisibles<C: ComponentHandle>(ui: &C, donde: &str) {
-    let malas: Vec<String> = recorrer_con_tab_focos(ui, 40).iter().filter(|f| !f.es_valido()).map(Foco::to_string).collect();
+    let malas: Vec<String> = recorrer_con_tab_focos(ui, 40)
+        .iter()
+        .filter(|f| !f.es_valido())
+        .map(Foco::to_string)
+        .collect();
     assert!(malas.is_empty(), "{donde}: Tab pasa por {malas:?}");
 }
 
@@ -236,7 +278,9 @@ pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: b
 /// si lo alcanza todo). `ignorar` son tipos de componente (`CloseButton`)
 /// cuyas acciones no se piden: los que aún no son parada de Tab.
 pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&str]) -> Vec<String> {
-    use i_slint_core::accessibility::{AccessibleStringProperty as Prop, SupportedAccessibilityAction};
+    use i_slint_core::accessibility::{
+        AccessibleStringProperty as Prop, SupportedAccessibilityAction,
+    };
     use i_slint_core::item_tree::ItemRc;
     use i_slint_core::items::AccessibleRole;
 
@@ -250,20 +294,34 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&st
                 return;
             }
         }
-        if matches!(id.as_deref(), Some("segment" | "interval")) && checked.as_deref() == Some("false") {
+        if matches!(id.as_deref(), Some("segment" | "interval"))
+            && checked.as_deref() == Some("false")
+        {
             return;
         }
         // Estos controles segmentados toman el foco como unidad.
-        if matches!(id.as_deref(), Some("view-toggle" | "mode" | "difficulty")) && item.is_visible() {
+        if matches!(id.as_deref(), Some("view-toggle" | "mode" | "difficulty")) && item.is_visible()
+        {
             out.push(item.clone());
             return;
         }
         if item.is_accessible()
             && item.is_visible()
-            && matches!(item.accessible_role(), AccessibleRole::Button | AccessibleRole::Tab | AccessibleRole::ListItem | AccessibleRole::Checkbox | AccessibleRole::Switch)
-            && item.supported_accessibility_actions().contains(SupportedAccessibilityAction::Default)
+            && matches!(
+                item.accessible_role(),
+                AccessibleRole::Button
+                    | AccessibleRole::Tab
+                    | AccessibleRole::ListItem
+                    | AccessibleRole::Checkbox
+                    | AccessibleRole::Switch
+            )
+            && item
+                .supported_accessibility_actions()
+                .contains(SupportedAccessibilityAction::Default)
             && item.accessible_string_property(Prop::Enabled).as_deref() != Some("false")
-            && !item.element_type_names_and_ids(0).is_some_and(|t| t.iter().any(|(t, _)| ignorar.contains(&t.as_str())))
+            && !item
+                .element_type_names_and_ids(0)
+                .is_some_and(|t| t.iter().any(|(t, _)| ignorar.contains(&t.as_str())))
         {
             out.push(item.clone());
         }
@@ -275,16 +333,31 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&st
     }
 
     let window = WindowInner::from_pub(ui.window());
-    let focus = || window.focus_item.borrow().upgrade().expect("sin foco tras Tab");
-    let root = if dialogo { focus() } else { ItemRc::new(window.component(), 0) };
+    let focus = || {
+        window
+            .focus_item
+            .borrow()
+            .upgrade()
+            .expect("sin foco tras Tab")
+    };
+    let root = if dialogo {
+        focus()
+    } else {
+        ItemRc::new(window.component(), 0)
+    };
     let mut pendientes = Vec::new();
     acciones(&root, ignorar, &mut pendientes);
-    assert!(!pendientes.is_empty(), "no hay acciones que alcanzar con Tab");
+    assert!(
+        !pendientes.is_empty(),
+        "no hay acciones que alcanzar con Tab"
+    );
     let mut visitados = Vec::new();
     loop {
         tab(ui);
         let item = focus();
-        if visitados.contains(&item) { break; }
+        if visitados.contains(&item) {
+            break;
+        }
         visitados.push(item.clone());
         let mut parent = Some(item);
         while let Some(node) = parent {
@@ -295,6 +368,15 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&st
             parent = node.parent_item(ParentItemTraversalMode::StopAtPopups);
         }
     }
-    pendientes.iter().map(|p| format!("{:?} {:?} {:?}", p.accessible_role(),
-        p.accessible_string_property(Prop::Id), p.accessible_string_property(Prop::Label))).collect()
+    pendientes
+        .iter()
+        .map(|p| {
+            format!(
+                "{:?} {:?} {:?}",
+                p.accessible_role(),
+                p.accessible_string_property(Prop::Id),
+                p.accessible_string_property(Prop::Label)
+            )
+        })
+        .collect()
 }

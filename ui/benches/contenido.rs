@@ -29,7 +29,10 @@ struct App {
 fn app(escala: f32) -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
-    ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: escala });
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+            scale_factor: escala,
+        });
     ui.set_animate_background(false);
     let rec = Recorder::default();
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(rec.clone()));
@@ -38,8 +41,16 @@ fn app(escala: f32) -> App {
     ui.show().unwrap();
     ui.set_route(Route::Content);
     content.shown();
-    content.releases_loaded((0..120).map(|i| format!("1.{}.{}", 8 + i / 6, i % 6)).collect());
-    App { _ui: ui, content, escala }
+    content.releases_loaded(
+        (0..120)
+            .map(|i| format!("1.{}.{}", 8 + i / 6, i % 6))
+            .collect(),
+    );
+    App {
+        _ui: ui,
+        content,
+        escala,
+    }
 }
 
 /// Una página de `PAGE` proyectos con iconos distintos (`n` = búsqueda).
@@ -53,7 +64,10 @@ fn pagina(n: u32) -> Page {
             ..base.clone()
         })
         .collect();
-    Page { items, total: PAGE * PAGINAS }
+    Page {
+        items,
+        total: PAGE * PAGINAS,
+    }
 }
 
 /// Píxeles que no se comprimen ni se repiten entre iconos.
@@ -71,7 +85,11 @@ fn icono_de(semilla: u32, lado: u32) -> Rgba {
             x as u8
         })
         .collect();
-    Rgba { width: lado, height: lado, pixels }
+    Rgba {
+        width: lado,
+        height: lado,
+        pixels,
+    }
 }
 
 /// Responde la búsqueda en curso con la página `n`.
@@ -86,7 +104,14 @@ fn url(n: u32, i: u32) -> String {
 /// Los iconos de la página `n` ya escalados, como los entrega el hilo de
 /// `content_backend`.
 fn preparar_de(a: &App, n: u32, lado: u32) -> Vec<(String, Option<IconPx>)> {
-    (0..PAGE).map(|i| (url(n, i), scale_icon_px(icono_de(n * PAGE + i, lado), a.escala))).collect()
+    (0..PAGE)
+        .map(|i| {
+            (
+                url(n, i),
+                scale_icon_px(icono_de(n * PAGE + i, lado), a.escala),
+            )
+        })
+        .collect()
 }
 
 /// Entrega los iconos, uno a uno (cada uno llega en su propia vuelta del bucle).
@@ -108,7 +133,13 @@ fn iconos(a: &App, n: u32, lado: u32) {
 /// Búsqueda nueva (texto distinto) respondida con la página `n`.
 fn buscar(c: &Content, n: u32) {
     if n > 0 {
-        c.set_filters(Filters { text: format!("q{n}"), ..c.filters() }, false);
+        c.set_filters(
+            Filters {
+                text: format!("q{n}"),
+                ..c.filters()
+            },
+            false,
+        );
     }
     responder(c, n);
 }
@@ -123,12 +154,18 @@ fn contenido(c: &mut Criterion) {
             buscar(&a.content, 0);
             let antes = a.content.refresh_count();
             iconos(&a, 0, lado);
-            eprintln!("contenido/iconos {lado}px escala {escala}: refrescos por página de iconos = {}", a.content.refresh_count() - antes);
+            eprintln!(
+                "contenido/iconos {lado}px escala {escala}: refrescos por página de iconos = {}",
+                a.content.refresh_count() - antes
+            );
             for n in 1..PAGINAS {
                 buscar(&a.content, n);
                 iconos(&a, n, lado);
             }
-            eprintln!("contenido/iconos {lado}px escala {escala}: caché de iconos tras {PAGINAS} páginas = {} KiB", a.content.icons_bytes() / 1024);
+            eprintln!(
+                "contenido/iconos {lado}px escala {escala}: caché de iconos tras {PAGINAS} páginas = {} KiB",
+                a.content.icons_bytes() / 1024
+            );
         }
     }
     if std::env::var_os("SOLO_CIFRAS").is_some() {
@@ -178,7 +215,15 @@ fn contenido(c: &mut Criterion) {
     group.sample_size(20);
     for escala in [1.0f32, 2.0] {
         group.bench_with_input(BenchmarkId::from_parameter(escala), &escala, |b, &e| {
-            b.iter_batched(|| (0..PAGE).map(icono).collect::<Vec<_>>(), |src| src.into_iter().map(|i| scale_icon_px(i, e)).collect::<Vec<_>>(), BatchSize::PerIteration);
+            b.iter_batched(
+                || (0..PAGE).map(icono).collect::<Vec<_>>(),
+                |src| {
+                    src.into_iter()
+                        .map(|i| scale_icon_px(i, e))
+                        .collect::<Vec<_>>()
+                },
+                BatchSize::PerIteration,
+            );
         });
     }
     group.finish();

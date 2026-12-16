@@ -18,7 +18,10 @@ pub struct Camera {
 }
 
 /// Ángulo inicial del visor: tres cuartos, algo desde arriba.
-pub const DEFAULT_CAMERA: Camera = Camera { yaw: -0.5, pitch: 0.16 };
+pub const DEFAULT_CAMERA: Camera = Camera {
+    yaw: -0.5,
+    pitch: 0.16,
+};
 
 /// Giro horizontal por píxel arrastrado (`onPanUpdate` del visor).
 pub const DRAG_YAW: f64 = 0.012;
@@ -33,7 +36,14 @@ enum Face {
     Back,
 }
 
-const FACES: [Face; 6] = [Face::Top, Face::Bottom, Face::Right, Face::Front, Face::Left, Face::Back];
+const FACES: [Face; 6] = [
+    Face::Top,
+    Face::Bottom,
+    Face::Right,
+    Face::Front,
+    Face::Left,
+    Face::Back,
+];
 
 /// Luz fija por cara (da volumen sin depender del ángulo).
 fn shade(f: Face) -> f64 {
@@ -118,35 +128,186 @@ const BASE: Box3 = Box3 {
 fn boxes(slim: bool, legacy: bool, cape: bool) -> Vec<Box3> {
     let aw = if slim { 3 } else { 4 };
     let awf = aw as f64;
-    let right_arm = Some(Pose { pivot: v3(-4.5, 22.5, 0.0), roll: -0.07, pitch: 0.0 });
-    let left_arm = Some(Pose { pivot: v3(4.5, 22.5, 0.0), roll: 0.07, pitch: 0.0 });
-    let outer = Box3 { inflate: 0.25, opaque: false, ..BASE };
+    let right_arm = Some(Pose {
+        pivot: v3(-4.5, 22.5, 0.0),
+        roll: -0.07,
+        pitch: 0.0,
+    });
+    let left_arm = Some(Pose {
+        pivot: v3(4.5, 22.5, 0.0),
+        roll: 0.07,
+        pitch: 0.0,
+    });
+    let outer = Box3 {
+        inflate: 0.25,
+        opaque: false,
+        ..BASE
+    };
     let mut out = vec![
         // Cabeza y sombrero.
-        Box3 { x: -4.0, y: 24.0, z: -4.0, w: 8, h: 8, d: 8, ..BASE },
-        Box3 { x: -4.0, y: 24.0, z: -4.0, w: 8, h: 8, d: 8, u: 32, inflate: 0.5, opaque: false, ..BASE },
+        Box3 {
+            x: -4.0,
+            y: 24.0,
+            z: -4.0,
+            w: 8,
+            h: 8,
+            d: 8,
+            ..BASE
+        },
+        Box3 {
+            x: -4.0,
+            y: 24.0,
+            z: -4.0,
+            w: 8,
+            h: 8,
+            d: 8,
+            u: 32,
+            inflate: 0.5,
+            opaque: false,
+            ..BASE
+        },
         // Cuerpo.
-        Box3 { x: -4.0, y: 12.0, z: -2.0, w: 8, h: 12, d: 4, u: 16, v: 16, ..BASE },
+        Box3 {
+            x: -4.0,
+            y: 12.0,
+            z: -2.0,
+            w: 8,
+            h: 12,
+            d: 4,
+            u: 16,
+            v: 16,
+            ..BASE
+        },
         // Brazos.
-        Box3 { x: -4.0 - awf, y: 12.0, z: -2.0, w: aw, h: 12, d: 4, u: 40, v: 16, pose: right_arm, ..BASE },
+        Box3 {
+            x: -4.0 - awf,
+            y: 12.0,
+            z: -2.0,
+            w: aw,
+            h: 12,
+            d: 4,
+            u: 40,
+            v: 16,
+            pose: right_arm,
+            ..BASE
+        },
     ];
-    let left = Box3 { x: 4.0, y: 12.0, z: -2.0, w: aw, h: 12, d: 4, pose: left_arm, ..BASE };
-    out.push(if legacy { Box3 { u: 40, v: 16, mirror: true, ..left } } else { Box3 { u: 32, v: 48, ..left } });
+    let left = Box3 {
+        x: 4.0,
+        y: 12.0,
+        z: -2.0,
+        w: aw,
+        h: 12,
+        d: 4,
+        pose: left_arm,
+        ..BASE
+    };
+    out.push(if legacy {
+        Box3 {
+            u: 40,
+            v: 16,
+            mirror: true,
+            ..left
+        }
+    } else {
+        Box3 {
+            u: 32,
+            v: 48,
+            ..left
+        }
+    });
     // Piernas.
-    let leg = Box3 { y: 0.0, z: -2.0, w: 4, h: 12, d: 4, ..BASE };
-    out.push(Box3 { x: -4.0, v: 16, ..leg });
-    out.push(if legacy { Box3 { x: 0.0, v: 16, mirror: true, ..leg } } else { Box3 { x: 0.0, u: 16, v: 48, ..leg } });
+    let leg = Box3 {
+        y: 0.0,
+        z: -2.0,
+        w: 4,
+        h: 12,
+        d: 4,
+        ..BASE
+    };
+    out.push(Box3 {
+        x: -4.0,
+        v: 16,
+        ..leg
+    });
+    out.push(if legacy {
+        Box3 {
+            x: 0.0,
+            v: 16,
+            mirror: true,
+            ..leg
+        }
+    } else {
+        Box3 {
+            x: 0.0,
+            u: 16,
+            v: 48,
+            ..leg
+        }
+    });
     // Capas exteriores (solo en la plantilla de 64×64).
     if !legacy {
         out.extend([
-            Box3 { x: -4.0 - awf, y: 12.0, z: -2.0, w: aw, h: 12, d: 4, u: 40, v: 32, pose: right_arm, ..outer },
-            Box3 { x: 4.0, y: 12.0, z: -2.0, w: aw, h: 12, d: 4, u: 48, v: 48, pose: left_arm, ..outer },
-            Box3 { x: -4.0, y: 0.0, z: -2.0, w: 4, h: 12, d: 4, u: 0, v: 32, ..outer },
-            Box3 { x: 0.0, y: 0.0, z: -2.0, w: 4, h: 12, d: 4, u: 0, v: 48, ..outer },
+            Box3 {
+                x: -4.0 - awf,
+                y: 12.0,
+                z: -2.0,
+                w: aw,
+                h: 12,
+                d: 4,
+                u: 40,
+                v: 32,
+                pose: right_arm,
+                ..outer
+            },
+            Box3 {
+                x: 4.0,
+                y: 12.0,
+                z: -2.0,
+                w: aw,
+                h: 12,
+                d: 4,
+                u: 48,
+                v: 48,
+                pose: left_arm,
+                ..outer
+            },
+            Box3 {
+                x: -4.0,
+                y: 0.0,
+                z: -2.0,
+                w: 4,
+                h: 12,
+                d: 4,
+                u: 0,
+                v: 32,
+                ..outer
+            },
+            Box3 {
+                x: 0.0,
+                y: 0.0,
+                z: -2.0,
+                w: 4,
+                h: 12,
+                d: 4,
+                u: 0,
+                v: 48,
+                ..outer
+            },
             // La chaqueta, al final: su borde de abajo y el de arriba del
             // pantalón (inflados) están en el mismo plano, y gana la última,
             // como en el juego.
-            Box3 { x: -4.0, y: 12.0, z: -2.0, w: 8, h: 12, d: 4, u: 16, v: 32, ..outer },
+            Box3 {
+                x: -4.0,
+                y: 12.0,
+                z: -2.0,
+                w: 8,
+                h: 12,
+                d: 4,
+                u: 16,
+                v: 32,
+                ..outer
+            },
         ]);
     }
     if cape {
@@ -159,7 +320,11 @@ fn boxes(slim: bool, legacy: bool, cape: bool) -> Vec<Box3> {
             d: 1,
             swap_front_back: true,
             cape: true,
-            pose: Some(Pose { pivot: v3(0.0, 24.0, -2.2), roll: 0.0, pitch: 0.14 }),
+            pose: Some(Pose {
+                pivot: v3(0.0, 24.0, -2.2),
+                roll: 0.0,
+                pitch: 0.14,
+            }),
             ..BASE
         });
     }
@@ -199,7 +364,11 @@ fn uv(b: &Box3, f: Face) -> (i32, i32, i32, i32) {
 fn corners(b: &Box3, f: Face) -> (V3, V3, V3) {
     let i = b.inflate;
     let (x0, y0, z0) = (b.x - i, b.y - i, b.z - i);
-    let (x1, y1, z1) = (b.x + b.w as f64 + i, b.y + b.h as f64 + i, b.z + b.d as f64 + i);
+    let (x1, y1, z1) = (
+        b.x + b.w as f64 + i,
+        b.y + b.h as f64 + i,
+        b.z + b.d as f64 + i,
+    );
     match f {
         Face::Front => (v3(x0, y1, z1), v3(x1, y1, z1), v3(x0, y0, z1)),
         Face::Back => (v3(x1, y1, z0), v3(x0, y1, z0), v3(x1, y0, z0)),
@@ -241,14 +410,29 @@ fn lit(argb: u32, k: f64) -> u32 {
 
 /// Cuadriláteros visibles del jugador dentro de `w × h`, en el orden de las
 /// piezas.
-pub fn build_mesh(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: Camera, w: f64, h: f64) -> Vec<Quad> {
+pub fn build_mesh(
+    skin: &SkinTexture,
+    cape: Option<&SkinTexture>,
+    slim: bool,
+    cam: Camera,
+    w: f64,
+    h: f64,
+) -> Vec<Quad> {
     let mut quads = Vec::new();
     build_mesh_into(&mut quads, skin, cape, slim, cam, w, h);
     quads
 }
 
 /// [`build_mesh`] en un `Vec` que se reutiliza (se vacía antes).
-fn build_mesh_into(quads: &mut Vec<Quad>, skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: Camera, w: f64, h: f64) {
+fn build_mesh_into(
+    quads: &mut Vec<Quad>,
+    skin: &SkinTexture,
+    cape: Option<&SkinTexture>,
+    slim: bool,
+    cam: Camera,
+    w: f64,
+    h: f64,
+) {
     quads.clear();
     let scale = skin_scale(w, h);
     let (cx, cy) = (w / 2.0, h / 2.0);
@@ -319,13 +503,20 @@ pub struct Pixels {
 
 /// Tamaño en píxeles de la imagen de `w × h` lógicos a `scale_factor`.
 pub fn pixel_size(w: f64, h: f64, scale_factor: f64) -> (u32, u32) {
-    ((w * scale_factor).round().max(0.0) as u32, (h * scale_factor).round().max(0.0) as u32)
+    (
+        (w * scale_factor).round().max(0.0) as u32,
+        (h * scale_factor).round().max(0.0) as u32,
+    )
 }
 
 impl Pixels {
     fn new(w: f64, h: f64, s: f64) -> Self {
         let (width, height) = pixel_size(w, h, s);
-        Self { width, height, rgba: vec![0; (width * height * 4) as usize] }
+        Self {
+            width,
+            height,
+            rgba: vec![0; (width * height * 4) as usize],
+        }
     }
 
     /// `argb` sobre el píxel (x, y).
@@ -379,7 +570,13 @@ impl Edge {
         let den = 64 * dy;
         let num = a.0 * dy + dx * (64 * row + 32 - a.1) + 32 * dy;
         let step = 64 * dx;
-        Self { q: num.div_euclid(den), rem: num.rem_euclid(den), den, step_q: step.div_euclid(den), step_r: step.rem_euclid(den) }
+        Self {
+            q: num.div_euclid(den),
+            rem: num.rem_euclid(den),
+            den,
+            step_q: step.div_euclid(den),
+            step_r: step.rem_euclid(den),
+        }
     }
 
     /// Pasa a la fila siguiente.
@@ -425,8 +622,22 @@ impl Tri {
         let long = Edge::new(v0, v2, first);
         // Mitad de arriba (borde de v0 a v1) y, si no hay, la de abajo.
         let split = mid.min(last);
-        let short = if first < split { Edge::new(v0, v1, first) } else { Edge::new(v1, v2, first) };
-        Some(Self { first, last, split, ancho: width as i64, long, short, v1, v2, row: first })
+        let short = if first < split {
+            Edge::new(v0, v1, first)
+        } else {
+            Edge::new(v1, v2, first)
+        };
+        Some(Self {
+            first,
+            last,
+            split,
+            ancho: width as i64,
+            long,
+            short,
+            v1,
+            v2,
+            row: first,
+        })
     }
 
     /// Tramo `[x0, x1)` de `row` (ya recortado), que debe ser la fila siguiente
@@ -436,7 +647,10 @@ impl Tri {
             return None;
         }
         debug_assert_eq!(row, self.row);
-        let (l, r) = (self.long.q.min(self.short.q).max(0), self.long.q.max(self.short.q).min(self.ancho));
+        let (l, r) = (
+            self.long.q.min(self.short.q).max(0),
+            self.long.q.max(self.short.q).min(self.ancho),
+        );
         self.long.next();
         self.short.next();
         self.row += 1;
@@ -475,8 +689,14 @@ impl Shadow {
         let k = skin_scale(w, h);
         let (fx, fy) = (w / 2.0 * s, (h / 2.0 + 16.0 * k) * s);
         let r = (15.0 * k).min(3.6 * k) / 2.0 * s;
-        let (x0, x1) = (((fx - r).floor() as i64).clamp(0, pw as i64) as usize, ((fx + r).ceil() as i64).clamp(0, pw as i64) as usize);
-        let (y0, y1) = (((fy - r).floor() as i64).clamp(0, ph as i64) as usize, ((fy + r).ceil() as i64).clamp(0, ph as i64) as usize);
+        let (x0, x1) = (
+            ((fx - r).floor() as i64).clamp(0, pw as i64) as usize,
+            ((fx + r).ceil() as i64).clamp(0, pw as i64) as usize,
+        );
+        let (y0, y1) = (
+            ((fy - r).floor() as i64).clamp(0, ph as i64) as usize,
+            ((fy + r).ceil() as i64).clamp(0, ph as i64) as usize,
+        );
         let (ancho, alto) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
         let mut alfa = vec![0; ancho * alto];
         for y in y0..y0 + alto {
@@ -492,7 +712,13 @@ impl Shadow {
                 }
             }
         }
-        Self { key: (pw, ph, w.to_bits(), h.to_bits(), s.to_bits()), x0, y0, ancho, alfa }
+        Self {
+            key: (pw, ph, w.to_bits(), h.to_bits(), s.to_bits()),
+            x0,
+            y0,
+            ancho,
+            alfa,
+        }
     }
 
     /// Pinta la sombra en `out` (RGBA de `pw` de ancho, todo a cero).
@@ -502,7 +728,12 @@ impl Shadow {
         }
         for (j, fila) in self.alfa.chunks_exact(self.ancho).enumerate() {
             let at = ((self.y0 + j) * pw + self.x0) * 4;
-            for (px, &a) in out[at..at + self.ancho * 4].as_chunks_mut::<4>().0.iter_mut().zip(fila) {
+            for (px, &a) in out[at..at + self.ancho * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(fila)
+            {
                 px[3] = a;
             }
         }
@@ -536,26 +767,80 @@ pub fn profundidad_retenida() -> usize {
 /// Pinta el jugador en `w × h` lógicos a `scale_factor` (fondo transparente),
 /// con la sombra elíptica bajo los pies si `shadow`.
 #[allow(clippy::too_many_arguments)]
-pub fn render(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: Camera, w: f64, h: f64, scale_factor: f64, shadow: bool) -> Pixels {
+pub fn render(
+    skin: &SkinTexture,
+    cape: Option<&SkinTexture>,
+    slim: bool,
+    cam: Camera,
+    w: f64,
+    h: f64,
+    scale_factor: f64,
+    shadow: bool,
+) -> Pixels {
     let mut out = Pixels::new(w, h, scale_factor);
     let (pw, ph) = (out.width, out.height);
-    render_into(&mut out.rgba, pw, ph, skin, cape, slim, cam, w, h, scale_factor, shadow);
+    render_into(
+        &mut out.rgba,
+        pw,
+        ph,
+        skin,
+        cape,
+        slim,
+        cam,
+        w,
+        h,
+        scale_factor,
+        shadow,
+    );
     out
 }
 
 /// Como [`render`], pero directo en el búfer de Slint: sin imagen
 /// intermedia ni copia después.
 #[allow(clippy::too_many_arguments)]
-pub fn render_buffer(skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: Camera, w: f64, h: f64, scale_factor: f64, shadow: bool) -> SharedPixelBuffer<Rgba8Pixel> {
+pub fn render_buffer(
+    skin: &SkinTexture,
+    cape: Option<&SkinTexture>,
+    slim: bool,
+    cam: Camera,
+    w: f64,
+    h: f64,
+    scale_factor: f64,
+    shadow: bool,
+) -> SharedPixelBuffer<Rgba8Pixel> {
     let (pw, ph) = pixel_size(w, h, scale_factor);
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(pw, ph);
-    render_into(buf.make_mut_bytes(), pw, ph, skin, cape, slim, cam, w, h, scale_factor, shadow);
+    render_into(
+        buf.make_mut_bytes(),
+        pw,
+        ph,
+        skin,
+        cape,
+        slim,
+        cam,
+        w,
+        h,
+        scale_factor,
+        shadow,
+    );
     buf
 }
 
 /// Pinta sobre `out` (RGBA de `pw × ph`, todo a cero).
 #[allow(clippy::too_many_arguments)]
-fn render_into(out: &mut [u8], pw: u32, ph: u32, skin: &SkinTexture, cape: Option<&SkinTexture>, slim: bool, cam: Camera, w: f64, h: f64, s: f64, shadow: bool) {
+fn render_into(
+    out: &mut [u8],
+    pw: u32,
+    ph: u32,
+    skin: &SkinTexture,
+    cape: Option<&SkinTexture>,
+    slim: bool,
+    cam: Camera,
+    w: f64,
+    h: f64,
+    s: f64,
+    shadow: bool,
+) {
     debug_assert_eq!(out.len(), pw as usize * ph as usize * 4);
     if w <= 0.0 || h <= 0.0 || pw == 0 || ph == 0 {
         return;
@@ -577,7 +862,12 @@ fn render_into(out: &mut [u8], pw: u32, ph: u32, skin: &SkinTexture, cape: Optio
         // exterior. Lo opaco va en el orden de las piezas (en un empate gana
         // la última); lo translúcido después, del fondo al frente, y sin
         // escribir profundidad.
-        let Scratch { quads, translucent, zbuf, .. } = sc;
+        let Scratch {
+            quads,
+            translucent,
+            zbuf,
+            ..
+        } = sc;
         // Se limpia solo el rectángulo del modelo (con holgura): fuera de él
         // no se lee ni se escribe.
         let n = pw as usize * ph as usize;
@@ -585,7 +875,10 @@ fn render_into(out: &mut [u8], pw: u32, ph: u32, skin: &SkinTexture, cape: Optio
             zbuf.clear();
             zbuf.resize(n, f64::NEG_INFINITY);
         }
-        let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+        let (mut lo, mut hi) = (
+            (f64::INFINITY, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY),
+        );
         for q in quads.iter() {
             let (ex, ey) = (q.ux.abs() + q.vx.abs(), q.uy.abs() + q.vy.abs());
             lo = (lo.0.min(q.x - ex), lo.1.min(q.y - ey));
@@ -593,18 +886,29 @@ fn render_into(out: &mut [u8], pw: u32, ph: u32, skin: &SkinTexture, cape: Optio
         }
         // Acotado en píxeles; con nada que pintar, rectángulo vacío.
         let clamp = |v: f64, max: u32| (v.clamp(0.0, max as f64)) as usize;
-        let (cx0, cx1) = (clamp((lo.0 * s).floor() - 2.0, pw), clamp((hi.0 * s).ceil() + 2.0, pw));
-        let (cy0, cy1) = (clamp((lo.1 * s).floor() - 2.0, ph), clamp((hi.1 * s).ceil() + 2.0, ph));
+        let (cx0, cx1) = (
+            clamp((lo.0 * s).floor() - 2.0, pw),
+            clamp((hi.0 * s).ceil() + 2.0, pw),
+        );
+        let (cy0, cy1) = (
+            clamp((lo.1 * s).floor() - 2.0, ph),
+            clamp((hi.1 * s).ceil() + 2.0, ph),
+        );
         if cx0 < cx1 {
             for row in cy0..cy1 {
                 zbuf[row * pw as usize + cx0..row * pw as usize + cx1].fill(f64::NEG_INFINITY);
             }
         }
         translucent.clear();
-        translucent.extend((0..quads.len() as u32).filter(|&i| quads[i as usize].color >> 24 != 0xFF));
+        translucent
+            .extend((0..quads.len() as u32).filter(|&i| quads[i as usize].color >> 24 != 0xFF));
         translucent.sort_by(|&a, &b| quads[a as usize].depth.total_cmp(&quads[b as usize].depth));
         let inv_s = 1.0 / s;
-        for q in quads.iter().filter(|q| q.color >> 24 == 0xFF).chain(translucent.iter().map(|&i| &quads[i as usize])) {
+        for q in quads
+            .iter()
+            .filter(|q| q.color >> 24 == 0xFF)
+            .chain(translucent.iter().map(|&i| &quads[i as usize]))
+        {
             fill_quad(out, zbuf, pw, ph, s, inv_s, q);
         }
         if zbuf.capacity() > ZBUF_KEEP {
@@ -623,15 +927,30 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
     // arriba, eso metía el borde hacia dentro y dejaba una grieta.
     let (eu, ev) = (E / q.ux.hypot(q.uy), E / q.vx.hypot(q.vy));
     let (x0, y0) = (q.x - q.ux * eu - q.vx * ev, q.y - q.uy * eu - q.vy * ev);
-    let (ux, uy, vx, vy) = (q.ux * (1.0 + 2.0 * eu), q.uy * (1.0 + 2.0 * eu), q.vx * (1.0 + 2.0 * ev), q.vy * (1.0 + 2.0 * ev));
+    let (ux, uy, vx, vy) = (
+        q.ux * (1.0 + 2.0 * eu),
+        q.uy * (1.0 + 2.0 * eu),
+        q.vx * (1.0 + 2.0 * ev),
+        q.vy * (1.0 + 2.0 * ev),
+    );
     // Vértices en 1/64 px.
-    let fix = |x: f64, y: f64| (((x * s) * 64.0).round() as i64, ((y * s) * 64.0).round() as i64);
+    let fix = |x: f64, y: f64| {
+        (
+            ((x * s) * 64.0).round() as i64,
+            ((y * s) * 64.0).round() as i64,
+        )
+    };
     let a = fix(x0, y0);
     let b = fix(x0 + ux, y0 + uy);
     let c = fix(x0 + vx, y0 + vy);
     let d = fix(x0 + ux + vx, y0 + uy + vy);
     let opaque = q.color >> 24 == 0xFF;
-    let rgba = [(q.color >> 16) as u8, (q.color >> 8) as u8, q.color as u8, 255];
+    let rgba = [
+        (q.color >> 16) as u8,
+        (q.color >> 8) as u8,
+        q.color as u8,
+        255,
+    ];
     // Profundidad en el punto (x, y) del plano del cuadrilátero, acotada a
     // su borde: en una cara casi de canto, un píxel del solape caería
     // lejísimos en el plano y saldría delante de todo. El determinante es
@@ -640,23 +959,39 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
     let width = pw as usize;
     // Coordenadas del cuadrilátero (a, b) de un píxel: lineales en (x, fila).
     let h = 0.5 * inv_s;
-    let (ax, ay, a0) = (inv * q.vy * inv_s, -inv * q.vx * inv_s, inv * ((h - q.x) * q.vy - (h - q.y) * q.vx));
-    let (bx, by, b0) = (-inv * q.uy * inv_s, inv * q.ux * inv_s, inv * (q.ux * (h - q.y) - q.uy * (h - q.x)));
+    let (ax, ay, a0) = (
+        inv * q.vy * inv_s,
+        -inv * q.vx * inv_s,
+        inv * ((h - q.x) * q.vy - (h - q.y) * q.vx),
+    );
+    let (bx, by, b0) = (
+        -inv * q.uy * inv_s,
+        inv * q.ux * inv_s,
+        inv * (q.ux * (h - q.y) - q.uy * (h - q.x)),
+    );
     let zx = q.uz * ax + q.vz * bx;
     // Margen (en coordenadas del cuadrilátero) para fiarse de la cuenta
     // lineal: mucho mayor que su error y que la distancia a un borde donde
     // el acotado o el solape cambian la profundidad.
     const EPS: f64 = 1e-6;
     // Los cuadriláteros muy deformados (de canto) no usan el atajo.
-    let linear = opaque && [ax, ay, a0, bx, by, b0].iter().all(|v| v.abs() < 1e3) && [q.depth, q.uz, q.vz, zx].iter().all(|v| v.is_finite());
+    let linear = opaque
+        && [ax, ay, a0, bx, by, b0].iter().all(|v| v.abs() < 1e3)
+        && [q.depth, q.uz, q.vz, zx].iter().all(|v| v.is_finite());
     let mut span = |row: i64, x0: i64, x1: i64| {
         let yl = (row as f64 + 0.5) * inv_s;
         let (dyvx, uxdy) = ((yl - q.y) * q.vx, q.ux * (yl - q.y));
         let at = row as usize * width;
-        let (pxs, zs) = (&mut out[at * 4..(at + width) * 4], &mut zbuf[at..at + width]);
+        let (pxs, zs) = (
+            &mut out[at * 4..(at + width) * 4],
+            &mut zbuf[at..at + width],
+        );
         // Un píxel con la cuenta exacta (acotado y margen incluidos).
         let exact = |pxs: &mut [u8], zs: &mut [f64], x: i64| {
-            let (px, z0) = (&mut pxs[x as usize * 4..x as usize * 4 + 4], &mut zs[x as usize]);
+            let (px, z0) = (
+                &mut pxs[x as usize * 4..x as usize * 4 + 4],
+                &mut zs[x as usize],
+            );
             let dx = (x as f64 + 0.5) * inv_s - q.x;
             let a = (dx * q.vy - dyvx) * inv;
             let b = (uxdy - q.uy * dx) * inv;
@@ -706,7 +1041,12 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
             // La profundidad crece `zx` por píxel (la suma acumula un error
             // de ~1e-13, muy por debajo del 1e-6 de la comparación).
             let mut z = q.depth + q.uz * (ar - 0.5) + q.vz * (br - 0.5) + zx * i as f64;
-            for (px, z0) in pxs[i as usize * 4..j as usize * 4].as_chunks_mut::<4>().0.iter_mut().zip(&mut zs[i as usize..j as usize]) {
+            for (px, z0) in pxs[i as usize * 4..j as usize * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(&mut zs[i as usize..j as usize])
+            {
                 // Aquí todo es finito (el atajo no se usa si no), así que
                 // `z` nunca es NaN.
                 if z >= *z0 - 1e-6 {
@@ -721,7 +1061,16 @@ fn fill_quad(out: &mut [u8], zbuf: &mut [f64], pw: u32, ph: u32, s: f64, inv_s: 
         }
     };
     let (mut t1, mut t2) = (Tri::new(pw, ph, [a, b, c]), Tri::new(pw, ph, [b, d, c]));
-    let (Some(from), Some(to)) = ([&t1, &t2].iter().filter_map(|t| t.as_ref().map(|t| t.first)).min(), [&t1, &t2].iter().filter_map(|t| t.as_ref().map(|t| t.last)).max()) else {
+    let (Some(from), Some(to)) = (
+        [&t1, &t2]
+            .iter()
+            .filter_map(|t| t.as_ref().map(|t| t.first))
+            .min(),
+        [&t1, &t2]
+            .iter()
+            .filter_map(|t| t.as_ref().map(|t| t.last))
+            .max(),
+    ) else {
         return;
     };
     // Los dos triángulos comparten la diagonal: casi siempre sus tramos de
@@ -777,19 +1126,44 @@ mod tests {
     use super::*;
     use crate::skin::{SAMPLE_CAPE_1, sample_cape, sample_skin};
 
-    const FRONT: Camera = Camera { yaw: 0.0, pitch: 0.0 };
+    const FRONT: Camera = Camera {
+        yaw: 0.0,
+        pitch: 0.0,
+    };
 
     #[test]
     fn de_frente_solo_se_ven_las_caras_frontales() {
         let skin = sample_skin();
         let front = build_mesh(&skin, None, true, FRONT, 400.0, 600.0).len();
-        let turned = build_mesh(&skin, None, true, Camera { yaw: -0.6, pitch: 0.2 }, 400.0, 600.0).len();
+        let turned = build_mesh(
+            &skin,
+            None,
+            true,
+            Camera {
+                yaw: -0.6,
+                pitch: 0.2,
+            },
+            400.0,
+            600.0,
+        )
+        .len();
         // Cara 8×8 + cuerpo 8×12 + brazos 2×(3×12) + piernas 2×(4×12), más
         // lo opaco de las capas exteriores.
         assert!(front >= 64 + 96 + 72 + 96, "{front}");
         assert!(turned > front);
         let cape = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
-        let back = build_mesh(&skin, Some(&cape), true, Camera { yaw: std::f64::consts::PI, pitch: 0.0 }, 400.0, 600.0).len();
+        let back = build_mesh(
+            &skin,
+            Some(&cape),
+            true,
+            Camera {
+                yaw: std::f64::consts::PI,
+                pitch: 0.0,
+            },
+            400.0,
+            600.0,
+        )
+        .len();
         assert!(back > front);
     }
 
@@ -833,7 +1207,14 @@ mod tests {
             }
         };
         // Capa interior: cabeza, cuerpo, brazos y piernas.
-        for (u, v, w, h, d) in [(0, 0, 8, 8, 8), (16, 16, 8, 12, 4), (40, 16, 4, 12, 4), (32, 48, 4, 12, 4), (0, 16, 4, 12, 4), (16, 48, 4, 12, 4)] {
+        for (u, v, w, h, d) in [
+            (0, 0, 8, 8, 8),
+            (16, 16, 8, 12, 4),
+            (40, 16, 4, 12, 4),
+            (32, 48, 4, 12, 4),
+            (0, 16, 4, 12, 4),
+            (16, 48, 4, 12, 4),
+        ] {
             fill(u, v, w, h, d, BASE);
         }
         // Capa exterior, opaca: sombrero, chaqueta, mangas y perneras.
@@ -847,12 +1228,19 @@ mod tests {
         ] {
             fill(u, v, w, h, d, c);
         }
-        SkinTexture { width: 64, height: 64, argb }
+        SkinTexture {
+            width: 64,
+            height: 64,
+            argb,
+        }
     }
 
     /// Píxeles de la capa interior (amarilla) que se ven en un render.
     fn interior_visible(p: &Pixels) -> usize {
-        p.rgba.chunks(4).filter(|c| c[3] > 0 && c[2] < 8 && c[0] > 60 && c[0].abs_diff(c[1]) < 8).count()
+        p.rgba
+            .chunks(4)
+            .filter(|c| c[3] > 0 && c[2] < 8 && c[0] > 60 && c[0].abs_diff(c[1]) < 8)
+            .count()
     }
 
     /// Con la capa exterior opaca en todo el cuerpo, la interior no se ve
@@ -864,24 +1252,45 @@ mod tests {
         let mut fallos = Vec::new();
         for slim in [false, true] {
             // Cada 5° de giro, toda la inclinación permitida y dos escalas.
-            for (i, (yaw, pitch, scale)) in (0..72).flat_map(|y| [-0.6, 0.0, 0.3, 0.8].map(move |p| (y, p))).flat_map(|(y, p)| [1.0, 1.5].map(move |s| ((y * 5) as f64, p, s))).enumerate() {
-                let cam = Camera { yaw: yaw.to_radians(), pitch };
+            for (i, (yaw, pitch, scale)) in (0..72)
+                .flat_map(|y| [-0.6, 0.0, 0.3, 0.8].map(move |p| (y, p)))
+                .flat_map(|(y, p)| [1.0, 1.5].map(move |s| ((y * 5) as f64, p, s)))
+                .enumerate()
+            {
+                let cam = Camera {
+                    yaw: yaw.to_radians(),
+                    pitch,
+                };
                 let p = render(&skin, None, slim, cam, 300.0, 420.0, scale, false);
                 if let Some(dir) = &dump {
                     std::fs::create_dir_all(dir).unwrap();
-                    let f = std::fs::File::create(dir.join(format!("{}_{i:03}.png", if slim { "slim" } else { "clasico" }))).unwrap();
+                    let f = std::fs::File::create(dir.join(format!(
+                        "{}_{i:03}.png",
+                        if slim { "slim" } else { "clasico" }
+                    )))
+                    .unwrap();
                     let mut enc = png::Encoder::new(f, p.width, p.height);
                     enc.set_color(png::ColorType::Rgba);
                     enc.set_depth(png::BitDepth::Eight);
-                    enc.write_header().unwrap().write_image_data(&p.rgba).unwrap();
+                    enc.write_header()
+                        .unwrap()
+                        .write_image_data(&p.rgba)
+                        .unwrap();
                 }
                 let n = interior_visible(&p);
                 if n > 0 {
-                    fallos.push(format!("slim={slim} yaw={yaw}° pitch={pitch} escala={scale}: {n} px"));
+                    fallos.push(format!(
+                        "slim={slim} yaw={yaw}° pitch={pitch} escala={scale}: {n} px"
+                    ));
                 }
             }
         }
-        assert!(fallos.is_empty(), "se ve la capa interior en {} vistas:\n{}", fallos.len(), fallos.join("\n"));
+        assert!(
+            fallos.is_empty(),
+            "se ve la capa interior en {} vistas:\n{}",
+            fallos.len(),
+            fallos.join("\n")
+        );
     }
 
     /// Cuadriláteros de Flutter (`tools/paridad/flutter/skin_mesh_ref_test.dart`).
@@ -891,18 +1300,43 @@ mod tests {
     #[test]
     fn igual_que_flutter() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-        let refs: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("skin_mesh_ref.json")).unwrap()).unwrap();
+        let refs: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("skin_mesh_ref.json")).unwrap())
+                .unwrap();
         let skin = sample_skin();
-        let legacy = SkinTexture { width: 64, height: 32, argb: skin.argb[..64 * 32].to_vec() };
+        let legacy = SkinTexture {
+            width: 64,
+            height: 32,
+            argb: skin.argb[..64 * 32].to_vec(),
+        };
         let cape = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
         for case in refs["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let f = |k: &str| case[k].as_f64().unwrap();
-            let tex = if case["legacy"].as_bool().unwrap() { &legacy } else { &skin };
+            let tex = if case["legacy"].as_bool().unwrap() {
+                &legacy
+            } else {
+                &skin
+            };
             let cape = case["cape"].as_bool().unwrap().then_some(&cape);
-            let cam = Camera { yaw: f("yaw"), pitch: f("pitch") };
-            let quads = build_mesh(tex, cape, case["slim"].as_bool().unwrap(), cam, f("w"), f("h")).len();
-            assert_eq!(quads as u64, case["quads"].as_u64().unwrap(), "{name}: cuadriláteros");
+            let cam = Camera {
+                yaw: f("yaw"),
+                pitch: f("pitch"),
+            };
+            let quads = build_mesh(
+                tex,
+                cape,
+                case["slim"].as_bool().unwrap(),
+                cam,
+                f("w"),
+                f("h"),
+            )
+            .len();
+            assert_eq!(
+                quads as u64,
+                case["quads"].as_u64().unwrap(),
+                "{name}: cuadriláteros"
+            );
         }
     }
 
@@ -914,10 +1348,21 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/visor");
         let update = std::env::var_os("SHARD_UPDATE_GOLDENS").is_some();
         let skin = skin_por_regiones();
-        let legacy = SkinTexture { width: 64, height: 32, argb: sample_skin().argb[..64 * 32].to_vec() };
+        let legacy = SkinTexture {
+            width: 64,
+            height: 32,
+            argb: sample_skin().argb[..64 * 32].to_vec(),
+        };
         let cape = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
-        let back = Camera { yaw: std::f64::consts::PI, pitch: 0.0 };
-        let views = [("frente", FRONT), ("espalda", back), ("tres_cuartos", DEFAULT_CAMERA)];
+        let back = Camera {
+            yaw: std::f64::consts::PI,
+            pitch: 0.0,
+        };
+        let views = [
+            ("frente", FRONT),
+            ("espalda", back),
+            ("tres_cuartos", DEFAULT_CAMERA),
+        ];
         let mut cases = Vec::new();
         for (model, slim) in [("clasico", false), ("slim", true)] {
             for (view, cam) in views {
@@ -927,28 +1372,56 @@ mod tests {
                 }
             }
         }
-        cases.push(("antigua_tres_cuartos".into(), &legacy, false, DEFAULT_CAMERA, false));
+        cases.push((
+            "antigua_tres_cuartos".into(),
+            &legacy,
+            false,
+            DEFAULT_CAMERA,
+            false,
+        ));
         let mut fallos = Vec::new();
         for (name, tex, slim, cam, with_cape) in cases {
-            let got = render(tex, with_cape.then_some(&cape), slim, cam, 150.0, 210.0, 1.0, false);
+            let got = render(
+                tex,
+                with_cape.then_some(&cape),
+                slim,
+                cam,
+                150.0,
+                210.0,
+                1.0,
+                false,
+            );
             let path = dir.join(format!("{name}.png"));
             if update {
                 std::fs::create_dir_all(&dir).unwrap();
-                let mut enc = png::Encoder::new(std::fs::File::create(&path).unwrap(), got.width, got.height);
+                let mut enc =
+                    png::Encoder::new(std::fs::File::create(&path).unwrap(), got.width, got.height);
                 enc.set_color(png::ColorType::Rgba);
                 enc.set_depth(png::BitDepth::Eight);
-                enc.write_header().unwrap().write_image_data(&got.rgba).unwrap();
+                enc.write_header()
+                    .unwrap()
+                    .write_image_data(&got.rgba)
+                    .unwrap();
                 continue;
             }
             let want = SkinTexture::decode(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!((got.width, got.height), (want.width, want.height), "{name}: tamaño");
+            assert_eq!(
+                (got.width, got.height),
+                (want.width, want.height),
+                "{name}: tamaño"
+            );
             // Margen para el redondeo de coma flotante entre plataformas.
             let differ = got
                 .rgba
                 .chunks(4)
                 .zip(&want.argb)
                 .filter(|(g, w)| {
-                    let w = [(**w >> 16) as u8, (**w >> 8) as u8, **w as u8, (**w >> 24) as u8];
+                    let w = [
+                        (**w >> 16) as u8,
+                        (**w >> 8) as u8,
+                        **w as u8,
+                        (**w >> 24) as u8,
+                    ];
                     (g[3] > 0 || w[3] > 0) && g.iter().zip(w).any(|(a, b)| a.abs_diff(b) > 6)
                 })
                 .count();
@@ -980,18 +1453,35 @@ mod tests {
     #[test]
     fn el_pintado_es_identico_al_original() {
         let (clasica, translucida) = (sample_skin(), skin_translucida());
-        let antigua = SkinTexture { width: 64, height: 32, argb: clasica.argb[..64 * 32].to_vec() };
+        let antigua = SkinTexture {
+            width: 64,
+            height: 32,
+            argb: clasica.argb[..64 * 32].to_vec(),
+        };
         let capa = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
-        let tamanos = [(100.0, 140.0, 1.0, true), (97.0, 131.0, 1.5, false), (150.0, 210.0, 2.0, true)];
-        let yaws: [f64; 12] = [0.0, 0.5, 30.0, 89.5, 90.0, 90.5, 135.0, 180.0, 269.5, 270.0, 300.0, 359.5];
+        let tamanos = [
+            (100.0, 140.0, 1.0, true),
+            (97.0, 131.0, 1.5, false),
+            (150.0, 210.0, 2.0, true),
+        ];
+        let yaws: [f64; 12] = [
+            0.0, 0.5, 30.0, 89.5, 90.0, 90.5, 135.0, 180.0, 269.5, 270.0, 300.0, 359.5,
+        ];
         let mut fallos = Vec::new();
         let mut n = 0;
-        for (nombre, tex) in [("clasica", &clasica), ("antigua", &antigua), ("translucida", &translucida)] {
+        for (nombre, tex) in [
+            ("clasica", &clasica),
+            ("antigua", &antigua),
+            ("translucida", &translucida),
+        ] {
             for slim in [false, true] {
                 for con_capa in [false, true] {
                     for (i, yaw) in yaws.into_iter().enumerate() {
                         let pitch = [0.0, 0.16, -0.5, 0.8][i % 4];
-                        let cam = Camera { yaw: yaw.to_radians(), pitch };
+                        let cam = Camera {
+                            yaw: yaw.to_radians(),
+                            pitch,
+                        };
                         let (w, h, s, sombra) = tamanos[(n + i) % tamanos.len()];
                         n += 1;
                         let capa = con_capa.then_some(&capa);
@@ -1004,7 +1494,12 @@ mod tests {
                 }
             }
         }
-        assert!(fallos.is_empty(), "distinto del original en {} de {n} vistas:\n{}", fallos.len(), fallos.join("\n"));
+        assert!(
+            fallos.is_empty(),
+            "distinto del original en {} de {n} vistas:\n{}",
+            fallos.len(),
+            fallos.join("\n")
+        );
     }
 
     /// `render_buffer` (directo a Slint) es `render` con otra envoltura.
@@ -1012,7 +1507,18 @@ mod tests {
     fn el_buffer_es_el_mismo_raster() {
         let skin = skin_translucida();
         let capa = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
-        for (cam, slim, sombra, s) in [(DEFAULT_CAMERA, false, true, 1.0), (Camera { yaw: 2.0, pitch: -0.3 }, true, false, 1.5)] {
+        for (cam, slim, sombra, s) in [
+            (DEFAULT_CAMERA, false, true, 1.0),
+            (
+                Camera {
+                    yaw: 2.0,
+                    pitch: -0.3,
+                },
+                true,
+                false,
+                1.5,
+            ),
+        ] {
             let a = render(&skin, Some(&capa), slim, cam, 120.0, 170.0, s, sombra);
             let b = render_buffer(&skin, Some(&capa), slim, cam, 120.0, 170.0, s, sombra);
             assert_eq!((b.width(), b.height()), (a.width, a.height));
@@ -1026,7 +1532,11 @@ mod tests {
         let skin = sample_skin();
         for (w, h) in [(0.0, 100.0), (100.0, 0.0), (-5.0, 100.0), (0.2, 0.2)] {
             let nuevo = render(&skin, None, false, DEFAULT_CAMERA, w, h, 1.0, true);
-            assert_eq!(nuevo, render_referencia(&skin, None, false, DEFAULT_CAMERA, w, h, 1.0, true), "{w}×{h}");
+            assert_eq!(
+                nuevo,
+                render_referencia(&skin, None, false, DEFAULT_CAMERA, w, h, 1.0, true),
+                "{w}×{h}"
+            );
             let b = render_buffer(&skin, None, false, DEFAULT_CAMERA, w, h, 1.0, true);
             assert_eq!((b.width(), b.height()), (nuevo.width, nuevo.height));
         }

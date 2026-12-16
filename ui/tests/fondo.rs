@@ -32,7 +32,10 @@ fn window(style: Style, animate: bool) -> (MainWindow, std::rc::Rc<Controller>) 
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     ctl.set_instances(fixtures::sample_instances());
-    ctl.appearance.set_prefs(UiPrefs { style, ..UiPrefs::default() });
+    ctl.appearance.set_prefs(UiPrefs {
+        style,
+        ..UiPrefs::default()
+    });
     ctl.appearance.resized(1280.0, 800.0);
     // Después de las preferencias, que lo encienden (como en las escenas).
     ui.set_animate_background(animate);
@@ -52,7 +55,11 @@ fn advance(ms: u64, step: u64) {
 }
 
 fn snap(ui: &MainWindow) -> Vec<u8> {
-    ui.window().take_snapshot().expect("captura").as_bytes().to_vec()
+    ui.window()
+        .take_snapshot()
+        .expect("captura")
+        .as_bytes()
+        .to_vec()
 }
 
 /// Grafito quieto en `ms` (lo que pintan las escenas y los goldens).
@@ -81,13 +88,19 @@ fn grafito_sin_animacion_continua() {
     let (ui, _ctl) = window(Style::Graphite, false);
     advance(1000, 100);
     snap(&ui);
-    assert!(!ui.window().has_active_animations(), "control: con el fondo quieto no hay nada animado");
+    assert!(
+        !ui.window().has_active_animations(),
+        "control: con el fondo quieto no hay nada animado"
+    );
     ui.hide().unwrap();
 
     let (ui, _ctl) = window(Style::Graphite, true);
     advance(1000, 100);
     snap(&ui);
-    assert!(!ui.window().has_active_animations(), "Grafito no debe redibujar en cada vuelta");
+    assert!(
+        !ui.window().has_active_animations(),
+        "Grafito no debe redibujar en cada vuelta"
+    );
     ui.hide().unwrap();
 }
 
@@ -102,7 +115,10 @@ fn grafito_mismo_recorrido() {
     let moved = snap(&ui);
     ui.hide().unwrap();
     assert_ne!(start, moved, "el fondo se mueve");
-    assert!(moved == grafito_still(3700), "a 3,7 s el fondo animado coincide con el quieto en 3,7 s");
+    assert!(
+        moved == grafito_still(3700),
+        "a 3,7 s el fondo animado coincide con el quieto en 3,7 s"
+    );
 }
 
 /// La esfera avanza con su propio reloj: tras 15 pasos va por 15 × 66 ms.
@@ -113,7 +129,10 @@ fn sebaspi_mismo_recorrido() {
     let moved = snap(&ui);
     ui.hide().unwrap();
     assert_ne!(start, moved, "la esfera gira");
-    assert!(moved == sebaspi_still(15 * sphere_ms()), "la esfera va por 15 pasos de su reloj");
+    assert!(
+        moved == sebaspi_still(15 * sphere_ms()),
+        "la esfera va por 15 pasos de su reloj"
+    );
 }
 
 /// Sin foco (detrás del juego, minimizada) u oculta en la bandeja, Grafito
@@ -128,17 +147,26 @@ fn grafito_quieto_sin_foco_u_oculto() {
     assert!(snap(&ui) == paused, "sin foco el fondo no se mueve");
     ctl.appearance.set_focused(true);
     advance(300, GRAFITO_MS);
-    assert!(snap(&ui) == grafito_still(1300), "con el foco sigue desde donde estaba");
+    assert!(
+        snap(&ui) == grafito_still(1300),
+        "con el foco sigue desde donde estaba"
+    );
 
     let (ui, ctl) = window(Style::Graphite, true);
     advance(500, GRAFITO_MS);
     ctl.appearance.set_hidden(true);
     let paused = snap(&ui);
     advance(2000, GRAFITO_MS);
-    assert!(snap(&ui) == paused, "oculta en la bandeja el fondo no se mueve");
+    assert!(
+        snap(&ui) == paused,
+        "oculta en la bandeja el fondo no se mueve"
+    );
     ctl.appearance.set_hidden(false);
     advance(200, GRAFITO_MS);
-    assert!(snap(&ui) == grafito_still(700), "al volver de la bandeja sigue desde donde estaba");
+    assert!(
+        snap(&ui) == grafito_still(700),
+        "al volver de la bandeja sigue desde donde estaba"
+    );
 
     // Perdió el foco, se ocultó y vuelve sin que el sistema le dé el foco
     // (Windows, Wayland): se anima igual.
@@ -149,7 +177,10 @@ fn grafito_quieto_sin_foco_u_oculto() {
     advance(300, GRAFITO_MS);
     // 700 + 1000 que avanzó grafito_still(700) con esta ventana animándose.
     let frozen = snap(&ui);
-    assert!(frozen == grafito_still(2000), "al volver de la bandeja se anima aunque no tenga el foco");
+    assert!(
+        frozen == grafito_still(2000),
+        "al volver de la bandeja se anima aunque no tenga el foco"
+    );
 
     // Tapada por completo (macOS, X11 sin compositor): también quieta.
     let (ui, ctl) = window(Style::Graphite, true);
@@ -184,7 +215,10 @@ fn sebaspi_quieta_sin_foco_u_oculta() {
     assert!(snap(&ui) == s16, "oculta no gira");
     // Volver a pintar el fondo con la ventana oculta no la pone en marcha.
     ctl.appearance.set_hidden(true);
-    ctl.appearance.set_prefs(UiPrefs { style: Style::Sebaspi, ..UiPrefs::default() });
+    ctl.appearance.set_prefs(UiPrefs {
+        style: Style::Sebaspi,
+        ..UiPrefs::default()
+    });
     advance(1000, ms);
     ctl.appearance.set_hidden(false);
     advance(ms, ms);

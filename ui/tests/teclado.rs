@@ -15,6 +15,9 @@ use std::rc::Rc;
 
 use comun::teclado::{self, Foco, assert_orden_tab, assert_tab_sin_paradas_invisibles, settle};
 use comun::{by_id, click_y_settle as click};
+use i_slint_backend_testing::ElementHandle;
+use i_slint_core::items::FocusScope;
+use i_slint_core::window::WindowInner;
 use shard_ui::accounts::Accounts;
 use shard_ui::change_version::{ChangeVersion, Current};
 use shard_ui::console::Console;
@@ -29,12 +32,10 @@ use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::trash::Trash;
 use shard_ui::{
-    AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey, DoctorState, InstanceState, InstanceTab, MainWindow,
-    Route, SelectMenu, ServersState, SkinsState, TrashState,
+    AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
+    DoctorState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu, ServersState,
+    SkinsState, TrashState,
 };
-use i_slint_backend_testing::ElementHandle;
-use i_slint_core::items::FocusScope;
-use i_slint_core::window::WindowInner;
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
@@ -83,11 +84,23 @@ fn app(route: Route) -> App {
         }
     });
     keys.state(true);
-    let settings = Settings::new(&ui, ctl.clone(), Box::new(rec.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
+    let settings = Settings::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
     let console = Console::new(&ui, &detail);
     let create = CreateInstance::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let trash = Trash::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(|| fixtures::NOW));
+    let trash = Trash::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
     shard_ui::create_instance::dialog_hooks(&ctl, &create, &trash);
     let change = ChangeVersion::new(&ui, detail.clone(), Box::new(rec.clone()));
     let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
@@ -96,7 +109,21 @@ fn app(route: Route) -> App {
     ui.show().unwrap();
     settle();
     rec.take();
-    App { ui, ctl, servers, settings, detail, _console: console, create, trash, change, doctor, keys, content, rec }
+    App {
+        ui,
+        ctl,
+        servers,
+        settings,
+        detail,
+        _console: console,
+        create,
+        trash,
+        change,
+        doctor,
+        keys,
+        content,
+        rec,
+    }
 }
 
 /// Una parada por grupo. Las flechas cambian la vista y llevan el anillo
@@ -130,12 +157,16 @@ fn rail_y_pestanas() {
     let content = shard_ui::inst_content::InstContent::new(ui, &a.detail, Box::new(a.rec.clone()));
     let id = "survival-amigos";
     a.detail.open(id, Some(InstanceTab::Worlds));
-    a.detail.loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
     settle();
     tab_hasta(ui, 40, |f| f.id == "tab").expect("pestaña del detalle");
     assert_eq!(nombre_foco(ui), "Mundos");
     mover(Key::RightArrow, "Capturas");
-    assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Screenshots);
+    assert_eq!(
+        ui.global::<InstanceState>().get_tab(),
+        InstanceTab::Screenshots
+    );
     mover(Key::RightArrow, "Copias");
     mover(Key::End, "Ajustes");
     mover(Key::LeftArrow, "Registros");
@@ -155,7 +186,8 @@ fn rail_y_pestanas() {
 
     let backups = shard_ui::backups::Backups::new(ui, a.detail.clone(), Box::new(a.rec.clone()));
     a.detail.select_tab(InstanceTab::Backups);
-    a.detail.loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
     backups.listed(id, Ok(fixtures::backups::sample_backups()));
     settle();
     tab_hasta(ui, 60, |f| f.id == "interval").expect("frecuencia de las copias");
@@ -192,8 +224,16 @@ fn servidores_con_lista() {
     a.ctl.set_servers(fixtures::sample_servers());
     a.ctl.set_statuses(fixtures::sample_statuses_all());
     settle();
-    assert_eq!(by_id(&a.ui, "server").len(), 4, "Servidores: la lista está pintada");
-    assert_eq!(teclado::focused(&a.ui), None, "Servidores: foco al arrancar");
+    assert_eq!(
+        by_id(&a.ui, "server").len(),
+        4,
+        "Servidores: la lista está pintada"
+    );
+    assert_eq!(
+        teclado::focused(&a.ui),
+        None,
+        "Servidores: foco al arrancar"
+    );
     assert_tab_sin_paradas_invisibles(&a.ui, "Servidores");
 }
 
@@ -201,7 +241,10 @@ fn servidores_con_lista() {
 /// campo de argumentos JVM, en orden y todos con tamaño y etiqueta.
 fn ajustes_cargados() {
     let a = app(Route::Settings);
-    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
+    a.settings.loaded(
+        a.settings.last_load(),
+        Ok(fixtures::sample_values(Some("es"))),
+    );
     a.settings.java_listed(Ok(fixtures::sample_javas()));
     a.settings.autostart_loaded(false);
     settle();
@@ -249,7 +292,10 @@ fn instalar_java_con_teclado() {
     assert_eq!(anillos(&a.ui), 1, "anillo en «Java 17»");
     teclado::enter(&a.ui);
     let pedido = a.rec.take();
-    assert!(pedido.len() == 1 && pedido[0].starts_with("install-java 17 #"), "{pedido:?}");
+    assert!(
+        pedido.len() == 1 && pedido[0].starts_with("install-java 17 #"),
+        "{pedido:?}"
+    );
 }
 
 /// En Instancias, Tab va de izquierda a derecha por la cabecera y luego por
@@ -310,14 +356,28 @@ fn nombre_foco(ui: &MainWindow) -> String {
 /// Anillos de foco pintados ahora mismo: 1 si el control enfocado lo
 /// muestra (el `FocusRing` solo tiene un hijo, el anillo, mientras se ve).
 fn anillos(ui: &MainWindow) -> usize {
-    let item = WindowInner::from_pub(ui.window()).focus_item.borrow().upgrade();
+    let item = WindowInner::from_pub(ui.window())
+        .focus_item
+        .borrow()
+        .upgrade();
     let Some(item) = item else { return 0 };
-    let con_foco = item.downcast::<FocusScope>().is_some_and(|f| f.as_pin_ref().has_focus());
-    usize::from(con_foco && item.element_type_names_and_ids(0).is_some_and(|t| t.iter().any(|(t, _)| t == "FocusRing")) && item.first_child().is_some())
+    let con_foco = item
+        .downcast::<FocusScope>()
+        .is_some_and(|f| f.as_pin_ref().has_focus());
+    usize::from(
+        con_foco
+            && item
+                .element_type_names_and_ids(0)
+                .is_some_and(|t| t.iter().any(|(t, _)| t == "FocusRing"))
+            && item.first_child().is_some(),
+    )
 }
 
 fn cargar_ajustes(a: &App) {
-    a.settings.loaded(a.settings.last_load(), Ok(fixtures::sample_values(Some("es"))));
+    a.settings.loaded(
+        a.settings.last_load(),
+        Ok(fixtures::sample_values(Some("es"))),
+    );
     a.settings.java_listed(Ok(fixtures::sample_javas()));
     a.settings.autostart_loaded(false);
     settle();
@@ -331,24 +391,41 @@ fn cerrar_shard() {
     a.ui.set_close_dialog_open(true);
     settle();
     let recordar = "Recordar mi elección";
-    assert!(tab_hasta(&a.ui, 120, |f| f.nombre() == recordar).is_some(), "Tab llega a la casilla del diálogo");
+    assert!(
+        tab_hasta(&a.ui, 120, |f| f.nombre() == recordar).is_some(),
+        "Tab llega a la casilla del diálogo"
+    );
     let mut visto = Vec::new();
     for _ in 0..3 {
         teclado::tab(&a.ui);
         visto.push(nombre_foco(&a.ui));
     }
-    assert_eq!(visto, ["Cancelar", "Dejar en segundo plano", "Salir"], "Tab en el diálogo");
+    assert_eq!(
+        visto,
+        ["Cancelar", "Dejar en segundo plano", "Salir"],
+        "Tab en el diálogo"
+    );
     let mut visto = Vec::new();
     for _ in 0..3 {
         teclado::shift_tab(&a.ui);
         visto.push(nombre_foco(&a.ui));
     }
-    assert_eq!(visto, ["Dejar en segundo plano", "Cancelar", recordar], "Shift+Tab en el diálogo");
+    assert_eq!(
+        visto,
+        ["Dejar en segundo plano", "Cancelar", recordar],
+        "Shift+Tab en el diálogo"
+    );
     assert_eq!(anillos(&a.ui), 1, "anillo en la casilla tras Tab");
-    let casilla = ElementHandle::find_by_accessible_label(&a.ui, recordar).next().unwrap();
+    let casilla = ElementHandle::find_by_accessible_label(&a.ui, recordar)
+        .next()
+        .unwrap();
     assert_eq!(casilla.accessible_checked(), Some(false));
     teclado::espacio(&a.ui);
-    assert_eq!(casilla.accessible_checked(), Some(true), "Espacio marca la casilla");
+    assert_eq!(
+        casilla.accessible_checked(),
+        Some(true),
+        "Espacio marca la casilla"
+    );
     teclado::tab(&a.ui);
     assert_eq!(nombre_foco(&a.ui), "Cancelar");
     teclado::enter(&a.ui);
@@ -365,11 +442,27 @@ fn ajustes_interruptor() {
     assert_eq!(f.rol, "Switch");
     assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
     teclado::espacio(&a.ui);
-    let guardado = a.rec.take().into_iter().rfind(|x| x.starts_with("save ")).unwrap_or_default();
-    assert!(guardado.contains("multiple: true"), "Espacio cambia y guarda: {guardado:?}");
+    let guardado = a
+        .rec
+        .take()
+        .into_iter()
+        .rfind(|x| x.starts_with("save "))
+        .unwrap_or_default();
+    assert!(
+        guardado.contains("multiple: true"),
+        "Espacio cambia y guarda: {guardado:?}"
+    );
     teclado::enter(&a.ui);
-    let guardado = a.rec.take().into_iter().rfind(|x| x.starts_with("save ")).unwrap_or_default();
-    assert!(guardado.contains("multiple: false"), "Intro también: {guardado:?}");
+    let guardado = a
+        .rec
+        .take()
+        .into_iter()
+        .rfind(|x| x.starts_with("save "))
+        .unwrap_or_default();
+    assert!(
+        guardado.contains("multiple: false"),
+        "Intro también: {guardado:?}"
+    );
 
     // Un clic en otro interruptor se lleva el foco, sin anillo: Espacio
     // cambia el pulsado, no el que tenía el foco antes. Tab sigue desde ahí.
@@ -377,11 +470,19 @@ fn ajustes_interruptor() {
     switches[1].mock_single_click(PointerEventButton::Left);
     settle();
     a.rec.take();
-    assert_eq!(nombre_foco(&a.ui), "Abrir al iniciar sesión", "el clic se lleva el foco");
+    assert_eq!(
+        nombre_foco(&a.ui),
+        "Abrir al iniciar sesión",
+        "el clic se lleva el foco"
+    );
     assert_eq!(anillos(&a.ui), 0, "sin anillo tras un clic");
     teclado::espacio(&a.ui);
     let hecho = a.rec.take();
-    assert!(hecho.iter().any(|x| x.starts_with("autostart ")) && !hecho.iter().any(|x| x.starts_with("save ")), "Espacio cambia el interruptor pulsado: {hecho:?}");
+    assert!(
+        hecho.iter().any(|x| x.starts_with("autostart "))
+            && !hecho.iter().any(|x| x.starts_with("save ")),
+        "Espacio cambia el interruptor pulsado: {hecho:?}"
+    );
     teclado::tab(&a.ui);
     assert_eq!(nombre_foco(&a.ui), "Modo rendimiento");
     assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
@@ -389,7 +490,11 @@ fn ajustes_interruptor() {
     tab_hasta(&a.ui, 10, |f| f.nombre() == "-XX:+UseG1GC").expect("Tab llega al campo");
     switches[1].mock_single_click(PointerEventButton::Left);
     settle();
-    assert_eq!(nombre_foco(&a.ui), "-XX:+UseG1GC", "el campo conserva el foco");
+    assert_eq!(
+        nombre_foco(&a.ui),
+        "-XX:+UseG1GC",
+        "el campo conserva el foco"
+    );
 }
 
 /// Un botón deshabilitado que conserva el foco no responde a Intro ni a
@@ -413,20 +518,31 @@ fn desplegable_con_teclado() {
     let a = app(Route::Content);
     a.ctl.refresh();
     settle();
-    let f = tab_hasta(&a.ui, 40, |f| f.rol == "Combobox" && f.etiqueta == "Loader").expect("Tab llega al desplegable");
+    let f = tab_hasta(&a.ui, 40, |f| f.rol == "Combobox" && f.etiqueta == "Loader")
+        .expect("Tab llega al desplegable");
     assert_eq!(f.id, "filter");
     let menu = a.ui.global::<SelectMenu>();
     assert!(!menu.get_open());
     teclado::enter(&a.ui);
     assert!(menu.get_open(), "Intro abre el menú");
-    let opciones: Vec<String> = menu.get_options().iter().map(|o| o.value.to_string()).collect();
+    let opciones: Vec<String> = menu
+        .get_options()
+        .iter()
+        .map(|o| o.value.to_string())
+        .collect();
     let valor = menu.get_value();
-    let i = opciones.iter().position(|v| v.as_str() == valor.as_str()).unwrap_or(0);
+    let i = opciones
+        .iter()
+        .position(|v| v.as_str() == valor.as_str())
+        .unwrap_or(0);
     assert!(opciones.len() > i + 1, "{opciones:?}");
     teclado::abajo(&a.ui, &[]);
     teclado::enter(&a.ui);
     assert!(!menu.get_open(), "Intro elige y cierra");
-    assert_eq!(a.ui.global::<ContentState>().get_loader().to_string(), opciones[i + 1]);
+    assert_eq!(
+        a.ui.global::<ContentState>().get_loader().to_string(),
+        opciones[i + 1]
+    );
     assert_eq!(nombre_foco(&a.ui), "Loader", "el foco vuelve al botón");
     // Espacio y Alt+↓ también abren; Esc cierra sin elegir.
     teclado::espacio(&a.ui);
@@ -437,7 +553,11 @@ fn desplegable_con_teclado() {
     assert!(menu.get_open(), "Alt+↓ abre");
     teclado::pulsar(&a.ui, &[], slint::platform::Key::Home);
     teclado::enter(&a.ui);
-    assert_eq!(a.ui.global::<ContentState>().get_loader().to_string(), opciones[0], "Inicio va a la primera");
+    assert_eq!(
+        a.ui.global::<ContentState>().get_loader().to_string(),
+        opciones[0],
+        "Inicio va a la primera"
+    );
 }
 
 /// Menú ⋮ del detalle: Tab entra en la primera entrada, ↓/↑ recorren las
@@ -460,7 +580,11 @@ fn menu_con_flechas() {
     teclado::arriba(&a.ui, &[]);
     assert_eq!(nombre_foco(&a.ui), "Cambiar versión");
     teclado::arriba(&a.ui, &[]);
-    assert_eq!(nombre_foco(&a.ui), "Cambiar versión", "↑ en la primera no sale del menú");
+    assert_eq!(
+        nombre_foco(&a.ui),
+        "Cambiar versión",
+        "↑ en la primera no sale del menú"
+    );
     teclado::abajo(&a.ui, &[]);
     teclado::abajo(&a.ui, &[]);
     assert_eq!(nombre_foco(&a.ui), "Abrir carpeta");
@@ -484,11 +608,18 @@ fn foco_tras_cerrar_dialogo() {
     for c in ["a", "b"] {
         teclado::pulsar_texto(&a.ui, &[], c);
     }
-    ElementHandle::find_by_accessible_label(&a.ui, "Añadir").next().unwrap().mock_single_click(PointerEventButton::Left);
+    ElementHandle::find_by_accessible_label(&a.ui, "Añadir")
+        .next()
+        .unwrap()
+        .mock_single_click(PointerEventButton::Left);
     settle();
     assert!(a.rec.take().is_empty(), "nombre corto: no se pide nada");
     let f = teclado::focused(&a.ui);
-    assert!(f.as_ref().is_some_and(|f| f.elemento.starts_with("TextInput")), "el campo conserva el foco: {f:?}");
+    assert!(
+        f.as_ref()
+            .is_some_and(|f| f.elemento.starts_with("TextInput")),
+        "el campo conserva el foco: {f:?}"
+    );
     for c in ["c", "_", "9"] {
         teclado::pulsar_texto(&a.ui, &[], c);
     }
@@ -502,7 +633,12 @@ const BUSCADOR: &str = "Buscar por nombre, versión o loader";
 /// saca el foco de ella (con el foco fuera, Esc no llegaría), y Tab no
 /// alcanza nada de lo que hay detrás del velo. Devuelve el fallo, si lo hay,
 /// para ver todos de una vez.
-fn esc_cierra(a: &App, nombre: &str, abrir: impl Fn(&App), abierto: impl Fn(&App) -> bool) -> Option<String> {
+fn esc_cierra(
+    a: &App,
+    nombre: &str,
+    abrir: impl Fn(&App),
+    abierto: impl Fn(&App) -> bool,
+) -> Option<String> {
     abrir(a);
     settle();
     let r = (|| {
@@ -566,38 +702,130 @@ fn esc_cierra_dialogos_y_menus() {
     let ui = &a.ui;
     let mut fallos: Vec<String> = Vec::new();
     let mut f = |r: Option<String>| fallos.extend(r);
-    f(esc_cierra(&a, "cerrar Shard", |a| a.ui.set_close_dialog_open(true), |a| a.ui.get_close_dialog_open()));
-    f(esc_cierra(&a, "crear instancia", |a| a.create.open(), |a| a.ui.global::<CreateInstanceState>().get_open()));
-    f(esc_cierra(&a, "papelera", |a| a.trash.open(), |a| a.ui.global::<TrashState>().get_open()));
-    f(esc_cierra(&a, "CurseForge", |a| a.keys.open_dialog(), |a| a.ui.global::<CurseforgeKey>().get_dialog_open()));
-    f(esc_cierra(&a, "panel de cuentas", |a| a.ui.global::<AccountsState>().set_panel_open(true), |a| a.ui.global::<AccountsState>().get_panel_open()));
-    f(esc_cierra(&a, "cuenta sin conexión", |a| a.ui.global::<AccountsState>().invoke_add_offline(), |a| a.ui.global::<AccountsState>().get_offline_open()));
-    f(esc_cierra(&a, "borrar cuenta", |a| a.ui.global::<AccountsState>().set_remove_id("nadia".into()), |a| a.ui.global::<AccountsState>().get_remove_id() != ""));
-    f(esc_cierra(&a, "Doctor", |a| a.doctor.open("survival-amigos"), |a| a.ui.global::<DoctorState>().get_open()));
+    f(esc_cierra(
+        &a,
+        "cerrar Shard",
+        |a| a.ui.set_close_dialog_open(true),
+        |a| a.ui.get_close_dialog_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "crear instancia",
+        |a| a.create.open(),
+        |a| a.ui.global::<CreateInstanceState>().get_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "papelera",
+        |a| a.trash.open(),
+        |a| a.ui.global::<TrashState>().get_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "CurseForge",
+        |a| a.keys.open_dialog(),
+        |a| a.ui.global::<CurseforgeKey>().get_dialog_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "panel de cuentas",
+        |a| a.ui.global::<AccountsState>().set_panel_open(true),
+        |a| a.ui.global::<AccountsState>().get_panel_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "cuenta sin conexión",
+        |a| a.ui.global::<AccountsState>().invoke_add_offline(),
+        |a| a.ui.global::<AccountsState>().get_offline_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "borrar cuenta",
+        |a| a.ui.global::<AccountsState>().set_remove_id("nadia".into()),
+        |a| a.ui.global::<AccountsState>().get_remove_id() != "",
+    ));
+    f(esc_cierra(
+        &a,
+        "Doctor",
+        |a| a.doctor.open("survival-amigos"),
+        |a| a.ui.global::<DoctorState>().get_open(),
+    ));
 
-    a.detail.open("survival-amigos", Some(InstanceTab::Settings));
-    a.detail.loaded("survival-amigos", Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()));
+    a.detail
+        .open("survival-amigos", Some(InstanceTab::Settings));
+    a.detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
     settle();
-    f(esc_cierra(&a, "menú ⋮ de instancia", |a| a.ui.global::<InstanceState>().set_menu_open(true), |a| a.ui.global::<InstanceState>().get_menu_open()));
-    f(esc_cierra(&a, "cambiar versión", |a| a.change.open(Current::from_detail(&a.detail.detail().unwrap())), |a| a.ui.global::<ChangeVersionState>().get_open()));
-    f(esc_cierra(&a, "borrar instancia", |a| a.ui.global::<InstanceState>().set_confirm_delete(true), |a| a.ui.global::<InstanceState>().get_confirm_delete()));
+    f(esc_cierra(
+        &a,
+        "menú ⋮ de instancia",
+        |a| a.ui.global::<InstanceState>().set_menu_open(true),
+        |a| a.ui.global::<InstanceState>().get_menu_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "cambiar versión",
+        |a| {
+            a.change
+                .open(Current::from_detail(&a.detail.detail().unwrap()))
+        },
+        |a| a.ui.global::<ChangeVersionState>().get_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "borrar instancia",
+        |a| a.ui.global::<InstanceState>().set_confirm_delete(true),
+        |a| a.ui.global::<InstanceState>().get_confirm_delete(),
+    ));
 
     ui.set_route(Route::Servers);
     ui.invoke_route_changed(Route::Servers);
     a.ctl.set_servers(fixtures::sample_servers());
     settle();
     let id = fixtures::sample_servers()[0].id.clone();
-    f(esc_cierra(&a, "añadir servidor", |a| a.servers.open_dialog(None), |a| a.servers.dialog_open()));
-    f(esc_cierra(&a, "menú ⋮ de servidor", |a| a.ui.global::<ServersState>().set_menu(id.as_str().into()), |a| a.ui.global::<ServersState>().get_menu() != ""));
-    f(esc_cierra(&a, "borrar servidor", |a| a.ui.global::<ServersState>().set_confirm_id(id.as_str().into()), |a| a.ui.global::<ServersState>().get_confirm_id() != ""));
+    f(esc_cierra(
+        &a,
+        "añadir servidor",
+        |a| a.servers.open_dialog(None),
+        |a| a.servers.dialog_open(),
+    ));
+    f(esc_cierra(
+        &a,
+        "menú ⋮ de servidor",
+        |a| a.ui.global::<ServersState>().set_menu(id.as_str().into()),
+        |a| a.ui.global::<ServersState>().get_menu() != "",
+    ));
+    f(esc_cierra(
+        &a,
+        "borrar servidor",
+        |a| {
+            a.ui.global::<ServersState>()
+                .set_confirm_id(id.as_str().into())
+        },
+        |a| a.ui.global::<ServersState>().get_confirm_id() != "",
+    ));
 
     ui.set_route(Route::Content);
     ui.invoke_route_changed(Route::Content);
     settle();
     let s = a.content.search_state();
-    a.content.page(s.generation(), Ok(fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE)));
+    a.content.page(
+        s.generation(),
+        Ok(fixtures::search_page(
+            &s.filters,
+            0,
+            shard_ui::content::PAGE,
+        )),
+    );
     settle();
-    f(esc_cierra(&a, "ficha de proyecto", |a| click(&by_id(&a.ui, "card")[0]), |a| a.content.sheet_open()));
+    f(esc_cierra(
+        &a,
+        "ficha de proyecto",
+        |a| click(&by_id(&a.ui, "card")[0]),
+        |a| a.content.sheet_open(),
+    ));
 
     // El inicio de sesión de Microsoft no es descartable: Esc no lo cierra.
     let acc = ui.global::<AccountsState>();
@@ -609,7 +837,12 @@ fn esc_cierra_dialogos_y_menus() {
     }
     acc.set_login_open(false);
     settle();
-    assert!(fallos.is_empty(), "{} fallos:\n{}", fallos.len(), fallos.join("\n"));
+    assert!(
+        fallos.is_empty(),
+        "{} fallos:\n{}",
+        fallos.len(),
+        fallos.join("\n")
+    );
 }
 
 /// Una confirmación encima de otra capa (panel de cuentas, Papelera): al
@@ -635,7 +868,11 @@ fn confirmacion_encima(
         cerrar(a);
         settle();
         if confirmando(a) || !abierto(a) {
-            return Some(format!("tras cerrar la confirmación: confirmando={} abierto={}", confirmando(a), abierto(a)));
+            return Some(format!(
+                "tras cerrar la confirmación: confirmando={} abierto={}",
+                confirmando(a),
+                abierto(a)
+            ));
         }
         if teclado::focused(&a.ui).is_none() {
             return Some("tras cerrar la confirmación, nada tiene el foco".to_owned());
@@ -671,13 +908,41 @@ fn confirmaciones_encima_de_otra_capa() {
     let vaciando = |a: &App| a.ui.global::<TrashState>().get_confirm_open();
     let esc = |a: &App| teclado::esc(&a.ui);
     let intro = |a: &App| teclado::enter(&a.ui);
-    fallos.extend(confirmacion_encima(&a, "quitar cuenta (Esc)", panel, panel_abierto, quitar, quitando, esc));
-    fallos.extend(confirmacion_encima(&a, "papelera (Esc)", papelera, papelera_abierta, vaciar, vaciando, esc));
+    fallos.extend(confirmacion_encima(
+        &a,
+        "quitar cuenta (Esc)",
+        panel,
+        panel_abierto,
+        quitar,
+        quitando,
+        esc,
+    ));
+    fallos.extend(confirmacion_encima(
+        &a,
+        "papelera (Esc)",
+        papelera,
+        papelera_abierta,
+        vaciar,
+        vaciando,
+        esc,
+    ));
     // Las de borrar (`danger`) no se aceptan con Intro: hay que llegar al
     // botón con Tab. Intro no las cierra y Esc sí.
     for (nombre, abrir, abierto, confirmar, confirmando) in [
-        ("quitar cuenta", &panel as &dyn Fn(&App), &panel_abierto as &dyn Fn(&App) -> bool, &quitar as &dyn Fn(&App), &quitando as &dyn Fn(&App) -> bool),
-        ("vaciar papelera", &papelera, &papelera_abierta, &vaciar, &vaciando),
+        (
+            "quitar cuenta",
+            &panel as &dyn Fn(&App),
+            &panel_abierto as &dyn Fn(&App) -> bool,
+            &quitar as &dyn Fn(&App),
+            &quitando as &dyn Fn(&App) -> bool,
+        ),
+        (
+            "vaciar papelera",
+            &papelera,
+            &papelera_abierta,
+            &vaciar,
+            &vaciando,
+        ),
     ] {
         abrir(&a);
         settle();
@@ -696,7 +961,12 @@ fn confirmaciones_encima_de_otra_capa() {
         esc(&a);
         settle();
     }
-    assert!(fallos.is_empty(), "{} fallos:\n{}", fallos.len(), fallos.join("\n"));
+    assert!(
+        fallos.is_empty(),
+        "{} fallos:\n{}",
+        fallos.len(),
+        fallos.join("\n")
+    );
 }
 
 /// En «Nueva instancia» el foco empieza en Nombre y Tab no vuelve al
@@ -705,18 +975,30 @@ fn crear_instancia_foco_dentro() {
     let a = app(Route::Instances);
     a.create.open();
     settle();
-    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Nombre"), "foco inicial en Nombre");
+    assert_eq!(
+        teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(),
+        Some("Nombre"),
+        "foco inicial en Nombre"
+    );
     let paradas = teclado::recorrer_con_tab(&a.ui, 30);
     // El diálogo mismo es el principio del ciclo: Tab vuelve a él.
-    assert!(paradas.contains(&"Nombre".to_owned()) && paradas.contains(&"Nueva instancia".to_owned()), "{paradas:?}");
-    assert!(!paradas.iter().any(|p| p == BUSCADOR), "Tab sale del diálogo: {paradas:?}");
+    assert!(
+        paradas.contains(&"Nombre".to_owned()) && paradas.contains(&"Nueva instancia".to_owned()),
+        "{paradas:?}"
+    );
+    assert!(
+        !paradas.iter().any(|p| p == BUSCADOR),
+        "Tab sale del diálogo: {paradas:?}"
+    );
     // Shift+Tab recorre el mismo ciclo al revés (también desde el principio
     // al último campo).
     let atras: Vec<String> = paradas
         .iter()
         .map(|_| {
             teclado::shift_tab(&a.ui);
-            teclado::focused(&a.ui).map(|f| f.nombre()).unwrap_or_default()
+            teclado::focused(&a.ui)
+                .map(|f| f.nombre())
+                .unwrap_or_default()
         })
         .collect();
     let esperado: Vec<String> = paradas.iter().rev().cloned().collect();
@@ -725,17 +1007,28 @@ fn crear_instancia_foco_dentro() {
     assert!(!a.ui.global::<CreateInstanceState>().get_open());
     // Tras cerrar, Tab recorre la página otra vez (empieza por los botones
     // de la ventana) y llega al buscador.
-    assert!(tab_hasta(&a.ui, 8, |f| f.nombre() == BUSCADOR).is_some(), "tras cerrar, Tab sigue funcionando");
+    assert!(
+        tab_hasta(&a.ui, 8, |f| f.nombre() == BUSCADOR).is_some(),
+        "tras cerrar, Tab sigue funcionando"
+    );
 
     // Los que ya enfocaban su campo al abrir lo siguen haciendo.
     let acc = a.ui.global::<AccountsState>();
     acc.invoke_add_offline();
     settle();
-    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Nombre de jugador"), "cuenta sin conexión");
+    assert_eq!(
+        teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(),
+        Some("Nombre de jugador"),
+        "cuenta sin conexión"
+    );
     acc.set_offline_open(false);
     a.keys.open_dialog();
     settle();
-    assert_eq!(teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(), Some("Clave de API"), "CurseForge");
+    assert_eq!(
+        teclado::focused(&a.ui).map(|f| f.nombre()).as_deref(),
+        Some("Clave de API"),
+        "CurseForge"
+    );
 }
 
 /// Intro acepta una confirmación que no es de borrar (Restablecer skin);
@@ -748,7 +1041,10 @@ fn intro_confirma() {
     let skins = a.ui.global::<SkinsState>();
     skins.set_reset_confirm(true);
     settle();
-    a.ui.window().dispatch_event(slint::platform::WindowEvent::KeyPressRepeated { text: slint::platform::Key::Return.into() });
+    a.ui.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressRepeated {
+            text: slint::platform::Key::Return.into(),
+        });
     settle();
     assert!(skins.get_reset_confirm(), "Intro repetido no confirma");
     teclado::enter(&a.ui);
@@ -764,7 +1060,10 @@ fn intro_confirma() {
     settle();
     assert_ne!(st.get_confirm_id(), "", "Intro no borra un servidor");
     let pedido = a.rec.take();
-    assert!(!pedido.iter().any(|p| p.starts_with("remove-server")), "{pedido:?}");
+    assert!(
+        !pedido.iter().any(|p| p.starts_with("remove-server")),
+        "{pedido:?}"
+    );
     teclado::esc(&a.ui);
     settle();
     assert_eq!(st.get_confirm_id(), "", "Esc cierra la confirmación");
@@ -817,7 +1116,10 @@ fn tarjetas_y_filas() {
     teclado::abajo(&b.ui, &[]);
     teclado::enter(&b.ui);
     settle();
-    assert_eq!(b.ui.global::<shard_ui::HomeState>().get_hero().id, "vanilla-puro");
+    assert_eq!(
+        b.ui.global::<shard_ui::HomeState>().get_hero().id,
+        "vanilla-puro"
+    );
     entrar(&b.ui, "recent", Key::RightArrow);
     teclado::enter(&b.ui);
     assert!(b.detail.id().is_some());
@@ -825,7 +1127,14 @@ fn tarjetas_y_filas() {
     let c = app(Route::Content);
     c.content.shown();
     let state = c.content.search_state();
-    c.content.page(state.generation(), Ok(fixtures::search_page(&state.filters, 0, shard_ui::content::PAGE)));
+    c.content.page(
+        state.generation(),
+        Ok(fixtures::search_page(
+            &state.filters,
+            0,
+            shard_ui::content::PAGE,
+        )),
+    );
     settle();
     teclado::comprobar_acciones(&c.ui, "Contenido", false);
     entrar(&c.ui, "card", Key::RightArrow);
@@ -835,10 +1144,16 @@ fn tarjetas_y_filas() {
     let id = "survival-amigos";
     let d = app(Route::Instances);
     let mods = shard_ui::inst_content::InstContent::new(&d.ui, &d.detail, Box::new(d.rec.clone()));
-    let worlds = shard_ui::worlds::Worlds::new(&d.ui, &d.detail, Box::new(d.rec.clone()), Box::new(|| fixtures::NOW));
+    let worlds = shard_ui::worlds::Worlds::new(
+        &d.ui,
+        &d.detail,
+        Box::new(d.rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
     let backups = shard_ui::backups::Backups::new(&d.ui, d.detail.clone(), Box::new(d.rec.clone()));
     d.detail.open(id, Some(InstanceTab::Content));
-    d.detail.loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    d.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
     fixtures::inst_content::deliver(&mods, id);
     settle();
     teclado::comprobar_acciones(&d.ui, "Contenido instalado", false);

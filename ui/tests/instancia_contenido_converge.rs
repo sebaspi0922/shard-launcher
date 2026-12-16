@@ -37,11 +37,21 @@ const ARCHIVOS: [&str; 4] = ["mod/a.jar", "mod/b.jar", "shader/s1.zip", "shader/
 
 /// Semilla fija y sin persistencia, para que CI sea determinista.
 fn config(cases: u32) -> Config {
-    Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 fn failure() -> Failure {
-    Failure { kind: "io".into(), cause: None, message: "No se pudo leer o escribir un archivo.".into(), detail: "io: x".into() }
+    Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "No se pudo leer o escribir un archivo.".into(),
+        detail: "io: x".into(),
+    }
 }
 
 fn item(key: &str, enabled: bool) -> Item {
@@ -99,16 +109,28 @@ struct Falso(Rc<RefCell<Nucleo>>);
 
 impl ContentActions for Falso {
     fn list(&self, _id: &str, seq: u64) {
-        self.0.borrow_mut().tareas.push((Peticion::Lista(seq), Fase::Nueva));
+        self.0
+            .borrow_mut()
+            .tareas
+            .push((Peticion::Lista(seq), Fase::Nueva));
     }
     fn icons(&self, _id: &str) {}
     fn icon_image(&self, _url: &str) {}
     fn check_updates(&self, _id: &str) {}
     fn set_enabled(&self, _id: &str, key: &str, enabled: bool) {
-        self.0.borrow_mut().tareas.push((Peticion::Cambia { key: key.into(), enabled }, Fase::Nueva));
+        self.0.borrow_mut().tareas.push((
+            Peticion::Cambia {
+                key: key.into(),
+                enabled,
+            },
+            Fase::Nueva,
+        ));
     }
     fn remove(&self, _id: &str, key: &str, _name: &str) {
-        self.0.borrow_mut().tareas.push((Peticion::Quita { key: key.into() }, Fase::Nueva));
+        self.0
+            .borrow_mut()
+            .tareas
+            .push((Peticion::Quita { key: key.into() }, Fase::Nueva));
     }
     fn update(&self, _id: &str, _key: &str, _name: &str) {}
     fn update_all(&self, _id: &str, _keys: &[String]) {}
@@ -139,7 +161,10 @@ fn app(horizon: bool, disco: &[bool]) -> App {
         .iter()
         .zip(disco)
         .map(|(f, e)| {
-            let activo = *e && !(horizon && f.starts_with("shader/") && std::mem::replace(&mut shader_elegido, true));
+            let activo = *e
+                && !(horizon
+                    && f.starts_with("shader/")
+                    && std::mem::replace(&mut shader_elegido, true));
             (f.to_string(), activo)
         })
         .collect();
@@ -150,7 +175,12 @@ fn app(horizon: bool, disco: &[bool]) -> App {
     ui.show().unwrap();
     detail.open(ID, Some(InstanceTab::Content));
     detail.loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
-    App { ui, detail, content, nucleo }
+    App {
+        ui,
+        detail,
+        content,
+        nucleo,
+    }
 }
 
 impl App {
@@ -160,7 +190,11 @@ impl App {
 
     /// Lo que se ve, por archivo.
     fn visto(&self) -> BTreeMap<String, bool> {
-        self.content.items().iter().map(|c| (c.key(), c.enabled)).collect()
+        self.content
+            .items()
+            .iter()
+            .map(|c| (c.key(), c.enabled))
+            .collect()
     }
 
     fn disco(&self) -> BTreeMap<String, bool> {
@@ -173,7 +207,8 @@ impl App {
     }
 
     fn alterna(&self, i: usize, enabled: bool) {
-        self.estado().invoke_set_enabled(ARCHIVOS[i].into(), enabled);
+        self.estado()
+            .invoke_set_enabled(ARCHIVOS[i].into(), enabled);
     }
 
     fn quita(&self, i: usize) {
@@ -197,7 +232,9 @@ impl App {
         let nueva = match (&peticion, fase) {
             (Peticion::Lista(_), Fase::Nueva) => {
                 let n = self.nucleo.0.borrow();
-                Fase::Hecha(Resultado::Lista(n.disco.iter().map(|(k, e)| item(k, *e)).collect()))
+                Fase::Hecha(Resultado::Lista(
+                    n.disco.iter().map(|(k, e)| item(k, *e)).collect(),
+                ))
             }
             (Peticion::Cambia { key, enabled }, Fase::Nueva) => {
                 // Lee el estado; si ya es el pedido, no hace nada.
@@ -214,7 +251,10 @@ impl App {
                 } else if shader_horizon {
                     // Se elige el shader (o ninguno): no toca el índice.
                     if n.disco.contains_key(key) {
-                        n.disco.iter_mut().filter(|(k, _)| k.starts_with("shader/")).for_each(|(_, e)| *e = false);
+                        n.disco
+                            .iter_mut()
+                            .filter(|(k, _)| k.starts_with("shader/"))
+                            .for_each(|(_, e)| *e = false);
                         n.disco.insert(key.clone(), *enabled);
                         Ok(())
                     } else {
@@ -233,7 +273,11 @@ impl App {
             (Peticion::Quita { key }, Fase::Nueva) => {
                 let mut n = self.nucleo.0.borrow_mut();
                 let hecho = n.disco.remove(key).is_some();
-                Fase::Hecha(Resultado::Quitado(if hecho && !n.indice_roto { Ok(()) } else { Err(()) }))
+                Fase::Hecha(Resultado::Quitado(if hecho && !n.indice_roto {
+                    Ok(())
+                } else {
+                    Err(())
+                }))
             }
             (_, Fase::Hecha(r)) => {
                 self.nucleo.0.borrow_mut().tareas.remove(i);
@@ -249,7 +293,8 @@ impl App {
         match (peticion, r) {
             (Peticion::Lista(seq), Resultado::Lista(l)) => self.content.listed_seq(ID, *seq, Ok(l)),
             (Peticion::Cambia { key, enabled }, Resultado::Cambio(r)) => {
-                self.content.enabled_set(ID, key, *enabled, r.map_err(|()| failure()));
+                self.content
+                    .enabled_set(ID, key, *enabled, r.map_err(|()| failure()));
             }
             (Peticion::Quita { key }, Resultado::Quitado(r)) => {
                 let nombre = key.split_once('/').unwrap().1;
@@ -269,7 +314,9 @@ impl App {
             }
             self.avanza(ordenes.next().unwrap_or(0));
         }
-        Err(TestCaseError::fail("el núcleo no termina nunca: peticiones que se reabren sin fin"))
+        Err(TestCaseError::fail(
+            "el núcleo no termina nunca: peticiones que se reabren sin fin",
+        ))
     }
 }
 
@@ -299,7 +346,12 @@ fn pasos() -> impl Strategy<Value = Vec<Paso>> {
     )
 }
 
-fn comprueba(horizon: bool, disco: &[bool], pasos: &[Paso], ordenes: &[usize]) -> Result<(), TestCaseError> {
+fn comprueba(
+    horizon: bool,
+    disco: &[bool],
+    pasos: &[Paso],
+    ordenes: &[usize],
+) -> Result<(), TestCaseError> {
     let a = app(horizon, disco);
     for p in pasos {
         match p {
@@ -311,7 +363,12 @@ fn comprueba(horizon: bool, disco: &[bool], pasos: &[Paso], ordenes: &[usize]) -
         }
     }
     a.termina(ordenes)?;
-    prop_assert_eq!(a.visto(), a.disco(), "la lista no es la del disco tras {:?}", pasos);
+    prop_assert_eq!(
+        a.visto(),
+        a.disco(),
+        "la lista no es la del disco tras {:?}",
+        pasos
+    );
     Ok(())
 }
 
@@ -358,7 +415,11 @@ fn indice_roto_tras_renombrar() {
     a.nucleo.0.borrow_mut().indice_roto = true;
     a.alterna(0, false);
     a.termina(&[]).unwrap();
-    assert_eq!(a.disco().get("mod/a.jar"), Some(&false), "el falso renombra antes de fallar");
+    assert_eq!(
+        a.disco().get("mod/a.jar"),
+        Some(&false),
+        "el falso renombra antes de fallar"
+    );
     assert_eq!(a.visto(), a.disco());
 }
 
@@ -379,7 +440,14 @@ fn indice_roto_tras_quitar() {
 fn shaders_horizon_concurrentes() {
     // Las 6 formas de intercalar las dos peticiones (cada una: leer,
     // aplicar y contestar) y las dos listas del principio y del final.
-    let ordenes: [&[usize]; 6] = [&[0, 0, 0, 0, 0, 0], &[1, 1, 1, 0, 0, 0], &[0, 1, 0, 1, 0, 1], &[1, 0, 0, 1, 1, 0], &[0, 0, 1, 1, 0, 1], &[1, 1, 0, 0, 1, 0]];
+    let ordenes: [&[usize]; 6] = [
+        &[0, 0, 0, 0, 0, 0],
+        &[1, 1, 1, 0, 0, 0],
+        &[0, 1, 0, 1, 0, 1],
+        &[1, 0, 0, 1, 1, 0],
+        &[0, 0, 1, 1, 0, 1],
+        &[1, 1, 0, 0, 1, 0],
+    ];
     for orden in ordenes {
         // El shader 1 está elegido; el usuario elige el 2 y luego el 1 otra vez
         // y otra vez el 2, sin esperar al núcleo.
@@ -389,19 +457,33 @@ fn shaders_horizon_concurrentes() {
         a.alterna(3, true);
         a.termina(orden).unwrap();
         assert_eq!(a.visto(), a.disco(), "orden {orden:?}");
-        let activos: Vec<_> = a.disco().into_iter().filter(|(k, e)| k.starts_with("shader/") && *e).collect();
+        let activos: Vec<_> = a
+            .disco()
+            .into_iter()
+            .filter(|(k, e)| k.starts_with("shader/") && *e)
+            .collect();
         assert_eq!(activos.len(), 1, "orden {orden:?}: {activos:?}");
     }
     // Dos shaders distintos pedidos a la vez (el 1 y el 2 en una instancia sin
     // ninguno elegido) y la lista del final llega la última.
-    for orden in [[0usize, 1, 0, 1, 0, 1], [1, 0, 1, 0, 1, 0], [0, 0, 1, 1, 1, 0]] {
+    for orden in [
+        [0usize, 1, 0, 1, 0, 1],
+        [1, 0, 1, 0, 1, 0],
+        [0, 0, 1, 1, 1, 0],
+    ] {
         let a = app(true, &[false; 4]);
         a.termina(&[]).unwrap();
         a.alterna(2, true);
         a.alterna(3, true);
         a.termina(&orden).unwrap();
         assert_eq!(a.visto(), a.disco(), "orden {orden:?}");
-        assert_eq!(a.visto().iter().filter(|(k, e)| k.starts_with("shader/") && **e).count(), 1);
+        assert_eq!(
+            a.visto()
+                .iter()
+                .filter(|(k, e)| k.starts_with("shader/") && **e)
+                .count(),
+            1
+        );
     }
 }
 
@@ -427,5 +509,9 @@ fn contenido_converge_al_disco() {
         pasos(),
         prop::collection::vec(any::<usize>(), 0..40),
     );
-    runner.run(&casos, |(horizon, disco, pasos, ordenes)| comprueba(horizon, &disco, &pasos, &ordenes)).unwrap();
+    runner
+        .run(&casos, |(horizon, disco, pasos, ordenes)| {
+            comprueba(horizon, &disco, &pasos, &ordenes)
+        })
+        .unwrap();
 }

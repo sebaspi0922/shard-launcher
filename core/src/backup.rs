@@ -2221,7 +2221,10 @@ mod tests {
         assert!(!tmp.path().join("backup-3.zip").exists());
         apply_retention(tmp.path(), &mut entries, 0, "", i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-1", "backup-2"]);
-        assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1.zip", "backup-2.zip"]);
+        assert_eq!(
+            nombres(tmp.path(), "backup-"),
+            ["backup-1.zip", "backup-2.zip"]
+        );
         // Con sitio de sobra no se toca nada.
         let mut entries = base.clone();
         apply_retention(tmp.path(), &mut entries, 5, "", i64::MAX).await;
