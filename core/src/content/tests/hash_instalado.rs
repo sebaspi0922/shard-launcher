@@ -7,15 +7,18 @@ use std::time::{Duration, SystemTime};
 use super::*;
 
 /// Escribe el jar con una fecha de hace `horas` horas (más vieja que el margen
-/// de la caché de hashes, así que se recuerda).
+/// de la caché de hashes, así que se recuerda). La misma cantidad de horas da
+/// siempre la misma fecha, también entre llamadas separadas.
 fn jar(ruta: &Path, datos: &[u8], horas: u64) {
+    static AHORA: std::sync::OnceLock<SystemTime> = std::sync::OnceLock::new();
+    let ahora = *AHORA.get_or_init(SystemTime::now);
     std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
     std::fs::write(ruta, datos).unwrap();
     std::fs::File::options()
         .write(true)
         .open(ruta)
         .unwrap()
-        .set_modified(SystemTime::now() - Duration::from_secs(horas * 3600))
+        .set_modified(ahora - Duration::from_secs(horas * 3600))
         .unwrap();
 }
 

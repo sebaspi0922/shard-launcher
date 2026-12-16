@@ -7,24 +7,24 @@
 //! otras: lo que piden dos a la vez se lee una sola vez). El resultado es
 //! siempre el SHA-1 del contenido actual del archivo: la caché solo vale si
 //! coinciden la ruta canónica, el tamaño, la fecha de modificación en
-//! nanosegundos y (en Unix) el inodo y la fecha de cambio; y no se guarda el
-//! hash de un archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con
-//! poca resolución no distinguiría una segunda escritura del mismo tamaño, ni
-//! la que llega mientras se lee).
+//! nanosegundos, el identificador del archivo (inodo en Unix, índice de archivo
+//! en Windows) y (en Unix) la fecha de cambio; y no se guarda el hash de un
+//! archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con poca
+//! resolución no distinguiría una segunda escritura del mismo tamaño, ni la
+//! que llega mientras se lee).
 //!
 //! Límite conocido: no se nota un archivo que cambia de contenido sin que
-//! cambie nada de lo que se mira. En Unix se mira también la fecha de cambio
-//! de los metadatos (`ctime`), que el sistema pone al escribir y que no se
-//! puede restaurar a mano: reescribir un jar en el sitio y devolverle su
-//! fecha (`cp -p`, fechas de un zip) la cambia, y borrar y crear otro con el
-//! mismo nombre, tamaño y fecha también (el archivo nuevo tiene `ctime` nuevo,
-//! aunque el inodo se reutilice). En Windows la biblioteca estándar no da esa
-//! fecha, así que ahí sí se escapan dos casos: reescribir el jar en el sitio
-//! con el mismo tamaño y restaurándole la misma fecha, y borrarlo y crear otro
-//! con el mismo nombre, tamaño y fecha (no hay inodo que lo delate). Para que
-//! un fallo así no quede guardado, [`Core::sha1_fresco`] lee siempre del disco
-//! (identificar archivos lo usa, porque persiste el hash en `content.json`).
-//! Lo normal, copiar o actualizar un jar, cambia al menos la fecha.
+//! cambie nada de lo que se mira. Borrar un jar y crear otro con el mismo
+//! nombre, tamaño y fecha (o reemplazarlo con un `rename`) lo delata el
+//! identificador del archivo, también en Windows. Lo que no se ve en Windows
+//! es reescribir el jar en el sitio con el mismo tamaño y restaurándole la
+//! misma fecha (`cp -p`, fechas de un zip): ahí el identificador es el mismo y
+//! la biblioteca estándar no da la fecha de cambio de los metadatos. En Unix
+//! sí se mira esa fecha (`ctime`), que el sistema pone al escribir y que no se
+//! puede restaurar a mano. Para que un fallo así no quede guardado,
+//! [`Core::sha1_fresco`] lee siempre del disco (identificar archivos lo usa,
+//! porque persiste el hash en `content.json`). Lo normal, copiar o actualizar
+//! un jar, cambia al menos la fecha.
 //!
 //! Lo recordado también se guarda en `<datos>/cache/content-hashes.json` (con
 //! el mismo sello de cada archivo) para que la primera apertura de Contenido
@@ -67,7 +67,9 @@ struct Sello {
     ruta: PathBuf,
     len: u64,
     mtime_ns: u128,
-    /// Inodo (solo Unix).
+    /// Identificador del archivo: el inodo (Unix) o el índice de archivo
+    /// (Windows). Cambia al borrar y crear otro o al reemplazarlo con un
+    /// `rename`, aunque el nombre, el tamaño y la fecha sean los mismos.
     inodo: Option<u64>,
     /// Fecha de cambio de los metadatos (`ctime`, ns; solo Unix): se mueve con
     /// toda escritura aunque se restaure la fecha de modificación.
@@ -81,7 +83,8 @@ impl Sello {
         // Se abre el archivo (y se miran los datos del archivo abierto): si no
         // se puede leer no hay sello, y el hash se pide al disco para dar el
         // mismo error de siempre en vez de uno recordado.
-        let meta = std::fs::File::open(&ruta).ok()?.metadata().ok()?;
+        let archivo = std::fs::File::open(&ruta).ok()?;
+        let meta = archivo.metadata().ok()?;
         if !meta.is_file() {
             return None;
         }
@@ -98,7 +101,9 @@ impl Sello {
             let nseg = u128::try_from(meta.ctime_nsec()).ok()?;
             (Some(meta.ino()), Some(seg * 1_000_000_000 + nseg))
         };
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        let (inodo, cambio_ns) = (indice_de_archivo(&archivo), None);
+        #[cfg(not(any(unix, windows)))]
         let (inodo, cambio_ns) = (None, None);
         Some(Self {
             ruta,
@@ -114,6 +119,24 @@ impl Sello {
     fn es_estable(&self, ahora_ns: u128) -> bool {
         fecha_estable(self.mtime_ns.max(self.cambio_ns.unwrap_or(0)), ahora_ns)
     }
+}
+
+/// Índice de archivo de Windows (el equivalente del inodo) del archivo abierto;
+/// `None` si el sistema de archivos no lo da (algunos recursos de red lo
+/// devuelven a cero). Con la ruta canónica ya fija, el volumen no hace falta.
+#[cfg(windows)]
+fn indice_de_archivo(archivo: &std::fs::File) -> Option<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: el manejador es de `archivo`, que sigue abierto durante la
+    // llamada, y `info` es una estructura de salida válida que la llamada rellena.
+    let bien = unsafe { GetFileInformationByHandle(archivo.as_raw_handle(), &mut info) };
+    let indice = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    (bien != 0 && indice != 0).then_some(indice)
 }
 
 /// Una fecha de modificación (ns desde la época) vale para recordar el hash si
@@ -791,10 +814,10 @@ mod tests {
         assert_eq!(leidos(&core), 3);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn sustituir_por_otro_archivo_con_el_mismo_tamano_y_fecha_da_el_hash_nuevo() {
-        // Como al copiar un jar conservando su fecha: otro inodo, todo lo demás igual.
+        // Como al copiar un jar conservando su fecha: otro identificador de
+        // archivo (inodo o índice), todo lo demás igual.
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
@@ -956,8 +979,8 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         assert!(uno(&core, &a).await.is_err());
         // Con fecha distinta, como en la realidad: con la misma, el mismo
-        // tamaño y un inodo reutilizado (o sin inodo, en Windows) el sello
-        // coincidiría y no habría forma de notarlo.
+        // tamaño y un inodo reutilizado el sello solo lo distinguiría la fecha
+        // de cambio (Unix).
         escribir_viejo(&a, b"dos", 1);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"dos"));
     }

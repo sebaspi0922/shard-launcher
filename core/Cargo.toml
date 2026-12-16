@@ -65,6 +65,10 @@ zip = "9.9.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.190"
 
+# Identificador de archivo en Windows (el sello de la caché de SHA-1).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 # Benches de CPU pura (`cargo bench -p lcore`); sin gráficos ni rayon.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
