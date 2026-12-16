@@ -1796,10 +1796,10 @@ mod props {
             n_sample in prop_oneof![0usize..300, 100_000usize..200_001],
             name_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
             name_len in 0usize..400,
-            motd_len in prop_oneof![0usize..200, 5_000usize..400_000],
+            motd_len in prop_oneof![0usize..200, 4_090usize..4_100, 5_000usize..400_000],
             motd_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
-            version_len in prop_oneof![0usize..40, 300usize..50_000],
-            fav_len in prop_oneof![0usize..1000, 262_140usize..262_150, 300_000usize..400_000],
+            version_len in prop_oneof![0usize..40, 250usize..262, 300usize..50_000],
+            fav_len in prop_oneof![0usize..1000, 262_142usize..262_147, 300_000usize..400_000],
         ) {
             let motd: String = std::iter::repeat_n(motd_char, motd_len).collect();
             let version: String = std::iter::repeat_n('v', version_len).collect();
@@ -1844,6 +1844,64 @@ mod props {
                 prop_assert_eq!(&st.version_name, &version);
             }
             prop_assert_eq!(st.favicon_png_base64.is_some(), fav_len > 0 && fav_len <= 256 * 1024);
+        }
+    }
+
+    /// Los bordes exactos de los topes (con números fijos, no las constantes):
+    /// lo que cabe sale intacto; lo que se pasa se recorta (MOTD, versión) o se
+    /// descarta (favicon).
+    #[test]
+    fn bordes_exactos_de_los_topes() {
+        let estado = |motd: &str, version: &str, favicon: &str| {
+            let json = serde_json::json!({
+                "version": {"name": version, "protocol": 1},
+                "players": {"online": 1, "max": 2},
+                "description": motd,
+                "favicon": favicon,
+            });
+            status_from_json(&json, "x", String::new())
+        };
+        // Versión: 255 y 256 bytes caben; 257 se recorta a 256.
+        for (len, esperado) in [(255, 255), (256, 256), (257, 256)] {
+            let v = "v".repeat(len);
+            assert_eq!(
+                estado("", &v, "").version_name,
+                v[..esperado],
+                "versión de {len}"
+            );
+        }
+        // MOTD: 4095 y 4096 bytes caben; 4097 se recorta a 4096.
+        for (len, esperado) in [(4095, 4095), (4096, 4096), (4097, 4096)] {
+            let m = "a".repeat(len);
+            assert_eq!(
+                estado(&m, "", "").motd_plain,
+                m[..esperado],
+                "MOTD de {len}"
+            );
+        }
+        // MOTD con caracteres de 3 bytes: nunca se parte un carácter. 1365 (4095 bytes)
+        // cabe; 1366 (4098) se recorta a 1365.
+        for (len, esperado) in [(1365, 1365), (1366, 1365)] {
+            let m = "€".repeat(len);
+            assert_eq!(
+                estado(&m, "", "").motd_plain,
+                "€".repeat(esperado),
+                "MOTD € de {len}"
+            );
+        }
+        // Favicon: 262143 y 262144 caracteres de base64 caben; 262145 se descarta.
+        for (len, cabe) in [(262_143, true), (262_144, true), (262_145, false)] {
+            let f = format!("{FAVICON_PREFIX}{}", "A".repeat(len));
+            let st = estado("", "", &f);
+            if cabe {
+                assert_eq!(
+                    st.favicon_png_base64.as_deref(),
+                    Some("A".repeat(len).as_str()),
+                    "favicon de {len}"
+                );
+            } else {
+                assert!(st.favicon_png_base64.is_none(), "favicon de {len}");
+            }
         }
     }
 
