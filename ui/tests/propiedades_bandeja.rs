@@ -15,10 +15,14 @@
 //!   cableado de `Shell::pause_background`, como en `main`. La vuelta (clic en
 //!   el icono de la bandeja, que muestra la ventana y avisa `shown(true)`) no
 //!   se puede pulsar desde un test: se muestra la ventana y se avisa a mano.
-//! - El oráculo del fondo va atado al periodo de su temporizador: 100 ms en
-//!   Grafito (`shell.slint`) y `1000 / SPHERE_FPS` en Sebaspi (`paso_de`).
-//!   Cambiar ese periodo sin cambiar el comportamiento pide cambiar también
-//!   `paso_de`.
+//! - El tiempo pasa en pasos finos de 2 ms y se compara con la escena quieta
+//!   en el instante transcurrido: un temporizador que dispare más a menudo
+//!   (o que sume más de la cuenta por tic) va más deprisa y se nota. Cada
+//!   `Avanzar` dura un múltiplo del periodo del fondo (100 ms en Grafito,
+//!   `shell.slint`; `1000 / SPHERE_FPS` en Sebaspi, `paso_de`), porque el
+//!   fondo solo se mueve a saltos de un periodo: cambiar el periodo a otro
+//!   que no divida esos 100 ms o esos `1000 / SPHERE_FPS` ms pide cambiar
+//!   también `paso_de`; uno que los divida y mantenga el ritmo pasa.
 //!
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
 //! por proceso; cada caso usa una ventana nueva. Los casos de proptest corren
@@ -292,7 +296,7 @@ fn cierre_a_la_bandeja_exhaustivo() {
 /// Lo que le pasa a la ventana: tiempo y avisos del sistema.
 #[derive(Clone, Copy, Debug)]
 enum Ev {
-    /// Pasos del reloj del fondo (cada uno es un tic de su temporizador).
+    /// Tiempo en marcha: tantos periodos del temporizador del fondo.
     Avanzar(u8),
     Foco(bool),
     /// Oculta en la bandeja o de vuelta.
@@ -334,6 +338,20 @@ fn avanzar(pasos: u64, step: u64) {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
     for _ in 0..pasos {
         i_slint_backend_testing::testing_backend::mock_elapsed_time(step);
+    }
+}
+
+/// Lo que avanza el reloj simulado de una vez dentro de `avanzar_fino`: poco
+/// para que un temporizador que dispare más a menudo se note.
+const PASO_FINO_MS: u64 = 2;
+
+/// Avanza el reloj simulado `ms` en pasos finos de `PASO_FINO_MS`. Un
+/// temporizador repetido salta como mucho una vez por paso: con pasos gruesos
+/// (el periodo entero) uno más rápido que el debido pasaría por bueno. Así
+/// pasa el tiempo real que dice `ms`, tenga el fondo el periodo que tenga.
+fn avanzar_fino(ms: u64) {
+    for _ in 0..ms / PASO_FINO_MS {
+        i_slint_backend_testing::testing_backend::mock_elapsed_time(PASO_FINO_MS);
     }
 }
 
@@ -412,7 +430,7 @@ fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
             Ev::Avanzar(n) => {
                 let quieta = oculta || sin_foco || tapada;
                 let antes = captura(&ui);
-                avanzar(n as u64, paso);
+                avanzar_fino(n as u64 * paso);
                 prop_assert!(
                     !ui.window().has_active_animations(),
                     "el fondo no debe redibujar en cada vuelta"
@@ -423,7 +441,7 @@ fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
                         "el fondo se movió con la ventana quieta ({ev:?})"
                     );
                 } else {
-                    en_marcha += n as u64;
+                    en_marcha += n as u64 * paso;
                 }
             }
         }
@@ -433,8 +451,8 @@ fn fondo_quieto(style: Style, secuencia: &[Ev]) -> Result<(), TestCaseError> {
     drop(shell);
     drop(ctl);
     prop_assert!(
-        vivo == fondo_quieto_en(style, en_marcha * paso),
-        "tras {en_marcha} pasos en marcha el fondo no va por donde debe"
+        vivo == fondo_quieto_en(style, en_marcha),
+        "tras {en_marcha} ms en marcha el fondo no va por donde debe"
     );
     Ok(())
 }

@@ -204,6 +204,44 @@ proptest! {
         prop_assert_eq!(d, esperado);
     }
 
+    /// El caso central del bug: sesión Wayland sin libwayland-client y con las
+    /// de X11 completas (o con unas pocas menos): se pide forzar X11 solo si
+    /// hay DISPLAY (el que sea) y no falta nada de X11; si no, se dice qué
+    /// falta de Wayland. El caso general casi no llega aquí (1 de cada 512),
+    /// por eso tiene su propia estrategia.
+    #[test]
+    fn solo_falta_libwayland_client(
+        wl_display in variable(&["wayland-0"]),
+        wl_socket in variable(&["3"]),
+        display in variable(&[":0", ":1", "localhost:10.0"]),
+        slint in prop_oneof![
+            Just(None),
+            proptest::sample::select(vec!["", "winit", "winit-software", "femtovg", "skia", "software"])
+                .prop_map(|b| Some(b.to_owned())),
+        ],
+        quita in prop_oneof![
+            3 => Just(vec![]),
+            1 => proptest::sample::subsequence(&X11[..], 1..=3),
+        ],
+    ) {
+        prop_assume!(no_vacia(&wl_display) || no_vacia(&wl_socket));
+        let x = no_vacia(&display);
+        let hay: BTreeSet<&str> = X11.iter().copied().filter(|s| !quita.contains(s)).collect();
+        let var = entorno(vec![
+            ("WAYLAND_DISPLAY", wl_display),
+            ("WAYLAND_SOCKET", wl_socket),
+            ("DISPLAY", display),
+            ("SLINT_BACKEND", slint),
+        ]);
+        let f = faltan_de(&WAYLAND, &hay);
+        let esperado = if f == ["libwayland-client.so.0"] && x && quita.is_empty() {
+            Diagnostico::ForzarX11
+        } else {
+            Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: f }
+        };
+        prop_assert_eq!(diagnosticar(var, |s| hay.contains(s)), esperado);
+    }
+
     /// El error de xlib de winit no dice cuál falta: se vuelve a sondear y
     /// se nombra lo que falta; si no falta nada, no se inventa nada.
     #[test]

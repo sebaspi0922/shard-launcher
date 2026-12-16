@@ -14,13 +14,15 @@
 //! nombre (se midió con `swaymsg -t get_tree` al arreglarlo).
 //!
 //! Lo mismo pasa con el arranque con `--background`: la decisión de ocultar
-//! la ventana está en línea en `main` y no se puede llamar desde un test.
-//! Se lee su condición y se exige que contenga las tres cosas que importan
-//! (`--background`, que no haya asistente de primer arranque y que haya
-//! bandeja en el sistema), unidas con `&&`, y que si no se cumple la ventana
-//! se muestre. Solo se comprueba que están, no que estén bien escritas.
-//! Extraer `start_hidden(background, first_run, tray)` sería un cambio de
-//! producción y ahí sí se podría probar la tabla entera.
+//! la ventana se toma en `main` y no se puede llamar desde un test. Se lee su
+//! condición y se exige que sean exactamente tres términos unidos con `&&`:
+//! `--background`, `!first_run` (sin asistente de primer arranque) y la
+//! bandeja del sistema, sin una negación de más ni de menos. Si la condición
+//! es una llamada a una función con nombre (`start_hidden(args.background,
+//! first_run, tray_host_available)`), se sigue hasta su cuerpo, en `main.rs`
+//! o en `window.rs`, y se sustituyen los parámetros por lo que se le pasa: la
+//! extracción no obliga a reescribir el test. Qué hace la bandeja de verdad se
+//! prueba en `propiedades_bandeja.rs`.
 //!
 //! El `.desktop` del AppImage sale de `tools/release/linux.sh` (no de `app/`,
 //! que desaparece en el plan F7).
@@ -30,6 +32,11 @@ use std::path::Path;
 /// `main.rs`, con finales de línea normalizados.
 fn main_rs() -> String {
     include_str!("../src/main.rs").replace("\r\n", "\n")
+}
+
+/// `window.rs`, con finales de línea normalizados.
+fn window_rs() -> String {
+    include_str!("../src/window.rs").replace("\r\n", "\n")
 }
 
 /// Lo que va entre los paréntesis que abren en `desde` (que apunta justo
@@ -100,6 +107,49 @@ fn cuerpo_del_gancho(main: &str) -> &str {
     &main[f..]
 }
 
+/// Los `with_name` de Wayland y X11 solo se ejecutan en Linux (o en `unix`) y
+/// en los demás sistemas la función devuelve sus atributos tal cual: si no, en
+/// Linux no se pondría ni app_id ni WM_CLASS. `cuerpo` empieza en `fn nombre`.
+fn solo_en_linux(cuerpo: &str) {
+    const CFG: &str = "#[cfg(";
+    let sin_espacios = |t: &str| t.split_whitespace().collect::<String>();
+    let primero = cuerpo
+        .find("with_name(")
+        .expect("la función del gancho no llama a `with_name`");
+    let ini = cuerpo[..primero]
+        .rfind(CFG)
+        .expect("los `with_name` no están bajo ningún `#[cfg(...)]`");
+    let cond = sin_espacios(argumentos(cuerpo, ini + CFG.len()));
+    assert!(
+        cond == "unix" || cond == "target_os=\"linux\"",
+        "los `with_name` están bajo `cfg({cond})` y no bajo `target_os = \"linux\"` (o `unix`): en Linux no se pondría el id"
+    );
+    let no = cuerpo[primero..]
+        .find(CFG)
+        .map(|i| i + primero)
+        .expect("falta la rama `#[cfg(not(...))]` para los otros sistemas");
+    let cond_no = argumentos(cuerpo, no + CFG.len());
+    assert_eq!(
+        sin_espacios(cond_no),
+        format!("not({cond})"),
+        "la rama de los otros sistemas no es la contraria de la de Linux"
+    );
+    // Tras el atributo (`)]`) solo queda el parámetro que se recibe.
+    let tras = cuerpo[no + CFG.len() + cond_no.len()..]
+        .trim_start_matches(')')
+        .trim_start_matches(']')
+        .trim();
+    let param = cuerpo
+        .split_once('(')
+        .and_then(|(_, r)| r.split_once(':'))
+        .map(|(p, _)| p.trim())
+        .expect("la función del gancho no recibe parámetros");
+    assert_eq!(
+        tras, param,
+        "en los otros sistemas la función debe devolver `{param}` sin tocarlo"
+    );
+}
+
 /// El nombre que `main.rs` da a la ventana: lo que reciben las llamadas a
 /// `with_name` (Wayland y X11) de la función del gancho, sea cual sea el
 /// nombre de la función y de la constante, y esté la constante dentro de la
@@ -109,6 +159,7 @@ fn id_de_main() -> String {
     let cuerpo = cuerpo_del_gancho(&main);
     let fin_fn = cuerpo.find("\n}\n").unwrap_or(cuerpo.len());
     let cuerpo = &cuerpo[..fin_fn];
+    solo_en_linux(cuerpo);
 
     // Cada `with_name` recibe el mismo id (una constante o un texto), nunca
     // otro: un `"shard"` suelto dejaría la clase de X11 o el app_id de
@@ -153,10 +204,12 @@ fn id_de_main() -> String {
         Some(literal) => literal.trim_end_matches('"').to_owned(),
         None => {
             let decl = format!("const {id_expr}:");
-            let ini = main
-                .find(&decl)
-                .unwrap_or_else(|| panic!("no hay `{decl}` en main.rs"));
-            let tras_igual = main[ini..]
+            let fuente = [main.clone(), window_rs()]
+                .into_iter()
+                .find(|t| t.contains(&decl))
+                .unwrap_or_else(|| panic!("no hay `{decl}` en main.rs ni en window.rs"));
+            let ini = fuente.find(&decl).unwrap();
+            let tras_igual = fuente[ini..]
                 .split_once("= \"")
                 .unwrap_or_else(|| panic!("`{decl}` no es un texto"))
                 .1;
@@ -272,24 +325,141 @@ fn arranque_oculto() -> (String, String) {
     (condicion, otro)
 }
 
+/// Lo que va entre paréntesis, corchetes o llaves de `texto`, partido por las
+/// comas de primer nivel.
+fn partir_por_comas(texto: &str) -> Vec<String> {
+    let (mut prof, mut cur, mut v) = (0i32, String::new(), Vec::new());
+    for c in texto.chars() {
+        match c {
+            '(' | '[' | '{' => prof += 1,
+            ')' | ']' | '}' => prof -= 1,
+            ',' if prof == 0 => {
+                v.push(std::mem::take(&mut cur).trim().to_owned());
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    if !cur.trim().is_empty() {
+        v.push(cur.trim().to_owned());
+    }
+    v
+}
+
+/// Un término simple de la condición como (¿negado?, nombre): `!first_run` es
+/// (true, "first_run"), `args.background` es (false, "background") y
+/// `shard_ui::window::tray_host_available()` es (false, "tray_host_available").
+/// Cualquier otra cosa (paréntesis, `||`, comparaciones) no es simple.
+fn termino(t: &str) -> (bool, String) {
+    let t = t.trim();
+    let sin_neg = t.trim_start_matches('!').trim_start();
+    let negado = t[..t.len() - sin_neg.len()].matches('!').count() % 2 == 1;
+    let nombre = sin_neg
+        .strip_suffix("()")
+        .unwrap_or(sin_neg)
+        .rsplit(['.', ':'])
+        .next()
+        .unwrap()
+        .trim();
+    assert!(
+        !nombre.is_empty() && nombre.chars().all(|c| c.is_alphanumeric() || c == '_'),
+        "«{t}» no es un término simple (`--background`, `!first_run`, `tray_host_available()`...)"
+    );
+    (negado, nombre.to_owned())
+}
+
+/// El cuerpo y los parámetros de `fn nombre(...) -> bool { cuerpo }`, en
+/// `main.rs` o en `window.rs`.
+fn funcion(nombre: &str) -> (Vec<String>, String) {
+    let decl = format!("fn {nombre}");
+    let fuente = [main_rs(), window_rs()]
+        .into_iter()
+        .find(|t| t.contains(&decl))
+        .unwrap_or_else(|| panic!("la condición llama a `{nombre}` y no hay `{decl}`"));
+    let desde = fuente.find(&decl).unwrap() + decl.len();
+    let abre = fuente[desde..].find('(').expect("fn sin parámetros") + desde + 1;
+    let params = argumentos(&fuente, abre);
+    let nombres = partir_por_comas(params)
+        .iter()
+        .map(|p| p.split(':').next().unwrap().trim().to_owned())
+        .collect();
+    let resto = &fuente[abre + params.len() + 1..];
+    let llave = resto.find('{').expect("fn sin cuerpo") + 1;
+    let mut prof = 1;
+    let mut fin = llave;
+    for (i, c) in resto[llave..].char_indices() {
+        match c {
+            '{' => prof += 1,
+            '}' => {
+                prof -= 1;
+                if prof == 0 {
+                    fin = llave + i;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    (
+        nombres,
+        resto[llave..fin].trim().trim_end_matches(';').to_owned(),
+    )
+}
+
+/// Los términos que unen la condición de arranque oculto, ordenados. Si la
+/// condición es una llamada a una función con nombre, los de su cuerpo con
+/// cada parámetro cambiado por lo que se le pasa.
+fn terminos_de_arranque(condicion: &str) -> Vec<(bool, String)> {
+    let terminos: Vec<&str> = condicion.split("&&").collect();
+    let mut v: Vec<(bool, String)> = match terminos[..] {
+        [llamada] if llamada.trim().ends_with(')') && !llamada.trim().ends_with("()") => {
+            let (cabeza, args) = llamada.trim().split_once('(').unwrap();
+            let args = partir_por_comas(args.strip_suffix(')').unwrap());
+            let nombre = cabeza.rsplit("::").next().unwrap().trim();
+            let (params, cuerpo) = funcion(nombre);
+            assert_eq!(
+                params.len(),
+                args.len(),
+                "`{nombre}` recibe otros argumentos que los de `{llamada}`"
+            );
+            cuerpo
+                .split("&&")
+                .map(|t| {
+                    let (neg, n) = termino(t);
+                    match params.iter().position(|p| *p == n) {
+                        // Un parámetro se cambia por el argumento (si es una
+                        // función que se le pasa, se llama en el cuerpo).
+                        Some(i) => {
+                            let a = args[i].trim_start_matches("||").trim();
+                            let (neg_arg, n_arg) = termino(a);
+                            (neg ^ neg_arg, n_arg)
+                        }
+                        None => (neg, n),
+                    }
+                })
+                .collect()
+        }
+        _ => terminos.iter().map(|t| termino(t)).collect(),
+    };
+    v.sort();
+    v
+}
+
 #[test]
 fn con_background_se_oculta_solo_con_bandeja_y_sin_asistente() {
     let (condicion, otro) = arranque_oculto();
-    assert!(
-        condicion.contains(".background"),
-        "la condición «{condicion}» no mira `--background`: la ventana arrancaría oculta siempre"
-    );
-    assert!(
-        condicion.contains("!first_run"),
-        "la condición «{condicion}» no excluye el asistente de primer arranque: no se vería"
-    );
-    assert!(
-        condicion.contains("tray_host_available()"),
-        "la condición «{condicion}» no exige bandeja en el sistema: sin ella no habría cómo volver"
-    );
-    assert!(
-        !condicion.contains("||"),
-        "la condición «{condicion}» une con `||`: basta una para ocultar"
+    // Exactamente estos tres, con su `!`: una negación de más o de menos (o un
+    // término que falte o sobre) cambia cuándo se oculta.
+    let esperados = vec![
+        (false, "background".to_owned()),
+        (false, "tray_host_available".to_owned()),
+        (true, "first_run".to_owned()),
+    ];
+    assert_eq!(
+        terminos_de_arranque(&condicion),
+        esperados,
+        "la condición «{condicion}» no es `--background` y `!first_run` y bandeja en el sistema, unidas con `&&`"
     );
     assert!(
         otro.contains(".show()"),

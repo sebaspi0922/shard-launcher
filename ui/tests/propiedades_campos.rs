@@ -13,12 +13,15 @@
 //!   seguridad): la UI se escala con la ventana y en el tamaño mínimo
 //!   (960 × 600 lógicos) todo Inicio cabe sin scroll con los datos de
 //!   ejemplo, así que dejarlo sin scroll no cambia nada medible aquí.
-//! - El texto sigue al cursor: se mide dónde queda el texto del campo
-//!   (sin hueco a la derecha, en su sitio con el cursor al principio, con su
-//!   final al borde con el cursor al final), no dónde está el cursor. Un
-//!   `follow` cuya rama izquierda solo actúe al llegar al 0 (cursor oculto
-//!   por la izquierda en mitad del texto) no se detecta: el backend de
-//!   pruebas no dice dónde está el cursor a mitad.
+//! - El texto sigue al cursor: se mide dónde queda el texto del campo (sin
+//!   hueco a la derecha, en su sitio con el cursor al principio, con su final
+//!   al borde con el cursor al final) y dónde queda el cursor: el backend de
+//!   pruebas no lo dice, pero sí el ancho del texto hasta él, que se mide
+//!   antes en el mismo campo tecleando el texto tras un relleno largo (con el
+//!   texto más ancho que el campo, el ancho del `TextInput` es el del texto),
+//!   y tras cada paso el cursor tiene que quedar dentro del recuadro visible.
+//!   Es una medida con 2 px de tolerancia (el cursor mide 1-2 px y el relleno
+//!   resta anchos sin tener en cuenta el kerning).
 //! - El árbol de accesibilidad: «cualquier ruta» son las 6 de la barra
 //!   (Inicio, Instancias, Contenido, Servidores, Skins, Ajustes) y los 4
 //!   diálogos con campos de abajo (más el buscador con texto). No se visitan
@@ -286,17 +289,22 @@ fn texto() -> impl Strategy<Value = String> {
     proptest::collection::vec(car, 0..120).prop_map(|v| v.into_iter().collect())
 }
 
+/// Lo que se admite de error al medir dónde queda el cursor.
+const TOLERANCIA: f32 = 2.0;
+
 /// Con `n` caracteres y el cursor en `cursor`, el TextInput queda donde debe
 /// dentro del recuadro visible [`x0`, `right`]: si cabe, en su sitio; si es
 /// más ancho, nunca más a la derecha de su origen, sin hueco a la derecha, en
 /// su sitio con el cursor al principio y con su final pegado al borde derecho
-/// con el cursor al final.
+/// con el cursor al final. Y el cursor, a `anchos[cursor]` del origen del
+/// texto, queda dentro del recuadro visible.
 fn texto_en_su_sitio(
     input: &ElementHandle,
     x0: f32,
     right: f32,
     n: usize,
     cursor: usize,
+    anchos: &[f32],
     que: &str,
 ) -> Result<(), TestCaseError> {
     let x = input.absolute_position().x;
@@ -324,6 +332,12 @@ fn texto_en_su_sitio(
             "{que}: cursor al principio y el texto en {x} (origen {x0})"
         );
     }
+    // El cursor a la vista, en mitad del texto o donde esté.
+    let cx = x + anchos[cursor];
+    prop_assert!(
+        cx >= x0 - TOLERANCIA && cx <= right + TOLERANCIA,
+        "{que}: el cursor ({cursor} de {n}) queda en {cx}, fuera de la vista [{x0}, {right}]"
+    );
     if cursor == n && n > 0 && ancho > ancho_visible + 1.0 {
         prop_assert!(
             end <= right + 0.5 && end > right - 4.0,
@@ -331,6 +345,47 @@ fn texto_en_su_sitio(
         );
     }
     Ok(())
+}
+
+/// Teclea una letra por tecla sin esperar.
+fn teclear(ui: &MainWindow, texto: &str) {
+    for ch in texto.chars() {
+        let t: slint::SharedString = ch.to_string().into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t });
+    }
+}
+
+/// El ancho del texto hasta cada posición del cursor (`anchos[k]` es el de
+/// los `k` primeros caracteres), medido con el campo vacío y con el foco:
+/// el ancho del `TextInput` solo es el del texto cuando este pasa del campo,
+/// así que se teclea antes un relleno largo y se resta su ancho. Deja el
+/// campo vacío y con el foco.
+fn medir_prefijos(
+    ui: &MainWindow,
+    campo: &ElementHandle,
+    input: &ElementHandle,
+    visible: f32,
+    texto: &str,
+) -> Vec<f32> {
+    let relleno = "M".repeat(200);
+    teclear(ui, &relleno);
+    let base = input.size().width;
+    assert!(
+        base > visible + 100.0,
+        "el relleno ({base}) no pasa del campo ({visible})"
+    );
+    let mut anchos = vec![0.0];
+    for ch in texto.chars() {
+        teclear(ui, &ch.to_string());
+        anchos.push(input.size().width - base);
+    }
+    campo.set_accessible_value("");
+    settle();
+    click(campo);
+    anchos
 }
 
 /// Escribe `texto` y mueve el cursor con las teclas: tras cada paso el texto
@@ -347,9 +402,10 @@ fn campo_sigue_al_cursor(
 ) -> Result<(), TestCaseError> {
     let x0 = input.absolute_position().x;
     let right = |n: usize| campo.absolute_position().x + campo.size().width - margen_der(n);
+    let mut anchos = medir_prefijos(ui, campo, input, right(0) - x0, texto);
     type_text(ui, texto);
     let (mut n, mut cursor) = (texto.chars().count(), texto.chars().count());
-    texto_en_su_sitio(input, x0, right(n), n, cursor, que)?;
+    texto_en_su_sitio(input, x0, right(n), n, cursor, &anchos, que)?;
     for paso in pasos {
         match *paso {
             Tecla::Izquierda(k) => {
@@ -363,6 +419,11 @@ fn campo_sigue_al_cursor(
             Tecla::Retroceso(k) => {
                 key_times(ui, Key::Backspace, k as usize);
                 let quita = (k as usize).min(cursor);
+                // Lo que se borra deja de contar en lo que queda a la derecha.
+                let quitado = anchos[cursor] - anchos[cursor - quita];
+                let resto: Vec<f32> = anchos[cursor + 1..].iter().map(|w| w - quitado).collect();
+                anchos.truncate(cursor - quita + 1);
+                anchos.extend(resto);
                 cursor -= quita;
                 n -= quita;
             }
@@ -373,14 +434,31 @@ fn campo_sigue_al_cursor(
             right(n),
             n,
             cursor,
+            &anchos,
             &format!("{que} tras {paso:?}"),
         )?;
     }
     // Y de punta a punta: al principio todo vuelve a su sitio y al final se ve el final.
     key_times(ui, Key::LeftArrow, n);
-    texto_en_su_sitio(input, x0, right(n), n, 0, &format!("{que} al principio"))?;
+    texto_en_su_sitio(
+        input,
+        x0,
+        right(n),
+        n,
+        0,
+        &anchos,
+        &format!("{que} al principio"),
+    )?;
     key_times(ui, Key::RightArrow, n);
-    texto_en_su_sitio(input, x0, right(n), n, n, &format!("{que} al final"))?;
+    texto_en_su_sitio(
+        input,
+        x0,
+        right(n),
+        n,
+        n,
+        &anchos,
+        &format!("{que} al final"),
+    )?;
     Ok(())
 }
 
