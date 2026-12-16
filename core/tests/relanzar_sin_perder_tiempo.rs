@@ -89,7 +89,7 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     assert_eq!(a.running_games().await.len(), 1);
 
     // Otra instancia con el registro ilegible: `b` no puede reconciliar a la vez todas.
-    write(&a.instance_dir(y).unwrap().join(".last_launch.json"), b"{ no es json");
+    write(a.instance_dir(y).unwrap().join(".last_launch.json"), b"{ no es json");
     assert!(b.reconcile_sessions().await.is_err());
 
     // `b` ve X libre y la relanza.

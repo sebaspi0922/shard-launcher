@@ -181,8 +181,8 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         last_used: None,
     });
     write(
-        &core.paths().accounts_file(),
-        &serde_json::to_vec_pretty(&cuentas).unwrap(),
+        core.paths().accounts_file(),
+        serde_json::to_vec_pretty(&cuentas).unwrap(),
     );
 
     // Versión vanilla ya instalada, sin librerías ni assets que bajar.
@@ -192,16 +192,16 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
     let sha1_indice = hex::encode(<sha1::Sha1 as sha1::Digest>::digest(&indice));
     let url = "http://sin-red.invalid/x";
     write(
-        &core.paths().assets_dir().join("indexes/falso.json"),
+        core.paths().assets_dir().join("indexes/falso.json"),
         &indice,
     );
     write(
-        &core.paths().versions_dir().join("falso/falso.jar"),
+        core.paths().versions_dir().join("falso/falso.jar"),
         cliente,
     );
     write(
-        &core.paths().versions_dir().join("falso/falso.json"),
-        &serde_json::to_vec(&json!({
+        core.paths().versions_dir().join("falso/falso.json"),
+        serde_json::to_vec(&json!({
             "id": "falso",
             "mainClass": "net.minecraft.client.main.Main",
             "minecraftArguments": "--username ${auth_player_name} --accessToken ${auth_access_token}",

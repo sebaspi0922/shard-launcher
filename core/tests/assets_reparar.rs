@@ -28,23 +28,23 @@ async fn preparar(dir: &Path) -> Core {
     .await
     .unwrap();
     let paths = core.paths();
-    write(&paths.versions_dir().join("viejo/viejo.jar"), CLIENTE);
+    write(paths.versions_dir().join("viejo/viejo.jar"), CLIENTE);
     let hash = sha1_hex(SONIDO);
-    write(&paths.assets_dir().join("objects").join(&hash[..2]).join(&hash), SONIDO);
+    write(paths.assets_dir().join("objects").join(&hash[..2]).join(&hash), SONIDO);
     let index = serde_json::to_vec(&json!({
         "virtual": true,
         "map_to_resources": true,
         "objects": { "sound/a.ogg": { "hash": hash, "size": SONIDO.len() } }
     }))
     .unwrap();
-    write(&paths.assets_dir().join("indexes/legacy.json"), &index);
+    write(paths.assets_dir().join("indexes/legacy.json"), &index);
     let version = json!({
         "id": "viejo",
         "downloads": { "client": { "url": URL, "sha1": sha1_hex(CLIENTE), "size": CLIENTE.len() } },
         "assetIndex": { "id": "legacy", "url": URL, "sha1": sha1_hex(&index), "size": index.len() },
         "libraries": []
     });
-    write(&paths.versions_dir().join("viejo/viejo.json"), &serde_json::to_vec(&version).unwrap());
+    write(paths.versions_dir().join("viejo/viejo.json"), serde_json::to_vec(&version).unwrap());
     core
 }
 

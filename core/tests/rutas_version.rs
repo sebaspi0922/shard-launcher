@@ -129,10 +129,10 @@ fn instalar(id: &str, asset_id: &str) -> Resultado {
 
     // Base: cliente, una librería y un índice de assets `virtual`.
     let hash = sha1_hex(SONIDO);
-    write(&paths.versions_dir().join("1.0-base/1.0-base.jar"), CLIENTE);
-    write(&paths.libraries_dir().join("org/t/a/1/a-1.jar"), b"aaa");
+    write(paths.versions_dir().join("1.0-base/1.0-base.jar"), CLIENTE);
+    write(paths.libraries_dir().join("org/t/a/1/a-1.jar"), b"aaa");
     write(
-        &paths
+        paths
             .assets_dir()
             .join("objects")
             .join(&hash[..2])
@@ -168,28 +168,28 @@ fn instalar(id: &str, asset_id: &str) -> Resultado {
         ]
     });
     write(
-        &paths.versions_dir().join("1.0-base/1.0-base.json"),
-        &serde_json::to_vec(&base).unwrap(),
+        paths.versions_dir().join("1.0-base/1.0-base.json"),
+        serde_json::to_vec(&base).unwrap(),
     );
     // El perfil importado se copia tal cual a `versions/hijo/`, sin pasar por
     // `save_version_json`.
     let hijo = json!({ "id": id, "inheritsFrom": "1.0-base" });
     write(
-        &paths.versions_dir().join("hijo/hijo.json"),
-        &serde_json::to_vec(&hijo).unwrap(),
+        paths.versions_dir().join("hijo/hijo.json"),
+        serde_json::to_vec(&hijo).unwrap(),
     );
 
     // Otra versión ya instalada, con su cliente y sus natives.
     write(
-        &paths.versions_dir().join("1.0-otra/1.0-otra.jar"),
+        paths.versions_dir().join("1.0-otra/1.0-otra.jar"),
         b"jar de otra version",
     );
     write(
-        &paths.versions_dir().join("1.0-otra/1.0-otra.json"),
-        &serde_json::to_vec(&json!({ "id": "1.0-otra", "mainClass": "otra" })).unwrap(),
+        paths.versions_dir().join("1.0-otra/1.0-otra.json"),
+        serde_json::to_vec(&json!({ "id": "1.0-otra", "mainClass": "otra" })).unwrap(),
     );
     write(
-        &paths.natives_dir().join("1.0-otra/lwjgl.so"),
+        paths.natives_dir().join("1.0-otra/lwjgl.so"),
         b"natives de otra",
     );
     let otra = |datos: &Path| {
