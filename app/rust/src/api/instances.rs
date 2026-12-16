@@ -205,6 +205,8 @@ pub async fn change_instance_version(
         }
         let i = core
             .update_instance(&id, |i| {
+                // Los campos de `game` que esta versión no conoce se quedan (los escribió una Shard más nueva).
+                let extra = std::mem::take(&mut i.game.extra);
                 i.game = GameVersion {
                     mc,
                     loader: kind,
@@ -213,7 +215,7 @@ pub async fn change_instance_version(
                     } else {
                         loader_version
                     },
-                    extra: Default::default(),
+                    extra,
                 };
             })
             .await?;
