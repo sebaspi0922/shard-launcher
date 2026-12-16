@@ -77,6 +77,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Descargas simultáneas permitidas: el mismo rango que la CLI y la UI.
+    pub const DESCARGAS_SIMULTANEAS: std::ops::RangeInclusive<usize> = 1..=64;
+
+    /// Acota los números que llegan de un `settings.json` editado a mano. Un
+    /// `max_concurrent_downloads` enorme haría entrar en pánico a `Semaphore::new`.
+    pub fn normalizado(mut self) -> Self {
+        let r = Self::DESCARGAS_SIMULTANEAS;
+        self.max_concurrent_downloads = self.max_concurrent_downloads.clamp(*r.start(), *r.end());
+        self
+    }
+
     /// Client id de Microsoft efectivo: variable de entorno, ajuste o el de
     /// compilación. Lo consulta la pantalla de ajustes para saber si hay uno.
     pub fn effective_msa_client_id(&self) -> Option<String> {
