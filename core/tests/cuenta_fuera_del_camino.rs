@@ -510,9 +510,11 @@ async fn con_la_sesion_caducada_no_se_descarga_nada() {
         })))
         .mount(&server)
         .await;
+    // Comprobar la sesión tarda: si la descarga fuera a la vez, en ese rato
+    // pediría el cliente (con 0,5 s no llegaba a pedirlo en debug).
     Mock::given(method("POST"))
         .and(path("/authserver/validate"))
-        .respond_with(ResponseTemplate::new(403))
+        .respond_with(ResponseTemplate::new(403).set_delay(Duration::from_secs(4)))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
