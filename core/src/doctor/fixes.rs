@@ -5,7 +5,7 @@ use std::path::Component;
 use serde::{Deserialize, Serialize};
 
 use crate::backup::BackupEntry;
-use crate::content::Content;
+use crate::content::{Content, disabled_path};
 use crate::launcher::Core;
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
@@ -249,7 +249,7 @@ impl Core {
                         "el mod {name} no existe en esta instancia"
                     )));
                 }
-                let to = game_dir.join("mods").join(format!("{name}.disabled"));
+                let to = disabled_path(&from);
                 if tokio::fs::try_exists(&to).await.unwrap_or(false) {
                     return Err(Error::InvalidInput(format!("ya existe {name}.disabled")));
                 }

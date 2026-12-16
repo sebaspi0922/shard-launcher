@@ -111,7 +111,12 @@ pub(crate) fn disk_path(
 
 /// Entrada de la carpeta: ¿es contenido? Devuelve el nombre base y si está activo.
 /// `off`: la carpeta es `datapacks/.disabled/` y todo lo que hay está desactivado.
-fn classify(kind: ContentKind, name: &str, is_dir: bool, off: bool) -> Option<(String, bool)> {
+pub(super) fn classify(
+    kind: ContentKind,
+    name: &str,
+    is_dir: bool,
+    off: bool,
+) -> Option<(String, bool)> {
     if name.starts_with('.') || name.ends_with(".part") {
         return None;
     }

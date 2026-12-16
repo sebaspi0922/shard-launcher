@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::metadata::{JarMeta, ModMeta};
 use super::resolve::read_mods_dir;
 use super::{Category, Diagnosis, FixAction, Severity, list_mods};
+use crate::content::disabled_path;
 use crate::events::Event;
 use crate::fsutil::{blocking, read_json, write_atomic, write_json};
 use crate::launch::LaunchOptions;
@@ -389,7 +390,7 @@ async fn set_enabled(
 ) -> Result<()> {
     for f in universe {
         let on = mods_dir.join(f);
-        let off = mods_dir.join(format!("{f}.disabled"));
+        let off = disabled_path(&on);
         let (from, to) = if enabled.contains(f) {
             (&off, &on)
         } else {
@@ -764,6 +765,8 @@ fn outcome_diagnosis(outcome: &BisectOutcome) -> Option<Diagnosis> {
     }
 }
 
+#[cfg(test)]
+mod ida_y_vuelta;
 #[cfg(test)]
 mod props;
 #[cfg(test)]

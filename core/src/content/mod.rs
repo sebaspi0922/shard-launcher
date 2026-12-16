@@ -8,6 +8,7 @@ mod hashes;
 mod icons;
 mod install;
 mod manage;
+pub(crate) use manage::disabled_path;
 pub mod modpack;
 pub mod modrinth;
 pub mod types;
