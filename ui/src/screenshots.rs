@@ -9,13 +9,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lcore::world::ScreenshotInfo;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
@@ -391,6 +391,9 @@ const THUMB_MAGIC: &[u8; 4] = b"SHT2";
 const THUMB_HEADER: usize = 16;
 /// Tope de píxeles que se acepta al leer una miniatura guardada.
 const THUMB_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Desde cuándo un `.tmp-` sin renombrar se da por una escritura cortada
+/// (la app se cerró o la mataron al guardar) y [`ThumbCache::keep_only`] lo borra.
+const TMP_VIEJO: Duration = Duration::from_secs(10 * 60);
 
 fn prefix(file: &str) -> String {
     format!("{:016x}-", crate::media::fnv64(file))
@@ -473,23 +476,36 @@ impl ThumbCache {
     /// Guarda la miniatura `px` de la captura `path` como `entry`, salvo que
     /// la captura ya no esté o haya cambiado desde que se decodificó: así una
     /// escritura diferida no vuelve a crear lo que `forget` o `forget_instance`
-    /// acaban de borrar. La comprobación y la escritura van bajo [`BORRADO`],
-    /// que también toman los borrados, y no se pueden cruzar.
+    /// acaban de borrar. Cada comprobación y la escritura que le sigue van
+    /// bajo [`BORRADO`], que también toman los borrados, y no se pueden cruzar.
+    ///
+    /// Antes de codificar el PNG (lo que cuesta CPU) se comprueba que hay algo
+    /// que guardar y dónde: que la captura sigue igual y que se puede crear
+    /// un archivo en la carpeta. Si no, no se codifica nada.
     fn write(&self, path: &Path, max_width: u32, entry: &Path, px: &Pixels) -> std::io::Result<()> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let data = Self::encode(px).map_err(std::io::Error::other)?;
-        let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
-        if self.entry(path, max_width).as_deref() != Some(entry) {
-            return Ok(());
-        }
-        fs::create_dir_all(&self.dir)?;
-        // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
         let tmp = self.dir.join(format!(".tmp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let r = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, entry));
-        if r.is_err() {
+        let vigente = || self.entry(path, max_width).as_deref() == Some(entry);
+        {
+            let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+            if !vigente() {
+                return Ok(());
+            }
+            fs::create_dir_all(&self.dir)?;
+            File::create(&tmp)?;
+        }
+        let r = Self::encode(px).map_err(std::io::Error::other).and_then(|data| {
+            let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+            if !vigente() {
+                return Ok(false);
+            }
+            // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
+            fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, entry)).map(|()| true)
+        });
+        if !matches!(r, Ok(true)) {
             let _ = fs::remove_file(&tmp);
         }
-        r
+        r.map(drop)
     }
 
     /// Borra las miniaturas de la captura `file` (todas sus versiones).
@@ -517,8 +533,13 @@ impl ThumbCache {
         for e in rd.flatten() {
             let name = e.file_name();
             let Some(name) = name.to_str() else { continue };
-            // Los `.tmp` de otra escritura en curso se respetan.
+            // Los `.tmp` de una escritura en curso (dura milisegundos) se
+            // respetan; los que dejó una cortada, no.
             if name.starts_with(".tmp-") {
+                let vieja = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > TMP_VIEJO);
+                if vieja {
+                    let _ = fs::remove_file(e.path());
+                }
                 continue;
             }
             let Some(pre) = name.get(..17).filter(|p| keep.contains(*p)) else {

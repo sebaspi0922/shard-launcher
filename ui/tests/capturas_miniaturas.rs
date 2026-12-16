@@ -247,6 +247,50 @@ fn al_listar_queda_la_ultima_miniatura_de_cada_captura() {
 }
 
 #[test]
+fn al_listar_se_borran_los_tmp_de_una_escritura_cortada_y_no_los_recientes() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("cache");
+    fs::create_dir_all(&cache_dir).unwrap();
+    let cache = ThumbCache::new(cache_dir.clone());
+    // Una escritura cortada (la app se cerró al guardar) de hace una hora y
+    // otra en curso ahora mismo.
+    let (vieja, reciente) = (cache_dir.join(".tmp-999999-0"), cache_dir.join(".tmp-999999-1"));
+    fs::write(&vieja, b"a medias").unwrap();
+    fs::write(&reciente, b"a medias").unwrap();
+    poner_fecha(&vieja, SystemTime::now() - Duration::from_secs(3600));
+
+    cache.keep_only(&[]);
+
+    assert!(!vieja.exists(), "el .tmp de una escritura cortada se queda");
+    assert!(reciente.exists(), "se borró el .tmp de una escritura en curso");
+}
+
+/// Con la carpeta sin permiso de escritura se devuelve la miniatura igual,
+/// no se guarda nada y no quedan restos. (Como administrador la carpeta sí
+/// se puede escribir: entonces se guarda y el test no comprueba más.)
+#[cfg(unix)]
+#[test]
+fn con_la_carpeta_de_solo_lectura_la_miniatura_se_ve_y_no_quedan_restos() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cache_dir = dir.path().join("cache");
+    fs::create_dir_all(&cache_dir).unwrap();
+    let cap = dir.path().join("a.png");
+    png(&cap, 900, 600, 5);
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let escribible = fs::write(cache_dir.join(".prueba"), b"").is_ok();
+
+    let con = thumbnail(Some(&ThumbCache::new(cache_dir.clone())), &cap, THUMB_WIDTH);
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(bytes(&con.unwrap()), bytes(&decode(&cap, THUMB_WIDTH).unwrap()));
+    sin_restos(&cache_dir);
+    if !escribible {
+        assert!(entradas(&cache_dir).is_empty());
+    }
+}
+
+#[test]
 fn una_miniatura_danada_se_rehace() {
     let dir = tempfile::tempdir().unwrap();
     let cap = dir.path().join("a.png");
@@ -649,25 +693,18 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// Cuántas se retienen a la vez: no más que turnos hay (una por núcleo), o
-/// las retenidas dejarían sin turno a las demás.
-fn retenidas() -> usize {
-    std::thread::available_parallelism().map_or(1, usize::from).min(3)
-}
-
 #[test]
 fn una_captura_borrada_con_la_miniatura_en_cola_no_la_recupera() {
     let dir = tempfile::tempdir().unwrap();
     let cache_dir = dir.path().join("cache");
     let cache = Arc::new(ThumbCache::new(cache_dir.clone()));
     let rt = runtime();
-    let borradas: Vec<_> = (0..retenidas())
-        .map(|i| {
-            let p = dir.path().join(format!("borrada{i}.png"));
-            png(&p, 650, 100, i as u8);
-            p
-        })
-        .collect();
+    // Una sola retenida: cada una se queda con un turno del semáforo global
+    // hasta que se abre la puerta, y con varias, dos tests a la vez en una
+    // máquina de pocos núcleos se podían quitar los turnos y colgarse.
+    let borrada = dir.path().join("borrada.png");
+    png(&borrada, 650, 100, 1);
+    let borradas = [borrada];
     let queda = dir.path().join("queda.png");
     png(&queda, 650, 100, 9);
 
@@ -710,13 +747,11 @@ fn una_instancia_borrada_con_miniaturas_en_cola_no_recupera_su_carpeta() {
             .join("screenshots")
     };
     let rt = runtime();
-    let mut capturas = Vec::new();
-    for i in 0..retenidas() {
-        fs::create_dir_all(juego("uno")).unwrap();
-        let p = juego("uno").join(format!("{i}.png"));
-        png(&p, 650, 100, i as u8);
-        capturas.push(p);
-    }
+    // Una sola retenida (ver el test anterior).
+    fs::create_dir_all(juego("uno")).unwrap();
+    let uno = juego("uno").join("0.png");
+    png(&uno, 650, 100, 1);
+    let capturas = [uno];
     fs::create_dir_all(juego("dos")).unwrap();
     let otra = juego("dos").join("a.png");
     png(&otra, 650, 100, 9);
