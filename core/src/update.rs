@@ -526,6 +526,8 @@ fn make_executable(path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+mod cancelar;
+#[cfg(test)]
 mod props;
 
 #[cfg(test)]
