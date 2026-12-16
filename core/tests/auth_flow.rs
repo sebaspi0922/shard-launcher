@@ -137,7 +137,7 @@ async fn sisu_lanza_con_launch_session_y_guarda_solo_en_el_keyring() {
 }
 
 #[tokio::test]
-async fn sesion_del_antiguo_client_id_pide_relogin_sin_borrar_la_cuenta() {
+async fn cuenta_con_solo_secretos_viejos_pide_relogin_sin_borrar_la_cuenta() {
     let env = env().await;
     insert_account(&env, msa_account("Jugador")).await;
     env.secrets.set("shard.msa", UUID, "PRISM_REFRESH").unwrap();
@@ -154,11 +154,11 @@ async fn sesion_del_antiguo_client_id_pide_relogin_sin_borrar_la_cuenta() {
         env.core.refresh_account(UUID).await.unwrap_err(),
     ] {
         assert!(
-            matches!(error, Error::Auth(AuthError::LegacyMsaSession)),
+            matches!(error, Error::Auth(AuthError::RefreshTokenMissing)),
             "{error:?}"
         );
-        assert_eq!(error.kind(), "auth_session_expired");
-        assert!(error.to_string().contains("vuelve a iniciar sesión"));
+        assert_eq!(error.kind(), "auth_refresh_token_missing");
+        assert!(error.to_string().contains("inicia sesión de nuevo"));
     }
     assert_eq!(env.core.accounts().await.unwrap().accounts.len(), 1);
     assert_eq!(
