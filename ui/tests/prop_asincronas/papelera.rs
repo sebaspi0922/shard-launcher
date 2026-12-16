@@ -141,16 +141,14 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                             snapshot: disk.clone(),
                         });
                     }
-                    // El núcleo borra y recupera al recibir el encargo, antes de
-                    // contestar.
+                    // El núcleo borra al recibir el encargo, antes de contestar.
                     Ask::Purge { ref ids } => {
                         disk.retain(|x| !ids.contains(x));
                         acks.push(a);
                     }
-                    Ask::Restore { ref id } => {
-                        disk.retain(|x| x != id);
-                        acks.push(a);
-                    }
+                    // Una recuperación que falla no toca el disco: solo se
+                    // aplica al contestar bien.
+                    Ask::Restore { .. } => acks.push(a),
                 }
             }
         };
@@ -230,11 +228,16 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                     } else {
                         Err(comun::failure("io"))
                     }),
-                    Ask::Restore { id } => trash.restored(if ok {
-                        Ok(("pruebas-viejas".into(), id))
-                    } else {
-                        Err(comun::failure("io"))
-                    }),
+                    Ask::Restore { id } => {
+                        if ok {
+                            disk.retain(|x| *x != id);
+                        }
+                        trash.restored(if ok {
+                            Ok(("pruebas-viejas".into(), id))
+                        } else {
+                            Err(comun::failure("io"))
+                        })
+                    }
                     Ask::List { .. } => unreachable!(),
                 }
             }

@@ -230,6 +230,11 @@ impl Trash {
                 if same_session {
                     self.close();
                     self.shell.open_instance(&id, None);
+                } else if self.is_open() {
+                    // Otra apertura: su lectura pudo ser anterior a la
+                    // recuperación y aún mostrar la instancia.
+                    self.request_list();
+                    self.refresh();
                 }
             }
             Err(f) => {
