@@ -397,12 +397,7 @@ mod tests {
 
     #[test]
     fn lo_mal_formado_lo_decide_fastnbt() {
-        for bad in [
-            &[][..],
-            &[0x0a, 0],
-            &[0x0a, 0, 0, 0x07, 0, 0, 0xff, 0xff, 0xff, 0xff],
-            &[0x0d, 0, 0],
-        ] {
+        for bad in [&[][..], &[0x0a, 0], &[0x0a, 0, 0, 0x07, 0, 0, 0xff, 0xff, 0xff, 0xff], &[0x0d, 0, 0]] {
             assert!(check(bad).is_ok(), "{bad:?}");
         }
         assert!(check(&[0x0a, 0, 0, 0x09, 0, 0, 0, 0, 0, 0, 0, 0]).is_ok());

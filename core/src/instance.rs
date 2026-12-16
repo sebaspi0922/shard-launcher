@@ -238,10 +238,7 @@ fn sin_mayusculas(id: &str) -> String {
 pub fn case_conflicts(instances: &[Instance]) -> Vec<Vec<String>> {
     let mut grupos: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for i in instances {
-        grupos
-            .entry(sin_mayusculas(&i.id))
-            .or_default()
-            .push(i.id.clone());
+        grupos.entry(sin_mayusculas(&i.id)).or_default().push(i.id.clone());
     }
     let mut out: Vec<Vec<String>> = grupos
         .into_values()
@@ -957,9 +954,7 @@ fn reservar_y_mover(from: &Path, to: &Path) -> std::io::Result<()> {
     // se prueba otra vez, con unas esperas cortas. Si en ese hueco otro la reserva, el `rename`
     // choca y se pasa al siguiente id.
     #[cfg(windows)]
-    if r.as_ref()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
-    {
+    if r.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
         std::fs::remove_dir(to)?;
         let mut r = std::fs::rename(from, to);
         for ms in [50, 100, 200, 400, 800] {
@@ -1362,11 +1357,7 @@ mod tests {
         core.delete_instance(&reciente.id).await.unwrap();
         // Se borró hace más de 30 días: la fecha va en el nombre de la carpeta.
         let trash = core.paths().trash_dir();
-        let caducada = trash.join(format!(
-            "{}__{}",
-            vieja.id,
-            now_secs() - TRASH_RETENTION_SECS
-        ));
+        let caducada = trash.join(format!("{}__{}", vieja.id, now_secs() - TRASH_RETENTION_SECS));
         std::fs::rename(trash.join(&t.trash_id), &caducada).unwrap();
 
         assert_eq!(core.purge_expired_trash().await.unwrap(), 1);
@@ -1389,23 +1380,11 @@ mod tests {
         std::fs::write(backups.join("backup-1.zip"), "zip").unwrap();
 
         let t = core.delete_instance(&a.id).await.unwrap();
-        assert!(
-            core.paths()
-                .trash_dir()
-                .join(&t.trash_id)
-                .join(".backups/backup-1.zip")
-                .exists()
-        );
+        assert!(core.paths().trash_dir().join(&t.trash_id).join(".backups/backup-1.zip").exists());
         let r = core.restore_instance(&t.trash_id).await.unwrap();
         assert_eq!(r.id, a.id);
-        assert_eq!(
-            std::fs::read_to_string(game.join("options.txt")).unwrap(),
-            "fov:90"
-        );
-        assert_eq!(
-            std::fs::read_to_string(backups.join("backup-1.zip")).unwrap(),
-            "zip"
-        );
+        assert_eq!(std::fs::read_to_string(game.join("options.txt")).unwrap(), "fov:90");
+        assert_eq!(std::fs::read_to_string(backups.join("backup-1.zip")).unwrap(), "zip");
         assert!(!core.instance_dir(&a.id).unwrap().join(".backups").exists());
         assert!(core.list_trash().await.unwrap().is_empty());
         assert_eq!(core.get_instance(&a.id).await.unwrap().id, a.id);
@@ -1428,18 +1407,9 @@ mod tests {
 
         let r = core.restore_instance(&t.trash_id).await.unwrap();
         assert_eq!(r.id, "hardcore-2");
-        assert_eq!(
-            core.get_instance("hardcore-2").await.unwrap().id,
-            "hardcore-2"
-        );
-        assert_eq!(
-            std::fs::read_to_string(backups.join("hardcore-2/viejo.zip")).unwrap(),
-            "viejo"
-        );
-        assert_eq!(
-            std::fs::read_to_string(backups.join("hardcore/nuevo.zip")).unwrap(),
-            "nuevo"
-        );
+        assert_eq!(core.get_instance("hardcore-2").await.unwrap().id, "hardcore-2");
+        assert_eq!(std::fs::read_to_string(backups.join("hardcore-2/viejo.zip")).unwrap(), "viejo");
+        assert_eq!(std::fs::read_to_string(backups.join("hardcore/nuevo.zip")).unwrap(), "nuevo");
         assert!(!backups.join("hardcore/viejo.zip").exists());
     }
 
@@ -1764,22 +1734,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = nueva(&core, "Rapida").await;
-        std::fs::write(
-            core.instance_game_dir(&a.id).unwrap().join("mundo.dat"),
-            "1",
-        )
-        .unwrap();
+        std::fs::write(core.instance_game_dir(&a.id).unwrap().join("mundo.dat"), "1").unwrap();
         let t = core.delete_instance(&a.id).await.unwrap();
         core.restore_instance(&t.trash_id).await.unwrap();
         let t2 = core.delete_instance(&a.id).await.unwrap();
         let papelera = core.list_trash().await.unwrap();
         assert_eq!(papelera.len(), 1);
         assert_eq!(papelera[0].trash_id, t2.trash_id);
-        let dat = core
-            .paths()
-            .trash_dir()
-            .join(&t2.trash_id)
-            .join("game/mundo.dat");
+        let dat = core.paths().trash_dir().join(&t2.trash_id).join("game/mundo.dat");
         assert_eq!(std::fs::read_to_string(dat).unwrap(), "1");
     }
 
@@ -1788,11 +1750,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = nueva(&core, "Doble").await;
-        std::fs::write(
-            core.instance_game_dir(&a.id).unwrap().join("mundo.dat"),
-            "primera",
-        )
-        .unwrap();
+        std::fs::write(core.instance_game_dir(&a.id).unwrap().join("mundo.dat"), "primera").unwrap();
         core.delete_instance(&a.id).await.unwrap();
         // Ocupa en la papelera los nombres de los próximos segundos para que el choque
         // sea seguro aunque el reloj avance durante el test.
@@ -1807,11 +1765,7 @@ mod tests {
         }
         let b = nueva(&core, "Doble").await;
         assert_eq!(b.id, a.id);
-        std::fs::write(
-            core.instance_game_dir(&b.id).unwrap().join("mundo.dat"),
-            "segunda",
-        )
-        .unwrap();
+        std::fs::write(core.instance_game_dir(&b.id).unwrap().join("mundo.dat"), "segunda").unwrap();
 
         let t = core.delete_instance(&b.id).await.unwrap();
         let dat = trash.join(&t.trash_id).join("game/mundo.dat");
@@ -1821,9 +1775,7 @@ mod tests {
             .await
             .unwrap()
             .iter()
-            .map(|t| {
-                std::fs::read_to_string(trash.join(&t.trash_id).join("game/mundo.dat")).unwrap()
-            })
+            .map(|t| std::fs::read_to_string(trash.join(&t.trash_id).join("game/mundo.dat")).unwrap())
             .collect();
         datos.sort();
         assert_eq!(datos, ["primera", "segunda"]);
@@ -1845,11 +1797,7 @@ mod tests {
         std::fs::create_dir_all(&trash).unwrap();
         // Sin permiso de paso no se puede comprobar si un nombre está libre.
         std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let r = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            core.delete_instance(&a.id),
-        )
-        .await;
+        let r = tokio::time::timeout(std::time::Duration::from_secs(5), core.delete_instance(&a.id)).await;
         std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(r.expect("delete_instance se colgó").is_err());
         // La instancia sigue donde estaba.
@@ -1866,11 +1814,7 @@ mod tests {
         std::fs::create_dir_all(&instances).unwrap();
         // Sin permiso de paso no se puede comprobar si un id está libre.
         std::fs::set_permissions(&instances, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let r = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            core.unique_instance_id("Bloqueada"),
-        )
-        .await;
+        let r = tokio::time::timeout(std::time::Duration::from_secs(5), core.unique_instance_id("Bloqueada")).await;
         std::fs::set_permissions(&instances, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(r.expect("unique_instance_id se colgó").is_err());
     }
@@ -2167,14 +2111,8 @@ mod tests {
             .update_instance("survival-copia", |i| i.name = "Copia".into())
             .await
             .unwrap();
-        assert_eq!(
-            (u.id.as_str(), u.name.as_str()),
-            ("survival-copia", "Copia")
-        );
-        assert_eq!(
-            core.get_instance("survival").await.unwrap().name,
-            "Survival"
-        );
+        assert_eq!((u.id.as_str(), u.name.as_str()), ("survival-copia", "Copia"));
+        assert_eq!(core.get_instance("survival").await.unwrap().name, "Survival");
         let json = std::fs::read_to_string(instances.join("survival-copia/instance.json")).unwrap();
         let json: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(json["id"], "survival-copia");
@@ -2583,11 +2521,7 @@ mod tests {
         ]);
         let borde = prop::sample::select(vec!["", " ", "-", "  ", "--", "_", "!", ".", " - "]);
         (base, borde.clone(), borde, any::<bool>()).prop_map(|(b, a, d, mayus)| {
-            let b = if mayus {
-                b.to_uppercase()
-            } else {
-                b.to_owned()
-            };
+            let b = if mayus { b.to_uppercase() } else { b.to_owned() };
             format!("{a}{b}{d}")
         })
     }

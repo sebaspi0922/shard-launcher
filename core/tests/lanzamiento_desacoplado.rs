@@ -195,7 +195,10 @@ async fn la_salida_del_juego_llega_al_log_sin_el_token(token: &str) {
         core.paths().assets_dir().join("indexes/falso.json"),
         &indice,
     );
-    write(core.paths().versions_dir().join("falso/falso.jar"), cliente);
+    write(
+        core.paths().versions_dir().join("falso/falso.jar"),
+        cliente,
+    );
     write(
         core.paths().versions_dir().join("falso/falso.json"),
         serde_json::to_vec(&json!({

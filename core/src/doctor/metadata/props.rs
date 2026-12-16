@@ -11,14 +11,7 @@ use super::*;
 use crate::proptest_util::{config, json_object_with, json_value, weird_string};
 
 const FABRIC_KEYS: &[&str] = &[
-    "id",
-    "version",
-    "name",
-    "provides",
-    "depends",
-    "breaks",
-    "conflicts",
-    "jars",
+    "id", "version", "name", "provides", "depends", "breaks", "conflicts", "jars",
 ];
 const QUILT_KEYS: &[&str] = &[
     "id", "version", "metadata", "provides", "depends", "breaks", "jars",
@@ -43,20 +36,8 @@ fn mods_toml() -> impl Strategy<Value = String> {
         Just("1979-05-27T07:32:00Z".to_owned()),
     ];
     (
-        prop::collection::vec(
-            (
-                prop::sample::select(&["modId", "version", "displayName"][..]),
-                value.clone(),
-            ),
-            0..4,
-        ),
-        prop::collection::vec(
-            (
-                prop::sample::select(&["modId", "versionRange", "type", "side", "mandatory"][..]),
-                value,
-            ),
-            0..6,
-        ),
+        prop::collection::vec((prop::sample::select(&["modId", "version", "displayName"][..]), value.clone()), 0..4),
+        prop::collection::vec((prop::sample::select(&["modId", "versionRange", "type", "side", "mandatory"][..]), value), 0..6),
         weird_string(),
     )
         .prop_map(|(m, d, id)| {
@@ -182,9 +163,7 @@ fn copy(file: &str, version: &str) -> JarMeta {
     read_archive(
         Cursor::new(jar(&[(
             "fabric.mod.json",
-            json!({"id": "m", "version": version})
-                .to_string()
-                .as_bytes(),
+            json!({"id": "m", "version": version}).to_string().as_bytes(),
         )])),
         file,
         true,
@@ -195,11 +174,7 @@ fn copy(file: &str, version: &str) -> JarMeta {
 fn duplicados_con_una_version_ilegible() {
     // La ilegible se comparaba por nombre de archivo y las otras por versión:
     // el orden no era total y se proponía quitar la copia más nueva.
-    let jars = [
-        copy("a.jar", "0.16.0"),
-        copy("b.jar", "rara"),
-        copy("c.jar", "0.15.0"),
-    ];
+    let jars = [copy("a.jar", "0.16.0"), copy("b.jar", "rara"), copy("c.jar", "0.15.0")];
     let ds = check(&jars, &target("1.20.1"), &[]);
     assert_eq!(
         ds[0].fix,

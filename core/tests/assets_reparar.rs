@@ -30,14 +30,7 @@ async fn preparar(dir: &Path) -> Core {
     let paths = core.paths();
     write(paths.versions_dir().join("viejo/viejo.jar"), CLIENTE);
     let hash = sha1_hex(SONIDO);
-    write(
-        paths
-            .assets_dir()
-            .join("objects")
-            .join(&hash[..2])
-            .join(&hash),
-        SONIDO,
-    );
+    write(paths.assets_dir().join("objects").join(&hash[..2]).join(&hash), SONIDO);
     let index = serde_json::to_vec(&json!({
         "virtual": true,
         "map_to_resources": true,
@@ -51,10 +44,7 @@ async fn preparar(dir: &Path) -> Core {
         "assetIndex": { "id": "legacy", "url": URL, "sha1": sha1_hex(&index), "size": index.len() },
         "libraries": []
     });
-    write(
-        paths.versions_dir().join("viejo/viejo.json"),
-        serde_json::to_vec(&version).unwrap(),
-    );
+    write(paths.versions_dir().join("viejo/viejo.json"), serde_json::to_vec(&version).unwrap());
     core
 }
 
@@ -96,17 +86,13 @@ async fn arranque_normal_rehace_virtual_y_respeta_resources() {
     write(&resources_copy, b"mi sonido de mod");
 
     let installed = core.install_version("viejo", Verify::Size).await.unwrap();
-    core.map_assets_to_resources(&installed.assets, &game)
-        .await
-        .unwrap();
+    core.map_assets_to_resources(&installed.assets, &game).await.unwrap();
 
     assert_eq!(std::fs::read(&virtual_copy).unwrap(), SONIDO);
     assert_eq!(std::fs::read(&resources_copy).unwrap(), b"mi sonido de mod");
 
     // Lo que falta en `resources` sí se copia.
     std::fs::remove_file(&resources_copy).unwrap();
-    core.map_assets_to_resources(&installed.assets, &game)
-        .await
-        .unwrap();
+    core.map_assets_to_resources(&installed.assets, &game).await.unwrap();
     assert_eq!(std::fs::read(&resources_copy).unwrap(), SONIDO);
 }

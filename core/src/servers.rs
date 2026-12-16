@@ -1375,11 +1375,7 @@ mod tests {
         let con_nombre = vec![fake.address.clone(), "no.existe:25565".into()];
         let err = offline.ping_servers(&con_nombre).await.unwrap_err();
         assert_eq!(err.kind(), "offline");
-        assert_eq!(
-            fake.connections.load(Ordering::SeqCst),
-            1,
-            "con offline se abrió una conexión"
-        );
+        assert_eq!(fake.connections.load(Ordering::SeqCst), 1, "con offline se abrió una conexión");
         // Sin direcciones no hay nada que consultar.
         assert!(offline.ping_servers(&[]).await.unwrap().is_empty());
     }
@@ -1767,13 +1763,7 @@ mod props {
     /// reservar gigas.
     #[test]
     fn servers_dat_con_longitudes_enormes() {
-        for (tag, elem) in [
-            (9, Some(10)),
-            (9, Some(1)),
-            (7, None),
-            (11, None),
-            (12, None),
-        ] {
+        for (tag, elem) in [(9, Some(10)), (9, Some(1)), (7, None), (11, None), (12, None)] {
             for len in [i32::MAX, -1, i32::MIN] {
                 let _ = parse_servers_dat(&nbt_with_len(tag, elem, len));
             }
@@ -1809,14 +1799,11 @@ mod props {
     fn chat_muy_anidado() {
         // serde_json corta en 128 niveles; por debajo, `push_chat` corta en 32.
         let deep = |n: usize| {
-            format!(
-                "{}\"x\"{}",
-                r#"{"text":"a","extra":["#.repeat(n),
-                "]}".repeat(n)
-            )
+            format!("{}\"x\"{}", r#"{"text":"a","extra":["#.repeat(n), "]}".repeat(n))
         };
         assert!(serde_json::from_str::<Value>(&deep(10_000)).is_err());
         let v: Value = serde_json::from_str(&deep(60)).unwrap();
         assert!(chat_to_plain(&v).starts_with("aaa"));
     }
+
 }

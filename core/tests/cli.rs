@@ -701,11 +701,7 @@ fn ids_que_solo_cambian_en_mayusculas() {
     let l = shard(data, &["instance", "list"]);
     assert_eq!(l.code, 0, "{}", l.stderr);
     assert_eq!(l.json.as_array().unwrap().len(), 2);
-    let linea = l
-        .stderr
-        .lines()
-        .find(|x| x.contains("warnings"))
-        .expect("aviso");
+    let linea = l.stderr.lines().find(|x| x.contains("warnings")).expect("aviso");
     let avisos: Value = serde_json::from_str(linea).unwrap();
     let aviso = avisos["warnings"][0].as_str().unwrap();
     assert!(aviso.contains("Mundo, mundo"), "{aviso}");
@@ -723,16 +719,9 @@ fn ids_que_solo_cambian_en_mayusculas() {
             .env_remove("RUST_LOG")
             .output()
             .expect("arranca shard");
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
-        err.lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
+        err.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect::<Vec<_>>()
     };
     let json = stderr(&["--json", "instance", "list"]);
     assert_eq!(json.len(), 1, "{json:?}");
@@ -740,10 +729,7 @@ fn ids_que_solo_cambian_en_mayusculas() {
     assert_eq!(avisos["warnings"].as_array().unwrap().len(), 1, "{json:?}");
     let texto = stderr(&["instance", "list"]);
     assert_eq!(texto.len(), 1, "{texto:?}");
-    assert!(
-        texto[0].starts_with("aviso: ") && texto[0].contains("Mundo, mundo"),
-        "{texto:?}"
-    );
+    assert!(texto[0].starts_with("aviso: ") && texto[0].contains("Mundo, mundo"), "{texto:?}");
     let buscar = stderr(&["--json", "instance", "show", "Mund"]);
     assert_eq!(buscar, Vec::<String>::new());
 }

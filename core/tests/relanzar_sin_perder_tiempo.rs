@@ -57,11 +57,7 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     let java = dir.path().join("java.sh");
     write(
         &java,
-        format!(
-            "#!/bin/sh\n(while [ ! -e '{}' ]; do sleep 0.05; done) &\nexit 0\n",
-            puerta.display()
-        )
-        .as_bytes(),
+        format!("#!/bin/sh\n(while [ ! -e '{}' ]; do sleep 0.05; done) &\nexit 0\n", puerta.display()).as_bytes(),
     );
     std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -71,18 +67,12 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
         let id = a
             .create_instance(NewInstance {
                 name: name.into(),
-                game: GameVersion {
-                    mc: "falsa".into(),
-                    loader: LoaderKind::Vanilla,
-                    loader_version: None,
-                },
+                game: GameVersion { mc: "falsa".into(), loader: LoaderKind::Vanilla, loader_version: None },
             })
             .await
             .unwrap()
             .id;
-        a.update_instance(&id, |i| i.java.path = Some(java.clone()))
-            .await
-            .unwrap();
+        a.update_instance(&id, |i| i.java.path = Some(java.clone())).await.unwrap();
         ids.push(id);
     }
     let (x, y) = (&ids[0], &ids[1]);
@@ -93,17 +83,13 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     let logs = a.instance_game_dir(x).unwrap().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
     let log = std::fs::File::create(logs.join("latest.log")).unwrap();
-    log.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(primera.started_at as u64 + 100))
-        .unwrap();
+    log.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(primera.started_at as u64 + 100)).unwrap();
     // El proceso del juego ya murió, pero `a` sigue vigilándolo.
     esperar("el juego muera", async || !b.is_instance_running(x).await).await;
     assert_eq!(a.running_games().await.len(), 1);
 
     // Otra instancia con el registro ilegible: `b` no puede reconciliar a la vez todas.
-    write(
-        a.instance_dir(y).unwrap().join(".last_launch.json"),
-        b"{ no es json",
-    );
+    write(a.instance_dir(y).unwrap().join(".last_launch.json"), b"{ no es json");
     assert!(b.reconcile_sessions().await.is_err());
 
     // `b` ve X libre y la relanza.
@@ -116,8 +102,5 @@ async fn relanzar_con_el_vigilante_aun_vaciando_logs_suma_la_partida_anterior() 
     })
     .await;
     let jugado = a.get_instance(x).await.unwrap().playtime_seconds;
-    assert!(
-        jugado >= 100,
-        "el tiempo de la primera partida se perdió: {jugado} s"
-    );
+    assert!(jugado >= 100, "el tiempo de la primera partida se perdió: {jugado} s");
 }

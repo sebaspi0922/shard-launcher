@@ -483,8 +483,7 @@ pub fn check_status(resp: Response) -> Result<Response> {
 /// cliente: si quedaran datos sin leer, el cierre sería un RST, y Windows
 /// descarta lo recibido (el cliente vería ConnectionReset, no TLS).
 #[cfg(test)]
-pub(crate) async fn servidor_texto_plano()
--> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+pub(crate) async fn servidor_texto_plano() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -509,9 +508,9 @@ pub(crate) async fn servidor_texto_plano()
 }
 
 #[cfg(test)]
-mod props;
-#[cfg(test)]
 pub(crate) mod servidor;
+#[cfg(test)]
+mod props;
 
 #[cfg(test)]
 mod tests {
@@ -562,8 +561,7 @@ mod tests {
         assert_eq!(err.kind(), "network");
         assert_eq!(err.cause(), Some("connect"), "{}", err.detail());
         assert!(
-            err.to_string()
-                .starts_with("no se pudo conectar con 127.0.0.1"),
+            err.to_string().starts_with("no se pudo conectar con 127.0.0.1"),
             "{err}"
         );
         // Linux: «Connection refused»; Windows: «…actively refused it».
@@ -646,7 +644,9 @@ mod tests {
 
     impl reqwest::dns::Resolve for SinDns {
         fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
-            Box::pin(async { Err(std::io::Error::other("Name or service not known").into()) })
+            Box::pin(async {
+                Err(std::io::Error::other("Name or service not known").into())
+            })
         }
     }
 
@@ -665,15 +665,10 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.cause(), Some("dns"), "{}", err.detail());
         assert!(
-            err.to_string()
-                .starts_with("no se pudo encontrar no-existe.test"),
+            err.to_string().starts_with("no se pudo encontrar no-existe.test"),
             "{err}"
         );
-        assert!(
-            err.detail().contains("Name or service not known"),
-            "{}",
-            err.detail()
-        );
+        assert!(err.detail().contains("Name or service not known"), "{}", err.detail());
     }
 
     #[tokio::test]
@@ -810,7 +805,8 @@ mod tests {
             .mount(&server)
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().into(), false).with_retry(fast());
+        let http = Http::new(dir.path().into(), false)
+            .with_retry(fast());
         let v: Vec<u32> = http.get_json(&format!("{}/x", server.uri())).await.unwrap();
         assert_eq!(v, vec![1]);
     }
@@ -824,7 +820,8 @@ mod tests {
             .mount(&server)
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().into(), false).with_retry(fast());
+        let http = Http::new(dir.path().into(), false)
+            .with_retry(fast());
         let err = http
             .get_json::<serde_json::Value>(&format!("{}/x", server.uri()))
             .await
@@ -852,7 +849,8 @@ mod tests {
             .await;
 
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().into(), false).with_retry(fast());
+        let http = Http::new(dir.path().into(), false)
+            .with_retry(fast());
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
         // La caché se guarda en segundo plano: hay que esperarla para revalidar.

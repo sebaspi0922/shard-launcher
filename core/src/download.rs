@@ -701,11 +701,12 @@ mod tests {
     /// `Http` sin reintentos propios: cada petición que llega al servidor es un
     /// intento de `download_one`/`download_sha256`.
     fn http_sin_reintentos(dir: &Path) -> Http {
-        Http::new(dir.join("cache"), false).with_retry(crate::net::RetryPolicy {
-            max_attempts: 1,
-            base_delay: std::time::Duration::ZERO,
-            max_delay: std::time::Duration::ZERO,
-        })
+        Http::new(dir.join("cache"), false)
+            .with_retry(crate::net::RetryPolicy {
+                max_attempts: 1,
+                base_delay: std::time::Duration::ZERO,
+                max_delay: std::time::Duration::ZERO,
+            })
     }
 
     fn tarea(server: &MockServer, dest: PathBuf, data: Option<&[u8]>) -> DownloadTask {
@@ -739,13 +740,8 @@ mod tests {
             .await;
         let dir = tempfile::tempdir().unwrap();
         let task = tarea(&server, dir.path().join("f"), Some(b"hola"));
-        let err = download_one(&http_sin_reintentos(dir.path()), &task)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, Error::HttpStatus { status: 503, .. }),
-            "{err:?}"
-        );
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 503, .. }), "{err:?}");
         assert!(!task.dest.exists());
         assert!(parts(dir.path()).is_empty());
     }
@@ -766,9 +762,7 @@ mod tests {
             .await;
         let dir = tempfile::tempdir().unwrap();
         let task = tarea(&server, dir.path().join("f"), Some(b"hola"));
-        download_one(&http_sin_reintentos(dir.path()), &task)
-            .await
-            .unwrap();
+        download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap();
         assert_eq!(std::fs::read(&task.dest).unwrap(), b"hola");
     }
 
@@ -783,9 +777,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut task = tarea(&server, dir.path().join("f"), Some(b"bueno"));
         task.size = None;
-        let err = download_one(&http_sin_reintentos(dir.path()), &task)
-            .await
-            .unwrap_err();
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
         assert!(matches!(err, Error::HashMismatch { .. }), "{err:?}");
         assert!(!task.dest.exists());
         assert!(parts(dir.path()).is_empty());
@@ -801,13 +793,8 @@ mod tests {
             .await;
         let dir = tempfile::tempdir().unwrap();
         let task = tarea(&server, dir.path().join("f"), None);
-        let err = download_one(&http_sin_reintentos(dir.path()), &task)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, Error::HttpStatus { status: 404, .. }),
-            "{err:?}"
-        );
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 404, .. }), "{err:?}");
         assert!(!task.dest.exists());
     }
 
@@ -823,10 +810,7 @@ mod tests {
         let http = Http::new(dir.path().join("cache"), true);
         let task = tarea(&server, dir.path().join("f"), Some(b"hola"));
         let err = download_one(&http, &task).await.unwrap_err();
-        assert!(
-            matches!(&err, Error::Offline { url } if *url == task.url),
-            "{err:?}"
-        );
+        assert!(matches!(&err, Error::Offline { url } if *url == task.url), "{err:?}");
         assert!(!task.dest.exists());
     }
 
@@ -844,9 +828,7 @@ mod tests {
             size: Some(10),
             ..tarea(&server, dir.path().join("f"), None)
         };
-        let err = download_one(&http_sin_reintentos(dir.path()), &task)
-            .await
-            .unwrap_err();
+        let err = download_one(&http_sin_reintentos(dir.path()), &task).await.unwrap_err();
         assert!(
             matches!(&err, Error::HashMismatch { expected, actual, .. }
                 if expected == "10 bytes" && actual == "4 bytes"),
@@ -994,9 +976,7 @@ mod tests {
             sha256: &sha,
             size: Some(10),
         };
-        let err = download_sha256(&http, &file, &dest, |_, _| {})
-            .await
-            .unwrap_err();
+        let err = download_sha256(&http, &file, &dest, |_, _| {}).await.unwrap_err();
         assert!(
             matches!(&err, Error::HashMismatch { expected, .. } if expected == "10 bytes"),
             "{err:?}"
@@ -1009,13 +989,8 @@ mod tests {
             sha256: &sha,
             size: None,
         };
-        let err = download_sha256(&http, &file, &dest, |_, _| {})
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&err, Error::HashMismatch { expected, .. } if *expected == sha),
-            "{err:?}"
-        );
+        let err = download_sha256(&http, &file, &dest, |_, _| {}).await.unwrap_err();
+        assert!(matches!(&err, Error::HashMismatch { expected, .. } if *expected == sha), "{err:?}");
         assert!(!dest.exists());
         assert!(parts(dir.path()).is_empty());
     }
@@ -1035,18 +1010,10 @@ mod tests {
             sha256: "00",
             size: None,
         };
-        let err = download_sha256(
-            &http_sin_reintentos(dir.path()),
-            &file,
-            &dir.path().join("f"),
-            |_, _| {},
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            matches!(err, Error::HttpStatus { status: 404, .. }),
-            "{err:?}"
-        );
+        let err = download_sha256(&http_sin_reintentos(dir.path()), &file, &dir.path().join("f"), |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 404, .. }), "{err:?}");
     }
 
     #[tokio::test]
@@ -1090,13 +1057,8 @@ mod tests {
             size: Some(4),
         };
         let dest = dir.path().join("f");
-        let err = download_sha256(&http, &file, &dest, |_, _| {})
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&err, Error::Offline { url: u } if *u == url),
-            "{err:?}"
-        );
+        let err = download_sha256(&http, &file, &dest, |_, _| {}).await.unwrap_err();
+        assert!(matches!(&err, Error::Offline { url: u } if *u == url), "{err:?}");
         assert!(!dest.exists());
     }
 
@@ -1141,13 +1103,9 @@ mod tests {
         std::fs::write(&tasks[3].dest, b"hola").unwrap();
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let c = calls.clone();
-        let n = download_all(
-            &http_sin_reintentos(dir.path()),
-            tasks,
-            2,
-            Verify::Full,
-            move |d, t| c.lock().unwrap().push((d, t)),
-        )
+        let n = download_all(&http_sin_reintentos(dir.path()), tasks, 2, Verify::Full, move |d, t| {
+            c.lock().unwrap().push((d, t))
+        })
         .await
         .unwrap();
         assert_eq!(n, 3);
@@ -1211,19 +1169,10 @@ mod tests {
                 size: None,
             },
         ];
-        let err = download_all(
-            &http_sin_reintentos(dir.path()),
-            tasks,
-            2,
-            Verify::Size,
-            |_, _| {},
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            matches!(err, Error::HttpStatus { status: 404, .. }),
-            "{err:?}"
-        );
+        let err = download_all(&http_sin_reintentos(dir.path()), tasks, 2, Verify::Size, |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::HttpStatus { status: 404, .. }), "{err:?}");
         assert_eq!(parts(&out), Vec::<String>::new());
         assert!(!out.join("a-lento.jar").exists());
     }

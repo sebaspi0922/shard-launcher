@@ -135,10 +135,7 @@ async fn comprobar(core: &Core, p: &Par, r: Result<String>) -> Result<(), TestCa
             otro => prop_assert!(false, "se esperaba instance_id_case_conflict: {:?}", otro),
         }
     } else {
-        prop_assert_eq!(
-            r.map_err(|e| TestCaseError::fail(e.to_string()))?,
-            p.base.clone()
-        );
+        prop_assert_eq!(r.map_err(|e| TestCaseError::fail(e.to_string()))?, p.base.clone());
     }
     let lista = core.list_instances().await.unwrap();
     prop_assert_eq!(case_conflicts(&lista), Vec::<Vec<String>>::new());
@@ -268,10 +265,7 @@ async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
     // `unique_instance_id` sigue la misma regla: no da un id que crear rechazaría.
     let e = core.unique_instance_id("Survival").await.unwrap_err();
     assert_eq!(e.kind(), "instance_id_case_conflict");
-    assert_eq!(
-        core.unique_instance_id("Survival 2").await.unwrap(),
-        "survival-2"
-    );
+    assert_eq!(core.unique_instance_id("Survival 2").await.unwrap(), "survival-2");
     // Y con otro nombre sí se puede.
     let otra = core
         .create_instance(NewInstance {
@@ -298,16 +292,8 @@ async fn la_sigma_final_choca_con_la_mayuscula() {
     assert_eq!(case_conflicts(&lista), Vec::<Vec<String>>::new());
     // Y si están las dos en disco, se avisa.
     assert_eq!(
-        case_conflicts(&[
-            instancia("ας"),
-            instancia("ΑΣ"),
-            instancia("σα"),
-            instancia("ςα")
-        ]),
-        [
-            vec!["ΑΣ".to_owned(), "ας".to_owned()],
-            vec!["ςα".to_owned(), "σα".to_owned()]
-        ]
+        case_conflicts(&[instancia("ας"), instancia("ΑΣ"), instancia("σα"), instancia("ςα")]),
+        [vec!["ΑΣ".to_owned(), "ας".to_owned()], vec!["ςα".to_owned(), "σα".to_owned()]]
     );
 }
 

@@ -556,8 +556,7 @@ impl Content {
                         )
                         .await?;
                     let omitido = outcome.skipped.iter().any(|s| s.project_id == c.project_id);
-                    self.activate_installed(&inst.id, mod_id, c, omitido)
-                        .await?;
+                    self.activate_installed(&inst.id, mod_id, c, omitido).await?;
                 }
             }
             done.push(c.describe());

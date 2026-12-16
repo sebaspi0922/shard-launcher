@@ -214,10 +214,7 @@ impl NetCause {
     pub(crate) fn is_permanent(self) -> bool {
         matches!(
             self,
-            NetCause::NoCaCerts
-                | NetCause::TlsCertTime
-                | NetCause::TlsCertUntrusted
-                | NetCause::Tls
+            NetCause::NoCaCerts | NetCause::TlsCertTime | NetCause::TlsCertUntrusted | NetCause::Tls
         )
     }
 }
@@ -283,9 +280,7 @@ pub(crate) fn classify_chain(e: &(dyn StdError + 'static), builder: bool) -> Opt
 
 /// La cadena de `source()`. `io::Error::source()` se salta el error que
 /// envuelve, así que ahí se baja por `get_ref()`.
-fn chain<'a>(
-    e: &'a (dyn StdError + 'static),
-) -> impl Iterator<Item = &'a (dyn StdError + 'static)> {
+fn chain<'a>(e: &'a (dyn StdError + 'static)) -> impl Iterator<Item = &'a (dyn StdError + 'static)> {
     fn next<'a>(e: &'a (dyn StdError + 'static)) -> Option<&'a (dyn StdError + 'static)> {
         match e.downcast_ref::<std::io::Error>() {
             Some(io) => io.get_ref().map(|inner| inner as _),
@@ -312,7 +307,10 @@ fn chain_detail(e: &(dyn StdError + 'static)) -> String {
 }
 
 fn net_message(e: &reqwest::Error) -> String {
-    let host = e.url().and_then(|u| u.host_str()).unwrap_or("el servidor");
+    let host = e
+        .url()
+        .and_then(|u| u.host_str())
+        .unwrap_or("el servidor");
     let Some(cause) = classify_net(e) else {
         if e.is_redirect() {
             // El motivo lo pone la política de `net::build_client`.
@@ -480,18 +478,18 @@ fn io_message(path: &std::path::Path, source: &std::io::Error) -> String {
         path.display().to_string()
     };
     match classify_io(source) {
-        Some(IoCause::DiskFull) => {
-            format!("no queda espacio en el disco ({path}): libera espacio y vuelve a intentarlo")
-        }
+        Some(IoCause::DiskFull) => format!(
+            "no queda espacio en el disco ({path}): libera espacio y vuelve a intentarlo"
+        ),
         Some(IoCause::Quota) => format!(
             "se acabó tu cuota de disco ({path}): libera espacio o pide más cuota y vuelve a intentarlo"
         ),
         Some(IoCause::FileTooLarge) => format!(
             "un archivo es demasiado grande para el disco de {path} (FAT32, por ejemplo, no admite archivos de más de 4 GiB): usa otro disco"
         ),
-        Some(IoCause::PermissionDenied) => {
-            format!("no hay permiso para leer o escribir en {path}: revisa sus permisos")
-        }
+        Some(IoCause::PermissionDenied) => format!(
+            "no hay permiso para leer o escribir en {path}: revisa sus permisos"
+        ),
         Some(IoCause::ReadOnly) => format!(
             "{path} está en un disco de solo lectura: vuelve a montarlo con permiso de escritura o usa otro disco"
         ),
@@ -576,27 +574,13 @@ mod tests {
         for status in [503, 429, 403, 404, 418] {
             assert_eq!(e(status).kind(), "http_status");
             assert!(e(status).to_string().contains(&status.to_string()));
-            assert_eq!(
-                e(status).detail(),
-                format!("HTTP {status} en https://api.modrinth.com/v2/x")
-            );
+            assert_eq!(e(status).detail(), format!("HTTP {status} en https://api.modrinth.com/v2/x"));
         }
-        assert!(
-            e(503).to_string().contains("api.modrinth.com"),
-            "{}",
-            e(503)
-        );
+        assert!(e(503).to_string().contains("api.modrinth.com"), "{}", e(503));
         assert!(e(503).to_string().contains("más tarde"), "{}", e(503));
-        assert!(
-            e(404).to_string().contains("https://api.modrinth.com/v2/x"),
-            "{}",
-            e(404)
-        );
+        assert!(e(404).to_string().contains("https://api.modrinth.com/v2/x"), "{}", e(404));
         // Sin causa conocida, el texto de siempre.
-        assert_eq!(
-            e(418).to_string(),
-            "HTTP 418 en https://api.modrinth.com/v2/x"
-        );
+        assert_eq!(e(418).to_string(), "HTTP 418 en https://api.modrinth.com/v2/x");
     }
 
     fn io_err(source: io::Error) -> Error {
@@ -624,11 +608,7 @@ mod tests {
             assert!(msg.contains(texto), "{msg}");
             assert!(!msg.contains("os error"), "{msg}");
             // El texto del sistema queda en el detalle.
-            assert!(
-                e.detail().contains(&format!("os error {code}")),
-                "{}",
-                e.detail()
-            );
+            assert!(e.detail().contains(&format!("os error {code}")), "{}", e.detail());
         }
     }
 
@@ -668,20 +648,14 @@ mod tests {
         // y la UI muestra el mismo texto.
         assert!(!permiso.contains("--data-dir"), "{permiso}");
         let ro = msg(K::ReadOnlyFilesystem);
-        assert!(
-            ro.contains("solo lectura") && ro.contains("escritura"),
-            "{ro}"
-        );
+        assert!(ro.contains("solo lectura") && ro.contains("escritura"), "{ro}");
     }
 
     #[test]
     fn e_s_sin_causa_conocida_conserva_el_texto() {
         let e = io_err(io::Error::other("tarea interrumpida"));
         assert_eq!(e.cause(), None);
-        assert_eq!(
-            e.to_string(),
-            "error de E/S en /datos/shard/instances: tarea interrumpida"
-        );
+        assert_eq!(e.to_string(), "error de E/S en /datos/shard/instances: tarea interrumpida");
     }
 
     #[test]

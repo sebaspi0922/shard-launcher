@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use lcore::auth::{Account, AccountKind};
+use lcore::{Core, Options};
 use lcore::download::{DownloadTask, Verify, download_all};
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
@@ -31,7 +32,6 @@ use lcore::meta::rules::{Features, Platform};
 use lcore::meta::{MANIFEST_URL, VersionInfo};
 use lcore::net::Http;
 use lcore::secrets::{MemoryStore, SecretStore};
-use lcore::{Core, Options};
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -83,10 +83,7 @@ impl SecretStore for LlaveroLento {
 
 fn ahora_ms() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
 }
 
 /// Sesión SISU con token y perfil vigentes: lanzar no necesita red.
@@ -326,9 +323,7 @@ fn lanzamiento(c: &mut Criterion) {
         };
         group.bench_function(nombre, |b| {
             b.iter(|| {
-                let (_, cmd) = rt
-                    .block_on(juego.core.prepare_launch("vanilla", &opts))
-                    .unwrap();
+                let (_, cmd) = rt.block_on(juego.core.prepare_launch("vanilla", &opts)).unwrap();
                 assert!(cmd.args.iter().any(|a| a == "-cp"), "sin classpath");
                 cmd
             });
