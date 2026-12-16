@@ -669,6 +669,9 @@ impl Core {
     /// Sus backups van con ella (`trash/<trash_id>/.backups`).
     pub async fn delete_instance(&self, id: &str) -> Result<TrashedInstance> {
         let instance = self.get_instance(id).await?;
+        // Desde aquí, el id real de la carpeta: `id` puede venir con otras mayúsculas
+        // (Windows, macOS) y no coincidiría con el de la partida vigilada.
+        let id = instance.id.as_str();
         self.ensure_instance_stopped(id).await?;
         let now = now_secs();
         let trash = self.paths().trash_dir();
@@ -2964,5 +2967,102 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Marca `instance_id` como partida vigilada por este proceso.
+    fn partida_en_marcha(core: &Core, instance_id: &str) {
+        core.inner.games.try_lock().unwrap().insert(
+            1,
+            crate::launch::GameInfo {
+                game_id: 1,
+                instance_id: instance_id.to_owned(),
+                pid: None,
+                started_at: 0,
+            },
+        );
+    }
+
+    /// En discos que no distinguen mayúsculas (Windows, macOS) `delete_instance("SURVIVAL")`
+    /// con `survival` en marcha debe negarse y dejar la carpeta en su sitio: la comprobación
+    /// usa el id real de la carpeta, no el que escribió quien llama. En Linux `SURVIVAL` no
+    /// existe y no hay nada que comprobar.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn borrar_con_otras_mayusculas_respeta_la_partida_en_marcha() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        assert_eq!(a.id, "survival");
+        let instances = core.paths().instances_dir();
+        if !instances.join("SURVIVAL").exists() {
+            return; // Disco que distingue mayúsculas: `SURVIVAL` no es esa carpeta.
+        }
+        partida_en_marcha(&core, "survival");
+
+        let err = core.delete_instance("SURVIVAL").await.unwrap_err();
+        assert!(matches!(err, Error::InstanceRunning(_)), "{err:?}");
+        assert_eq!(carpetas(&core), ["survival"]);
+        assert!(core.list_trash().await.unwrap().is_empty());
+    }
+
+    /// Con otras mayúsculas (Windows, macOS) el borrado, ya parada la partida, deja en la
+    /// papelera el id real de la carpeta y se lleva sus backups.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn borrar_con_otras_mayusculas_usa_el_id_de_la_carpeta() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        nueva(&core, "Survival").await;
+        let instances = core.paths().instances_dir();
+        if !instances.join("SURVIVAL").exists() {
+            return; // Disco que distingue mayúsculas: `SURVIVAL` no es esa carpeta.
+        }
+        let backups = core.paths().backups_dir().join("survival");
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("b.zip"), b"zip").unwrap();
+
+        let t = core.delete_instance("SURVIVAL").await.unwrap();
+        assert_eq!(t.instance.id, "survival");
+        assert!(t.trash_id.starts_with("survival"), "{}", t.trash_id);
+        assert!(carpetas(&core).is_empty());
+        assert!(
+            core.paths()
+                .trash_dir()
+                .join(&t.trash_id)
+                .join(TRASH_BACKUPS)
+                .join("b.zip")
+                .is_file()
+        );
+    }
+
+    /// En cualquier sistema: borrar con el id exacto sigue funcionando, la papelera lleva
+    /// ese id y una partida de otra instancia no lo impide, pero la propia sí.
+    #[tokio::test]
+    async fn borrar_con_el_id_exacto_usa_ese_id_y_respeta_la_partida() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = nueva(&core, "Survival").await;
+        let b = nueva(&core, "Otra").await;
+        let backups = core.paths().backups_dir().join(&a.id);
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("b.zip"), b"zip").unwrap();
+
+        partida_en_marcha(&core, &b.id);
+        let err = core.delete_instance(&b.id).await.unwrap_err();
+        assert!(matches!(err, Error::InstanceRunning(_)), "{err:?}");
+        assert_eq!(carpetas(&core), ["otra", "survival"]);
+
+        let t = core.delete_instance(&a.id).await.unwrap();
+        assert_eq!(t.instance.id, a.id);
+        assert!(t.trash_id.starts_with(&a.id), "{}", t.trash_id);
+        assert_eq!(carpetas(&core), ["otra"]);
+        assert!(
+            core.paths()
+                .trash_dir()
+                .join(&t.trash_id)
+                .join(TRASH_BACKUPS)
+                .join("b.zip")
+                .is_file()
+        );
     }
 }
