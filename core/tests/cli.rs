@@ -590,4 +590,31 @@ fn ids_que_solo_cambian_en_mayusculas() {
     let avisos: Value = serde_json::from_str(linea).unwrap();
     let aviso = avisos["warnings"][0].as_str().unwrap();
     assert!(aviso.contains("Mundo, mundo"), "{aviso}");
+
+    // Con el log por defecto (sin RUST_LOG) el aviso sale una vez: en `--json` stderr es solo
+    // la línea `{"warnings": …}`, y en texto solo la línea `aviso: …`. Buscar por nombre
+    // (`find_instance` relee la lista) no avisa.
+    let stderr = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--offline")
+            .args(args)
+            .env_remove("SHARD_DATA_DIR")
+            .env_remove("RUST_LOG")
+            .output()
+            .expect("arranca shard");
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        err.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let json = stderr(&["--json", "instance", "list"]);
+    assert_eq!(json.len(), 1, "{json:?}");
+    let avisos: Value = serde_json::from_str(&json[0]).expect("stderr es JSON");
+    assert_eq!(avisos["warnings"].as_array().unwrap().len(), 1, "{json:?}");
+    let texto = stderr(&["instance", "list"]);
+    assert_eq!(texto.len(), 1, "{texto:?}");
+    assert!(texto[0].starts_with("aviso: ") && texto[0].contains("Mundo, mundo"), "{texto:?}");
+    let buscar = stderr(&["--json", "instance", "show", "Mund"]);
+    assert_eq!(buscar, Vec::<String>::new());
 }

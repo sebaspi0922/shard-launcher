@@ -508,12 +508,14 @@ impl Controller {
         self.listed(n);
     }
 
-    /// Lista que trajo la lectura número `seq` (ver `backend::begin_read`):
-    /// si ya se aplicó una lectura que arrancó después, esta se descarta.
-    pub fn set_instances_read(&self, seq: u64, list: Vec<Record>) {
+    /// Lista que trajo la lectura número `seq` (ver `backend::begin_read`), con sus grupos
+    /// de ids que solo difieren en mayúsculas: si ya se aplicó una lectura que arrancó
+    /// después, se descarta todo, también el aviso.
+    pub fn set_instances_read(&self, seq: u64, list: Vec<Record>, conflicts: Vec<Vec<String>>) {
         let n = list.len();
         if self.model.borrow_mut().set_all_read(seq, list) {
             self.listed(n);
+            self.case_conflicts(conflicts);
         }
     }
 
@@ -572,7 +574,7 @@ impl Controller {
 
     /// Avisa (sin error) si la lista leída tiene ids que solo difieren en mayúsculas
     /// (`lcore::instance::case_conflicts`). Solo cuando cambian: la lista se relee a menudo.
-    pub fn case_conflicts(&self, groups: Vec<Vec<String>>) {
+    fn case_conflicts(&self, groups: Vec<Vec<String>>) {
         if *self.case_conflicts.borrow() == groups {
             return;
         }

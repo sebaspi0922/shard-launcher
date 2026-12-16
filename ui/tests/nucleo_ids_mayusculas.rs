@@ -59,4 +59,11 @@ fn la_lista_avisa_de_ids_que_solo_cambian_en_mayusculas() {
     assert!(aviso.contains("Mundo / mundo"), "{aviso}");
     assert!(aviso.contains("mayúsculas"), "{aviso}");
     assert!(!ui.get_toast_error());
+
+    // Una lectura atrasada (`seq` 0: anterior a todas) no cambia la lista ni el aviso.
+    let viejos = vec![vec!["Otra".to_owned(), "otra".to_owned()]];
+    ctl.set_instances_read(0, Vec::new(), viejos);
+    assert_eq!(ui.global::<shard_ui::InstancesState>().get_total(), 2);
+    let aviso = ui.get_toast_message().to_string();
+    assert!(aviso.contains("Mundo / mundo") && !aviso.contains("Otra"), "{aviso}");
 }

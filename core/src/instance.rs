@@ -281,16 +281,13 @@ impl Core {
     }
 
     /// Instancias de `instances/`, con el id de su carpeta. Si hay ids que solo se diferencian
-    /// en mayúsculas (copiadas a mano), se listan igual y se avisa en el log; la CLI, el MCP y
-    /// la UI lo avisan con `case_conflicts`.
+    /// en mayúsculas (copiadas a mano), se listan igual: la CLI, el MCP y la UI lo avisan con
+    /// `case_conflicts` (aquí no, o la CLI lo sacaría dos veces y fuera del JSON).
     pub async fn list_instances(&self) -> Result<Vec<Instance>> {
         let dir = self.paths().instances_dir();
         // Un solo salto al pool bloqueante: con cientos de instancias, un
         // `await` de `tokio::fs` por archivo cuesta más que leerlo.
         let mut out = blocking(move || leer_instancias(&dir)).await?;
-        for ids in case_conflicts(&out) {
-            tracing::warn!("{}", case_conflict_warning(&ids));
-        }
         out.sort_by(|a, b| {
             b.last_played
                 .cmp(&a.last_played)
@@ -303,11 +300,17 @@ impl Core {
     /// `instance.json`. Con `Mismo` en un disco que no distingue mayúsculas se abre la
     /// carpeta `mismo` y el id es `mismo` (`find_instance` lo usa para no aceptar `Mismo`);
     /// en Linux `survival` y `SURVIVAL` son carpetas distintas y cada una es su id.
+    /// Si el sistema abre la carpeta con otro nombre que no es una variante en mayúsculas
+    /// (en Windows `survival.` o `SURVIV~1`, en macOS una tilde en NFC o NFD), no existe:
+    /// el id nunca es algo que no sea el nombre de una carpeta.
     pub async fn get_instance(&self, id: &str) -> Result<Instance> {
         let mut i: Instance = read_json(&self.instance_dir(id)?.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(id.to_owned()))?;
-        i.id = self.folder_name(id).await.unwrap_or_else(|| id.to_owned());
+        i.id = self
+            .folder_name(id)
+            .await
+            .ok_or_else(|| Error::InstanceNotFound(id.to_owned()))?;
         Ok(i)
     }
 

@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{Progress, alloc_id, copy_file, copy_file_new, guard_overlap, split_jvm_args};
+use super::common::{Progress, alloc_id_o_saltar, copy_file, copy_file_new, guard_overlap, split_jvm_args};
 
 // Formato de `backups/<id>/backups.json`: ahora vive en el módulo de backups.
 pub use crate::backup::{BackupEntry, BackupIndex};
@@ -864,7 +864,14 @@ fn scan_instance(
     }
 
     let base = slugify(strip_epoch(&original_id));
-    let new_id = alloc_id(paths, &base, reserved)?;
+    let new_id = match alloc_id_o_saltar(paths, &base, reserved)? {
+        Ok(id) => id,
+        Err(motivo) => {
+            planned.skipped_reason = Some(motivo);
+            plan.instances.push(planned);
+            return Ok(());
+        }
+    };
     let filter = instance_filter(opts.skip_logs);
     let entries = walk_tree(dir, &filter, Links::KeepInside, &mut plan.warnings)
         .map_err(|e| Error::io(dir, e))?;

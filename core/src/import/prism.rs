@@ -14,7 +14,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::common::{
-    MAX_META_BYTES, Progress, Tree, alloc_id, copy_tree, guard_overlap, read_capped, split_jvm_args,
+    MAX_META_BYTES, Progress, Tree, alloc_id_o_saltar, copy_tree, guard_overlap, read_capped, split_jvm_args,
 };
 use crate::fsutil::{blocking, now_secs};
 use crate::instance::{
@@ -521,6 +521,14 @@ fn plan(
             continue;
         }
 
+        match alloc_id_o_saltar(paths, &inst.name, &mut reserved)? {
+            Ok(id) => planned.new_id = id,
+            Err(motivo) => {
+                planned.skipped_reason = Some(motivo);
+                report.instances.push(planned);
+                continue;
+            }
+        }
         let mut tree = Tree::default();
         match &inst.game_dir {
             Some(dir) => tree
@@ -531,7 +539,6 @@ fn plan(
                 inst.folder
             )),
         }
-        planned.new_id = alloc_id(paths, &inst.name, &mut reserved)?;
         planned.files = tree.files;
         planned.bytes = tree.bytes;
         work.push(InstWork {

@@ -269,3 +269,76 @@ async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
         .unwrap();
     assert_eq!(otra.id, "survival-2");
 }
+
+/// Un numerado que choca en mayúsculas cuenta como ocupado en el plan y al colocar: con
+/// `mundo` de Shard y `MUNDO-2` hecho a mano, una importación de «Mundo» va a `mundo-3`.
+#[tokio::test]
+async fn un_numerado_que_choca_en_mayusculas_esta_ocupado() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    let mundo = core
+        .create_instance(NewInstance {
+            name: "Mundo".into(),
+            game: juego(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(mundo.id, "mundo");
+    assert!(a_mano(&core, "MUNDO-2"));
+
+    // El plan (Prism, Roxy y `.minecraft`).
+    let plan = alloc_id(core.paths(), "Mundo", &mut HashSet::new()).unwrap();
+    assert_eq!(plan, "mundo-3");
+
+    // La colocación, con un plan que aún daba `mundo-2` (la carpeta apareció después).
+    let staged = core.import_staging_dir().await.unwrap();
+    let i = core
+        .place_imported(&staged, "mundo-2", "mundo", instancia(""))
+        .await
+        .unwrap();
+    assert_eq!(i.id, "mundo-3");
+    let lista = core.list_instances().await.unwrap();
+    assert_eq!(case_conflicts(&lista), Vec::<Vec<String>>::new());
+    let mut ids: Vec<String> = lista.into_iter().map(|i| i.id).collect();
+    ids.sort();
+    assert_eq!(ids, ["MUNDO-2", "mundo", "mundo-3"]);
+}
+
+/// El id que da `get_instance` (y `find_instance`) es siempre el nombre de una carpeta de
+/// `instances`, aunque el sistema abra la carpeta con otro nombre: en Windows `mundo.` y
+/// `mundo ` abren `mundo`; en macOS una tilde en NFC abre la carpeta en NFD.
+#[tokio::test]
+async fn el_id_es_siempre_el_nombre_de_una_carpeta() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    assert!(a_mano(&core, "mundo"));
+    assert!(a_mano(&core, "cafe\u{301}"));
+    let carpetas: Vec<String> = std::fs::read_dir(core.paths().instances_dir())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    for q in ["mundo", "MUNDO", "mundo.", "mundo ", "caf\u{e9}", "cafe\u{301}"] {
+        if let Ok(i) = core.get_instance(q).await {
+            assert!(carpetas.contains(&i.id), "{q:?} -> {:?}", i.id);
+        }
+        if let Ok(i) = core.find_instance(q).await {
+            assert!(carpetas.contains(&i.id), "{q:?} -> {:?}", i.id);
+        }
+    }
+    assert_eq!(core.get_instance("mundo").await.unwrap().id, "mundo");
+}
+
+/// En Windows, Win32 quita el punto final: `mundo.` abre `mundo`, pero no es su id.
+#[cfg(windows)]
+#[tokio::test]
+async fn en_windows_un_punto_final_no_es_otro_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    assert!(a_mano(&core, "mundo"));
+    for q in ["mundo.", "mundo "] {
+        let e = core.get_instance(q).await.unwrap_err();
+        assert_eq!(e.kind(), "instance_not_found", "{q:?}");
+        assert!(core.delete_instance(q).await.is_err(), "{q:?}");
+    }
+    assert_eq!(core.list_instances().await.unwrap().len(), 1);
+}

@@ -74,16 +74,18 @@ pub enum Error {
         candidates: Vec<String>,
     },
 
-    /// Crear o importar una instancia cuyo id solo se diferencia en mayúsculas del de
-    /// otra: en Windows y macOS serían la misma carpeta.
+    /// Crear o importar una instancia cuyo id solo se diferencia en mayúsculas del nombre
+    /// de una carpeta de `instances` (con instancia o sin ella): en Windows y macOS serían
+    /// la misma carpeta.
     #[error(
-        "ya existe la instancia {existing}, que solo se diferencia de {id} en las mayúsculas: \
-         en Windows y macOS serían la misma carpeta; usa otro nombre"
+        "ya hay una carpeta {existing} en instances, que solo se diferencia de {id} en las \
+         mayúsculas: en Windows y macOS serían la misma carpeta; usa otro nombre o cambia el \
+         nombre de esa carpeta"
     )]
     InstanceIdCaseConflict {
         /// El id que se iba a usar.
         id: String,
-        /// El de la instancia que ya existe.
+        /// El nombre de la carpeta que ya está en `instances`.
         existing: String,
     },
 
