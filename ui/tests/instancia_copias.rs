@@ -8,31 +8,25 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::*;
+
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::ElementHandle;
 use lcore::backup::BackupEntry;
 use lcore::instance::BackupSettings;
 use shard_ui::backups::{Backups, Step};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
 use shard_ui::{BackupsState, InstanceTab, MainWindow, Route};
-use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton};
 use slint::{ComponentHandle, Model};
 
 const ID: &str = "survival-amigos";
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 struct App {
     ui: MainWindow,
@@ -75,36 +69,12 @@ fn app(lang: &str) -> App {
     App { ui, ctl, detail, b, rec }
 }
 
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
-}
-
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
 }
 
 fn click(e: &ElementHandle) {
     e.mock_single_click(PointerEventButton::Left);
-    settle();
-}
-
-fn key(ui: &MainWindow, text: slint::SharedString) {
-    ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window().dispatch_event(WindowEvent::KeyReleased { text });
-}
-
-fn type_text(ui: &MainWindow, text: &str) {
-    for ch in text.chars() {
-        key(ui, ch.to_string().into());
-    }
     settle();
 }
 

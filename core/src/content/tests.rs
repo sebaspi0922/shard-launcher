@@ -1292,7 +1292,7 @@ async fn instala_un_mrpack_desde_url() {
     let url = serve_pack(&env, "pack.mrpack", zip).await;
 
     let mut events = env.core.subscribe();
-    let out = env.content.install_mrpack(&url, None).await.unwrap();
+    let out = env.content.install_modpack(&url, None).await.unwrap();
     let inst = &out.instance;
     assert_eq!(inst.name, "Mi pack");
     assert_eq!(inst.game.mc, "1.21.1");
@@ -1419,7 +1419,7 @@ async fn mrpack_con_hash_incorrecto_falla_y_limpia() {
 
     let err = env
         .content
-        .install_mrpack(path.to_str().unwrap(), None)
+        .install_modpack(path.to_str().unwrap(), None)
         .await
         .unwrap_err();
     assert!(matches!(err, crate::Error::HashMismatch { .. }), "{err:?}");
@@ -1451,7 +1451,7 @@ async fn mrpack_con_ruta_insegura_se_rechaza_sin_crear_nada() {
         std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
         let err = env
             .content
-            .install_mrpack(path.to_str().unwrap(), None)
+            .install_modpack(path.to_str().unwrap(), None)
             .await
             .unwrap_err();
         assert_eq!(err.kind(), "invalid_path", "{bad}: {err:?}");
@@ -1527,7 +1527,7 @@ async fn mrpack_invalido_se_rechaza() {
     std::fs::write(&path, build_zip(&[("otra-cosa.txt", b"x")])).unwrap();
     let err = env
         .content
-        .install_mrpack(path.to_str().unwrap(), None)
+        .install_modpack(path.to_str().unwrap(), None)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("modrinth.index.json"), "{err}");
@@ -1539,7 +1539,7 @@ async fn mrpack_invalido_se_rechaza() {
     std::fs::write(&path, build_zip(&[("modrinth.index.json", &bad)])).unwrap();
     let err = env
         .content
-        .install_mrpack(path.to_str().unwrap(), Some("Nombre".into()))
+        .install_modpack(path.to_str().unwrap(), Some("Nombre".into()))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("formatVersion"), "{err}");
@@ -3087,6 +3087,160 @@ fn sin_carpeta_de_backups(env: &Env, inst: &Instance) {
     assert!(!dir.exists(), "creó {}", dir.display());
 }
 
+/// Actualizar un datapack desactivado lo deja desactivado en la misma forma en
+/// que estaba: `.disabled/` (la de ahora) o `<nombre>.disabled` (la antigua).
+#[tokio::test]
+async fn actualizar_un_datapack_desactivado_lo_deja_en_su_forma() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    let mut respuesta = serde_json::Map::new();
+    for (p, v1, v2, mundo) in [("D", "D1", "D2", "Uno"), ("E", "E1", "E2", "Dos")] {
+        std::fs::create_dir_all(game.join("saves").join(mundo)).unwrap();
+        let viejo = format!("{}-1.zip", p.to_lowercase());
+        let nuevo = format!("{}-2.zip", p.to_lowercase());
+        mount_project(&env.server, p, "datapack").await;
+        let mut v = Ver::new(v1, p, &viejo, viejo.as_bytes());
+        v.loader = "datapack";
+        mount_versions(&env.server, p, vec![v.json(&env.server)]).await;
+        mount_file(&env.server, &viejo, viejo.as_bytes()).await;
+        env.content
+            .install(&inst.id, Source::Modrinth, p, None, Some(mundo))
+            .await
+            .unwrap();
+        let mut v = Ver::new(v2, p, &nuevo, nuevo.as_bytes());
+        v.loader = "datapack";
+        v.number = "2.0.0";
+        respuesta.insert(sha1_hex(viejo.as_bytes()), v.json(&env.server));
+        mount_file(&env.server, &nuevo, nuevo.as_bytes()).await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(Value::Object(respuesta)))
+        .mount(&env.server)
+        .await;
+    env.content
+        .set_enabled(&inst.id, "Uno/d-1.zip", false)
+        .await
+        .unwrap();
+    let uno = game.join("saves/Uno/datapacks");
+    assert!(uno.join(".disabled/d-1.zip").is_file());
+    let dos = game.join("saves/Dos/datapacks");
+    std::fs::rename(dos.join("e-1.zip"), dos.join("e-1.zip.disabled")).unwrap();
+
+    for (viejo, nuevo) in [
+        ("Uno/d-1.zip", "Uno/d-2.zip"),
+        ("Dos/e-1.zip", "Dos/e-2.zip"),
+    ] {
+        let done = env.content.update(&inst.id, viejo).await.unwrap().unwrap();
+        assert_eq!(done.file, nuevo);
+    }
+    assert!(uno.join(".disabled/d-2.zip").is_file());
+    assert!(!uno.join(".disabled/d-1.zip").exists());
+    assert!(dos.join("e-2.zip.disabled").is_file());
+    assert!(!dos.join("e-1.zip.disabled").exists());
+    let vista: Vec<_> = env
+        .content
+        .list(&inst.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.file, c.enabled))
+        .collect();
+    assert_eq!(
+        vista,
+        [
+            ("Dos/e-2.zip".to_owned(), false),
+            ("Uno/d-2.zip".to_owned(), false)
+        ]
+    );
+}
+
+/// Un datapack desactivado en `.disabled/` sigue instalado: volver a pedirlo
+/// no lo trata como entrada huérfana ni lo instala otra vez.
+#[tokio::test]
+async fn un_datapack_desactivado_sigue_instalado() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    std::fs::create_dir_all(game_dir(&env, &inst).join("saves/Uno")).unwrap();
+    mount_project(&env.server, "D", "datapack").await;
+    let mut v = Ver::new("D1", "D", "d.zip", b"d.zip");
+    v.loader = "datapack";
+    mount_versions(&env.server, "D", vec![v.json(&env.server)]).await;
+    mount_file(&env.server, "d.zip", b"d.zip").await;
+    let instalar = || {
+        env.content
+            .install(&inst.id, Source::Modrinth, "D", None, Some("Uno"))
+    };
+    instalar().await.unwrap();
+    env.content
+        .set_enabled(&inst.id, "Uno/d.zip", false)
+        .await
+        .unwrap();
+
+    let otra = instalar().await.unwrap();
+    assert!(otra.installed.is_empty(), "{:?}", otra.installed);
+    assert_eq!(otra.skipped.len(), 1, "{:?}", otra.skipped);
+    let packs = game_dir(&env, &inst).join("saves/Uno/datapacks");
+    assert!(!packs.join("d.zip").exists());
+    assert!(packs.join(".disabled/d.zip").is_file());
+    let files = index_of(&env, &inst).await.files;
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(!files[0].enabled);
+}
+
+/// Una carpeta `<n>.disabled/` es otro datapack activo: instalar o actualizar
+/// a `<n>` no choca con ella (como en Mundos).
+#[tokio::test]
+async fn una_carpeta_con_sufijo_no_bloquea_instalar_ni_actualizar() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let game = game_dir(&env, &inst);
+    let packs = game.join("saves/Uno/datapacks");
+    for n in ["d-1.zip.disabled", "d-2.zip.disabled"] {
+        std::fs::create_dir_all(packs.join(n).join("data")).unwrap();
+        std::fs::write(packs.join(n).join("pack.mcmeta"), b"{}").unwrap();
+    }
+    mount_project(&env.server, "D", "datapack").await;
+    let mut v = Ver::new("D1", "D", "d-1.zip", b"d-1.zip");
+    v.loader = "datapack";
+    mount_versions(&env.server, "D", vec![v.json(&env.server)]).await;
+    mount_file(&env.server, "d-1.zip", b"d-1.zip").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "D", None, Some("Uno"))
+        .await
+        .unwrap();
+    let mut v = Ver::new("D2", "D", "d-2.zip", b"d-2.zip");
+    v.loader = "datapack";
+    v.number = "2.0.0";
+    let respuesta = serde_json::json!({ sha1_hex(b"d-1.zip"): v.json(&env.server) });
+    mount_file(&env.server, "d-2.zip", b"d-2.zip").await;
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(respuesta))
+        .mount(&env.server)
+        .await;
+
+    let done = env.content.update(&inst.id, "Uno/d-1.zip").await.unwrap();
+    assert_eq!(done.unwrap().file, "Uno/d-2.zip");
+    assert_eq!(std::fs::read(packs.join("d-2.zip")).unwrap(), b"d-2.zip");
+    let mut vista: Vec<_> = env
+        .content
+        .list(&inst.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.file, c.enabled))
+        .collect();
+    vista.sort();
+    let esperado = [
+        "Uno/d-1.zip.disabled",
+        "Uno/d-2.zip",
+        "Uno/d-2.zip.disabled",
+    ];
+    assert_eq!(vista, esperado.map(|f| (f.to_owned(), true)));
+}
+
 #[tokio::test]
 async fn activar_o_desactivar_un_mod_no_hace_backup() {
     let env = env().await;
@@ -3306,4 +3460,5 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
 }
 
 mod indice_huerfano;
+mod origen;
 mod props;

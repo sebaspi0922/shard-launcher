@@ -577,6 +577,7 @@ impl Core {
                 kind: IMPORT_KIND.to_owned(),
                 original_id: plan.source.display().to_string(),
             }),
+            extra: Default::default(),
         };
         let instance = self
             .place_imported(staged, &plan.new_id, &base, instance)
