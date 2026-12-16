@@ -91,10 +91,24 @@ pub enum RestoreMode {
 /// Lo de `game/` que devuelve [`RestoreMode::ModsAndSettings`].
 const SETTINGS_ENTRIES: [&str; 3] = ["mods", "config", "options.txt"];
 
+/// ¿Es el mismo nombre de archivo? En Windows y macOS el disco no distingue
+/// mayúsculas (`Mods` es `mods`), y `swap_in_settings` busca en disco con esa
+/// misma regla; si aquí se comparara exacto, apartaría una carpeta `Mods` sin
+/// que la copia pudiera devolverla.
+#[cfg(any(windows, target_os = "macos"))]
+fn same_entry_name(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn same_entry_name(a: &str, b: &str) -> bool {
+    a == b
+}
+
 /// ¿La ruta (relativa a `game/`) es una de [`SETTINGS_ENTRIES`] o está dentro?
 fn is_settings_entry(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or("");
-    SETTINGS_ENTRIES.contains(&top)
+    SETTINGS_ENTRIES.iter().any(|n| same_entry_name(n, top))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -2197,6 +2211,25 @@ mod tests {
         assert_eq!(leer(&old.join("marca.txt")), "viejo");
         assert_eq!(leer(&current.join("marca.txt")), "nuevo");
         assert!(!new.exists());
+    }
+
+    /// El filtro de lo que se saca de la copia usa la misma regla de nombres
+    /// que el disco: sin mayúsculas en Windows y macOS, exacta en el resto.
+    #[test]
+    fn is_settings_entry_sigue_la_regla_de_nombres_del_disco() {
+        assert!(is_settings_entry("mods/a.jar"));
+        assert!(is_settings_entry("config"));
+        assert!(is_settings_entry("options.txt"));
+        assert!(!is_settings_entry("mods-extra/x.txt"));
+        assert!(!is_settings_entry("saves/m/level.dat"));
+        assert_eq!(
+            is_settings_entry("Mods/a.jar"),
+            cfg!(any(windows, target_os = "macos"))
+        );
+        assert_eq!(
+            is_settings_entry("OPTIONS.TXT"),
+            cfg!(any(windows, target_os = "macos"))
+        );
     }
 
     #[test]
