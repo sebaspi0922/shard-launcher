@@ -2,10 +2,15 @@
 //! abrirla (iconos y búsqueda de versiones nuevas, que la interfaz lanza a la
 //! vez) contra Modrinth simulado (wiremock), sin red. Un tercio de los jars no
 //! está en `content.json` (se reconocen por SHA-1) y el resto sí (Modrinth).
-//! `primera` = núcleo recién abierto y sin caché de iconos; `reapertura` = el
-//! mismo núcleo con todo ya consultado una vez. `iconos_en_abrir_primera` mide
-//! solo lo que tardan los iconos cuando se abre la pestaña (con `check_updates`
-//! corriendo a la vez).
+//! `primera` = núcleo recién abierto, sin caché de iconos ni de SHA-1;
+//! `reapertura` = el mismo núcleo con todo ya consultado una vez.
+//! `iconos_en_abrir_primera` mide solo lo que tardan los iconos cuando se abre
+//! la pestaña (con `check_updates` corriendo a la vez). `abrir_primera_hashes`
+//! es la primera apertura de una sesión nueva (núcleo nuevo, sin caché de
+//! iconos) con los mismos jars y la caché de SHA-1 que dejó una sesión
+//! anterior en disco, si el núcleo la guarda. Las variantes `_frio` sacan antes
+//! los jars de la caché de páginas del sistema (solo Unix; no hace falta ser
+//! root, pero sí que los jars estén ya escritos a disco).
 //!
 //! Los jars (de 0,25 a 2,75 MB) se escriben en `$SHARD_BENCH_DIR` si existe
 //! (en `/tmp` pueden no caber) o en el directorio temporal.
@@ -62,6 +67,31 @@ fn crear_mods(core: &lcore::Core, id: &str, n: usize) {
     }
     let ruta = core.instance_dir(id).unwrap().join("content.json");
     std::fs::write(ruta, serde_json::to_vec(&index).unwrap()).unwrap();
+}
+
+/// Saca de la caché de páginas los jars de las instancias (lo que queda de
+/// leerlos en frío tras arrancar la máquina). Solo Unix.
+#[cfg(unix)]
+fn enfriar(mods: &Path) {
+    use std::os::fd::AsRawFd;
+    for e in std::fs::read_dir(mods).unwrap() {
+        let f = std::fs::File::open(e.unwrap().path()).unwrap();
+        f.sync_all().unwrap();
+        // SAFETY: descriptor válido y abierto mientras dura la llamada.
+        unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    }
+}
+
+/// La caché de SHA-1 se escribe en segundo plano: se espera a que aparezca y a
+/// que termine (con un núcleo que no la guarda no aparece nunca: tope de 3 s).
+fn esperar_hashes(archivo: &Path) {
+    for _ in 0..300 {
+        if archivo.is_file() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(200));
 }
 
 fn raiz() -> tempfile::TempDir {
@@ -122,13 +152,24 @@ fn contenido_instalado(c: &mut Criterion) {
 
     for n in [50usize, 300] {
         let dir = raiz();
-        let (id, abierto) = rt.block_on(async {
+        let (id, abierto, mods) = rt.block_on(async {
             let core = comun::core_en(dir.path(), false).await;
             let ids = comun::crear_instancias(&core, 1).await;
             crear_mods(&core, &ids[0], n);
-            (ids[0].clone(), contenido(dir.path(), &server.uri()).await)
+            let mods = core.instance_game_dir(&ids[0]).unwrap().join("mods");
+            (
+                ids[0].clone(),
+                contenido(dir.path(), &server.uri()).await,
+                mods,
+            )
         });
         let cache_iconos: PathBuf = dir.path().join("cache").join("content-icons.json");
+        let cache_hashes: PathBuf = dir.path().join("cache").join("content-hashes.json");
+        #[cfg(not(unix))]
+        let _ = &mods;
+        // Un jar tocado hace menos de 2 s no se recuerda (margen de la caché de
+        // SHA-1): se deja pasar antes de medir nada.
+        std::thread::sleep(Duration::from_millis(2_500));
 
         let mut group = c.benchmark_group("contenido_instalado");
         group.sample_size(10);
@@ -137,23 +178,30 @@ fn contenido_instalado(c: &mut Criterion) {
             let _ = std::fs::remove_file(&cache_iconos);
             rt.block_on(contenido(dir.path(), &server.uri()))
         };
+        // Además sin caché de SHA-1 en disco. La anterior iteración puede estar
+        // terminando de escribirla en segundo plano: se espera y se borra.
+        let nuevo_sin_hashes = || {
+            std::thread::sleep(Duration::from_millis(100));
+            let _ = std::fs::remove_file(&cache_hashes);
+            nuevo()
+        };
         group.bench_function(BenchmarkId::new("iconos_primera", n), |b| {
             b.iter_batched(
-                nuevo,
+                nuevo_sin_hashes,
                 |c| rt.block_on(c.icons(&id)).unwrap(),
                 BatchSize::PerIteration,
             );
         });
         group.bench_function(BenchmarkId::new("updates_primera", n), |b| {
             b.iter_batched(
-                nuevo,
+                nuevo_sin_hashes,
                 |c| rt.block_on(c.check_updates(&id)).unwrap(),
                 BatchSize::PerIteration,
             );
         });
         group.bench_function(BenchmarkId::new("abrir_primera", n), |b| {
             b.iter_batched(
-                nuevo,
+                nuevo_sin_hashes,
                 |c| rt.block_on(abrir(&c, &id)),
                 BatchSize::PerIteration,
             );
@@ -163,7 +211,7 @@ fn contenido_instalado(c: &mut Criterion) {
             b.iter_custom(|veces| {
                 (0..veces)
                     .map(|_| {
-                        let c = nuevo();
+                        let c = nuevo_sin_hashes();
                         rt.block_on(abrir_midiendo_iconos(&c, &id))
                     })
                     .sum()
@@ -174,6 +222,44 @@ fn contenido_instalado(c: &mut Criterion) {
         let _ = std::fs::remove_file(&cache_iconos);
         rt.block_on(abrir(&abierto, &id));
         assert!(cache_iconos.is_file(), "la primera apertura deja la caché");
+        // Sesión nueva con la caché de SHA-1 que dejó la anterior en disco (se
+        // escribe en segundo plano: se espera a que aparezca).
+        esperar_hashes(&cache_hashes);
+        group.bench_function(BenchmarkId::new("abrir_primera_hashes", n), |b| {
+            b.iter_batched(
+                nuevo,
+                |c| rt.block_on(abrir(&c, &id)),
+                BatchSize::PerIteration,
+            );
+        });
+        #[cfg(unix)]
+        {
+            group.bench_function(BenchmarkId::new("abrir_primera_frio", n), |b| {
+                b.iter_batched(
+                    || {
+                        let c = nuevo_sin_hashes();
+                        enfriar(&mods);
+                        c
+                    },
+                    |c| rt.block_on(abrir(&c, &id)),
+                    BatchSize::PerIteration,
+                );
+            });
+            // `nuevo_sin_hashes` borró la caché de SHA-1: se deja otra vez.
+            rt.block_on(abrir(&nuevo(), &id));
+            esperar_hashes(&cache_hashes);
+            group.bench_function(BenchmarkId::new("abrir_primera_hashes_frio", n), |b| {
+                b.iter_batched(
+                    || {
+                        let c = nuevo();
+                        enfriar(&mods);
+                        c
+                    },
+                    |c| rt.block_on(abrir(&c, &id)),
+                    BatchSize::PerIteration,
+                );
+            });
+        }
         group.bench_function(BenchmarkId::new("iconos_reapertura", n), |b| {
             b.iter(|| rt.block_on(abierto.icons(&id)).unwrap());
         });
