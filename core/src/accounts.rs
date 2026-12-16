@@ -60,8 +60,19 @@ fn shard_service() -> String {
     format!("{APP_ID}.yggdrasil")
 }
 
+/// Lo que el llavero guarda de la sesión de una cuenta, ya leído (primer tiempo
+/// de `session`; el segundo es el que usa la red).
+pub(crate) enum StoredSession {
+    Offline,
+    Shard(ShardLogin),
+    Msa {
+        manager: JavaAuthManager,
+        raw: String,
+    },
+}
+
 #[derive(Serialize, Deserialize)]
-struct ShardLogin {
+pub(crate) struct ShardLogin {
     base: String,
     credentials: yggdrasil::Credentials,
 }
@@ -181,9 +192,11 @@ impl Core {
         self.secret_set(sisu_service(), id.to_owned(), json).await
     }
 
-    async fn load_sisu_manager(&self, account: &Account) -> Result<JavaAuthManager> {
+    /// La sesión SISU guardada y su texto tal cual está en el llavero.
+    async fn load_sisu_manager(&self, account: &Account) -> Result<(JavaAuthManager, String)> {
         if let Some(raw) = self.secret_get(sisu_service(), account.id.clone()).await? {
-            return msa::from_saved_json(self.http().client()?.clone(), &raw);
+            let manager = msa::from_saved_json(self.http().client()?.clone(), &raw)?;
+            return Ok((manager, raw));
         }
 
         let legacy_msa = self
@@ -203,10 +216,26 @@ impl Core {
 
     /// Usa el refresco perezoso del crate y persiste cualquier token renovado.
     async fn stored_msa_launch(&self, account: &Account) -> Result<JavaLaunchSession> {
-        let manager = self.load_sisu_manager(account).await?;
+        let (manager, raw) = self.load_sisu_manager(account).await?;
+        self.refresh_msa_launch(account, manager, &raw).await
+    }
+
+    /// Pide la sesión de lanzamiento (renueva lo caducado) y guarda en el llavero
+    /// solo lo que cambió: con la sesión vigente no hay nada que escribir, y cada
+    /// escritura es una llamada a D-Bus o al Credential Manager.
+    async fn refresh_msa_launch(
+        &self,
+        account: &Account,
+        manager: JavaAuthManager,
+        raw: &str,
+    ) -> Result<JavaLaunchSession> {
         let launch = manager.launch_session().await.map_err(msa::map_error)?;
         ensure_expected_account(&launch, Some(&account.id))?;
-        self.store_sisu_session(&account.id, &manager).await?;
+        let json = msa::to_saved_json(&manager).await?;
+        if json != raw {
+            self.secret_set(sisu_service(), account.id.clone(), json)
+                .await?;
+        }
         Ok(launch)
     }
 
@@ -372,21 +401,55 @@ impl Core {
         id: Option<&str>,
     ) -> Result<(Session, Option<String>)> {
         let account = self.resolve(id).await?;
-        let mut base = None;
-        let session = match account.kind {
-            AccountKind::Offline => Session {
-                uuid: account.id.clone(),
-                name: account.name.clone(),
-                access_token: Secret::new("0"),
-                user_type: UserType::Legacy,
-            },
+        self.session_with_account(&account).await
+    }
+
+    pub(crate) async fn session_with_account(
+        &self,
+        account: &Account,
+    ) -> Result<(Session, Option<String>)> {
+        let stored = self.read_stored_session(account).await?;
+        self.open_session(account, stored).await
+    }
+
+    /// Primer tiempo de la sesión: lo que hay en el llavero, sin red. Sin sesión
+    /// guardada falla aquí, antes de que nadie descargue nada.
+    pub(crate) async fn read_stored_session(&self, account: &Account) -> Result<StoredSession> {
+        Ok(match account.kind {
+            AccountKind::Offline => StoredSession::Offline,
             AccountKind::Shard => {
                 let json = self
                     .secret_get(shard_service(), account.id.clone())
                     .await?
                     .ok_or(AuthError::RefreshTokenMissing)?;
-                let mut login: ShardLogin =
-                    serde_json::from_str(&json).map_err(|e| Error::json("sesión Shard", e))?;
+                StoredSession::Shard(
+                    serde_json::from_str(&json).map_err(|e| Error::json("sesión Shard", e))?,
+                )
+            }
+            AccountKind::Msa => {
+                let (manager, raw) = self.load_sisu_manager(account).await?;
+                StoredSession::Msa { manager, raw }
+            }
+        })
+    }
+
+    /// Segundo tiempo: valida o renueva con la red y guarda solo lo que cambió.
+    /// El nombre de una cuenta de Microsoft se corrige en `accounts.json` si
+    /// Mojang lo cambió; `last_used` lo marca `launch` al abrir el juego.
+    pub(crate) async fn open_session(
+        &self,
+        account: &Account,
+        stored: StoredSession,
+    ) -> Result<(Session, Option<String>)> {
+        let mut base = None;
+        let session = match stored {
+            StoredSession::Offline => Session {
+                uuid: account.id.clone(),
+                name: account.name.clone(),
+                access_token: Secret::new("0"),
+                user_type: UserType::Legacy,
+            },
+            StoredSession::Shard(mut login) => {
                 if !yggdrasil::validate(self.http(), &login.base, &login.credentials).await? {
                     login.credentials =
                         yggdrasil::refresh(self.http(), &login.base, &login.credentials).await?;
@@ -403,8 +466,8 @@ impl Core {
                     user_type: UserType::Mojang,
                 }
             }
-            AccountKind::Msa => {
-                let launch = self.stored_msa_launch(&account).await?;
+            StoredSession::Msa { manager, raw } => {
+                let launch = self.refresh_msa_launch(account, manager, &raw).await?;
                 Session {
                     uuid: launch.player_uuid.simple().to_string(),
                     name: launch.player_name,
@@ -413,17 +476,29 @@ impl Core {
                 }
             }
         };
-        self.update_accounts(|file| {
-            if let Some(a) = file.accounts.iter_mut().find(|a| a.id == account.id) {
-                a.last_used = Some(now_secs());
-                if a.kind == AccountKind::Msa {
+        if account.kind == AccountKind::Msa && account.name != session.name {
+            self.update_accounts(|file| {
+                if let Some(a) = file.accounts.iter_mut().find(|a| a.id == account.id) {
                     a.name = session.name.clone();
                 }
+                Ok(())
+            })
+            .await?;
+        }
+        Ok((session, base))
+    }
+
+    /// Marca la cuenta como usada por última vez ahora. Lo llama `launch` con el
+    /// juego ya abierto: reescribir `accounts.json` (con fsync) y avisar a la UI
+    /// no debe retrasar el arranque.
+    pub(crate) async fn mark_account_used(&self, id: &str) -> Result<()> {
+        self.update_accounts(|file| {
+            if let Some(a) = file.accounts.iter_mut().find(|a| a.id == id) {
+                a.last_used = Some(now_secs());
             }
             Ok(())
         })
-        .await?;
-        Ok((session, base))
+        .await
     }
 
     /// Actualiza el perfil y renueva solo las fases de la sesión que hayan
