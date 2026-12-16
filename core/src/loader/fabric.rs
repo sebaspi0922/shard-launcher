@@ -126,3 +126,18 @@ pub async fn install_profile(
 fn urlencode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
+
+/// `fuzz_json_red`: la lista de versiones de loader de Fabric/Quilt. Una
+/// versión sin guion (sin `-beta.N`) siempre es estable.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    let Some(entries) = crate::json_red::leer::<Vec<Entry>>(bytes, "versiones de Fabric") else {
+        return;
+    };
+    for e in entries {
+        let stable = e.loader.stable == Some(true) || !e.loader.version.contains('-');
+        if !e.loader.version.contains('-') {
+            assert!(stable);
+        }
+    }
+}

@@ -525,6 +525,28 @@ fn make_executable(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `fuzz_json_red`: un `latest.json`. Si se lee, se escribe y se vuelve a leer
+/// igual; solo se ofrecen los enlaces `https://`; y las firmas ilegibles son un
+/// error y no un pánico.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{acotado, ida_y_vuelta_bytes, leer};
+
+    let Some(m) = leer::<Manifest>(bytes, "latest.json") else {
+        return;
+    };
+    ida_y_vuelta_bytes(&m);
+    if let Some(u) = https_only(m.notes_url.clone()) {
+        assert!(u.starts_with("https://"));
+    }
+    let _ = Version::parse(&m.version);
+    for a in m.files.values() {
+        if let Err(e) = parse_signature(&a.signature, &m.version, PUBLIC_KEY) {
+            acotado(&e.to_string(), bytes, "firma de la actualización");
+        }
+    }
+}
+
 #[cfg(test)]
 mod cancelar;
 #[cfg(test)]
