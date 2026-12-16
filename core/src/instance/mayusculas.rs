@@ -194,12 +194,12 @@ proptest! {
     }
 
     /// Con carpetas en disco que solo se diferencian en mayúsculas (también fuera de ASCII:
-    /// `ñ`/`Ñ`, `ω`/`Ω`), `list_instances` no falla, las lista todas y `case_conflicts` da
+    /// `ñ`/`Ñ`, `ω`/`Ω`, y la sigma: `σ`, `ς` y `Σ`), `list_instances` no falla, las lista todas y `case_conflicts` da
     /// justo esos grupos, con un aviso que nombra cada id. En un disco que no distingue
     /// mayúsculas las variantes no se pueden crear y no hay grupos.
     #[test]
     fn listar_avisa_de_ids_que_solo_cambian_en_mayusculas(
-        bases in prop::collection::btree_set("[a-zñéøωж]{1,5}", 1..4),
+        bases in prop::collection::btree_set("[a-zñéøωжσς]{1,5}", 1..4),
         variantes in prop::collection::vec(
             (any::<prop::sample::Index>(), prop::collection::vec(any::<bool>(), 5)),
             0..6,
@@ -215,7 +215,9 @@ proptest! {
             for (i, mascara) in &variantes {
                 a_mano(&core, &con_mascara(i.get(&bases), mascara));
             }
-            // Lo que de verdad quedó en disco, agrupado por su minúscula de Unicode.
+            // Lo que de verdad quedó en disco, agrupado por su mayúscula letra a letra (en este
+            // alfabeto cada letra da una sola; `σ` y `ς` dan `Σ`). No `str::to_lowercase`:
+            // con la sigma depende de la posición (`Σα` da `σα`, no `ςα`).
             let mut en_disco: Vec<String> = std::fs::read_dir(core.paths().instances_dir())
                 .unwrap()
                 .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -223,7 +225,8 @@ proptest! {
             en_disco.sort();
             let mut grupos: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for n in &en_disco {
-                grupos.entry(n.to_lowercase()).or_default().push(n.clone());
+                let clave: String = n.chars().flat_map(char::to_uppercase).collect();
+                grupos.entry(clave).or_default().push(n.clone());
             }
             let esperados: Vec<Vec<String>> =
                 grupos.into_values().filter(|g| g.len() > 1).collect();
@@ -259,6 +262,10 @@ async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
     assert_eq!(e.kind(), "instance_id_case_conflict");
     assert!(e.to_string().contains("Survival"), "{e}");
     assert!(e.to_string().contains("survival"), "{e}");
+    // `unique_instance_id` sigue la misma regla: no da un id que crear rechazaría.
+    let e = core.unique_instance_id("Survival").await.unwrap_err();
+    assert_eq!(e.kind(), "instance_id_case_conflict");
+    assert_eq!(core.unique_instance_id("Survival 2").await.unwrap(), "survival-2");
     // Y con otro nombre sí se puede.
     let otra = core
         .create_instance(NewInstance {
@@ -268,6 +275,26 @@ async fn crear_survival_con_survival_en_mayusculas_da_el_error_propio() {
         .await
         .unwrap();
     assert_eq!(otra.id, "survival-2");
+}
+
+/// La sigma final: `ας` y `ΑΣ` solo se diferencian en mayúsculas (`ς` y `σ` son la misma
+/// letra). Con `ΑΣ` en la papelera y `ας` hecho a mano, recuperar toma `ΑΣ-2`.
+#[tokio::test]
+async fn la_sigma_final_choca_con_la_mayuscula() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = abrir(tmp.path()).await;
+    assert!(a_mano(&core, "ΑΣ"));
+    let t = core.delete_instance("ΑΣ").await.unwrap();
+    assert!(a_mano(&core, "ας"));
+    let r = core.restore_instance(&t.trash_id).await.unwrap();
+    assert_eq!(r.id, "ΑΣ-2");
+    let lista = core.list_instances().await.unwrap();
+    assert_eq!(case_conflicts(&lista), Vec::<Vec<String>>::new());
+    // Y si están las dos en disco, se avisa.
+    assert_eq!(
+        case_conflicts(&[instancia("ας"), instancia("ΑΣ"), instancia("σα"), instancia("ςα")]),
+        [vec!["ΑΣ".to_owned(), "ας".to_owned()], vec!["ςα".to_owned(), "σα".to_owned()]]
+    );
 }
 
 /// Un numerado que choca en mayúsculas cuenta como ocupado en el plan y al colocar: con

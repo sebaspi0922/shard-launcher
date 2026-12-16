@@ -208,9 +208,14 @@ fn deunicode_basic(c: char) -> char {
 /// Id sin mayúsculas, para comparar ids como los discos que no las distinguen (NTFS en
 /// Windows, APFS en macOS): letra a letra con la minúscula de Unicode, no solo ASCII, porque
 /// esos discos también tratan `Ñ` y `ñ` como la misma carpeta. Es la regla simple, sin
-/// contexto: no junta `ß` con `ss` ni una `é` compuesta con `e` + tilde.
+/// contexto: no junta `ß` con `ss` ni una `é` compuesta con `e` + tilde. La sigma final `ς`
+/// cuenta como `σ` (las dos son la minúscula de `Σ`); otras variantes de letra (`ſ`, `ϐ`…)
+/// no se juntan.
 fn sin_mayusculas(id: &str) -> String {
-    id.chars().flat_map(char::to_lowercase).collect()
+    id.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'ς' { 'σ' } else { c })
+        .collect()
 }
 
 /// Grupos de ids de `instances` que solo se diferencian en las mayúsculas (`survival` y
@@ -370,11 +375,14 @@ impl Core {
         }
     }
 
-    /// Id libre a partir de un nombre (`slug`, `slug-2`…).
-    /// Id libre a partir de un nombre (`slug`, `slug-2`…). Un id está ocupado si
-    /// existe su instancia o su carpeta de backups (para no heredar backups ajenos).
+    /// Id libre a partir de un nombre (`slug`, `slug-2`…), con la regla de `create_instance`:
+    /// error `instance_id_case_conflict` si el slug solo se diferencia en mayúsculas de otra
+    /// instancia. Un id está ocupado si existe su instancia, otra que solo cambia en
+    /// mayúsculas o su carpeta de backups (para no heredar backups ajenos).
     pub async fn unique_instance_id(&self, name: &str) -> Result<String> {
-        self.free_id(&slugify(name), 1).await
+        let base = slugify(name);
+        self.sin_choque_de_mayusculas(&base).await?;
+        self.free_id(&base, 1).await
     }
 
     async fn free_id(&self, base: &str, n: u32) -> Result<String> {
