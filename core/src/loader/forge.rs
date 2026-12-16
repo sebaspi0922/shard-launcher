@@ -415,7 +415,7 @@ async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
 /// Pide `url` (sin mirar la caché) y guarda la respuesta en `path`.
 async fn descargar_y_guardar(core: &Core, url: &str, path: &Path) -> Result<String> {
     let resp = core.http().send(|c| c.get(url)).await?;
-    let body = check_status(resp)?.text().await?;
+    let body = crate::net::leer_texto(check_status(resp)?).await?;
     if let Err(e) = write_atomic(path, body.as_bytes()).await {
         tracing::warn!(%url, error = %e, "no se pudo guardar en caché");
     }

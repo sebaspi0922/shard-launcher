@@ -301,7 +301,7 @@ impl Core {
             return Err(Error::Offline { url: url.into() });
         }
         let resp = self.http().send(|c| c.get(url)).await?;
-        Ok(crate::net::check_status(resp)?.text().await?)
+        crate::net::leer_texto(crate::net::check_status(resp)?).await
     }
 
     /// Importa una build local (carpeta como `horizon-launcher/versions/<tag>` o

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::auth::{AuthError, join};
 use crate::fsutil::write_atomic;
-use crate::net::{Http, check_status};
+use crate::net::{Http, check_status, leer_cuerpo};
 use crate::{Error, Result};
 
 const ARTIFACT_LATEST: &str = "https://authlib-injector.yushi.moe/artifact/latest.json";
@@ -82,7 +82,7 @@ pub(crate) async fn authenticate(
     });
     let response = http.send(|client| client.post(&url).json(&body)).await?;
     if response.status().as_u16() == 403 {
-        let bytes = response.bytes().await?;
+        let bytes = leer_cuerpo(response).await?;
         if serde_json::from_slice::<ErrorResponse>(&bytes).is_ok_and(|error| {
             let message = error.error_message.to_ascii_lowercase();
             error.error == "ForbiddenOperationException"
@@ -96,7 +96,7 @@ pub(crate) async fn authenticate(
     if response.status().as_u16() == 401 {
         return Err(unexpected("el servidor rechazó el inicio de sesión"));
     }
-    let bytes = check_status(response)?.bytes().await?;
+    let bytes = leer_cuerpo(check_status(response)?).await?;
     parse_credentials(&bytes)
 }
 
@@ -151,7 +151,7 @@ pub(crate) async fn refresh(
     if matches!(response.status().as_u16(), 401 | 403) {
         return Err(AuthError::SessionExpired.into());
     }
-    let bytes = check_status(response)?.bytes().await?;
+    let bytes = leer_cuerpo(check_status(response)?).await?;
     parse_credentials(&bytes)
 }
 
@@ -172,7 +172,7 @@ pub(crate) async fn launch_args(http: &Http, base: &str, cache: &Path) -> Result
         http.send(|client| client.get(base).header("Accept", "application/json"))
             .await?,
     )?;
-    let metadata = prefetched(&response.bytes().await?)?;
+    let metadata = prefetched(&leer_cuerpo(response).await?)?;
     let jar = cache.join(INJECTOR_VERSION).join("authlib-injector.jar");
     ensure_injector(http, &jar).await?;
     Ok(injector_args(&jar, base, &metadata))
@@ -228,7 +228,7 @@ async fn ensure_injector(http: &Http, jar: &Path) -> Result<()> {
         http.send(|client| client.get(&artifact.download_url))
             .await?,
     )?;
-    let bytes = response.bytes().await?;
+    let bytes = leer_cuerpo(response).await?;
     if !artifact.checksums.matches(&bytes) {
         return Err(unexpected(
             "la suma de authlib-injector no coincide con el manifiesto",

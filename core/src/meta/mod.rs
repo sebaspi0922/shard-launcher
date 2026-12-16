@@ -139,7 +139,7 @@ impl Core {
             },
             Err(e) => return Err(e),
         };
-        let bytes = crate::net::check_status(resp)?.bytes().await?;
+        let bytes = crate::net::leer_cuerpo(crate::net::check_status(resp)?).await?;
         if let Some(expected) = &entry.sha1 {
             let actual = hex::encode(<sha1::Sha1 as sha1::Digest>::digest(&bytes));
             if !actual.eq_ignore_ascii_case(expected) {
