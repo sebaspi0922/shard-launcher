@@ -305,18 +305,33 @@ pub fn parse_server(s: &str) -> Result<(String, u16)> {
 }
 
 impl Core {
-    /// Instala lo que falte y devuelve el comando de lanzamiento.
+    /// Instala lo que falte y devuelve el comando de lanzamiento. No toca
+    /// `accounts.json` (salvo un nombre nuevo de Mojang): marcar la cuenta como
+    /// usada es cosa de `launch`, con el juego ya abierto.
     pub async fn prepare_launch(
         &self,
         instance_id: &str,
         opts: &LaunchOptions,
     ) -> Result<(Instance, LaunchCommand)> {
+        self.prepare_launch_with_account(instance_id, opts)
+            .await
+            .map(|(instance, cmd, _)| (instance, cmd))
+    }
+
+    /// `prepare_launch` y el id de la cuenta cuya sesión se usó.
+    async fn prepare_launch_with_account(
+        &self,
+        instance_id: &str,
+        opts: &LaunchOptions,
+    ) -> Result<(Instance, LaunchCommand, String)> {
         let instance = self.get_instance(instance_id).await?;
         if instance.game.loader == crate::instance::LoaderKind::Horizon {
             return self.prepare_horizon_launch(instance, opts).await;
         }
         let settings = self.settings().await;
-        let (session, yggdrasil_base) = self.session_with_base(opts.account.as_deref()).await?;
+        // Cuenta y sesión primero: sin ellas no se descarga nada.
+        let account = self.resolve(opts.account.as_deref()).await?;
+        let (session, yggdrasil_base) = self.session_with_account(&account).await?;
         let version_id = self.prepare_loader(&instance.game).await?;
         let verify = if opts.verify_files {
             Verify::Full
@@ -374,6 +389,7 @@ impl Core {
                 secret: session.access_token.expose().to_owned(),
                 stdin: None,
             },
+            account.id,
         ))
     }
 
@@ -382,9 +398,10 @@ impl Core {
         &self,
         instance: Instance,
         opts: &LaunchOptions,
-    ) -> Result<(Instance, LaunchCommand)> {
+    ) -> Result<(Instance, LaunchCommand, String)> {
         use crate::horizon::api;
-        let session = self.session(opts.account.as_deref()).await?;
+        let account = self.resolve(opts.account.as_deref()).await?;
+        let (session, _) = self.session_with_account(&account).await?;
         // Antes de preparar: sin cuenta Microsoft no se sigue.
         let session_json = api::session_json(&session)?;
         let build = self
@@ -414,6 +431,7 @@ impl Core {
                 secret: session.access_token.expose().to_owned(),
                 stdin: Some(session_json),
             },
+            account.id,
         ))
     }
 
@@ -470,7 +488,8 @@ impl Core {
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
         self.check_instance_free(instance_id).await?;
-        let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
+        let (instance, cmd, account_id) =
+            self.prepare_launch_with_account(instance_id, &opts).await?;
         // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
         // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
         // de abrir el juego, así la ventana pasa de minutos a milisegundos. Entre esta
@@ -615,6 +634,11 @@ impl Core {
                 seconds_played: seconds,
             });
         });
+        // Con el juego ya abierto: escribir `accounts.json` (fsync) y avisar a la UI
+        // antes habría retrasado el arranque. Si falla, la partida sigue.
+        if let Err(e) = self.mark_account_used(&account_id).await {
+            tracing::warn!(error = %e, "no se pudo marcar la cuenta como usada");
+        }
         Ok(info)
     }
 }
