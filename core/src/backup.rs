@@ -1287,6 +1287,25 @@ fn extract_filtered(
     Ok(out)
 }
 
+/// Gancho de `core/fuzz`: `extract_filtered` sobre un zip en disco, sin filtro.
+#[cfg(fuzzing)]
+pub(crate) fn extraer_para_fuzz(archive: &Path, dest: &Path, strip: &str) {
+    let Ok(file) = fs::File::open(archive) else {
+        return;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return;
+    };
+    let mut ticker = Ticker {
+        events: EventBus::new(),
+        task_id: 0,
+        stage: "restore",
+        total: 0,
+        done: 0,
+    };
+    let _ = extract_filtered(&mut zip, archive, dest, strip, |_| true, &mut ticker);
+}
+
 fn remove_any(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path).map_err(|e| Error::io(path, e)),
