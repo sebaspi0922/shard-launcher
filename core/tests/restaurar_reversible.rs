@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lcore::backup::{BackupRequest, RestoreMode};
+use lcore::instance::BackupSettings;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::secrets::MemoryStore;
 use lcore::{Core, Options};
@@ -211,6 +212,60 @@ async fn la_copia_previa_solo_se_crea_si_se_restaura() {
         "{:?}",
         r.notes
     );
+}
+
+/// La copia «antes de restaurar» es automática: entra en la retención, y las
+/// copias manuales (la restaurada incluida) no se podan nunca.
+#[tokio::test]
+async fn las_copias_previas_viejas_se_podan_y_las_manuales_no() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (core, id) = abrir(tmp.path()).await;
+    core.update_backup_settings(
+        &id,
+        BackupSettings {
+            auto: true,
+            interval_hours: None,
+            max_count: Some(2),
+        },
+    )
+    .await
+    .unwrap();
+    let game = core.instance_game_dir(&id).unwrap();
+    poner(&game, &[("options.txt".to_owned(), "a".to_owned())].into());
+    let manual = core
+        .create_backup(&id, BackupRequest::default())
+        .await
+        .unwrap();
+    let otra = core
+        .create_backup(
+            &id,
+            BackupRequest {
+                label: Some("mía".into()),
+                ..BackupRequest::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    for _ in 0..5 {
+        core.restore_backup(&id, &manual.id, RestoreMode::Full)
+            .await
+            .unwrap();
+    }
+
+    let todos = core.list_backups(&id).await.unwrap();
+    let previas = todos
+        .iter()
+        .filter(|b| {
+            b.label
+                .as_deref()
+                .is_some_and(|l| l.starts_with("antes de restaurar"))
+        })
+        .count();
+    assert_eq!(previas, 2, "{todos:?}");
+    assert!(todos.iter().any(|b| b.id == manual.id));
+    assert!(todos.iter().any(|b| b.id == otra.id));
+    assert_eq!(todos.len(), 4, "{todos:?}");
 }
 
 proptest! {

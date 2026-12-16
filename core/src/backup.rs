@@ -278,7 +278,7 @@ impl Core {
     /// de la instancia está en marcha.
     ///
     /// Antes guarda el estado actual en otro backup («antes de restaurar <id>»,
-    /// manual y sin fijar), para que restaurar siempre se pueda deshacer; su id
+    /// automático y sin fijar: entra en la retención), para que restaurar siempre se pueda deshacer; su id
     /// va en las notas del informe. Cuesta una copia más de `game/`: quien ya
     /// guardó la suya, o el usuario que renuncia a ella, usa
     /// [`Core::restore_backup_without_safety_copy`].
@@ -297,7 +297,7 @@ impl Core {
                 BackupRequest {
                     label: Some(format!("antes de restaurar {backup_id}")),
                     pinned: false,
-                    automatic: false,
+                    automatic: true,
                 },
             )
             .await?;
