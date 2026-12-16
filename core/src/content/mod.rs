@@ -15,8 +15,10 @@ pub mod types;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::Semaphore;
 
 pub(crate) use hashes::HashCache;
 pub use icons::ContentIcon;
@@ -238,12 +240,27 @@ impl Core {
     pub fn content(&self) -> Content {
         Content::new(self.clone(), ContentEndpoints::default())
     }
+
+    /// Los turnos de peticiones por lotes a la Modrinth de `base`: son los mismos
+    /// para todos los `Content` de este núcleo, así que el tope no se multiplica
+    /// por cada `core.content()`.
+    fn turnos_modrinth(&self, base: &str) -> Arc<Semaphore> {
+        let mut turnos = self.inner.turnos_modrinth.lock().unwrap();
+        turnos
+            .entry(base.trim_end_matches('/').to_owned())
+            .or_insert_with(|| Arc::new(Semaphore::new(modrinth::MAX_EN_PARALELO)))
+            .clone()
+    }
 }
 
 impl Content {
     pub fn new(core: Core, endpoints: ContentEndpoints) -> Self {
         Self {
-            modrinth: Modrinth::new(core.http().clone(), endpoints.modrinth),
+            modrinth: Modrinth::new(
+                core.http().clone(),
+                &endpoints.modrinth,
+                core.turnos_modrinth(&endpoints.modrinth),
+            ),
             curseforge: CurseForge::new(core.clone(), endpoints.curseforge),
             core,
             extra_hosts: Vec::new(),

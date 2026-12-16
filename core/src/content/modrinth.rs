@@ -28,25 +28,27 @@ const TTL_VERSIONS: Duration = Duration::from_secs(2 * 60);
 const TTL_VERSION: Duration = Duration::from_secs(24 * 3600);
 /// Máximo de resultados por página que admite la API.
 const MAX_LIMIT: u32 = 100;
-/// Peticiones de lotes (proyectos y SHA-1) que un mismo cliente tiene a la vez:
-/// el tope por pestaña que pide Modrinth a quien pide en paralelo.
-const MAX_EN_PARALELO: usize = 4;
+/// Peticiones de lotes (proyectos y SHA-1) que el núcleo tiene a la vez contra
+/// una misma URL base: el tope por pestaña que pide Modrinth a quien pide en
+/// paralelo.
+pub(crate) const MAX_EN_PARALELO: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct Modrinth {
     http: Http,
     base: String,
-    /// Compartido entre las copias del cliente: la pestaña abre iconos y
-    /// versiones nuevas a la vez y entre las dos no pasan de `MAX_EN_PARALELO`.
+    /// Compartido con todos los clientes del mismo `Core` y la misma URL base
+    /// (ver `Core::turnos_modrinth`): la pestaña abre iconos y versiones nuevas
+    /// con `core.content()` distintos y entre los dos no pasan de `MAX_EN_PARALELO`.
     turnos: Arc<Semaphore>,
 }
 
 impl Modrinth {
-    pub fn new(http: Http, base: impl Into<String>) -> Self {
+    pub fn new(http: Http, base: impl Into<String>, turnos: Arc<Semaphore>) -> Self {
         Self {
             http,
             base: base.into().trim_end_matches('/').to_owned(),
-            turnos: Arc::new(Semaphore::new(MAX_EN_PARALELO)),
+            turnos,
         }
     }
 

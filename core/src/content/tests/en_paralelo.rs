@@ -231,9 +231,9 @@ async fn montar_actualizaciones(env: &Env, falla: Option<&'static str>) -> Llega
     llegadas
 }
 
-/// 3 mods y 2 paquetes de recursos de Modrinth.
-async fn mods_y_paquetes(env: &Env, inst: &Instance) {
-    mods_de_modrinth(env, inst, 3).await;
+/// `mods` mods y 2 paquetes de recursos de Modrinth.
+async fn mods_y_paquetes(env: &Env, inst: &Instance, mods: usize) {
+    mods_de_modrinth(env, inst, mods).await;
     let dir = game_dir(env, inst).join("resourcepacks");
     std::fs::create_dir_all(&dir).unwrap();
     let mut files = Vec::new();
@@ -269,7 +269,7 @@ async fn mods_y_paquetes(env: &Env, inst: &Instance) {
 async fn las_versiones_nuevas_de_mods_y_resto_se_piden_a_la_vez_y_salen_igual() {
     let env = env().await;
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
-    mods_y_paquetes(&env, &inst).await;
+    mods_y_paquetes(&env, &inst, 3).await;
     let llegadas = montar_actualizaciones(&env, None).await;
 
     let nuevas = env.content.check_updates(&inst.id).await.unwrap();
@@ -297,11 +297,42 @@ async fn si_falla_un_grupo_de_versiones_nuevas_falla_todo_como_antes() {
     for falla in ["fabric", "minecraft"] {
         let env = env().await;
         let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
-        mods_y_paquetes(&env, &inst).await;
+        mods_y_paquetes(&env, &inst, 3).await;
         montar_actualizaciones(&env, Some(falla)).await;
         assert!(
             env.content.check_updates(&inst.id).await.is_err(),
             "con {falla} caído debe fallar"
         );
     }
+}
+
+/// Lo que hace la interfaz: iconos y versiones nuevas por dos `core.content()`
+/// distintos, lanzados a la vez. El tope vale para los dos juntos, no por asa.
+#[tokio::test]
+async fn iconos_y_versiones_nuevas_por_asas_distintas_comparten_el_tope() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    // 298 mods y 2 paquetes = 300 proyectos, 6 trozos de iconos, más 2 grupos
+    // de versiones nuevas.
+    mods_y_paquetes(&env, &inst, 298).await;
+    let iconos = Llegadas::default();
+    montar_proyectos(&env, &iconos, &Arc::default(), None).await;
+    let nuevas = montar_actualizaciones(&env, None).await;
+    let asa = || {
+        env.core.content().with_endpoints(ContentEndpoints {
+            modrinth: format!("{}/v2", env.server.uri()),
+            curseforge: format!("{}/cf/v1", env.server.uri()),
+        })
+    };
+    let (a, b) = (asa(), asa());
+
+    let (icons, updates) = tokio::join!(a.icons(&inst.id), b.check_updates(&inst.id));
+
+    assert_eq!(icons.unwrap().len(), 300);
+    assert_eq!(updates.unwrap().len(), 300);
+    let todas = Llegadas::default();
+    for l in [&iconos, &nuevas] {
+        todas.lock().unwrap().extend(l.lock().unwrap().iter());
+    }
+    a_la_vez_con_tope(&todas, 8);
 }
