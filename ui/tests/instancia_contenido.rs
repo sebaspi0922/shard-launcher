@@ -8,6 +8,7 @@
 
 mod comun;
 use comun::*;
+use comun::click_y_settle as click;
 
 use std::rc::Rc;
 
@@ -18,7 +19,7 @@ use shard_ui::fixtures::{self, Recorder, inst_content as fx};
 use shard_ui::inst_content::InstContent;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow, Route};
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
 const ID: &str = "survival-amigos";
@@ -66,11 +67,6 @@ fn loaded(lang: &str) -> App {
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
-    settle();
 }
 
 fn key(ui: &MainWindow, text: &str) {

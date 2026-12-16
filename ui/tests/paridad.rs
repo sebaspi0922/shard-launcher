@@ -18,11 +18,14 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::{NoActions, by_id};
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
-use shard_ui::controller::{Actions, Controller};
+use i_slint_backend_testing::ElementHandle;
+use shard_ui::controller::Controller;
 use shard_ui::fixtures;
 use shard_ui::instances::Phase;
 use shard_ui::accounts::Accounts;
@@ -45,15 +48,6 @@ use shard_ui::{change_version, create_instance, trash};
 use shard_ui::{AccountsState, Backdrop, InstanceTab, InstancesState, MainWindow, Route};
 use slint::ComponentHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 /// Lo que una escena puede tocar.
 struct Ctx<'a> {
@@ -541,15 +535,6 @@ const SCENES: &[Scene] = &[
 
 fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label).next().unwrap_or_else(|| panic!("no hay «{label}»"))
-}
-
-/// Elementos con `accessible-id` (en orden del árbol).
-pub fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
 }
 
 /// Clic en el elemento y teclear `text` (como un usuario).

@@ -7,9 +7,12 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::by_id;
+
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::ElementHandle;
 use shard_ui::accounts::Accounts;
 use shard_ui::controller::{Actions, Controller};
 use shard_ui::curseforge::KeyActions;
@@ -81,14 +84,6 @@ fn app(lang: &str) -> App {
 
 fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(600);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
 }
 
 fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {

@@ -7,26 +7,20 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::{NoActions, by_id, click_y_settle as click, settle, type_text};
+
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::ElementHandle;
 use shard_ui::accounts::{Accounts, Login};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::skins::{Apply, Skins};
 use shard_ui::{AccountsState, LoginPhase, MainWindow, Route, SkinsState};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 struct App {
     ui: MainWindow,
@@ -59,34 +53,8 @@ fn app(lang: &str) -> App {
     App { ui, acc, skins, rec, clock }
 }
 
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
-}
-
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
-    settle();
-}
-
-fn type_text(ui: &MainWindow, text: &str) {
-    for ch in text.chars() {
-        let t: slint::SharedString = ch.to_string().into();
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
-    }
-    settle();
 }
 
 /// Píxeles del visor principal (sin el resto de la pantalla).

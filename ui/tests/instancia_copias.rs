@@ -10,6 +10,7 @@
 
 mod comun;
 use comun::*;
+use comun::click_y_settle as click;
 
 use std::rc::Rc;
 
@@ -71,11 +72,6 @@ fn app(lang: &str) -> App {
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
-    settle();
 }
 
 fn failure(message: &str) -> Failure {

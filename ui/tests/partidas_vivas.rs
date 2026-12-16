@@ -11,51 +11,24 @@
 
 #![cfg(unix)]
 
+mod comun;
+use comun::{NoActions, wait_hasta};
+
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::{Core, Options};
 use shard_ui::MainWindow;
 use shard_ui::backend::{self, Backend};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::instances::Phase;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 /// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho).
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let start = Instant::now();
-    let timer = slint::Timer::default();
-    let ok = std::rc::Rc::new(std::cell::Cell::new(false));
-    let ok2 = ok.clone();
-    let done = std::rc::Rc::new(std::cell::Cell::new(false));
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
-        if done.get() {
-            return;
-        }
-        if cond() {
-            done.set(true);
-            ok2.set(true);
-            let _ = slint::quit_event_loop();
-        } else if start.elapsed() > Duration::from_secs(30) {
-            done.set(true);
-            let _ = slint::quit_event_loop();
-        }
-    });
-    while !ok.get() && start.elapsed() <= Duration::from_secs(30) {
-        slint::run_event_loop().unwrap();
-    }
-    assert!(ok.get(), "no llegó: {what}");
+    wait_hasta(what, 30, cond);
 }
 
 /// Proceso que hace de juego de la instancia; se mata al soltarlo.

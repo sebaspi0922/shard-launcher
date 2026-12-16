@@ -9,6 +9,9 @@
 //! relé antes de que el bucle de la UI atienda el primero. Un solo `#[test]`:
 //! el backend de pruebas de Slint se inicia una vez por proceso.
 
+mod comun;
+use comun::NoActions;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -16,18 +19,9 @@ use std::time::{Duration, Instant};
 use lcore::events::{Event, EventBus, ProgressUnit};
 use shard_ui::MainWindow;
 use shard_ui::backend::{self, relay};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::instances::Phase;
 use shard_ui::fixtures::sample_instances;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 /// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho).
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {

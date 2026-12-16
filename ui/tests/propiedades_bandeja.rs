@@ -34,10 +34,13 @@
 //! por proceso; cada caso usa una ventana nueva. Los casos de proptest corren
 //! en este mismo hilo (sin `proptest!`) para no necesitar un hilo por caso.
 
+mod comun;
+use comun::{NoActions, settle};
+
 use lcore::settings::CloseBehavior;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestCaseError, TestRunner};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
@@ -67,25 +70,6 @@ fn comprobar<S: Strategy>(
     if let Err(e) = TestRunner::new(config(cases)).run(&strategy, test) {
         panic!("{e}");
     }
-}
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-    fn join_server(&self, _: &str, _: &str, _: Option<&str>) {}
-    fn diagnose(&self, _: &str) {}
-    fn show_logs(&self, _: &str) {}
-    fn install_update(&self) {}
-    fn restart_update(&self, _: &std::path::Path) {}
-    fn open_url(&self, _: &str) {}
-}
-
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
 }
 
 fn click(ui: &MainWindow, label: &str) {

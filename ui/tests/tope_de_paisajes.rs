@@ -7,16 +7,12 @@
 //! un momento y tarda unos segundos en debug); no se puede probar con menos
 //! sin tocar la constante.
 
+mod comun;
+use comun::NoActions;
+
 use shard_ui::MainWindow;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures;
-
-/// Acciones que no hacen nada: aquí solo importan los paisajes.
-struct Nada;
-
-impl Actions for Nada {
-    fn play(&self, _: &str) {}
-}
 
 #[test]
 fn la_cache_de_paisajes_tiene_tope() {
@@ -29,7 +25,7 @@ fn la_cache_de_paisajes_tiene_tope() {
     )))
     .unwrap();
     let ui = MainWindow::new().unwrap();
-    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(Nada));
+    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     // A escala 1, 4400x4000 son 70,4 MB (más que los 64 MiB).
     ctl.landscape("chico", 18.0, 100.0, 100.0);
     ctl.landscape("grande", 18.0, 4400.0, 4000.0);

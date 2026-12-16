@@ -2,10 +2,13 @@
 //! Contenido de una instancia Horizon. Deja capturas en
 //! `target/horizon-capturas/` (o `HORIZON_CAPTURAS`) para revisarlas.
 
+mod comun;
+use comun::NoActions;
+
 use std::path::{Path, PathBuf};
 
 use i_slint_backend_testing::ElementHandle;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::create_instance::{self, CreateActions, NewInstance};
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::inst_content::{InstContent, Item};
@@ -14,15 +17,6 @@ use shard_ui::instances::Record;
 use shard_ui::{InstContentState, InstanceTab, MainWindow, Route, trash};
 use slint::ComponentHandle;
 use slint::platform::PointerEventButton;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 /// Como la app real: ofrece Horizon.
 struct WithHorizon(Recorder);

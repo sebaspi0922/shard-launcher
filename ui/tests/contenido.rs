@@ -6,9 +6,12 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::{by_id, click_y_settle as click, settle, type_text};
+
 use std::rc::Rc;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::ElementHandle;
 use shard_ui::accounts::Accounts;
 use shard_ui::content::{Content, Filters, ModpackDone, Outcome, Page};
 use shard_ui::controller::Controller;
@@ -58,34 +61,8 @@ fn app(lang: &str) -> App {
     App { ui, ctl, content, keys, servers, rec }
 }
 
-fn settle() {
-    i_slint_backend_testing::testing_backend::mock_elapsed_time(500);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
-}
-
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
     ElementHandle::find_by_accessible_label(ui, label).collect()
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
-    settle();
-}
-
-fn type_text(ui: &MainWindow, text: &str) {
-    for ch in text.chars() {
-        let t: slint::SharedString = ch.to_string().into();
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
-    }
-    settle();
 }
 
 fn toast(ui: &MainWindow) -> String {
