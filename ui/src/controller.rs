@@ -284,6 +284,7 @@ impl Controller {
                 crate::skin_mesh::soltar_profundidad();
             }
             crate::settings::with(|s| s.route_changed(r));
+            crate::content::route_changed();
         });
         on!(ctl, ui, on_resized, |c, w, h| c.appearance.resized(w, h));
         ctl.appearance.set_prefs(UiPrefs::default());
