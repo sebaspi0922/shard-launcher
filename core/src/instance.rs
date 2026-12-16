@@ -377,21 +377,19 @@ impl Core {
         self.free_id(&slugify(name), 1).await
     }
 
-    async fn free_id(&self, base: &str, mut n: u32) -> Result<String> {
+    async fn free_id(&self, base: &str, n: u32) -> Result<String> {
+        self.free_id_con(base, n, true).await
+    }
+
+    /// Como `free_id`, pero `backups_cuentan` decide si `backups/<id>` ocupa el id.
+    async fn free_id_con(&self, base: &str, mut n: u32, backups_cuentan: bool) -> Result<String> {
         loop {
             let candidate = if n <= 1 {
                 base.to_owned()
             } else {
                 format!("{base}-{n}")
             };
-            // Un error al mirar (permisos, E/S) se devuelve: contarlo como
-            // «ocupado» hacía que el bucle no terminara nunca.
-            let dir = self.instance_dir(&candidate)?;
-            let backups = self.paths().backups_dir().join(&candidate);
-            let taken = tokio::fs::try_exists(&dir).await.map_err(|e| Error::io(&dir, e))?
-                || tokio::fs::try_exists(&backups).await.map_err(|e| Error::io(&backups, e))?
-                || self.otra_con_mayusculas(&candidate).await?.is_some();
-            if !taken {
+            if !self.id_taken(&candidate, backups_cuentan).await? {
                 return Ok(candidate);
             }
             n = n.max(1) + 1;
@@ -414,6 +412,27 @@ impl Core {
             }),
             None => Ok(()),
         }
+    }
+
+    /// Un id está ocupado si existe su instancia, otra cuyo id solo cambia en mayúsculas o,
+    /// con `backups_cuentan`, su carpeta de backups. Un error al mirar (permisos, E/S) se
+    /// devuelve: contarlo como «ocupado» hacía que el bucle de `free_id` no terminara nunca.
+    async fn id_taken(&self, id: &str, backups_cuentan: bool) -> Result<bool> {
+        let dir = self.instance_dir(id)?;
+        if tokio::fs::try_exists(&dir)
+            .await
+            .map_err(|e| Error::io(&dir, e))?
+            || self.otra_con_mayusculas(id).await?.is_some()
+        {
+            return Ok(true);
+        }
+        if !backups_cuentan {
+            return Ok(false);
+        }
+        let backups = self.paths().backups_dir().join(single_segment(id)?);
+        tokio::fs::try_exists(&backups)
+            .await
+            .map_err(|e| Error::io(&backups, e))
     }
 
     /// Carpeta nueva y oculta en `instances/` donde una importación copia la instancia antes de
@@ -659,14 +678,19 @@ impl Core {
             trash_id = format!("{id}-{n}{TRASH_SEPARATOR}{now}");
         }
         let to = trash.join(&trash_id);
+        // Se mira antes de mover nada: si no se puede comprobar, el error se devuelve
+        // con la instancia en su sitio (tratarlo como «sin backups» los dejaría sueltos).
+        let backups = self.paths().backups_dir().join(single_segment(id)?);
+        let con_backups = tokio::fs::try_exists(&backups)
+            .await
+            .map_err(|e| Error::io(&backups, e))?;
         tokio::fs::rename(&from, &to)
             .await
             .map_err(|e| Error::io(&from, e))?;
-        let backups = self.paths().backups_dir().join(single_segment(id)?);
-        if tokio::fs::try_exists(&backups).await.unwrap_or(false) {
-            tokio::fs::rename(&backups, to.join(TRASH_BACKUPS))
-                .await
-                .map_err(|e| Error::io(&backups, e))?;
+        if con_backups && let Err(e) = tokio::fs::rename(&backups, to.join(TRASH_BACKUPS)).await {
+            // Sin los backups la instancia no se queda en la papelera: iría partida.
+            let _ = tokio::fs::rename(&to, &from).await;
+            return Err(Error::io(&backups, e));
         }
         Ok(TrashedInstance {
             trash_id,
@@ -719,16 +743,25 @@ impl Core {
         let mut instance: Instance = read_json(&from.join("instance.json"))
             .await?
             .ok_or_else(|| Error::InstanceNotFound(trash_id.to_owned()))?;
+        // Un error al mirar se devuelve, con todo en la papelera: tratarlo como «sin
+        // backups» dejaría `.backups` dentro de `instances/<id>`.
+        let trashed_backups_dir = from.join(TRASH_BACKUPS);
+        let con_backups = tokio::fs::try_exists(&trashed_backups_dir)
+            .await
+            .map_err(|e| Error::io(&trashed_backups_dir, e))?;
         let instances = self.paths().instances_dir();
         tokio::fs::create_dir_all(&instances)
             .await
             .map_err(|e| Error::io(&instances, e))?;
-        // El destino es un id libre (sin carpeta ni `backups/<id>`) que se reserva con
-        // `create_dir` exclusivo, como al crear o importar: nunca la carpeta de otro.
+        // El destino es un id libre que se reserva con `create_dir` exclusivo, como al crear
+        // o importar: nunca la carpeta de otro. Si la papelera trae backups, `backups/<id>`
+        // también ocupa el id (restos que no deben pisarse). Si no los trae, los de
+        // `backups/<id>` son de esta instancia (un borrado antiguo que falló a medias) y se
+        // reconectan solos con el id original.
         let base = std::mem::take(&mut instance.id);
         let mut n = 1;
         loop {
-            instance.id = self.free_id(&base, n).await?;
+            instance.id = self.free_id_con(&base, n, con_backups).await?;
             let (de, a) = (from.clone(), self.instance_dir(&instance.id)?);
             let backups = self.paths().backups_dir().join(&instance.id);
             let recuperada = instance.clone();
@@ -739,20 +772,27 @@ impl Core {
                 if let Err(e) = reservar_y_mover(&de, &a) {
                     return Ok(Err(e));
                 }
-                let json = a.join("instance.json");
-                let antes = std::fs::read(&json).ok();
-                let r = colocar_recuperada(&a, &recuperada, &backups);
-                if r.is_err() {
-                    // Se deshace: vuelve a la papelera tal cual estaba, sin quedar
-                    // restaurada a medias (carpeta aquí y backups allí).
-                    if let Some(antes) = antes {
-                        let _ = std::fs::write(&json, antes);
-                    }
-                    if let Err(e) = std::fs::rename(&a, &de) {
-                        tracing::warn!(error = %e, "no se pudo devolver la instancia a la papelera");
+                // El `instance.json` de la papelera tal cual, para devolverlo byte a byte.
+                let antes = std::fs::read(a.join("instance.json")).ok();
+                match colocar_recuperada(&a, &recuperada, &backups) {
+                    Ok(()) => Ok(Ok(())),
+                    Err(e) => {
+                        // Todo o nada: si falla algún paso, la instancia vuelve a la
+                        // papelera tal como estaba, con su `instance.json` original.
+                        match std::fs::rename(&a, &de) {
+                            Ok(()) => {
+                                if let Some(antes) = antes {
+                                    let _ = std::fs::write(de.join("instance.json"), antes);
+                                }
+                            }
+                            Err(e) => tracing::warn!(
+                                error = %e,
+                                "no se pudo devolver la instancia a la papelera"
+                            ),
+                        }
+                        Err(e)
                     }
                 }
-                r.map(Ok)
             });
             match movida.await? {
                 Ok(()) => return Ok(instance),
@@ -2183,26 +2223,6 @@ mod tests {
             .map(|t| t.trash_id)
             .collect();
         assert_eq!(ids, ["z__200", "a__100", "b__100", "c__100"]);
-    }
-
-    /// Con el id libre pero backups huérfanos con ese nombre, se restaura con otro id
-    /// en vez de fallar o heredarlos.
-    #[tokio::test]
-    async fn restaurar_con_backups_huerfanos_toma_otro_id() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path()).await;
-        let a = nueva(&core, "Mundo").await;
-        let t = core.delete_instance(&a.id).await.unwrap();
-        let huerfanos = core.paths().backups_dir().join(&a.id);
-        std::fs::create_dir_all(&huerfanos).unwrap();
-        std::fs::write(huerfanos.join("ajeno.zip"), "zip").unwrap();
-
-        let r = core.restore_instance(&t.trash_id).await.unwrap();
-        assert_eq!(r.id, "mundo-2");
-        assert!(huerfanos.join("ajeno.zip").is_file());
-        assert!(!core.paths().backups_dir().join("mundo-2").exists());
-        assert!(core.list_trash().await.unwrap().is_empty());
-        comprobar_ids(&core).await;
     }
 
     /// Una carpeta con nombre que no es UTF-8 no puede ser un id: no se lista.
