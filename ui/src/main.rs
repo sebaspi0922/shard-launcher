@@ -81,6 +81,8 @@ fn sin_ventana(error: &str, nucleo: impl FnOnce()) -> ! {
 }
 
 fn main() {
+    // Antes de crear hilos: las arenas de malloc que ya existan no se deshacen.
+    shard_ui::arenas::limitar();
     let started = shard_ui::timing::init();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("SHARD_LOG").unwrap_or_else(|_| "warn".into()))
