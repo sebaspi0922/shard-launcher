@@ -74,6 +74,7 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
             backups: Default::default(),
             dev_console: false,
             imported_from: None,
+            extra: Default::default(),
         };
         core.save_instance(&i).await?;
     }
@@ -389,7 +390,7 @@ impl ContentActions for Recorder {
     fn load_releases(&self) {
         self.push("releases".into());
     }
-    fn load_icon(&self, url: &str) {
+    fn load_icon(&self, url: &str, _scale: f32) {
         self.push(format!("icon {url}"));
     }
     fn pick_modpack(&self, _: &str) {
@@ -450,8 +451,6 @@ impl crate::controller::Actions for Recorder {
     fn play(&self, id: &str) {
         self.push(format!("play {id}"));
     }
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }

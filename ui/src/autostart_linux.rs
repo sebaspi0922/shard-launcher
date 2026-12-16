@@ -298,6 +298,7 @@ mod tests {
                     }
                 }
                 c => {
+                    assert!(!(quoted && matches!(c, '$' | '`')), "entre comillas, {c:?} va escapado (spec)");
                     assert!(quoted || !"\t\n\"'\\><~|&;$*?#()`".contains(c), "reservado sin comillas: {c:?}");
                     cur.push(c);
                     started = true;
@@ -422,5 +423,173 @@ mod tests {
         assert!(!is_enabled_in(&dir, None));
         disable_in(&dir, None).unwrap();
         assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), AJENO);
+    }
+
+    /// Propiedades: cualquier entorno y cualquier orden de arranque dan un
+    /// `.desktop` válido en el sitio que dice XDG.
+    mod propiedades {
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        use super::*;
+
+        fn config(cases: u32) -> Config {
+            Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+        }
+
+        /// Un `XDG_CONFIG_HOME` posible: sin definir, vacío, relativo o absoluto
+        /// (con espacios, unicode y barras al final).
+        fn xdg() -> impl Strategy<Value = Option<OsString>> {
+            prop_oneof![
+                1 => Just(None),
+                1 => Just(Some(OsString::new())),
+                2 => "[a-zñ .]{1,8}(/[a-z]{1,4}){0,2}".prop_map(|s| Some(OsString::from(s))),
+                4 => "/[a-zñé 日本.]{1,8}(/[a-z ñ]{1,6}){0,2}/{0,2}".prop_map(|s| Some(OsString::from(s))),
+            ]
+        }
+
+        fn home() -> impl Strategy<Value = PathBuf> {
+            "/home/[a-zñ0-9 ]{1,8}".prop_map(PathBuf::from)
+        }
+
+        proptest! {
+            #![proptest_config(config(1024))]
+
+            /// El directorio es absoluto y acaba en `autostart`; fuera de
+            /// Flatpak sale de `XDG_CONFIG_HOME` si es absoluto, en Flatpak solo
+            /// de `HOST_XDG_CONFIG_HOME` (nunca del del sandbox), y si no, de
+            /// `~/.config`. El archivo viejo existe si y solo si es otro sitio.
+            #[test]
+            fn el_directorio_de_autoarranque_sigue_a_xdg(flatpak in any::<bool>(), x in xdg(), host in xdg(), home in home()) {
+                let dir = autostart_dir(flatpak, x.clone(), host.clone(), &home);
+                prop_assert!(dir.is_absolute(), "{dir:?}");
+                prop_assert_eq!(dir.file_name(), Some(std::ffi::OsStr::new("autostart")));
+                let elegido = if flatpak { host.clone() } else { x.clone() };
+                let base = match elegido {
+                    Some(b) if Path::new(&b).is_absolute() => PathBuf::from(b),
+                    _ => home.join(".config"),
+                };
+                prop_assert_eq!(dir.parent().unwrap(), base.as_path());
+                // La variable que no toca no cambia nada.
+                let otra = autostart_dir(flatpak, if flatpak { Some("/otro/xdg".into()) } else { x }, if flatpak { host } else { Some("/otro/host".into()) }, &home);
+                prop_assert_eq!(otra, dir.clone());
+                let viejo = legacy_file(&home, &dir);
+                prop_assert_eq!(viejo.is_none(), dir == home.join(".config/autostart"));
+                if let Some(v) = viejo {
+                    prop_assert_eq!(v, home.join(".config/autostart").join(FILE));
+                }
+            }
+        }
+
+        /// Un argumento cualquiera menos NUL: con espacios, comillas, `$`,
+        /// `%`, barras, saltos de línea, tabuladores y unicode.
+        fn argumento() -> impl Strategy<Value = String> {
+            prop_oneof![
+                2 => "\\PC{0,12}",
+                3 => "[ \t\n\r\"'\\\\$`%()<>~|&;*?#a-zñ/.-]{0,12}",
+            ]
+        }
+
+        fn orden() -> impl Strategy<Value = Vec<String>> {
+            (argumento().prop_filter("sin programa vacío", |s| !s.is_empty()), prop::collection::vec(argumento(), 0..4)).prop_map(|(p, mut resto)| {
+                resto.insert(0, p);
+                resto.push(BACKGROUND_ARG.to_owned());
+                resto
+            })
+        }
+
+        proptest! {
+            #![proptest_config(config(1024))]
+
+            /// Lo que escribe Shard lo lee el escritorio igual: la línea `Exec`
+            /// vuelve a dar los mismos argumentos (rutas con espacios, `$`,
+            /// comillas, `%`…), cabe en una línea y el `.desktop` lleva icono,
+            /// termina en salto de línea y Shard lo reconoce como suyo.
+            #[test]
+            fn el_desktop_generado_es_valido_para_cualquier_orden(argv in orden()) {
+                let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+                let linea = exec_line(&refs);
+                prop_assert!(!linea.contains('\n') && !linea.contains('\r'), "{linea:?}");
+                prop_assert_eq!(parse_exec(&linea), argv.clone(), "Exec={}", linea);
+                let d = desktop_entry(&linea);
+                prop_assert!(d.starts_with("[Desktop Entry]\n") && d.ends_with('\n') && !d.ends_with("\n\n"), "{d:?}");
+                prop_assert_eq!(d.lines().filter(|l| l.starts_with("Exec=")).count(), 1);
+                prop_assert_eq!(d.lines().filter(|l| *l == "Icon=dev.shard.Shard").count(), 1);
+                prop_assert!(d.lines().all(|l| l == "[Desktop Entry]" || l.contains('=')), "{d:?}");
+                let exec = d.lines().find_map(|l| l.strip_prefix("Exec=")).unwrap();
+                prop_assert_eq!(parse_exec(exec), argv);
+                prop_assert!(is_ours(&d), "{d:?}");
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config(64))]
+
+            /// Con cualquier `XDG_CONFIG_HOME`, activar escribe en su directorio
+            /// y desactivar lo deja apagado, también sin haber activado antes
+            /// (el `Shard.desktop` viejo de Shard se borra). Un `Shard.desktop`
+            /// ajeno en el directorio viejo no se toca (el del directorio nuevo
+            /// sí lo sobrescribe `enable_in`, por diseño).
+            #[test]
+            fn activar_y_desactivar_ida_y_vuelta(
+                carpeta in "[a-zñ0-9 ]{1,8}",
+                ajeno in "\\PC{0,60}",
+                ajeno_en_viejo in any::<bool>(),
+                nuestro_en_viejo in any::<bool>(),
+                argv in orden(),
+            ) {
+                prop_assume!(!is_ours(&ajeno));
+                let t = tempfile::tempdir().unwrap();
+                let home = t.path().join("home dir");
+                let dir = autostart_dir(false, Some(t.path().join(&carpeta).into_os_string()), None, &home);
+                let legacy = legacy_file(&home, &dir);
+                let legacy = legacy.as_deref();
+                let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+                let contenido = desktop_entry(&exec_line(&refs));
+                let crea_viejo = || {
+                    if let Some(old) = legacy {
+                        fs::create_dir_all(old.parent().unwrap()).unwrap();
+                        if ajeno_en_viejo {
+                            fs::write(old, &ajeno).unwrap();
+                        } else if nuestro_en_viejo {
+                            fs::write(old, AUTO_LAUNCH).unwrap();
+                        }
+                    }
+                };
+                crea_viejo();
+                let viejo_ajeno = ajeno_en_viejo && legacy.is_some();
+                prop_assert_eq!(is_enabled_in(&dir, legacy), !viejo_ajeno && nuestro_en_viejo && legacy.is_some());
+
+                // Apagar sin haber activado antes (el caso real: queda el
+                // archivo viejo de una versión anterior): el de Shard se borra,
+                // el ajeno no.
+                disable_in(&dir, legacy).unwrap();
+                prop_assert!(!is_enabled_in(&dir, legacy));
+                if let Some(old) = legacy {
+                    prop_assert_eq!(old.exists(), ajeno_en_viejo);
+                    if viejo_ajeno {
+                        prop_assert_eq!(fs::read_to_string(old).unwrap(), ajeno.clone());
+                    }
+                }
+                crea_viejo();
+
+                enable_in(&dir, legacy, &contenido).unwrap();
+                prop_assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), contenido);
+                prop_assert!(is_enabled_in(&dir, legacy));
+                if let Some(old) = legacy {
+                    // El de Shard se migra (se borra); el ajeno se queda tal cual.
+                    prop_assert_eq!(old.exists(), viejo_ajeno);
+                    if viejo_ajeno {
+                        prop_assert_eq!(fs::read_to_string(old).unwrap(), ajeno.clone());
+                    }
+                }
+                disable_in(&dir, legacy).unwrap();
+                prop_assert!(!is_enabled_in(&dir, legacy));
+                prop_assert!(!dir.join(FILE).exists());
+                if viejo_ajeno {
+                    prop_assert_eq!(fs::read_to_string(legacy.unwrap()).unwrap(), ajeno);
+                }
+            }
+        }
     }
 }

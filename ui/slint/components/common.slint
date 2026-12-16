@@ -224,3 +224,20 @@ export component TonalIconButton inherits Rectangle {
         clicked => { if root.enabled { fr.clicked(); root.clicked(); } }
     }
 }
+
+// Barras de señal (PingBars).
+export component PingBars inherits Rectangle {
+    in property <int> level;
+    in property <bool> online;
+    property <color> on: !online ? Palette.text-muted : level >= 3 ? Palette.success : level == 2 ? Palette.warning : Palette.danger;
+    width: 4 * 3.5px + 3 * 2px;
+    height: 14px;
+    for i in 4: Rectangle {
+        x: i * 5.5px;
+        y: parent.height - self.height;
+        width: 3.5px;
+        height: 5px + i * 3px;
+        border-radius: 1px;
+        background: i < root.level ? root.on : Palette.surface3;
+    }
+}

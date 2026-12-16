@@ -142,7 +142,8 @@ export global ContentState {
     callback sort-changed(string);
     callback text-edited(string);
     callback retry();
-    callback load-more();
+    // «Reintentar» del pie, cuando falló una página más allá de la primera.
+    callback retry-more();
     // Píxeles que quedan por debajo de lo visible.
     callback scrolled(float);
     callback open(string);
@@ -670,7 +671,7 @@ export component ContentPage inherits Rectangle {
                 if ContentState.loading: Spinner { size: 24px; stroke: 2.5px; }
                 if !ContentState.loading && ContentState.has-error: TextButton {
                     text: @tr("retry");
-                    clicked => { ContentState.load-more(); }
+                    clicked => { ContentState.retry-more(); }
                 }
                 if !ContentState.loading && !ContentState.has-error && !ContentState.has-more: Txt {
                     width: self.preferred-width;

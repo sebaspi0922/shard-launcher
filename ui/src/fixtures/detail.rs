@@ -40,6 +40,7 @@ pub fn sample_detail(id: &str) -> Option<Detail> {
         backups: super::backups::sample_settings(),
         dev_console: false,
         imported_from: None,
+        extra: Default::default(),
     };
     Some(Detail { instance, game_dir: PathBuf::from(format!("/tmp/shard-test/instances/{id}/minecraft")) })
 }

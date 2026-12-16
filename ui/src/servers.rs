@@ -348,7 +348,6 @@ impl Servers {
             level: home::ping_level(st),
             ping: if online { t("serverPing").replace("{ms}", &st.map(|s| s.latency_ms).unwrap_or(0).to_string()) } else { "—".into() }
                 .into(),
-            has_favicon: favicon.is_some(),
             icon: favicon.unwrap_or_else(|| self.shell.landscape(&s.address, 56.0 / 6.0, 56.0, 56.0)),
             has_instance: instance.is_some(),
             instance: instance.map(instance_badge).unwrap_or_default(),

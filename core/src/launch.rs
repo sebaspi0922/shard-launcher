@@ -470,9 +470,6 @@ impl Core {
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
         self.check_instance_free(instance_id).await?;
-        if let Err(e) = self.reconcile_sessions().await {
-            tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
-        }
         let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
         // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
         // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
@@ -485,9 +482,11 @@ impl Core {
         }
         // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
         // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
-        // sumaría nada. No basta el `reconcile_sessions` de arriba, que se rinde
-        // entero si otra instancia tiene el registro ilegible. Va antes de abrir
-        // el juego: su `latest.log` nuevo falsearía el final estimado.
+        // sumaría nada. Solo esta instancia: las demás las cierran el arranque de
+        // la app y `instance list`, y el sondeo de la UI las que llegó a ver vivas,
+        // sin hacer esperar a este lanzamiento.
+        // Va antes de abrir el juego: su `latest.log` nuevo falsearía el final
+        // estimado.
         if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
             tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
         }
@@ -729,6 +728,21 @@ fn detach(command: &mut Command) {
     }
 }
 
+/// `(segundo, sufijo)` de un `launch-<dígitos>[-<dígitos>].log`; `None` si el nombre no encaja.
+fn launch_log_key(name: &str) -> Option<(u64, u64)> {
+    let rest = name.strip_prefix("launch-")?.strip_suffix(".log")?;
+    let (secs, n) = match rest.split_once('-') {
+        Some((secs, n)) => (secs, n),
+        None => (rest, "0"),
+    };
+    let num = |t: &str| {
+        (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse().ok())
+            .flatten()
+    };
+    Some((num(secs)?, num(n)?))
+}
+
 /// Rota `logs/latest.log` y abre uno nuevo; conserva los últimos `KEPT_LOGS`.
 async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
     tokio::fs::create_dir_all(dir)
@@ -746,20 +760,21 @@ async fn open_new_log(dir: &Path) -> Result<Option<tokio::fs::File>> {
         }
         let _ = tokio::fs::rename(&latest, target).await;
     }
-    let mut old: Vec<PathBuf> = std::fs::read_dir(dir)
+    // Solo `launch-<segundo>[-<n>].log`: lo ajeno (`launch-notas.txt`) ni cuenta ni se borra.
+    let mut old: Vec<((u64, u64), PathBuf)> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| {
-                    p.file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with("launch-"))
+                .filter_map(|p| {
+                    let key = launch_log_key(&p.file_name()?.to_string_lossy())?;
+                    Some((key, p))
                 })
                 .collect()
         })
         .unwrap_or_default();
-    // Por nombre sin `.log`, para que `launch-S` quede antes que `launch-S-1`.
-    old.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
+    // Por número (segundo y sufijo, ausente = 0): `-2` va antes que `-10`.
+    old.sort();
     while old.len() > KEPT_LOGS {
-        let _ = tokio::fs::remove_file(old.remove(0)).await;
+        let _ = tokio::fs::remove_file(old.remove(0).1).await;
     }
     Ok(tokio::fs::File::create(&latest).await.ok())
 }
@@ -1066,6 +1081,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn open_new_log_ordena_los_sufijos_por_numero() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // Doce archivados del mismo segundo (`S`, `S-1` … `S-11`) y el `latest.log` que se archiva
+        // ahora: sobran tres, y son los de número más bajo (no `-10` y `-11`, que son más nuevos).
+        std::fs::write(dir.join("launch-1000000000.log"), "").unwrap();
+        for n in 1..=11 {
+            std::fs::write(dir.join(format!("launch-1000000000-{n}.log")), "").unwrap();
+        }
+        std::fs::write(dir.join("latest.log"), "nuevo").unwrap();
+        open_new_log(dir).await.unwrap();
+        let quedan = launch_logs(dir);
+        assert_eq!(quedan.len(), KEPT_LOGS);
+        for n in ["", "-1", "-2"] {
+            assert!(!quedan.contains(&format!("launch-1000000000{n}.log")), "{n} debía borrarse");
+        }
+        for n in 3..=11 {
+            assert!(quedan.contains(&format!("launch-1000000000-{n}.log")), "-{n} debía quedarse");
+        }
+    }
+
+    #[tokio::test]
+    async fn open_new_log_ignora_lo_que_no_es_un_log_de_lanzamiento() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for i in 0..KEPT_LOGS - 1 {
+            std::fs::write(dir.join(format!("launch-10000000{i:02}.log")), "").unwrap();
+        }
+        // Con el archivado hay justo `KEPT_LOGS`: los ajenos no deben empujar el borrado de un log real.
+        for ajeno in ["launch-notas.txt", "launch-x.log"] {
+            std::fs::write(dir.join(ajeno), "ajeno").unwrap();
+        }
+        std::fs::write(dir.join("latest.log"), "").unwrap();
+        open_new_log(dir).await.unwrap();
+        assert_eq!(launch_logs(dir).len(), KEPT_LOGS + 2);
+        assert!(dir.join("launch-1000000000.log").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("launch-notas.txt")).unwrap(), "ajeno");
+        assert_eq!(std::fs::read_to_string(dir.join("launch-x.log")).unwrap(), "ajeno");
+    }
+
+    #[tokio::test]
     async fn open_new_log_rota_primero_el_sin_sufijo() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -1090,6 +1146,12 @@ mod props {
 
     use super::*;
     use crate::proptest_util::{config, weird_string};
+
+    /// Nombres que empiezan por `launch-` pero no son un log de lanzamiento.
+    const AJENOS: [&str; 7] = [
+        "launch-notas.txt", "launch-x.log", "launch-.log", "launch--1.log",
+        "launch-1000000000-a.log", "launch-1000000000-1-2.log", "launch-1000000000.log.bak",
+    ];
 
     /// Entrega los bytes en trozos de los tamaños dados (rotando), como un pipe.
     struct Chunked<'a> {
@@ -1293,13 +1355,15 @@ mod props {
 
         /// Con más de `KEPT_LOGS` archivados se borran los más antiguos según el
         /// orden real (segundo, y dentro del segundo el sin sufijo primero y
-        /// luego `-1`, `-2`…); el recién archivado y lo que no es `launch-*`
-        /// se quedan.
+        /// luego `-1`, `-2`… como números); el recién archivado y lo que no
+        /// encaja con `launch-<segundo>[-<n>].log` (aunque empiece por
+        /// `launch-`) ni cuenta ni se borra.
         #[test]
         fn la_rotacion_borra_los_mas_antiguos(
-            // (segundo, sufijo): 0 = sin sufijo. Sufijos de una cifra: con dos
-            // la rotación ordena `-10` antes que `-2` (conocido: issue #159).
-            old in prop::collection::btree_set((0u32..8, 0u32..10), 0..30),
+            // (segundo, sufijo): 0 = sin sufijo. Pocos segundos y sufijos hasta 40
+            // para que haya más de 10 archivos en el mismo segundo.
+            old in prop::collection::btree_set((0u32..4, 0u32..40), 0..45),
+            ajenos in prop::collection::btree_set(0usize..AJENOS.len(), 0..AJENOS.len()),
         ) {
             let tmp = tempfile::tempdir().unwrap();
             let dir = tmp.path();
@@ -1311,6 +1375,9 @@ mod props {
                 std::fs::write(dir.join(name(*key)), "").unwrap();
             }
             std::fs::write(dir.join("otro.txt"), "ajeno").unwrap();
+            for i in &ajenos {
+                std::fs::write(dir.join(AJENOS[*i]), "ajeno").unwrap();
+            }
             std::fs::write(dir.join("latest.log"), "nuevo").unwrap();
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(open_new_log(dir)).unwrap();
@@ -1324,6 +1391,7 @@ mod props {
                 .collect();
             prop_assert_eq!(archived.len(), 1, "el recién archivado debe sobrevivir");
             expected.extend(archived);
+            expected.extend(ajenos.iter().map(|i| AJENOS[*i].to_owned()));
             expected.sort();
             prop_assert_eq!(launch_logs(dir), expected);
             prop_assert_eq!(std::fs::read_to_string(dir.join("otro.txt")).unwrap(), "ajeno");

@@ -358,7 +358,7 @@ impl Appearance {
         let scale = ui.window().scale_factor() as f64;
         let f = self.sphere.borrow_mut().frame(t, w as f64, h as f64, scale, self.colors.get().accent.accent);
         let bd = ui.global::<Backdrop>();
-        bd.set_sphere(f.pixels.image());
+        bd.set_sphere(f.image());
         bd.set_sphere_x(f.x as f32);
         bd.set_sphere_y(f.y as f32);
     }
