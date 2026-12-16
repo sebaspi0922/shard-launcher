@@ -451,15 +451,21 @@ fn url() -> impl Strategy<Value = String> {
 
 /// El producto de 1 a 3 directorios, 1 o 2 nombres finales y 1 a 3 queries: con 2 o
 /// más directorios siempre hay URL con el mismo nombre final en carpetas distintas,
-/// y con 2 o más queries, URL que solo se distinguen por la query. Sin dos que
-/// acaben siendo la misma URL al normalizarla.
+/// y con 2 o más queries, URL que solo se distinguen por la query. En la mitad de los
+/// casos se añade el par `pack.mrpack` / `Pack.mrpack`, que solo se distingue por las
+/// mayúsculas (otra URL, aunque en macOS y Windows se llamaría igual en disco). Sin
+/// dos que acaben siendo la misma URL al normalizarla.
 fn urls() -> impl Strategy<Value = Vec<String>> {
     (
         prop::collection::btree_set(prop::sample::select(&DIRS[..]), 1..4),
         prop::collection::btree_set(prop::sample::select(&ULTIMOS[..]), 1..3),
         prop::collection::btree_set(query(), 1..4),
+        any::<bool>(),
     )
-        .prop_map(|(dirs, ultimos, queries)| {
+        .prop_map(|(dirs, mut ultimos, queries, mayusculas)| {
+            if mayusculas {
+                ultimos.extend(["pack.mrpack", "Pack.mrpack"]);
+            }
             let mut v = Vec::new();
             // `Url::parse` junta `/p/.` y `/p/`, `..` y `%2e%2e`, `a\b` y `a/b`: se queda
             // una por cada URL distinta ya normalizada, para que la prueba no dependa de
@@ -510,7 +516,7 @@ fn el_modpack_por_url_se_baja_una_vez_y_no_deja_rastro() {
     let rt = runtime();
     let estrategia = (
         urls(),
-        prop::collection::vec((0usize..18, any::<bool>()), 1..9),
+        prop::collection::vec((0usize..36, any::<bool>()), 1..9),
     );
     TestRunner::new(config(16))
         .run(&estrategia, |(urls, pasos)| {

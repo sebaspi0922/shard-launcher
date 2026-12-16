@@ -234,7 +234,7 @@ mod enlaces {
         let core = rt.block_on(core(datos.path()));
         let estrategia = (
             arbol(),
-            prop::collection::vec(arbol(), 1..4),
+            prop::collection::vec(arbol(), 2..4),
             prop::collection::vec((0usize..64, destino(), any::<bool>(), 0usize..4), 1..10),
         );
         TestRunner::new(config(96))
@@ -258,6 +258,12 @@ mod enlaces {
                     dirs_ext.extend(d);
                     files.extend(f);
                 }
+                // Siempre una cadena: `game/cadena` → `ext0` y, dentro de ella, `ext0/salto` →
+                // `ext1`. Los enlaces al azar rara vez componen dos saltos, y sin ella no se
+                // nota que un enlace dentro de una carpeta enlazada deje de seguirse.
+                fs::write(fuera.join("ext1/marca"), "ext1:marca").unwrap();
+                symlink(fuera.join("ext0"), game.join("cadena")).unwrap();
+                symlink(fuera.join("ext1"), fuera.join("ext0/salto")).unwrap();
                 let todas: Vec<PathBuf> = dirs_game.iter().chain(&dirs_ext).cloned().collect();
                 let mut creados: Vec<PathBuf> = Vec::new();
                 for (n, (donde, dest, relativo, nombre)) in enlaces.iter().enumerate() {
