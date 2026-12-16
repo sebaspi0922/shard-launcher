@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::dependencia_puesta::copia_puesta;
 use super::manage::{
     InstalledContent, content_path, disabled_paths, disk_path, existing_off, resolve_one,
 };
@@ -15,6 +16,8 @@ use super::{
     Content, ContentFile, SOURCE_UNKNOWN, is_compatible, load_index, pick_best, update_index,
 };
 use crate::backup::{BackupEntry, BackupRequest};
+use crate::doctor::metadata::{JarMeta, ModMeta};
+use crate::doctor::{ModFile, list_mods, read_jars};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::install::next_task_id;
@@ -147,6 +150,79 @@ impl Plan {
             self.warnings.push(msg);
             Ok(())
         }
+    }
+}
+
+/// Los mods de cada jar leído (un jar roto no da ninguno).
+fn mods_de(jars: Vec<JarMeta>) -> Vec<Vec<ModMeta>> {
+    jars.into_iter()
+        .map(|j| match j {
+            JarMeta::Mods { mods, .. } => mods,
+            JarMeta::Corrupt { .. } => Vec::new(),
+        })
+        .collect()
+}
+
+/// Con las dependencias ya bajadas: quita (del plan y de disco) las que el
+/// usuario tenía puestas a mano en `mods/` con otro nombre de archivo. El mod
+/// se reconoce por el id que declara su jar. Si no se puede leer `mods/` o
+/// borrar el archivo, la dependencia se queda como estaba.
+async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
+    let nuevas: Vec<(usize, String)> = plan
+        .planned
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == ContentKind::Mod && matches!(p.state, DestState::Free))
+        .filter_map(|(i, p)| Some((i, p.dest.file_name()?.to_string_lossy().into_owned())))
+        .collect();
+    if !nuevas.iter().any(|(i, _)| plan.planned[*i].dependency) {
+        return;
+    }
+    let dir = game_dir.join("mods");
+    let Ok(listado) = list_mods(&dir).await else {
+        return;
+    };
+    let presentes: Vec<ModFile> = listado
+        .into_iter()
+        .filter(|m| m.enabled && !nuevas.iter().any(|(_, n)| *n == m.file_name))
+        .collect();
+    let bajadas: Vec<ModFile> = nuevas
+        .iter()
+        .map(|(_, n)| ModFile {
+            file_name: n.clone(),
+            enabled: true,
+        })
+        .collect();
+    let (Ok(presentes), Ok(bajadas)) = (
+        read_jars(&dir, presentes).await,
+        read_jars(&dir, bajadas).await,
+    ) else {
+        return;
+    };
+    let presentes: Vec<ModMeta> = mods_de(presentes).into_iter().flatten().collect();
+    let bajadas = mods_de(bajadas);
+    let todos: Vec<ModMeta> = bajadas.iter().flatten().cloned().collect();
+
+    let mut quitar = Vec::new();
+    for ((i, _), mods) in nuevas.iter().zip(&bajadas) {
+        if !plan.planned[*i].dependency {
+            continue;
+        }
+        let Some(copia) = copia_puesta(mods, &presentes, &todos) else {
+            continue;
+        };
+        if tokio::fs::remove_file(&plan.planned[*i].dest).await.is_ok() {
+            quitar.push((*i, copia.file.clone()));
+        }
+    }
+    // De atrás adelante para que los índices sigan valiendo.
+    for (i, copia) in quitar.into_iter().rev() {
+        let p = plan.planned.remove(i);
+        plan.skipped.push(SkippedItem {
+            project_id: p.project.id,
+            project_name: Some(p.project.title),
+            reason: format!("ya está en mods/ como {copia}"),
+        });
     }
 }
 
@@ -479,6 +555,9 @@ impl Content {
             },
         )
         .await;
+        if result.is_ok() {
+            quitar_puestas_a_mano(&game_dir, &mut plan).await;
+        }
         let recorded = match result {
             Ok(_) => {
                 let entries: Vec<ContentFile> = plan
@@ -757,7 +836,7 @@ impl Content {
     /// (`POST /version_files/update` con el SHA-1 de cada archivo).
     pub async fn check_updates(&self, instance: &str) -> Result<Vec<UpdateAvailable>> {
         let inst = self.core.find_instance(instance).await?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
         self.updates_for(&inst, list).await
     }
 
@@ -862,7 +941,7 @@ impl Content {
         backup: &mut Option<BackupEntry>,
     ) -> Result<Option<UpdatedContent>> {
         let inst = self.core.find_instance(instance).await?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let updates = self.updates_for(&inst, vec![item]).await?;
         let Some(u) = updates.first() else {
@@ -1027,7 +1106,7 @@ impl Content {
     pub async fn identify(&self, instance: &str) -> Result<IdentifyReport> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
         let archivos: Vec<InstalledContent> = list
             .into_iter()
             .filter(|i| i.source == SOURCE_UNKNOWN && !i.is_dir)

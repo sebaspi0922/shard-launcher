@@ -89,11 +89,41 @@ fn mundos(c: &mut Criterion) {
         .unwrap();
     }
 
+    // Otra instancia con ocho mundos grandes (3000 archivos cada uno).
+    let grandes = rt
+        .block_on(core.create_instance(NewInstance {
+            name: "Bench mundos grandes".into(),
+            game: GameVersion {
+                mc: "1.20.1".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+            },
+        }))
+        .unwrap();
+    let saves_grandes = core.instance_game_dir(&grandes.id).unwrap().join("saves");
+    for i in 0..8 {
+        crear_mundo(&saves_grandes, i, 3000);
+    }
+
     let mut group = c.benchmark_group("mundos");
     group.bench_function(BenchmarkId::new("list_worlds", 10), |b| {
         b.iter(|| {
             let mundos = rt.block_on(core.list_worlds(&inst.id)).unwrap();
             assert_eq!(mundos.len(), 10);
+            mundos
+        });
+    });
+    group.bench_function(BenchmarkId::new("list_worlds_grandes", 8), |b| {
+        b.iter(|| {
+            let mundos = rt.block_on(core.list_worlds(&grandes.id)).unwrap();
+            assert_eq!(mundos.len(), 8);
+            mundos
+        });
+    });
+    group.bench_function(BenchmarkId::new("list_world_names_grandes", 8), |b| {
+        b.iter(|| {
+            let mundos = rt.block_on(core.list_world_names(&grandes.id)).unwrap();
+            assert_eq!(mundos.len(), 8);
             mundos
         });
     });

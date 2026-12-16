@@ -10,7 +10,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, read_json, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
@@ -66,12 +66,29 @@ struct AssetObject {
 
 impl Core {
     /// Asegura que la versión (ya con loader) está completa en disco.
+    ///
+    /// Su progreso es una tarea del bus: acaba siempre con `TaskFinished`, con
+    /// éxito, con error o si se suelta el future.
     pub async fn install_version(&self, version_id: &str, verify: Verify) -> Result<Installed> {
+        let task_id = next_task_id();
+        let tarea = TaskGuard::new(&self.inner.events, task_id);
+        let result = self
+            .install_version_tarea(version_id, verify, task_id)
+            .await;
+        tarea.finish(&result);
+        result
+    }
+
+    async fn install_version_tarea(
+        &self,
+        version_id: &str,
+        verify: Verify,
+        task_id: u64,
+    ) -> Result<Installed> {
         let version = self.resolve_version(version_id).await?;
         let platform = Platform::current();
         let paths = self.paths();
         let concurrency = self.settings().await.max_concurrent_downloads;
-        let task_id = next_task_id();
 
         // Cliente: `versions/<id-base>/<id-base>.jar` (la versión con `downloads.client`).
         let base_id = self.base_version_id(version_id).await?;
@@ -516,6 +533,8 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
 mod props_maven;
 #[cfg(test)]
 mod props_reparar;
+#[cfg(test)]
+mod props_tareas;
 
 #[cfg(test)]
 mod tests {

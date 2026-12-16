@@ -638,3 +638,4 @@ async fn shaders_de_horizon_uno_activo_y_archivos_locales() {
     // Los archivos siguen ahí: solo cambia cuál se carga.
     assert!(game.join("shaderpacks/lumina.hshader").is_file());
 }
+mod props_tareas;

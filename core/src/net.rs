@@ -16,8 +16,12 @@ use crate::{Error, Result};
 pub const USER_AGENT: &str = concat!(
     "Shard/",
     env!("CARGO_PKG_VERSION"),
-    " (personal Minecraft launcher)"
+    " (fast, open-source Minecraft launcher)"
 );
+
+/// Lo máximo que se lee en memoria de una respuesta (JSON, texto, SHA-1…).
+/// Los archivos van a disco con `download`, que tiene su propio tope.
+pub(crate) const TOPE_CUERPO: u64 = 32 << 20;
 
 #[derive(Debug, Clone)]
 pub struct RetryPolicy {
@@ -58,6 +62,8 @@ pub struct Http {
     cache_dir: PathBuf,
     offline: bool,
     retry: RetryPolicy,
+    /// Pruebas: hosts a los que también se puede redirigir.
+    hosts_extra: Vec<String>,
     /// Escrituras de caché en curso (van en segundo plano).
     escrituras: Arc<Escrituras>,
 }
@@ -75,6 +81,9 @@ struct Escrituras {
 #[derive(Debug, Default)]
 struct ClientePerezoso {
     cliente: OnceLock<reqwest::Client>,
+    /// El de las peticiones con credenciales: solo sigue redirecciones al
+    /// mismo origen.
+    credenciales: OnceLock<reqwest::Client>,
     construccion: Mutex<()>,
     /// Pruebas: cuántas veces se llegó a construir un cliente.
     #[cfg(test)]
@@ -100,6 +109,7 @@ impl Http {
             cache_dir,
             offline,
             retry: RetryPolicy::default(),
+            hosts_extra: Vec::new(),
             escrituras: Arc::default(),
         }
     }
@@ -111,6 +121,14 @@ impl Http {
             cliente: OnceLock::from(client),
             ..Default::default()
         });
+        self
+    }
+
+    /// Pruebas: además de `HOSTS_REDIRECCION`, se redirige a estos hosts. Hay
+    /// que llamarlo antes del primer uso del cliente.
+    #[cfg(test)]
+    pub(crate) fn with_hosts_de_redireccion(mut self, hosts: Vec<String>) -> Self {
+        self.hosts_extra = hosts;
         self
     }
 
@@ -142,8 +160,25 @@ impl Http {
         perezoso
             .construidos
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let c = build_client(self.offline)?;
+        let c = build_client(self.offline, &self.hosts_extra, false)?;
         Ok(perezoso.cliente.get_or_init(|| c))
+    }
+
+    /// El cliente de las peticiones con credenciales (ver `lleva_credenciales`).
+    fn client_credenciales(&self) -> Result<&reqwest::Client> {
+        let perezoso = &*self.client;
+        if let Some(c) = perezoso.credenciales.get() {
+            return Ok(c);
+        }
+        let _turno = perezoso
+            .construccion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = perezoso.credenciales.get() {
+            return Ok(c);
+        }
+        let c = build_client(self.offline, &self.hosts_extra, true)?;
+        Ok(perezoso.credenciales.get_or_init(|| c))
     }
 
     /// Pruebas: si ya se construyó el cliente.
@@ -158,6 +193,12 @@ impl Http {
         self.client
             .construidos
             .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Si el cliente ya está construido (la primera petición no pagará por
+    /// él). No lo construye.
+    pub fn client_listo(&self) -> bool {
+        self.client.cliente.get().is_some()
     }
 
     pub fn is_offline(&self) -> bool {
@@ -194,7 +235,14 @@ impl Http {
         loop {
             attempt += 1;
             let last = attempt >= self.retry.max_attempts;
-            match build(client).send().await {
+            let enviada = match build(client).build() {
+                Ok(req) if lleva_credenciales(&req) => {
+                    self.client_credenciales()?.execute(req).await
+                }
+                Ok(req) => client.execute(req).await,
+                Err(e) => Err(e),
+            };
+            match enviada {
                 Ok(resp) if !last && is_retryable(resp.status()) => {
                     let wait = retry_after(&resp).unwrap_or_else(|| self.retry.delay(attempt));
                     tracing::debug!(url = %resp.url(), status = %resp.status(), ?wait, "reintento");
@@ -217,8 +265,7 @@ impl Http {
             return Err(Error::Offline { url: url.into() });
         }
         let resp = self.send(|c| c.get(url)).await?;
-        let resp = check_status(resp)?;
-        let text = resp.text().await?;
+        let text = leer_texto(check_status(resp)?).await?;
         serde_json::from_str(&text).map_err(|e| Error::json(url, e))
     }
 
@@ -300,7 +347,7 @@ impl Http {
         };
         let etag = header_string(&resp, header::ETAG);
         let last_modified = header_string(&resp, header::LAST_MODIFIED);
-        let body = resp.text().await?;
+        let body = leer_texto(resp).await?;
         let value = serde_json::from_str::<T>(&body).map_err(|e| Error::json(url, e))?;
         let entry = CacheEntry {
             url: url.into(),
@@ -371,7 +418,11 @@ impl Http {
     }
 }
 
-fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
+fn build_client(
+    offline: bool,
+    extra: &[String],
+    credenciales: bool,
+) -> reqwest::Result<reqwest::Client> {
     let builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
@@ -388,7 +439,115 @@ fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
             .tls_certs_only(Vec::new())
             .build();
     }
-    builder.build()
+    builder
+        .redirect(politica_redirecciones(extra.to_vec(), credenciales))
+        .build()
+}
+
+/// Como mucho tantas redirecciones seguidas por petición (las de reqwest).
+const MAX_REDIRECCIONES: usize = 10;
+
+/// Servidores (y sus subdominios) a los que se puede saltar desde otro host:
+/// los de cada fuente (Modrinth, CurseForge, Mojang, Fabric, Quilt, Forge,
+/// NeoForge, Adoptium, la actualización de Shard y las cuentas de Microsoft)
+/// y los de GitHub y GitLab, cuyas descargas acaban en
+/// `objects.githubusercontent.com` o `release-assets.githubusercontent.com`.
+/// Es lo que tocan hoy las descargas, comprobado con `curl -sI -L`; un host
+/// legítimo que falte se añade aquí. Redirigir al host de origen siempre vale.
+const HOSTS_REDIRECCION: &[&str] = &[
+    "modrinth.com",
+    "forgecdn.net",
+    "curseforge.com",
+    "mojang.com",
+    "minecraft.net",
+    "minecraftservices.com",
+    "fabricmc.net",
+    "quiltmc.org",
+    "minecraftforge.net",
+    "neoforged.net",
+    "adoptium.net",
+    "shardlauncher.com",
+    "sebaspi.com",
+    "yushi.moe",
+    "github.com",
+    "githubusercontent.com",
+    "gitlab.com",
+    "live.com",
+    "microsoftonline.com",
+    "microsoft.com",
+    "xboxlive.com",
+];
+
+fn es_host_de(host: &str, lista: &[&str]) -> bool {
+    lista
+        .iter()
+        .any(|d| host == *d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.')))
+}
+
+/// Por qué no se sigue una redirección a `siguiente`, o `None` si se sigue;
+/// `previas` son las URLs ya pedidas, la inicial incluida. Reglas:
+/// - Nunca de https a otro esquema: la regla «solo https» mira la URL inicial
+///   y un 302 a http se la saltaría.
+/// - Solo al host de la URL inicial o a uno de `HOSTS_REDIRECCION` (o de
+///   `extra`): un servidor comprometido no manda las descargas a cualquier
+///   sitio.
+/// - Con `credenciales` (la petición lleva `x-api-key`, `authorization`…)
+///   solo al mismo origen: reqwest solo quita `authorization` y `cookie` al
+///   cambiar de host, no el resto.
+pub(crate) fn rechazo_de_redireccion(
+    previas: &[reqwest::Url],
+    siguiente: &reqwest::Url,
+    extra: &[String],
+    credenciales: bool,
+) -> Option<String> {
+    if previas.len().saturating_sub(1) >= MAX_REDIRECCIONES {
+        return Some(format!("más de {MAX_REDIRECCIONES} redirecciones seguidas"));
+    }
+    if siguiente.scheme() != "https" && previas.iter().any(|u| u.scheme() == "https") {
+        return Some(format!("redirige de https a {siguiente}, que no es https"));
+    }
+    let origen = previas.first()?;
+    let host = siguiente
+        .host_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if credenciales {
+        let mismo_origen = origen.scheme() == siguiente.scheme()
+            && origen.host_str() == siguiente.host_str()
+            && origen.port_or_known_default() == siguiente.port_or_known_default();
+        return (!mismo_origen)
+            .then(|| format!("redirige a {host}, y la petición lleva credenciales que no deben salir de su servidor"));
+    }
+    let conocido = origen
+        .host_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case(&host))
+        || es_host_de(&host, HOSTS_REDIRECCION)
+        || extra.iter().any(|h| h.eq_ignore_ascii_case(&host));
+    (!conocido).then(|| format!("redirige a {host}, que no es un servidor conocido"))
+}
+
+/// Sigue las redirecciones que permite `rechazo_de_redireccion`; las demás
+/// son un error (con `stop()` el 302 llegaría como si fuera la respuesta).
+fn politica_redirecciones(extra: Vec<String>, credenciales: bool) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |intento| {
+        match rechazo_de_redireccion(intento.previous(), intento.url(), &extra, credenciales) {
+            None => intento.follow(),
+            Some(motivo) => intento.error(motivo),
+        }
+    })
+}
+
+/// Si la petición lleva algo que no debe llegar a otro servidor.
+fn lleva_credenciales(req: &reqwest::Request) -> bool {
+    !req.url().username().is_empty()
+        || req.url().password().is_some()
+        || req.headers().iter().any(|(nombre, valor)| {
+            valor.is_sensitive()
+                || matches!(
+                    nombre.as_str(),
+                    "x-api-key" | "authorization" | "proxy-authorization" | "cookie"
+                )
+        })
 }
 
 /// Resolutor de nombres que siempre falla (modo `--offline`).
@@ -400,10 +559,13 @@ impl reqwest::dns::Resolve for SinRed {
     }
 }
 
-/// Errores que fallarían igual al repetir: TLS, certificados o el propio
-/// cliente (sin certificados del sistema no se puede crear).
+/// Errores que fallarían igual al repetir: TLS, certificados, el propio
+/// cliente (sin certificados del sistema no se puede crear) o una
+/// redirección rechazada.
 pub(crate) fn is_permanent(e: &reqwest::Error) -> bool {
-    e.is_builder() || crate::error::classify_net(e).is_some_and(|c| c.is_permanent())
+    e.is_builder()
+        || e.is_redirect()
+        || crate::error::classify_net(e).is_some_and(|c| c.is_permanent())
 }
 
 fn is_retryable_error(e: &reqwest::Error) -> bool {
@@ -432,6 +594,41 @@ fn header_string(resp: &Response, name: header::HeaderName) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Lee el cuerpo de `resp` por trozos y corta en cuanto pasa de
+/// `TOPE_CUERPO`: un servidor roto o hostil que no acaba de mandar no llena
+/// la RAM. Un `content-length` que ya pasa del tope ni se empieza a leer.
+/// El error es `InvalidInput`: no se reintenta.
+pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
+    let demasiado = |resp: &Response| {
+        Error::InvalidInput(format!(
+            "la respuesta de {} pasa de {} MiB; se descarta",
+            resp.url(),
+            TOPE_CUERPO >> 20
+        ))
+    };
+    let anunciado = resp.content_length();
+    if anunciado.is_some_and(|n| n > TOPE_CUERPO) {
+        return Err(demasiado(&resp));
+    }
+    // El anunciado solo orienta la reserva; no se fía de él.
+    let mut cuerpo = Vec::with_capacity(anunciado.unwrap_or(0).min(1 << 20) as usize);
+    while let Some(trozo) = resp.chunk().await? {
+        if (cuerpo.len() + trozo.len()) as u64 > TOPE_CUERPO {
+            return Err(demasiado(&resp));
+        }
+        cuerpo.extend_from_slice(&trozo);
+    }
+    Ok(cuerpo)
+}
+
+/// Como `leer_cuerpo`, como texto UTF-8 (lo no válido se sustituye y un BOM
+/// inicial se quita, como hace `Response::text`).
+pub(crate) async fn leer_texto(resp: Response) -> Result<String> {
+    let cuerpo = leer_cuerpo(resp).await?;
+    let texto = String::from_utf8_lossy(&cuerpo);
+    Ok(texto.strip_prefix('\u{feff}').unwrap_or(&texto).to_owned())
+}
+
 /// Convierte un estado no exitoso en `Error::HttpStatus`.
 pub fn check_status(resp: Response) -> Result<Response> {
     let status = resp.status();
@@ -451,7 +648,8 @@ pub fn check_status(resp: Response) -> Result<Response> {
 /// cliente: si quedaran datos sin leer, el cierre sería un RST, y Windows
 /// descarta lo recibido (el cliente vería ConnectionReset, no TLS).
 #[cfg(test)]
-pub(crate) async fn servidor_texto_plano() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+pub(crate) async fn servidor_texto_plano()
+-> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -476,9 +674,11 @@ pub(crate) async fn servidor_texto_plano() -> (String, std::sync::Arc<std::sync:
 }
 
 #[cfg(test)]
-pub(crate) mod servidor;
-#[cfg(test)]
 mod props;
+#[cfg(test)]
+mod redirecciones;
+#[cfg(test)]
+pub(crate) mod servidor;
 
 #[cfg(test)]
 mod tests {
@@ -529,7 +729,8 @@ mod tests {
         assert_eq!(err.kind(), "network");
         assert_eq!(err.cause(), Some("connect"), "{}", err.detail());
         assert!(
-            err.to_string().starts_with("no se pudo conectar con 127.0.0.1"),
+            err.to_string()
+                .starts_with("no se pudo conectar con 127.0.0.1"),
             "{err}"
         );
         // Linux: «Connection refused»; Windows: «…actively refused it».
@@ -612,9 +813,7 @@ mod tests {
 
     impl reqwest::dns::Resolve for SinDns {
         fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
-            Box::pin(async {
-                Err(std::io::Error::other("Name or service not known").into())
-            })
+            Box::pin(async { Err(std::io::Error::other("Name or service not known").into()) })
         }
     }
 
@@ -633,10 +832,15 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.cause(), Some("dns"), "{}", err.detail());
         assert!(
-            err.to_string().starts_with("no se pudo encontrar no-existe.test"),
+            err.to_string()
+                .starts_with("no se pudo encontrar no-existe.test"),
             "{err}"
         );
-        assert!(err.detail().contains("Name or service not known"), "{}", err.detail());
+        assert!(
+            err.detail().contains("Name or service not known"),
+            "{}",
+            err.detail()
+        );
     }
 
     #[tokio::test]
@@ -773,8 +977,7 @@ mod tests {
             .mount(&server)
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().into(), false)
-            .with_retry(fast());
+        let http = Http::new(dir.path().into(), false).with_retry(fast());
         let v: Vec<u32> = http.get_json(&format!("{}/x", server.uri())).await.unwrap();
         assert_eq!(v, vec![1]);
     }
@@ -788,8 +991,7 @@ mod tests {
             .mount(&server)
             .await;
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().into(), false)
-            .with_retry(fast());
+        let http = Http::new(dir.path().into(), false).with_retry(fast());
         let err = http
             .get_json::<serde_json::Value>(&format!("{}/x", server.uri()))
             .await
@@ -817,8 +1019,7 @@ mod tests {
             .await;
 
         let dir = tempfile::tempdir().unwrap();
-        let http = Http::new(dir.path().into(), false)
-            .with_retry(fast());
+        let http = Http::new(dir.path().into(), false).with_retry(fast());
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
         // La caché se guarda en segundo plano: hay que esperarla para revalidar.

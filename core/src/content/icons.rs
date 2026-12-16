@@ -66,7 +66,7 @@ impl Content {
     pub async fn icons(&self, instance: &str) -> Result<Vec<ContentIcon>> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
 
         let cache_path = self
             .core

@@ -21,7 +21,7 @@ use lcore::import::{
 use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use lcore::java::JavaInstall;
 use lcore::launch::LaunchOptions;
-use lcore::logs::LogSource;
+use lcore::logs::{LogSource, texto_seguro};
 use lcore::servers::{NewServer, Server, ServerStatus};
 use lcore::settings::{CloseBehavior, Settings};
 use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
@@ -816,7 +816,11 @@ async fn main() -> ExitCode {
     init_tracing(cli.verbose);
     let verbose = cli.verbose > 0;
     let out = Out::new(cli.json);
-    match run(cli, &out).await {
+    // Una salida que no se pudo serializar también es un fallo de la orden.
+    let result = run(cli, &out)
+        .await
+        .and_then(|()| out.take_failure().map_or(Ok(()), Err));
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let code = exit_code(&e);
@@ -1020,11 +1024,14 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             out.value(&info, || match &info {
                 None => println!("Shard {current} es la última versión."),
                 Some(i) => {
-                    println!("Hay una versión nueva: {} (tienes {current}).", i.version);
+                    println!(
+                        "Hay una versión nueva: {} (tienes {current}).",
+                        texto_seguro(&i.version)
+                    );
                     if let Some(notes) = &i.notes {
-                        println!("{notes}");
+                        println!("{}", texto_seguro(notes));
                     }
-                    println!("Descarga: {}", i.download_url());
+                    println!("Descarga: {}", texto_seguro(i.download_url()));
                 }
             });
         }
@@ -1305,11 +1312,11 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 for h in &page.items {
                     println!(
                         "{:<10} {:<28} {:>10} desc.  {} — {}",
-                        h.id,
-                        h.slug,
+                        texto_seguro(&h.id),
+                        texto_seguro(&h.slug),
                         h.downloads,
-                        h.title,
-                        truncate(&h.description, 70)
+                        texto_seguro(&h.title),
+                        truncate(&texto_seguro(&h.description), 70)
                     );
                 }
                 println!(
@@ -1488,11 +1495,11 @@ fn print_version(v: &ContentVersion) {
         .join(",");
     println!(
         "{:<12} {:<22} {:?} {} [{}]",
-        v.id,
-        v.version_number,
+        texto_seguro(&v.id),
+        texto_seguro(&v.version_number),
         v.release,
-        mc,
-        v.loaders.join(",")
+        texto_seguro(&mc),
+        texto_seguro(&v.loaders.join(","))
     );
 }
 
@@ -1929,10 +1936,12 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     tracing::debug!(n, "eventos omitidos");
                 }
+                // Inalcanzable: el Core guarda el emisor mientras dura la orden.
                 Err(_) => return Ok(()),
             },
             _ = tokio::signal::ctrl_c() => {
                 eprintln!("La CLI se cierra; el juego sigue abierto.");
+                out.value(&info, || {});
                 return Ok(());
             }
         }
@@ -2435,6 +2444,29 @@ fn print_report(name: &str, id: &str, report: &lcore::doctor::DoctorReport) {
     }
 }
 
+/// Dice dónde introducir el código del inicio de sesión. Con `--json` va a
+/// stderr como una línea JSON (como los avisos de las listas): stdout se
+/// queda con un único documento, la cuenta o el error.
+fn announce_device_code(
+    out: &Out,
+    verification_uri: &str,
+    user_code: &str,
+    stdout: &mut impl std::io::Write,
+    stderr: &mut impl std::io::Write,
+) {
+    if out.json {
+        let line =
+            serde_json::json!({ "verification_uri": verification_uri, "user_code": user_code });
+        let _ = writeln!(stderr, "{line}");
+    } else {
+        let _ = writeln!(
+            stdout,
+            "Abre {verification_uri} e introduce el código {user_code}"
+        );
+        let _ = writeln!(stdout, "Esperando (Ctrl+C para cancelar)…");
+    }
+}
+
 async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
     match cmd {
         AccountCmd::List => {
@@ -2451,18 +2483,13 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
         }
         AccountCmd::Login => {
             let code = core.begin_msa_login().await?;
-            if out.json {
-                println!(
-                    "{}",
-                    serde_json::json!({ "verification_uri": code.verification_uri, "user_code": code.user_code })
-                );
-            } else {
-                println!(
-                    "Abre {} e introduce el código {}",
-                    code.verification_uri, code.user_code
-                );
-                println!("Esperando (Ctrl+C para cancelar)…");
-            }
+            announce_device_code(
+                out,
+                &code.verification_uri,
+                &code.user_code,
+                &mut std::io::stdout(),
+                &mut std::io::stderr(),
+            );
             let account = tokio::select! {
                 r = core.complete_msa_login(&code) => r?,
                 _ = tokio::signal::ctrl_c() => {
@@ -2643,23 +2670,28 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
 }
 
 fn print_status(label: &str, st: &ServerStatus) {
+    let label = &*texto_seguro(label);
     if !st.online {
         println!(
             "{label}: sin respuesta ({})",
-            st.error.as_deref().unwrap_or("error desconocido")
+            texto_seguro(st.error.as_deref().unwrap_or("error desconocido"))
         );
         return;
     }
-    let motd = st.motd_plain.replace('\n', " | ");
+    let motd = texto_seguro(&st.motd_plain).replace('\n', " | ");
     println!(
         "{label}: en línea, {} ms, {}/{} jugadores, {} ({})",
-        st.latency_ms, st.players_online, st.players_max, st.version_name, st.resolved
+        st.latency_ms,
+        st.players_online,
+        st.players_max,
+        texto_seguro(&st.version_name),
+        texto_seguro(&st.resolved)
     );
     if !motd.is_empty() {
         println!("  {motd}");
     }
     if !st.sample.is_empty() {
-        println!("  jugadores: {}", st.sample.join(", "));
+        println!("  jugadores: {}", texto_seguro(&st.sample.join(", ")));
     }
 }
 
@@ -2834,6 +2866,8 @@ struct Out {
     warnings: std::sync::Mutex<Vec<String>>,
     /// Backup hecho antes de una orden que falló a medias: va en el JSON de error.
     backup: std::sync::Mutex<Option<BackupEntry>>,
+    /// Resultado que no se pudo serializar: `main` lo convierte en el error JSON.
+    failure: std::sync::Mutex<Option<Error>>,
 }
 
 impl Out {
@@ -2842,7 +2876,15 @@ impl Out {
             json,
             warnings: std::sync::Mutex::new(Vec::new()),
             backup: std::sync::Mutex::new(None),
+            failure: std::sync::Mutex::new(None),
         }
+    }
+
+    fn take_failure(&self) -> Option<Error> {
+        self.failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     fn set_backup(&self, backup: BackupEntry) {
@@ -2889,7 +2931,12 @@ impl Out {
         };
         match text {
             Ok(s) => println!("{s}"),
-            Err(e) => eprintln!("error al serializar: {e}"),
+            Err(source) => {
+                *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(Error::Json {
+                    context: "el resultado de la orden".into(),
+                    source,
+                });
+            }
         }
     }
 }
@@ -3461,6 +3508,137 @@ mod tests {
         // Sin avisos no se añade la clave.
         let (v, _) = with_warnings(serde_json::json!({"a": 1}), Vec::new());
         assert!(v.get("warnings").is_none());
+    }
+
+    /// Las filas de la tabla «Códigos de salida» de docs/cli-json.md: el
+    /// documento hace de especificación.
+    fn codigos_documentados() -> Vec<(u8, Vec<String>)> {
+        let doc = include_str!("../../../docs/cli-json.md");
+        let tabla = doc.split("## Códigos de salida").nth(1).expect("tabla");
+        tabla
+            .lines()
+            .filter_map(|l| {
+                let celdas: Vec<&str> = l.split('|').map(str::trim).collect();
+                let codigo = celdas.get(1)?.parse().ok()?;
+                let errores = celdas.get(3)?.split('`').skip(1).step_by(2);
+                Some((codigo, errores.map(str::to_owned).collect()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn el_codigo_de_salida_de_cada_error_es_el_documentado() {
+        let net = reqwest::Client::new()
+            .get("http://[no es una url")
+            .build()
+            .unwrap_err();
+        let io = || std::io::Error::other("x");
+        // Al añadir una variante de `Error`, añádela aquí: `exit_code` te
+        // obliga a clasificarla, pero nada obliga a probarla en esta lista.
+        let errores = vec![
+            Error::Io {
+                path: "p".into(),
+                source: io(),
+            },
+            Error::Json {
+                context: "c".into(),
+                source: serde_json::from_str::<u8>("x").unwrap_err(),
+            },
+            Error::Network(net),
+            Error::HttpStatus {
+                status: 500,
+                url: "u".into(),
+            },
+            Error::Offline { url: "u".into() },
+            Error::InvalidPath("p".into()),
+            Error::Secrets("s".into()),
+            Error::Auth(lcore::auth::AuthError::SessionExpired),
+            Error::Auth(lcore::auth::AuthError::MicrosoftRequired),
+            Error::HashMismatch {
+                url: "u".into(),
+                expected: "a".into(),
+                actual: "b".into(),
+            },
+            Error::VersionNotFound("v".into()),
+            Error::JavaRequired { major: 21 },
+            Error::GameAlreadyRunning,
+            Error::InstanceRunning("i".into()),
+            Error::InstanceNotFound("i".into()),
+            Error::AmbiguousInstance {
+                query: "q".into(),
+                candidates: vec!["a".into()],
+            },
+            Error::AccountNotFound("a".into()),
+            Error::CurseForgeKeyMissing,
+            Error::UpdateRejected("r".into()),
+            Error::InvalidInput("i".into()),
+            Error::SignatureInvalid { what: "w".into() },
+            Error::HorizonIncompatible("h".into()),
+            Error::HorizonPrepareFailed("h".into()),
+        ];
+        let tabla = codigos_documentados();
+        for e in &errores {
+            let code = exit_code(e);
+            let (_, kinds) = tabla
+                .iter()
+                .find(|(c, _)| *c == code)
+                .unwrap_or_else(|| panic!("el código {code} de {e} no está en cli-json.md"));
+            let kind = e.kind();
+            // La tabla dice «errores de `auth`» para todos los `auth_*`.
+            let documentado = kinds.iter().any(|k| k == kind)
+                || (kind.starts_with("auth_") && kinds.iter().any(|k| k == "auth"));
+            assert!(
+                documentado,
+                "{kind} sale con {code}, que cli-json.md asigna a {kinds:?}"
+            );
+            let out = Out::new(true);
+            let body = error_json(e, &out);
+            assert_eq!(body["exit_code"], code);
+            assert_eq!(body["error"], kind);
+        }
+    }
+
+    #[test]
+    fn el_codigo_del_login_no_va_a_stdout_con_json() {
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        announce_device_code(
+            &Out::new(true),
+            "https://ms/link",
+            "AB-CD",
+            &mut stdout,
+            &mut stderr,
+        );
+        assert!(stdout.is_empty(), "{}", String::from_utf8_lossy(&stdout));
+        let linea: serde_json::Value = serde_json::from_slice(&stderr).unwrap();
+        assert_eq!(linea["user_code"], "AB-CD");
+        assert_eq!(linea["verification_uri"], "https://ms/link");
+
+        // En texto sí se lee en stdout.
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        announce_device_code(
+            &Out::new(false),
+            "https://ms/link",
+            "AB-CD",
+            &mut stdout,
+            &mut stderr,
+        );
+        let texto = String::from_utf8(stdout).unwrap();
+        assert!(texto.contains("AB-CD") && texto.contains("https://ms/link"));
+        assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn un_resultado_que_no_se_serializa_es_un_error_y_no_un_exito_vacio() {
+        // Un mapa con claves que no son texto no tiene forma JSON.
+        let malo: std::collections::BTreeMap<(u8, u8), u8> = [((1, 2), 3)].into();
+        let out = Out::new(true);
+        out.value(&malo, || {});
+        let e = out.take_failure().expect("fallo registrado");
+        assert_eq!(exit_code(&e), 1);
+        assert_eq!(error_json(&e, &out)["error"], "json");
+        // Uno bueno no deja fallo.
+        out.value(&serde_json::json!({"a": 1}), || {});
+        assert!(out.take_failure().is_none());
     }
 
     #[test]

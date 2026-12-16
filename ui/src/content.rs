@@ -666,9 +666,10 @@ pub fn scale_icon_px(src: Rgba, scale: f32) -> Option<IconPx> {
     Some(IconPx { card: fit(CARD_ICON), sheet: fit(SHEET_ICON), scale })
 }
 
-/// Decodifica una imagen (PNG, JPEG, WebP) a RGBA.
+/// Decodifica una imagen (PNG, JPEG, WebP) a RGBA (`None` si pasaría de
+/// [`MAX_DECODED`](crate::media::MAX_DECODED)).
 pub fn decode_icon(bytes: &[u8]) -> Option<Rgba> {
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let img = crate::media::decode_rgba(bytes)?;
     Some(Rgba { width: img.width(), height: img.height(), pixels: img.into_raw() })
 }
 

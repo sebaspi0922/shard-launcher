@@ -33,6 +33,16 @@ pub const SERVERS_SCHEMA: u32 = 1;
 pub const PING_CACHE_TTL: Duration = Duration::from_secs(30);
 /// Tamaño máximo de la respuesta de estado.
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+/// Jugadores del `sample` que se conservan.
+pub const MAX_SAMPLE: usize = 100;
+/// Bytes de cada nombre del `sample`.
+const MAX_SAMPLE_NAME_BYTES: usize = 256;
+/// Bytes del MOTD en texto plano.
+pub const MAX_MOTD_BYTES: usize = 4 * 1024;
+/// Bytes del nombre de versión.
+pub const MAX_VERSION_BYTES: usize = 256;
+/// Bytes del favicon en base64 (uno de 64×64 son unos pocos KiB).
+pub const MAX_FAVICON_BASE64_BYTES: usize = 256 * 1024;
 const DEFAULT_PORT: u16 = 25565;
 const PING_CONCURRENCY: usize = 8;
 const SRV_TIMEOUT: Duration = Duration::from_secs(4);
@@ -675,7 +685,8 @@ fn status_from_json(json: &Value, address: &str, resolved: String) -> ServerStat
         .map(|list| {
             list.iter()
                 .filter_map(|p| p.get("name").and_then(Value::as_str))
-                .map(strip_legacy_codes)
+                .take(MAX_SAMPLE)
+                .map(|n| truncate_chars(strip_legacy_codes(n), MAX_SAMPLE_NAME_BYTES))
                 .collect()
         })
         .unwrap_or_default();
@@ -687,7 +698,7 @@ fn status_from_json(json: &Value, address: &str, resolved: String) -> ServerStat
         version_name: version
             .and_then(|v| v.get("name"))
             .and_then(Value::as_str)
-            .map(strip_legacy_codes)
+            .map(|n| truncate_chars(strip_legacy_codes(n), MAX_VERSION_BYTES))
             .unwrap_or_default(),
         protocol: version
             .and_then(|v| v.get("protocol"))
@@ -699,7 +710,7 @@ fn status_from_json(json: &Value, address: &str, resolved: String) -> ServerStat
         sample,
         motd_plain: json
             .get("description")
-            .map(chat_to_plain)
+            .map(|d| truncate_chars(chat_to_plain(d), MAX_MOTD_BYTES))
             .unwrap_or_default(),
         favicon_png_base64: json
             .get("favicon")
@@ -710,7 +721,20 @@ fn status_from_json(json: &Value, address: &str, resolved: String) -> ServerStat
     }
 }
 
-/// `data:image/png;base64,XXXX` -> `XXXX` (sin saltos de línea).
+/// Recorta `s` a `max` bytes como mucho, sin partir un carácter UTF-8.
+fn truncate_chars(mut s: String, max: usize) -> String {
+    if s.len() > max {
+        let mut end = max;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
+
+/// `data:image/png;base64,XXXX` -> `XXXX` (sin saltos de línea). Un favicon que
+/// pasa de `MAX_FAVICON_BASE64_BYTES` se descarta (recortado no sería una imagen).
 fn parse_favicon(s: &str) -> Option<String> {
     let b64: String = s
         .strip_prefix(FAVICON_PREFIX)?
@@ -718,6 +742,7 @@ fn parse_favicon(s: &str) -> Option<String> {
         .filter(|c| !c.is_whitespace())
         .collect();
     (!b64.is_empty()
+        && b64.len() <= MAX_FAVICON_BASE64_BYTES
         && b64
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')))
@@ -1756,6 +1781,127 @@ mod props {
             prop_assert!(!plain.contains('§'));
             let _ = parse_favicon(&s);
             let _ = parse_favicon(&format!("{FAVICON_PREFIX}{s}"));
+        }
+    }
+
+    // Pocos casos: cada uno arma un JSON de hasta 200 000 jugadores.
+    proptest! {
+        #![proptest_config(config(24))]
+
+        /// Un servidor hostil no mete listas ni textos enormes en la UI: el `sample`,
+        /// el MOTD, la versión y el favicon quedan acotados, y los textos cortos
+        /// pasan intactos.
+        #[test]
+        fn campos_del_ping_con_tope(
+            n_sample in prop_oneof![0usize..300, 100_000usize..200_001],
+            name_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
+            name_len in 0usize..400,
+            motd_len in prop_oneof![0usize..200, 4_090usize..4_100, 5_000usize..400_000],
+            motd_char in prop::sample::select(&['a', 'ñ', '€', '😀'][..]),
+            version_len in prop_oneof![0usize..40, 250usize..262, 300usize..50_000],
+            fav_len in prop_oneof![0usize..1000, 262_142usize..262_147, 300_000usize..400_000],
+        ) {
+            let motd: String = std::iter::repeat_n(motd_char, motd_len).collect();
+            let version: String = std::iter::repeat_n('v', version_len).collect();
+            let favicon = format!("{FAVICON_PREFIX}{}", "A".repeat(fav_len));
+            // Nombres de hasta 1 600 bytes. Solo las primeras 100 entradas cuentan: el
+            // resto lleva un nombre corto para que el JSON de 200 000 no pese cientos de MB.
+            let name: String = std::iter::repeat_n(name_char, name_len).collect();
+            let sample: Vec<Value> = (0..n_sample)
+                .map(|i| serde_json::json!({"name": if i < 100 { name.as_str() } else { "x" }}))
+                .collect();
+            let json = serde_json::json!({
+                "version": {"name": version, "protocol": 1},
+                "players": {"online": 1, "max": 2, "sample": sample},
+                "description": motd,
+                "favicon": favicon,
+            });
+            let st = status_from_json(&json, "x", String::new());
+            prop_assert!(st.sample.len() <= 100);
+            prop_assert_eq!(st.sample.len(), n_sample.min(100));
+            // Cada nombre queda a 256 bytes como mucho, es un prefijo del original
+            // (sin partir un carácter) y, si ya cabía, sale intacto.
+            for n in &st.sample {
+                prop_assert!(n.len() <= 256);
+                prop_assert!(name.starts_with(n.as_str()));
+                if name.len() <= 256 {
+                    prop_assert_eq!(n, &name);
+                } else {
+                    prop_assert!(n.len() > 256 - 4);
+                }
+            }
+            prop_assert!(st.motd_plain.len() <= 4 * 1024);
+            prop_assert!(st.version_name.len() <= 256);
+            prop_assert!(st.favicon_png_base64.as_ref().is_none_or(|f| f.len() <= 256 * 1024));
+            // Lo normal se ve igual que antes.
+            if motd.len() <= 4 * 1024 {
+                prop_assert_eq!(&st.motd_plain, &motd);
+            } else {
+                prop_assert!(motd.starts_with(&st.motd_plain));
+                prop_assert!(st.motd_plain.len() > 4 * 1024 - 4);
+            }
+            if version_len <= 256 {
+                prop_assert_eq!(&st.version_name, &version);
+            }
+            prop_assert_eq!(st.favicon_png_base64.is_some(), fav_len > 0 && fav_len <= 256 * 1024);
+        }
+    }
+
+    /// Los bordes exactos de los topes (con números fijos, no las constantes):
+    /// lo que cabe sale intacto; lo que se pasa se recorta (MOTD, versión) o se
+    /// descarta (favicon).
+    #[test]
+    fn bordes_exactos_de_los_topes() {
+        let estado = |motd: &str, version: &str, favicon: &str| {
+            let json = serde_json::json!({
+                "version": {"name": version, "protocol": 1},
+                "players": {"online": 1, "max": 2},
+                "description": motd,
+                "favicon": favicon,
+            });
+            status_from_json(&json, "x", String::new())
+        };
+        // Versión: 255 y 256 bytes caben; 257 se recorta a 256.
+        for (len, esperado) in [(255, 255), (256, 256), (257, 256)] {
+            let v = "v".repeat(len);
+            assert_eq!(
+                estado("", &v, "").version_name,
+                v[..esperado],
+                "versión de {len}"
+            );
+        }
+        // MOTD: 4095 y 4096 bytes caben; 4097 se recorta a 4096.
+        for (len, esperado) in [(4095, 4095), (4096, 4096), (4097, 4096)] {
+            let m = "a".repeat(len);
+            assert_eq!(
+                estado(&m, "", "").motd_plain,
+                m[..esperado],
+                "MOTD de {len}"
+            );
+        }
+        // MOTD con caracteres de 3 bytes: nunca se parte un carácter. 1365 (4095 bytes)
+        // cabe; 1366 (4098) se recorta a 1365.
+        for (len, esperado) in [(1365, 1365), (1366, 1365)] {
+            let m = "€".repeat(len);
+            assert_eq!(
+                estado(&m, "", "").motd_plain,
+                "€".repeat(esperado),
+                "MOTD € de {len}"
+            );
+        }
+        // Favicon: 262143 y 262144 caracteres de base64 caben; 262145 se descarta.
+        for (len, cabe) in [(262_143, true), (262_144, true), (262_145, false)] {
+            let f = format!("{FAVICON_PREFIX}{}", "A".repeat(len));
+            let st = estado("", "", &f);
+            if cabe {
+                assert_eq!(
+                    st.favicon_png_base64.as_deref(),
+                    Some("A".repeat(len).as_str()),
+                    "favicon de {len}"
+                );
+            } else {
+                assert!(st.favicon_png_base64.is_none(), "favicon de {len}");
+            }
         }
     }
 

@@ -8,8 +8,18 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 
 - **stdout** lleva un único documento JSON: el resultado o el error.
 - **stderr** lleva el progreso de descargas (solo sin `--json`) y el log de
-  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo.
+  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo, con una excepción:
+  `account login` escribe ahí, en una línea, el código que hay que introducir
+  (`{"verification_uri": "…", "user_code": "…"}`) en cuanto lo tiene, porque
+  stdout no sale hasta que termina el inicio de sesión.
 - El resultado es un objeto o una lista, según la orden.
+
+### `launch`
+
+`launch` sin `--detach` espera a que se cierre el juego y da
+`{"code", "seconds_played"}`. Si con Ctrl+C la CLI deja de esperar, da la
+ficha del juego (la misma que `--detach`: `game_id`, `instance_id`, `pid`,
+`started_at`) y sale con 0; el juego sigue abierto.
 
 ## Errores
 

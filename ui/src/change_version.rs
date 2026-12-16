@@ -130,7 +130,7 @@ impl ChangeVersion {
         on!(me, st, on_apply, |c| c.apply());
         on!(me, st, on_backup_toggled, |c, v| c.update(|s| s.backup = v));
         on!(me, st, on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
-        on!(me, st, on_snapshots, |c, v| c.update(|s| s.picker.snapshots = v));
+        on!(me, st, on_snapshots, |c, v| c.update(|s| s.picker.set_snapshots(v)));
         on!(me, st, on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
         on!(me, st, on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
         on!(me, st, on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));

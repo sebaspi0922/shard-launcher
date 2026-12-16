@@ -90,3 +90,65 @@ pub(crate) fn load(path: &str) -> VersionInfo {
     .unwrap();
     serde_json::from_str(&text).unwrap()
 }
+
+/// Contrato del bus: cada `task_id` que emitió `Progress` termina con
+/// exactamente un `TaskFinished`, y con `ok == esperado_ok`. Devuelve los
+/// `task_id` con progreso; el `Err` dice qué tarea quedó mal cerrada.
+pub(crate) fn tareas_bien_cerradas(
+    eventos: &[crate::events::Event],
+    esperado_ok: bool,
+) -> Result<Vec<u64>, String> {
+    use crate::events::Event;
+    let mut con_progreso = Vec::new();
+    for e in eventos {
+        if let Event::Progress { task_id, .. } = e
+            && !con_progreso.contains(task_id)
+        {
+            con_progreso.push(*task_id);
+        }
+    }
+    for id in &con_progreso {
+        let cierres: Vec<bool> = eventos
+            .iter()
+            .filter_map(|e| match e {
+                Event::TaskFinished { task_id, ok, .. } if task_id == id => Some(*ok),
+                _ => None,
+            })
+            .collect();
+        if cierres != [esperado_ok] {
+            return Err(format!(
+                "tarea {id}: cierres {cierres:?}, se esperaba uno solo con ok={esperado_ok}"
+            ));
+        }
+    }
+    Ok(con_progreso)
+}
+
+/// Lo que haya en el receptor ahora mismo.
+pub(crate) fn vaciar(
+    rx: &mut tokio::sync::broadcast::Receiver<crate::events::Event>,
+) -> Vec<crate::events::Event> {
+    let mut v = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        v.push(e);
+    }
+    v
+}
+
+/// Suelta `fut` a la `k`-ésima consulta si aún no ha terminado (la interfaz que
+/// cancela). `None` si se soltó, `Some` con su resultado si acabó antes.
+pub(crate) async fn hasta_k_consultas<F: std::future::Future>(
+    fut: F,
+    k: usize,
+) -> Option<F::Output> {
+    let mut fut = Box::pin(fut);
+    let mut quedan = k;
+    std::future::poll_fn(move |cx| {
+        if quedan == 0 {
+            return std::task::Poll::Ready(None);
+        }
+        quedan -= 1;
+        fut.as_mut().poll(cx).map(Some)
+    })
+    .await
+}

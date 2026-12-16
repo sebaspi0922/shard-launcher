@@ -329,6 +329,7 @@ fn main() {
             b.load();
             b.pump_events();
             b.schedule_update_checks();
+            b.schedule_maintenance();
             if ui_prefs.accent == prefs::AccentMode::Auto
                 && let Some(path) = ui_prefs.uses_image()
             {
@@ -377,6 +378,22 @@ fn main() {
         ui.show().expect("mostrar la ventana");
     }
     stamp!("show");
+    // El cliente HTTP se construye tras el primer fotograma y fuera del hilo
+    // de la UI, así la primera búsqueda o ping no paga sus ~3 ms.
+    let _http = backend.as_ref().map(|b| {
+        let (http, rt) = (b.core.http().clone(), b.rt.clone());
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(150), move || {
+            let listo = shard_ui::backend::precalentar_http(&http, &rt);
+            if shard_ui::timing::enabled() {
+                rt.spawn(async move {
+                    let ok = listo.await.unwrap_or(false);
+                    stamp!("http_listo", "ok={}", u8::from(ok));
+                });
+            }
+        });
+        timer
+    });
     slint::run_event_loop_until_quit().expect("bucle de eventos");
     drop(shell);
 }
@@ -424,14 +441,14 @@ impl shard_ui::inst_content::ContentActions for NoCore {
 
 impl shard_ui::inst_settings::InstSettingsActions for NoCore {
     fn load_globals(&self) {}
-    fn save(&self, _: &str, _: &shard_ui::inst_settings::Values) {}
+    fn save(&self, _: &str, _: &shard_ui::inst_settings::Values, _: shard_ui::inst_settings::Fields) {}
 }
 
 // F3 copias
 impl shard_ui::backups::BackupActions for NoCore {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, seq: u64) {
         let id = instance.to_owned();
-        shard_ui::backups::post(move |b| b.listed(&id, Ok(Vec::new())));
+        shard_ui::backups::post(move |b| b.listed_seq(&id, seq, Ok(Vec::new())));
     }
     fn create(&self, _: &str, _: Option<String>, _: bool) {}
     fn set_pinned(&self, _: &str, _: &str, _: bool) {}
@@ -479,8 +496,8 @@ impl shard_ui::change_version::ChangeVersionActions for NoCore {
 }
 
 impl shard_ui::trash::TrashActions for NoCore {
-    fn list(&self) {
-        shard_ui::trash::post(|t| t.listed(Ok(Vec::new())));
+    fn list(&self, seq: u64) {
+        shard_ui::trash::post(move |t| t.listed_seq(seq, Ok(Vec::new())));
     }
     fn restore(&self, _: &str) {}
     fn purge(&self, _: &[String]) {}

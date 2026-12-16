@@ -312,6 +312,11 @@ fn net_message(e: &reqwest::Error) -> String {
         .and_then(|u| u.host_str())
         .unwrap_or("el servidor");
     let Some(cause) = classify_net(e) else {
+        if e.is_redirect() {
+            // El motivo lo pone la política de `net::build_client`.
+            let motivo = e.source().map(ToString::to_string).unwrap_or_default();
+            return format!("no se siguió la redirección: {motivo}");
+        }
         if e.is_builder() {
             return format!("error al preparar el cliente HTTP: {}", chain_detail(e));
         }

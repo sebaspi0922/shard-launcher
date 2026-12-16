@@ -87,7 +87,7 @@ pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let text = check_status(resp)?.text().await?;
+    let text = crate::net::leer_texto(check_status(resp)?).await?;
     text.split_whitespace()
         .next()
         .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))

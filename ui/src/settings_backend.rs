@@ -313,27 +313,22 @@ mod tests {
         ok.get()
     }
 
-    /// Una lectura pedida después de un guardado espera a que se escriba:
-    /// con el turno de escritura tomado no se publica nada, y al soltarlo la
-    /// primera lectura que llega a la pantalla ya trae lo guardado.
+    /// El único test de la biblioteca con ventana: la plataforma de Slint es de
+    /// un solo hilo, así que el caso fijo y la propiedad van seguidos aquí.
     #[test]
     fn la_lectura_espera_a_los_guardados_en_curso() {
-        use std::cell::Cell;
-        use std::rc::Rc;
+        la_lectura_espera_a_los_guardados_en_curso_fijo();
+        lecturas_y_guardados_en_cualquier_orden_convergen_al_ultimo_guardado();
+    }
 
-        use slint::ComponentHandle;
-
-        use crate::controller::Controller;
-        use crate::settings::Settings;
-        use crate::{LoadState, MainWindow, SettingsState};
-
-        // Es el único test de la biblioteca con ventana: si otro ya puso la
-        // plataforma, vale la suya.
+    /// Plataforma de pruebas de Slint, carpeta temporal y un núcleo real sin
+    /// red, en un runtime de un solo hilo: las tareas empiezan en el orden en
+    /// que se lanzan.
+    fn entorno() -> (tempfile::TempDir, tokio::runtime::Runtime, lcore::Core) {
         let _ = slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
             i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
         )));
         let dir = tempfile::tempdir().unwrap();
-        // Un solo hilo: las tareas empiezan en el orden en que se lanzan.
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let core = rt
             .block_on(lcore::Core::open(lcore::Options {
@@ -343,6 +338,23 @@ mod tests {
                 ..Default::default()
             }))
             .unwrap();
+        (dir, rt, core)
+    }
+
+    /// Una lectura pedida después de un guardado espera a que se escriba:
+    /// con el turno de escritura tomado no se publica nada, y al soltarlo la
+    /// primera lectura que llega a la pantalla ya trae lo guardado.
+    fn la_lectura_espera_a_los_guardados_en_curso_fijo() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use slint::ComponentHandle;
+
+        use crate::controller::Controller;
+        use crate::settings::Settings;
+        use crate::{LoadState, MainWindow, SettingsState};
+
+        let (_dir, rt, core) = entorno();
         let acciones = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
         let ui = MainWindow::new().unwrap();
         let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(SinAcciones));
@@ -378,5 +390,154 @@ mod tests {
             "la lectura no espera al guardado (antes había {} MB)",
             antes.memory_mb
         );
+    }
+
+    /// Lo que la persona hace a Ajustes sin esperar a nada.
+    #[derive(Debug, Clone, Copy)]
+    enum Paso {
+        /// Entra (o reentra) en Ajustes: pide una lectura.
+        Abrir,
+        /// Guarda otra memoria.
+        Memoria,
+        /// Guarda la casilla de Discord al revés.
+        Discord,
+    }
+
+    /// Solo lo que ve la persona de los ajustes que cambian los pasos.
+    type Visto = (u32, bool);
+
+    /// `Acciones` de Ajustes que solo pasa al núcleo lo que cambia el disco
+    /// (sin buscar Java ni leer el autoarranque del sistema).
+    struct SoloDisco(CoreSettings);
+
+    impl SettingsActions for SoloDisco {
+        fn load(&self, req: u64) {
+            self.0.load(req);
+        }
+        fn save(&self, values: &Values, fields: Fields, seq: u64) {
+            self.0.save(values, fields, seq);
+        }
+        fn list_java(&self) {}
+        fn install_java(&self, _: u32, _: u64) {}
+        fn load_autostart(&self) {}
+        fn set_autostart(&self, _: bool) {}
+        fn save_prefs(&self, _: &crate::prefs::UiPrefs) {}
+        fn pick_background(&self) {}
+        fn image_accent(&self, _: &Path) {}
+        fn copy_text(&self, _: &str) -> bool {
+            true
+        }
+        fn check_update(&self) {}
+    }
+
+    fn visto(ui: &crate::MainWindow) -> Visto {
+        use slint::ComponentHandle;
+        let st = ui.global::<crate::SettingsState>();
+        (st.get_memory_mb() as u32, st.get_discord())
+    }
+
+    /// Un caso: los pasos se lanzan seguidos con el turno de escritura
+    /// retenido y luego se suelta. Lo que se ve acaba siendo lo de aplicar los
+    /// guardados en orden, y una lectura pedida después de un guardado no se
+    /// publica mientras el guardado espera su turno.
+    fn caso(
+        rt: &tokio::runtime::Runtime,
+        core: &lcore::Core,
+        acciones: &CoreSettings,
+        reposo: usize,
+        pasos: &[Paso],
+    ) -> Result<(), proptest::test_runner::TestCaseError> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use proptest::{prop_assert, prop_assert_eq};
+        use slint::ComponentHandle;
+
+        use crate::controller::Controller;
+        use crate::settings::Settings;
+        use crate::{LoadState, MainWindow, SettingsState};
+
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(SinAcciones));
+        let settings = Settings::new(&ui, ctl, Box::new(SoloDisco(acciones.clone())), 16384, "", "0.1.0");
+        let en_disco = |core: &lcore::Core| {
+            let v = Values::from_core(&rt.block_on(core.settings()));
+            (v.memory_mb, v.discord)
+        };
+        // Lo que la pantalla (y luego el disco) tendría aplicando los pasos en
+        // serie, con los valores completos como los manda Ajustes.
+        let mut actual = Values::from_core(&rt.block_on(core.settings()));
+        let inicial = (actual.memory_mb, actual.discord);
+
+        let turno = acciones.writer.clone().try_lock_owned().unwrap();
+        let (mut guardados, mut abierto_tras_guardar, mut abierto) = (0u64, false, false);
+        for paso in pasos {
+            match paso {
+                Paso::Abrir => {
+                    settings.open();
+                    abierto = true;
+                    abierto_tras_guardar |= guardados > 0;
+                }
+                Paso::Memoria => {
+                    guardados += 1;
+                    actual.memory_mb = if actual.memory_mb == 4096 { 6144 } else { 4096 };
+                    acciones.save(&actual, Fields::MEMORY, guardados);
+                }
+                Paso::Discord => {
+                    guardados += 1;
+                    actual.discord = !actual.discord;
+                    acciones.save(&actual, Fields::DISCORD, guardados);
+                }
+            }
+        }
+        let final_esperado = (actual.memory_mb, actual.discord);
+
+        // Con el turno tomado el guardado no se ha escrito: una lectura pedida
+        // después de él no puede publicar nada (sería el valor anterior).
+        let w = ui.as_weak();
+        let publicado = correr(40, move || w.unwrap().global::<SettingsState>().get_state() != LoadState::Loading);
+        if abierto_tras_guardar {
+            prop_assert!(!publicado, "lectura publicada con el turno tomado tras {:?} (el disco tenía {:?})", pasos, inicial);
+        }
+
+        drop(turno);
+        // Todas las tareas terminadas y todo lo que publicaron, entregado.
+        let limite = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while rt.metrics().num_alive_tasks() > reposo {
+            assert!(std::time::Instant::now() < limite, "el runtime no termina");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let hecho = Arc::new(AtomicBool::new(false));
+        let h = hecho.clone();
+        settings::post(move |_| h.store(true, Ordering::SeqCst));
+        assert!(correr(10_000, move || hecho.load(Ordering::SeqCst)), "no se entregó lo publicado");
+
+        prop_assert_eq!(en_disco(core), final_esperado, "disco tras {:?}", pasos);
+        if abierto {
+            let listo = ui.global::<SettingsState>().get_state() == LoadState::Ready;
+            prop_assert_eq!((listo, visto(&ui)), (true, final_esperado), "pantalla tras {:?}", pasos);
+        }
+        Ok(())
+    }
+
+    /// Para cualquier mezcla de guardados y lecturas lanzados sin esperar,
+    /// lo que se publica en pantalla converge al último guardado: una lectura
+    /// pedida tras un guardado espera su turno y nunca publica el valor
+    /// anterior, y lo escrito en disco es lo de aplicarlos en serie.
+    fn lecturas_y_guardados_en_cualquier_orden_convergen_al_ultimo_guardado() {
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed, TestError, TestRunner};
+
+        let (_dir, rt, core) = entorno();
+        let acciones = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
+        let reposo = rt.metrics().num_alive_tasks();
+        let paso = prop_oneof![3 => Just(Paso::Abrir), 2 => Just(Paso::Memoria), 2 => Just(Paso::Discord)];
+        // Semilla fija y sin persistencia: CI determinista.
+        let config = Config { cases: 24, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() };
+        let r = TestRunner::new(config).run(&prop::collection::vec(paso, 1..10), |pasos| caso(&rt, &core, &acciones, reposo, &pasos));
+        match r {
+            Ok(()) => {}
+            Err(TestError::Fail(why, entrada)) => panic!("{why}\nentrada mínima: {entrada:?}"),
+            Err(e) => panic!("{e}"),
+        }
     }
 }

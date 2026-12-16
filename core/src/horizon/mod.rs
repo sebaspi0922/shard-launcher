@@ -23,7 +23,7 @@ use tokio::process::Command;
 
 use crate::auth::{AccountKind, AuthError};
 use crate::download::{DownloadTask, Sha256File, Verify};
-use crate::events::{Event, ProgressUnit};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, now_secs, read_json, write_json};
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
@@ -268,30 +268,36 @@ impl Core {
             .map_err(|e| Error::io(&downloads, e))?;
         let file = downloads.join(format!("{tag}-{archive}"));
         let task_id = next_task_id();
+        let tarea = TaskGuard::new(&self.inner.events, task_id);
         let events = self.inner.events.clone();
-        crate::download::download_sha256(
-            self.http(),
-            &Sha256File {
-                url: &asset.browser_download_url,
-                sha256: &sha256,
-                size: (asset.size > 0).then_some(asset.size),
-            },
-            &file,
-            |done, total| {
-                events.emit(Event::Progress {
-                    task_id,
-                    stage: "horizon_download".into(),
-                    done,
-                    total,
-                    unit: ProgressUnit::Bytes,
-                })
-            },
-        )
-        .await?;
-        let result = self
-            .unpack_and_register(&file, &tag, BuildSource::Release, Some(sha256))
-            .await;
-        let _ = tokio::fs::remove_file(&file).await;
+        let result = async {
+            crate::download::download_sha256(
+                self.http(),
+                &Sha256File {
+                    url: &asset.browser_download_url,
+                    sha256: &sha256,
+                    size: (asset.size > 0).then_some(asset.size),
+                },
+                &file,
+                |done, total| {
+                    events.emit(Event::Progress {
+                        task_id,
+                        stage: "horizon_download".into(),
+                        done,
+                        total,
+                        unit: ProgressUnit::Bytes,
+                    })
+                },
+            )
+            .await?;
+            let result = self
+                .unpack_and_register(&file, &tag, BuildSource::Release, Some(sha256.clone()))
+                .await;
+            let _ = tokio::fs::remove_file(&file).await;
+            result
+        }
+        .await;
+        tarea.finish(&result);
         plan.build = Some(result?);
         Ok(plan)
     }
@@ -301,7 +307,7 @@ impl Core {
             return Err(Error::Offline { url: url.into() });
         }
         let resp = self.http().send(|c| c.get(url)).await?;
-        Ok(crate::net::check_status(resp)?.text().await?)
+        crate::net::leer_texto(crate::net::check_status(resp)?).await
     }
 
     /// Importa una build local (carpeta como `horizon-launcher/versions/<tag>` o
@@ -600,7 +606,21 @@ impl Core {
         })
     }
 
-    async fn run_prepare(&self, mut cmd: Command, cwd: &Path, json: bool) -> Result<Vec<String>> {
+    async fn run_prepare(&self, cmd: Command, cwd: &Path, json: bool) -> Result<Vec<String>> {
+        let task_id = next_task_id();
+        let tarea = TaskGuard::new(&self.inner.events, task_id);
+        let result = self.run_prepare_tarea(cmd, cwd, json, task_id).await;
+        tarea.finish(&result);
+        result
+    }
+
+    async fn run_prepare_tarea(
+        &self,
+        mut cmd: Command,
+        cwd: &Path,
+        json: bool,
+        task_id: u64,
+    ) -> Result<Vec<String>> {
         tracing::info!(cmd = ?cmd.as_std(), "horizon-prepare");
         let mut child = cmd
             .current_dir(cwd)
@@ -616,7 +636,6 @@ impl Core {
             let _ = stderr.read_to_string(&mut s).await;
             s
         });
-        let task_id = next_task_id();
         let mut messages = std::collections::VecDeque::new();
         let mut error = None;
         let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
@@ -806,5 +825,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod props_extraccion;
+#[cfg(test)]
+mod props_sumas;
 #[cfg(test)]
 mod tests;

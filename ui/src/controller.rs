@@ -279,6 +279,10 @@ impl Controller {
             if r == Route::Home {
                 c.actions.refresh_servers();
             }
+            // Fuera de Skins no hace falta el búfer de profundidad del visor.
+            if r != Route::Skins {
+                crate::skin_mesh::soltar_profundidad();
+            }
             crate::settings::with(|s| s.route_changed(r));
         });
         on!(ctl, ui, on_resized, |c, w, h| c.appearance.resized(w, h));
@@ -822,7 +826,7 @@ impl Controller {
         use base64::Engine as _;
         let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
         let bytes = base64::engine::general_purpose::STANDARD.decode(clean).ok()?;
-        let rgba = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        let rgba = crate::media::decode_rgba(&bytes)?;
         let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()));
         self.favicons.borrow_mut().insert(key, img.clone());
         Some(img)

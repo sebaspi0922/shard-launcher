@@ -154,11 +154,33 @@ impl Picker {
     pub fn select_mc(&mut self, id: &str) {
         self.mc = Some(id.to_owned());
         self.loader_version = None;
+        self.retry_failed();
     }
 
     pub fn select_loader(&mut self, loader: &str) {
         self.loader = loader.to_owned();
         self.loader_version = None;
+        self.retry_failed();
+    }
+
+    /// Cambia entre solo releases y con snapshots.
+    pub fn set_snapshots(&mut self, snapshots: bool) {
+        self.snapshots = snapshots;
+        self.retry_failed();
+    }
+
+    /// Volver a elegir tras un fallo (no hay botón «Reintentar»): olvida el
+    /// error de lo que se ve para que [`Self::requests`] lo pida otra vez.
+    fn retry_failed(&mut self) {
+        if matches!(self.versions.get(&self.snapshots), Some(Load::Failed(_))) {
+            self.versions.remove(&self.snapshots);
+        }
+        if let Some(mc) = self.loader_mc() {
+            let key = (self.loader.clone(), mc);
+            if matches!(self.loader_versions.get(&key), Some(Load::Failed(_))) {
+                self.loader_versions.remove(&key);
+            }
+        }
     }
 
     pub fn set_versions(&mut self, snapshots: bool, r: Result<Vec<Version>, Failure>) {
@@ -321,7 +343,7 @@ impl CreateInstance {
         }));
         on!(me, st, on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
         on!(me, st, on_snapshots, |c, v| c.update(|s| {
-            s.picker.snapshots = v;
+            s.picker.set_snapshots(v);
             s.picker.mc = None;
         }));
         on!(me, st, on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));

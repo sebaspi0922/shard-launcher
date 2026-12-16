@@ -4,7 +4,7 @@
 pkgname=shard
 pkgver=${SHARD_VERSION:-0.1.0}
 pkgrel=1
-pkgdesc="Launcher de Minecraft personal"
+pkgdesc="Launcher de Minecraft rápido y de código abierto"
 arch=('x86_64')
 license=('LicenseRef-proprietary')
 depends=('gtk3' 'libepoxy' 'hicolor-icon-theme')
