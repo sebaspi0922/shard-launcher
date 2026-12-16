@@ -113,4 +113,81 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert!(c.get(&"b").is_some());
     }
+
+    /// Propiedades contra un modelo de referencia (lista ordenada por uso).
+    mod propiedades {
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        use super::*;
+
+        fn config(cases: u32) -> Config {
+            Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+        }
+
+        #[derive(Clone, Debug)]
+        enum Op {
+            Insertar(u8, u32, u32),
+            Leer(u8),
+        }
+
+        fn op() -> impl Strategy<Value = Op> {
+            prop_oneof![
+                3 => (0u8..8, 0u32..64, 0u32..64).prop_map(|(k, w, h)| Op::Insertar(k, w, h)),
+                2 => (0u8..8).prop_map(Op::Leer),
+            ]
+        }
+
+        fn imagen(w: u32, h: u32) -> Image {
+            Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::new(w, h))
+        }
+
+        proptest! {
+            #![proptest_config(config(256))]
+
+            /// Con cualquier secuencia de inserciones (tamaños de 0 a 63) y
+            /// lecturas, la caché respeta su tope (salvo que quede una sola),
+            /// la última insertada sigue ahí, reinsertar no cuenta doble y
+            /// expulsa siempre la que lleva más tiempo sin usarse.
+            #[test]
+            fn respeta_el_tope_y_expulsa_la_menos_usada(
+                tope in 0usize..40_000,
+                ops in prop::collection::vec(op(), 0..200),
+            ) {
+                let mut c = Capped::new(tope);
+                // Modelo: (clave, coste), de la menos a la más usada.
+                let mut modelo: Vec<(u8, usize)> = Vec::new();
+                for op in ops {
+                    match op {
+                        Op::Insertar(k, w, h) => {
+                            let coste = w as usize * h as usize * 4;
+                            c.insert(k, imagen(w, h));
+                            modelo.retain(|(m, _)| *m != k);
+                            modelo.push((k, coste));
+                            while modelo.iter().map(|(_, b)| b).sum::<usize>() > tope && modelo.len() > 1 {
+                                modelo.remove(0);
+                            }
+                            prop_assert!(c.get(&k).is_some(), "la recién insertada tiene que estar");
+                            // El `get` de arriba también cuenta como uso.
+                            let e = modelo.iter().position(|(m, _)| *m == k).unwrap();
+                            let e = modelo.remove(e);
+                            modelo.push(e);
+                        }
+                        Op::Leer(k) => {
+                            let esta = modelo.iter().position(|(m, _)| *m == k);
+                            prop_assert_eq!(c.get(&k).is_some(), esta.is_some());
+                            if let Some(i) = esta {
+                                let e = modelo.remove(i);
+                                modelo.push(e);
+                            }
+                        }
+                    }
+                    let suma: usize = modelo.iter().map(|(_, b)| b).sum();
+                    prop_assert_eq!(c.bytes(), suma);
+                    prop_assert_eq!(c.len(), modelo.len());
+                    prop_assert!(c.bytes() <= tope || c.len() == 1, "{} bytes con tope {} y {} entradas", c.bytes(), tope, c.len());
+                }
+            }
+        }
+    }
 }

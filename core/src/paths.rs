@@ -81,6 +81,11 @@ impl Paths {
         self.root.join("cache").join("http")
     }
 
+    /// Resultado del sondeo de cada Java (versión y proveedor, por huella).
+    pub fn java_probe_cache_file(&self) -> PathBuf {
+        self.root.join("cache").join("java-probe.json")
+    }
+
     pub fn versions_dir(&self) -> PathBuf {
         self.root.join("versions")
     }
