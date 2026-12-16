@@ -195,8 +195,11 @@ ocurre:
   que no empiezan por `{`.
 
 El instalador de Forge/NeoForge es distinto: como se ejecuta con Java, su
-`.sha1` es obligatorio. Sin él (404 u otro fallo) la orden falla con
-`invalid_input` (exit 2) y el instalador no llega a ejecutarse.
+`.sha1` es obligatorio. Si Maven da 404 a su `.sha1` pero el jar existe, la
+orden falla con `invalid_input` (exit 2) y el instalador no llega a ejecutarse;
+si el jar tampoco existe, la versión no existe (`version_not_found`, exit 3).
+Cualquier otra respuesta al `.sha1` (403, 5xx) o un fallo de red da el error de
+red de siempre (`http_status` o `network`, exit 5).
 
 ## `--dry-run`
 
