@@ -520,6 +520,9 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     a.mostrar();
     a.edita(Campo::Discord, 0);
     assert!(!a.nucleo.disco.borrow().discord_rpc, "el primer guardado se escribió");
+    // Editar resuelve el idioma «automático» con el del sistema (en macOS,
+    // inglés): se vuelve a español para buscar los botones por su texto.
+    a._ctl.set_language("es");
     // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
     click(&by_label(&a.ui, "Cerrar"));
     click(&by_label(&a.ui, "Recordar mi elección"));
