@@ -4,19 +4,27 @@
 //! nuevas) y hasta ahora se releía todo en cada apertura. Aquí se recuerda el
 //! hash de cada archivo mientras no cambie, y lo que falta se calcula en
 //! paralelo (con un tope común a todas las peticiones, sin que unas esperen a
-//! otras: lo que piden dos a la vez se lee una sola vez). El resultado es siempre el SHA-1 del contenido actual del archivo:
-//! la caché solo vale si coinciden la ruta canónica, el tamaño, la fecha de
-//! modificación en nanosegundos y (en Unix) el inodo; y no se guarda el hash de
-//! un archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con poca
-//! resolución no distinguiría una segunda escritura del mismo tamaño, ni la que
-//! llega mientras se lee).
+//! otras: lo que piden dos a la vez se lee una sola vez). El resultado es
+//! siempre el SHA-1 del contenido actual del archivo: la caché solo vale si
+//! coinciden la ruta canónica, el tamaño, la fecha de modificación en
+//! nanosegundos y (en Unix) el inodo y la fecha de cambio; y no se guarda el
+//! hash de un archivo tocado hace menos de [`MARGEN_RECIENTE`] (una fecha con
+//! poca resolución no distinguiría una segunda escritura del mismo tamaño, ni
+//! la que llega mientras se lee).
 //!
-//! Límite conocido: no se nota un archivo que cambia de contenido sin cambiar
-//! de tamaño, de fecha ni de inodo. Pasa al reescribirlo en el sitio
-//! restaurándole a mano la misma fecha, y también al borrarlo y crear otro con
-//! el mismo nombre, tamaño y fecha: en Windows siempre (no hay inodo) y en
-//! Unix cuando el sistema de archivos reutiliza el inodo recién liberado (ext4
-//! lo hace). Lo normal, copiar o actualizar un jar, cambia al menos la fecha.
+//! Límite conocido: no se nota un archivo que cambia de contenido sin que
+//! cambie nada de lo que se mira. En Unix se mira también la fecha de cambio
+//! de los metadatos (`ctime`), que el sistema pone al escribir y que no se
+//! puede restaurar a mano: reescribir un jar en el sitio y devolverle su
+//! fecha (`cp -p`, fechas de un zip) la cambia, y borrar y crear otro con el
+//! mismo nombre, tamaño y fecha también (el archivo nuevo tiene `ctime` nuevo,
+//! aunque el inodo se reutilice). En Windows la biblioteca estándar no da esa
+//! fecha, así que ahí sí se escapan dos casos: reescribir el jar en el sitio
+//! con el mismo tamaño y restaurándole la misma fecha, y borrarlo y crear otro
+//! con el mismo nombre, tamaño y fecha (no hay inodo que lo delate). Para que
+//! un fallo así no quede guardado, [`Core::sha1_fresco`] lee siempre del disco
+//! (identificar archivos lo usa, porque persiste el hash en `content.json`).
+//! Lo normal, copiar o actualizar un jar, cambia al menos la fecha.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +34,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{OnceCell, Semaphore};
 use tokio::task::JoinSet;
 
+use super::manage::{InstalledContent, disk_path};
 use crate::Result;
 use crate::download::sha1_file;
 use crate::fsutil::blocking;
@@ -46,6 +55,9 @@ struct Sello {
     mtime_ns: u128,
     /// Inodo (solo Unix).
     inodo: Option<u64>,
+    /// Fecha de cambio de los metadatos (`ctime`, ns; solo Unix): se mueve con
+    /// toda escritura aunque se restaure la fecha de modificación.
+    cambio_ns: Option<u128>,
 }
 
 impl Sello {
@@ -66,26 +78,27 @@ impl Sello {
             .ok()?
             .as_nanos();
         #[cfg(unix)]
-        let inodo = {
+        let (inodo, cambio_ns) = {
             use std::os::unix::fs::MetadataExt;
-            Some(meta.ino())
+            let seg = u128::try_from(meta.ctime()).ok()?;
+            let nseg = u128::try_from(meta.ctime_nsec()).ok()?;
+            (Some(meta.ino()), Some(seg * 1_000_000_000 + nseg))
         };
         #[cfg(not(unix))]
-        let inodo = None;
+        let (inodo, cambio_ns) = (None, None);
         Some(Self {
             ruta,
             len: meta.len(),
             mtime_ns,
             inodo,
+            cambio_ns,
         })
     }
 
-    /// Se puede fiar de este sello para recordar un hash.
-    fn es_estable(&self) -> bool {
-        let ahora = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        fecha_estable(self.mtime_ns, ahora)
+    /// Se puede fiar de este sello para recordar un hash: la más reciente de
+    /// las dos fechas (modificación y cambio) ya quedó atrás del margen.
+    fn es_estable(&self, ahora_ns: u128) -> bool {
+        fecha_estable(self.mtime_ns.max(self.cambio_ns.unwrap_or(0)), ahora_ns)
     }
 }
 
@@ -112,6 +125,10 @@ pub(crate) struct HashCache {
     /// Archivos leídos de verdad (para comprobar en las pruebas que no se repiten).
     #[cfg(test)]
     leidos: std::sync::atomic::AtomicUsize,
+    /// Cuánto se adelanta el reloj en las pruebas (ns): los archivos recién
+    /// escritos tienen `ctime` de ahora, y así se hacen "viejos" sin esperar.
+    #[cfg(test)]
+    adelanto_ns: std::sync::atomic::AtomicU64,
 }
 
 impl Default for HashCache {
@@ -126,6 +143,8 @@ impl Default for HashCache {
             ),
             #[cfg(test)]
             leidos: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            adelanto_ns: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -154,6 +173,33 @@ impl Drop for Salida<'_> {
 }
 
 impl HashCache {
+    /// Solo pruebas: adelanta el reloj de la caché (los archivos recién
+    /// escritos tienen `ctime` de ahora; así pasan a ser viejos sin esperar).
+    #[cfg(test)]
+    pub(crate) fn adelantar_reloj(&self, d: Duration) {
+        self.adelanto_ns.fetch_add(
+            u64::try_from(d.as_nanos()).unwrap(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// Solo pruebas: deja en la caché un hash (equivocado) con el sello de ahora
+    /// del archivo, como un cambio que el sello no llega a ver.
+    #[cfg(test)]
+    pub(crate) fn envenenar(&self, ruta: &Path, hash: &str) {
+        self.guardar(Sello::de(ruta).unwrap(), hash.into());
+    }
+
+    /// La hora de ahora, en ns desde la época.
+    fn ahora_ns(&self) -> u128 {
+        let ahora = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        #[cfg(test)]
+        let ahora = ahora + u128::from(self.adelanto_ns.load(std::sync::atomic::Ordering::Relaxed));
+        ahora
+    }
+
     fn buscar(&self, sello: &Sello) -> Option<String> {
         let hashes = self.hashes.lock().unwrap_or_else(|e| e.into_inner());
         hashes
@@ -199,6 +245,18 @@ impl HashCache {
         sha1_file(ruta).await
     }
 
+    /// Lee el archivo sin mirar lo recordado y deja el resultado en la caché
+    /// (si el sello es estable), así que corrige una entrada que se haya quedado vieja.
+    async fn calcular_fresco(&self, ruta: &Path, sello: Option<Sello>) -> Result<String> {
+        let hash = self.leer(ruta).await?;
+        if let Some(sello) = sello
+            && sello.es_estable(self.ahora_ns())
+        {
+            self.guardar(sello, hash.clone());
+        }
+        Ok(hash)
+    }
+
     /// El hash de un archivo que no estaba en la caché.
     async fn calcular(&self, ruta: &Path, sello: Option<Sello>) -> Result<String> {
         let Some(sello) = sello else {
@@ -216,7 +274,7 @@ impl HashCache {
                 let hash = r.as_ref().ok().cloned();
                 if let Some(h) = &hash {
                     // Si cambia mientras se lee, su sello (hecho antes) ya no coincidirá.
-                    if sello.es_estable() {
+                    if sello.es_estable(self.ahora_ns()) {
                         self.guardar(sello.clone(), h.clone());
                     }
                 }
@@ -240,17 +298,40 @@ impl Core {
     /// peticiones a la vez no se esperan entre sí: solo comparten la lectura
     /// de los archivos que piden los dos.
     pub(crate) async fn sha1_cached(&self, paths: &[PathBuf]) -> Vec<Result<String>> {
+        self.sha1_en_paralelo(paths, false).await
+    }
+
+    /// Como [`Core::sha1_cached`], pero lee siempre del disco (y deja lo leído
+    /// en la caché). Para lo que guarda el hash en disco: un error de la caché
+    /// no debe quedar persistido.
+    pub(crate) async fn sha1_fresco(&self, paths: &[PathBuf]) -> Vec<Result<String>> {
+        self.sha1_en_paralelo(paths, true).await
+    }
+
+    async fn sha1_en_paralelo(&self, paths: &[PathBuf], fresco: bool) -> Vec<Result<String>> {
         let cache = &self.inner.hashes;
 
         let mut out: Vec<Option<Result<String>>> = (0..paths.len()).map(|_| None).collect();
         let mut tareas = JoinSet::new();
         for (i, (ruta, sello)) in sellos(paths).await.into_iter().enumerate() {
-            match sello.as_ref().and_then(|s| cache.buscar(s)) {
+            let recordado = if fresco {
+                None
+            } else {
+                sello.as_ref().and_then(|s| cache.buscar(s))
+            };
+            match recordado {
                 Some(hash) => out[i] = Some(Ok(hash)),
                 None => {
                     let core = self.clone();
-                    tareas
-                        .spawn(async move { (i, core.inner.hashes.calcular(&ruta, sello).await) });
+                    tareas.spawn(async move {
+                        let cache = &core.inner.hashes;
+                        let hash = if fresco {
+                            cache.calcular_fresco(&ruta, sello).await
+                        } else {
+                            cache.calcular(&ruta, sello).await
+                        };
+                        (i, hash)
+                    });
                 }
             }
         }
@@ -272,6 +353,41 @@ impl Core {
             });
         }
         resultado
+    }
+}
+
+impl Core {
+    /// El SHA-1 de cada archivo de contenido de la instancia, en orden, con el
+    /// primer error por posición (ruta no válida o archivo ilegible): el mismo
+    /// que daría hacerlo de uno en uno. Más allá de una ruta no válida no se
+    /// lee nada. `fresco` salta lo recordado (ver [`Core::sha1_fresco`]).
+    pub(crate) async fn sha1_de_contenido(
+        &self,
+        game_dir: &Path,
+        archivos: &[InstalledContent],
+        fresco: bool,
+    ) -> Result<Vec<String>> {
+        let mut rutas = Vec::with_capacity(archivos.len());
+        let mut error_de_ruta = None;
+        for item in archivos {
+            match disk_path(game_dir, item.kind, &item.file, item.enabled) {
+                Ok(r) => rutas.push(r),
+                Err(e) => {
+                    error_de_ruta = Some(e);
+                    break;
+                }
+            }
+        }
+        let hashes = if fresco {
+            self.sha1_fresco(&rutas).await
+        } else {
+            self.sha1_cached(&rutas).await
+        };
+        let hashes = hashes.into_iter().collect::<Result<Vec<_>>>()?;
+        match error_de_ruta {
+            Some(e) => Err(e),
+            None => Ok(hashes),
+        }
     }
 }
 
@@ -300,6 +416,7 @@ mod tests {
     use sha1::{Digest, Sha1};
 
     use super::*;
+    use crate::content::ContentKind;
     use crate::proptest_util::config;
     use crate::secrets::MemoryStore;
     use crate::{Core, Options};
@@ -308,15 +425,19 @@ mod tests {
         hex::encode(Sha1::digest(data))
     }
 
+    /// Un núcleo cuyo reloj de la caché va una hora adelantado: los archivos
+    /// que crean las pruebas (con `ctime` de ahora) ya cuentan como viejos.
     async fn core(dir: &Path) -> Core {
-        Core::open(Options {
+        let core = Core::open(Options {
             data_dir: Some(dir.to_path_buf()),
             secrets: Some(Arc::new(MemoryStore::default())),
             offline: true,
             ..Options::default()
         })
         .await
-        .unwrap()
+        .unwrap();
+        core.inner.hashes.adelantar_reloj(Duration::from_secs(3600));
+        core
     }
 
     /// Una fecha antigua (fuera del margen reciente) más `segundos`; la misma
@@ -412,12 +533,13 @@ mod tests {
 
     #[tokio::test]
     async fn un_archivo_con_fecha_en_el_futuro_no_se_recuerda() {
-        // No depende del reloj de pared: una fecha futura nunca es estable
-        // (comprueba que la caché consulta `es_estable` al guardar).
+        // Una fecha futura nunca es estable (comprueba que la caché consulta
+        // `es_estable` al guardar). Un día por delante: más que el reloj
+        // adelantado del núcleo de prueba, sea cual sea la hora de la máquina.
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let a = dir.path().join("a.jar");
-        let futuro = SystemTime::now() + Duration::from_secs(3600);
+        let futuro = SystemTime::now() + Duration::from_secs(24 * 3600);
         std::fs::write(&a, b"aaaa").unwrap();
         poner_fecha(&a, futuro);
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
@@ -454,6 +576,144 @@ mod tests {
         escribir_viejo(&otro, b"bbbb", 5);
         std::fs::rename(&otro, &a).unwrap();
         assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"bbbb"));
+    }
+
+    /// Reescribe `ruta` en el sitio (mismo inodo) con `datos` y le devuelve la
+    /// fecha de modificación de antes, como `cp -p` o las fechas de un zip.
+    /// Espera a que la fecha de cambio avance (el reloj del sistema de archivos
+    /// puede ir a saltos de varios ms).
+    #[cfg(unix)]
+    fn reescribir_en_el_sitio(ruta: &Path, datos: &[u8], mtime: SystemTime) {
+        use std::os::unix::fs::MetadataExt;
+        let antes = std::fs::metadata(ruta).unwrap();
+        for _ in 0..200 {
+            std::fs::write(ruta, datos).unwrap();
+            poner_fecha(ruta, mtime);
+            let ahora = std::fs::metadata(ruta).unwrap();
+            if (ahora.ctime(), ahora.ctime_nsec()) != (antes.ctime(), antes.ctime_nsec()) {
+                assert_eq!(ahora.ino(), antes.ino(), "en el sitio");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("la fecha de cambio no avanza");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reescribir_en_el_sitio_restaurando_la_fecha_da_el_hash_nuevo() {
+        // Mismo inodo, mismo tamaño y misma fecha de modificación: solo la fecha
+        // de cambio delata la escritura.
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        escribir_viejo(&a, b"aaaa", 5);
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+        assert_eq!(leidos(&core), 1, "sin cambios sale de la caché");
+        reescribir_en_el_sitio(&a, b"bbbb", fecha(5));
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"bbbb"));
+    }
+
+    #[test]
+    fn la_fecha_de_cambio_reciente_tambien_cuenta_para_la_estabilidad() {
+        // Fecha de modificación vieja pero cambio de hace un momento (como tras
+        // restaurar la fecha a mano): no se recuerda hasta pasado el margen.
+        let ahora = 10_000_000_000_000u128;
+        let seg = 1_000_000_000u128;
+        let sello = |cambio_ns| Sello {
+            ruta: PathBuf::from("a.jar"),
+            len: 4,
+            mtime_ns: ahora - 3600 * seg,
+            inodo: None,
+            cambio_ns,
+        };
+        assert!(
+            sello(None).es_estable(ahora),
+            "sin fecha de cambio (Windows)"
+        );
+        assert!(sello(Some(ahora - 3 * seg)).es_estable(ahora));
+        assert!(!sello(Some(ahora - seg)).es_estable(ahora));
+        assert!(!sello(Some(ahora)).es_estable(ahora));
+    }
+
+    #[tokio::test]
+    async fn lo_fresco_lee_siempre_y_corrige_una_entrada_vieja() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let a = dir.path().join("a.jar");
+        escribir_viejo(&a, b"aaaa", 5);
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+        // Se estropea la entrada a propósito: como un cambio que el sello no ve.
+        let sello = Sello::de(&a).unwrap();
+        core.inner.hashes.guardar(sello, "viejo".into());
+        assert_eq!(uno(&core, &a).await.unwrap(), "viejo");
+        let r = core.sha1_fresco(std::slice::from_ref(&a)).await.remove(0);
+        assert_eq!(r.unwrap(), sha1_hex(b"aaaa"));
+        assert_eq!(uno(&core, &a).await.unwrap(), sha1_hex(b"aaaa"));
+    }
+
+    fn contenido(kind: ContentKind, file: &str) -> InstalledContent {
+        InstalledContent {
+            kind,
+            file: file.into(),
+            enabled: true,
+            source: "modrinth".into(),
+            project_id: None,
+            project_name: None,
+            version_id: None,
+            version_number: None,
+            sha1: None,
+            url: None,
+            size: 0,
+            is_dir: false,
+            tracked: true,
+            world: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn el_primer_error_por_posicion_es_el_que_se_da() {
+        // Como al pedir el hash de uno en uno (lo que hacía `main`): un archivo
+        // ilegible antes de una ruta no válida da el error de E/S; después, el de ruta.
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let game_dir = dir.path();
+        std::fs::create_dir_all(game_dir.join("mods")).unwrap();
+        escribir_viejo(&game_dir.join("mods/ok.jar"), b"ok", 0);
+        let ok = contenido(ContentKind::Mod, "ok.jar");
+        let falta = contenido(ContentKind::Mod, "falta.jar");
+        // Un modpack no tiene ruta en disco.
+        let modpack = contenido(ContentKind::Modpack, "pack");
+        let error_de_es = sha1_file(&game_dir.join("mods/falta.jar"))
+            .await
+            .unwrap_err()
+            .to_string();
+        let error_de_ruta = disk_path(game_dir, ContentKind::Modpack, "pack", true)
+            .unwrap_err()
+            .to_string();
+        assert_ne!(error_de_es, error_de_ruta);
+
+        for fresco in [false, true] {
+            let da = |lista: Vec<InstalledContent>| {
+                let core = core.clone();
+                async move {
+                    core.sha1_de_contenido(game_dir, &lista, fresco)
+                        .await
+                        .unwrap_err()
+                        .to_string()
+                }
+            };
+            let lista = vec![ok.clone(), falta.clone(), modpack.clone()];
+            assert_eq!(da(lista).await, error_de_es, "E/S antes que ruta");
+            let lista = vec![ok.clone(), modpack.clone(), falta.clone()];
+            assert_eq!(da(lista).await, error_de_ruta, "ruta antes que E/S");
+        }
+        let bien = core
+            .sha1_de_contenido(game_dir, &[ok.clone(), ok], false)
+            .await
+            .unwrap();
+        assert_eq!(bien, [sha1_hex(b"ok"), sha1_hex(b"ok")]);
     }
 
     #[tokio::test]

@@ -19,6 +19,15 @@ fn jar(ruta: &Path, datos: &[u8], horas: u64) {
         .unwrap();
 }
 
+/// El reloj de la caché de hashes una hora adelantado: lo que escribe la
+/// prueba (con fecha de cambio de ahora) ya cuenta como viejo y se recuerda.
+fn reloj_adelantado(env: &Env) {
+    env.core
+        .inner
+        .hashes
+        .adelantar_reloj(Duration::from_secs(3600));
+}
+
 /// Los SHA-1 que se han mandado a Modrinth en cada petición `POST` a `ruta`.
 async fn pedidos(env: &Env, ruta: &str) -> Vec<Vec<String>> {
     env.server
@@ -50,6 +59,7 @@ async fn responder_vacio(env: &Env, ruta: &str) {
 #[tokio::test]
 async fn los_iconos_piden_el_hash_del_jar_de_ahora() {
     let env = env().await;
+    reloj_adelantado(&env);
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
     let mods = game_dir(&env, &inst).join("mods");
     responder_vacio(&env, "/v2/version_files").await;
@@ -74,6 +84,7 @@ async fn los_iconos_piden_el_hash_del_jar_de_ahora() {
 #[tokio::test]
 async fn las_versiones_nuevas_piden_el_hash_del_jar_de_ahora() {
     let env = env().await;
+    reloj_adelantado(&env);
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
     let mods = game_dir(&env, &inst).join("mods");
     responder_vacio(&env, "/v2/version_files/update").await;
@@ -121,6 +132,7 @@ async fn las_versiones_nuevas_piden_el_hash_del_jar_de_ahora() {
 #[tokio::test]
 async fn identificar_pide_el_hash_del_jar_de_ahora() {
     let env = env().await;
+    reloj_adelantado(&env);
     let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
     let mods = game_dir(&env, &inst).join("mods");
     responder_vacio(&env, "/v2/version_files").await;
@@ -136,5 +148,61 @@ async fn identificar_pide_el_hash_del_jar_de_ahora() {
             vec![sha1_hex(b"hecho a mano")],
             vec![sha1_hex(b"HECHO A MANO")]
         ]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn los_iconos_notan_un_jar_reescrito_en_el_sitio_con_la_fecha_restaurada() {
+    // Mismo inodo, mismo tamaño y misma fecha de modificación (`cp -p`): solo
+    // cambia la fecha de cambio del sistema de archivos.
+    let env = env().await;
+    reloj_adelantado(&env);
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let ruta = game_dir(&env, &inst).join("mods").join("raro.jar");
+    responder_vacio(&env, "/v2/version_files").await;
+
+    jar(&ruta, b"version uno", 3);
+    env.content.icons(&inst.id).await.unwrap();
+    let fecha = std::fs::metadata(&ruta).unwrap().modified().unwrap();
+    // Que la fecha de cambio avance aunque el reloj del sistema vaya a saltos.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::write(&ruta, b"version dos").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&ruta)
+        .unwrap()
+        .set_modified(fecha)
+        .unwrap();
+    env.content.icons(&inst.id).await.unwrap();
+
+    assert_eq!(
+        pedidos(&env, "/v2/version_files").await,
+        [
+            vec![sha1_hex(b"version uno")],
+            vec![sha1_hex(b"version dos")]
+        ]
+    );
+}
+
+#[tokio::test]
+async fn identificar_no_guarda_un_hash_viejo_de_la_caché() {
+    // Lo que `identify` guarda en `content.json` sale siempre del disco, aunque
+    // la caché recuerde otra cosa para ese archivo (un cambio que el sello no
+    // ve, como en Windows al restaurar la fecha).
+    let env = env().await;
+    reloj_adelantado(&env);
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    let ruta = game_dir(&env, &inst).join("mods").join("raro.jar");
+    responder_vacio(&env, "/v2/version_files").await;
+
+    jar(&ruta, b"hecho a mano", 3);
+    env.core.sha1_cached(std::slice::from_ref(&ruta)).await;
+    env.core.inner.hashes.envenenar(&ruta, &"0".repeat(40));
+    env.content.identify(&inst.id).await.unwrap();
+
+    assert_eq!(
+        pedidos(&env, "/v2/version_files").await,
+        [vec![sha1_hex(b"hecho a mano")]]
     );
 }
