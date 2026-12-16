@@ -5,7 +5,7 @@
 //! `primera` = núcleo recién abierto y sin caché de iconos; `reapertura` = el
 //! mismo núcleo con todo ya consultado una vez. `iconos_en_abrir_primera` mide
 //! solo lo que tardan los iconos cuando se abre la pestaña (con `check_updates`
-//! corriendo a la vez).
+//! corriendo a la vez). `lista` mide solo `Content::list` (el escaneo del disco).
 //!
 //! Los jars (de 0,25 a 2,75 MB) se escriben en `$SHARD_BENCH_DIR` si existe
 //! (en `/tmp` pueden no caber) o en el directorio temporal.
@@ -182,6 +182,11 @@ fn contenido_instalado(c: &mut Criterion) {
         });
         group.bench_function(BenchmarkId::new("abrir_reapertura", n), |b| {
             b.iter(|| rt.block_on(abrir(&abierto, &id)));
+        });
+        // Solo la lista (el escaneo de `mods/`): lo que repiten iconos, versiones
+        // nuevas y la propia pestaña al abrirla.
+        group.bench_function(BenchmarkId::new("lista", n), |b| {
+            b.iter(|| rt.block_on(abierto.list(&id)).unwrap());
         });
         group.finish();
     }
