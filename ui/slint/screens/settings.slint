@@ -16,6 +16,7 @@ import { BrandMark, Atmosphere } from "../components/shell.slint";
 import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Divider } from "../components/controls.slint";
 import { UpdateDetails } from "../components/banners.slint";
 import { CurseforgeKey } from "../components/curseforge_key.slint";
+import { FocusRing } from "../components/focus.slint";
 import { LoadState } from "instances.slint";
 
 // Miniatura de un estilo (StylePreview): su fondo quieto pintado por Rust a
@@ -429,7 +430,13 @@ component InstallButton inherits Rectangle {
         }
         Txt { text: "Java " + root.item.major; style: Type.label-large; color: root.enabled ? Palette.text : Palette.text.with-alpha(0.38); y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-y: 4px;
+        ring-height: 40px;
+        activated => { root.clicked(); }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 export component SettingsPage inherits Rectangle {

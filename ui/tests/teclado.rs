@@ -223,6 +223,10 @@ fn ajustes_cargados() {
             "Memoria por defecto",
             "-XX:+UseG1GC",
             "Volver a buscar",
+            "Java 8",
+            "Java 17",
+            "Java 21",
+            "Java 25",
             "Descargas simultáneas",
             // `app()` arranca con clave de CurseForge guardada.
             "Quitar",
@@ -233,6 +237,18 @@ fn ajustes_cargados() {
             "Copiar",
         ],
     );
+}
+
+/// Los botones «Java N» de Ajustes son parada de Tab, con anillo, y Intro pide
+/// instalar esa versión.
+fn instalar_java_con_teclado() {
+    let a = app(Route::Settings);
+    cargar_ajustes(&a);
+    tab_hasta(&a.ui, 60, |f| f.etiqueta == "Java 17").expect("Tab llega a «Java 17»");
+    assert_eq!(anillos(&a.ui), 1, "anillo en «Java 17»");
+    teclado::enter(&a.ui);
+    let pedido = a.rec.take();
+    assert!(pedido.len() == 1 && pedido[0].starts_with("install-java 17 #"), "{pedido:?}");
 }
 
 fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
@@ -889,6 +905,7 @@ fn recorridos_con_tab() {
     sin_paradas_invisibles();
     servidores_con_lista();
     ajustes_cargados();
+    instalar_java_con_teclado();
     instancias_orden();
     registros_sin_paradas_invisibles();
     cerrar_shard();
