@@ -3682,3 +3682,223 @@ mod tests {
         }
     }
 }
+
+/// Los códigos de salida salen de la tabla de docs/cli-json.md, no de una copia en el test.
+#[cfg(test)]
+mod codigos_de_salida {
+    use std::collections::BTreeMap;
+
+    use lcore::auth::AuthError;
+
+    use super::*;
+
+    /// `error` → código, según la tabla «Códigos de salida» de la documentación.
+    fn tabla() -> BTreeMap<String, u8> {
+        let doc = include_str!("../../../docs/cli-json.md");
+        let seccion = doc
+            .split("## Códigos de salida")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("falta la sección «Códigos de salida»");
+        let mut out = BTreeMap::new();
+        for fila in seccion.lines().filter(|l| l.starts_with('|')) {
+            let celdas: Vec<&str> = fila.split('|').collect();
+            let Ok(codigo) = celdas[1].trim().parse::<u8>() else {
+                continue;
+            };
+            // Los nombres van entre comillas invertidas.
+            for (i, nombre) in celdas[3].split('`').enumerate() {
+                if i % 2 == 1 {
+                    out.insert(nombre.to_owned(), codigo);
+                }
+            }
+        }
+        out
+    }
+
+    fn un_error_de_red() -> reqwest::Error {
+        reqwest::Client::new()
+            .get("http://[::1")
+            .build()
+            .unwrap_err()
+    }
+
+    /// Una instancia de cada variante de `Error`.
+    fn errores() -> Vec<Error> {
+        let io = || std::io::Error::other("x");
+        vec![
+            Error::Io {
+                path: PathBuf::from("x"),
+                source: io(),
+            },
+            Error::Json {
+                context: "x".into(),
+                source: serde_json::from_str::<u8>("x").unwrap_err(),
+            },
+            Error::Network(un_error_de_red()),
+            Error::HttpStatus {
+                status: 500,
+                url: "x".into(),
+            },
+            Error::Offline { url: "x".into() },
+            Error::InvalidPath("x".into()),
+            Error::Secrets("x".into()),
+            Error::HashMismatch {
+                url: "x".into(),
+                expected: "a".into(),
+                actual: "b".into(),
+            },
+            Error::VersionNotFound("x".into()),
+            Error::JavaRequired { major: 21 },
+            Error::GameAlreadyRunning,
+            Error::InstanceRunning("x".into()),
+            Error::InstanceNotFound("x".into()),
+            Error::AmbiguousInstance {
+                query: "x".into(),
+                candidates: vec!["a".into(), "b".into()],
+            },
+            Error::AccountNotFound("x".into()),
+            Error::CurseForgeKeyMissing,
+            Error::UpdateRejected("x".into()),
+            Error::InvalidInput("x".into()),
+            Error::SignatureInvalid { what: "x".into() },
+            Error::HorizonIncompatible("x".into()),
+            Error::HorizonPrepareFailed("x".into()),
+        ]
+    }
+
+    /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
+    /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
+    /// `errores()` (o en el test de `auth`).
+    const VARIANTES: usize = 22;
+
+    fn numero(e: &Error) -> usize {
+        match e {
+            Error::Io { .. } => 0,
+            Error::Json { .. } => 1,
+            Error::Network(_) => 2,
+            Error::HttpStatus { .. } => 3,
+            Error::Offline { .. } => 4,
+            Error::InvalidPath(_) => 5,
+            Error::Secrets(_) => 6,
+            Error::Auth(_) => 7,
+            Error::HashMismatch { .. } => 8,
+            Error::VersionNotFound(_) => 9,
+            Error::JavaRequired { .. } => 10,
+            Error::GameAlreadyRunning => 11,
+            Error::InstanceRunning(_) => 12,
+            Error::InstanceNotFound(_) => 13,
+            Error::AmbiguousInstance { .. } => 14,
+            Error::AccountNotFound(_) => 15,
+            Error::CurseForgeKeyMissing => 16,
+            Error::UpdateRejected(_) => 17,
+            Error::InvalidInput(_) => 18,
+            Error::SignatureInvalid { .. } => 19,
+            Error::HorizonIncompatible(_) => 20,
+            Error::HorizonPrepareFailed(_) => 21,
+        }
+    }
+
+    #[test]
+    fn el_codigo_de_salida_de_cada_error_es_el_de_la_tabla() {
+        let tabla = tabla();
+        let mut vistos = Vec::new();
+        // `Auth` se prueba aparte, con una instancia de cada error de cuenta.
+        let mut numeros =
+            std::collections::BTreeSet::from([numero(&Error::Auth(AuthError::MicrosoftRequired))]);
+        for e in errores() {
+            assert!(
+                numeros.insert(numero(&e)),
+                "variante repetida: {}",
+                e.kind()
+            );
+            // Los de `auth` van juntos en una fila (con `microsoft_required`).
+            let esperado = tabla.get(e.kind()).copied();
+            assert_eq!(esperado, Some(exit_code(&e)), "{}: {e}", e.kind());
+            vistos.push(e.kind().to_owned());
+        }
+        assert_eq!(
+            numeros,
+            (0..VARIANTES).collect(),
+            "falta una variante de Error en errores()"
+        );
+        // La tabla no nombra errores que no existan (salvo `auth` y `clap`, que son familias).
+        for nombre in tabla.keys() {
+            let familia = matches!(nombre.as_str(), "auth" | "clap" | "microsoft_required");
+            assert!(
+                familia || vistos.contains(nombre),
+                "la tabla nombra {nombre}, que no es un error"
+            );
+        }
+    }
+
+    /// Número de variantes de `AuthError`. Igual que `VARIANTES`: una variante nueva no
+    /// compila hasta que se añade a `numero_auth`, y entonces hay que subir esto y
+    /// ponerla en la lista del test.
+    const VARIANTES_AUTH: usize = 16;
+
+    fn numero_auth(e: &AuthError) -> usize {
+        match e {
+            AuthError::MissingClientId => 0,
+            AuthError::DeviceCodeExpired => 1,
+            AuthError::DeviceCodeDeclined => 2,
+            AuthError::Msa { .. } => 3,
+            AuthError::SessionExpired => 4,
+            AuthError::LegacyMsaSession => 5,
+            AuthError::InvalidCredentials => 6,
+            AuthError::Xbox { .. } => 7,
+            AuthError::AppNotApproved => 8,
+            AuthError::NotEntitled => 9,
+            AuthError::NoProfile => 10,
+            AuthError::RefreshTokenMissing => 11,
+            AuthError::InvalidOfflineName(_) => 12,
+            AuthError::OfflineAccount => 13,
+            AuthError::MicrosoftRequired => 14,
+            AuthError::Unexpected { .. } => 15,
+        }
+    }
+
+    #[test]
+    fn los_errores_de_cuenta_salen_con_el_codigo_de_cuentas() {
+        let esperado = tabla()["auth"];
+        let variantes = [
+            AuthError::MissingClientId,
+            AuthError::DeviceCodeExpired,
+            AuthError::DeviceCodeDeclined,
+            AuthError::Msa {
+                code: "x".into(),
+                description: "x".into(),
+            },
+            AuthError::SessionExpired,
+            AuthError::LegacyMsaSession,
+            AuthError::InvalidCredentials,
+            AuthError::Xbox {
+                xerr: 1,
+                message: "x".into(),
+            },
+            AuthError::AppNotApproved,
+            AuthError::NotEntitled,
+            AuthError::NoProfile,
+            AuthError::RefreshTokenMissing,
+            AuthError::InvalidOfflineName("x".into()),
+            AuthError::OfflineAccount,
+            AuthError::MicrosoftRequired,
+            AuthError::Unexpected {
+                service: "x",
+                detail: "x".into(),
+            },
+        ];
+        let mut numeros = std::collections::BTreeSet::new();
+        for v in variantes {
+            assert!(numeros.insert(numero_auth(&v)), "variante repetida: {v}");
+            let e = Error::Auth(v);
+            assert_eq!(exit_code(&e), esperado, "{}", e.kind());
+        }
+        assert_eq!(
+            numeros,
+            (0..VARIANTES_AUTH).collect(),
+            "falta una variante de AuthError en la lista"
+        );
+        assert_eq!(tabla()["microsoft_required"], esperado);
+    }
+}
