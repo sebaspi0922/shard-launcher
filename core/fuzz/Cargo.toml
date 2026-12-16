@@ -1,0 +1,30 @@
+[package]
+name = "lcore-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1.4", features = ["derive"] }
+flate2 = "1.1.10"
+libfuzzer-sys = "0.4"
+tar = "0.4.46"
+tempfile = "3.27.0"
+zip = "9.0.1"
+
+[dependencies.lcore]
+path = ".."
+default-features = false
+
+# Fuera del workspace del repo: cargo-fuzz compila con nightly y sus banderas.
+[workspace]
+
+[[bin]]
+name = "fuzz_extraccion"
+path = "fuzz_targets/fuzz_extraccion.rs"
+test = false
+doc = false
+bench = false

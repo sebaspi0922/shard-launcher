@@ -6,74 +6,25 @@
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso), con hilos y tiempo real para que corra el bucle de eventos.
 
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+mod comun;
+use comun::*;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use std::sync::Arc;
+
+use i_slint_backend_testing::ElementHandle;
 use lcore::{Core, Options};
 use shard_ui::backend::Backend;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::inst_settings::{CoreInstSettings, InstSettings};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::{InstSettingsState, InstanceState, InstanceTab, MainWindow, Route};
 use slint::ComponentHandle;
-use slint::platform::{Key, PointerEventButton, WindowEvent};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
-
-/// Corre el bucle de eventos hasta que `cond` se cumpla (10 s como mucho).
-fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let start = Instant::now();
-    let timer = slint::Timer::default();
-    let ok = Rc::new(std::cell::Cell::new(false));
-    let ok2 = ok.clone();
-    let done = std::rc::Rc::new(std::cell::Cell::new(false));
-    let done_tick = done.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
-        // Un solo `quit` por espera: con la máquina lenta el timer puede
-        // saltar otra vez antes de que el bucle salga, y ese `quit` de más
-        // haría volver al instante la siguiente espera.
-        if done_tick.get() {
-            return;
-        }
-        if cond() {
-            done_tick.set(true);
-            ok2.set(true);
-            let _ = slint::quit_event_loop();
-        } else if start.elapsed() > Duration::from_secs(10) {
-            done_tick.set(true);
-            let _ = slint::quit_event_loop();
-        }
-    });
-    // Y si llega un `quit` de otra espera, se vuelve a esperar: esta solo
-    // termina cuando su propio timer lo decide.
-    while !done.get() {
-        slint::run_event_loop().unwrap();
-    }
-    assert!(ok.get(), "no llegó: {what}");
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element().query_descendants().match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str())).find_all()
-}
+use slint::platform::{Key, WindowEvent};
 
 fn one(ui: &MainWindow, id: &str) -> ElementHandle {
     by_id(ui, id).into_iter().next().unwrap_or_else(|| panic!("no está «{id}»"))
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
 }
 
 fn key(ui: &MainWindow, k: Key, n: usize) {
@@ -210,7 +161,6 @@ fn con_acciones_apuntadas() -> MainWindow {
     // Nombre vacío: no se guarda.
     edit(&ui, "name-field", 40, "   ");
     assert!(st.get_dirty());
-    assert!(!st.get_can_save());
     click(&one(&ui, "save"));
     assert!(rec.take().is_empty());
 

@@ -37,7 +37,7 @@ fn kind_key(kind: &str) -> &'static str {
         "auth_device_code_expired" => "errAuthExpired",
         "auth_session_expired" | "auth_refresh_token_missing" => "errAuthSessionExpired",
         "auth_invalid_offline_name" => "offlineNameInvalid",
-        "auth_msa" | "auth_unexpected" | "auth_offline_account" => "errAuthGeneric",
+        "auth_msa" | "auth_unexpected" | "auth_offline_account" | "auth_invalid_credentials" => "errAuthGeneric",
         "network" | "http_status" => "errNetwork",
         "offline" => "errOffline",
         "java_required" => "errJavaRequired",
@@ -48,7 +48,7 @@ fn kind_key(kind: &str) -> &'static str {
         "version_not_found" => "errVersionNotFound",
         "hash_mismatch" => "errHashMismatch",
         "io" | "invalid_path" => "errIo",
-        "invalid_input" => "errInvalidInput",
+        "invalid_input" | "json" | "ambiguous_instance" => "errInvalidInput",
         "curseforge_key_missing" => "errCurseforgeKey",
         "secrets" => "errSecrets",
         "update_rejected" => "errUpdateRejected",
@@ -121,6 +121,99 @@ mod tests {
                 assert_ne!(crate::i18n::text(lang, key), key, "{lang}: falta {key}");
             }
         }
+    }
+
+    use lcore::Error;
+    use lcore::auth::AuthError;
+
+    /// Un error de cada variante de `lcore::Error` y de `AuthError`. `Network`
+    /// no está: necesita una petición de verdad, y su `kind` va aparte.
+    fn muestras() -> Vec<Error> {
+        let json = serde_json::from_str::<u8>("x").unwrap_err();
+        let auth = [
+            AuthError::MissingClientId,
+            AuthError::DeviceCodeExpired,
+            AuthError::DeviceCodeDeclined,
+            AuthError::Msa { code: "c".into(), description: "d".into() },
+            AuthError::SessionExpired,
+            AuthError::LegacyMsaSession,
+            AuthError::InvalidCredentials,
+            AuthError::Xbox { xerr: 1, message: "m".into() },
+            AuthError::AppNotApproved,
+            AuthError::NotEntitled,
+            AuthError::NoProfile,
+            AuthError::RefreshTokenMissing,
+            AuthError::InvalidOfflineName("x".into()),
+            AuthError::OfflineAccount,
+            AuthError::MicrosoftRequired,
+            AuthError::Unexpected { service: "s", detail: "d".into() },
+        ];
+        let mut v: Vec<Error> = auth.into_iter().map(Error::Auth).collect();
+        v.extend([
+            Error::Io { path: "/x".into(), source: std::io::Error::other("e") },
+            Error::Json { context: "x.json".into(), source: json },
+            Error::HttpStatus { status: 500, url: "u".into() },
+            Error::Offline { url: "u".into() },
+            Error::InvalidPath("p".into()),
+            Error::Secrets("s".into()),
+            Error::HashMismatch { url: "u".into(), expected: "a".into(), actual: "b".into() },
+            Error::VersionNotFound("1".into()),
+            Error::JavaRequired { major: 21 },
+            Error::GameAlreadyRunning,
+            Error::InstanceRunning("a".into()),
+            Error::InstanceNotFound("a".into()),
+            Error::AmbiguousInstance { query: "q".into(), candidates: vec!["a".into(), "b".into()] },
+            Error::AccountNotFound("a".into()),
+            Error::CurseForgeKeyMissing,
+            Error::UpdateRejected("r".into()),
+            Error::InvalidInput("i".into()),
+            Error::SignatureInvalid { what: "w".into() },
+            Error::HorizonIncompatible("h".into()),
+            Error::HorizonPrepareFailed("h".into()),
+        ]);
+        v
+    }
+
+    /// No compila si `lcore` añade una variante: obliga a decidir su texto y a
+    /// ponerla en `muestras`.
+    #[allow(dead_code)]
+    fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
+        match e {
+            Error::Io { .. } | Error::Json { .. } | Error::Network(_) | Error::HttpStatus { .. } | Error::Offline { .. } => {}
+            Error::InvalidPath(_) | Error::Secrets(_) | Error::Auth(_) | Error::HashMismatch { .. } => {}
+            Error::VersionNotFound(_) | Error::JavaRequired { .. } | Error::GameAlreadyRunning | Error::InstanceRunning(_) => {}
+            Error::InstanceNotFound(_) | Error::AmbiguousInstance { .. } | Error::AccountNotFound(_) => {}
+            Error::CurseForgeKeyMissing | Error::UpdateRejected(_) | Error::InvalidInput(_) | Error::SignatureInvalid { .. } => {}
+            Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
+        }
+        match a {
+            AuthError::MissingClientId | AuthError::DeviceCodeExpired | AuthError::DeviceCodeDeclined | AuthError::Msa { .. } => {}
+            AuthError::SessionExpired | AuthError::LegacyMsaSession | AuthError::InvalidCredentials | AuthError::Xbox { .. } => {}
+            AuthError::AppNotApproved | AuthError::NotEntitled | AuthError::NoProfile | AuthError::RefreshTokenMissing => {}
+            AuthError::InvalidOfflineName(_) | AuthError::OfflineAccount | AuthError::MicrosoftRequired | AuthError::Unexpected { .. } => {}
+        }
+    }
+
+    /// Todo error que puede llegar a la UI dice algo más que «Algo salió
+    /// mal», en los dos idiomas y con texto de verdad.
+    #[test]
+    fn ningun_error_del_nucleo_cae_en_el_texto_generico() {
+        let generico = |lang| crate::i18n::text(lang, "errGeneric");
+        let mut kinds: Vec<(String, Option<&'static str>)> = muestras().iter().map(|e| (e.kind().to_owned(), e.cause())).collect();
+        kinds.push(("network".into(), None));
+        assert!(kinds.len() > 30, "{}", kinds.len());
+        let mut errs = vec![];
+        for (kind, cause) in &kinds {
+            let key = super::key(kind, *cause);
+            for lang in ["es", "en"] {
+                let text = crate::i18n::text(lang, key);
+                if key == "errGeneric" || text == key || text == generico(lang) {
+                    errs.push(format!("{lang}: «{kind}» enseña «{text}» (clave {key})"));
+                }
+            }
+        }
+        errs.dedup();
+        assert!(errs.is_empty(), "errores sin texto propio:\n{}", errs.join("\n"));
     }
 
     /// (kind, causa) → clave específica; las causas salen de `Error::cause`.

@@ -388,6 +388,9 @@ fn make_executable(path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Options;

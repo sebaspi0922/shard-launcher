@@ -167,17 +167,6 @@ pub struct Backups {
     items: Rc<VecModel<BackupItem>>,
 }
 
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $b:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($b) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
-}
-
 impl Backups {
     pub fn new(ui: &MainWindow, detail: Rc<InstanceDetail>, actions: Box<dyn BackupActions>) -> Rc<Self> {
         let me = Rc::new(Self {
@@ -307,6 +296,8 @@ impl Backups {
             return;
         }
         self.loading.set(false);
+        // El sello va al final: la lista ya está aplicada al modelo (no es el pintado).
+        let n = result.as_ref().map_or(0, Vec::len);
         match result {
             Ok(list) => {
                 *self.list.borrow_mut() = list;
@@ -320,6 +311,7 @@ impl Backups {
             }
         }
         self.refresh();
+        crate::stamp!("listed", "tab=copias n={n}");
     }
 
     fn reload(&self) {

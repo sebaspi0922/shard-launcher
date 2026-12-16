@@ -982,7 +982,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         }
         Command::Version(cmd) => version(&core, out, cmd).await?,
         Command::Loader(LoaderCmd::Versions { loader, mc }) => {
-            let kind = parse_loader(&loader)?;
+            let kind = LoaderKind::parse_or_err(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
             out.value(&list, || {
                 for v in list.iter().take(30) {
@@ -1177,7 +1177,10 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 source: path.unwrap_or_else(default_dot_minecraft),
                 name,
                 mc_version: version,
-                loader: loader.as_deref().map(parse_loader).transpose()?,
+                loader: loader
+                    .as_deref()
+                    .map(LoaderKind::parse_or_err)
+                    .transpose()?,
                 sections,
                 dry_run,
             };
@@ -1253,7 +1256,7 @@ async fn mc_and_loader(
     loader: Option<&str>,
 ) -> Result<(Option<String>, Option<LoaderKind>)> {
     let mut mc_out = mc;
-    let mut loader_out = loader.map(parse_loader).transpose()?;
+    let mut loader_out = loader.map(LoaderKind::parse_or_err).transpose()?;
     if let Some(q) = instance {
         let inst = core.find_instance(q).await?;
         mc_out = mc_out.or(Some(inst.game.mc));
@@ -1622,7 +1625,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             loader,
             loader_version,
         } => {
-            let loader = parse_loader(&loader)?;
+            let loader = LoaderKind::parse_or_err(&loader)?;
             check_mc_version(core, out, &mc).await?;
             let game = GameVersion {
                 mc,
@@ -2061,10 +2064,6 @@ fn newer_than(mc: &str, latest: &str) -> bool {
         .is_some_and(|(a, b)| a > b)
 }
 
-fn parse_loader(s: &str) -> Result<LoaderKind> {
-    LoaderKind::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
-}
-
 fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply> {
     let v = value.trim().to_owned();
     let default = v == "default" || v.is_empty();
@@ -2121,7 +2120,7 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.game.mc = v)
         }
         InstanceKey::Loader => {
-            let l = parse_loader(&v)?;
+            let l = LoaderKind::parse_or_err(&v)?;
             Box::new(move |i| {
                 i.game.loader = l;
                 i.game.loader_version = None;
@@ -2605,6 +2604,12 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
 
 /// Id exacto, prefijo único de id o nombre único (sin distinguir mayúsculas).
 fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
+    // Con una consulta vacía todo id es «prefijo»: el único servidor saldría solo.
+    if query.trim().is_empty() {
+        return Err(Error::InvalidInput(format!(
+            "no existe el servidor {query}"
+        )));
+    }
     if let Some(s) = list.iter().find(|s| s.id == query) {
         return Ok(s);
     }
@@ -3506,5 +3511,165 @@ mod tests {
         assert_eq!(fmt_bytes(12), "12 B");
         assert_eq!(fmt_bytes(1536), "1.5 KB");
         assert_eq!(fmt_bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
+    }
+
+    /// `newer_than` compara versiones numéricas como tuplas y nunca da `true`
+    /// si alguna no es un número de versión (snapshots como `24w10a`).
+    mod newer_than_propiedades {
+        use super::super::newer_than;
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        fn config() -> ProptestConfig {
+            Config {
+                cases: 256,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
+        }
+
+        fn texto(t: &(u32, u32, Option<u32>)) -> String {
+            match t.2 {
+                Some(p) => format!("{}.{}.{p}", t.0, t.1),
+                None => format!("{}.{}", t.0, t.1),
+            }
+        }
+
+        fn tupla(t: &(u32, u32, Option<u32>)) -> (u32, u32, u32) {
+            (t.0, t.1, t.2.unwrap_or(0))
+        }
+
+        fn numerica() -> impl Strategy<Value = (u32, u32, Option<u32>)> {
+            (0u32..3, 0u32..30, prop::option::of(0u32..10))
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn compara_como_tuplas(a in numerica(), b in numerica()) {
+                let (ta, tb) = (texto(&a), texto(&b));
+                prop_assert_eq!(newer_than(&ta, &tb), tupla(&a) > tupla(&b), "{} vs {}", ta, tb);
+                // Antisimétrica, y una versión no es posterior a sí misma.
+                prop_assert!(!(newer_than(&ta, &tb) && newer_than(&tb, &ta)));
+                prop_assert!(!newer_than(&ta, &ta));
+            }
+
+            /// `1.21-pre1` y `1.21.2-rc1` son ids reales de Mojang: van antes que
+            /// su versión y después de todo lo anterior a ella.
+            #[test]
+            fn una_prerrelease_va_antes_que_su_version(
+                a in numerica(),
+                b in numerica(),
+                tipo in prop::sample::select(&["pre", "rc"][..]),
+                n in 1u32..10,
+            ) {
+                let (ta, tb) = (texto(&a), texto(&b));
+                let previa = format!("{ta}-{tipo}{n}");
+                prop_assert!(!newer_than(&previa, &ta), "{} vs {}", previa, ta);
+                prop_assert!(newer_than(&ta, &previa), "{} vs {}", ta, previa);
+                prop_assert_eq!(newer_than(&previa, &tb), tupla(&a) > tupla(&b), "{} vs {}", previa, tb);
+                prop_assert_eq!(newer_than(&tb, &previa), tupla(&b) >= tupla(&a), "{} vs {}", tb, previa);
+            }
+
+            #[test]
+            fn lo_que_no_es_numero_nunca_es_posterior(
+                a in numerica(),
+                snapshot in "[0-9]{2}w[0-9]{2}[a-e]",
+                palabra in "[a-z]{1,8}",
+            ) {
+                let t = texto(&a);
+                for raro in [&snapshot, &palabra] {
+                    prop_assert!(!newer_than(raro, &t), "{} vs {}", raro, t);
+                    prop_assert!(!newer_than(&t, raro), "{} vs {}", t, raro);
+                }
+            }
+        }
+    }
+
+    /// `find_server` con una consulta vacía o de solo espacios nunca resuelve
+    /// nada; si resuelve, es por id exacto, nombre sin distinguir mayúsculas o
+    /// prefijo no vacío que solo encaja en un servidor.
+    mod find_server_propiedades {
+        use super::super::find_server;
+        use lcore::Error;
+        use lcore::servers::Server;
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        fn config() -> ProptestConfig {
+            Config {
+                cases: 256,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
+        }
+
+        fn servidor(id: &str, name: &str) -> Server {
+            Server {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                address: format!("{id}.example.com"),
+                instance_id: None,
+                account_id: None,
+            }
+        }
+
+        /// 0 a 4 servidores con ids distintos que a veces comparten prefijo.
+        fn lista() -> impl Strategy<Value = Vec<Server>> {
+            prop::collection::vec(
+                (
+                    prop::sample::select(vec!["srv", "srv-b", "otro", "ñu", "a"]),
+                    prop::sample::select(vec!["Survival", "survival", "Otro", "x y", "srv"]),
+                ),
+                0..5,
+            )
+            .prop_map(|v| {
+                v.iter()
+                    .enumerate()
+                    .map(|(k, (id, name))| servidor(&format!("{id}-{k}"), name))
+                    .collect()
+            })
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn consulta_vacia_no_resuelve_nada(
+                lista in lista(),
+                i in 0usize..6,
+                largo in 0usize..8,
+                tipo in 0usize..6,
+                libre in "\\PC{0,12}",
+            ) {
+                let elegido = (!lista.is_empty()).then(|| &lista[i % lista.len()]);
+                let q = match (tipo, elegido) {
+                    (0, _) => String::new(),
+                    (1, _) => " \t ".to_owned(),
+                    (2, Some(s)) => s.id.clone(),
+                    (3, Some(s)) => s.id.chars().take(largo).collect(),
+                    (4, Some(s)) => s.name.to_uppercase(),
+                    _ => libre,
+                };
+                let real = find_server(&lista, &q);
+                if q.trim().is_empty() {
+                    prop_assert!(
+                        matches!(real, Err(Error::InvalidInput(_))),
+                        "consulta {:?}: {:?}", q, real.map(|s| &s.id)
+                    );
+                } else if let Ok(s) = real {
+                    let prefijos = lista.iter().filter(|x| x.id.starts_with(&q)).count();
+                    prop_assert!(
+                        q == s.id
+                            || s.name.eq_ignore_ascii_case(&q)
+                            || (s.id.starts_with(&q) && prefijos == 1),
+                        "consulta {:?} resolvió {:?}", q, s.id
+                    );
+                }
+            }
+        }
     }
 }

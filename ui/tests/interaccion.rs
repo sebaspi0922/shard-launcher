@@ -47,9 +47,6 @@ impl Actions for Log {
     fn join_server(&self, id: &str, address: &str, account: Option<&str>) {
         self.0.borrow_mut().push(format!("join {id} {address} {account:?}"));
     }
-    fn accounts(&self) {
-        self.0.borrow_mut().push("accounts".into());
-    }
     fn diagnose(&self, id: &str) {
         self.0.borrow_mut().push(format!("diagnose {id}"));
     }

@@ -8,26 +8,20 @@
 //! Un solo `#[test]`: el backend de pruebas de Slint se inicia una vez por
 //! proceso.
 
+mod comun;
+use comun::*;
+
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
 use shard_ui::console::{CAPACITY, Console, RawLine};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::{ConsoleState, InstanceState, InstanceTab, LogGroup, MainWindow, Route};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 struct App {
     ui: MainWindow,
@@ -52,15 +46,6 @@ fn app() -> App {
 
 fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(300);
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element().query_descendants().match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str())).find_all()
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label).next().unwrap_or_else(|| panic!("no está «{label}»"))
 }
 
 fn has_label(ui: &MainWindow, label: &str) -> bool {

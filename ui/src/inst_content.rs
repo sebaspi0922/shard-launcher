@@ -16,7 +16,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
-use crate::controller::Controller;
+use crate::controller::{Controller, fill};
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, Route, i18n};
@@ -178,11 +178,6 @@ pub fn plural(lang: &str, key: &str, n: usize) -> String {
     form.replace("{n}", &n.to_string())
 }
 
-/// `{nombre}` → valor en un texto del ARB.
-fn fill(text: &str, args: &[(&str, &str)]) -> String {
-    args.iter().fold(text.to_owned(), |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
-}
-
 /// Ancho al que se decodifican los iconos (`cacheWidth` de ProjectIcon: 40
 /// en pantalla × 2).
 pub const ICON_PX: u32 = 80;
@@ -195,11 +190,17 @@ pub fn decode_icon(bytes: &[u8], width: u32) -> Option<SharedPixelBuffer<Rgba8Pi
     Some(SharedPixelBuffer::clone_from_slice(img.as_raw(), img.width(), img.height()))
 }
 
+/// [`decode_icon`] en el pool de hilos de bloqueo de tokio: un icono grande
+/// no ocupa uno de los pocos workers async, que atienden el resto de peticiones.
+pub async fn decode_icon_blocking(bytes: Vec<u8>, width: u32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    tokio::task::spawn_blocking(move || decode_icon(&bytes, width)).await.ok().flatten()
+}
+
 /// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve al
 /// controlador con el mismo `id` de instancia.
 pub trait ContentActions {
-    /// Lista → [`InstContent::listed`].
-    fn list(&self, id: &str);
+    /// Lista → [`InstContent::listed_seq`] con el mismo `seq`.
+    fn list(&self, id: &str, seq: u64);
     /// Iconos (mejor esfuerzo) → [`InstContent::icons_loaded`].
     fn icons(&self, id: &str);
     /// Imagen de un icono → [`InstContent::icon_loaded`].
@@ -254,26 +255,30 @@ pub struct InstContent {
     icons: RefCell<HashMap<String, String>>,
     /// Imagen por URL (`None` = pedida o sin imagen: icono del tipo).
     images: RefCell<HashMap<String, Option<Image>>>,
+    /// URL de imagen pedidas que aún no respondieron (`images` no distingue
+    /// «pedida» de «sin imagen»). Solo para el sello `loaded`.
+    inflight: RefCell<HashSet<String>>,
+    /// La lista de iconos llegó y falta el sello `loaded` (ver `stamp_loaded`).
+    loaded_due: Cell<bool>,
     updates: RefCell<Vec<Update>>,
     updates_loading: Cell<bool>,
     filter: Cell<Filter>,
     query: RefCell<String>,
+    /// Número de la última lista pedida: las respuestas de otras se ignoran.
+    list_seq: Cell<u64>,
+    /// La última lista pedida aún no ha contestado.
+    list_pending: Cell<bool>,
+    /// Cambios de estado en vuelo, por (instancia, archivo): lo último que el
+    /// usuario quiere. Un archivo no tiene dos a la vez, así que el núcleo los
+    /// ve en el orden de los clics.
+    toggles: RefCell<HashMap<(String, String), bool>>,
     /// Filas actualizándose una a una.
     updating: RefCell<HashSet<String>>,
     updating_all: Cell<bool>,
     identifying: Cell<bool>,
+    /// Veces que se rehízo toda la vista (`refresh`). Solo para benches y tests.
+    refreshes: Cell<u64>,
     rows: Rc<VecModel<ContentRow>>,
-}
-
-macro_rules! on {
-    ($me:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-        let weak = Rc::downgrade(&$me);
-        $st.$set(move |$($arg),*| {
-            if let Some($c) = weak.upgrade() {
-                $body;
-            }
-        });
-    }};
 }
 
 impl InstContent {
@@ -287,13 +292,19 @@ impl InstContent {
             load: RefCell::new(Load::Loading),
             icons: RefCell::default(),
             images: RefCell::default(),
+            inflight: RefCell::default(),
+            loaded_due: Cell::new(false),
             updates: RefCell::default(),
             updates_loading: Cell::new(false),
             filter: Cell::new(Filter::All),
             query: RefCell::default(),
+            list_seq: Cell::new(0),
+            list_pending: Cell::new(false),
+            toggles: RefCell::default(),
             updating: RefCell::default(),
             updating_all: Cell::new(false),
             identifying: Cell::new(false),
+            refreshes: Cell::new(0),
             rows: Rc::new(VecModel::default()),
         });
         CONTENT.with(|c| *c.borrow_mut() = Some(me.clone()));
@@ -345,6 +356,11 @@ impl InstContent {
         self.items.borrow().clone()
     }
 
+    /// Veces que se ha rehecho toda la vista (benches y tests).
+    pub fn refresh_count(&self) -> u64 {
+        self.refreshes.get()
+    }
+
     fn lang(&self) -> String {
         self.ctl.lang()
     }
@@ -360,6 +376,7 @@ impl InstContent {
         self.items.borrow_mut().clear();
         *self.load.borrow_mut() = Load::Loading;
         self.icons.borrow_mut().clear();
+        self.loaded_due.set(false);
         self.updates.borrow_mut().clear();
         self.filter.set(Filter::All);
         self.query.borrow_mut().clear();
@@ -369,8 +386,17 @@ impl InstContent {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<InstContentState>().set_remove_key("".into());
         }
-        self.actions.list(id);
+        self.request_list(id);
         self.check_updates();
+    }
+
+    /// Pide la lista otra vez. Solo vale la última respuesta pedida: una
+    /// anterior, que pudo leer el disco antes de algún cambio, se descarta.
+    fn request_list(&self, id: &str) {
+        let seq = self.list_seq.get() + 1;
+        self.list_seq.set(seq);
+        self.list_pending.set(true);
+        self.actions.list(id, seq);
     }
 
     /// Botón de refrescar: versiones nuevas e iconos.
@@ -385,7 +411,7 @@ impl InstContent {
     /// Tras actualizar o identificar: todo otra vez (lista, versiones,
     /// iconos), sin volver al estado de carga.
     fn reload_all(&self, id: &str) {
-        self.actions.list(id);
+        self.request_list(id);
         self.check_updates();
     }
 
@@ -395,11 +421,24 @@ impl InstContent {
 
     // --- Resultados -------------------------------------------------------
 
-    /// Resultado de [`ContentActions::list`].
+    /// Respuesta a la última lista pedida. Solo para pruebas y fixtures (son
+    /// otros crates y no ven `#[cfg(test)]`): el núcleo usa
+    /// [`Self::listed_seq`], con el `seq` de su petición.
     pub fn listed(&self, id: &str, result: Result<Vec<Item>, Failure>) {
+        self.listed_seq(id, self.list_seq.get(), result);
+    }
+
+    /// Resultado de [`ContentActions::list`]. Si no es de la última petición,
+    /// se descarta: puede traer el disco de antes de un cambio posterior.
+    pub fn listed_seq(&self, id: &str, seq: u64, result: Result<Vec<Item>, Failure>) {
+        if seq != self.list_seq.get() {
+            return;
+        }
+        self.list_pending.set(false);
         if !self.is_current(id) {
             return;
         }
+        crate::stamp!("listed", "tab=contenido n={}", result.as_ref().map_or(0, Vec::len));
         match result {
             Ok(list) => {
                 *self.items.borrow_mut() = list;
@@ -420,20 +459,58 @@ impl InstContent {
         if !self.is_current(id) {
             return;
         }
+        let timing = crate::timing::enabled();
         for (_, url) in &icons {
             if !self.images.borrow().contains_key(url) {
                 self.images.borrow_mut().insert(url.clone(), None);
+                if timing {
+                    self.inflight.borrow_mut().insert(url.clone());
+                }
                 self.actions.icon_image(url);
             }
         }
+        crate::stamp!("icons_list", "tab=contenido n={}", icons.len());
         *self.icons.borrow_mut() = icons.into_iter().collect();
         self.refresh();
+        if timing {
+            self.loaded_due.set(true);
+            self.stamp_loaded();
+        }
+    }
+
+    /// Sello `loaded`: la lista de iconos ya llegó y no queda ninguna imagen
+    /// por responder (al instante si no había nada que pedir).
+    fn stamp_loaded(&self) {
+        if self.loaded_due.get() && self.inflight.borrow().is_empty() {
+            self.loaded_due.set(false);
+            crate::stamp!("loaded", "tab=contenido n={}", self.icons.borrow().len());
+        }
     }
 
     /// Resultado de [`ContentActions::icon_image`].
     pub fn icon_loaded(&self, url: &str, px: Option<SharedPixelBuffer<Rgba8Pixel>>) {
-        self.images.borrow_mut().insert(url.to_owned(), px.map(Image::from_rgba8));
-        self.refresh();
+        let image = px.map(Image::from_rgba8);
+        self.images.borrow_mut().insert(url.to_owned(), image.clone());
+        self.paint_icon(url, image);
+        if crate::timing::enabled() {
+            self.inflight.borrow_mut().remove(url);
+            self.stamp_loaded();
+        }
+    }
+
+    /// Pone la imagen de `url` en las filas visibles que la usan. Un icono
+    /// solo cambia eso: no hace falta rehacer toda la lista por cada uno (con
+    /// 150 archivos llegan 150 seguidos).
+    fn paint_icon(&self, url: &str, image: Option<Image>) {
+        let icons = self.icons.borrow();
+        for i in 0..self.rows.row_count() {
+            let Some(mut row) = self.rows.row_data(i) else { continue };
+            if icons.get(row.key.as_str()).is_some_and(|u| u == url) {
+                row.has_icon = image.is_some();
+                row.icon = image.clone().unwrap_or_default();
+                self.rows.set_row_data(i, row);
+            }
+        }
     }
 
     /// Resultado de [`ContentActions::check_updates`] (un error = sin avisos).
@@ -449,19 +526,37 @@ impl InstContent {
         self.refresh();
     }
 
-    /// Resultado de [`ContentActions::set_enabled`]: si falla, vuelve atrás.
+    /// Resultado de [`ContentActions::set_enabled`]: si falla, se avisa y se
+    /// vuelve a leer el disco (el núcleo renombra y después escribe el
+    /// índice: puede fallar con el archivo ya cambiado); si sale bien, queda
+    /// lo pedido aunque una lista leída antes lo haya pisado.
     pub fn enabled_set(&self, id: &str, key: &str, enabled: bool, result: Result<(), Failure>) {
-        let Err(f) = result else {
-            // Horizon: activar un shader apaga el que estaba elegido.
-            if self.is_current(id) && self.is_horizon(id) && key.starts_with("shader/") {
-                self.actions.list(id);
+        let slot = (id.to_owned(), key.to_owned());
+        let want = self.toggles.borrow_mut().remove(&slot);
+        if let Err(f) = result {
+            if self.is_current(id) {
+                // Hasta que llegue la lista, lo más probable: no cambió nada.
+                self.patch_enabled(key, !enabled);
+                self.request_list(id);
             }
+            self.toast_error(&f);
             return;
-        };
-        if self.is_current(id) {
-            self.patch_enabled(key, !enabled);
         }
-        self.toast_error(&f);
+        // Mientras tanto el usuario lo cambió otra vez: ahora se pide eso.
+        if let Some(w) = want.filter(|w| *w != enabled) {
+            self.toggles.borrow_mut().insert(slot, w);
+            self.actions.set_enabled(id, key, w);
+            return;
+        }
+        if !self.is_current(id) {
+            return;
+        }
+        self.patch_enabled(key, enabled);
+        // Una lista en vuelo pudo leer el disco antes del cambio. Horizon:
+        // activar un shader apaga el que estaba elegido.
+        if self.list_pending.get() || (self.is_horizon(id) && key.starts_with("shader/")) {
+            self.request_list(id);
+        }
     }
 
     /// La instancia es Horizon.
@@ -475,29 +570,31 @@ impl InstContent {
             Ok(0) => {}
             Ok(_) => {
                 if self.is_current(id) {
-                    self.actions.list(id);
+                    self.request_list(id);
                 }
             }
             Err(f) => {
                 self.toast_error(&f);
                 if self.is_current(id) {
-                    self.actions.list(id);
+                    self.request_list(id);
                 }
             }
         }
     }
 
-    /// Resultado de [`ContentActions::remove`].
+    /// Resultado de [`ContentActions::remove`]. También con error se lee el
+    /// disco: el núcleo borra el archivo y después escribe el índice, y puede
+    /// fallar con el archivo ya borrado.
     pub fn removed(&self, id: &str, name: &str, result: Result<(), Failure>) {
         match result {
             Ok(()) => {
-                let msg = fill(&i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
+                let msg = fill(i18n::text(&self.lang(), "contentRemoved"), &[("name", name)]);
                 self.ctl.toast(&msg, false);
-                if self.is_current(id) {
-                    self.actions.list(id);
-                }
             }
             Err(f) => self.toast_error(&f),
+        }
+        if self.is_current(id) {
+            self.request_list(id);
         }
     }
 
@@ -508,7 +605,7 @@ impl InstContent {
         match result {
             Ok(v) => {
                 if let Some(v) = v {
-                    let msg = fill(&i18n::text(&self.lang(), "contentUpdated"), &[("name", name), ("version", &v)]);
+                    let msg = fill(i18n::text(&self.lang(), "contentUpdated"), &[("name", name), ("version", &v)]);
                     self.ctl.toast(&msg, false);
                 }
                 if self.is_current(id) {
@@ -528,7 +625,7 @@ impl InstContent {
         if failed == 0 {
             self.ctl.toast(&plural(&lang, "contentUpdatedAll", ok), false);
         } else {
-            let msg = fill(&i18n::text(&lang, "contentUpdatedSome"), &[("ok", &ok.to_string()), ("failed", &failed.to_string())]);
+            let msg = fill(i18n::text(&lang, "contentUpdatedSome"), &[("ok", &ok.to_string()), ("failed", &failed.to_string())]);
             self.ctl.toast(&msg, true);
         }
         if self.is_current(id) {
@@ -544,7 +641,7 @@ impl InstContent {
         match result {
             Ok((found, missing)) => {
                 let msg = fill(
-                    &i18n::text(&self.lang(), "contentIdentified"),
+                    i18n::text(&self.lang(), "contentIdentified"),
                     &[("found", &found.to_string()), ("missing", &missing.to_string())],
                 );
                 self.ctl.toast(&msg, false);
@@ -567,6 +664,11 @@ impl InstContent {
     fn set_enabled(&self, key: &str, enabled: bool) {
         let Some(id) = self.id() else { return };
         self.patch_enabled(key, enabled);
+        // Si ya hay uno en vuelo, solo se anota: se pedirá al terminar.
+        let busy = self.toggles.borrow_mut().insert((id.clone(), key.to_owned()), enabled).is_some();
+        if busy {
+            return;
+        }
         self.actions.set_enabled(&id, key, enabled);
     }
 
@@ -632,6 +734,7 @@ impl InstContent {
     /// Copia el estado a `InstContentState`. Las filas se actualizan en su
     /// sitio (sin recrear elementos ni perder el hover).
     fn refresh(&self) {
+        self.refreshes.set(self.refreshes.get() + 1);
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<InstContentState>();
         let lang = self.lang();
@@ -704,11 +807,11 @@ fn fail(c: &InstContent, e: &lcore::Error) -> Failure {
 }
 
 impl ContentActions for CoreContent {
-    fn list(&self, id: &str) {
+    fn list(&self, id: &str, seq: u64) {
         let (core, id) = (self.0.core.clone(), id.to_owned());
         self.0.rt.spawn(async move {
             let r = core.list_content(&id).await.map(|v| v.iter().map(Item::from_core).collect::<Vec<_>>());
-            post(move |c| c.listed(&id, r.map_err(|e| fail(c, &e))));
+            post(move |c| c.listed_seq(&id, seq, r.map_err(|e| fail(c, &e))));
         });
     }
 
@@ -729,7 +832,10 @@ impl ContentActions for CoreContent {
     fn icon_image(&self, url: &str) {
         let (core, url) = (self.0.core.clone(), url.to_owned());
         self.0.rt.spawn(async move {
-            let px = crate::media::cached_image(&core, &url).await.and_then(|b| decode_icon(&b, ICON_PX));
+            let px = match crate::media::cached_image(&core, &url).await {
+                Some(b) => decode_icon_blocking(b, ICON_PX).await,
+                None => None,
+            };
             post(move |c| c.icon_loaded(&url, px));
         });
     }
@@ -774,8 +880,10 @@ impl ContentActions for CoreContent {
         let (core, id, keys) = (self.0.core.clone(), id.to_owned(), keys.to_vec());
         self.0.rt.spawn(async move {
             let (mut ok, mut failed) = (0, 0);
+            // Un solo backup para todas, el de antes de la primera que cambie.
+            let mut backup = None;
             for k in &keys {
-                match core.update_content(&id, k).await {
+                match core.update_content_with_backup(&id, k, &mut backup).await {
                     Ok(_) => ok += 1,
                     Err(e) => {
                         tracing::warn!(file = %k, error = %e, "no se pudo actualizar");

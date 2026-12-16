@@ -28,7 +28,7 @@ Cargo.toml              workspace: core, app/rust (y server/ cuando exista)
 core/                   crate `lcore` (biblioteca) + binario CLI `shard`
   src/lib.rs            fachada pública (`Core`) y re-exports
   src/bin/shard.rs      CLI (clap); feature `cli`, activa por defecto
-  tests/                integración (wiremock, fixtures, golden)
+  tests/                integración (wiremock, fixtures)
   tests/fixtures/       JSON reales de Mojang, Fabric, Forge, logs y crash reports
 app/                    proyecto Flutter
   rust/                 crate puente `shard_bridge` (flutter_rust_bridge); solo adapta tipos
@@ -51,21 +51,20 @@ Regla de dependencias: `core` no conoce Flutter ni frb. `app/rust` depende de `c
 | `settings` | `settings.json` global (versionado, migraciones de esquema) |
 | `net` | Cliente HTTP único (reqwest + rustls), User-Agent propio, timeouts, reintentos con backoff exponencial y jitter, caché JSON con ETag/Last-Modified y TTL, modo offline |
 | `download` | Cola de descargas con límite de concurrencia (por defecto 12, configurable), verificación SHA-1/SHA-512, escritura `.part` + rename, progreso agregado (archivos y bytes), cancelación |
-| `auth` | `msa` (device code, refresco), `xbox` (XBL, XSTS, XErr), `mc` (login_with_xbox, entitlements, perfil, skins, capas), `offline` (UUID v3 `OfflinePlayer:<nombre>`), `store` (cuentas públicas en JSON y secretos en keyring) |
+| `auth` | `msa` (login SISU con `minecraft-auth`, device code), `xbox` (mensajes de XErr), `mc` (perfil, skins, capas), `offline` (UUID v3 `OfflinePlayer:<nombre>`), `yggdrasil` (cuentas Shard); `accounts` guarda las cuentas públicas en JSON y los secretos en keyring |
 | `meta` | Manifiesto de Mojang, JSON de versión, `inheritsFrom` y fusión, reglas (`os`, `arch`, `features`), índice de assets |
-| `loader` | `fabric`, `quilt` (perfil JSON de meta), `forge`/`neoforge` (instalador oficial `--installClient`, ver D6), `optifine`, `labymod`, `custom` |
+| `loader` | `fabric`, `quilt` (perfil JSON de meta), `forge`/`neoforge` (instalador oficial `--installClient`, ver D6) |
 | `java` | Detección (override, gestionado, PATH, rutas típicas por SO), instalación desde Adoptium con checksum, selección por major |
 | `instance` | Modelo, CRUD, papelera de 30 días, cambio de versión, icono, playtime |
 | `launch` | Plan de lanzamiento (descargas pendientes), natives, classpath, sustitución de argumentos, quickPlay/`--server`, resolución, proceso, logs, crash, salida |
 | `logs` | Quita ANSI, ruta del crash report, final de `latest.log`/crash report |
 | `doctor` | Firmas de diagnóstico (tabla de 06 §7), `FixAction`, informe |
 | `content` | Modrinth (`api.modrinth.com/v2`), CurseForge (API oficial con clave del usuario), instalar, activar/desactivar, borrar, registro de procedencia, dependencias, actualizaciones |
-| `modpack` | `.mrpack` y zip de CurseForge: crear instancia, descargar, `overrides` |
+| `content::modpack` | `.mrpack` y zip de CurseForge: crear instancia, descargar, `overrides` |
 | `backup` | Zip de la instancia, retención con fijados, restaurar, planificador |
 | `world` | `level.dat` (fastnbt + flate2), renombrar, editar, borrar, datapacks |
 | `import` | Roxy (D4), `.minecraft` oficial, Prism/MultiMC, carpeta suelta |
 | `servers` | Lista local editable de servidores rápidos; Server List Ping (TCP, handshake + status) con caché TTL |
-| `rpc` | Discord Rich Presence con application id propio; nombre de instancia y versión |
 | `events` | Bus de eventos (`tokio::sync::broadcast`) |
 
 ### 3.2 Fachada
@@ -149,7 +148,6 @@ contrato (forma de los errores, avisos, `--dry-run` y códigos de salida) está 
 ### 3.8 Pruebas
 
 - **Unitarias** en cada módulo: reglas de SO y arquitectura, fusión de versiones, sustitución de argumentos, slugs, firmas de Doctor, retención de backups, rutas seguras.
-- **Golden** (`insta`): línea de comandos completa generada a partir de fixtures reales (vanilla 1.8.9 legacy, 1.20.1, 26.2; perfil Fabric; JSON de Forge y NeoForge instalados) para linux, windows y macos.
 - **Integración HTTP** con `wiremock`: cadena de login completa (device code pendiente, `slow_down`, éxito, XErr 2148916233, 403 de app no aprobada), refresco con rotación, descargas con hash incorrecto y reintentos, caché con 304.
 - **Disco** con `tempfile`: crear, editar, borrar e importar instancias; importación de Roxy sobre un árbol falso que imita el real (sin tokens).
 - **Red real** marcadas `#[ignore]` (se lanzan con `cargo test -- --ignored`): instalar vanilla y Fabric en un directorio temporal, instalar Java.
@@ -166,6 +164,7 @@ Raíz `<data>`: `~/.local/share/<app-id>` (Linux), `%APPDATA%\<app-id>` (Windows
   accounts.json            cuentas: uuid, nombre, tipo (msa|offline), skin en caché, cuenta activa. Sin tokens
   servers.json             servidores rápidos
   cache/http/              respuestas JSON con metadatos de caché
+  cache/java-probe.json    versión de cada Java ya sondeada, con la huella de sus archivos
   versions/<id>/<id>.json  JSON de versión tal cual (Mojang, perfiles de loaders, instaladores)
   versions/<id>/<id>.jar   cliente
   libraries/               layout Maven (compatible con el de Roxy y Mojang)

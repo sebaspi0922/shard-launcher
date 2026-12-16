@@ -17,7 +17,7 @@ use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::controller::Controller;
 use crate::errors::Failure;
-use crate::instances::{Record, loader_label};
+use crate::instances::loader_label;
 use crate::{CreateInstanceState, MainWindow, PickerData, SelectOption, VersionRow, i18n};
 
 /// Loaders que se pueden elegir al crear o cambiar de versión
@@ -313,30 +313,20 @@ impl CreateInstance {
         let me = Rc::new(Self { ui: ui.as_weak(), shell, actions, session: RefCell::default(), attempt: Cell::new(0) });
         CREATE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<CreateInstanceState>();
-        macro_rules! on {
-            ($set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
-                let weak = Rc::downgrade(&me);
-                st.$set(move |$($arg),*| {
-                    if let Some($c) = weak.upgrade() {
-                        $body;
-                    }
-                });
-            }};
-        }
-        on!(on_cancel, |c| c.close());
-        on!(on_create, |c| c.create());
-        on!(on_name_edited, |c, t| c.update(|s| {
+        on!(me, st, on_cancel, |c| c.close());
+        on!(me, st, on_create, |c| c.create());
+        on!(me, st, on_name_edited, |c, t| c.update(|s| {
             s.name = t.to_string();
             s.name_edited = true;
         }));
-        on!(on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
-        on!(on_snapshots, |c, v| c.update(|s| {
+        on!(me, st, on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
+        on!(me, st, on_snapshots, |c, v| c.update(|s| {
             s.picker.snapshots = v;
             s.picker.mc = None;
         }));
-        on!(on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
-        on!(on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
-        on!(on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
+        on!(me, st, on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
+        on!(me, st, on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
+        on!(me, st, on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
         me
     }
 
@@ -523,24 +513,14 @@ pub(crate) async fn core_loader_versions(core: &lcore::Core, loader: &str, mc: &
     if loader == HORIZON {
         return Ok(core.horizon_builds().await?.into_iter().map(|b| b.tag).collect());
     }
-    let kind = parse_loader(loader)?;
+    let kind = lcore::instance::LoaderKind::parse_or_err(loader)?;
     Ok(core.loader_versions(kind, mc).await?.into_iter().map(|v| v.version).collect())
-}
-
-pub(crate) fn parse_loader(loader: &str) -> lcore::Result<lcore::instance::LoaderKind> {
-    lcore::instance::LoaderKind::parse(loader).ok_or_else(|| lcore::Error::InvalidInput(format!("loader desconocido: {loader}")))
 }
 
 /// Recarga la lista de instancias del controlador principal (el `refresh()`
 /// de Flutter tras crear, cambiar de versión o recuperar).
 pub(crate) async fn reload_instances(core: &lcore::Core) {
-    match core.list_instances().await {
-        Ok(list) => {
-            let list: Vec<Record> = list.into_iter().map(Record::from).collect();
-            crate::backend::post(move |c| c.set_instances(list));
-        }
-        Err(e) => tracing::warn!(error = %e, "no se pudo recargar la lista de instancias"),
-    }
+    crate::backend::read_instances(core, false).await;
 }
 
 /// [`CreateActions`] contra el núcleo.
@@ -589,7 +569,7 @@ pub async fn create_in_core(core: &lcore::Core, new: NewInstance) -> lcore::Resu
         let (instance, _) = core.create_horizon_instance(&new.name, build, false).await?;
         return instance.ok_or_else(|| lcore::Error::InvalidInput("no se creó la instancia".into()));
     }
-    let game = lcore::instance::GameVersion { mc: new.mc, loader: parse_loader(&new.loader)?, loader_version: new.loader_version };
+    let game = lcore::instance::GameVersion { mc: new.mc, loader: lcore::instance::LoaderKind::parse_or_err(&new.loader)?, loader_version: new.loader_version };
     core.create_instance(lcore::instance::NewInstance { name: new.name, game }).await
 }
 
