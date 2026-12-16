@@ -300,20 +300,24 @@ impl Core {
             .ok_or_else(|| Error::InvalidInput("índice de assets ausente".into()))?;
 
         let objects = root.join("objects");
-        let tasks: Vec<DownloadTask> = index
-            .objects
-            .values()
-            .filter(|o| is_object_hash(&o.hash))
-            .map(|o| {
-                let prefix = &o.hash[..2];
-                DownloadTask {
-                    url: format!("{RESOURCES_URL}/{prefix}/{}", o.hash),
-                    dest: objects.join(prefix).join(&o.hash),
-                    sha1: Some(o.hash.clone()),
-                    size: Some(o.size),
-                }
-            })
-            .collect();
+        // Son ~4 000 en cada lanzamiento: la URL y la ruta se arman de una vez,
+        // con su tamaño, sin pasar por `format!` ni por rutas intermedias.
+        let mut tasks = Vec::with_capacity(index.objects.len());
+        for o in index.objects.values().filter(|o| is_object_hash(&o.hash)) {
+            let prefix = &o.hash[..2];
+            let mut url = String::with_capacity(RESOURCES_URL.len() + 2 + prefix.len() + o.hash.len());
+            url.extend([RESOURCES_URL, "/", prefix, "/", &o.hash]);
+            let mut dest = PathBuf::with_capacity(objects.as_os_str().len() + 2 + prefix.len() + o.hash.len());
+            dest.push(&objects);
+            dest.push(prefix);
+            dest.push(&o.hash);
+            tasks.push(DownloadTask {
+                url,
+                dest,
+                sha1: Some(o.hash.clone()),
+                size: Some(o.size),
+            });
+        }
         let events = self.inner.events.clone();
         download_all(
             self.http(),

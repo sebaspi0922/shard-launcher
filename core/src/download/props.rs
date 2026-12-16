@@ -682,3 +682,194 @@ proptest! {
         );
     }
 }
+
+/// El orden y los duplicados de siempre: `sort_by` por `Path::cmp` y `dedup_by`.
+fn ordenadas_de_siempre(mut tasks: Vec<DownloadTask>) -> Vec<DownloadTask> {
+    tasks.sort_by(|a, b| a.dest.cmp(&b.dest));
+    tasks.dedup_by(|a, b| a.dest == b.dest);
+    tasks
+}
+
+/// Una tarea por ruta; la URL dice cuál es (entre destinos repetidos, cuál
+/// sobrevive).
+fn tareas_en(rutas: &[String]) -> Vec<DownloadTask> {
+    rutas
+        .iter()
+        .enumerate()
+        .map(|(i, r)| DownloadTask {
+            url: format!("http://127.0.0.1:9/{i}"),
+            dest: PathBuf::from(r),
+            sha1: None,
+            size: Some(i as u64),
+        })
+        .collect()
+}
+
+/// Un nombre normal: pocos caracteres para que haya empates, prefijos de otros
+/// nombres y `-` y `_` (que van antes y después de `/` en los bytes).
+fn nombre_normal_corto() -> impl Strategy<Value = String> {
+    "[a-c\\-_ ][a-c.\\-_ ]{0,2}"
+}
+
+/// Un trozo de ruta cualquiera: también vacío, `.` y `..`.
+fn trozo_cualquiera() -> impl Strategy<Value = String> {
+    "[a-c.\\-]{0,3}"
+}
+
+fn raiz() -> impl Strategy<Value = &'static str> {
+    prop_oneof![Just("/"), Just("/x/"), Just("/x/y/"), Just("/.o/"), Just("/x/./"), Just("/x//"), Just("x/y/")]
+}
+
+proptest! {
+    #![proptest_config(config(64))]
+
+    /// Con rutas normales (las de los assets) el orden por clave es el de
+    /// `Path::cmp`, con los mismos duplicados descartados, y es el camino que
+    /// se toma (en Unix).
+    #[test]
+    fn ordenar_por_destino_es_el_de_path_cmp(
+        raiz in raiz(),
+        hijos in prop::collection::vec(prop::collection::vec(nombre_normal_corto(), 1..5), 64..220),
+    ) {
+        let rutas: Vec<String> = hijos.iter().map(|h| format!("{raiz}{}", h.join("/"))).collect();
+        let tasks = tareas_en(&rutas);
+        let esperadas = ordenadas_de_siempre(tasks.clone());
+        #[cfg(unix)]
+        {
+            let mut por_clave = tasks.clone();
+            prop_assert!(ordenar_por_clave(&mut por_clave), "no tomó el camino por clave");
+        }
+        let mut tasks = tasks;
+        ordenar_por_destino(&mut tasks);
+        prop_assert_eq!(tasks, esperadas);
+    }
+
+    /// Con trozos raros (`.`, `..`, `//`, `/` al final, vacío) o rutas sin raíz
+    /// común sigue saliendo lo de siempre.
+    #[test]
+    fn ordenar_por_destino_con_rutas_raras_es_el_de_siempre(
+        raiz in raiz(),
+        hijos in prop::collection::vec(prop::collection::vec(trozo_cualquiera(), 0..5), 0..220),
+        sin_raiz in any::<bool>(),
+    ) {
+        let rutas: Vec<String> = hijos
+            .iter()
+            .map(|h| format!("{}{}", if sin_raiz { "" } else { raiz }, h.join("/")))
+            .collect();
+        let tasks = tareas_en(&rutas);
+        let esperadas = ordenadas_de_siempre(tasks.clone());
+        let mut tasks = tasks;
+        ordenar_por_destino(&mut tasks);
+        prop_assert_eq!(tasks, esperadas);
+    }
+
+    /// Una sola ruta rara entre cientos de rutas normales no cambia el orden.
+    #[test]
+    fn una_ruta_rara_entre_normales_no_cambia_el_orden(
+        hijos in prop::collection::vec(prop::collection::vec(nombre_normal_corto(), 1..4), 64..150),
+        rara in prop_oneof![
+            Just("/x/./a"), Just("/x/../a"), Just("/x//a"), Just("/x/a/"), Just("/x"),
+            Just("/x/a\0b"), Just("/x/a/\0"), Just("x/a"), Just(""), Just("/"),
+        ],
+        donde in any::<prop::sample::Index>(),
+    ) {
+        let mut rutas: Vec<String> = hijos.iter().map(|h| format!("/x/{}", h.join("/"))).collect();
+        rutas.insert(donde.index(rutas.len() + 1), rara.to_owned());
+        let tasks = tareas_en(&rutas);
+        let esperadas = ordenadas_de_siempre(tasks.clone());
+        let mut tasks = tasks;
+        ordenar_por_destino(&mut tasks);
+        prop_assert_eq!(tasks, esperadas);
+    }
+}
+
+/// Qué hay en disco para un objeto de assets.
+#[derive(Debug, Clone, Copy)]
+enum Objeto {
+    Falta,
+    /// Un archivo de este tamaño.
+    Con(u64),
+    Carpeta,
+}
+
+proptest! {
+    #![proptest_config(config(24))]
+
+    /// Con un índice de assets cualquiera (hashes que se repiten con tamaños
+    /// distintos, archivos que faltan, de otro tamaño o que son carpetas),
+    /// `download_all` sin red da por buenos y manda a descargar exactamente lo
+    /// de siempre: con una descarga a la vez falla con la URL de la primera
+    /// pendiente en el orden de `Path`; si no queda ninguna, devuelve 0 y el
+    /// progreso acaba en el total de destinos distintos.
+    #[test]
+    fn los_assets_pendientes_son_los_de_siempre(
+        objetos in prop::collection::vec((0u8..40, 0u64..4), 0..150),
+        en_disco in prop::collection::vec(
+            prop_oneof![
+                2 => Just(Objeto::Falta),
+                6 => (0u64..4).prop_map(Objeto::Con),
+                1 => Just(Objeto::Carpeta),
+            ],
+            40..=40,
+        ),
+        concurrencia in 1usize..4,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let raiz = dir.path().join("objects");
+        let hash = |k: u8| format!("{:02x}{k:038x}", k % 9);
+        for (k, objeto) in en_disco.iter().enumerate() {
+            let dest = raiz.join(&hash(k as u8)[..2]).join(hash(k as u8));
+            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            match *objeto {
+                Objeto::Falta => {}
+                Objeto::Con(n) => std::fs::write(&dest, vec![b'x'; n as usize]).unwrap(),
+                Objeto::Carpeta => std::fs::create_dir_all(&dest).unwrap(),
+            }
+        }
+        let tasks: Vec<DownloadTask> = objetos
+            .iter()
+            .enumerate()
+            .map(|(i, &(k, size))| DownloadTask {
+                url: format!("https://resources.download.minecraft.net/{}/{}?{i}", &hash(k)[..2], hash(k)),
+                dest: raiz.join(&hash(k)[..2]).join(hash(k)),
+                sha1: Some(hash(k)),
+                size: Some(size),
+            })
+            .collect();
+        let distintas = ordenadas_de_siempre(tasks.clone());
+        let pendientes: Vec<&DownloadTask> = distintas
+            .iter()
+            .filter(|t| {
+                !std::fs::metadata(&t.dest)
+                    .is_ok_and(|m| m.is_file() && Some(m.len()) == t.size)
+            })
+            .collect();
+
+        let vistos = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let anotar = vistos.clone();
+        let res = rt().block_on(download_all(
+            &http(dir.path(), true),
+            tasks,
+            concurrencia,
+            Verify::Size,
+            move |hechas, total| anotar.lock().unwrap().push((hechas, total)),
+        ));
+        match (&res, pendientes.first()) {
+            (Ok(bajados), None) => {
+                prop_assert_eq!(*bajados, 0);
+                let vistos = vistos.lock().unwrap();
+                let total = distintas.len() as u64;
+                prop_assert!(vistos.iter().all(|&(_, t)| t == total), "{:?}", vistos);
+                prop_assert_eq!(vistos.last().map(|&(h, _)| h), (total > 0).then_some(total));
+            }
+            (Err(Error::Offline { url }), Some(primera)) => {
+                if concurrencia == 1 {
+                    prop_assert_eq!(url, &primera.url);
+                } else {
+                    prop_assert!(pendientes.iter().any(|t| t.url == *url), "{url}");
+                }
+            }
+            _ => prop_assert!(false, "pendientes {:?}, resultado {:?}", pendientes.len(), res),
+        }
+    }
+}
