@@ -443,7 +443,11 @@ fn ordenar_por_clave(tasks: &mut Vec<DownloadTask>) -> bool {
             .then_with(|| tasks[a.1].dest.cmp(&tasks[b.1].dest))
     });
     let mut viejas: Vec<Option<DownloadTask>> = tasks.drain(..).map(Some).collect();
-    tasks.extend(claves.iter().map(|&(_, i)| viejas[i].take().expect("cada una una vez")));
+    tasks.extend(
+        claves
+            .iter()
+            .map(|&(_, i)| viejas[i].take().expect("cada una una vez")),
+    );
     true
 }
 

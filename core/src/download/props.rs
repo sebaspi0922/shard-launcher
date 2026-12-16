@@ -717,7 +717,15 @@ fn trozo_cualquiera() -> impl Strategy<Value = String> {
 }
 
 fn raiz() -> impl Strategy<Value = &'static str> {
-    prop_oneof![Just("/"), Just("/x/"), Just("/x/y/"), Just("/.o/"), Just("/x/./"), Just("/x//"), Just("x/y/")]
+    prop_oneof![
+        Just("/"),
+        Just("/x/"),
+        Just("/x/y/"),
+        Just("/.o/"),
+        Just("/x/./"),
+        Just("/x//"),
+        Just("x/y/"),
+    ]
 }
 
 proptest! {
