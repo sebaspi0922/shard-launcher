@@ -35,7 +35,10 @@ Los sellos marcan cuándo el dato llega al modelo de la UI, no cuándo se ve:
 fotograma (con el renderer por software es la primera vuelta del bucle tras
 `show`, no el pintado). `listed` (Mundos y Copias) sale con la lista ya aplicada al modelo y
 esas pestañas no tienen `loaded`; solo Contenido y Capturas lo tienen. Para
-«tiempo hasta verlo», cruzar el sello con el siguiente `SHARD_FRAME`.
+«tiempo hasta verlo», cruzar el sello con el siguiente `SHARD_FRAME`. En Wayland
+también vale el primer `wl_surface.attach` de `WAYLAND_DEBUG=1`: libwayland
+imprime el reloj real en µs módulo 2^32 como `[ms.µs]`, así que se pasa a ms
+desde `main()` con el `unix_us` de los sellos (`ms` y `unix_us` dan el inicio).
 
 `tools/medir-arranque.sh A=<binario> B=<binario> <salida> [corridas]` compara
 dos binarios (A/B intercalado) hasta `primer_frame`, es decir hasta `show` y no
