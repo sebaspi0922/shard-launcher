@@ -42,6 +42,9 @@ pub(crate) async fn read_instances(core: &Core, show_error: bool) {
     match core.list_instances().await {
         Ok(list) => {
             let conflicts = lcore::instance::case_conflicts(&list);
+            // Las miniaturas de capturas de instancias borradas (desde la CLI) sobran.
+            let (paths, ids) = (core.paths().clone(), list.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+            tokio::task::spawn_blocking(move || crate::screenshots::ThumbCache::forget_orphans(&paths, &ids));
             let list: Vec<Record> = list.into_iter().map(Record::from).collect();
             post(move |c| c.set_instances_read(seq, list, conflicts));
         }

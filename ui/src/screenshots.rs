@@ -693,6 +693,23 @@ impl ThumbCache {
             let _ = fs::remove_dir_all(dir);
         }
     }
+
+    /// Borra las carpetas de miniaturas de instancias que ya no existen: las
+    /// que no están en `ids` (las instancias listadas). Una instancia borrada
+    /// desde la CLI no pasa por `forget_instance`. Las de la papelera tampoco
+    /// se guardan: al mandarlas allí ya se borraron y, si se restauran, se
+    /// rehacen. Solo mira carpetas; no toca nada si no puede leer `thumbs`.
+    pub fn forget_orphans(paths: &lcore::paths::Paths, ids: &[String]) {
+        let Ok(rd) = fs::read_dir(paths.root().join("cache").join("thumbs")) else { return };
+        for e in rd.flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
+            if t.is_dir() && !ids.contains(&name) {
+                let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = fs::remove_dir_all(e.path());
+            }
+        }
+    }
 }
 
 /// Lo que falta por guardar de una miniatura recién decodificada: la captura,
