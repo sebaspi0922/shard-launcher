@@ -33,7 +33,9 @@ fn jar_de_la_version_vieja() -> Vec<u8> {
 
 /// Modrinth con Fabric API (que provee la dependencia) y su archivo; además,
 /// su versión vieja (`fa-0`), que solo se instala si se pide por id.
-async fn montar_modrinth(env: &Env) {
+/// Devuelve los bytes exactos que sirve para la dependencia: un jar nuevo
+/// llevaría otra hora en el zip y otro sha1.
+async fn montar_modrinth(env: &Env) -> Vec<u8> {
     let vieja = Cand {
         id: "fa-0",
         project: PROYECTO,
@@ -72,6 +74,7 @@ async fn montar_modrinth(env: &Env) {
         .await;
     mount_project(&env.server, PROYECTO, "mod").await;
     mount_file(&env.server, api.file, &jar).await;
+    jar
 }
 
 /// Instancia con un mod que pide la dependencia.
@@ -235,10 +238,10 @@ fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
         .enable_all()
         .build()
         .unwrap();
-    let env = rt.block_on(async {
+    let (env, jar) = rt.block_on(async {
         let env = env().await;
-        montar_modrinth(&env).await;
-        env
+        let jar = montar_modrinth(&env).await;
+        (env, jar)
     });
     let estrategia = prop_oneof![
         Just(Escenario::Activa),
@@ -270,14 +273,17 @@ fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
                         instalar_version_vieja(&env, &inst, false).await;
                     }
                     Escenario::SinProcedencia => {
-                        std::fs::write(
-                            mods.join("fabric-api.jar.disabled"),
-                            jar_de_la_dependencia(),
-                        )
-                        .unwrap();
+                        // Los mismos bytes que sirve Modrinth, no un jar nuevo.
+                        std::fs::write(mods.join("fabric-api.jar.disabled"), &jar).unwrap();
                     }
                 }
                 let resultado = aplicar(&env, &inst).await;
+                if matches!(escenario, Escenario::SinProcedencia) {
+                    // El archivo idéntico se reactiva: no puede ser un fallo.
+                    prop_assert!(resultado.is_ok(), "{resultado:?}");
+                    prop_assert!(mods.join("fabric-api.jar").is_file());
+                    prop_assert!(!mods.join("fabric-api.jar.disabled").exists());
+                }
                 if let Ok(msg) = &resultado {
                     let informe = env.core.diagnose(&inst.id).await.unwrap();
                     prop_assert!(
