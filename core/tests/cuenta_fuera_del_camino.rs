@@ -513,7 +513,9 @@ impl Respond for Sello {
 }
 
 /// Lo que tarda el servidor en contestar `validate`; el test no la espera entera.
-const ESPERA_VALIDATE: Duration = Duration::from_secs(4);
+/// Es lo bastante larga para que el orden (el cliente se pide antes de que
+/// `validate` conteste) no dependa de lo cargada que vaya la máquina.
+const ESPERA_VALIDATE: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn la_sesion_y_la_instalacion_corren_a_la_vez() {
@@ -579,9 +581,78 @@ async fn la_sesion_y_la_instalacion_corren_a_la_vez() {
     let validate = validate.lock().unwrap().expect("preguntó por la sesión");
     let cliente = cliente.lock().unwrap().expect("bajó el cliente");
     assert!(
-        cliente.saturating_duration_since(validate) < ESPERA_VALIDATE / 2,
+        cliente.saturating_duration_since(validate) < ESPERA_VALIDATE,
         "el cliente esperó a que terminara la sesión: {:?}",
         cliente.saturating_duration_since(validate)
+    );
+}
+
+/// Si la instalación falla mientras la sesión se renueva, la renovación no se
+/// corta a medias: el servidor ya invalidó el token viejo y el llavero tiene que
+/// quedarse con el nuevo.
+#[tokio::test]
+async fn si_la_instalacion_falla_la_sesion_renovada_se_guarda() {
+    let server = MockServer::start().await;
+    let uuid = uuid::Uuid::parse_str(UUID).unwrap();
+    let sesion = |token: &str| {
+        json!({
+            "accessToken": token,
+            "clientToken": "SHARD_CLIENT",
+            "selectedProfile": {"id": uuid, "name": "JugadorShard"},
+        })
+    };
+    Mock::given(method("POST"))
+        .and(path("/authserver/authenticate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sesion("T0")))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/authserver/validate"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    // El refresh tarda más que el cliente.jar en dar 404.
+    Mock::given(method("POST"))
+        .and(path("/authserver/refresh"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(sesion("T1"))
+                .set_delay(Duration::from_millis(800)),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/cliente.jar"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let env = Env::nuevo(&format!("{}/cliente.jar", server.uri()), false, false)
+        .await
+        .con_java(Path::new("java-de-prueba"))
+        .await;
+    env.core
+        .update_settings(|s| s.yggdrasil_base_url = Some(server.uri()))
+        .await
+        .unwrap();
+    let cuenta = env.core.add_shard_account("Steve", "clave").await.unwrap();
+
+    let err = env
+        .core
+        .prepare_launch(&env.instancia, &LaunchOptions::default())
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.kind(), "http_status", "{err}");
+    let guardado = env
+        .llavero
+        .dentro
+        .get("shard.yggdrasil", &cuenta.id)
+        .unwrap()
+        .expect("sesión en el llavero");
+    let guardado: serde_json::Value = serde_json::from_str(&guardado).unwrap();
+    assert_eq!(
+        guardado["credentials"]["accessToken"], "T1",
+        "el llavero se quedó con el token que el servidor ya invalidó: {guardado}"
     );
 }
 

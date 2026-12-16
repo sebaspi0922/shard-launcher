@@ -338,15 +338,38 @@ impl Core {
             Verify::Size
         };
         // Renovar la sesión (red, llavero) y dejar la versión lista no dependen
-        // entre sí; si falla la sesión, la instalación se cancela.
-        let ((session, yggdrasil_base), installed) = tokio::try_join!(
+        // entre sí; si falla la sesión, la instalación se cancela. Al revés no: una
+        // renovación a medias dejaría en el llavero el token que el servidor ya
+        // invalidó, así que corre en su propia tarea y se espera hasta el final.
+        let mut sesion = {
+            let core = self.clone();
+            let account = account.clone();
+            tokio::spawn(async move { core.open_session(&account, stored).await })
+        };
+        let mut sesion_terminada = false;
+        let instalada = tokio::try_join!(
             biased;
-            self.open_session(&account, stored),
+            async {
+                let resultado = (&mut sesion).await;
+                sesion_terminada = true;
+                match resultado {
+                    Ok(resultado) => resultado,
+                    Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+                    Err(_) => Err(Error::InvalidInput(
+                        "la renovación de la sesión se interrumpió".into(),
+                    )),
+                }
+            },
             async {
                 let version_id = self.prepare_loader(&instance.game).await?;
                 self.install_version(&version_id, verify).await
             }
-        )?;
+        );
+        if !sesion_terminada {
+            // Falló la instalación con la sesión a medias: que termine y guarde.
+            let _ = sesion.await;
+        }
+        let ((session, yggdrasil_base), installed) = instalada?;
 
         let game_dir = self.instance_game_dir(&instance.id)?;
         tokio::fs::create_dir_all(&game_dir)
