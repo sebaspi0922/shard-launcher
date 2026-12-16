@@ -59,6 +59,7 @@ fn doctor_y_biseccion_dan_el_nombre_de_disabled_path() {
                         mc: "1.21.1".into(),
                         loader: LoaderKind::Fabric,
                         loader_version: None,
+                        extra: Default::default(),
                     },
                 })
                 .await

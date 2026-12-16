@@ -644,7 +644,7 @@ proptest! {
         name in weird(),
         activa in prop::option::of(weird()),
     ) {
-        let core = lcore::auth::Account { id: id.clone(), name, kind, skin_url: None, added_at: 0, last_used: None };
+        let core = lcore::auth::Account { id: id.clone(), name, kind, skin_url: None, added_at: 0, last_used: None, extra: Default::default() };
         let a = Account::from_core(&core, activa.as_deref());
         prop_assert_eq!(a.unavailable, kind == lcore::auth::AccountKind::Shard);
         prop_assert_eq!(a.microsoft, kind == lcore::auth::AccountKind::Msa);

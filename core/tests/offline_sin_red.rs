@@ -100,6 +100,7 @@ async fn cuenta_msa(core: &Core) {
             skin_url: None,
             added_at: 1,
             last_used: None,
+            extra: Default::default(),
         }],
     });
     tokio::fs::write(core.paths().accounts_file(), file.to_string())
@@ -218,6 +219,7 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
                 mc: "1.21.1".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
@@ -264,6 +266,7 @@ async fn escenario(proxy_hits: &Arc<AtomicUsize>) {
                 mc: "1.21.1".into(),
                 loader: LoaderKind::Fabric,
                 loader_version: Some("0.16.0".into()),
+                extra: Default::default(),
             })
             .await
             .map(drop),

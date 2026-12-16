@@ -115,6 +115,7 @@ fn game() -> impl Strategy<Value = GameVersion> {
             mc,
             loader,
             loader_version,
+            extra: Default::default(),
         });
     // NeoForge con la compilación de una Minecraft de prefijo parecido.
     let parecida =
@@ -122,6 +123,7 @@ fn game() -> impl Strategy<Value = GameVersion> {
             mc: a.into(),
             loader: LoaderKind::NeoForge,
             loader_version: Some(format!("{}{n}", prefijo(b))),
+            extra: Default::default(),
         });
     // Forge con una versión de la lista en caché, de su mc o de otra.
     let forja = (
@@ -132,6 +134,7 @@ fn game() -> impl Strategy<Value = GameVersion> {
             mc: a.split_once('-').unwrap().0.into(),
             loader: LoaderKind::Forge,
             loader_version: Some(b.split_once('-').unwrap().1.into()),
+            extra: Default::default(),
         });
     prop_oneof![3 => libre, 1 => parecida, 1 => forja]
 }
@@ -231,6 +234,7 @@ fn neoforge(mc: &str, v: &str) -> GameVersion {
         mc: mc.into(),
         loader: LoaderKind::NeoForge,
         loader_version: Some(v.into()),
+        extra: Default::default(),
     }
 }
 
@@ -261,6 +265,7 @@ async fn cambiar_mc_sin_cambiar_la_version_del_loader_se_rechaza() {
         mc: "1.21.4".into(),
         loader: LoaderKind::NeoForge,
         loader_version: None,
+        extra: Default::default(),
     };
     let i = aplicar(&core, &i.id, Cambio::Juego(g)).await.unwrap();
     assert_eq!(i.game.loader_version, None);
@@ -289,6 +294,7 @@ async fn crear_con_version_de_otro_minecraft_se_rechaza() {
                 mc: "1.21.1".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: Some("21.1.77".into()),
+                extra: Default::default(),
             },
         })
         .await
@@ -324,6 +330,7 @@ fn juego(mc: &str, loader: LoaderKind, v: &str) -> GameVersion {
         mc: mc.into(),
         loader,
         loader_version: Some(v.into()),
+        extra: Default::default(),
     }
 }
 
@@ -428,6 +435,7 @@ async fn un_perfil_que_hereda_de_otra_mc_da_aviso_al_lanzar() {
         mc: "1.21.4".into(),
         loader: LoaderKind::Vanilla,
         loader_version: None,
+        extra: Default::default(),
     };
     assert_eq!(core.aviso_de_herencia(&vanilla, id).await, None);
 }

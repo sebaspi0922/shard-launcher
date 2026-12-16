@@ -68,6 +68,7 @@ async fn instance(env: &Env, mc: &str, loader: LoaderKind) -> Instance {
                 mc: mc.into(),
                 loader,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
@@ -2178,6 +2179,7 @@ async fn red_real_instala_fabric_api() {
                 mc: "1.21.1".into(),
                 loader: LoaderKind::Fabric,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await

@@ -2109,6 +2109,7 @@ mod tests {
                     mc: "1.21".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await
@@ -2136,6 +2137,7 @@ mod tests {
                 auto: true,
                 interval_hours: None,
                 max_count: Some(2),
+                extra: Default::default(),
             },
         )
         .await
@@ -2229,7 +2231,8 @@ mod tests {
                 BackupSettings {
                     auto: true,
                     interval_hours: Some(0),
-                    max_count: None
+                    max_count: None,
+                    extra: Default::default(),
                 }
             )
             .await
@@ -2271,6 +2274,7 @@ mod tests {
                     mc: "1.21".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await
@@ -2285,6 +2289,7 @@ mod tests {
                     auto: true,
                     interval_hours: Some(6),
                     max_count: None,
+                    extra: Default::default(),
                 },
             )
             .await

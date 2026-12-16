@@ -38,6 +38,7 @@ async fn abrir(dir: &Path, max_count: Option<u32>) -> (Core, String) {
                 mc: "1.21".into(),
                 loader: LoaderKind::Vanilla,
                 loader_version: None,
+                extra: Default::default(),
             },
         })
         .await
@@ -49,6 +50,7 @@ async fn abrir(dir: &Path, max_count: Option<u32>) -> (Core, String) {
             auto: true,
             interval_hours: Some(1),
             max_count,
+            extra: Default::default(),
         },
     )
     .await

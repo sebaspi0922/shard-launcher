@@ -314,6 +314,7 @@ async fn dejar_todo_local_para_preparar(core: &Core, dir: &Path) {
         skin_url: None,
         added_at: 1,
         last_used: None,
+        extra: Default::default(),
     };
     let file = serde_json::json!({"schema": 1, "active": account.id, "accounts": [account]});
     std::fs::write(core.paths().accounts_file(), file.to_string()).unwrap();
@@ -473,6 +474,7 @@ async fn instancia_horizon_sin_build_instalada_se_rechaza() {
                 mc: "26.3".into(),
                 loader: LoaderKind::Horizon,
                 loader_version: Some("nightly-no-existe".into()),
+                extra: Default::default(),
             },
         })
         .await
@@ -509,6 +511,7 @@ async fn instancia_horizon_siempre_con_la_mc_de_su_build() {
             mc: mc.into(),
             loader: LoaderKind::Horizon,
             loader_version: Some(build.tag.clone()),
+            extra: Default::default(),
         },
     };
     let err = core.create_instance(nueva("1.8.9")).await.unwrap_err();

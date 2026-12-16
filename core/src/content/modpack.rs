@@ -219,11 +219,13 @@ fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
             mc,
             loader,
             loader_version: Some(version),
+            extra: Default::default(),
         },
         None => GameVersion {
             mc,
             loader: LoaderKind::Vanilla,
             loader_version: None,
+            extra: Default::default(),
         },
     })
 }
@@ -855,6 +857,7 @@ impl Content {
             mc: manifest.minecraft.version.clone(),
             loader: loader.as_ref().map_or(LoaderKind::Vanilla, |(k, _)| *k),
             loader_version: loader.map(|(_, v)| v),
+            extra: Default::default(),
         };
         let overrides_dir = manifest
             .overrides

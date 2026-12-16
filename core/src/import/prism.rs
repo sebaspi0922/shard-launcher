@@ -280,6 +280,7 @@ fn game_from_components(components: &[Component]) -> Option<GameVersion> {
         mc,
         loader,
         loader_version,
+        extra: Default::default(),
     };
     // Un `mmc-pack.json` editado a mano puede juntar un loader y una Minecraft que no casan
     // (NeoForge 21.1.77 con 1.21.4): se descarta la versión del loader y queda la más reciente.
@@ -435,17 +436,20 @@ impl Core {
                 path: None,
                 memory_mb: info.memory_mb,
                 jvm_args: info.jvm_args.clone(),
+                extra: Default::default(),
             },
             window: WindowSettings {
                 width: info.width,
                 height: info.height,
                 fullscreen: false,
+                extra: Default::default(),
             },
             backups: BackupSettings::default(),
             dev_console: false,
             imported_from: Some(ImportedFrom {
                 kind: IMPORT_KIND.to_owned(),
                 original_id: iw.original_id.clone(),
+                extra: Default::default(),
             }),
             extra: Default::default(),
         };
@@ -656,6 +660,7 @@ mod no_pisa {
             mc: "1.21".into(),
             loader: LoaderKind::Vanilla,
             loader_version: None,
+            extra: Default::default(),
         }
     }
 

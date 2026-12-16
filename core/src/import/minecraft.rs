@@ -340,6 +340,7 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
         mc: mc.to_owned(),
         loader: LoaderKind::Custom,
         loader_version: Some(id.to_owned()),
+        extra: Default::default(),
     };
     for (prefix, loader) in [
         ("fabric-loader-", LoaderKind::Fabric),
@@ -355,6 +356,7 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
                     mc: mc.to_owned(),
                     loader,
                     loader_version: Some(version.to_owned()),
+                    extra: Default::default(),
                 };
             }
         }
@@ -368,6 +370,7 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
                 mc,
                 loader: LoaderKind::NeoForge,
                 loader_version: Some(version.to_owned()),
+                extra: Default::default(),
             },
             None => custom(id),
         };
@@ -384,6 +387,7 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
                 mc: inherits_from.unwrap_or(mc_in_id).to_owned(),
                 loader: LoaderKind::Forge,
                 loader_version: Some(version.to_owned()),
+                extra: Default::default(),
             };
         }
     }
@@ -393,6 +397,7 @@ pub fn infer_game(id: &str, inherits_from: Option<&str>) -> GameVersion {
             mc: id.to_owned(),
             loader: LoaderKind::Vanilla,
             loader_version: None,
+            extra: Default::default(),
         },
     }
 }
@@ -581,6 +586,7 @@ impl Core {
             imported_from: Some(ImportedFrom {
                 kind: IMPORT_KIND.to_owned(),
                 original_id: plan.source.display().to_string(),
+                extra: Default::default(),
             }),
             extra: Default::default(),
         };
@@ -710,6 +716,7 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
                     mc: wanted.to_owned(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 }
             }
         }
@@ -828,6 +835,7 @@ mod no_pisa {
                     mc: "1.21".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await
@@ -914,6 +922,7 @@ mod no_pisa {
                     mc: "1.21".into(),
                     loader: LoaderKind::Vanilla,
                     loader_version: None,
+                    extra: Default::default(),
                 },
             })
             .await

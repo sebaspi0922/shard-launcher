@@ -409,6 +409,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
             .loader_version
             .clone()
             .filter(|v| !v.is_empty() && loader != LoaderKind::Vanilla),
+        extra: Default::default(),
     };
     // Un loader de otra Minecraft (NeoForge 21.1.77 con 1.21.4) se descarta, como en Prism:
     // la instancia queda con la versión más reciente del loader.
@@ -427,21 +428,25 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
             path: None,
             memory_mb: raw.memory_mb,
             jvm_args: raw.jvm_args.as_deref().and_then(split_jvm_args),
+            extra: Default::default(),
         },
         window: WindowSettings {
             width: raw.resolution_width,
             height: raw.resolution_height,
             fullscreen: false,
+            extra: Default::default(),
         },
         backups: BackupSettings {
             auto: raw.backup_auto_enabled,
             interval_hours: raw.backup_interval_hours,
             max_count: raw.backup_max_count,
+            extra: Default::default(),
         },
         dev_console: raw.dev_mode,
         imported_from: Some(ImportedFrom {
             kind: IMPORT_KIND.to_owned(),
             original_id: original_id.to_owned(),
+            extra: Default::default(),
         }),
         extra: Default::default(),
     }
@@ -1470,6 +1475,7 @@ mod tests {
                     mc: mc.into(),
                     loader: LoaderKind::parse(loader).unwrap_or(LoaderKind::Vanilla),
                     loader_version: Some(version.into()),
+                    extra: Default::default(),
                 };
                 if !version.is_empty()
                     && original.loader != LoaderKind::Vanilla
@@ -1594,6 +1600,7 @@ mod no_pisa {
                             mc: "1.21".into(),
                             loader: LoaderKind::Vanilla,
                             loader_version: None,
+                            extra: Default::default(),
                         },
                     })
                     .await

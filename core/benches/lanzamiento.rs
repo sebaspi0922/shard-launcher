@@ -228,6 +228,7 @@ fn preparar(rt: &tokio::runtime::Runtime, java: &Path) -> Juego {
         skin_url: None,
         added_at: 1,
         last_used: None,
+        extra: Default::default(),
     });
     fs::write(
         core.paths().accounts_file(),
@@ -273,6 +274,7 @@ fn preparar(rt: &tokio::runtime::Runtime, java: &Path) -> Juego {
                     mc: MC.into(),
                     loader,
                     loader_version: version.map(str::to_owned),
+                    extra: Default::default(),
                 },
             }))
             .unwrap();
