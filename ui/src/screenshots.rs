@@ -216,6 +216,7 @@ impl Screenshots {
                 st.set_error("".into());
                 st.set_error_detail("".into());
                 *self.list.borrow_mut() = list;
+                self.follow_viewing(&st);
                 self.refresh();
             }
             Err(f) if self.list.borrow().is_empty() => {
@@ -315,11 +316,26 @@ impl Screenshots {
         }
     }
 
+    /// Tras cambiar la lista, el visor sigue en la captura que se ve (`viewing`):
+    /// su índice pasa a la nueva posición, o el visor se cierra si ya no está.
+    fn follow_viewing(&self, st: &ScreenshotsState<'_>) {
+        let Some(path) = self.viewing.borrow().clone() else { return };
+        let at = self.list.borrow().iter().position(|s| s.path == path);
+        match at {
+            Some(i) => st.set_viewer_index(i as i32),
+            None => {
+                *self.viewing.borrow_mut() = None;
+                st.set_viewer_open(false);
+                st.set_confirm_delete(false);
+            }
+        }
+    }
+
+    /// Borra la captura que se ve (`viewing`), no la que ocupe el índice del visor.
     fn delete(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
         let Some(id) = self.instance.borrow().clone() else { return };
-        let i = ui.global::<ScreenshotsState>().get_viewer_index();
-        let file = usize::try_from(i).ok().and_then(|i| self.list.borrow().get(i).map(|s| s.file.clone()));
+        let Some(path) = self.viewing.borrow().clone() else { return };
+        let file = self.list.borrow().iter().find(|s| s.path == path).map(|s| s.file.clone());
         if let Some(file) = file {
             self.actions.delete(&id, &file);
         }
@@ -348,6 +364,8 @@ impl Screenshots {
                 Some(next) => self.view(next as i32),
                 None => st.set_viewer_open(false),
             }
+        } else {
+            self.follow_viewing(&st);
         }
     }
 }
