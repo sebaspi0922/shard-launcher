@@ -6,9 +6,12 @@
 //! ve desde fuera: quien tenía abierto (o enlazado) el archivo viejo lo sigue
 //! viendo entero, porque el nuevo entra por rename y no se escribe encima.
 
+mod comun;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use comun::abrir_sin_red;
 use lcore::doctor::FixAction;
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::secrets::MemoryStore;
@@ -232,17 +235,6 @@ fn antiguo(path: &Path) {
         .unwrap();
 }
 
-async fn abrir(dir: &Path) -> Core {
-    Core::open(Options {
-        data_dir: Some(dir.to_path_buf()),
-        secrets: Some(Arc::new(MemoryStore::default())),
-        offline: true,
-        ..Options::default()
-    })
-    .await
-    .unwrap()
-}
-
 fn nueva(core_dir: &Path, rel: &str) -> PathBuf {
     let p = core_dir.join(rel);
     escribir(&p, "resto");
@@ -253,7 +245,7 @@ fn nueva(core_dir: &Path, rel: &str) -> PathBuf {
 #[ignore = "contraejemplo pendiente de decisión: abrir el Core no barre temporales viejos (backup-N.zip.part, *.part de descargas)"]
 async fn al_abrir_se_barren_los_temporales_viejos_y_no_los_recientes() {
     let tmp = tempfile::tempdir().unwrap();
-    drop(abrir(tmp.path()).await);
+    drop(abrir_sin_red(tmp.path()).await);
     let viejos = [
         "backups/a/backup-1.zip.part",
         "libraries/x/y.jar.deadbeef.part",
@@ -263,7 +255,7 @@ async fn al_abrir_se_barren_los_temporales_viejos_y_no_los_recientes() {
     }
     let reciente = nueva(tmp.path(), "backups/a/backup-2.zip.part");
 
-    drop(abrir(tmp.path()).await);
+    drop(abrir_sin_red(tmp.path()).await);
 
     for rel in viejos {
         assert!(!tmp.path().join(rel).exists(), "sigue {rel}");
@@ -275,7 +267,7 @@ async fn al_abrir_se_barren_los_temporales_viejos_y_no_los_recientes() {
 #[ignore = "contraejemplo pendiente de decisión: nada devuelve game.old-N a game/ tras un corte en la restauración"]
 async fn al_abrir_se_recupera_el_game_apartado_por_una_restauracion_cortada() {
     let tmp = tempfile::tempdir().unwrap();
-    let core = abrir(tmp.path()).await;
+    let core = abrir_sin_red(tmp.path()).await;
     let inst = core
         .create_instance(NewInstance {
             name: "Cortada".into(),
@@ -294,7 +286,7 @@ async fn al_abrir_se_recupera_el_game_apartado_por_una_restauracion_cortada() {
     std::fs::rename(dir.join("game"), dir.join("game.old-5")).unwrap();
     drop(core);
 
-    drop(abrir(tmp.path()).await);
+    drop(abrir_sin_red(tmp.path()).await);
 
     assert_eq!(
         std::fs::read_to_string(dir.join("game/saves/mundo/level.dat")).unwrap(),

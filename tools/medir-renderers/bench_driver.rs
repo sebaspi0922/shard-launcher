@@ -15,7 +15,10 @@
 //!   contenido va a Contenido y busca las 20 palabras de `CONSULTAS`
 //!             escribiendo en el campo (teclas de Slint).
 //!   skins     va a Skins y arrastra el visor 120 pasos cada 8 ms.
-//!   memoria   escenario fijo de uso con `SHARD_MEM` en cada punto.
+//!   memoria   escenario fijo de uso con `SHARD_MEM` en cada punto. Con
+//!             `SHARD_BENCH_PAGINAS=N` (por defecto 10) carga hasta la página N
+//!             de Contenido (con 1 o menos, solo la primera) y con
+//!             `SHARD_BENCH_30S=0` se salta los 30 s de reposo antes de `final`.
 //! Los guiones nuevos esperan hitos con los sellos de `shard_ui::timing`, así
 //! que exigen `SHARD_TIMING=1`. Con `SHARD_BENCH_MAX=1` maximiza la ventana.
 //! Posiciones en la ventana de 1120×640 por defecto: raíl a 76 px, elementos
@@ -83,6 +86,7 @@ enum Step {
     Open(String),
     Close,
     Tab(InstanceTab),
+    /// Simula llegar al final de la lista de Contenido (`ContentState.scrolled`).
     LoadMore,
     /// Texto con una pulsación por carácter; `Key::Backspace` entra por `Key`.
     Type(String),
@@ -217,15 +221,21 @@ fn script_memoria() -> Vec<Step> {
     use Step::*;
     let id = std::env::var("SHARD_BENCH_INSTANCIA").unwrap_or_else(|_| "pesada".into());
     let mem = |n: &str| Mem(n.into());
+    let paginas = std::env::var("SHARD_BENCH_PAGINAS").ok().and_then(|n| n.parse::<u32>().ok()).unwrap_or(10);
+    let reposo_final = std::env::var("SHARD_BENCH_30S").as_deref() != Ok("0");
     let mut s = vec![Until("ready", 30_000), Wait(10_000), mem("inicio_10s"), click(RAIL_INSTANCIAS), Wait(2000), mem("instancias")];
     s.extend([Mark, click(RAIL_CONTENIDO), UntilBusqueda(30_000), Wait(500), mem("contenido_p1")]);
-    for p in 2..=10 {
+    for p in 2..=paginas {
         s.extend([Mark, LoadMore, UntilBusqueda(30_000), Wait(300), mem(&format!("contenido_p{p}"))]);
     }
     s.extend([Mark, Open(id), Until("instancia_cargada", 30_000), Mark, Tab(InstanceTab::Screenshots)]);
     s.extend([Until("listed tab=capturas", 30_000), Until("loaded tab=capturas", 60_000), Wait(1000), mem("capturas")]);
     s.extend([Mark, Tab(InstanceTab::Worlds), Until("listed tab=mundos", 30_000), Wait(1000), mem("mundos")]);
-    s.extend([click(RAIL_INICIO), Wait(30_000), mem("final"), Quit]);
+    s.push(click(RAIL_INICIO));
+    if reposo_final {
+        s.push(Wait(30_000));
+    }
+    s.extend([mem("final"), Quit]);
     s
 }
 
@@ -411,7 +421,8 @@ fn run(w: slint::Weak<MainWindow>, steps: Rc<Vec<Step>>, mut i: usize, base: Rc<
             Step::Open(id) => shard_ui::instance::with(|d| d.open(&id, None)),
             Step::Close => ui.global::<InstanceState>().invoke_close(),
             Step::Tab(tab) => ui.global::<InstanceState>().invoke_select_tab(tab),
-            Step::LoadMore => ui.global::<ContentState>().invoke_load_more(),
+            // 0 px por debajo de lo visible (< `LOAD_MORE_PX`): pide la página siguiente.
+            Step::LoadMore => ui.global::<ContentState>().invoke_scrolled(0.0),
             Step::Type(text) => {
                 for c in text.chars() {
                     key_event(win, c.to_string().into());

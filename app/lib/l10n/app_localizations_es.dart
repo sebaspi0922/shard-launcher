@@ -771,7 +771,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String settingsAboutBody(Object version) {
-    return 'Launcher de Minecraft para uso personal. Núcleo $version.';
+    return 'Launcher de Minecraft rápido y de código abierto. Núcleo $version.';
   }
 
   @override

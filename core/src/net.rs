@@ -16,8 +16,12 @@ use crate::{Error, Result};
 pub const USER_AGENT: &str = concat!(
     "Shard/",
     env!("CARGO_PKG_VERSION"),
-    " (personal Minecraft launcher)"
+    " (fast, open-source Minecraft launcher)"
 );
+
+/// Lo máximo que se lee en memoria de una respuesta (JSON, texto, SHA-1…).
+/// Los archivos van a disco con `download`, que tiene su propio tope.
+pub(crate) const TOPE_CUERPO: u64 = 32 << 20;
 
 #[derive(Debug, Clone)]
 pub struct RetryPolicy {
@@ -119,7 +123,11 @@ impl Http {
         self
     }
 
-    /// El cliente HTTP; si aún no existe, se intenta crear.
+    /// El cliente HTTP; si aún no existe, se intenta crear. Con `offline` es
+    /// un cliente que no resuelve nombres y cuyo único camino es un proxy
+    /// inexistente: ni nombres ni IP literales llegan a conectar. También
+    /// sirve para el código de otros crates (SISU) que hace sus propias
+    /// peticiones.
     pub fn client(&self) -> Result<&reqwest::Client> {
         let perezoso = &*self.client;
         if let Some(c) = perezoso.cliente.get() {
@@ -138,7 +146,7 @@ impl Http {
         perezoso
             .construidos
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let c = build_client()?;
+        let c = build_client(self.offline)?;
         Ok(perezoso.cliente.get_or_init(|| c))
     }
 
@@ -160,14 +168,32 @@ impl Http {
         self.offline
     }
 
+    /// Un error de red cuando se trabaja sin red es, en realidad, `Offline`.
+    pub(crate) fn offline_error(&self, e: Error) -> Error {
+        match e {
+            Error::Network(ref n) if self.offline => Error::Offline {
+                url: n.url().map(ToString::to_string).unwrap_or_default(),
+            },
+            e => e,
+        }
+    }
+
     /// Envía la petición que construye `build`, reintentando errores de
     /// conexión, 429 y 5xx (no los de TLS ni certificados). Devuelve la última
-    /// respuesta sea cual sea su estado.
+    /// respuesta sea cual sea su estado. Con `offline` no sale nada: falla con
+    /// `Error::Offline`.
     pub async fn send(
         &self,
         build: impl Fn(&reqwest::Client) -> RequestBuilder,
     ) -> Result<Response> {
         let client = self.client()?;
+        if self.offline {
+            let url = build(client)
+                .build()
+                .map(|r| r.url().to_string())
+                .unwrap_or_default();
+            return Err(Error::Offline { url });
+        }
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -195,8 +221,7 @@ impl Http {
             return Err(Error::Offline { url: url.into() });
         }
         let resp = self.send(|c| c.get(url)).await?;
-        let resp = check_status(resp)?;
-        let text = resp.text().await?;
+        let text = leer_texto(check_status(resp)?).await?;
         serde_json::from_str(&text).map_err(|e| Error::json(url, e))
     }
 
@@ -278,7 +303,7 @@ impl Http {
         };
         let etag = header_string(&resp, header::ETAG);
         let last_modified = header_string(&resp, header::LAST_MODIFIED);
-        let body = resp.text().await?;
+        let body = leer_texto(resp).await?;
         let value = serde_json::from_str::<T>(&body).map_err(|e| Error::json(url, e))?;
         let entry = CacheEntry {
             url: url.into(),
@@ -349,18 +374,71 @@ impl Http {
     }
 }
 
-fn build_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
+    let builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(60))
-        .build()
+        .read_timeout(Duration::from_secs(60));
+    if offline {
+        // Ningún nombre se resuelve (`SinRed`) y todo el tráfico va a un proxy
+        // que tampoco se resuelve: así una IP literal no conecta directo, sino
+        // que falla al buscar el proxy. Sin raíces de certificados: no hay
+        // conexión que verificar y así no se leen del sistema (`send` lo crea
+        // solo para armar la URL del error).
+        return builder
+            .dns_resolver(SinRed)
+            .proxy(reqwest::Proxy::all("http://sin-red.invalid:1")?)
+            .tls_certs_only(Vec::new())
+            .build();
+    }
+    builder.redirect(politica_redirecciones()).build()
 }
 
-/// Errores que fallarían igual al repetir: TLS, certificados o el propio
-/// cliente (sin certificados del sistema no se puede crear).
+/// Como mucho tantas redirecciones seguidas por petición (las de reqwest).
+const MAX_REDIRECCIONES: usize = 10;
+
+/// Si se sigue una redirección a `siguiente`; `previas` son las URLs ya
+/// pedidas, la inicial incluida. Nunca de https a otro esquema: la regla
+/// «solo https» mira la URL inicial y un 302 a http se la saltaría. Cambiar
+/// de host sí se permite (GitHub redirige a objects.githubusercontent.com).
+pub(crate) fn redireccion_permitida(previas: &[reqwest::Url], siguiente: &reqwest::Url) -> bool {
+    let saltos = previas.len().saturating_sub(1);
+    let bajada = siguiente.scheme() != "https" && previas.iter().any(|u| u.scheme() == "https");
+    saltos < MAX_REDIRECCIONES && !bajada
+}
+
+/// Sigue las redirecciones que permite `redireccion_permitida`; las demás
+/// son un error (con `stop()` el 302 llegaría como si fuera la respuesta).
+fn politica_redirecciones() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|intento| {
+        if redireccion_permitida(intento.previous(), intento.url()) {
+            return intento.follow();
+        }
+        let motivo = if intento.previous().len() > MAX_REDIRECCIONES {
+            format!("más de {MAX_REDIRECCIONES} redirecciones seguidas")
+        } else {
+            format!("redirige de https a {}, que no es https", intento.url())
+        };
+        intento.error(motivo)
+    })
+}
+
+/// Resolutor de nombres que siempre falla (modo `--offline`).
+struct SinRed;
+
+impl reqwest::dns::Resolve for SinRed {
+    fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async { Err("sin red (--offline)".into()) })
+    }
+}
+
+/// Errores que fallarían igual al repetir: TLS, certificados, el propio
+/// cliente (sin certificados del sistema no se puede crear) o una
+/// redirección rechazada.
 pub(crate) fn is_permanent(e: &reqwest::Error) -> bool {
-    e.is_builder() || crate::error::classify_net(e).is_some_and(|c| c.is_permanent())
+    e.is_builder()
+        || e.is_redirect()
+        || crate::error::classify_net(e).is_some_and(|c| c.is_permanent())
 }
 
 fn is_retryable_error(e: &reqwest::Error) -> bool {
@@ -387,6 +465,41 @@ fn header_string(resp: &Response, name: header::HeaderName) -> Option<String> {
         .get(name)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
+}
+
+/// Lee el cuerpo de `resp` por trozos y corta en cuanto pasa de
+/// `TOPE_CUERPO`: un servidor roto o hostil que no acaba de mandar no llena
+/// la RAM. Un `content-length` que ya pasa del tope ni se empieza a leer.
+/// El error es `InvalidInput`: no se reintenta.
+pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
+    let demasiado = |resp: &Response| {
+        Error::InvalidInput(format!(
+            "la respuesta de {} pasa de {} MiB; se descarta",
+            resp.url(),
+            TOPE_CUERPO >> 20
+        ))
+    };
+    let anunciado = resp.content_length();
+    if anunciado.is_some_and(|n| n > TOPE_CUERPO) {
+        return Err(demasiado(&resp));
+    }
+    // El anunciado solo orienta la reserva; no se fía de él.
+    let mut cuerpo = Vec::with_capacity(anunciado.unwrap_or(0).min(1 << 20) as usize);
+    while let Some(trozo) = resp.chunk().await? {
+        if (cuerpo.len() + trozo.len()) as u64 > TOPE_CUERPO {
+            return Err(demasiado(&resp));
+        }
+        cuerpo.extend_from_slice(&trozo);
+    }
+    Ok(cuerpo)
+}
+
+/// Como `leer_cuerpo`, como texto UTF-8 (lo no válido se sustituye y un BOM
+/// inicial se quita, como hace `Response::text`).
+pub(crate) async fn leer_texto(resp: Response) -> Result<String> {
+    let cuerpo = leer_cuerpo(resp).await?;
+    let texto = String::from_utf8_lossy(&cuerpo);
+    Ok(texto.strip_prefix('\u{feff}').unwrap_or(&texto).to_owned())
 }
 
 /// Convierte un estado no exitoso en `Error::HttpStatus`.
@@ -673,6 +786,46 @@ mod tests {
             .await
             .unwrap();
         assert!(!http.client_built());
+    }
+
+    #[tokio::test]
+    async fn offline_no_envia_nada_ni_con_el_cliente_a_pelo() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let offline = Http::new(dir.path().into(), true);
+
+        let url = format!("{}/x", server.uri().replace("127.0.0.1", "localhost"));
+        let err = offline.send(|c| c.get(&url)).await.unwrap_err();
+        assert!(
+            matches!(&err, Error::Offline { url: u } if *u == url),
+            "{err:?}"
+        );
+
+        // El cliente que se entrega a otros crates tampoco conecta.
+        let err = offline
+            .client()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
+        assert!(matches!(
+            offline.offline_error(err.into()),
+            Error::Offline { .. }
+        ));
+
+        // Tampoco con una IP literal (no pasa por el resolutor de nombres).
+        let ip = format!("{}/x", server.uri());
+        assert!(ip.contains("127.0.0.1"), "{ip}");
+        let err = offline.client().unwrap().get(&ip).send().await.unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
+
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

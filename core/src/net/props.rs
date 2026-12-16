@@ -301,3 +301,164 @@ async fn cuerpo_en_cache(http: &Http, url: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(&texto).ok()?;
     v["body"].as_str().map(str::to_owned)
 }
+
+/// Una URL de http o https en uno de unos pocos hosts, para que se repitan.
+fn url_de_prueba() -> impl Strategy<Value = reqwest::Url> {
+    const HOSTS: &[&str] = &[
+        "github.com",
+        "objects.githubusercontent.com",
+        "api.modrinth.com",
+        "127.0.0.1:8080",
+    ];
+    (any::<bool>(), prop::sample::select(HOSTS), 0u8..3).prop_map(|(https, host, n)| {
+        let esquema = if https { "https" } else { "http" };
+        reqwest::Url::parse(&format!("{esquema}://{host}/r/{n}")).unwrap()
+    })
+}
+
+proptest! {
+    #![proptest_config(config(512))]
+
+    /// Se sigue la redirección si y solo si nada de lo pedido antes iba por
+    /// https y ahora se baja a http, y van menos de 10 saltos. El host da
+    /// igual. `previas` lleva la URL inicial, así que los saltos son uno menos.
+    #[test]
+    fn una_redireccion_nunca_baja_de_https(
+        previas in prop::collection::vec(url_de_prueba(), 1..=14),
+        siguiente in url_de_prueba(),
+    ) {
+        let saltos = previas.len() - 1;
+        let hubo_https = previas.iter().any(|u| u.scheme() == "https");
+        let baja = hubo_https && siguiente.scheme() == "http";
+        prop_assert_eq!(
+            redireccion_permitida(&previas, &siguiente),
+            !baja && saltos < 10,
+            "{:?} -> {}", previas.iter().map(|u| u.as_str()).collect::<Vec<_>>(), siguiente
+        );
+    }
+}
+
+/// Los casos que importan, a mano: GitHub sigue funcionando.
+#[test]
+fn redirecciones_de_github_y_bajadas_a_http() {
+    let u = |s: &str| reqwest::Url::parse(s).unwrap();
+    let github = [u("https://github.com/a/b/releases/download/v1/x.mrpack")];
+    let objetos = u("https://objects.githubusercontent.com/x");
+    assert!(redireccion_permitida(&github, &objetos));
+    let objetos_http = u("http://objects.githubusercontent.com/x");
+    assert!(!redireccion_permitida(&github, &objetos_http));
+    // Una vez en https, tampoco se vuelve a http más adelante.
+    let cadena = [
+        u("http://a.test/1"),
+        u("https://b.test/2"),
+        u("https://c.test/3"),
+    ];
+    assert!(!redireccion_permitida(&cadena, &u("http://d.test/4")));
+    assert!(redireccion_permitida(&cadena[..1], &u("https://b.test/2")));
+    // La inicial y 9 saltos: falta el décimo, que se sigue; el undécimo no.
+    let diez: Vec<_> = (0..10).map(|i| u(&format!("http://a.test/{i}"))).collect();
+    assert!(redireccion_permitida(&diez, &u("http://a.test/10")));
+    let once: Vec<_> = (0..11).map(|i| u(&format!("http://a.test/{i}"))).collect();
+    assert!(!redireccion_permitida(&once, &u("http://a.test/11")));
+}
+
+proptest! {
+    // Cada caso lee hasta unas decenas de MiB de loopback.
+    #![proptest_config(config(12))]
+
+    /// Un cuerpo sin fin (con o sin `content-length`, que miente o no) no
+    /// llena la RAM: leerlo como JSON (con y sin caché) o como SHA-1 de Maven
+    /// da un error de entrada no válida, no deja copia en caché y el
+    /// servidor no llega a mandar todo lo que tenía (con la lectura entera,
+    /// sí lo manda).
+    #[test]
+    fn un_cuerpo_sin_fin_no_se_lee_entero(
+        camino in 0u8..3,
+        anuncia in prop_oneof![Just(0u64), Just(TOPE_CUERPO + 1), Just(1u64 << 40), Just(u64::MAX / 2)],
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (err, servidos) = rt().block_on(async {
+            let srv = servidor().await;
+            let url = srv.url(&format!("/infinito/{anuncia}"));
+            let http = Http::new(dir.path().join("cache"), false).with_retry(politica(1));
+            let err = tokio::time::timeout(Duration::from_secs(20), async {
+                match camino {
+                    0 => http.get_json::<serde_json::Value>(&url).await.map(|_| ()),
+                    1 => http
+                        .get_json_cached::<serde_json::Value>(&url, Duration::ZERO)
+                        .await
+                        .map(|_| ()),
+                    _ => crate::download::maven_sha1(&http, &url).await.map(|_| ()),
+                }
+            })
+            .await
+            .expect("la lectura no terminó")
+            .unwrap_err();
+            http.esperar_escrituras().await;
+            (err, srv.max_servidos())
+        });
+        prop_assert_eq!(err.kind(), "invalid_input", "{}", err);
+        prop_assert!(
+            servidos < super::servidor::TOPE_INFINITO,
+            "el servidor mandó {servidos} bytes: se leyó el cuerpo entero"
+        );
+        prop_assert!(
+            std::fs::read_dir(dir.path().join("cache")).map_or(true, |mut d| d.next().is_none()),
+            "quedó algo en la caché"
+        );
+    }
+}
+
+/// En el borde: un JSON de justo `TOPE_CUERPO` bytes se lee y uno de un byte
+/// más no. Sin `content-length` (servidor a mano, `/relleno`), así que el
+/// corte lo decide la lectura por trozos; con `content-length` (wiremock), la
+/// cabecera ya basta para rechazar el de un byte más.
+#[test]
+fn el_tope_es_exacto() {
+    let dir = tempfile::tempdir().unwrap();
+    let (justo, pasado, pasado_anunciado) = rt().block_on(async {
+        let srv = servidor().await;
+        let http = Http::new(dir.path().join("cache"), false).with_retry(politica(1));
+        let justo = http
+            .get_json::<Vec<u32>>(&srv.url(&format!("/relleno/{TOPE_CUERPO}")))
+            .await;
+        let pasado = http
+            .get_json::<Vec<u32>>(&srv.url(&format!("/relleno/{}", TOPE_CUERPO + 1)))
+            .await;
+        let server = MockServer::start().await;
+        let mut v = vec![b' '; (TOPE_CUERPO + 1) as usize];
+        v[0] = b'[';
+        *v.last_mut().unwrap() = b']';
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(v))
+            .mount(&server)
+            .await;
+        let pasado_anunciado = http
+            .get_json::<Vec<u32>>(&format!("{}/x", server.uri()))
+            .await;
+        (justo, pasado, pasado_anunciado)
+    });
+    assert_eq!(justo.unwrap(), Vec::<u32>::new());
+    for err in [pasado.unwrap_err(), pasado_anunciado.unwrap_err()] {
+        assert_eq!(err.kind(), "invalid_input", "{err}");
+    }
+}
+
+/// Un JSON con BOM inicial se sigue leyendo (como antes con `Response::text`).
+#[test]
+fn un_json_con_bom_se_lee() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cuerpo = vec![0xEF, 0xBB, 0xBF];
+    cuerpo.extend_from_slice(b"[1,2]");
+    let v = rt().block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(cuerpo))
+            .mount(&server)
+            .await;
+        let http = Http::new(dir.path().join("cache"), false).with_retry(politica(1));
+        http.get_json::<Vec<u32>>(&format!("{}/x", server.uri()))
+            .await
+    });
+    assert_eq!(v.unwrap(), vec![1, 2]);
+}

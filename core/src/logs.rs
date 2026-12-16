@@ -1,6 +1,7 @@
 //! Salida de consola del juego: quita secuencias ANSI, detecta la ruta del
 //! crash report y lee el final de `latest.log` o del último crash report.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -34,6 +35,19 @@ re!(
 /// C1 suelto: el resultado nunca contiene secuencias de terminal.
 pub fn strip_ansi(s: &str) -> String {
     ANSI.replace_all(s, "").into_owned()
+}
+
+/// Texto de la red listo para imprimir en una terminal: quita las secuencias
+/// ESC, CSI y OSC completas y cualquier otro carácter de control (C0, DEL y
+/// C1) salvo `\n`. Sin controles devuelve el mismo texto, sin copiarlo.
+pub fn texto_seguro(s: &str) -> Cow<'_, str> {
+    let sobra = |c: char| c.is_control() && c != '\n';
+    if !s.contains(sobra) {
+        return Cow::Borrowed(s);
+    }
+    let mut limpio = strip_ansi(s);
+    limpio.retain(|c| !sobra(c));
+    Cow::Owned(limpio)
 }
 
 /// Ruta del crash report si la línea anuncia que se guardó uno.
@@ -218,6 +232,81 @@ mod tests {
                 prop_assume!(!s.contains('\x1b') && !s.chars().any(|c| ('\u{80}'..='\u{9f}').contains(&c)));
                 prop_assert_eq!(strip_ansi(&s), s);
             }
+        }
+    }
+
+    mod texto_seguro {
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::proptest_util::config;
+
+        fn sobra(c: char) -> bool {
+            c.is_control() && c != '\n'
+        }
+
+        /// Texto cualquiera con secuencias de terminal (completas, partidas y
+        /// de 8 bits) y otros controles metidos por medio.
+        fn entrada() -> impl Strategy<Value = String> {
+            let trozo = prop_oneof![
+                "\\PC{0,8}",
+                any::<String>(),
+                "[a-zA-Z0-9 ñ日🎮]{0,6}",
+                "\x1b\\][0-9]{1,3};[ -~]{0,8}(\x07|\x1b\\\\)",
+                "\x1b\\[[0-9;?]{0,6}[A-Za-z]",
+                "\x1b[()][0-9A-B]",
+                Just("\x1b]0;x".to_owned()),
+                Just("\x1b".to_owned()),
+                Just("\u{9b}2J".to_owned()),
+                Just("\u{9d}0;x\u{9c}".to_owned()),
+                Just("\r\x08\x7f\0\t\n".to_owned()),
+            ];
+            prop::collection::vec(trozo, 0..10).prop_map(|v| v.concat())
+        }
+
+        proptest! {
+            #![proptest_config(config(256))]
+
+            #[test]
+            fn no_queda_ningun_control(s in entrada()) {
+                let limpio = texto_seguro(&s);
+                prop_assert!(!limpio.chars().any(sobra), "queda un control: {limpio:?}");
+            }
+
+            #[test]
+            fn idempotente(s in entrada()) {
+                let una = texto_seguro(&s).into_owned();
+                prop_assert_eq!(texto_seguro(&una), Cow::Borrowed(una.as_str()));
+            }
+
+            #[test]
+            fn sin_controles_es_identico(s in "\\PC*", salto in any::<bool>()) {
+                let s = if salto { format!("{s}\n{s}") } else { s };
+                prop_assume!(!s.chars().any(sobra));
+                prop_assert_eq!(texto_seguro(&s), Cow::Borrowed(s.as_str()));
+            }
+
+            #[test]
+            fn quita_la_secuencia_completa(
+                a in "[a-z ñ]{0,8}",
+                b in "[a-z ñ]{0,8}",
+                carga in "[ -~]{0,16}",
+                fin in prop::sample::select(vec!["\x07", "\x1b\\"]),
+            ) {
+                // Título de ventana y portapapeles (OSC 0 y 52), borrado de
+                // pantalla (CSI) y color: no deja ni la carga.
+                let osc = format!("{a}\x1b]52;c;{carga}{fin}{b}");
+                prop_assert_eq!(texto_seguro(&osc), format!("{a}{b}"));
+                let csi = format!("{a}\x1b[2J\x1b[1;31m{b}");
+                prop_assert_eq!(texto_seguro(&csi), format!("{a}{b}"));
+            }
+        }
+
+        #[test]
+        fn conserva_texto_y_saltos_de_linea() {
+            let texto = "Mi servidor §a canción 日本語 🎮\nsegunda línea";
+            assert!(matches!(texto_seguro(texto), Cow::Borrowed(t) if t == texto));
+            assert_eq!(texto_seguro("a\r\nb\tc\x7fd"), "a\nbcd");
         }
     }
 

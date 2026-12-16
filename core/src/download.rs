@@ -77,6 +77,24 @@ pub async fn sha1_file(path: &Path) -> Result<String> {
     .await
 }
 
+/// SHA-1 que un Maven publica en `<url>.sha1`. Solo un 404 vale como «no hay
+/// hash» (`None`); cualquier otra cosa (5xx, 403, una página de error con 200,
+/// un texto que no es un SHA-1) es un error: no se puede decir que el archivo
+/// no tenga hash si la respuesta no lo asegura.
+pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
+    let sha_url = format!("{url}.sha1");
+    let resp = http.send(|c| c.get(&sha_url)).await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let text = crate::net::leer_texto(check_status(resp)?).await?;
+    text.split_whitespace()
+        .next()
+        .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .map(|h| Some(h.to_owned()))
+        .ok_or_else(|| Error::InvalidInput(format!("{sha_url}: la respuesta no es un SHA-1")))
+}
+
 /// Descarga un archivo verificando el hash al vuelo.
 pub async fn download_one(http: &Http, task: &DownloadTask) -> Result<()> {
     retrying(http, &task.url, || {
@@ -123,7 +141,9 @@ where
 }
 
 /// Baja `url` a un `.part` junto a `dest`, comprueba el hash (`expected`, en
-/// hexadecimal, si se conoce) y después el tamaño, y lo mueve a `dest`.
+/// hexadecimal, si se conoce) y después el tamaño, y lo mueve a `dest`. Si se
+/// conoce el tamaño, deja de leer en cuanto el cuerpo lo pasa (o lo anuncia más
+/// grande): un flujo sin fin no llena el disco.
 /// `progress(escritos, total)` se llama cada `PROGRESS_STEP` bytes y al acabar.
 async fn stream_to_part<D: Digest>(
     http: &Http,
@@ -144,6 +164,12 @@ async fn stream_to_part<D: Digest>(
 
     let resp = http.send(|c| c.get(url)).await?;
     let mut resp = check_status(resp)?;
+    if let Some(size) = size
+        && let Some(anunciado) = resp.content_length()
+        && anunciado > size
+    {
+        return Err(tamano_distinto(url, size, anunciado));
+    }
     let total = size.or(resp.content_length()).unwrap_or(0);
 
     // Sin `.await` entre el guardia y la creación: con `tokio::fs::File::create`
@@ -156,8 +182,13 @@ async fn stream_to_part<D: Digest>(
     let mut reported = 0u64;
     async {
         while let Some(chunk) = resp.chunk().await? {
-            hasher.update(&chunk);
             written += chunk.len() as u64;
+            if let Some(size) = size
+                && written > size
+            {
+                return Err(tamano_distinto(url, size, written));
+            }
+            hasher.update(&chunk);
             out.write_all(&chunk)
                 .await
                 .map_err(|e| Error::io(&part, e))?;
@@ -182,17 +213,21 @@ async fn stream_to_part<D: Digest>(
         if let Some(size) = size
             && written != size
         {
-            return Err(Error::HashMismatch {
-                url: url.to_owned(),
-                expected: format!("{size} bytes"),
-                actual: format!("{written} bytes"),
-            });
+            return Err(tamano_distinto(url, size, written));
         }
         tokio::fs::rename(&part, dest)
             .await
             .map_err(|e| Error::io(dest, e))
     }
     .await
+}
+
+fn tamano_distinto(url: &str, esperado: u64, recibido: u64) -> Error {
+    Error::HashMismatch {
+        url: url.to_owned(),
+        expected: format!("{esperado} bytes"),
+        actual: format!("{recibido} bytes"),
+    }
 }
 
 /// Errores que vale la pena repetir: de red (salvo TLS y certificados), 5xx y
@@ -420,12 +455,9 @@ mod props;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::sha1_hex;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn sha1_hex(data: &[u8]) -> String {
-        hex::encode(Sha1::digest(data))
-    }
 
     #[tokio::test]
     async fn descarga_verifica_y_salta_existentes() {

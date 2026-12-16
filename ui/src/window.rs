@@ -11,6 +11,40 @@ use crate::appearance::Appearance;
 use crate::backend::Backend;
 use crate::{MainWindow, ResizeEdge, ShardTray};
 
+/// Nombre de la ventana para el compositor (`app_id` en Wayland, `WM_CLASS` en
+/// X11), el `.desktop` del AppImage, el `Icon=` del autoarranque y el
+/// `CFBundleIdentifier` de macOS: todos deben ser este.
+pub const APP_ID: &str = "dev.shard.Shard";
+
+/// ¿Arranca con la ventana oculta en la bandeja? Con `--background`, sin el
+/// asistente de primer arranque pendiente y solo si hay bandeja (si no, no
+/// habría forma de volver). `tray` solo se consulta cuando hace falta: en
+/// Linux es una llamada al bus de sesión.
+pub fn start_hidden(background: bool, first_run: bool, tray: impl FnOnce() -> bool) -> bool {
+    background && !first_run && tray()
+}
+
+/// Lo que `pause_background` hace con un evento de winit: `Focused` y
+/// `Occluded` van al fondo animado; el resto no lo toca. En macOS el valor
+/// de `Focused` puede mentir (winit#4371): manda lo que dice la ventana
+/// (`has_focus`, que solo se consulta ahí y solo con `Focused`), y si no
+/// contesta, el del evento. Slint pregunta igual.
+pub fn apply_window_event(
+    a: &Rc<Appearance>,
+    ev: &slint::winit_030::winit::event::WindowEvent,
+    has_focus: impl FnOnce() -> Option<bool>,
+) {
+    use slint::winit_030::winit::event::WindowEvent as Ev;
+    match ev {
+        Ev::Focused(f) => {
+            let f = if cfg!(target_os = "macos") { has_focus().unwrap_or(*f) } else { *f };
+            a.set_focused(f);
+        }
+        Ev::Occluded(o) => a.set_occluded(*o),
+        _ => {}
+    }
+}
+
 /// Aviso al ocultarse en la bandeja (`false`) y al volver (`true`).
 type Shown = RefCell<Option<Box<dyn Fn(bool)>>>;
 
@@ -79,7 +113,6 @@ impl Shell {
     /// El fondo animado se queda quieto con la ventana oculta en la
     /// bandeja, sin foco (minimizada, detrás del juego) o tapada.
     pub fn pause_background(&self, appearance: &Rc<Appearance>) {
-        use slint::winit_030::winit::event::WindowEvent as Ev;
         use slint::winit_030::{EventResult, WinitWindowAccessor};
         let a = Rc::downgrade(appearance);
         self.on_shown(move |shown| {
@@ -91,16 +124,7 @@ impl Shell {
         let a = Rc::downgrade(appearance);
         ui.window().on_winit_window_event(move |w, ev| {
             if let Some(a) = a.upgrade() {
-                match ev {
-                    // En macOS el valor del evento puede mentir (winit#4371):
-                    // Slint pregunta a la ventana y aquí igual.
-                    Ev::Focused(f) => {
-                        let f = if cfg!(target_os = "macos") { w.with_winit_window(|w| w.has_focus()).unwrap_or(*f) } else { *f };
-                        a.set_focused(f);
-                    }
-                    Ev::Occluded(o) => a.set_occluded(*o),
-                    _ => {}
-                }
+                apply_window_event(&a, ev, || w.with_winit_window(|w| w.has_focus()));
             }
             EventResult::Propagate
         });
@@ -130,7 +154,13 @@ impl Shell {
         if remember {
             let behavior = if quit_app { CloseBehavior::Quit } else { CloseBehavior::Tray };
             self.close.set(behavior);
-            if let Some(b) = &self.backend {
+            // Con Ajustes cargado la elección pasa por su guardado: así se ve
+            // al momento y un guardado suyo en vuelo no la deshace.
+            let handled = Cell::new(false);
+            crate::settings::with(|s| handled.set(s.remember_close(behavior)));
+            if !handled.get()
+                && let Some(b) = &self.backend
+            {
                 let core = b.core.clone();
                 b.rt.spawn(async move {
                     if let Err(e) = core.update_settings(|s| s.close_behavior = behavior).await {

@@ -142,6 +142,121 @@ fn instance_create_valida_la_version_de_minecraft() {
 }
 
 #[test]
+fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let ver = |id: &str| {
+        let r = shard(data, &["instance", "show", id]);
+        assert_eq!(r.code, 0, "{}", r.stderr);
+        r.json["game"].clone()
+    };
+    let c = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Pack",
+            "--mc",
+            "1.21.1",
+            "--loader",
+            "neoforge",
+            "--loader-version",
+            "21.1.77",
+        ],
+    );
+    assert_eq!(c.code, 0, "{}", c.stderr);
+
+    // Otra mc con la versión de la anterior no vale: la CLI la suelta (la más reciente).
+    let r = shard(data, &["instance", "set", "pack", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(
+        ver("pack"),
+        json!({"mc": "1.21.4", "loader": "neoforge", "loader_version": null})
+    );
+
+    // Fijar una versión de esa mc sí se guarda; una de otra, no, y no cambia nada.
+    let r = shard(
+        data,
+        &["instance", "set", "pack", "loader-version", "21.4.9"],
+    );
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let r = shard(
+        data,
+        &["instance", "set", "pack", "loader-version", "21.1.77"],
+    );
+    assert_eq!(r.code, 2);
+    assert_eq!(r.json["error"], "invalid_input");
+    assert_eq!(ver("pack")["loader_version"], "21.4.9");
+
+    // Cambiar de loader también suelta la versión.
+    let r = shard(data, &["instance", "set", "pack", "loader", "fabric"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(
+        ver("pack"),
+        json!({"mc": "1.21.4", "loader": "fabric", "loader_version": null})
+    );
+    let r = shard(data, &["instance", "set", "pack", "loader", "vanilla"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("pack")["loader_version"], Value::Null);
+
+    // Horizon necesita una build: no se puede poner a mano.
+    let r = shard(data, &["instance", "set", "pack", "loader", "horizon"]);
+    assert_eq!(r.code, 2);
+    assert_eq!(r.json["error"], "invalid_input");
+    assert_eq!(ver("pack")["loader"], "vanilla");
+
+    // Forge: el núcleo no puede comprobar su versión sin la lista (red), así que el reset de
+    // la CLI es la única defensa: otra mc la suelta, la misma no.
+    let crear = |nombre: &str, loader: &str, version: &str| {
+        let c = shard(
+            data,
+            &[
+                "instance",
+                "create",
+                nombre,
+                "--mc",
+                "1.21.1",
+                "--loader",
+                loader,
+                "--loader-version",
+                version,
+            ],
+        );
+        assert_eq!(c.code, 0, "{}", c.stderr);
+    };
+    crear("Forja", "forge", "52.0.0");
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.1"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("forja")["loader_version"], "52.0.0");
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(
+        ver("forja"),
+        json!({"mc": "1.21.4", "loader": "forge", "loader_version": null})
+    );
+    let r = shard(
+        data,
+        &["instance", "set", "forja", "loader-version", "54.0.0"],
+    );
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    let r = shard(data, &["instance", "set", "forja", "mc", "1.21.4"]);
+    assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+    assert_eq!(ver("forja")["loader_version"], "54.0.0");
+
+    // Fabric y Quilt: su versión no depende de la mc, `set mc` la conserva.
+    for (nombre, loader) in [("Tela", "fabric"), ("Hilo", "quilt")] {
+        crear(nombre, loader, "0.16.1");
+        let id = nombre.to_lowercase();
+        let r = shard(data, &["instance", "set", &id, "mc", "1.21.4"]);
+        assert_eq!(r.code, 0, "{} {}", r.json, r.stderr);
+        assert_eq!(
+            ver(&id),
+            json!({"mc": "1.21.4", "loader": loader, "loader_version": "0.16.1"})
+        );
+    }
+}
+
+#[test]
 fn logs_muestra_el_final_y_avisa_si_no_hay() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
@@ -547,4 +662,74 @@ proptest! {
             }
         }
     }
+}
+
+/// `instance.json` hecho a mano en `instances/<carpeta>`; `false` si la carpeta ya existe
+/// (en un disco que no distingue mayúsculas, otra variante del nombre).
+fn instancia_a_mano(data: &Path, carpeta: &str) -> bool {
+    let dir = data.join("instances").join(carpeta);
+    if dir.exists() {
+        return false;
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let json = json!({"schema": 1, "id": carpeta, "name": carpeta,
+        "game": {"mc": "1.21.1", "loader": "vanilla"}, "created_at": 0});
+    std::fs::write(dir.join("instance.json"), json.to_string()).unwrap();
+    true
+}
+
+/// Crear una instancia cuyo id solo cambia en mayúsculas de otra es un error propio (código
+/// 7, con `existing`); si ya hay dos así en disco, `instance list` las da y avisa.
+#[test]
+fn ids_que_solo_cambian_en_mayusculas() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert!(instancia_a_mano(data, "Mundo"));
+    let r = shard(data, &["instance", "create", "mundo", "--mc", "1.21.1"]);
+    assert_eq!(r.code, 7, "{}", r.stderr);
+    assert_eq!(r.json["error"], "instance_id_case_conflict");
+    assert_eq!(r.json["existing"], "Mundo");
+    assert!(!data.join("instances/mundo-2").exists());
+
+    // Sin aviso mientras no hay dos.
+    let l = shard(data, &["instance", "list"]);
+    assert_eq!(l.code, 0, "{}", l.stderr);
+    assert!(!l.stderr.contains("warnings"), "{}", l.stderr);
+    if !instancia_a_mano(data, "mundo") {
+        return; // Disco que no distingue mayúsculas: no caben las dos.
+    }
+    let l = shard(data, &["instance", "list"]);
+    assert_eq!(l.code, 0, "{}", l.stderr);
+    assert_eq!(l.json.as_array().unwrap().len(), 2);
+    let linea = l.stderr.lines().find(|x| x.contains("warnings")).expect("aviso");
+    let avisos: Value = serde_json::from_str(linea).unwrap();
+    let aviso = avisos["warnings"][0].as_str().unwrap();
+    assert!(aviso.contains("Mundo, mundo"), "{aviso}");
+
+    // Con el log por defecto (sin RUST_LOG) el aviso sale una vez: en `--json` stderr es solo
+    // la línea `{"warnings": …}`, y en texto solo la línea `aviso: …`. Buscar por nombre
+    // (`find_instance` relee la lista) no avisa.
+    let stderr = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_shard"))
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--offline")
+            .args(args)
+            .env_remove("SHARD_DATA_DIR")
+            .env_remove("RUST_LOG")
+            .output()
+            .expect("arranca shard");
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        err.lines().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let json = stderr(&["--json", "instance", "list"]);
+    assert_eq!(json.len(), 1, "{json:?}");
+    let avisos: Value = serde_json::from_str(&json[0]).expect("stderr es JSON");
+    assert_eq!(avisos["warnings"].as_array().unwrap().len(), 1, "{json:?}");
+    let texto = stderr(&["instance", "list"]);
+    assert_eq!(texto.len(), 1, "{texto:?}");
+    assert!(texto[0].starts_with("aviso: ") && texto[0].contains("Mundo, mundo"), "{texto:?}");
+    let buscar = stderr(&["--json", "instance", "show", "Mund"]);
+    assert_eq!(buscar, Vec::<String>::new());
 }

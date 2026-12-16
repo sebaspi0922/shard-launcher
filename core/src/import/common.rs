@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::events::{Event, EventBus, ProgressUnit};
-use crate::instance::slugify;
+use crate::instance::{otra_con_mayusculas, slugify};
 use crate::launcher::Core;
 use crate::paths::Paths;
 use crate::{Error, Result};
@@ -222,12 +222,18 @@ pub(crate) fn alloc_id(
     reserved: &mut HashSet<String>,
 ) -> Result<String> {
     let base = slugify(base);
+    // Como al crear: si el id del nombre choca en mayúsculas con otro (`Survival` hecho a
+    // mano), error; un numerado que choca así se salta.
+    if let Some(existing) = otra_con_mayusculas(&paths.instances_dir(), &base)? {
+        return Err(Error::InstanceIdCaseConflict { id: base, existing });
+    }
     let mut candidate = base.clone();
     let mut n = 2;
     loop {
         let taken = reserved.contains(&candidate)
             || paths.instance_dir(&candidate)?.exists()
-            || paths.backups_dir().join(&candidate).exists();
+            || paths.backups_dir().join(&candidate).exists()
+            || otra_con_mayusculas(&paths.instances_dir(), &candidate)?.is_some();
         if !taken {
             reserved.insert(candidate.clone());
             return Ok(candidate);

@@ -72,15 +72,71 @@ pub struct Values {
     pub fullscreen: bool,
 }
 
+/// Campos de [`Values`] (los que escribe `Values::apply`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fields(u8);
+
+impl Fields {
+    pub const NONE: Self = Self(0);
+    pub const NAME: Self = Self(1);
+    pub const MEMORY: Self = Self(1 << 1);
+    pub const JVM_ARGS: Self = Self(1 << 2);
+    pub const WIDTH: Self = Self(1 << 3);
+    pub const HEIGHT: Self = Self(1 << 4);
+    pub const FULLSCREEN: Self = Self(1 << 5);
+    pub const ALL: Self = Self(0x3F);
+
+    /// ¿Incluye todos los campos de `other`?
+    pub fn has(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
 impl Values {
-    /// Lo que hace `update_instance_settings` del bridge.
-    pub fn apply(&self, i: &mut Instance) {
-        i.name = self.name.clone();
-        i.java.memory_mb = self.memory_mb;
-        i.java.jvm_args = self.jvm_args.clone();
-        i.window.width = self.width;
-        i.window.height = self.height;
-        i.window.fullscreen = self.fullscreen;
+    /// Lo que hace `update_instance_settings` del bridge, pero solo con los
+    /// campos de `fields`: lo demás se queda como esté en la instancia (el
+    /// Doctor, la CLI o el MCP pueden haberlo cambiado con el formulario
+    /// abierto).
+    pub fn apply(&self, i: &mut Instance, fields: Fields) {
+        if fields.has(Fields::NAME) {
+            i.name = self.name.clone();
+        }
+        if fields.has(Fields::MEMORY) {
+            i.java.memory_mb = self.memory_mb;
+        }
+        if fields.has(Fields::JVM_ARGS) {
+            i.java.jvm_args = self.jvm_args.clone();
+        }
+        if fields.has(Fields::WIDTH) {
+            i.window.width = self.width;
+        }
+        if fields.has(Fields::HEIGHT) {
+            i.window.height = self.height;
+        }
+        if fields.has(Fields::FULLSCREEN) {
+            i.window.fullscreen = self.fullscreen;
+        }
+    }
+
+    /// Los campos en que `self` difiere de `other`.
+    pub fn diff(&self, other: &Self) -> Fields {
+        let mut f = 0;
+        let mut set = |changed: bool, bit: Fields| {
+            if changed {
+                f |= bit.0;
+            }
+        };
+        set(self.name != other.name, Fields::NAME);
+        set(self.memory_mb != other.memory_mb, Fields::MEMORY);
+        set(self.jvm_args != other.jvm_args, Fields::JVM_ARGS);
+        set(self.width != other.width, Fields::WIDTH);
+        set(self.height != other.height, Fields::HEIGHT);
+        set(self.fullscreen != other.fullscreen, Fields::FULLSCREEN);
+        Fields(f)
     }
 }
 
@@ -110,15 +166,19 @@ impl Form {
         }
     }
 
-    /// `_dirty`: ¿lo que se guardaría difiere de la instancia?
+    /// `_dirty`: ¿hay algo que guardar? Lo mismo que [`Form::edited`], para
+    /// que la barra «Cambios sin guardar» y lo que se escribe nunca discrepen
+    /// (un `instance.json` sin normalizar no la deja encendida tras guardar).
     pub fn dirty(&self, base: &Instance) -> bool {
-        let v = self.values();
-        v.name != base.name
-            || v.memory_mb != base.java.memory_mb
-            || v.jvm_args != base.java.jvm_args
-            || v.width != base.window.width
-            || v.height != base.window.height
-            || v.fullscreen != base.window.fullscreen
+        !self.edited(base).is_empty()
+    }
+
+    /// Los campos que el usuario cambió desde que se abrió el formulario con
+    /// `base`: lo único que se escribe al guardar.
+    pub fn edited(&self, base: &Instance) -> Fields {
+        // El formulario recién cargado, sin tocar: la memoria global no
+        // influye (sin memoria propia el valor es `None` de todos modos).
+        self.values().diff(&Self::load(base, 0).values())
     }
 
     /// Se puede guardar (`_save` no hace nada con el nombre vacío).
@@ -131,8 +191,9 @@ impl Form {
 pub trait InstSettingsActions {
     /// Ajustes globales y RAM → [`InstSettings::globals_loaded`].
     fn load_globals(&self);
-    /// `update_instance` → [`InstSettings::saved`] (y recargar la lista).
-    fn save(&self, id: &str, values: &Values);
+    /// `update_instance` con solo los `fields` editados →
+    /// [`InstSettings::saved`] (y recargar la lista).
+    fn save(&self, id: &str, values: &Values, fields: Fields);
 }
 
 thread_local! {
@@ -319,8 +380,9 @@ impl InstSettings {
 
     fn save(&self) {
         let form = self.form.borrow().clone();
+        let base = self.base.borrow().clone();
         let id = current_detail().map(|d| d.instance.id);
-        let (Some(form), Some(id)) = (form, id) else { return };
+        let (Some(form), Some(base), Some(id)) = (form, base, id) else { return };
         if !form.can_save() || self.saving.get() {
             return;
         }
@@ -331,7 +393,7 @@ impl InstSettings {
             st.set_error_detail("".into());
         }
         self.refresh();
-        self.actions.save(&id, &form.values());
+        self.actions.save(&id, &form.values(), form.edited(&base));
     }
 
     /// Resultado de [`InstSettingsActions::save`]: el formulario pasa a ser
@@ -386,11 +448,11 @@ impl InstSettingsActions for CoreInstSettings {
         });
     }
 
-    fn save(&self, id: &str, values: &Values) {
+    fn save(&self, id: &str, values: &Values, fields: Fields) {
         let b = self.0.clone();
         let (id, values) = (id.to_owned(), values.clone());
         self.0.rt.spawn(async move {
-            let r = b.core.update_instance(&id, |i| values.apply(i)).await;
+            let r = b.core.update_instance(&id, |i| values.apply(i, fields)).await;
             if r.is_ok() {
                 // Nombre y ajustes nuevos en la lista y en la cabecera.
                 b.load();
@@ -407,7 +469,7 @@ impl InstSettingsActions for Recorder {
     fn load_globals(&self) {
         self.push("settings globals".into());
     }
-    fn save(&self, id: &str, v: &Values) {
+    fn save(&self, id: &str, v: &Values, _: Fields) {
         self.push(format!(
             "settings save {id} name={} memory={:?} jvm={:?} window={:?}x{:?} fullscreen={}",
             v.name, v.memory_mb, v.jvm_args, v.width, v.height, v.fullscreen
@@ -487,7 +549,7 @@ mod tests {
         f.width = "".into();
         f.fullscreen = true;
         assert!(f.can_save());
-        f.values().apply(&mut i);
+        f.values().apply(&mut i, Fields::ALL);
         assert_eq!(i.name, "Nuevo");
         assert_eq!(i.java.memory_mb, None);
         assert_eq!(i.java.jvm_args, Some(vec!["-Xmx1G".to_owned()]));
@@ -495,5 +557,50 @@ mod tests {
         assert!(!f.dirty(&i));
         f.name = "   ".into();
         assert!(!f.can_save());
+    }
+
+    #[test]
+    fn instancia_sin_normalizar_no_cuenta_como_cambio() {
+        // Un instance.json escrito a mano: nombre con espacios y un argumento
+        // de la JVM con un espacio dentro.
+        let mut i = amigos();
+        i.name = "Survival con amigos ".into();
+        i.java.jvm_args = Some(vec!["-Dx=a b".to_owned()]);
+        let f = Form::load(&i, 4096);
+        assert!(!f.dirty(&i), "sin tocar nada no hay barra de cambios");
+        assert!(f.edited(&i).is_empty(), "y no se escribe nada");
+        // Editar un campo sí cuenta, y solo ese.
+        let mut g = f.clone();
+        g.fullscreen = true;
+        assert!(g.dirty(&i));
+        assert_eq!(g.edited(&i), Fields::FULLSCREEN);
+    }
+
+    #[test]
+    fn solo_se_escribe_lo_editado() {
+        let i = amigos();
+        let base = Form::load(&i, 4096);
+        assert!(base.edited(&i).is_empty());
+        // Lo que no cuenta como cambio tampoco se escribe.
+        let mut f = base.clone();
+        f.name = " Survival con amigos ".into();
+        f.height = "0900".into();
+        f.jvm = "  -XX:+UseG1GC -XX:MaxGCPauseMillis=50 ".into();
+        assert!(f.edited(&i).is_empty());
+        let mut f = base.clone();
+        f.name = "Otro".into();
+        f.fullscreen = true;
+        let campos = f.edited(&i);
+        assert_eq!(campos, Fields(Fields::NAME.0 | Fields::FULLSCREEN.0));
+        // Otro cambió memoria y ancho; al guardar solo el nombre y la pantalla
+        // completa se ven afectados.
+        let mut en_disco = i.clone();
+        en_disco.java.memory_mb = Some(2048);
+        en_disco.window.width = Some(1111);
+        f.values().apply(&mut en_disco, campos);
+        assert_eq!(en_disco.name, "Otro");
+        assert!(en_disco.window.fullscreen);
+        assert_eq!(en_disco.java.memory_mb, Some(2048));
+        assert_eq!(en_disco.window.width, Some(1111));
     }
 }

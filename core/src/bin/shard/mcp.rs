@@ -261,11 +261,29 @@ impl Shard {
 #[tool_router]
 impl Shard {
     #[tool(
-        description = "Lista las instancias de Minecraft (id, nombre, versión, loader, tiempo jugado).",
+        description = "Lista las instancias de Minecraft (id, nombre, versión, loader, tiempo jugado). \
+                       Si hay ids que solo difieren en mayúsculas, un segundo bloque trae \
+                       {\"warnings\": [...]}.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_instances(&self) -> ToolResult {
-        done(self.core.list_instances().await)
+        let list = match self.core.list_instances().await {
+            Ok(l) => l,
+            Err(e) => return fail(e.into()),
+        };
+        // La lista no cambia de forma: los avisos van en otro bloque, como la línea
+        // `{"warnings": [...]}` que la CLI escribe en stderr.
+        let warnings: Vec<String> = lcore::instance::case_conflicts(&list)
+            .iter()
+            .map(|ids| lcore::instance::case_conflict_warning(ids))
+            .collect();
+        let mut r = ok(&list)?;
+        if !warnings.is_empty() {
+            r.content.push(ContentBlock::text(
+                serde_json::json!({ "warnings": warnings }).to_string(),
+            ));
+        }
+        Ok(r)
     }
 
     #[tool(

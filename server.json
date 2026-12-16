@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.sebaspi0922/shard",
+  "title": "Shard",
+  "description": "Minecraft launcher (shardlauncher.com): diagnose mod crashes, manage instances, mods and modpacks.",
+  "websiteUrl": "https://shardlauncher.com",
+  "repository": {
+    "url": "https://github.com/sebaspi0922/shard-launcher",
+    "source": "github"
+  },
+  "version": "0.1.4",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/sebaspi0922/shard-launcher/releases/download/v0.1.4/shard-mcp-0.1.4-linux-x86_64.mcpb",
+      "version": "0.1.4",
+      "fileSha256": "3094a36f69bdc3675ff6d658e98b5ccc9f3266163de11a242698f8dad89d10cb",
+      "transport": { "type": "stdio" }
+    },
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/sebaspi0922/shard-launcher/releases/download/v0.1.4/shard-mcp-0.1.4-windows-x86_64.mcpb",
+      "version": "0.1.4",
+      "fileSha256": "041760898d19fde5e4994c4948147f63139a2ac2fdf8e3754acb928ae744f0b9",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

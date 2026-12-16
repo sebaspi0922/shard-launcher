@@ -652,7 +652,7 @@ async fn fetch_package(
             continue;
         }
         let resp = check_status(resp)?;
-        let text = resp.text().await?;
+        let text = crate::net::leer_texto(resp).await?;
         let assets: Vec<Asset> =
             serde_json::from_str(&text).map_err(|e| Error::json(url.as_str(), e))?;
         if let Some(asset) = assets.into_iter().next() {

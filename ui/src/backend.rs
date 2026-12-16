@@ -41,8 +41,9 @@ pub(crate) async fn read_instances(core: &Core, show_error: bool) {
     let seq = begin_read();
     match core.list_instances().await {
         Ok(list) => {
+            let conflicts = lcore::instance::case_conflicts(&list);
             let list: Vec<Record> = list.into_iter().map(Record::from).collect();
-            post(move |c| c.set_instances_read(seq, list));
+            post(move |c| c.set_instances_read(seq, list, conflicts));
         }
         Err(e) if show_error => post(move |c| {
             let (msg, detail) = errors::describe(&c.lang(), &e);
@@ -124,7 +125,7 @@ impl Backend {
             let servers: Vec<Server> = list.into_iter().map(Server::from).collect();
             let addresses: Vec<String> = servers.iter().map(|s| s.address.clone()).collect();
             post(move |c| c.set_servers(servers));
-            ping(addresses).await;
+            ping(&core, addresses).await;
         });
     }
 
@@ -177,8 +178,17 @@ impl Backend {
     /// (`UpdateController._autoCheck`). Windows, macOS y el tar.gz no se
     /// sustituyen solos, pero avisan y enlazan la descarga.
     pub fn schedule_update_checks(&self) {
-        if PACKAGE_VERSION.is_empty() {
-            return;
+        self.programar_consultas(PACKAGE_VERSION, &Package::detect());
+    }
+
+    /// Decide y programa las consultas; devuelve si las programó. La puerta
+    /// solo cuenta la versión del paquete (vacía en las compilaciones
+    /// propias): el tipo de paquete no decide nada, tampoco `Unpackaged`.
+    /// Es lo único que mira `schedule_update_checks`, así la decisión vive en
+    /// un solo sitio y se puede probar con (versión, paquete).
+    pub fn programar_consultas(&self, version_del_paquete: &str, _paquete: &Package) -> bool {
+        if version_del_paquete.is_empty() {
+            return false;
         }
         let me = self.clone();
         self.rt.spawn(async move {
@@ -190,6 +200,7 @@ impl Backend {
                 tokio::time::sleep(UPDATE_INTERVAL).await;
             }
         });
+        true
     }
 
     pub async fn check_update(&self, manual: bool) {
@@ -232,6 +243,15 @@ impl Backend {
 fn send_logs(batches: Vec<console::Batch>) {
     for (game, lines) in batches {
         console::post(move |k| k.lines(game, lines));
+    }
+}
+
+/// Estado de cada dirección. Con el núcleo en `--offline`, `Core::ping_servers`
+/// no abre ningún socket y devuelve `Offline`: todas salen como «No responde».
+pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(String, Status)> {
+    match core.ping_servers(addresses).await {
+        Ok(list) => list.into_iter().map(|s| (s.address.clone(), Status::from(s))).collect(),
+        Err(_) => addresses.iter().map(|a| (a.clone(), Status::default())).collect(),
     }
 }
 
@@ -376,12 +396,11 @@ fn resync(live: &[lcore::launch::GameInfo]) {
 }
 
 /// Pide el estado de las direcciones y lo entrega a la UI.
-async fn ping(addresses: Vec<String>) {
+async fn ping(core: &lcore::Core, addresses: Vec<String>) {
     if addresses.is_empty() {
         return;
     }
-    let list = lcore::servers::ping_servers(&addresses).await;
-    let st: Vec<(String, Status)> = list.into_iter().map(|s| (s.address.clone(), Status::from(s))).collect();
+    let st = ping_statuses(core, &addresses).await;
     post(move |c| c.set_statuses(st));
 }
 
@@ -491,7 +510,7 @@ impl Actions for CoreActions {
                 Ok(l) => l.into_iter().map(|s| s.address).collect(),
                 Err(_) => vec![],
             };
-            ping(addresses).await;
+            ping(&b.core, addresses).await;
         });
     }
 }

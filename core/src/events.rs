@@ -5,6 +5,8 @@
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+use crate::Result;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -84,5 +86,88 @@ impl EventBus {
 impl Default for EventBus {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Cierra una tarea con progreso: todo `task_id` que emitió `Progress` termina
+/// con exactamente un `TaskFinished`, también si la operación falla o si se
+/// suelta el future a medias (la interfaz cancela). Quien abre la tarea crea la
+/// guardia y la cierra con [`TaskGuard::finish`]; si no llega a hacerlo, al
+/// soltarse emite `TaskFinished { ok: false }`.
+pub(crate) struct TaskGuard {
+    events: EventBus,
+    task_id: u64,
+    abierta: bool,
+}
+
+impl TaskGuard {
+    pub(crate) fn new(events: &EventBus, task_id: u64) -> Self {
+        Self {
+            events: events.clone(),
+            task_id,
+            abierta: true,
+        }
+    }
+
+    /// Cierra la tarea con el resultado de la operación.
+    pub(crate) fn finish<T>(mut self, result: &Result<T>) {
+        self.abierta = false;
+        self.events.emit(Event::TaskFinished {
+            task_id: self.task_id,
+            ok: result.is_ok(),
+            message: result.as_ref().err().map(ToString::to_string),
+        });
+    }
+}
+
+impl Drop for TaskGuard {
+    fn drop(&mut self) {
+        if self.abierta {
+            self.events.emit(Event::TaskFinished {
+                task_id: self.task_id,
+                ok: false,
+                message: None,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Error;
+
+    fn cierres(rx: &mut broadcast::Receiver<Event>) -> Vec<(u64, bool, Option<String>)> {
+        let mut v = Vec::new();
+        while let Ok(Event::TaskFinished {
+            task_id,
+            ok,
+            message,
+        }) = rx.try_recv()
+        {
+            v.push((task_id, ok, message));
+        }
+        v
+    }
+
+    #[test]
+    fn la_guardia_cierra_una_sola_vez_con_el_resultado() {
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+        TaskGuard::new(&bus, 1).finish(&Ok(()));
+        TaskGuard::new(&bus, 2).finish::<()>(&Err(Error::InvalidInput("roto".into())));
+        let cerradas = cierres(&mut rx);
+        assert_eq!(cerradas.len(), 2);
+        assert_eq!(cerradas[0], (1, true, None));
+        assert_eq!((cerradas[1].0, cerradas[1].1), (2, false));
+        assert!(cerradas[1].2.as_deref().unwrap().contains("roto"));
+    }
+
+    #[test]
+    fn la_guardia_sin_cerrar_emite_el_fallo_al_soltarse() {
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+        drop(TaskGuard::new(&bus, 7));
+        assert_eq!(cierres(&mut rx), vec![(7, false, None)]);
     }
 }

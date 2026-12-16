@@ -319,6 +319,8 @@ impl Core {
                 ))
             }
             FixAction::ClearWorldLocks => {
+                // Sin session.lock, Minecraft aborta el guardado del mundo abierto.
+                self.ensure_instance_stopped(instance_id).await?;
                 let saves = game_dir.join("saves");
                 let mut entries = match tokio::fs::read_dir(&saves).await {
                     Ok(e) => e,
@@ -469,6 +471,8 @@ impl Core {
                 msg
             }
             FixAction::ReinstallLoader => {
+                // Borrar el loader que el juego tiene cargado lo rompe en marcha.
+                self.ensure_instance_stopped(instance_id).await?;
                 let removed = match self.installed_loader_id(&instance.game).await {
                     Some(id) => {
                         let dir = self

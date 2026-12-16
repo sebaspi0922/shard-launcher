@@ -338,6 +338,7 @@ pub fn sample_versions(project: &str, mc: Option<&str>, loader: Option<&str>) ->
             release: (*rel).into(),
             date_published: format!("{}T00:00:00.000", dates[i]),
             file_url: Some(format!("https://cdn.modrinth.com/data/{project}/{v}.jar")),
+            file_sha1: None,
             file_size: 1_200_000 - i as u64 * 40_000,
         })
         .collect()
@@ -396,8 +397,11 @@ impl ContentActions for Recorder {
     fn pick_modpack(&self, _: &str) {
         self.push("pick-modpack".into());
     }
-    fn install_modpack(&self, source: &str, name: Option<&str>, attempt: u64) {
-        self.push(format!("modpack {source} {name:?} a{attempt}"));
+    fn install_modpack(&self, source: &str, sha1: Option<&str>, name: Option<&str>, attempt: u64) {
+        match sha1 {
+            Some(h) => self.push(format!("modpack {source} sha1={h} {name:?} a{attempt}")),
+            None => self.push(format!("modpack {source} {name:?} a{attempt}")),
+        }
     }
 }
 
@@ -457,7 +461,7 @@ impl crate::controller::Actions for Recorder {
 }
 // --- Ajustes (fase 5) ------------------------------------------------------
 
-use crate::settings::{Java, SettingsActions, Values};
+use crate::settings::{Fields, Java, SettingsActions, Values};
 
 /// RAM del equipo de ejemplo (`systemMemoryMb`).
 pub const TOTAL_MB: u64 = 16384;
@@ -512,8 +516,8 @@ impl SettingsActions for Recorder {
     fn load(&self, _: u64) {
         self.push("settings".into());
     }
-    fn save(&self, v: &Values, _: u64) {
-        self.push(format!("save {v:?}"));
+    fn save(&self, v: &Values, fields: Fields, _: u64) {
+        self.push(format!("save {v:?} {fields:?}"));
     }
     fn list_java(&self) {
         self.push("java".into());

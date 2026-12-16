@@ -79,6 +79,13 @@ pub fn click(e: &ElementHandle) {
     e.mock_single_click(PointerEventButton::Left);
 }
 
+/// Como [`click`], y deja pasar un [`settle`] (lo que hacían la mayoría de
+/// los `click` locales de los tests).
+pub fn click_y_settle(e: &ElementHandle) {
+    click(e);
+    settle();
+}
+
 /// Deja pasar 500 ms de reloj simulado (animaciones, avisos, temporizadores).
 pub fn settle() {
     i_slint_backend_testing::testing_backend::mock_elapsed_time(500);

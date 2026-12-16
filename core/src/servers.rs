@@ -118,6 +118,18 @@ impl Core {
         Ok(self.load_servers().await?.servers)
     }
 
+    /// Como [`ping_servers`], pero con el núcleo en `--offline` no abre ningún
+    /// socket: devuelve `Error::Offline` con la primera dirección. Es la forma
+    /// de consultar servidores para quien tenga un `Core` (CLI, UI, MCP).
+    pub async fn ping_servers(&self, addresses: &[String]) -> Result<Vec<ServerStatus>> {
+        if self.http().is_offline()
+            && let Some(first) = addresses.first()
+        {
+            return Err(Error::Offline { url: first.clone() });
+        }
+        Ok(ping_servers(addresses).await)
+    }
+
     pub async fn add_server(&self, new: NewServer) -> Result<Server> {
         let address = new.address.trim().to_owned();
         split_address(&address)?;
@@ -281,7 +293,9 @@ async fn read_servers_dat(path: &std::path::Path) -> Result<Vec<(String, String)
     })
 }
 
-fn parse_servers_dat(bytes: &[u8]) -> std::result::Result<Vec<(String, String)>, String> {
+pub(crate) fn parse_servers_dat(
+    bytes: &[u8],
+) -> std::result::Result<Vec<(String, String)>, String> {
     // Lo normal es NBT sin comprimir; por si acaso, se admite gzip.
     let unzipped;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
@@ -827,6 +841,7 @@ fn pick_srv(mut records: Vec<SrvRecord>) -> Option<(String, u16)> {
 
 /// Consulta varias direcciones a la vez (hasta 8 en paralelo). El resultado
 /// conserva el orden de entrada; una dirección mal escrita da `online: false`.
+/// No sabe de `--offline`: quien tenga un `Core` debe usar [`Core::ping_servers`].
 pub async fn ping_servers(addresses: &[String]) -> Vec<ServerStatus> {
     let gate = Arc::new(Semaphore::new(PING_CONCURRENCY));
     let mut tasks = tokio::task::JoinSet::new();
@@ -867,6 +882,7 @@ mod tests {
     use crate::Options;
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
     use crate::secrets::MemoryStore;
+    use crate::testutil::core;
 
     // -- VarInt -------------------------------------------------------------
 
@@ -1335,18 +1351,36 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
-    // -- Lista ----------------------------------------------------------------
+    #[tokio::test]
+    async fn core_con_offline_no_hace_ping() {
+        let fake = fake_server(Mode::Normal, status_json(), Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let direcciones = vec![fake.address.clone()];
 
-    async fn core(dir: &std::path::Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
+        // Control: sin `offline` el ping llega al servidor.
+        let online = Core::open(Options {
+            data_dir: Some(dir.path().join("online")),
             secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
+            offline: false,
             ..Options::default()
         })
         .await
-        .unwrap()
+        .unwrap();
+        let lista = online.ping_servers(&direcciones).await.unwrap();
+        assert!(lista[0].online);
+        assert_eq!(fake.connections.load(Ordering::SeqCst), 1);
+
+        let offline = core(&dir.path().join("offline")).await;
+        // Con `offline` ni siquiera se intenta resolver un nombre.
+        let con_nombre = vec![fake.address.clone(), "no.existe:25565".into()];
+        let err = offline.ping_servers(&con_nombre).await.unwrap_err();
+        assert_eq!(err.kind(), "offline");
+        assert_eq!(fake.connections.load(Ordering::SeqCst), 1, "con offline se abrió una conexión");
+        // Sin direcciones no hay nada que consultar.
+        assert!(offline.ping_servers(&[]).await.unwrap().is_empty());
     }
+
+    // -- Lista ----------------------------------------------------------------
 
     fn new(name: &str, address: &str) -> NewServer {
         NewServer {
@@ -1559,6 +1593,53 @@ mod tests {
         // NBT válido sin la lista: vacío.
         let empty = fastnbt::to_bytes(&json!({})).unwrap();
         assert!(parse_servers_dat(&empty).unwrap().is_empty());
+    }
+
+    /// Un gzip de pocos KB con millones de compuestos vacíos daba un
+    /// `Vec<DatServer>` de cientos de MB. Ahora es error, plano o comprimido.
+    #[test]
+    fn servers_dat_con_millones_de_compuestos_vacios_en_pocos_bytes() {
+        use crate::nbt::arbitrario::{gzip, servidores_vacios};
+        let plano = servidores_vacios(4_000_000);
+        let bomba = gzip(&plano);
+        assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
+        assert!(parse_servers_dat(&bomba).is_err());
+        assert!(parse_servers_dat(&plano).is_err());
+        // Con pocos servidores, el mismo archivo se lee (sin ip: ninguno vale).
+        assert!(
+            parse_servers_dat(&gzip(&servidores_vacios(1000)))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// Lo que pesa no es solo cuántos elementos trae: 2^19-1 compuestos de un
+    /// campo (unos 215 MB vivos) o de listas de un elemento cabían en pocos KB
+    /// de gzip y pasaban el tope de elementos. En un campo que se ignora o como
+    /// la propia lista `servers` es error; con menos, se lee.
+    #[test]
+    fn servers_dat_con_compuestos_o_listas_pequenos_en_pocos_bytes() {
+        use crate::nbt::arbitrario::{compuestos_de_un_campo, gzip, listas_de_un_elemento};
+        for forma in [compuestos_de_un_campo, listas_de_un_elemento] {
+            let plano = forma((1 << 19) - 1);
+            let bomba = gzip(&plano);
+            assert!(bomba.len() < 16 * 1024, "{} bytes", bomba.len());
+            assert!(parse_servers_dat(&bomba).is_err());
+            assert!(parse_servers_dat(&plano).is_err());
+            assert!(parse_servers_dat(&gzip(&forma(1000))).unwrap().is_empty());
+        }
+        // Los compuestos de un campo como la lista `servers` (de `DatServer`).
+        let como_servers = |n: usize| {
+            let mut b = compuestos_de_un_campo(n);
+            b.splice(3..7, [0x09, 0, 7, b's', b'e', b'r', b'v', b'e', b'r', b's']);
+            b
+        };
+        assert!(parse_servers_dat(&gzip(&como_servers((1 << 19) - 1))).is_err());
+        assert!(
+            parse_servers_dat(&gzip(&como_servers(1000)))
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 

@@ -1,6 +1,7 @@
 //! Propiedades del actualizador: solo se abren enlaces `https://` del
-//! manifiesto, cada paquete se reconoce por dónde está su ejecutable y cada
-//! paquete empaquetado tiene su clave de archivo en el manifiesto.
+//! manifiesto, cada paquete se reconoce por dónde está su ejecutable, cada
+//! paquete empaquetado tiene su clave de archivo en el manifiesto y las
+//! versiones se leen y se ordenan como (mayor, menor, parche, revisión).
 
 use proptest::prelude::*;
 
@@ -220,6 +221,115 @@ proptest! {
                 prop_assert!(k.starts_with(&format!("{os}-{arch}-")), "{other:?}: {k}");
                 prop_assert!(k.len() > os.len() + arch.len() + 2, "{k}");
             }
+        }
+    }
+}
+
+/// Cuatro números de versión: pequeños (para que choquen) y de todo el rango.
+fn numeros() -> impl Strategy<Value = [u64; 4]> {
+    let n = prop_oneof![0u64..4, 0u64..1000, any::<u64>()];
+    prop::array::uniform4(n)
+}
+
+/// La versión en texto: `a.b.c` o `a.b.c.rN`, con `v` delante, espacios y
+/// `+meta` detrás, como los que acepta `Version::parse`.
+fn escrita(
+    [a, b, c, r]: [u64; 4],
+    con_revision: bool,
+    uves: usize,
+    espacios: &str,
+    meta: Option<&str>,
+) -> String {
+    let mut s = format!("{}{a}.{b}.{c}", "v".repeat(uves));
+    if con_revision || r != 0 {
+        s.push_str(&format!(".r{r}"));
+    }
+    if let Some(m) = meta {
+        s.push('+');
+        s.push_str(m);
+    }
+    format!("{espacios}{s}{espacios}")
+}
+
+proptest! {
+    #![proptest_config(config(512))]
+
+    /// Una versión escrita de cualquiera de las formas válidas se lee con sus
+    /// cuatro números, y dos versiones se ordenan como sus tuplas
+    /// (mayor, menor, parche, revisión): es lo que decide si hay que
+    /// actualizar, así que un orden torcido sería una bajada de versión.
+    #[test]
+    fn la_version_se_lee_y_se_ordena_como_su_tupla(
+        a in numeros(),
+        b in numeros(),
+        rev_a in any::<bool>(),
+        rev_b in any::<bool>(),
+        uves in 0usize..3,
+        espacios in prop::sample::select(&["", " ", "\t", "\n"][..]),
+        meta in prop::option::of("[a-z0-9.]{0,6}"),
+    ) {
+        let sa = escrita(a, rev_a, uves, espacios, meta.as_deref());
+        let sb = escrita(b, rev_b, 0, "", None);
+        let (va, vb) = (Version::parse(&sa), Version::parse(&sb));
+        prop_assert_eq!(va, Some(Version(a)), "{:?}", sa);
+        prop_assert_eq!(vb, Some(Version(b)), "{:?}", sb);
+        let (va, vb) = (va.unwrap(), vb.unwrap());
+        prop_assert_eq!(va.cmp(&vb), a.cmp(&b), "{:?} contra {:?}", sa, sb);
+        prop_assert_eq!(va > vb, a > b);
+        prop_assert_eq!(va == vb, a == b);
+    }
+
+    /// Una versión de las que no existen (prerelease, partes de más o de
+    /// menos, revisión sin `r`, números que no caben) no se lee: nunca se
+    /// toma por otra.
+    #[test]
+    fn las_formas_raras_no_se_leen(
+        n in numeros(),
+        mala in prop::sample::select(&[
+            "{a}.{b}.{c}-beta",
+            "{a}.{b}.{c}-rc.1",
+            "{a}.{b}.{c}.{r}",
+            "{a}.{b}.{c}.r",
+            "{a}.{b}.{c}.rx",
+            "{a}.{b}.{c}.r{r}.{r}",
+            "{a}.{b}.{c}.r-{r}",
+            "{a}.{b}",
+            "{a}",
+            "{a}.{b}.",
+            "{a}..{c}",
+            ".{b}.{c}",
+            "-{a}.{b}.{c}",
+            "{a}.{b}.{c}.r{r}\0",
+            "{a}.{b} .{c}",
+            "x{a}.{b}.{c}",
+            "V{a}.{b}.{c}",
+            "{a}.{b}.99999999999999999999",
+            "",
+            "v",
+            "+",
+        ][..]),
+    ) {
+        let s = mala
+            .replace("{a}", &n[0].to_string())
+            .replace("{b}", &n[1].to_string())
+            .replace("{c}", &n[2].to_string())
+            .replace("{r}", &n[3].to_string());
+        prop_assert_eq!(Version::parse(&s), None, "{:?}", s);
+    }
+
+    /// Con cualquier texto, `parse` no entra en pánico y lo que lee sale
+    /// igual al escribirlo en su forma canónica y volver a leerlo.
+    #[test]
+    fn cualquier_texto_no_rompe_la_lectura(
+        s in prop_oneof![
+            crate::proptest_util::weird_string(),
+            "[0-9a-zv.+\\- \n]{0,14}",
+        ],
+    ) {
+        if let Some(v @ Version([a, b, c, r])) = Version::parse(&s) {
+            let canonica = format!("{a}.{b}.{c}.r{r}");
+            prop_assert_eq!(Version::parse(&canonica), Some(v), "{:?}", s);
+            prop_assert!(!s.trim().contains('-') || s.contains('+'), "{:?}", s);
         }
     }
 }

@@ -10,6 +10,7 @@
 
 mod comun;
 use comun::*;
+use comun::click_y_settle as click;
 
 use std::rc::Rc;
 
@@ -23,7 +24,7 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::trash::Trash;
 use shard_ui::{ChangeVersionState, CreateInstanceState, InstanceTab, MainWindow, Route, SelectMenu, TrashState};
-use slint::platform::{Key, PointerEventButton};
+use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 
 struct App {
@@ -53,11 +54,6 @@ fn app(lang: &str) -> App {
     ui.show().unwrap();
     settle();
     App { ui, ctl, detail, create, change, trash, rec }
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
-    settle();
 }
 
 fn erase(ui: &MainWindow, n: usize) {

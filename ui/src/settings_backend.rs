@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::backend::Backend;
 use crate::errors::Failure;
-use crate::settings::{self, Java, SettingsActions, Values};
+use crate::settings::{self, Fields, Java, SettingsActions, Values};
 
 /// Extensiones de fondo admitidas y tamaño máximo (como el bridge).
 const BACKGROUND_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
@@ -21,9 +21,10 @@ pub struct CoreSettings {
     pub backend: Backend,
     pub lang: String,
     /// Guardados de uno en uno, siempre con los últimos valores: así una
-    /// escritura vieja no puede terminar después de una nueva.
+    /// escritura vieja no puede terminar después de una nueva. Las lecturas
+    /// también esperan su turno.
     writer: Arc<tokio::sync::Mutex<()>>,
-    pending: Arc<Mutex<Option<(u64, Values)>>>,
+    pending: Arc<Mutex<Option<(u64, Values, Fields)>>>,
 }
 
 impl CoreSettings {
@@ -79,15 +80,26 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
     Ok(dest)
 }
 
+/// Ejecutable como va en el valor del registro de Windows: una ruta con
+/// espacios (`C:\Program Files\…`) entre comillas; si no, partiría en dos.
+pub fn registry_exe(exe: &str) -> String {
+    if exe.contains(' ') { format!("\"{exe}\"") } else { exe.to_owned() }
+}
+
 /// Autoarranque con la sesión en Windows (registro) y macOS (LaunchAgent), con
 /// `--background`. En Linux lo lleva `autostart_linux` (directorio XDG,
 /// `Exec` escapado e `Icon=`).
 #[cfg(not(target_os = "linux"))]
 fn autostart() -> Result<auto_launch::AutoLaunch, String> {
-    let path = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
-    // Valor del registro de Windows (`ruta args`): una ruta con espacios
-    // (C:\Program Files\…) va entre comillas.
-    let path = if cfg!(windows) && path.contains(' ') { format!("\"{path}\"") } else { path };
+    autostart_for(&std::env::current_exe().map_err(|e| e.to_string())?.display().to_string())
+}
+
+/// El autoarranque de `exe` (`build()` no toca el registro ni el LaunchAgent).
+/// Separado de `autostart` para poder probarlo con una ruta cualquiera.
+#[cfg(not(target_os = "linux"))]
+pub fn autostart_for(exe: &str) -> Result<auto_launch::AutoLaunch, String> {
+    // En macOS la ruta va tal cual (el LaunchAgent la guarda aparte).
+    let path = if cfg!(windows) { registry_exe(exe) } else { exe.to_owned() };
     auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Shard")
         .set_app_path(&path)
@@ -116,20 +128,30 @@ use crate::autostart_linux::{is_enabled as autostart_is_enabled, set as autostar
 
 impl SettingsActions for CoreSettings {
     fn load(&self, req: u64) {
-        let core = self.backend.core.clone();
+        let (core, writer) = (self.backend.core.clone(), self.writer.clone());
         self.backend.rt.spawn(async move {
+            // En el mismo turno que los guardados: una lectura pedida después
+            // de un guardado no lee el disco antes de que se escriba.
+            let _turn = writer.lock().await;
             let v = Values::from_core(&core.settings().await);
             settings::post(move |s| s.loaded(req, Ok(v)));
         });
     }
 
-    fn save(&self, values: &Values, seq: u64) {
-        *self.pending.lock().expect("ajustes pendientes") = Some((seq, values.clone()));
+    fn save(&self, values: &Values, fields: Fields, seq: u64) {
+        {
+            // Un guardado nuevo reemplaza al que aún no se escribió: la UI ya
+            // dio aquel por enviado y no lo reenvía, así que sus campos van
+            // con este.
+            let mut pending = self.pending.lock().expect("ajustes pendientes");
+            let fields = pending.as_ref().map_or(fields, |(_, _, f)| f.union(fields));
+            *pending = Some((seq, values.clone(), fields));
+        }
         let (core, lang, writer, pending) = (self.backend.core.clone(), self.lang.clone(), self.writer.clone(), self.pending.clone());
         self.backend.rt.spawn(async move {
             let _turn = writer.lock().await;
-            let Some((seq, v)) = pending.lock().expect("ajustes pendientes").take() else { return };
-            let r = core.update_settings(|s| v.apply(s)).await.map(|s| Values::from_core(&s)).map_err(|e| Failure::new(&lang, &e));
+            let Some((seq, v, fields)) = pending.lock().expect("ajustes pendientes").take() else { return };
+            let r = core.update_settings(|s| v.apply(s, fields)).await.map(|s| Values::from_core(&s)).map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.saved(seq, r));
         });
     }
@@ -213,8 +235,13 @@ impl SettingsActions for CoreSettings {
 
     fn check_update(&self) {
         let b = self.backend.clone();
-        crate::backend::post(|c| c.update_checking());
-        self.backend.rt.spawn(async move { b.check_update(true).await });
+        // En Instalando o Listo no se consulta: el resultado se descartaría.
+        crate::backend::post(move |c| {
+            if c.update_checking() {
+                let rt = b.rt.clone();
+                rt.spawn(async move { b.check_update(true).await });
+            }
+        });
     }
 }
 
@@ -251,5 +278,105 @@ mod tests {
         let e = copy_background(&dir.path().join("no.png"), &dir.path().join("b2")).unwrap_err();
         assert_eq!(e.kind(), "io", "{e}");
         assert!(e.to_string().contains("no.png"), "{e}");
+    }
+
+    struct SinAcciones;
+
+    impl crate::controller::Actions for SinAcciones {
+        fn play(&self, _: &str) {}
+    }
+
+    /// Corre el bucle de eventos hasta que `cond` se cumpla o pasen `ms`;
+    /// devuelve si se cumplió.
+    fn correr(ms: u64, cond: impl Fn() -> bool + 'static) -> bool {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::time::{Duration, Instant};
+        let fin = Instant::now() + Duration::from_millis(ms);
+        let (ok, hecho) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let (ok2, hecho2) = (ok.clone(), hecho.clone());
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {
+            // Un solo `quit` por espera (el timer puede saltar otra vez).
+            if hecho2.get() {
+                return;
+            }
+            ok2.set(cond());
+            if ok2.get() || Instant::now() > fin {
+                hecho2.set(true);
+                let _ = slint::quit_event_loop();
+            }
+        });
+        while !hecho.get() {
+            slint::run_event_loop().unwrap();
+        }
+        ok.get()
+    }
+
+    /// Una lectura pedida después de un guardado espera a que se escriba:
+    /// con el turno de escritura tomado no se publica nada, y al soltarlo la
+    /// primera lectura que llega a la pantalla ya trae lo guardado.
+    #[test]
+    fn la_lectura_espera_a_los_guardados_en_curso() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use slint::ComponentHandle;
+
+        use crate::controller::Controller;
+        use crate::settings::Settings;
+        use crate::{LoadState, MainWindow, SettingsState};
+
+        // Es el único test de la biblioteca con ventana: si otro ya puso la
+        // plataforma, vale la suya.
+        let _ = slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+            i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        )));
+        let dir = tempfile::tempdir().unwrap();
+        // Un solo hilo: las tareas empiezan en el orden en que se lanzan.
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let core = rt
+            .block_on(lcore::Core::open(lcore::Options {
+                data_dir: Some(dir.path().join("datos")),
+                offline: true,
+                secrets: Some(Arc::new(lcore::secrets::MemoryStore::default())),
+                ..Default::default()
+            }))
+            .unwrap();
+        let acciones = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
+        let ui = MainWindow::new().unwrap();
+        let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(SinAcciones));
+        let settings = Settings::new(&ui, ctl, Box::new(acciones.clone()), 16384, "", "0.1.0");
+        let antes = Values::from_core(&rt.block_on(core.settings()));
+        let mut nuevo = antes.clone();
+        nuevo.memory_mb = antes.memory_mb + 1024;
+
+        let turno = acciones.writer.clone().try_lock_owned().unwrap();
+        acciones.save(&nuevo, Fields::MEMORY, 1);
+        settings.open();
+        // Memoria que mostró la pantalla con la primera lectura publicada.
+        let primera = Rc::new(Cell::new(None));
+        let (w, p) = (ui.as_weak(), primera.clone());
+        let leido = Rc::new(move || {
+            let ui = w.unwrap();
+            let st = ui.global::<SettingsState>();
+            if st.get_state() == LoadState::Loading {
+                return false;
+            }
+            if p.get().is_none() {
+                p.set(Some(st.get_memory_mb() as u32));
+            }
+            true
+        });
+        let l = leido.clone();
+        let con_turno = correr(300, move || l());
+        drop(turno);
+        assert!(correr(10_000, move || leido()), "la lectura no llegó");
+        assert_eq!(
+            (con_turno, primera.get()),
+            (false, Some(nuevo.memory_mb)),
+            "la lectura no espera al guardado (antes había {} MB)",
+            antes.memory_mb
+        );
     }
 }

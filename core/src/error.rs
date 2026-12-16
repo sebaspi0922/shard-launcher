@@ -74,6 +74,20 @@ pub enum Error {
         candidates: Vec<String>,
     },
 
+    /// Crear o importar una instancia cuyo id solo se diferencia en mayúsculas del nombre
+    /// de una carpeta de `instances` (con instancia o sin ella): en Windows y macOS serían
+    /// la misma carpeta.
+    #[error(
+        "ya hay {existing} en instances, que solo se diferencia de {id} en las mayúsculas: en \
+         Windows y macOS serían el mismo nombre; usa otro nombre o cambia el de {existing}"
+    )]
+    InstanceIdCaseConflict {
+        /// El id que se iba a usar.
+        id: String,
+        /// El nombre que ya está en `instances` (casi siempre una carpeta; puede ser un archivo).
+        existing: String,
+    },
+
     #[error("no existe la cuenta {0}")]
     AccountNotFound(String),
 
@@ -117,6 +131,7 @@ impl Error {
             Error::InstanceRunning(_) => "instance_running",
             Error::InstanceNotFound(_) => "instance_not_found",
             Error::AmbiguousInstance { .. } => "ambiguous_instance",
+            Error::InstanceIdCaseConflict { .. } => "instance_id_case_conflict",
             Error::AccountNotFound(_) => "account_not_found",
             Error::CurseForgeKeyMissing => "curseforge_key_missing",
             Error::UpdateRejected(_) => "update_rejected",
@@ -297,6 +312,11 @@ fn net_message(e: &reqwest::Error) -> String {
         .and_then(|u| u.host_str())
         .unwrap_or("el servidor");
     let Some(cause) = classify_net(e) else {
+        if e.is_redirect() {
+            // El motivo lo pone la política de `net::build_client`.
+            let motivo = e.source().map(ToString::to_string).unwrap_or_default();
+            return format!("no se siguió la redirección: {motivo}");
+        }
         if e.is_builder() {
             return format!("error al preparar el cliente HTTP: {}", chain_detail(e));
         }

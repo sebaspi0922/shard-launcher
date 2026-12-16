@@ -9,6 +9,8 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::window::APP_ID;
+
 /// Nombre del archivo (el mismo que usaban `auto-launch` y Flutter).
 pub const FILE: &str = "Shard.desktop";
 
@@ -81,7 +83,7 @@ pub fn desktop_entry(exec: &str) -> String {
          Name=Shard\n\
          Comment=Shard startup script\n\
          Exec={exec}\n\
-         Icon=dev.shard.Shard\n\
+         Icon={APP_ID}\n\
          StartupNotify=false\n\
          Terminal=false\n"
     )

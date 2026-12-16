@@ -2,12 +2,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
-use crate::download::{DownloadTask, Verify, download_all, is_valid, sha1_file};
-use crate::events::{Event, ProgressUnit};
+use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
+use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, read_json, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
@@ -63,12 +66,29 @@ struct AssetObject {
 
 impl Core {
     /// Asegura que la versión (ya con loader) está completa en disco.
+    ///
+    /// Su progreso es una tarea del bus: acaba siempre con `TaskFinished`, con
+    /// éxito, con error o si se suelta el future.
     pub async fn install_version(&self, version_id: &str, verify: Verify) -> Result<Installed> {
+        let task_id = next_task_id();
+        let tarea = TaskGuard::new(&self.inner.events, task_id);
+        let result = self
+            .install_version_tarea(version_id, verify, task_id)
+            .await;
+        tarea.finish(&result);
+        result
+    }
+
+    async fn install_version_tarea(
+        &self,
+        version_id: &str,
+        verify: Verify,
+        task_id: u64,
+    ) -> Result<Installed> {
         let version = self.resolve_version(version_id).await?;
         let platform = Platform::current();
         let paths = self.paths();
         let concurrency = self.settings().await.max_concurrent_downloads;
-        let task_id = next_task_id();
 
         // Cliente: `versions/<id-base>/<id-base>.jar` (la versión con `downloads.client`).
         let base_id = self.base_version_id(version_id).await?;
@@ -97,10 +117,11 @@ impl Core {
             size: client.size,
         }];
         let mut missing_generated = Vec::new();
+        let mut lib_tasks = Vec::new();
         for lib in &libs {
             let dest = safe_join(&paths.libraries_dir(), &lib.path)?;
             match &lib.url {
-                Some(url) => tasks.push(DownloadTask {
+                Some(url) => lib_tasks.push(DownloadTask {
                     url: url.clone(),
                     dest,
                     sha1: lib.sha1.clone(),
@@ -117,6 +138,9 @@ impl Core {
                 missing_generated.join(", ")
             )));
         }
+
+        self.fill_maven_sha1(&mut lib_tasks, verify).await?;
+        tasks.append(&mut lib_tasks);
 
         let events = self.inner.events.clone();
         download_all(
@@ -166,6 +190,41 @@ impl Core {
             natives_dir,
             assets,
         })
+    }
+
+    /// Las librerías Maven que el JSON da sin SHA-1 (todas las de Quilt, las de
+    /// Forge antiguo) lo piden al Maven (`<url>.sha1`), para que lo que se baje
+    /// quede comprobado. Solo las que se van a bajar (o, con `Verify::Full`,
+    /// las que se revisan); sin red no se pide nada. Un 404 las deja sin
+    /// comprobar y queda en el log; otra respuesta es un error.
+    async fn fill_maven_sha1(&self, tasks: &mut [DownloadTask], verify: Verify) -> Result<()> {
+        if self.http().is_offline() {
+            return Ok(());
+        }
+        let concurrency = self.settings().await.max_concurrent_downloads.max(1);
+        let semaforo = Arc::new(Semaphore::new(concurrency));
+        let mut set = JoinSet::new();
+        for (i, task) in tasks.iter().enumerate().filter(|(_, t)| t.sha1.is_none()) {
+            let (http, task, semaforo) = (self.http().clone(), task.clone(), semaforo.clone());
+            set.spawn(async move {
+                let _permiso = semaforo.acquire_owned().await.expect("semáforo abierto");
+                if verify == Verify::Size && is_valid(&task, Verify::Size).await {
+                    return Ok((i, None, false));
+                }
+                let sha1 = maven_sha1(&http, &task.url).await?;
+                Ok::<_, Error>((i, sha1, true))
+            });
+        }
+        // Al primer error se sale y `set` aborta lo que quede.
+        while let Some(joined) = set.join_next().await {
+            let (i, sha1, pedido) =
+                joined.map_err(|e| Error::InvalidInput(format!("tarea de SHA-1: {e}")))??;
+            if pedido && sha1.is_none() {
+                tracing::warn!(url = %tasks[i].url, "Maven no publica el SHA-1 de la librería; no se pudo verificar");
+            }
+            tasks[i].sha1 = sha1;
+        }
+        Ok(())
     }
 
     /// Primera versión de la cadena `inheritsFrom` que trae `downloads.client`.
@@ -471,47 +530,20 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
 }
 
 #[cfg(test)]
+mod props_maven;
+#[cfg(test)]
 mod props_reparar;
+#[cfg(test)]
+mod props_tareas;
 
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::sync::Arc;
 
     use serde_json::json;
 
     use super::*;
-    use crate::Options;
-    use crate::secrets::MemoryStore;
-
-    fn sha1_hex(data: &[u8]) -> String {
-        hex::encode(<sha1::Sha1 as sha1::Digest>::digest(data))
-    }
-
-    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            for (name, data) in entries {
-                zip.start_file(*name, zip::write::SimpleFileOptions::default())
-                    .unwrap();
-                zip.write_all(data).unwrap();
-            }
-            zip.finish().unwrap();
-        }
-        buf.into_inner()
-    }
-
-    async fn offline_core(dir: &Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
-    }
+    use crate::testutil::{core, sha1_hex, zip_bytes};
 
     fn write(path: &Path, data: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -594,7 +626,7 @@ mod tests {
     #[tokio::test]
     async fn instala_un_loader_sin_red() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         preparar_versiones(&core);
         let paths = core.paths();
 
@@ -663,7 +695,7 @@ mod tests {
     #[tokio::test]
     async fn natives_se_extraen_una_sola_vez_por_sello() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         preparar_versiones(&core);
         let natives = core.paths().natives_dir().join("1.0-loader");
         let so = natives.join("libnativo.so");
@@ -696,7 +728,7 @@ mod tests {
     #[tokio::test]
     async fn falta_libreria_generada_por_el_instalador() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         preparar_versiones(&core);
         let perfil = json!({
             "id": "1.0-forge",
@@ -743,7 +775,7 @@ mod tests {
     #[tokio::test]
     async fn hashes_invalidos_en_el_indice_dan_error() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         let root = core.paths().assets_dir();
         // Fuera de `objects/`: `objects/..` + `../secreto` = `<root>/../secreto`.
         write(&dir.path().join("secreto"), b"privado");
@@ -991,7 +1023,7 @@ mod tests {
                 let game = tmp.path().join("juego");
                 let rt = rt();
                 let (res, assets) = rt.block_on(async {
-                    let core = offline_core(&datos).await;
+                    let core = core(&datos).await;
                     let assets = core.paths().assets_dir();
                     for (i, d) in [assets.join("objects"), assets.clone(), datos.clone(), tmp.path().to_path_buf()]
                         .iter()

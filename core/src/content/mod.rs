@@ -3,6 +3,7 @@
 //! Diseño en `docs/arquitectura.md`.
 
 pub mod curseforge;
+mod dependencia_puesta;
 mod hashes;
 mod icons;
 mod install;
@@ -180,7 +181,7 @@ pub(crate) async fn get_json_keyed<T: DeserializeOwned>(
         return Err(Error::Offline { url: url.into() });
     }
     let resp = http.send(|c| c.get(url).header("x-api-key", key)).await?;
-    let text = check_status(resp)?.text().await?;
+    let text = crate::net::leer_texto(check_status(resp)?).await?;
     serde_json::from_str(&text).map_err(|e| Error::json(url, e))
 }
 
@@ -203,7 +204,7 @@ pub(crate) async fn post_json<T: DeserializeOwned>(
             }
         })
         .await?;
-    let text = check_status(resp)?.text().await?;
+    let text = crate::net::leer_texto(check_status(resp)?).await?;
     serde_json::from_str(&text).map_err(|e| Error::json(url, e))
 }
 
@@ -466,5 +467,17 @@ impl Core {
         name: Option<String>,
     ) -> Result<ModpackInstall> {
         self.content().install_modpack(source, name).await
+    }
+
+    /// Como [`Core::install_modpack`], con el SHA-1 que la API da del archivo.
+    pub async fn install_modpack_sha1(
+        &self,
+        source: &str,
+        name: Option<String>,
+        sha1: Option<&str>,
+    ) -> Result<ModpackInstall> {
+        self.content()
+            .install_modpack_sha1(source, name, sha1)
+            .await
     }
 }

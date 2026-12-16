@@ -178,15 +178,7 @@ impl VersionInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn load(path: &str) -> VersionInfo {
-        let text = std::fs::read_to_string(format!(
-            "{}/tests/fixtures/{path}",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap();
-        serde_json::from_str(&text).unwrap()
-    }
+    use crate::testutil::load;
 
     #[test]
     fn lee_jsons_reales() {

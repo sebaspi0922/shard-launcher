@@ -21,7 +21,7 @@ use lcore::import::{
 use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use lcore::java::JavaInstall;
 use lcore::launch::LaunchOptions;
-use lcore::logs::LogSource;
+use lcore::logs::{LogSource, texto_seguro};
 use lcore::servers::{NewServer, Server, ServerStatus};
 use lcore::settings::{CloseBehavior, Settings};
 use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
@@ -155,7 +155,8 @@ enum Command {
     Horizon(HorizonCmd),
     /// Busca una versión nueva de la app en el manifiesto de releases.
     Update {
-        /// Versión con la que comparar (por defecto, la del núcleo).
+        /// Versión con la que comparar (por defecto, la del núcleo). Una menor
+        /// que la del núcleo no cuenta: nunca se ofrece ni instala una bajada.
         #[arg(long)]
         current: Option<String>,
         /// Con un AppImage (variable `APPIMAGE`), la descarga, verifica e instala.
@@ -845,6 +846,9 @@ fn error_body(e: &Error) -> serde_json::Value {
     if let Error::AmbiguousInstance { candidates, .. } = e {
         body["candidates"] = serde_json::json!(candidates);
     }
+    if let Error::InstanceIdCaseConflict { existing, .. } = e {
+        body["existing"] = serde_json::json!(existing);
+    }
     body
 }
 
@@ -880,7 +884,8 @@ fn exit_code(e: &Error) -> u8 {
         Error::GameAlreadyRunning
         | Error::InstanceRunning(_)
         | Error::JavaRequired { .. }
-        | Error::HorizonIncompatible(_) => 7,
+        | Error::HorizonIncompatible(_)
+        | Error::InstanceIdCaseConflict { .. } => 7,
     }
 }
 
@@ -1015,11 +1020,14 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             out.value(&info, || match &info {
                 None => println!("Shard {current} es la última versión."),
                 Some(i) => {
-                    println!("Hay una versión nueva: {} (tienes {current}).", i.version);
+                    println!(
+                        "Hay una versión nueva: {} (tienes {current}).",
+                        texto_seguro(&i.version)
+                    );
                     if let Some(notes) = &i.notes {
-                        println!("{notes}");
+                        println!("{}", texto_seguro(notes));
                     }
-                    println!("Descarga: {}", i.download_url());
+                    println!("Descarga: {}", texto_seguro(i.download_url()));
                 }
             });
         }
@@ -1300,11 +1308,11 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 for h in &page.items {
                     println!(
                         "{:<10} {:<28} {:>10} desc.  {} — {}",
-                        h.id,
-                        h.slug,
+                        texto_seguro(&h.id),
+                        texto_seguro(&h.slug),
                         h.downloads,
-                        h.title,
-                        truncate(&h.description, 70)
+                        texto_seguro(&h.title),
+                        truncate(&texto_seguro(&h.description), 70)
                     );
                 }
                 println!(
@@ -1418,14 +1426,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             {
                 Ok(r) => r,
                 Err(e) => {
-                    if let Some(b) = backup {
-                        out.warn(format!(
-                            "actualización a medias; para volver atrás: \
-                             `shard backup restore {instance} {}`",
-                            b.id
-                        ));
-                        out.set_backup(b);
-                    }
+                    anotar_actualizacion_a_medias(out, &instance, backup);
                     return Err(e);
                 }
             };
@@ -1490,11 +1491,11 @@ fn print_version(v: &ContentVersion) {
         .join(",");
     println!(
         "{:<12} {:<22} {:?} {} [{}]",
-        v.id,
-        v.version_number,
+        texto_seguro(&v.id),
+        texto_seguro(&v.version_number),
         v.release,
-        mc,
-        v.loaders.join(",")
+        texto_seguro(&mc),
+        texto_seguro(&v.loaders.join(","))
     );
 }
 
@@ -1603,6 +1604,9 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                 out.warn(format!("no se pudieron revisar las partidas: {e}"));
             }
             let list = core.list_instances().await?;
+            for ids in lcore::instance::case_conflicts(&list) {
+                out.warn(lcore::instance::case_conflict_warning(&ids));
+            }
             out.value(&list, || {
                 if list.is_empty() {
                     println!("No hay instancias. Crea una con `shard instance create`.");
@@ -2117,7 +2121,16 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             if default {
                 return Err(bad("mc"));
             }
-            Box::new(move |i| i.game.mc = v)
+            // Las versiones de Forge y NeoForge son de una versión de Minecraft: al cambiarla
+            // se suelta (al lanzar se usa la más reciente) salvo que se fije con `loader-version`.
+            Box::new(move |i| {
+                if i.game.mc != v
+                    && matches!(i.game.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+                {
+                    i.game.loader_version = None;
+                }
+                i.game.mc = v;
+            })
         }
         InstanceKey::Loader => {
             let l = LoaderKind::parse_or_err(&v)?;
@@ -2581,7 +2594,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
                     .map(|s| (s.name, s.address))
                     .unzip(),
             };
-            let statuses = lcore::servers::ping_servers(&addresses).await;
+            let statuses = core.ping_servers(&addresses).await?;
             out.value(&statuses, || {
                 if statuses.is_empty() {
                     println!("No hay servidores. Usa `shard servers add <dirección>`.");
@@ -2633,23 +2646,28 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
 }
 
 fn print_status(label: &str, st: &ServerStatus) {
+    let label = &*texto_seguro(label);
     if !st.online {
         println!(
             "{label}: sin respuesta ({})",
-            st.error.as_deref().unwrap_or("error desconocido")
+            texto_seguro(st.error.as_deref().unwrap_or("error desconocido"))
         );
         return;
     }
-    let motd = st.motd_plain.replace('\n', " | ");
+    let motd = texto_seguro(&st.motd_plain).replace('\n', " | ");
     println!(
         "{label}: en línea, {} ms, {}/{} jugadores, {} ({})",
-        st.latency_ms, st.players_online, st.players_max, st.version_name, st.resolved
+        st.latency_ms,
+        st.players_online,
+        st.players_max,
+        texto_seguro(&st.version_name),
+        texto_seguro(&st.resolved)
     );
     if !motd.is_empty() {
         println!("  {motd}");
     }
     if !st.sample.is_empty() {
-        println!("  jugadores: {}", st.sample.join(", "));
+        println!("  jugadores: {}", texto_seguro(&st.sample.join(", ")));
     }
 }
 
@@ -2801,6 +2819,19 @@ fn print_import(report: &ImportReport, dry_run: bool) {
             report.linked_files,
             report.copied_files
         );
+    }
+}
+
+/// `content updates --apply` falló: si ya había backup, lo deja en `out` (aviso
+/// con la orden para volver atrás, y `backup` en el JSON de error).
+fn anotar_actualizacion_a_medias(out: &Out, instance: &str, backup: Option<BackupEntry>) {
+    if let Some(b) = backup {
+        out.warn(format!(
+            "actualización a medias; para volver atrás: \
+             `shard backup restore {instance} {}`",
+            b.id
+        ));
+        out.set_backup(b);
     }
 }
 
@@ -3513,6 +3544,86 @@ mod tests {
         assert_eq!(fmt_bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
     }
 
+    /// Si `content updates --apply` falla tras el backup previo, el JSON de error
+    /// lo trae (`backup.id`) y avisa de cómo volver atrás.
+    mod actualizacion_a_medias_propiedades {
+        use super::*;
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        fn config() -> ProptestConfig {
+            Config {
+                cases: 256,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
+        }
+
+        fn backup(id: String, automatic: bool) -> BackupEntry {
+            BackupEntry {
+                id,
+                created_at: 1,
+                size_bytes: 0,
+                pinned: false,
+                label: None,
+                automatic,
+            }
+        }
+
+        /// Errores que `apply_updates` puede devolver a mitad (red, disco, hash).
+        fn error(n: u8) -> Error {
+            match n % 3 {
+                0 => Error::Offline { url: "x".into() },
+                1 => Error::HttpStatus {
+                    status: 503,
+                    url: "https://api.modrinth.com/v2/x".into(),
+                },
+                _ => Error::HashMismatch {
+                    url: "x".into(),
+                    expected: "a".into(),
+                    actual: "b".into(),
+                },
+            }
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn con_backup_el_error_lo_trae_y_avisa(
+                instancia in "[a-z0-9][a-z0-9_.-]{0,15}",
+                id in "backup-[0-9]{1,10}",
+                automatic in any::<bool>(),
+                n in any::<u8>(),
+            ) {
+                let out = Out::new(true);
+                anotar_actualizacion_a_medias(&out, &instancia, Some(backup(id.clone(), automatic)));
+                let e = error(n);
+                let body = error_json(&e, &out);
+                prop_assert_eq!(body["backup"]["id"].as_str(), Some(id.as_str()));
+                prop_assert_eq!(body["exit_code"].as_u64(), Some(u64::from(exit_code(&e))));
+                let avisos = body["warnings"].as_array().expect("falta warnings");
+                prop_assert_eq!(avisos.len(), 1);
+                let aviso = avisos[0].as_str().unwrap();
+                let orden = format!("shard backup restore {instancia} {id}");
+                prop_assert!(aviso.contains(&orden), "{} no contiene {}", aviso, orden);
+            }
+
+            #[test]
+            fn sin_backup_el_error_no_trae_backup_ni_avisos(
+                instancia in "[a-z0-9][a-z0-9_.-]{0,15}",
+                n in any::<u8>(),
+            ) {
+                let out = Out::new(true);
+                anotar_actualizacion_a_medias(&out, &instancia, None);
+                let body = error_json(&error(n), &out);
+                prop_assert!(body.get("backup").is_none());
+                prop_assert!(body.get("warnings").is_none());
+            }
+        }
+    }
+
     /// `newer_than` compara versiones numéricas como tuplas y nunca da `true`
     /// si alguna no es un número de versión (snapshots como `24w10a`).
     mod newer_than_propiedades {
@@ -3671,5 +3782,230 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+/// Los códigos de salida salen de la tabla de docs/cli-json.md, no de una copia en el test.
+#[cfg(test)]
+mod codigos_de_salida {
+    use std::collections::BTreeMap;
+
+    use lcore::auth::AuthError;
+
+    use super::*;
+
+    /// `error` → código, según la tabla «Códigos de salida» de la documentación.
+    fn tabla() -> BTreeMap<String, u8> {
+        let doc = include_str!("../../../docs/cli-json.md");
+        let seccion = doc
+            .split("## Códigos de salida")
+            .nth(1)
+            .and_then(|s| s.split("\n## ").next())
+            .expect("falta la sección «Códigos de salida»");
+        let mut out = BTreeMap::new();
+        for fila in seccion.lines().filter(|l| l.starts_with('|')) {
+            let celdas: Vec<&str> = fila.split('|').collect();
+            let Ok(codigo) = celdas[1].trim().parse::<u8>() else {
+                continue;
+            };
+            // Los nombres van entre comillas invertidas.
+            for (i, nombre) in celdas[3].split('`').enumerate() {
+                if i % 2 == 1 {
+                    out.insert(nombre.to_owned(), codigo);
+                }
+            }
+        }
+        out
+    }
+
+    fn un_error_de_red() -> reqwest::Error {
+        reqwest::Client::new()
+            .get("http://[::1")
+            .build()
+            .unwrap_err()
+    }
+
+    /// Una instancia de cada variante de `Error`.
+    fn errores() -> Vec<Error> {
+        let io = || std::io::Error::other("x");
+        vec![
+            Error::Io {
+                path: PathBuf::from("x"),
+                source: io(),
+            },
+            Error::Json {
+                context: "x".into(),
+                source: serde_json::from_str::<u8>("x").unwrap_err(),
+            },
+            Error::Network(un_error_de_red()),
+            Error::HttpStatus {
+                status: 500,
+                url: "x".into(),
+            },
+            Error::Offline { url: "x".into() },
+            Error::InvalidPath("x".into()),
+            Error::Secrets("x".into()),
+            Error::HashMismatch {
+                url: "x".into(),
+                expected: "a".into(),
+                actual: "b".into(),
+            },
+            Error::VersionNotFound("x".into()),
+            Error::JavaRequired { major: 21 },
+            Error::GameAlreadyRunning,
+            Error::InstanceRunning("x".into()),
+            Error::InstanceNotFound("x".into()),
+            Error::AmbiguousInstance {
+                query: "x".into(),
+                candidates: vec!["a".into(), "b".into()],
+            },
+            Error::AccountNotFound("x".into()),
+            Error::CurseForgeKeyMissing,
+            Error::UpdateRejected("x".into()),
+            Error::InvalidInput("x".into()),
+            Error::SignatureInvalid { what: "x".into() },
+            Error::HorizonIncompatible("x".into()),
+            Error::HorizonPrepareFailed("x".into()),
+            Error::InstanceIdCaseConflict {
+                id: "a".into(),
+                existing: "A".into(),
+            },
+        ]
+    }
+
+    /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
+    /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
+    /// `errores()` (o en el test de `auth`).
+    const VARIANTES: usize = 23;
+
+    fn numero(e: &Error) -> usize {
+        match e {
+            Error::Io { .. } => 0,
+            Error::Json { .. } => 1,
+            Error::Network(_) => 2,
+            Error::HttpStatus { .. } => 3,
+            Error::Offline { .. } => 4,
+            Error::InvalidPath(_) => 5,
+            Error::Secrets(_) => 6,
+            Error::Auth(_) => 7,
+            Error::HashMismatch { .. } => 8,
+            Error::VersionNotFound(_) => 9,
+            Error::JavaRequired { .. } => 10,
+            Error::GameAlreadyRunning => 11,
+            Error::InstanceRunning(_) => 12,
+            Error::InstanceNotFound(_) => 13,
+            Error::AmbiguousInstance { .. } => 14,
+            Error::AccountNotFound(_) => 15,
+            Error::CurseForgeKeyMissing => 16,
+            Error::UpdateRejected(_) => 17,
+            Error::InvalidInput(_) => 18,
+            Error::SignatureInvalid { .. } => 19,
+            Error::HorizonIncompatible(_) => 20,
+            Error::HorizonPrepareFailed(_) => 21,
+            Error::InstanceIdCaseConflict { .. } => 22,
+        }
+    }
+
+    #[test]
+    fn el_codigo_de_salida_de_cada_error_es_el_de_la_tabla() {
+        let tabla = tabla();
+        let mut vistos = Vec::new();
+        // `Auth` se prueba aparte, con una instancia de cada error de cuenta.
+        let mut numeros =
+            std::collections::BTreeSet::from([numero(&Error::Auth(AuthError::MicrosoftRequired))]);
+        for e in errores() {
+            assert!(
+                numeros.insert(numero(&e)),
+                "variante repetida: {}",
+                e.kind()
+            );
+            // Los de `auth` van juntos en una fila (con `microsoft_required`).
+            let esperado = tabla.get(e.kind()).copied();
+            assert_eq!(esperado, Some(exit_code(&e)), "{}: {e}", e.kind());
+            vistos.push(e.kind().to_owned());
+        }
+        assert_eq!(
+            numeros,
+            (0..VARIANTES).collect(),
+            "falta una variante de Error en errores()"
+        );
+        // La tabla no nombra errores que no existan (salvo `auth` y `clap`, que son familias).
+        for nombre in tabla.keys() {
+            let familia = matches!(nombre.as_str(), "auth" | "clap" | "microsoft_required");
+            assert!(
+                familia || vistos.contains(nombre),
+                "la tabla nombra {nombre}, que no es un error"
+            );
+        }
+    }
+
+    /// Número de variantes de `AuthError`. Igual que `VARIANTES`: una variante nueva no
+    /// compila hasta que se añade a `numero_auth`, y entonces hay que subir esto y
+    /// ponerla en la lista del test.
+    const VARIANTES_AUTH: usize = 16;
+
+    fn numero_auth(e: &AuthError) -> usize {
+        match e {
+            AuthError::MissingClientId => 0,
+            AuthError::DeviceCodeExpired => 1,
+            AuthError::DeviceCodeDeclined => 2,
+            AuthError::Msa { .. } => 3,
+            AuthError::SessionExpired => 4,
+            AuthError::LegacyMsaSession => 5,
+            AuthError::InvalidCredentials => 6,
+            AuthError::Xbox { .. } => 7,
+            AuthError::AppNotApproved => 8,
+            AuthError::NotEntitled => 9,
+            AuthError::NoProfile => 10,
+            AuthError::RefreshTokenMissing => 11,
+            AuthError::InvalidOfflineName(_) => 12,
+            AuthError::OfflineAccount => 13,
+            AuthError::MicrosoftRequired => 14,
+            AuthError::Unexpected { .. } => 15,
+        }
+    }
+
+    #[test]
+    fn los_errores_de_cuenta_salen_con_el_codigo_de_cuentas() {
+        let esperado = tabla()["auth"];
+        let variantes = [
+            AuthError::MissingClientId,
+            AuthError::DeviceCodeExpired,
+            AuthError::DeviceCodeDeclined,
+            AuthError::Msa {
+                code: "x".into(),
+                description: "x".into(),
+            },
+            AuthError::SessionExpired,
+            AuthError::LegacyMsaSession,
+            AuthError::InvalidCredentials,
+            AuthError::Xbox {
+                xerr: 1,
+                message: "x".into(),
+            },
+            AuthError::AppNotApproved,
+            AuthError::NotEntitled,
+            AuthError::NoProfile,
+            AuthError::RefreshTokenMissing,
+            AuthError::InvalidOfflineName("x".into()),
+            AuthError::OfflineAccount,
+            AuthError::MicrosoftRequired,
+            AuthError::Unexpected {
+                service: "x",
+                detail: "x".into(),
+            },
+        ];
+        let mut numeros = std::collections::BTreeSet::new();
+        for v in variantes {
+            assert!(numeros.insert(numero_auth(&v)), "variante repetida: {v}");
+            let e = Error::Auth(v);
+            assert_eq!(exit_code(&e), esperado, "{}", e.kind());
+        }
+        assert_eq!(
+            numeros,
+            (0..VARIANTES_AUTH).collect(),
+            "falta una variante de AuthError en la lista"
+        );
+        assert_eq!(tabla()["microsoft_required"], esperado);
     }
 }

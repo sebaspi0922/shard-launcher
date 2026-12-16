@@ -121,7 +121,8 @@ async fn sisu_lanza_con_launch_session_y_guarda_solo_en_el_keyring() {
 
     let file = env.core.accounts().await.unwrap();
     assert_eq!(file.accounts[0].name, "Jugador");
-    assert!(file.accounts[0].last_used.is_some());
+    // Pedir la sesión no marca la cuenta: eso lo hace `launch` al abrir el juego.
+    assert_eq!(file.accounts[0].last_used, None);
     let on_disk = tokio::fs::read_to_string(env.core.paths().accounts_file())
         .await
         .unwrap();

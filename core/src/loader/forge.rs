@@ -16,7 +16,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::LoaderVersion;
-use crate::download::{DownloadTask, Verify, download_one, is_valid};
+use crate::download::{DownloadTask, Verify, download_one, is_valid, maven_sha1, sha1_file};
 use crate::fsutil::{blocking, write_atomic};
 use crate::instance::LoaderKind;
 use crate::launcher::Core;
@@ -66,6 +66,25 @@ impl Flavor {
     }
 }
 
+fn forge_maven() -> &'static str {
+    #[cfg(test)]
+    if let Some(url) = MAVEN_DE_PRUEBA.with(std::cell::Cell::get) {
+        return url;
+    }
+    FORGE_MAVEN
+}
+
+#[cfg(test)]
+thread_local! {
+    static MAVEN_DE_PRUEBA: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Para los tests: el Maven de Forge de este hilo pasa a ser `url` (un servidor local).
+#[cfg(test)]
+pub(super) fn maven_de_prueba(url: &str) {
+    MAVEN_DE_PRUEBA.with(|m| m.set(Some(Box::leak(url.to_owned().into_boxed_str()))));
+}
+
 /// Dónde vive un loader para una versión de Minecraft concreta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Source {
@@ -86,7 +105,7 @@ impl Source {
             Flavor::Forge => Self {
                 flavor,
                 mc,
-                maven: FORGE_MAVEN,
+                maven: forge_maven(),
                 group: "net/minecraftforge",
                 artifact: "forge",
                 mc_prefixed: true,
@@ -320,40 +339,69 @@ fn pick_default(flavor: Flavor, list: &[String], promos: &Promos) -> String {
         .clone()
 }
 
+/// Dónde se guarda en caché el `maven-metadata.xml` de `url`.
+fn xml_cache_path(core: &Core, url: &str) -> PathBuf {
+    let hash = hex::encode(Sha256::digest(url.as_bytes()));
+    core.paths()
+        .http_cache_dir()
+        .join(format!("{}.xml", &hash[..32]))
+}
+
+/// Si la copia en caché de `path` se puede usar sin pedir nada: es reciente o no hay red.
+async fn cache_vale(core: &Core, path: &Path) -> bool {
+    let fresh = tokio::fs::metadata(path)
+        .await
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < LIST_TTL);
+    fresh || core.http().is_offline()
+}
+
+/// Versiones del loader para `mc` según la copia en caché, sin tocar la red. `None` si no hay
+/// copia utilizable (no existe, es vieja y hay red) o no lista ninguna para esa `mc`: quien
+/// pregunta (`Core::validate_game`) no rechaza nada sin datos.
+pub(crate) async fn cached_versions(core: &Core, flavor: Flavor, mc: &str) -> Option<Vec<String>> {
+    let src = Source::new(flavor, mc).ok()?;
+    let path = xml_cache_path(core, &src.metadata_url());
+    let xml = tokio::fs::read_to_string(&path).await.ok()?;
+    if !cache_vale(core, &path).await {
+        return None;
+    }
+    let list = filter_versions(&src, &parse_maven_versions(&xml));
+    (!list.is_empty()).then_some(list)
+}
+
+/// Para los tests: deja en caché un `maven-metadata.xml` de Forge con estas versiones
+/// (`<mc>-<loader>`), como si el selector de versiones ya lo hubiera descargado.
+#[cfg(test)]
+pub(super) async fn sembrar_cache(core: &Core, versiones: &[&str]) {
+    let url = Source::new(Flavor::Forge, "1.21.1")
+        .expect("mc válida")
+        .metadata_url();
+    let cuerpo: String = versiones
+        .iter()
+        .map(|v| format!("<version>{v}</version>"))
+        .collect();
+    let xml =
+        format!("<metadata><versioning><versions>{cuerpo}</versions></versioning></metadata>");
+    let path = xml_cache_path(core, &url);
+    write_atomic(&path, xml.as_bytes()).await.expect("caché");
+}
+
 /// GET de texto con caché en disco (30 min); sin red sirve la copia aunque esté vieja.
 async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
-    let hash = hex::encode(Sha256::digest(url.as_bytes()));
-    let path = core
-        .paths()
-        .http_cache_dir()
-        .join(format!("{}.xml", &hash[..32]));
+    let path = xml_cache_path(core, url);
     let cached = tokio::fs::read_to_string(&path).await.ok();
     if let Some(body) = &cached {
-        let fresh = tokio::fs::metadata(&path)
-            .await
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age < LIST_TTL);
-        if fresh || core.http().is_offline() {
+        if cache_vale(core, &path).await {
             return Ok(body.clone());
         }
     } else if core.http().is_offline() {
         return Err(Error::Offline { url: url.into() });
     }
-
-    let fetched: Result<String> = async {
-        let resp = core.http().send(|c| c.get(url)).await?;
-        Ok(check_status(resp)?.text().await?)
-    }
-    .await;
-    match fetched {
-        Ok(body) => {
-            if let Err(e) = write_atomic(&path, body.as_bytes()).await {
-                tracing::warn!(%url, error = %e, "no se pudo guardar en caché");
-            }
-            Ok(body)
-        }
+    match descargar_y_guardar(core, url, &path).await {
+        Ok(body) => Ok(body),
         Err(e) => match cached {
             Some(body) => {
                 tracing::warn!(%url, error = %e, "uso la copia en caché");
@@ -362,6 +410,36 @@ async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
             None => Err(e),
         },
     }
+}
+
+/// Pide `url` (sin mirar la caché) y guarda la respuesta en `path`.
+async fn descargar_y_guardar(core: &Core, url: &str, path: &Path) -> Result<String> {
+    let resp = core.http().send(|c| c.get(url)).await?;
+    let body = crate::net::leer_texto(check_status(resp)?).await?;
+    if let Err(e) = write_atomic(path, body.as_bytes()).await {
+        tracing::warn!(%url, error = %e, "no se pudo guardar en caché");
+    }
+    Ok(body)
+}
+
+/// Como `cached_versions`, pero pidiendo la lista a la red aunque la copia sea reciente
+/// (una versión recién publicada aún no está en ella). `None` si no hay red o falla: quien
+/// pregunta no rechaza nada sin datos.
+pub(crate) async fn refreshed_versions(
+    core: &Core,
+    flavor: Flavor,
+    mc: &str,
+) -> Option<Vec<String>> {
+    if core.http().is_offline() {
+        return None;
+    }
+    let src = Source::new(flavor, mc).ok()?;
+    let url = src.metadata_url();
+    let xml = descargar_y_guardar(core, &url, &xml_cache_path(core, &url))
+        .await
+        .ok()?;
+    let list = filter_versions(&src, &parse_maven_versions(&xml));
+    (!list.is_empty()).then_some(list)
 }
 
 // ---------------------------------------------------------------------------
@@ -451,30 +529,43 @@ fn log_path(core: &Core, src: &Source, full: &str) -> PathBuf {
         .join(format!("{}-{full}-install.log", src.artifact))
 }
 
-/// Descarga el instalador a `installers/` si no está ya.
+/// Deja el instalador en `installers/`, comprobado con el SHA-1 que publica
+/// Maven. Si ya estaba, se vuelve a comprobar (uno bajado sin verificar, o
+/// sustituido después, no se ejecuta): si no coincide se borra y se baja otra
+/// vez. Solo con `--offline` se usa el que haya sin comprobarlo; si la red
+/// falla sin ese modo, el error de red de `maven_sha1` se propaga.
 async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathBuf> {
     let dest = core.paths().installers_dir().join(src.installer_name(full));
-    if tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() > 0) {
+    let existing = tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() > 0);
+    if existing && core.http().is_offline() {
         return Ok(dest);
     }
     let url = src.installer_url(full);
     if core.http().is_offline() {
         return Err(Error::Offline { url });
     }
-    // Maven publica el SHA-1 junto al archivo.
-    let sha1 = {
-        let sha_url = format!("{url}.sha1");
-        let resp = core.http().send(|c| c.get(&sha_url)).await?;
-        if resp.status().is_success() {
-            let text = resp.text().await?;
-            text.split_whitespace()
-                .next()
-                .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
-                .map(str::to_owned)
-        } else {
-            None
+    // Solo un 404 permite seguir sin hash; lo demás (5xx, página de error,
+    // texto que no es un SHA-1) es un error: el instalador se ejecuta con Java
+    // y no debe llegar sin comprobar.
+    let sha1 = maven_sha1(core.http(), &url).await?;
+    if sha1.is_none() {
+        tracing::warn!(url = %url, "Maven no publica el SHA-1 del instalador; no se pudo verificar");
+    }
+    if existing {
+        let ok = match &sha1 {
+            Some(expected) => sha1_file(&dest)
+                .await
+                .is_ok_and(|h| h.eq_ignore_ascii_case(expected)),
+            None => true,
+        };
+        if ok {
+            return Ok(dest);
         }
-    };
+        tracing::warn!(path = %dest.display(), "el instalador no coincide con su SHA-1; se baja otra vez");
+        tokio::fs::remove_file(&dest)
+            .await
+            .map_err(|e| Error::io(&dest, e))?;
+    }
     let task = DownloadTask {
         url,
         dest: dest.clone(),
@@ -552,12 +643,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
         serde_json::from_slice(bytes).map_err(|e| Error::json(format!("{ctx}!{name}"), e))
     };
 
-    let profile = match read_zip_entry(
-        &mut zip,
-        "install_profile.json",
-        archive,
-        MAX_JSON_BYTES,
-    )? {
+    let profile = match read_zip_entry(&mut zip, "install_profile.json", archive, MAX_JSON_BYTES)? {
         Some(b) => Some(json("install_profile.json", &b)?),
         None => None,
     };
@@ -686,6 +772,13 @@ async fn run_installer(
     installer: &Path,
     java: &Path,
 ) -> Result<()> {
+    // El instalador baja librerías por su cuenta, fuera del cliente HTTP: con
+    // `offline` no se puede ejecutar ni siquiera con todo lo demás en disco.
+    if core.http().is_offline() {
+        return Err(Error::Offline {
+            url: src.installer_url(full),
+        });
+    }
     let paths = core.paths();
     let mc = &src.mc;
 
@@ -769,37 +862,12 @@ async fn run_installer(
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
     use std::sync::Arc;
 
     use super::*;
     use crate::Options;
     use crate::secrets::MemoryStore;
-
-    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            for (name, data) in entries {
-                zip.start_file(*name, zip::write::SimpleFileOptions::default())
-                    .unwrap();
-                zip.write_all(data).unwrap();
-            }
-            zip.finish().unwrap();
-        }
-        buf.into_inner()
-    }
-
-    async fn offline_core(dir: &Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
-    }
+    use crate::testutil::{core, zip_bytes};
 
     #[test]
     fn xml_de_versiones() {
@@ -1052,7 +1120,7 @@ mod tests {
     #[tokio::test]
     async fn instalador_antiguo_sin_java() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         let jar = dir
             .path()
             .join("forge-1.7.10-10.13.4.1614-1.7.10-installer.jar");
@@ -1123,7 +1191,7 @@ mod tests {
     #[tokio::test]
     async fn librerias_generadas_que_faltan() {
         let dir = tempfile::tempdir().unwrap();
-        let core = offline_core(dir.path()).await;
+        let core = core(dir.path()).await;
         assert_eq!(missing_generated(&core, "x-1").await.unwrap(), None);
         let json = r#"{"id":"x-1","inheritsFrom":"1.20.1","libraries":[
             {"name":"net.minecraftforge:forge:1.20.1-47.3.0:client",
@@ -1148,6 +1216,50 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// El instalador oficial baja librerías de Maven por su cuenta, fuera del
+    /// cliente HTTP: con `offline` no se lanza nunca, aunque falten las
+    /// librerías generadas y todo lo demás esté en disco.
+    #[tokio::test]
+    async fn offline_no_ejecuta_el_instalador() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let src = Source::new(Flavor::Forge, "1.20.1").unwrap();
+        let full = src.full_version("47.3.0");
+        let installers = core.paths().installers_dir();
+        std::fs::create_dir_all(&installers).unwrap();
+        std::fs::write(
+            installers.join(src.installer_name(&full)),
+            zip_bytes(&[("version.json", br#"{"id":"1.20.1-forge-47.3.0"}"#)]),
+        )
+        .unwrap();
+        // Minecraft vanilla ya instalado (JSON y jar).
+        let vanilla = core.paths().versions_dir().join("1.20.1");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        std::fs::write(
+            vanilla.join("1.20.1.json"),
+            r#"{"id":"1.20.1","downloads":{"client":{"url":"https://x/client.jar","sha1":"","size":4}}}"#,
+        )
+        .unwrap();
+        std::fs::write(vanilla.join("1.20.1.jar"), b"jar!").unwrap();
+
+        // Java falso: si llegara a ejecutarse, deja un marcador. Solo se puede
+        // crear en Unix; en Windows el test comprueba únicamente la variante del error.
+        let marker = dir.path().join("java-lanzado");
+        let java = dir.path().join("java");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&java, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+            std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let err = install(&core, Flavor::Forge, "1.20.1", "47.3.0", &java)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Offline { .. }), "{err:?}");
+        assert!(!marker.exists(), "se ejecutó el instalador con offline");
     }
 
     /// Instalación real con el Java del sistema (Java 21 en el PATH). Descarga
@@ -1443,6 +1555,269 @@ mod props {
                 } else {
                     let err = got.unwrap_err().to_string();
                     assert!(err.contains("demasiado grande"), "{entry}: {err}");
+                }
+            }
+        }
+    }
+}
+
+/// El instalador se ejecuta con Java: no llega a `installers/` ni se reutiliza
+/// de `installers/` sin que su SHA-1 (el `.sha1` de Maven) lo haya comprobado,
+/// salvo que el Maven no lo publique (404).
+#[cfg(test)]
+mod instalador_verificado {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+    use sha1::{Digest, Sha1};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::net::RetryPolicy;
+    use crate::proptest_util::config;
+    use crate::{Options, secrets::MemoryStore};
+
+    const JAR: &[u8] = b"PK instalador de prueba";
+    const SUSTITUIDO: &[u8] = b"PK instalador sustituido";
+
+    /// Lo que ya hay en `installers/` antes de pedirlo (un instalador bajado
+    /// sin verificar por una versión anterior, o cambiado después).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Previo {
+        Ninguno,
+        Bueno,
+        Sustituido,
+    }
+
+    fn previo() -> impl Strategy<Value = Previo> {
+        prop_oneof![
+            Just(Previo::Ninguno),
+            Just(Previo::Bueno),
+            Just(Previo::Sustituido)
+        ]
+    }
+
+    /// Qué contesta el Maven en `<instalador>.sha1`.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Sha1Resp {
+        /// El SHA-1 correcto, solo.
+        Bueno,
+        /// El SHA-1 correcto seguido del nombre del archivo, como `sha1sum`.
+        BuenoConNombre,
+        /// Un SHA-1 bien formado que no es el del instalador.
+        Otro,
+        /// Texto que no es un SHA-1 (página de error con 200, vacío, corto, no hex).
+        Basura(&'static str),
+        Estado(u16),
+    }
+
+    fn sha1_resp() -> impl Strategy<Value = Sha1Resp> {
+        prop_oneof![
+            Just(Sha1Resp::Bueno),
+            Just(Sha1Resp::BuenoConNombre),
+            Just(Sha1Resp::Otro),
+            prop::sample::select(
+                &[
+                    "",
+                    "<html>mantenimiento</html>",
+                    "abc123",
+                    "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+                ][..]
+            )
+            .prop_map(Sha1Resp::Basura),
+            prop::sample::select(&[404u16, 403, 429, 500, 502, 503][..]).prop_map(Sha1Resp::Estado),
+        ]
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// Pide el instalador (con `previo` ya en `installers/`) a un Maven de
+    /// mentira que contesta `sha1_resp` al `.sha1`. Devuelve el resultado y
+    /// dónde habría quedado.
+    fn intenta(
+        sha1_resp: Sha1Resp,
+        jar_ok: bool,
+        previo: Previo,
+    ) -> (Result<PathBuf>, PathBuf, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (res, dest) = rt().block_on(async {
+            let server = MockServer::start().await;
+            let src = Source {
+                maven: Box::leak(server.uri().into_boxed_str()),
+                ..Source::new(Flavor::Forge, "1.20.1").unwrap()
+            };
+            let full = src.full_version("47.4.10");
+            let jar_path = format!(
+                "/net/minecraftforge/forge/{full}/{}",
+                src.installer_name(&full)
+            );
+            let bueno = hex::encode(Sha1::digest(JAR));
+            let (status, body) = match sha1_resp {
+                Sha1Resp::Bueno => (200, bueno.clone()),
+                Sha1Resp::BuenoConNombre => {
+                    (200, format!("{bueno}  {}\n", src.installer_name(&full)))
+                }
+                Sha1Resp::Otro => (200, hex::encode(Sha1::digest(b"otro"))),
+                Sha1Resp::Basura(t) => (200, t.to_owned()),
+                Sha1Resp::Estado(s) => (s, String::new()),
+            };
+            Mock::given(method("GET"))
+                .and(path(format!("{jar_path}.sha1")))
+                .respond_with(ResponseTemplate::new(status).set_body_string(body))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(jar_path))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(if jar_ok {
+                    JAR
+                } else {
+                    &b"PK otro contenido"[..]
+                }))
+                .mount(&server)
+                .await;
+            let core = Core::open(Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                secrets: Some(Arc::new(MemoryStore::default())),
+                retry: Some(RetryPolicy {
+                    max_attempts: 2,
+                    base_delay: Duration::from_millis(1),
+                    max_delay: Duration::from_millis(2),
+                }),
+                ..Options::default()
+            })
+            .await
+            .unwrap();
+            let dest = core
+                .paths()
+                .installers_dir()
+                .join(src.installer_name(&full));
+            match previo {
+                Previo::Ninguno => {}
+                Previo::Bueno | Previo::Sustituido => {
+                    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+                    let contenido = if previo == Previo::Bueno {
+                        JAR
+                    } else {
+                        SUSTITUIDO
+                    };
+                    std::fs::write(&dest, contenido).unwrap();
+                }
+            }
+            (ensure_installer(&core, &src, &full).await, dest)
+        });
+        (res, dest, dir)
+    }
+
+    /// El caso de la ficha: el Maven responde 503 al `.sha1` y 200 al `.jar`.
+    #[test]
+    fn sha1_con_503_no_instala_sin_verificar() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Estado(503), true, Previo::Ninguno);
+        assert!(res.is_err(), "se instaló sin verificar: {res:?}");
+        assert!(!dest.exists());
+    }
+
+    /// Un `.sha1` vacío (200) tampoco vale como «no hay hash».
+    #[test]
+    fn sha1_vacio_no_instala_sin_verificar() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Basura(""), true, Previo::Ninguno);
+        assert!(res.is_err(), "se instaló sin verificar: {res:?}");
+        assert!(!dest.exists());
+    }
+
+    /// Si el Maven no publica el `.sha1` (404) se instala igualmente.
+    #[test]
+    fn sha1_inexistente_permite_instalar() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Ninguno);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+    }
+
+    /// El caso del PR: `installers/` tiene un jar sustituido y el `.sha1` publica
+    /// el hash bueno. No se devuelve ese jar: se baja el bueno.
+    #[test]
+    fn instalador_previo_incorrecto_se_baja_otra_vez() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Bueno, true, Previo::Sustituido);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+    }
+
+    /// Si tampoco el que se baja coincide, no queda ni el previo ni el nuevo.
+    #[test]
+    fn instalador_previo_incorrecto_y_descarga_incorrecta_no_deja_nada() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Bueno, false, Previo::Sustituido);
+        assert!(res.is_err(), "se devolvió sin verificar: {res:?}");
+        assert!(!dest.exists());
+    }
+
+    /// El previo correcto se reutiliza (no hace falta que el Maven sirva el jar).
+    #[test]
+    fn instalador_previo_correcto_se_reutiliza() {
+        let (res, dest, _dir) = intenta(Sha1Resp::BuenoConNombre, false, Previo::Bueno);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+    }
+
+    /// Sin `.sha1` publicado (404) se usa el que hay, avisando en el log.
+    #[test]
+    fn instalador_previo_sin_sha1_publicado_se_usa() {
+        let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Sustituido);
+        assert_eq!(res.unwrap(), dest);
+        assert_eq!(std::fs::read(&dest).unwrap(), SUSTITUIDO);
+    }
+
+    /// Con el `.sha1` en 503 no se da por bueno un previo sin comprobar.
+    #[test]
+    fn instalador_previo_con_sha1_503_no_se_usa() {
+        let (res, _dest, _dir) = intenta(Sha1Resp::Estado(503), true, Previo::Sustituido);
+        assert!(res.is_err(), "se usó sin verificar: {res:?}");
+    }
+
+    proptest! {
+        #![proptest_config(config(24))]
+
+        /// Sea cual sea lo que haya ya en `installers/` y lo que conteste el
+        /// Maven: si se devuelve el instalador, su SHA-1 es el que publica el
+        /// Maven, o el Maven no publica ninguno (404). Cuando el hash publicado
+        /// es el bueno y se puede conseguir el jar, siempre se devuelve; con
+        /// uno que no es de ese jar no se devuelve ni queda nada en `installers/`.
+        #[test]
+        fn instalador_sin_sha1_valido_no_se_instala(
+            sha1_resp in sha1_resp(),
+            jar_ok in any::<bool>(),
+            previo in previo(),
+        ) {
+            let (res, dest, _dir) = intenta(sha1_resp, jar_ok, previo);
+            let publica_el_bueno = matches!(sha1_resp, Sha1Resp::Bueno | Sha1Resp::BuenoConNombre);
+            let sin_hash_publicado = sha1_resp == Sha1Resp::Estado(404);
+            match res {
+                Ok(p) => {
+                    prop_assert_eq!(&p, &dest);
+                    prop_assert!(
+                        publica_el_bueno || sin_hash_publicado,
+                        "se devolvió sin verificar: {:?}", sha1_resp
+                    );
+                    if publica_el_bueno {
+                        prop_assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+                    }
+                }
+                Err(e) => {
+                    let se_podia = sin_hash_publicado
+                        || (publica_el_bueno && (jar_ok || previo == Previo::Bueno));
+                    prop_assert!(!se_podia, "{e:?}");
+                    if matches!(sha1_resp, Sha1Resp::Otro) {
+                        // El hash publicado no es el de ningún jar: se borró el previo.
+                        prop_assert!(!dest.exists());
+                    }
+                    if previo == Previo::Ninguno {
+                        prop_assert!(!dest.exists());
+                    }
                 }
             }
         }

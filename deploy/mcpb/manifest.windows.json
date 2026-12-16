@@ -1,0 +1,18 @@
+{
+  "manifest_version": "0.3",
+  "name": "shard",
+  "display_name": "Shard",
+  "version": "0.1.4",
+  "description": "MCP server of Shard (shardlauncher.com), a Minecraft launcher: diagnose mod crashes, manage instances, mods, modpacks, updates and backups.",
+  "author": { "name": "sebaspi", "url": "https://github.com/sebaspi0922" },
+  "homepage": "https://shardlauncher.com",
+  "repository": { "type": "git", "url": "https://github.com/sebaspi0922/shard-launcher" },
+  "license": "GPL-3.0-only",
+  "keywords": ["minecraft", "launcher", "mods", "crash"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/shard.exe",
+    "mcp_config": { "command": "${__dirname}/server/shard.exe", "args": ["mcp"] }
+  },
+  "compatibility": { "platforms": ["win32"] }
+}

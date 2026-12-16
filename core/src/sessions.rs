@@ -98,7 +98,7 @@ impl Core {
             return Ok(Some(seconds));
         };
         // Cerrada por otro proceso, que ya sumó hasta `ended_at`.
-        let sumado = (ended_at - started_at).max(0) as u64;
+        let sumado = ended_at.saturating_sub(started_at).max(0) as u64;
         Ok(Some(seconds.saturating_sub(sumado)).filter(|s| *s > 0))
     }
 
@@ -283,9 +283,9 @@ impl Core {
                 .await
                 .filter(|t| *t >= record.started_at)
                 .unwrap_or(record.started_at);
-            let seconds = (ended_at - record.started_at).max(0) as u64;
+            let seconds = ended_at.saturating_sub(record.started_at).max(0) as u64;
             self.update_instance(&id, |i| {
-                i.playtime_seconds += seconds;
+                i.playtime_seconds = i.playtime_seconds.saturating_add(seconds);
                 i.last_played = Some(ended_at.max(i.last_played.unwrap_or(0)));
             })
             .await?;
@@ -409,21 +409,9 @@ fn sondear(pid: u32, game_dir: &Path) -> Proceso {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Options;
     use crate::instance::{GameVersion, LoaderKind, NewInstance};
-    use crate::secrets::MemoryStore;
+    use crate::testutil::core;
     use std::sync::Arc;
-
-    async fn core_vacio(dir: &Path) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.to_path_buf()),
-            secrets: Some(Arc::new(MemoryStore::default())),
-            offline: true,
-            ..Options::default()
-        })
-        .await
-        .unwrap()
-    }
 
     async fn nueva_instancia(core: &Core, name: &str) -> String {
         core.create_instance(NewInstance {
@@ -504,7 +492,7 @@ mod tests {
     #[tokio::test]
     async fn suma_partidas_huerfanas() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         // Un pid que no es el juego (el de este test) no cuenta como vivo.
         let started = now_secs() - 600;
@@ -533,7 +521,7 @@ mod tests {
     #[tokio::test]
     async fn sin_registro_o_sin_proceso_no_esta_en_marcha() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         assert!(!core.is_instance_running(&id).await, "sin registro");
         assert!(!core.is_instance_running("no-existe").await, "instancia inexistente");
@@ -552,7 +540,7 @@ mod tests {
     #[tokio::test]
     async fn la_partida_vigilada_por_este_proceso_cuenta_y_no_se_reconcilia() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         core.write_launch_record(&id, &abierta(now_secs() - 60, Some(NO_EXISTE))).await.unwrap();
         core.inner.games.lock().await.insert(
@@ -569,7 +557,7 @@ mod tests {
     #[tokio::test]
     async fn log_anterior_al_inicio_cierra_sin_sumar_tiempo() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
         core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
@@ -587,7 +575,7 @@ mod tests {
     #[tokio::test]
     async fn sin_log_cierra_en_el_inicio() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
         core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
@@ -600,7 +588,7 @@ mod tests {
     #[tokio::test]
     async fn last_played_no_retrocede_y_el_tiempo_se_acumula() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
         // Una partida posterior (p. ej. desde otra app) ya dejó last_played más adelante.
@@ -624,7 +612,7 @@ mod tests {
     #[tokio::test]
     async fn reconcilia_solo_las_instancias_pedidas() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let a = nueva_instancia(&core, "A").await;
         let b = nueva_instancia(&core, "B").await;
         let started = now_secs() - 1000;
@@ -645,7 +633,7 @@ mod tests {
     #[tokio::test]
     async fn reconcilia_varias_instancias_a_la_vez() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let a = nueva_instancia(&core, "A").await;
         let b = nueva_instancia(&core, "B").await;
         let cerrada = nueva_instancia(&core, "Cerrada").await;
@@ -675,7 +663,7 @@ mod tests {
     #[tokio::test]
     async fn el_juego_vivo_bloquea_y_al_morir_se_reconcilia() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let game_dir = core.instance_game_dir(&id).unwrap();
         let child = juego_vivo(&game_dir);
@@ -721,7 +709,7 @@ mod tests {
     #[tokio::test]
     async fn no_se_lanza_la_instancia_con_la_partida_viva_de_otro_proceso() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let game_dir = core.instance_game_dir(&id).unwrap();
         let hijo = juego_vivo(&game_dir);
@@ -746,7 +734,7 @@ mod tests {
     #[tokio::test]
     async fn varias_partidas_permitidas_no_incluye_la_misma_instancia() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let a = nueva_instancia(&core, "A").await;
         let b = nueva_instancia(&core, "B").await;
         core.update_settings(|s| s.allow_multiple_games = true).await.unwrap();
@@ -795,7 +783,7 @@ mod tests {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async {
                 let dir = tempfile::tempdir().unwrap();
-                let core = core_vacio(dir.path()).await;
+                let core = core(dir.path()).await;
                 core.update_settings(|s| s.allow_multiple_games = true).await.unwrap();
                 let ids = [nueva_instancia(&core, "A").await, nueva_instancia(&core, "B").await];
                 for (n, p) in pasos.iter().enumerate() {
@@ -834,7 +822,7 @@ mod tests {
 
     /// Otro proceso sobre los mismos datos (`shard` mientras la app está abierta).
     async fn otro_proceso(dir: &Path) -> Core {
-        core_vacio(dir).await
+        core(dir).await
     }
 
     /// El juego termina y dos procesos lo ven: el que lo vigila (`a`) y otro que
@@ -843,7 +831,7 @@ mod tests {
     async fn el_tiempo_de_una_partida_se_suma_una_sola_vez_en_cualquier_orden() {
         for vigilante_primero in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let a = core_vacio(dir.path()).await;
+            let a = core(dir.path()).await;
             let b = otro_proceso(dir.path()).await;
             let id = nueva_instancia(&a, "X").await;
             let started = now_secs() - 600;
@@ -869,7 +857,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn dos_reconciliaciones_a_la_vez_suman_una_sola_vez() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         for n in 0..50 {
             let id = nueva_instancia(&core, &format!("X{n}")).await;
             let started = now_secs() - 600;
@@ -920,7 +908,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn un_registro_cerrado_tras_la_lectura_en_bloque_no_se_suma_otra_vez() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
         core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
@@ -950,7 +938,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn el_vigilante_y_una_reconciliacion_a_la_vez_suman_una_sola_vez() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
         core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
@@ -1026,7 +1014,7 @@ mod tests {
                 .unwrap();
             rt.block_on(async {
                 let dir = tempfile::tempdir().unwrap();
-                let core = core_vacio(dir.path()).await;
+                let core = core(dir.path()).await;
                 let id = nueva_instancia(&core, "X").await;
                 let started = now_secs() - 600;
                 core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
@@ -1066,10 +1054,96 @@ mod tests {
         }
     }
 
+    /// Marcas de tiempo: los extremos de i64 y valores cualquiera.
+    fn marca() -> impl proptest::strategy::Strategy<Value = i64> {
+        use proptest::prelude::*;
+        prop_oneof![
+            Just(i64::MIN),
+            Just(-1),
+            Just(0),
+            Just(1),
+            Just(i64::MAX),
+            any::<i64>(),
+        ]
+    }
+
+    /// Fecha de modificación de un log que los tres sistemas de archivos
+    /// representan (hasta el año 9999; `SystemTime` en Windows se desborda antes
+    /// que un i64). Los extremos de i64 ya entran por el JSON del registro.
+    fn marca_de_log() -> impl proptest::strategy::Strategy<Value = i64> {
+        use proptest::prelude::*;
+        prop_oneof![
+            Just(-1),
+            Just(0),
+            Just(1),
+            Just(253_402_300_799),
+            -1i64..=253_402_300_799,
+        ]
+    }
+
+    /// Tiempo de juego u64 con los extremos incluidos.
+    fn segundos() -> impl proptest::strategy::Strategy<Value = u64> {
+        use proptest::prelude::*;
+        prop_oneof![Just(0), Just(1), Just(u64::MAX - 1), Just(u64::MAX), any::<u64>()]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(48))]
+
+        /// Sumar una sesión a un contador cualquiera (p. ej. importado con
+        /// `u64::MAX`) ni entra en pánico ni lo hace retroceder.
+        #[test]
+        fn sumar_una_sesion_no_desborda_ni_decrece(antes in segundos(), sumar in segundos()) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core(dir.path()).await;
+                let id = nueva_instancia(&core, "X").await;
+                core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
+                let despues = core.record_play_session(&id, sumar).await.unwrap().playtime_seconds;
+                proptest::prop_assert!(despues >= antes);
+                proptest::prop_assert_eq!(despues, antes.saturating_add(sumar));
+                Ok(())
+            })?;
+        }
+
+        /// Un `.last_launch.json` con marcas extremas no hace entrar en pánico a
+        /// `reconcile` ni al cierre del vigilante, y lo sumado nunca decrece.
+        #[test]
+        fn marcas_extremas_no_desbordan_al_cerrar(
+            started in marca(),
+            ended in proptest::option::of(marca()),
+            running in proptest::bool::ANY,
+            antes in segundos(),
+            segs in segundos(),
+            log in marca_de_log(),
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core(dir.path()).await;
+                let id = nueva_instancia(&core, "X").await;
+                core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
+                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended };
+                core.write_launch_record(&id, &registro).await.unwrap();
+                if log >= 0 {
+                    log_con_mtime(&core, &id, log);
+                }
+                core.reconcile_sessions().await.unwrap();
+                let tras_reconciliar = core.get_instance(&id).await.unwrap().playtime_seconds;
+                proptest::prop_assert!(tras_reconciliar >= antes);
+                core.end_watched_session(&id, None, started, segs).await;
+                let tras_cerrar = core.get_instance(&id).await.unwrap().playtime_seconds;
+                proptest::prop_assert!(tras_cerrar >= tras_reconciliar);
+                Ok(())
+            })?;
+        }
+    }
+
     #[tokio::test]
     async fn el_vigilante_suma_y_cierra_su_partida() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 120;
         core.write_launch_record(&id, &abierta(started, Some(7))).await.unwrap();
@@ -1084,7 +1158,7 @@ mod tests {
     #[tokio::test]
     async fn sin_registro_propio_el_vigilante_suma_igual() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 5;
         core.end_watched_session(&id, Some(7), started, 50).await;
@@ -1100,7 +1174,7 @@ mod tests {
     #[tokio::test]
     async fn si_otro_proceso_reconcilia_y_relanza_el_vigilante_no_suma_otra_vez() {
         let dir = tempfile::tempdir().unwrap();
-        let a = core_vacio(dir.path()).await;
+        let a = core(dir.path()).await;
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let started = now_secs() - 600;
@@ -1121,7 +1195,7 @@ mod tests {
     #[tokio::test]
     async fn si_otro_proceso_la_cerro_sin_log_el_vigilante_suma_lo_medido() {
         let dir = tempfile::tempdir().unwrap();
-        let a = core_vacio(dir.path()).await;
+        let a = core(dir.path()).await;
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let started = now_secs() - 600;
@@ -1137,7 +1211,7 @@ mod tests {
     #[tokio::test]
     async fn lista_las_partidas_vivas_que_este_proceso_no_vigila() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let viva = nueva_instancia(&core, "Viva").await;
         let propia = nueva_instancia(&core, "Propia").await;
         let muerta = nueva_instancia(&core, "Muerta").await;
@@ -1164,7 +1238,7 @@ mod tests {
     #[tokio::test]
     async fn el_sondeo_de_partidas_ajenas_ignora_archivos_rotos_y_sueltos() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let viva = nueva_instancia(&core, "Viva").await;
         let rota = nueva_instancia(&core, "Rota").await;
         let hijo = juego_vivo(&core.instance_game_dir(&viva).unwrap());
@@ -1181,7 +1255,7 @@ mod tests {
     #[tokio::test]
     async fn reconciliar_ignora_las_carpetas_que_no_son_instancias() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
         core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
@@ -1202,7 +1276,7 @@ mod tests {
     #[tokio::test]
     async fn lanzar_no_reconcilia_las_otras_instancias() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let x = nueva_instancia(&core, "X").await;
         let otra = nueva_instancia(&core, "Otra").await;
         let started = now_secs() - 600;
@@ -1310,7 +1384,7 @@ mod tests {
             rt.block_on(async {
                 let mundo = Mundo::nuevo();
                 let dir = tempfile::tempdir().unwrap();
-                let core = core_vacio(dir.path()).await;
+                let core = core(dir.path()).await;
                 let ids = instancias_con_registros(&core, &mundo, &registros).await;
                 let mut esperadas: Vec<String> = ids
                     .iter()
@@ -1335,7 +1409,7 @@ mod tests {
             rt.block_on(async {
                 let mundo = Mundo::nuevo();
                 let dir = tempfile::tempdir().unwrap();
-                let core = core_vacio(dir.path()).await;
+                let core = core(dir.path()).await;
                 let ids = instancias_con_registros(&core, &mundo, &registros).await;
                 let huerfanas = registros.iter().filter(|r| r.huerfano()).count();
                 let legibles: Vec<String> = ids
@@ -1453,7 +1527,7 @@ mod tests {
                 let mundo = Mundo::nuevo();
                 let dir = tempfile::tempdir().unwrap();
                 // Con varias partidas permitidas solo frena que la instancia esté en marcha.
-                let a = core_vacio(dir.path()).await;
+                let a = core(dir.path()).await;
                 a.update_settings(|s| s.allow_multiple_games = true).await.unwrap();
                 let cores = [a, otro_proceso(dir.path()).await];
                 let id = nueva_instancia(&cores[0], "X").await;
@@ -1554,7 +1628,7 @@ mod tests {
     async fn otro_proceso_no_cierra_ni_relanza_la_partida_que_arranca() {
         let mundo = Mundo::nuevo();
         let dir = tempfile::tempdir().unwrap();
-        let a = core_vacio(dir.path()).await;
+        let a = core(dir.path()).await;
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let started = now_secs();
@@ -1590,7 +1664,7 @@ mod tests {
     #[tokio::test]
     async fn el_juego_zombie_no_esta_en_marcha() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core_vacio(dir.path()).await;
+        let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let game_dir = core.instance_game_dir(&id).unwrap();
         // Termina enseguida y, sin `wait`, queda zombie hasta soltar `hijo`.
@@ -1626,7 +1700,7 @@ mod tests {
         use std::os::unix::process::CommandExt;
         use std::time::{Duration, Instant};
         let dir = tempfile::tempdir().unwrap();
-        let a = core_vacio(dir.path()).await;
+        let a = core(dir.path()).await;
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let game_dir = a.instance_game_dir(&id).unwrap();

@@ -5,21 +5,32 @@
 //! Rutas: `/hex/<hex>` responde 200 con esos bytes; `/corta/<hex>` promete
 //! mil bytes más de los que manda y cierra; `/pausa/<hex>` manda la mitad,
 //! espera 60 ms y manda el resto; `/lento` manda unos bytes y se cuelga;
-//! `/malo` responde 200 con otro cuerpo; `/404` y `/500` responden ese estado.
+//! `/malo` responde 200 con otro cuerpo; `/404` y `/500` responden ese estado;
+//! `/infinito/<n>` manda ceros hasta que el cliente cierra (`n` es el
+//! `content-length` que anuncia, 0 si no anuncia ninguno) y se corta solo a
+//! los `TOPE_INFINITO` bytes para que un cliente sin tope falle en vez de
+//! colgarse; `Servidor::max_servidos` dice cuántos mandó en la conexión que
+//! más mandó; `/relleno/<n>` manda un JSON de `n` bytes (`[`, espacios, `]`)
+//! sin `content-length`: el cliente solo sabe el tamaño leyendo el cuerpo.
 //! Con `servidor_esperando(dir, n)`, `/malo`, `/404`, `/500` y `/corta` no
 //! responden hasta que haya `n` archivos `.part` bajo `dir`: así las demás
 //! descargas ya están escribiendo cuando esta falla.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Lo máximo que sirve `/infinito` en una conexión (64 MiB).
+pub(crate) const TOPE_INFINITO: u64 = 64 << 20;
 
 pub(crate) struct Servidor {
     pub base: String,
     /// Peticiones recibidas (una por conexión).
     pub peticiones: Arc<AtomicUsize>,
+    /// Bytes de `/infinito` que más ha mandado una sola conexión.
+    pub servidos: Arc<AtomicU64>,
 }
 
 impl Servidor {
@@ -29,6 +40,10 @@ impl Servidor {
 
     pub fn peticiones(&self) -> usize {
         self.peticiones.load(Ordering::SeqCst)
+    }
+
+    pub fn max_servidos(&self) -> u64 {
+        self.servidos.load(Ordering::SeqCst)
     }
 }
 
@@ -47,14 +62,22 @@ async fn servidor_con(espera: Espera) -> Servidor {
     let port = listener.local_addr().unwrap().port();
     let peticiones = Arc::new(AtomicUsize::new(0));
     let contador = peticiones.clone();
+    let servidos = Arc::new(AtomicU64::new(0));
+    let servidos_srv = servidos.clone();
     tokio::spawn(async move {
         while let Ok((sock, _)) = listener.accept().await {
-            tokio::spawn(atender(sock, contador.clone(), espera.clone()));
+            tokio::spawn(atender(
+                sock,
+                contador.clone(),
+                servidos_srv.clone(),
+                espera.clone(),
+            ));
         }
     });
     Servidor {
         base: format!("http://127.0.0.1:{port}"),
         peticiones,
+        servidos,
     }
 }
 
@@ -73,6 +96,10 @@ async fn leer_ruta(sock: &mut tokio::net::TcpStream) -> Option<String> {
 }
 
 fn cabecera(estado: &str, largo: usize) -> Vec<u8> {
+    cabecera_u64(estado, largo as u64)
+}
+
+fn cabecera_u64(estado: &str, largo: u64) -> Vec<u8> {
     format!("HTTP/1.1 {estado}\r\ncontent-length: {largo}\r\nconnection: close\r\n\r\n")
         .into_bytes()
 }
@@ -105,7 +132,12 @@ async fn esperar_partes(espera: &Espera) {
     }
 }
 
-async fn atender(mut sock: tokio::net::TcpStream, contador: Arc<AtomicUsize>, espera: Espera) {
+async fn atender(
+    mut sock: tokio::net::TcpStream,
+    contador: Arc<AtomicUsize>,
+    servidos: Arc<AtomicU64>,
+    espera: Espera,
+) {
     let Some(ruta) = leer_ruta(&mut sock).await else {
         return;
     };
@@ -129,6 +161,40 @@ async fn atender(mut sock: tokio::net::TcpStream, contador: Arc<AtomicUsize>, es
         let _ = sock.flush().await;
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
         let _ = sock.write_all(b).await;
+    } else if let Some(n) = ruta.strip_prefix("/infinito/") {
+        let cabeza = match n.parse::<u64>() {
+            Ok(n) if n > 0 => cabecera_u64("200 OK", n),
+            _ => b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n".to_vec(),
+        };
+        let _ = sock.write_all(&cabeza).await;
+        let bloque = [0u8; 16 * 1024];
+        let mut mandados = 0u64;
+        while mandados < TOPE_INFINITO && sock.write_all(&bloque).await.is_ok() {
+            mandados += bloque.len() as u64;
+            servidos.fetch_max(mandados, Ordering::SeqCst);
+        }
+    } else if let Some(n) = ruta.strip_prefix("/relleno/") {
+        let n = n.parse::<usize>().unwrap_or(0).max(2);
+        let _ = sock
+            .write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n")
+            .await;
+        let mut resto = n;
+        let mut bloque = vec![b' '; 16 * 1024];
+        let mut primero = true;
+        while resto > 0 {
+            let largo = resto.min(bloque.len());
+            if primero {
+                bloque[0] = b'[';
+                primero = false;
+            } else {
+                bloque[0] = b' ';
+            }
+            bloque[largo - 1] = if largo == resto { b']' } else { b' ' };
+            if sock.write_all(&bloque[..largo]).await.is_err() {
+                break;
+            }
+            resto -= largo;
+        }
     } else if ruta == "/lento" {
         let _ = sock.write_all(&cabecera("200 OK", 1_000_000)).await;
         let _ = sock.write_all(b"abc").await;

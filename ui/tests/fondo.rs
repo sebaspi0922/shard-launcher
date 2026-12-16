@@ -5,31 +5,19 @@
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
 //! por proceso; cada caso usa una ventana nueva.
 
+mod comun;
+use comun::NoActions;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use lcore::settings::CloseBehavior;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::prefs::UiPrefs;
 use shard_ui::theme::Style;
 use shard_ui::window::Shell;
 use shard_ui::{MainWindow, Route, backdrop, fixtures};
 use slint::ComponentHandle;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-    fn join_server(&self, _: &str, _: &str, _: Option<&str>) {}
-    fn diagnose(&self, _: &str) {}
-    fn show_logs(&self, _: &str) {}
-    fn install_update(&self) {}
-    fn restart_update(&self, _: &std::path::Path) {}
-    fn open_url(&self, _: &str) {}
-}
 
 const GRAFITO_MS: u64 = 100;
 

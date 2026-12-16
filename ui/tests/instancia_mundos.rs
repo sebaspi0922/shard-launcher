@@ -9,6 +9,7 @@
 
 mod comun;
 use comun::*;
+use comun::click_y_settle as click;
 
 use std::rc::Rc;
 
@@ -21,7 +22,7 @@ use shard_ui::instances::Phase;
 use shard_ui::screenshots::Screenshots;
 use shard_ui::worlds::Worlds;
 use shard_ui::{InstanceTab, MainWindow, ScreenshotsState, WorldsState};
-use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 const ID: &str = "survival-amigos";
@@ -64,11 +65,6 @@ fn button(ui: &MainWindow, label: &str) -> ElementHandle {
         .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
         .last()
         .unwrap_or_else(|| panic!("no hay botón «{label}»"))
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
-    settle();
 }
 
 fn key(ui: &MainWindow, text: impl Into<slint::SharedString>) {

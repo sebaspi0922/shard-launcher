@@ -254,7 +254,26 @@ pub(crate) fn resolve_one<'a>(
 impl Content {
     /// Archivos de `mods/`, `resourcepacks/`, `shaderpacks/` y los datapacks de
     /// cada mundo, con la procedencia de `content.json` cuando la hay.
+    ///
+    /// En Horizon «activo» es solo el shader elegido: es para mostrar. Quien
+    /// busca el archivo en disco usa [`Content::list_disk`].
     pub async fn list(&self, instance: &str) -> Result<Vec<InstalledContent>> {
+        let inst = self.core.find_instance(instance).await?;
+        let mut out = self.list_disk(&inst.id).await?;
+        // Horizon carga un solo shader: «activo» es el elegido en horizon-graphics.txt.
+        if inst.game.loader == LoaderKind::Horizon {
+            let picked = self.core.horizon_shader(&inst).await?;
+            for c in out.iter_mut().filter(|c| c.kind == ContentKind::Shader) {
+                c.enabled = c.enabled && picked.as_deref() == Some(c.file.as_str());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Como [`Content::list`], pero `enabled` es el estado real del archivo en
+    /// disco (con `x.zip` activo o `x.zip.disabled`), también en Horizon. Es lo
+    /// que hay que usar para llegar al archivo con `disk_path`.
+    pub(crate) async fn list_disk(&self, instance: &str) -> Result<Vec<InstalledContent>> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index = load_index(&self.index_path(&inst.id)?).await?;
@@ -286,13 +305,6 @@ impl Content {
         out.sort_by(|a, b| {
             (a.kind.as_str(), a.file.to_lowercase()).cmp(&(b.kind.as_str(), b.file.to_lowercase()))
         });
-        // Horizon carga un solo shader: «activo» es el elegido en horizon-graphics.txt.
-        if inst.game.loader == LoaderKind::Horizon {
-            let picked = self.core.horizon_shader(&inst).await?;
-            for c in out.iter_mut().filter(|c| c.kind == ContentKind::Shader) {
-                c.enabled = c.enabled && picked.as_deref() == Some(c.file.as_str());
-            }
-        }
         Ok(out)
     }
 
@@ -447,7 +459,7 @@ impl Content {
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
-        let list = self.list(&inst.id).await?;
+        let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
         let result = if item.is_dir {

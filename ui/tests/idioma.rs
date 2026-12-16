@@ -7,26 +7,20 @@
 //! general: los datos de ejemplo traen nombres en español («Survival con
 //! amigos»).
 
+mod comun;
+use comun::NoActions;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use i_slint_backend_testing::ElementRoot;
 use shard_ui::accounts::Accounts;
 use shard_ui::content::Content;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::doctor::Doctor;
 use shard_ui::servers::Servers;
 use shard_ui::settings::Settings;
 use shard_ui::{AccountsState, MainWindow, Route, fixtures};
 use slint::ComponentHandle;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 fn arb(src: &str) -> HashMap<String, String> {
     shard_ui::arb::parse_arb(src).unwrap().into_iter().collect()

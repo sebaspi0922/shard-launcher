@@ -36,3 +36,10 @@ path = "fuzz_targets/fuzz_jar.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fuzz_nbt"
+path = "fuzz_targets/fuzz_nbt.rs"
+test = false
+doc = false
+bench = false

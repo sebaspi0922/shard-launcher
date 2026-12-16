@@ -60,7 +60,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"], optional = true }
 url = "2.5.8"
 uuid = { version = "1.28.0", features = ["v4", "serde"] }
-zip = "9.0.1"
+zip = "9.9.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.190"

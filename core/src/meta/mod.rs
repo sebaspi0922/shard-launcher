@@ -139,7 +139,7 @@ impl Core {
             },
             Err(e) => return Err(e),
         };
-        let bytes = crate::net::check_status(resp)?.bytes().await?;
+        let bytes = crate::net::leer_cuerpo(crate::net::check_status(resp)?).await?;
         if let Some(expected) = &entry.sha1 {
             let actual = hex::encode(<sha1::Sha1 as sha1::Digest>::digest(&bytes));
             if !actual.eq_ignore_ascii_case(expected) {
@@ -199,36 +199,13 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use serde_json::{Value, json};
-    use sha1::Digest;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::launcher::Options;
-    use crate::net::RetryPolicy;
-
-    async fn core(dir: &Path, offline: bool) -> Core {
-        Core::open(Options {
-            data_dir: Some(dir.join("datos")),
-            offline,
-            secrets: Some(std::sync::Arc::new(crate::secrets::MemoryStore::default())),
-            retry: Some(RetryPolicy {
-                max_attempts: 1,
-                base_delay: Duration::from_millis(1),
-                max_delay: Duration::from_millis(5),
-            }),
-            ..Options::default()
-        })
-        .await
-        .unwrap()
-    }
-
-    fn sha1_hex(bytes: &[u8]) -> String {
-        hex::encode(sha1::Sha1::digest(bytes))
-    }
+    use crate::testutil::{core_un_intento, sha1_hex};
 
     /// Escribe `versions/<id>/<id>.json` y devuelve sus bytes.
     async fn local(core: &Core, json: Value) -> Vec<u8> {
@@ -261,7 +238,7 @@ mod tests {
     #[tokio::test]
     async fn sin_manifiesto_usa_el_json_local() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), true).await;
+        let core = core_un_intento(dir.path(), true).await;
         local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
 
         let info = core.vanilla_version("1.21.1").await.unwrap();
@@ -271,7 +248,7 @@ mod tests {
     #[tokio::test]
     async fn sin_manifiesto_ni_json_local_da_error() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), true).await;
+        let core = core_un_intento(dir.path(), true).await;
         let err = core.vanilla_version("1.21.1").await.unwrap_err();
         assert!(matches!(err, Error::Offline { .. }), "{err:?}");
     }
@@ -279,7 +256,7 @@ mod tests {
     #[tokio::test]
     async fn json_local_con_sha1_al_dia_no_se_descarga() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), false).await;
+        let core = core_un_intento(dir.path(), false).await;
         let raw = local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
         let server = servidor(b"{}", 0).await;
         let url = format!("{}/1.21.1.json", server.uri());
@@ -292,7 +269,7 @@ mod tests {
     #[tokio::test]
     async fn json_local_con_sha1_desactualizado_se_vuelve_a_descargar() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), false).await;
+        let core = core_un_intento(dir.path(), false).await;
         local(&core, json!({"id": "1.21.1", "mainClass": "viejo"})).await;
         let nuevo = serde_json::to_vec(&json!({"id": "1.21.1", "mainClass": "nuevo"})).unwrap();
         let server = servidor(&nuevo, 1).await;
@@ -310,7 +287,7 @@ mod tests {
     #[tokio::test]
     async fn hash_incorrecto_da_hash_mismatch_y_no_guarda() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), false).await;
+        let core = core_un_intento(dir.path(), false).await;
         let body = serde_json::to_vec(&json!({"id": "1.21.1"})).unwrap();
         let server = servidor(&body, 1).await;
         let url = format!("{}/1.21.1.json", server.uri());
@@ -324,7 +301,7 @@ mod tests {
     #[tokio::test]
     async fn version_ausente_del_manifiesto_da_version_not_found() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), false).await;
+        let core = core_un_intento(dir.path(), false).await;
         manifiesto(&core, &[("1.20.1", "http://127.0.0.1:9/no", None)]).await;
 
         let err = core.vanilla_version("1.21.1").await.unwrap_err();
@@ -334,7 +311,7 @@ mod tests {
     #[tokio::test]
     async fn offline_con_manifiesto_en_cache_no_descarga() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), true).await;
+        let core = core_un_intento(dir.path(), true).await;
         local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
         let server = servidor(b"{}", 0).await;
         let url = format!("{}/1.21.1.json", server.uri());
@@ -346,7 +323,7 @@ mod tests {
 
         // Sin JSON local no hay nada que usar: error de sin red, sin pedir nada.
         let otra = tempfile::tempdir().unwrap();
-        let core = super::tests::core(otra.path(), true).await;
+        let core = super::tests::core_un_intento(otra.path(), true).await;
         manifiesto(&core, &[("1.21.1", &url, None)]).await;
         let err = core.vanilla_version("1.21.1").await.unwrap_err();
         assert!(matches!(err, Error::Offline { .. }), "{err:?}");
@@ -355,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn sin_red_con_sha1_desactualizado_usa_el_json_local() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), false).await;
+        let core = core_un_intento(dir.path(), false).await;
         local(&core, json!({"id": "1.21.1", "mainClass": "local"})).await;
         // Puerto cerrado: la descarga falla por red.
         manifiesto(&core, &[("1.21.1", "http://127.0.0.1:9/1.21.1.json", Some(&"0".repeat(40)))]).await;
@@ -367,7 +344,7 @@ mod tests {
     #[tokio::test]
     async fn resolve_fusiona_la_cadena_de_hija_a_padre() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), true).await;
+        let core = core_un_intento(dir.path(), true).await;
         local(
             &core,
             json!({
@@ -411,7 +388,7 @@ mod tests {
     #[tokio::test]
     async fn resolve_corta_cadenas_de_mas_de_nueve() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), true).await;
+        let core = core_un_intento(dir.path(), true).await;
         local(&core, json!({"id": "v0", "mainClass": "base"})).await;
         for i in 1..10 {
             local(&core, json!({"id": format!("v{i}"), "inheritsFrom": format!("v{}", i - 1)})).await;
@@ -427,7 +404,7 @@ mod tests {
     #[tokio::test]
     async fn resolve_con_ciclo_da_error_sin_colgarse() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), true).await;
+        let core = core_un_intento(dir.path(), true).await;
         local(&core, json!({"id": "a", "inheritsFrom": "b"})).await;
         local(&core, json!({"id": "b", "inheritsFrom": "a"})).await;
 
@@ -439,7 +416,7 @@ mod tests {
     #[tokio::test]
     async fn resolve_usa_tal_cual_un_json_local_que_el_manifiesto_no_conoce() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), false).await;
+        let core = core_un_intento(dir.path(), false).await;
         manifiesto(&core, &[("1.21.1", "http://127.0.0.1:9/no", None)]).await;
         local(&core, json!({"id": "importada", "mainClass": "propia"})).await;
 
@@ -453,7 +430,7 @@ mod tests {
     #[tokio::test]
     async fn save_version_json_rechaza_ids_que_no_son_un_segmento() {
         let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path(), true).await;
+        let core = core_un_intento(dir.path(), true).await;
         for id in ["../fuera", "a/b", "..", "a\\b", ""] {
             let raw = serde_json::to_vec(&json!({"id": id})).unwrap();
             let err = core.save_version_json(&raw).await.unwrap_err();

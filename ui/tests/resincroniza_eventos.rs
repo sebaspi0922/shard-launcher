@@ -11,6 +11,9 @@
 //! no depende del planificador. Un solo `#[test]`: el backend de pruebas de
 //! Slint se inicia una vez por proceso.
 
+mod comun;
+use comun::NoActions;
+
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,19 +24,10 @@ use lcore::launch::GameInfo;
 use shard_ui::MainWindow;
 use shard_ui::backend::{self, relay};
 use shard_ui::console::Console;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::fixtures::Recorder;
 use shard_ui::instance::InstanceDetail;
 use shard_ui::instances::Phase;
-
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
 
 /// Corre el bucle de eventos hasta que `cond` se cumpla (30 s como mucho). En
 /// cada vuelta deja avanzar también el runtime del relé, así que la condición
