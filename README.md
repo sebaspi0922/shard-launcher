@@ -48,12 +48,9 @@ Sin `shard` en el PATH, pon la ruta completa en `command` (con el AppImage:
 ## Compilar
 
 ```sh
-cargo build --release -p shard-ui -p lcore   # la app (shard-ui) y el CLI (shard)
-cargo test -p shard-ui -p lcore
+cargo build --release   # la app (shard-ui) y el CLI (shard)
+cargo test
 ```
-
-Sin `-p` también se compila `app/rust`, el puente de la UI Flutter antigua (ver
-`docs/slint/F7-corte.md`).
 
 ## Licencia
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Mide Flutter release vs Slint release en la pantalla «Instancias» con los
-# mismos datos (5 instancias sembradas con `shard-ui --seed`, que usa lcore).
+# Mide Slint release en la pantalla «Instancias» con datos fijos (5
+# instancias sembradas con `shard-ui --seed`, que usa lcore).
 #
-#   tools/medir.sh [--runs 3] [--flutter DIR_BUNDLE] [--slint BIN] [--apps "flutter slint"]
-#                  [--modes "anim quieto"] [--out DIR] [--no-usage] [--wayland]
+#   tools/medir.sh [--runs 3] [--slint BIN] [--modes "anim quieto"] [--out DIR]
+#                  [--no-usage] [--wayland]
 #
-# Por app, modo y repetición:
+# Por modo y repetición:
 #   - arranque: del exec al primer fotograma (marcador SHARD_FIRST_FRAME que
 #     imprime la propia app; columna arranque_ms) y del exec a la ventana
-#     visible según X11 (xdotool; columna ventana_ms, misma vara para todas).
+#     visible según X11 (xdotool; columna ventana_ms).
 #     Con el renderer por software Slint no avisa del primer fotograma pintado:
 #     su marcador sale en la primera vuelta del bucle, así que ventana_ms es
 #     la cifra comparable;
@@ -20,11 +20,8 @@
 #   - «Salir» desde el menú de la bandeja termina el proceso.
 # Modos: «anim» = fondo animado; «quieto» = `performance: true` en ui.json.
 #
-# El marcador de Flutter solo existe en la rama spike/gpui (parche de
-# medición, SHARD_START_ROUTE + SHARD_SPIKE_TIMING); con un Flutter de main
-# se mide hasta ventana visible y arranca en Inicio, no en Instancias.
-# Slint: SHARD_TIMING=1 (siempre disponible). Renderer de Slint: el de por
-# defecto (software); SLINT_BACKEND=winit-femtovg para probar OpenGL.
+# Marcador: SHARD_TIMING=1. Renderer: el de por defecto (software);
+# SLINT_BACKEND=winit-femtovg para probar OpenGL.
 #
 # Requisitos: bash, python3, busctl y gdbus (D-Bus de sesión); para la fase
 # de uso y las capturas, X11/Xwayland con xdotool e `import` (ImageMagick).
@@ -32,9 +29,8 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 runs=3
-flutter="$root/app/build/linux/x64/release/bundle"
 slint="$root/target/release-ui/shard-ui"
-apps="flutter slint"
+apps="slint"
 modes="anim quieto"
 out="$PWD/medicion-$(date +%Y%m%d-%H%M%S)"
 usage=1
@@ -42,9 +38,7 @@ backend=x11
 while [ $# -gt 0 ]; do
   case $1 in
     --runs) runs=$2; shift 2 ;;
-    --flutter) flutter=$2; shift 2 ;;
     --slint) slint=$2; shift 2 ;;
-    --apps) apps=$2; shift 2 ;;
     --modes) modes=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --no-usage) usage=0; shift ;;
@@ -53,7 +47,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -x "$slint" ] || { echo "falta $slint (cargo build -p shard-ui --profile release-ui)" >&2; exit 2; }
-case " $apps " in *" flutter "*) [ -x "$flutter/shard" ] || { echo "falta $flutter/shard (flutter build linux --release)" >&2; exit 2; } ;; esac
 mkdir -p "$out"
 tray="$root/tools/slint/tray.sh"
 hz=$(getconf CLK_TCK)
@@ -78,7 +71,6 @@ window() { xdotool search --onlyvisible --name '^Shard$' 2>/dev/null | head -1; 
   echo "- backend de las apps: $backend; Slint: ${SLINT_BACKEND:-software (por defecto)}"
   echo "- sesión: XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-?} XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-?} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-}"
   echo "- Slint: $slint ($(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo '?'))"
-  echo "- Flutter: $flutter"
 } > "$out/equipo.md"
 
 seed() { # dir modo
@@ -91,8 +83,6 @@ launch() { # app datos log
   [ "$backend" = x11 ] && env+=(-u WAYLAND_DISPLAY)
   env+=(GDK_BACKEND="$backend")
   case $1 in
-    flutter) "${env[@]}" SHARD_DATA_DIR="$2" SHARD_START_ROUTE=/instances SHARD_SPIKE_TIMING=1 \
-               "$flutter/shard" >"$3" 2>&1 & ;;
     slint) "${env[@]}" SHARD_TIMING=1 "$slint" --data-dir "$2" >"$3" 2>&1 & ;;
   esac
   echo $!
@@ -159,7 +149,6 @@ done
   echo "app,tal_cual_b,tar_zst_b"
   for app in $apps; do
     case $app in
-      flutter) b=$(du -sb "$flutter" | cut -f1); z=$(tar -C "$flutter/.." -cf - "$(basename "$flutter")" | zstd -19 -q -c | wc -c) ;;
       slint) b=$(stat -c %s "$slint"); z=$(zstd -19 -q -c "$slint" | wc -c) ;;
     esac
     echo "$app,$b,$z"
@@ -178,9 +167,8 @@ print("# Resumen (medianas)\n")
 for mode in sorted({r['modo'] for r in rows}):
     print(f"## Modo {mode}\n")
     head = " | ".join(apps)
-    ratio = len(apps) == 2
-    print(f"| métrica | {head} |" + (" Slint/Flutter |" if ratio else ""))
-    print("|---" * (len(apps) + 1 + ratio) + "|")
+    print(f"| métrica | {head} |")
+    print("|---" * (len(apps) + 1) + "|")
     for key, name, fmt in [('ventana_ms', 'arranque hasta ventana visible (X11)', lambda v: f"{v:.0f} ms"),
                            ('arranque_ms', 'arranque según la app (marcador)', lambda v: f"{v:.0f} ms"),
                            ('rss10_kb', 'RSS a 10 s', mb), ('pss10_kb', 'PSS a 10 s', mb),
@@ -188,13 +176,9 @@ for mode in sorted({r['modo'] for r in rows}):
                            ('rss_uso_kb', 'RSS tras 30 s de uso', mb), ('pss_uso_kb', 'PSS tras 30 s de uso', mb)]:
         vals = [med(a, mode, key) for a in apps]
         cells = ['—' if v is None else fmt(v) for v in vals]
-        r = ''
-        if ratio:
-            f, s = vals
-            r = f" {s / f * 100:.0f} % |" if f and s is not None else " — |"
-        print(f"| {name} | " + " | ".join(cells) + " |" + r)
+        print(f"| {name} | " + " | ".join(cells) + " |")
     trays = {a: '/'.join(sorted({r['bandeja'] for r in rows if r['app'] == a and r['modo'] == mode})) for a in apps}
-    print("| bandeja (menú + Salir) | " + " | ".join(trays[a] for a in apps) + " |" + (" |" if ratio else "") + "\n")
+    print("| bandeja (menú + Salir) | " + " | ".join(trays[a] for a in apps) + " |\n")
 s = {r['app']: r for r in csv.DictReader(open(sys.argv[2]))}
 print("## Tamaño\n\n| | " + " | ".join(apps) + " |\n" + "|---" * (len(apps) + 1) + "|")
 for k, n in [('tal_cual_b', 'tal cual'), ('tar_zst_b', 'tar.zst -19')]:

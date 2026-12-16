@@ -3,6 +3,14 @@
 Plan del último paso de la migración (`PLAN.md` §4, fila 7): dejar de mantener `app/` (Flutter) y `app/rust` (el
 bridge). Escrito el 10-dic-2026, con `main` en 705a95f.
 
+**Hecho el 16-dic-2026** (decisión de Sebas del 16-dic, punto 26): A1 y A2 ya estaban; B3, B4 y B5 van en un
+solo PR («corte»). Los ARB viven en `ui/i18n/`, `app/` y el bridge ya no están y `cargo build` sin `-p` compila
+solo Slint, `lcore` y `shard-release`. De la sección C: las referencias de `tools/paridad/ref` se quedan como están y
+se siguen comparando (lo mínimo de la opción (a); el `--refs` desde Slint queda pendiente), `tools/medir.sh` mide
+solo Slint, `tools/export-web-shots.sh` lee las escenas de Slint, y el PKGBUILD y el Flatpak de
+`app/linux/packaging` se fueron con `app/` (pendiente: portarlos a `shard-ui`). Los docs históricos van aparte
+(punto 27). Lo de abajo es el plan tal como se escribió.
+
 ## Dónde estamos
 
 - **Los usuarios ya usan solo Slint.** Desde v0.1.0 `release.yml` compila solo `shard-ui`; ningún paquete publicado (v0.1.0, v0.1.1) lleva Flutter. La «versión con las dos UIs» del plan existe

@@ -767,7 +767,7 @@ fn los_valores_dificiles_salen_enteros_en_cada_arreglo() {
 /// Variantes del catálogo (`diag<Variante>Title`), en snake_case: el `kind`
 /// con el que el Doctor busca sus claves.
 fn variantes() -> Vec<String> {
-    let mut claves: Vec<String> = arb::parse_arb(include_str!("../../app/lib/l10n/app_es.arb"))
+    let mut claves: Vec<String> = arb::parse_arb(include_str!("../i18n/app_es.arb"))
         .unwrap()
         .into_iter()
         .map(|(k, _)| k)
