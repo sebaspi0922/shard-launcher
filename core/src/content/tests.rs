@@ -1239,6 +1239,58 @@ async fn serve_pack(env: &Env, name: &str, zip: Vec<u8>) -> String {
 }
 
 #[tokio::test]
+async fn modpack_con_loader_de_otro_minecraft_se_rechaza_sin_descargar_nada() {
+    let env = env().await;
+    // Se pediría si el pack llegara a instalarse.
+    Mock::given(method("GET"))
+        .and(path("/files/ok.jar"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("x"))
+        .expect(0)
+        .mount(&env.server)
+        .await;
+    let url = format!("{}/files/ok.jar", env.server.uri());
+    let index = serde_json::to_vec(&json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1.0", "name": "Incoherente",
+        "files": [mr_file("mods/ok.jar", &url, b"x", None)],
+        // NeoForge 21.1.x es de 1.21.1, no de 1.21.4.
+        "dependencies": {"minecraft": "1.21.4", "neoforge": "21.1.77"},
+    }))
+    .unwrap();
+    let path = env.dir.path().join("incoherente.mrpack");
+    std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
+    let err = env
+        .content
+        .install_modpack(path.to_str().unwrap(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err:?}");
+    assert!(env.core.list_instances().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn curseforge_con_loader_de_otro_minecraft_se_rechaza_sin_crear_nada() {
+    let env = env().await;
+    env.core.set_curseforge_key("clave").await.unwrap();
+    let manifest = serde_json::to_vec(&json!({
+        "minecraft": {"version": "1.21.4", "modLoaders": [
+            {"id": "neoforge-21.1.77", "primary": true}
+        ]},
+        "manifestType": "minecraftModpack", "manifestVersion": 1,
+        "name": "Incoherente", "overrides": "overrides", "files": [],
+    }))
+    .unwrap();
+    let zip_path = env.dir.path().join("incoherente.zip");
+    std::fs::write(&zip_path, build_zip(&[("manifest.json", &manifest)])).unwrap();
+    let err = env
+        .content
+        .install_curseforge_pack(&zip_path, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err:?}");
+    assert!(env.core.list_instances().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn instala_un_mrpack_desde_url() {
     let env = env().await;
     let ok = b"mod bueno";

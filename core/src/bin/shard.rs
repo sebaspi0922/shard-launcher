@@ -2117,7 +2117,16 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             if default {
                 return Err(bad("mc"));
             }
-            Box::new(move |i| i.game.mc = v)
+            // Las versiones de Forge y NeoForge son de una versión de Minecraft: al cambiarla
+            // se suelta (al lanzar se usa la más reciente) salvo que se fije con `loader-version`.
+            Box::new(move |i| {
+                if i.game.mc != v
+                    && matches!(i.game.loader, LoaderKind::Forge | LoaderKind::NeoForge)
+                {
+                    i.game.loader_version = None;
+                }
+                i.game.mc = v;
+            })
         }
         InstanceKey::Loader => {
             let l = LoaderKind::parse_or_err(&v)?;

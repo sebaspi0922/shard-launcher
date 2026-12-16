@@ -207,6 +207,15 @@ Comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
 aviso. Con `--offline` y el manifiesto de la caché, una versión posterior a la
 última que conoce también se crea con un aviso (el manifiesto puede ser viejo).
 
+El loader tiene que ser compatible con la versión de Minecraft, si no sale
+`invalid_input` y no se guarda nada: vanilla no lleva `--loader-version` y una
+compilación de NeoForge es de su Minecraft (`21.1.x` es de 1.21.1). Forge se
+comprueba contra la lista de versiones si ya está en caché (sin red; sin lista no
+se rechaza nada). Con
+`instance set mc` en Forge o NeoForge se suelta la versión del loader (queda «la
+más reciente»; `instance set loader` también la suelta). `instance set loader
+horizon` se rechaza (la build fija la versión): usa `horizon create`.
+
 ### `doctor <inst> --identify`
 
 Identifica por hash los mods, resource packs y shaders de la instancia: SHA-1
