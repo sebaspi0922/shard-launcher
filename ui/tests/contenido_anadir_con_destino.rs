@@ -16,7 +16,7 @@ use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
 use shard_ui::inst_content::InstContent;
 use shard_ui::instance::InstanceDetail;
-use shard_ui::{ContentState, InstanceTab, MainWindow, Route};
+use shard_ui::{ContentState, InstanceState, InstanceTab, MainWindow, Route};
 use slint::{ComponentHandle, Model};
 
 const ID: &str = "survival-amigos";
@@ -100,6 +100,17 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     click(&by_id(&a.ui, "filter")[3]);
     anadir(&a);
     assert_eq!(a.content.filters().kind, "shader");
+
+    // «Volver a la instancia» vuelve al detalle de la instancia (con el
+    // `opener` real) y quita el destino.
+    let a = app();
+    anadir(&a);
+    answer(&a);
+    assert_eq!(by_id(&a.ui, "target").len(), 1);
+    click(&by_id(&a.ui, "back-to-instance")[0]);
+    assert_eq!(a.ui.get_route(), Route::Instances);
+    assert_eq!(a.ui.global::<InstanceState>().get_id(), ID);
+    assert_eq!(a.content.target(), None);
 }
 
 fn el_rail_abre_el_buscador_sin_destino() {

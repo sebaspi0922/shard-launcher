@@ -915,7 +915,7 @@ impl Content {
     fn back_to_instance(&self) {
         let id = self.target.borrow().as_ref().map(|t| t.instance_id.clone());
         if let Some(id) = id {
-            self.shell.actions().open_instance(&id);
+            self.shell.open_instance(&id, None);
         }
     }
 
