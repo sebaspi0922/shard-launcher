@@ -656,6 +656,56 @@ async fn si_la_instalacion_falla_la_sesion_renovada_se_guarda() {
     );
 }
 
+/// Con la sesión caducada y la instalación fallando antes que la renovación, el
+/// error es el de la sesión (volver a iniciar sesión), no el de la descarga.
+#[tokio::test]
+async fn si_caduca_la_sesion_y_falla_la_instalacion_el_error_es_el_de_la_sesion() {
+    let server = MockServer::start().await;
+    let uuid = uuid::Uuid::parse_str(UUID).unwrap();
+    Mock::given(method("POST"))
+        .and(path("/authserver/authenticate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "accessToken": "T0",
+            "clientToken": "SHARD_CLIENT",
+            "selectedProfile": {"id": uuid, "name": "JugadorShard"},
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/authserver/validate"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    // La renovación se rechaza, pero más tarde de lo que el cliente.jar da 404.
+    Mock::given(method("POST"))
+        .and(path("/authserver/refresh"))
+        .respond_with(ResponseTemplate::new(403).set_delay(Duration::from_millis(800)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/cliente.jar"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let env = Env::nuevo(&format!("{}/cliente.jar", server.uri()), false, false)
+        .await
+        .con_java(Path::new("java-de-prueba"))
+        .await;
+    env.core
+        .update_settings(|s| s.yggdrasil_base_url = Some(server.uri()))
+        .await
+        .unwrap();
+    env.core.add_shard_account("Steve", "clave").await.unwrap();
+
+    let err = env
+        .core
+        .prepare_launch(&env.instancia, &LaunchOptions::default())
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.kind(), "auth_session_expired", "{err}");
+}
+
 #[tokio::test]
 async fn sin_sesion_shard_guardada_no_se_descarga_nada() {
     let server = servidor_mudo().await;

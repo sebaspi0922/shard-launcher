@@ -366,8 +366,12 @@ impl Core {
             }
         );
         if !sesion_terminada {
-            // Falló la instalación con la sesión a medias: que termine y guarde.
-            let _ = sesion.await;
+            // Falló la instalación con la sesión a medias: que termine y guarde. Si
+            // la sesión también falla, ese error pesa más: es el que pide volver a
+            // iniciar sesión, y es el que daba antes de ponerlas a la vez.
+            if let Ok(Err(e)) = sesion.await {
+                return Err(e);
+            }
         }
         let ((session, yggdrasil_base), installed) = instalada?;
 
