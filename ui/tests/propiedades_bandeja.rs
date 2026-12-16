@@ -4,17 +4,23 @@
 //! Con qué se hace y qué queda fuera:
 //!
 //! - El arranque con `--background` (ocultar la ventana solo con bandeja y
-//!   sin asistente de primer arranque) está en línea en `main` y no se puede
-//!   llamar desde aquí: su condición se comprueba por estructura en
-//!   `identidad_ventana.rs`. Lo que sí se prueba aquí es el
-//!   `Shell::to_background` que usa.
+//!   sin asistente de primer arranque) se decide en línea en `main` y no se
+//!   puede llamar desde aquí; su decisión la cubrirá #226 (`start_hidden`).
+//!   Lo que sí se prueba aquí es el `Shell::to_background` que usa.
 //! - La detección real de la bandeja (el `StatusNotifierWatcher` de D-Bus en
 //!   Linux) no se prueba: los tests fuerzan `SHARD_TRAY=0|1`. Asumir que
 //!   siempre hay bandeja no rompería nada aquí.
-//! - El fondo se oculta con `Shell::to_background` y avisa al fondo por el
-//!   cableado de `Shell::pause_background`, como en `main`. La vuelta (clic en
-//!   el icono de la bandeja, que muestra la ventana y avisa `shown(true)`) no
-//!   se puede pulsar desde un test: se muestra la ventana y se avisa a mano.
+//! - El fondo se oculta con `Shell::to_background` y el aviso `shown` llega
+//!   al fondo por el cableado real de `Shell::pause_background`, como en
+//!   `main`. La vuelta (clic en el icono de la bandeja, que muestra la
+//!   ventana y avisa `shown(true)`) no se puede pulsar desde un test: se
+//!   muestra la ventana y se avisa a mano.
+//! - NO está cubierto el cableado de los eventos de winit `Focused` y
+//!   `Occluded` de `pause_background`: el test llama a
+//!   `appearance.set_focused` y `set_occluded` directamente, así que
+//!   cambiar ese cableado (`Ev::Occluded(_) => {}`, `a.set_focused(true)`)
+//!   no lo vería. Solo está cubierto el aviso `shown`. Haría falta sacar
+//!   esa correspondencia a una función que un test pueda llamar.
 //! - El tiempo pasa en pasos finos de 2 ms y se compara con la escena quieta
 //!   en el instante transcurrido: un temporizador que dispare más a menudo
 //!   (o que sume más de la cuenta por tic) va más deprisa y se nota. Cada

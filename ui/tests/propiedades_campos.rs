@@ -23,16 +23,30 @@
 //!   Es una medida con 2 px de tolerancia (el cursor mide 1-2 px y el relleno
 //!   resta anchos sin tener en cuenta el kerning).
 //! - El árbol de accesibilidad: «cualquier ruta» son las 6 de la barra
-//!   (Inicio, Instancias, Contenido, Servidores, Skins, Ajustes) y los 4
-//!   diálogos con campos de abajo (más el buscador con texto). No se visitan
-//!   las pantallas de detalle de una instancia, ni otros campos fuera de esas
-//!   rutas: los `TextInput` sueltos de instance/settings.slint,
-//!   instance/logs.slint y accounts.slint hoy son `accessible-role: none` o
-//!   llevan etiqueta, pero una regresión ahí no la vería esta propiedad.
+//!   (Inicio, Instancias, Contenido, Servidores, Skins, Ajustes), los pasos
+//!   0 a 5 del asistente de primer arranque y los 4 diálogos con campos de
+//!   abajo (más el buscador con texto). Es un espacio finito y pequeño: se
+//!   enumeran las 24 combinaciones ruta × idioma × datos (con el tamaño de
+//!   ventana rotando) y los 12 pasos del asistente × idioma, sin muestrear.
+//!   No se visitan las pantallas de detalle de una instancia, ni otros
+//!   campos fuera de esas rutas: los `TextInput` sueltos de
+//!   instance/settings.slint, instance/logs.slint y accounts.slint hoy son
+//!   `accessible-role: none` o llevan etiqueta, pero una regresión ahí no la
+//!   vería esta propiedad.
+//! - CONOCIDO: en los pasos 1 a 5 del asistente, el check de los pasos ya
+//!   hechos (`Text` con `Icons.check`, U+E668, en `StepItem` de
+//!   ui/slint/screens/first_run.slint) no lleva `accessible-role: none` y
+//!   sale como un elemento llamado como el glifo (1, 2, 3, 4 y 4 en los
+//!   pasos 1 a 5, igual en es y en en). Arreglarlo es un cambio de
+//!   producción que se hace en otro PR; mientras, el asistente tolera
+//!   exactamente ese glifo (`CONOCIDO_EN_ASISTENTE`) y cualquier otro falla.
+//!   Al arreglarlo hay que vaciar esa constante.
 //!
 //! Un solo `#[test]` porque el backend de pruebas de Slint se inicia una vez
-//! por proceso; cada caso usa una ventana nueva y los de proptest corren en
-//! este mismo hilo.
+//! por proceso (de ahí que el archivo entero tarde unos 25-35 s en debug y no
+//! los ~5 s de una propiedad: son cuatro propiedades y el árbol completo);
+//! cada caso usa una ventana nueva y los de proptest corren en este mismo
+//! hilo.
 
 use std::rc::Rc;
 
@@ -44,8 +58,12 @@ use shard_ui::content::Content;
 use shard_ui::controller::Controller;
 use shard_ui::create_instance::CreateInstance;
 use shard_ui::curseforge::Keys;
+use shard_ui::doctor::Doctor;
+use shard_ui::first_run::FirstRun;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::servers::Servers;
+use shard_ui::settings::Settings;
+use shard_ui::skins::Skins;
 use shard_ui::{AccountsState, CreateInstanceState, CurseforgeKey, MainWindow, Route};
 use slint::ComponentHandle;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -80,13 +98,17 @@ struct App {
     // Los controladores viven mientras viva la ventana.
     _acc: Rc<Accounts>,
     _content: Rc<Content>,
+    _settings: Rc<Settings>,
+    _doctor: Rc<Doctor>,
+    _skins: Rc<Skins>,
+    first_run: Rc<FirstRun>,
     servers: Rc<Servers>,
     keys: Rc<Keys>,
     create: Rc<CreateInstance>,
 }
 
-/// La app con los controladores de Cuentas, Contenido y Servidores sobre
-/// datos de ejemplo (o sin datos si `datos` es falso).
+/// La app con los controladores de Cuentas, Contenido, Servidores, Skins,
+/// Ajustes, Diagnóstico y el asistente sobre datos de ejemplo (o sin datos si `datos` es falso).
 fn app(lang: &str, datos: bool) -> App {
     let ui = MainWindow::new().unwrap();
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
@@ -118,6 +140,17 @@ fn app(lang: &str, datos: bool) -> App {
     }
     keys.state(true);
     let create = CreateInstance::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let skins = Skins::new(&ui, ctl.clone(), acc.clone(), Box::new(rec.clone()));
+    let settings = Settings::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
+    let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let first_run = FirstRun::new(&ui, ctl.clone(), Box::new(rec.clone()), Some(lang.to_owned()));
     ui.show().unwrap();
     settle();
     rec.take();
@@ -126,6 +159,10 @@ fn app(lang: &str, datos: bool) -> App {
         ctl,
         _acc: acc,
         _content: content,
+        _settings: settings,
+        _doctor: doctor,
+        _skins: skins,
+        first_run,
         servers,
         keys,
         create,
@@ -554,9 +591,23 @@ fn es_glifo(l: &str) -> bool {
     !l.is_empty() && l.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))
 }
 
+/// Los glifos que el asistente todavía deja como nombre (ver «CONOCIDO» en la
+/// cabecera): el check de `Icons.check`. Vaciar al ponerle `accessible-role:
+/// none` en `StepItem`.
+const CONOCIDO_EN_ASISTENTE: [&str; 1] = ["\u{e668}"];
+
 /// El árbol de accesibilidad visible ahora: ningún elemento se llama como el
 /// glifo de un icono (zona de uso privado) y todo campo de texto tiene nombre.
 fn revisar_arbol(ui: &MainWindow, donde: &str) -> Result<(), TestCaseError> {
+    revisar_arbol_tolerando(ui, donde, &[])
+}
+
+/// Igual, pero sin contar como fallo los glifos de `tolerados`.
+fn revisar_arbol_tolerando(
+    ui: &MainWindow,
+    donde: &str,
+    tolerados: &[&str],
+) -> Result<(), TestCaseError> {
     let todos = ui.root_element().query_descendants().find_all();
     prop_assert!(
         todos.len() > 20,
@@ -565,7 +616,10 @@ fn revisar_arbol(ui: &MainWindow, donde: &str) -> Result<(), TestCaseError> {
     );
     for e in todos {
         let l = e.accessible_label();
-        if let Some(l) = l.as_deref().filter(|l| es_glifo(l)) {
+        if let Some(l) = l
+            .as_deref()
+            .filter(|l| es_glifo(l) && !tolerados.contains(l))
+        {
             prop_assert!(
                 false,
                 "{donde}: elemento {:?} ({:?}) con el glifo {:?} por nombre",
@@ -586,11 +640,12 @@ fn revisar_arbol(ui: &MainWindow, donde: &str) -> Result<(), TestCaseError> {
     Ok(())
 }
 
-/// En cualquier pantalla, idioma, tamaño y con o sin datos: ningún elemento
-/// del árbol se llama como el glifo de un icono y todo campo de texto tiene
-/// nombre.
+/// En cualquier pantalla, idioma y con o sin datos: ningún elemento del árbol
+/// se llama como el glifo de un icono y todo campo de texto tiene nombre. Son
+/// 6 rutas × 2 idiomas × 2 (con o sin datos) = 24 combinaciones: se visitan
+/// todas, y el tamaño de la ventana rota entre tres (de mínimo a Full HD).
 fn arbol_sin_glifos_y_campos_con_nombre() {
-    let rutas = vec![
+    let rutas = [
         Route::Home,
         Route::Instances,
         Route::Content,
@@ -598,27 +653,46 @@ fn arbol_sin_glifos_y_campos_con_nombre() {
         Route::Skins,
         Route::Settings,
     ];
-    comprobar(
-        24,
-        (
-            proptest::sample::select(rutas),
-            proptest::sample::select(vec!["es", "en"]),
-            any::<bool>(),
-            proptest::sample::select(vec![
-                (1280.0f32, 800.0f32),
-                (768.0, 480.0),
-                (1920.0, 1080.0),
-            ]),
-        ),
-        |(ruta, idioma, datos, (w, h))| {
-            let a = app(idioma, datos);
-            a.ui.set_route(ruta);
-            resize_physical(&a.ui, w, h);
-            revisar_arbol(&a.ui, &format!("{ruta:?}/{idioma}"))?;
+    let tamanos = [(1280.0f32, 800.0f32), (768.0, 480.0), (1920.0, 1080.0)];
+    let mut n = 0;
+    for ruta in rutas {
+        for idioma in ["es", "en"] {
+            for datos in [true, false] {
+                let (w, h) = tamanos[n % tamanos.len()];
+                n += 1;
+                let a = app(idioma, datos);
+                a.ui.set_route(ruta);
+                a.ui.invoke_route_changed(ruta);
+                resize_physical(&a.ui, w, h);
+                let donde = format!("{ruta:?}/{idioma}/datos={datos}/{w}x{h}");
+                if let Err(e) = revisar_arbol(&a.ui, &donde) {
+                    panic!("{e}");
+                }
+                a.ui.hide().unwrap();
+            }
+        }
+    }
+    assert_eq!(n, 24);
+}
+
+/// Los pasos 0 a 5 del asistente de primer arranque, en los dos idiomas (0
+/// bienvenida, 1 importar, 2 cuenta, 3 listo; el 4 y el 5 no tienen
+/// contenido pero la columna de pasos sigue pintándose). Con el glifo
+/// conocido tolerado (ver la cabecera).
+fn asistente_sin_glifos_y_campos_con_nombre() {
+    for idioma in ["es", "en"] {
+        for paso in 0..=5 {
+            let a = app(idioma, true);
+            a.first_run.show(paso);
+            settle();
+            assert!(a.ui.get_first_run(), "el asistente no se abrió");
+            let donde = format!("asistente paso {paso}/{idioma}");
+            if let Err(e) = revisar_arbol_tolerando(&a.ui, &donde, &CONOCIDO_EN_ASISTENTE) {
+                panic!("{e}");
+            }
             a.ui.hide().unwrap();
-            Ok(())
-        },
-    );
+        }
+    }
 }
 
 /// Los diálogos con campos (crear instancia, clave de CurseForge, cuenta sin
@@ -701,5 +775,6 @@ fn campos_y_pantallas() {
     buscador_sigue_al_cursor();
     campo_con_etiqueta_sigue_al_cursor();
     arbol_sin_glifos_y_campos_con_nombre();
+    asistente_sin_glifos_y_campos_con_nombre();
     dialogos_con_campos_con_nombre();
 }
