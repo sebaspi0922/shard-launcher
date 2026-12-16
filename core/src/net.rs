@@ -160,6 +160,12 @@ impl Http {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// Si el cliente ya está construido (la primera petición no pagará por
+    /// él). No lo construye.
+    pub fn client_listo(&self) -> bool {
+        self.client.cliente.get().is_some()
+    }
+
     pub fn is_offline(&self) -> bool {
         self.offline
     }
