@@ -537,19 +537,74 @@ impl Content {
                     .await?;
                 }
                 None => {
-                    self.install(
-                        &inst.id,
-                        Source::Modrinth,
-                        &c.project_id,
-                        Some(&c.version_id),
-                        None,
-                    )
-                    .await?;
+                    let outcome = self
+                        .install(
+                            &inst.id,
+                            Source::Modrinth,
+                            &c.project_id,
+                            Some(&c.version_id),
+                            None,
+                        )
+                        .await?;
+                    let omitido = outcome.skipped.iter().any(|s| s.project_id == c.project_id);
+                    self.activate_installed(&inst.id, c, omitido).await?;
                 }
             }
             done.push(c.describe());
         }
         Ok(format!("Hecho: {}.", done.join("; ")))
+    }
+}
+
+impl Content {
+    /// `install` da por instalado un proyecto con su archivo `.disabled`
+    /// (lo omite, o registra el idéntico que ya había desactivado), pero el
+    /// diagnóstico solo cuenta los mods activos: si el proyecto no tiene
+    /// ninguna copia activa, se activa la desactivada (la de la versión
+    /// pedida si hay varias). Es un renombrado sin backup propio: ya lo
+    /// cubre el del arreglo. Si se omitió y no hay nada que activar, el
+    /// arreglo no ha hecho nada y no puede decir «Hecho».
+    async fn activate_installed(
+        &self,
+        instance: &str,
+        change: &PlannedChange,
+        omitido: bool,
+    ) -> Result<()> {
+        let copies: Vec<_> = self
+            .list(instance)
+            .await?
+            .into_iter()
+            .filter(|f| {
+                f.kind == ContentKind::Mod
+                    && f.source == Source::Modrinth.as_str()
+                    && f.project_id.as_deref() == Some(change.project_id.as_str())
+            })
+            .collect();
+        if copies.iter().any(|f| f.enabled) {
+            return match omitido {
+                true => Err(Error::InvalidInput(format!(
+                    "«{}» ya está instalado y activo: instalarlo no lo arregla",
+                    change.file
+                ))),
+                false => Ok(()),
+            };
+        }
+        let Some(off) = copies
+            .iter()
+            .find(|f| f.version_id.as_deref() == Some(change.version_id.as_str()))
+            .or_else(|| copies.first())
+        else {
+            return match omitido {
+                true => Err(Error::InvalidInput(format!(
+                    "«{}» se omitió al instalar y no hay ninguna copia que activar",
+                    change.file
+                ))),
+                false => Ok(()),
+            };
+        };
+        self.set_enabled(instance, &format!("mod/{}", off.file), true)
+            .await?;
+        Ok(())
     }
 }
 
