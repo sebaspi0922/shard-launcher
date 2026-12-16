@@ -73,7 +73,9 @@ pub fn is_ready_line(line: &str) -> bool {
 #[derive(Debug, Default)]
 pub struct Launches {
     states: HashMap<String, State>,
-    /// Instancias preparándose, por orden de lanzamiento.
+    /// Lanzamientos esperando la respuesta de `Core::launch`, por orden. Una
+    /// instancia puede salir dos veces: su partida cerró antes de la respuesta
+    /// y ya hay otro «Jugar» preparándose.
     pending: Vec<String>,
     /// Tarea de progreso → instancia que la reclamó.
     task_owner: HashMap<u64, String>,
@@ -81,6 +83,9 @@ pub struct Launches {
     /// ningún lanzamiento aunque su etapa sea de las de lanzamiento.
     foreign: HashSet<u64>,
     games: HashMap<u64, String>,
+    /// Partidas ya cerradas (→ instancia) cuya respuesta de `launch` aún
+    /// puede llegar. Se olvidan cuando la instancia no espera ninguna.
+    closed: HashMap<u64, String>,
     /// Instancias que están «En juego» por una partida de otro proceso (sin evento de fin).
     external: HashSet<String>,
 }
@@ -147,6 +152,7 @@ impl Launches {
         for id in gone {
             if let Some(g) = self.state(&id).game_id {
                 self.games.remove(&g);
+                self.closed_game(g, &id);
             }
             self.set(&id, State::default());
             timers.push(Timer::Cancel(id));
@@ -192,26 +198,49 @@ impl Launches {
 
     /// `Core::launch` devolvió la partida.
     pub fn launched(&mut self, id: &str, game_id: u64) -> Vec<Timer> {
-        self.finish_pending(id);
         // Los eventos del juego pueden llegar antes que esta respuesta:
         // GameStarted (ya en «Iniciando» o «En juego») o, si cerró muy
-        // rápido, GameCrashed/GameExited. Solo se avanza desde la preparación.
-        if !matches!(self.phase(id), Phase::Preparing | Phase::Downloading { .. }) {
-            return vec![];
-        }
-        self.games.insert(game_id, id.to_owned());
-        self.starting(id, game_id)
+        // rápido, GameCrashed/GameExited, y tras el cierre quizá otro «Jugar».
+        // Solo se avanza desde la preparación y con una partida que no cerró.
+        let timers = if !self.closed.contains_key(&game_id)
+            && matches!(self.phase(id), Phase::Preparing | Phase::Downloading { .. })
+        {
+            self.games.insert(game_id, id.to_owned());
+            self.starting(id, game_id)
+        } else {
+            vec![]
+        };
+        self.finish_pending(id);
+        timers
     }
 
     /// `Core::launch` falló.
     pub fn failed(&mut self, id: &str, failure: Failure) {
-        self.finish_pending(id);
         self.set(id, State { phase: Phase::Error, failure: Some(failure), game_id: None });
+        self.finish_pending(id);
     }
 
+    /// Llegó una respuesta de `launch`: cierra uno de los lanzamientos
+    /// pendientes de `id` (el otro, si lo hay, es el «Jugar» nuevo).
     fn finish_pending(&mut self, id: &str) {
-        self.pending.retain(|p| p != id);
-        self.task_owner.retain(|_, owner| owner != id);
+        if let Some(k) = self.pending.iter().position(|p| p == id) {
+            self.pending.remove(k);
+        }
+        if !self.pending.iter().any(|p| p == id) {
+            self.closed.retain(|_, owner| owner != id);
+        }
+        // Sus tareas solo cuentan mientras se prepara.
+        if !matches!(self.phase(id), Phase::Preparing | Phase::Downloading { .. }) {
+            self.task_owner.retain(|_, owner| owner != id);
+        }
+    }
+
+    /// La partida `game_id` de `id` terminó: si su respuesta de `launch` aún
+    /// no llegó, se recuerda para no tomarla por la del «Jugar» siguiente.
+    fn closed_game(&mut self, game_id: u64, id: &str) {
+        if self.pending.iter().any(|p| p == id) {
+            self.closed.insert(game_id, id.to_owned());
+        }
     }
 
     /// Vuelve a inactivo (al cerrar el aviso de error).
@@ -306,6 +335,7 @@ impl Launches {
             },
             Event::GameCrashed { game_id, instance_id, crash_report } => {
                 self.games.remove(game_id);
+                self.closed_game(*game_id, instance_id);
                 let report = crash_report.as_ref().map(|p| p.to_string_lossy().into_owned());
                 // El código llega después, en `GameExited` de la misma partida.
                 self.set(
@@ -320,6 +350,7 @@ impl Launches {
             }
             Event::GameExited { game_id, instance_id, code, .. } => {
                 self.games.remove(game_id);
+                self.closed_game(*game_id, instance_id);
                 let failed = code.filter(|c| *c != 0);
                 let s = self.state(instance_id);
                 if s.phase != Phase::Error {
@@ -493,6 +524,41 @@ mod tests {
         l.on_event(&Event::GameExited { game_id: 6, instance_id: "a".into(), code: Some(0), seconds_played: 0 });
         assert_eq!(l.launched("a", 6), vec![]);
         assert_eq!(l.phase("a"), Phase::Idle);
+    }
+
+    #[test]
+    fn la_respuesta_de_una_partida_cerrada_no_pisa_el_jugar_nuevo() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.on_event(&Event::GameStarted { game_id: 1, instance_id: "a".into(), pid: None });
+        l.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(0), seconds_played: 1 });
+        assert!(l.begin("a"));
+        // Llega tarde la respuesta del primer «Jugar»: su partida ya cerró.
+        assert_eq!(l.launched("a", 1), vec![]);
+        assert_eq!(l.state("a"), State::of(Phase::Preparing));
+        // El segundo sigue pendiente: sus descargas y su respuesta cuentan.
+        l.on_event(&progress(3, "assets", 1, 4));
+        assert_eq!(l.phase("a"), Phase::Downloading { done: 1, total: 4 });
+        assert_eq!(l.launched("a", 2), vec![Timer::Start("a".into())]);
+        assert_eq!((l.phase("a"), l.state("a").game_id), (Phase::Starting, Some(2)));
+    }
+
+    #[test]
+    fn un_fallo_del_jugar_nuevo_no_deja_viva_la_respuesta_vieja() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.on_event(&Event::GameStarted { game_id: 1, instance_id: "a".into(), pid: None });
+        l.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(0), seconds_played: 1 });
+        l.begin("a");
+        l.failed("a", Failure::Launch { kind: "io".into(), cause: None, message: "x".into() });
+        assert_eq!(l.launched("a", 1), vec![]);
+        assert_eq!(l.phase("a"), Phase::Error);
+        // Y el siguiente «Jugar» arranca limpio.
+        l.dismiss("a");
+        assert!(l.begin("a"));
+        l.on_event(&progress(4, "libraries", 1, 2));
+        assert_eq!(l.phase("a"), Phase::Downloading { done: 1, total: 2 });
+        assert_eq!(l.launched("a", 3), vec![Timer::Start("a".into())]);
     }
 
     // --- La partida que termina, como la emite el núcleo -------------------
