@@ -399,8 +399,8 @@ mod tests {
         Abrir,
         /// Guarda otra memoria.
         Memoria,
-        /// Guarda la casilla de Discord al revés.
-        Discord,
+        /// Guarda la casilla de actualizaciones automáticas al revés.
+        Actualizaciones,
     }
 
     /// Solo lo que ve la persona de los ajustes que cambian los pasos.
@@ -433,7 +433,7 @@ mod tests {
     fn visto(ui: &crate::MainWindow) -> Visto {
         use slint::ComponentHandle;
         let st = ui.global::<crate::SettingsState>();
-        (st.get_memory_mb() as u32, st.get_discord())
+        (st.get_memory_mb() as u32, st.get_auto_updates())
     }
 
     /// Un caso: los pasos se lanzan seguidos con el turno de escritura
@@ -461,12 +461,12 @@ mod tests {
         let settings = Settings::new(&ui, ctl, Box::new(SoloDisco(acciones.clone())), 16384, "", "0.1.0");
         let en_disco = |core: &lcore::Core| {
             let v = Values::from_core(&rt.block_on(core.settings()));
-            (v.memory_mb, v.discord)
+            (v.memory_mb, v.check_updates)
         };
         // Lo que la pantalla (y luego el disco) tendría aplicando los pasos en
         // serie, con los valores completos como los manda Ajustes.
         let mut actual = Values::from_core(&rt.block_on(core.settings()));
-        let inicial = (actual.memory_mb, actual.discord);
+        let inicial = (actual.memory_mb, actual.check_updates);
 
         let turno = acciones.writer.clone().try_lock_owned().unwrap();
         let (mut guardados, mut abierto_tras_guardar, mut abierto) = (0u64, false, false);
@@ -482,14 +482,14 @@ mod tests {
                     actual.memory_mb = if actual.memory_mb == 4096 { 6144 } else { 4096 };
                     acciones.save(&actual, Fields::MEMORY, guardados);
                 }
-                Paso::Discord => {
+                Paso::Actualizaciones => {
                     guardados += 1;
-                    actual.discord = !actual.discord;
-                    acciones.save(&actual, Fields::DISCORD, guardados);
+                    actual.check_updates = !actual.check_updates;
+                    acciones.save(&actual, Fields::CHECK_UPDATES, guardados);
                 }
             }
         }
-        let final_esperado = (actual.memory_mb, actual.discord);
+        let final_esperado = (actual.memory_mb, actual.check_updates);
 
         // Con el turno tomado el guardado no se ha escrito: una lectura pedida
         // después de él no puede publicar nada (sería el valor anterior).
@@ -530,7 +530,7 @@ mod tests {
         let (_dir, rt, core) = entorno();
         let acciones = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
         let reposo = rt.metrics().num_alive_tasks();
-        let paso = prop_oneof![3 => Just(Paso::Abrir), 2 => Just(Paso::Memoria), 2 => Just(Paso::Discord)];
+        let paso = prop_oneof![3 => Just(Paso::Abrir), 2 => Just(Paso::Memoria), 2 => Just(Paso::Actualizaciones)];
         // Semilla fija y sin persistencia: CI determinista.
         let config = Config { cases: 24, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() };
         let r = TestRunner::new(config).run(&prop::collection::vec(paso, 1..10), |pasos| caso(&rt, &core, &acciones, reposo, &pasos));
