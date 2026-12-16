@@ -19,6 +19,10 @@ pub const USER_AGENT: &str = concat!(
     " (fast, open-source Minecraft launcher)"
 );
 
+/// Lo máximo que se lee en memoria de una respuesta (JSON, texto, SHA-1…).
+/// Los archivos van a disco con `download`, que tiene su propio tope.
+pub(crate) const TOPE_CUERPO: u64 = 32 << 20;
+
 #[derive(Debug, Clone)]
 pub struct RetryPolicy {
     pub max_attempts: u32,
@@ -160,6 +164,12 @@ impl Http {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// Si el cliente ya está construido (la primera petición no pagará por
+    /// él). No lo construye.
+    pub fn client_listo(&self) -> bool {
+        self.client.cliente.get().is_some()
+    }
+
     pub fn is_offline(&self) -> bool {
         self.offline
     }
@@ -217,8 +227,7 @@ impl Http {
             return Err(Error::Offline { url: url.into() });
         }
         let resp = self.send(|c| c.get(url)).await?;
-        let resp = check_status(resp)?;
-        let text = resp.text().await?;
+        let text = leer_texto(check_status(resp)?).await?;
         serde_json::from_str(&text).map_err(|e| Error::json(url, e))
     }
 
@@ -300,7 +309,7 @@ impl Http {
         };
         let etag = header_string(&resp, header::ETAG);
         let last_modified = header_string(&resp, header::LAST_MODIFIED);
-        let body = resp.text().await?;
+        let body = leer_texto(resp).await?;
         let value = serde_json::from_str::<T>(&body).map_err(|e| Error::json(url, e))?;
         let entry = CacheEntry {
             url: url.into(),
@@ -462,6 +471,41 @@ fn header_string(resp: &Response, name: header::HeaderName) -> Option<String> {
         .get(name)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
+}
+
+/// Lee el cuerpo de `resp` por trozos y corta en cuanto pasa de
+/// `TOPE_CUERPO`: un servidor roto o hostil que no acaba de mandar no llena
+/// la RAM. Un `content-length` que ya pasa del tope ni se empieza a leer.
+/// El error es `InvalidInput`: no se reintenta.
+pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
+    let demasiado = |resp: &Response| {
+        Error::InvalidInput(format!(
+            "la respuesta de {} pasa de {} MiB; se descarta",
+            resp.url(),
+            TOPE_CUERPO >> 20
+        ))
+    };
+    let anunciado = resp.content_length();
+    if anunciado.is_some_and(|n| n > TOPE_CUERPO) {
+        return Err(demasiado(&resp));
+    }
+    // El anunciado solo orienta la reserva; no se fía de él.
+    let mut cuerpo = Vec::with_capacity(anunciado.unwrap_or(0).min(1 << 20) as usize);
+    while let Some(trozo) = resp.chunk().await? {
+        if (cuerpo.len() + trozo.len()) as u64 > TOPE_CUERPO {
+            return Err(demasiado(&resp));
+        }
+        cuerpo.extend_from_slice(&trozo);
+    }
+    Ok(cuerpo)
+}
+
+/// Como `leer_cuerpo`, como texto UTF-8 (lo no válido se sustituye y un BOM
+/// inicial se quita, como hace `Response::text`).
+pub(crate) async fn leer_texto(resp: Response) -> Result<String> {
+    let cuerpo = leer_cuerpo(resp).await?;
+    let texto = String::from_utf8_lossy(&cuerpo);
+    Ok(texto.strip_prefix('\u{feff}').unwrap_or(&texto).to_owned())
 }
 
 /// Convierte un estado no exitoso en `Error::HttpStatus`.

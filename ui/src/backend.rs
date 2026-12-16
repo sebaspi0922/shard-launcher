@@ -87,6 +87,21 @@ pub const PACKAGE_VERSION: &str = match option_env!("SHARD_VERSION") {
     None => "",
 };
 
+/// Construye en segundo plano el cliente HTTP (certificados, unos 3 ms) para
+/// que la primera petición del usuario no lo pague. Solo construye: no abre
+/// conexiones. Sin red (`--offline`) no hace nada; si falla, la primera
+/// petición lo vuelve a intentar y devuelve su error de siempre. Devuelve
+/// `true` si el cliente quedó listo.
+pub fn precalentar_http(http: &lcore::net::Http, rt: &Handle) -> tokio::task::JoinHandle<bool> {
+    let http = http.clone();
+    rt.spawn_blocking(move || {
+        if http.is_offline() {
+            return false;
+        }
+        http.client().is_ok()
+    })
+}
+
 #[derive(Clone)]
 pub struct Backend {
     pub core: Core,

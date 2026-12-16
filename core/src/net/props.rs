@@ -361,3 +361,104 @@ fn redirecciones_de_github_y_bajadas_a_http() {
     let once: Vec<_> = (0..11).map(|i| u(&format!("http://a.test/{i}"))).collect();
     assert!(!redireccion_permitida(&once, &u("http://a.test/11")));
 }
+
+proptest! {
+    // Cada caso lee hasta unas decenas de MiB de loopback.
+    #![proptest_config(config(12))]
+
+    /// Un cuerpo sin fin (con o sin `content-length`, que miente o no) no
+    /// llena la RAM: leerlo como JSON (con y sin caché) o como SHA-1 de Maven
+    /// da un error de entrada no válida, no deja copia en caché y el
+    /// servidor no llega a mandar todo lo que tenía (con la lectura entera,
+    /// sí lo manda).
+    #[test]
+    fn un_cuerpo_sin_fin_no_se_lee_entero(
+        camino in 0u8..3,
+        anuncia in prop_oneof![Just(0u64), Just(TOPE_CUERPO + 1), Just(1u64 << 40), Just(u64::MAX / 2)],
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (err, servidos) = rt().block_on(async {
+            let srv = servidor().await;
+            let url = srv.url(&format!("/infinito/{anuncia}"));
+            let http = Http::new(dir.path().join("cache"), false).with_retry(politica(1));
+            let err = tokio::time::timeout(Duration::from_secs(20), async {
+                match camino {
+                    0 => http.get_json::<serde_json::Value>(&url).await.map(|_| ()),
+                    1 => http
+                        .get_json_cached::<serde_json::Value>(&url, Duration::ZERO)
+                        .await
+                        .map(|_| ()),
+                    _ => crate::download::maven_sha1(&http, &url).await.map(|_| ()),
+                }
+            })
+            .await
+            .expect("la lectura no terminó")
+            .unwrap_err();
+            http.esperar_escrituras().await;
+            (err, srv.max_servidos())
+        });
+        prop_assert_eq!(err.kind(), "invalid_input", "{}", err);
+        prop_assert!(
+            servidos < super::servidor::TOPE_INFINITO,
+            "el servidor mandó {servidos} bytes: se leyó el cuerpo entero"
+        );
+        prop_assert!(
+            std::fs::read_dir(dir.path().join("cache")).map_or(true, |mut d| d.next().is_none()),
+            "quedó algo en la caché"
+        );
+    }
+}
+
+/// En el borde: un JSON de justo `TOPE_CUERPO` bytes se lee y uno de un byte
+/// más no. Sin `content-length` (servidor a mano, `/relleno`), así que el
+/// corte lo decide la lectura por trozos; con `content-length` (wiremock), la
+/// cabecera ya basta para rechazar el de un byte más.
+#[test]
+fn el_tope_es_exacto() {
+    let dir = tempfile::tempdir().unwrap();
+    let (justo, pasado, pasado_anunciado) = rt().block_on(async {
+        let srv = servidor().await;
+        let http = Http::new(dir.path().join("cache"), false).with_retry(politica(1));
+        let justo = http
+            .get_json::<Vec<u32>>(&srv.url(&format!("/relleno/{TOPE_CUERPO}")))
+            .await;
+        let pasado = http
+            .get_json::<Vec<u32>>(&srv.url(&format!("/relleno/{}", TOPE_CUERPO + 1)))
+            .await;
+        let server = MockServer::start().await;
+        let mut v = vec![b' '; (TOPE_CUERPO + 1) as usize];
+        v[0] = b'[';
+        *v.last_mut().unwrap() = b']';
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(v))
+            .mount(&server)
+            .await;
+        let pasado_anunciado = http
+            .get_json::<Vec<u32>>(&format!("{}/x", server.uri()))
+            .await;
+        (justo, pasado, pasado_anunciado)
+    });
+    assert_eq!(justo.unwrap(), Vec::<u32>::new());
+    for err in [pasado.unwrap_err(), pasado_anunciado.unwrap_err()] {
+        assert_eq!(err.kind(), "invalid_input", "{err}");
+    }
+}
+
+/// Un JSON con BOM inicial se sigue leyendo (como antes con `Response::text`).
+#[test]
+fn un_json_con_bom_se_lee() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cuerpo = vec![0xEF, 0xBB, 0xBF];
+    cuerpo.extend_from_slice(b"[1,2]");
+    let v = rt().block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(cuerpo))
+            .mount(&server)
+            .await;
+        let http = Http::new(dir.path().join("cache"), false).with_retry(politica(1));
+        http.get_json::<Vec<u32>>(&format!("{}/x", server.uri()))
+            .await
+    });
+    assert_eq!(v.unwrap(), vec![1, 2]);
+}

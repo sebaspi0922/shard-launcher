@@ -129,7 +129,7 @@ pub async fn install_profile(
             "{flavor:?} {loader} para {mc}"
         )));
     }
-    let bytes = check_status(resp)?.bytes().await?;
+    let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
     // El perfil se guarda bajo el id que trae su JSON: si no es el pedido, pisaría
     // otra versión instalada (vanilla, Forge…), así que se rechaza antes de escribir.
     let info: crate::meta::VersionInfo =
