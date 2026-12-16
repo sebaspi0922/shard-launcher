@@ -320,7 +320,12 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
     assert!(matches!(err, Error::InstanceRunning(_)), "{err:?}");
     assert_eq!(
         listing(&game.join("mods")),
-        ["a.jar.disabled", "apagado.jar.disabled", "b.jar", "malo.jar"],
+        [
+            "a.jar.disabled",
+            "apagado.jar.disabled",
+            "b.jar",
+            "malo.jar"
+        ],
         "no se reactivó nada"
     );
     assert_eq!(

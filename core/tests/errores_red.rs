@@ -62,7 +62,10 @@ fn sin_certificados_una_orden_de_red_explica_que_hacer() {
     let out = shard(dir.path(), &["-v", "version", "list"]);
     assert_eq!(out.status.code(), Some(5));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("error: no se pudieron cargar los certificados"), "{stderr}");
+    assert!(
+        stderr.contains("error: no se pudieron cargar los certificados"),
+        "{stderr}"
+    );
     assert!(stderr.contains("detalle: "), "{stderr}");
 }
 

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
-use crate::{Error, Result};
 use crate::launcher::Core;
+use crate::{Error, Result};
 
 const RECORD_FILE: &str = ".last_launch.json";
 
@@ -56,7 +56,10 @@ impl Core {
         // Con el candado tomado `reconcile` aún la ve en memoria (se saca después)
         // o ya encuentra el registro cerrado.
         let _cierre = self.inner.sessions_lock.lock().await;
-        let por_sumar = match self.close_launch_record(instance_id, pid, started_at, seconds).await {
+        let por_sumar = match self
+            .close_launch_record(instance_id, pid, started_at, seconds)
+            .await
+        {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(error = %e, "no se pudo cerrar el registro de la partida");
@@ -164,7 +167,10 @@ impl Core {
 
     /// Los `.last_launch.json` de varias instancias, en el orden de `ids`, leídos
     /// en un solo salto al pool bloqueante. Cada uno como lo daría `last_launch`.
-    pub(crate) async fn last_launch_all(&self, ids: &[String]) -> Result<Vec<Result<Option<LaunchRecord>>>> {
+    pub(crate) async fn last_launch_all(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<Result<Option<LaunchRecord>>>> {
         let rutas: Vec<Result<PathBuf>> = ids
             .iter()
             .map(|id| Ok(self.instance_dir(id)?.join(RECORD_FILE)))
@@ -432,7 +438,12 @@ mod tests {
     const NO_EXISTE: u32 = i32::MAX as u32 - 3;
 
     fn abierta(started_at: i64, pid: Option<u32>) -> LaunchRecord {
-        LaunchRecord { started_at, pid, running: true, ended_at: None }
+        LaunchRecord {
+            started_at,
+            pid,
+            running: true,
+            ended_at: None,
+        }
     }
 
     /// Proceso vivo que hace de juego de la instancia: lleva su `game_dir` en la
@@ -471,7 +482,9 @@ mod tests {
             let _ = BufReader::new(salida).read_line(&mut linea);
             let _ = avisa.send(linea);
         });
-        let linea = listo.recv_timeout(std::time::Duration::from_secs(30)).expect("el juego no arrancó");
+        let linea = listo
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("el juego no arrancó");
         assert_eq!(linea.trim(), "listo");
         assert!(
             process_alive(hijo.0.id(), game_dir, now_secs()),
@@ -496,7 +509,9 @@ mod tests {
         let id = nueva_instancia(&core, "X").await;
         // Un pid que no es el juego (el de este test) no cuenta como vivo.
         let started = now_secs() - 600;
-        core.write_launch_record(&id, &abierta(started, Some(std::process::id()))).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, Some(std::process::id())))
+            .await
+            .unwrap();
         let logs = core.instance_game_dir(&id).unwrap().join("logs");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("latest.log"), "x").unwrap();
@@ -515,7 +530,10 @@ mod tests {
         assert_eq!(after.last_played, record.ended_at);
         // Segunda pasada: nada que hacer.
         assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
-        assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, after.playtime_seconds);
+        assert_eq!(
+            core.get_instance(&id).await.unwrap().playtime_seconds,
+            after.playtime_seconds
+        );
     }
 
     #[tokio::test]
@@ -524,11 +542,16 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         assert!(!core.is_instance_running(&id).await, "sin registro");
-        assert!(!core.is_instance_running("no-existe").await, "instancia inexistente");
+        assert!(
+            !core.is_instance_running("no-existe").await,
+            "instancia inexistente"
+        );
 
         // Pid que no existe y registro sin pid.
         for pid in [Some(NO_EXISTE), None] {
-            core.write_launch_record(&id, &abierta(now_secs() - 60, pid)).await.unwrap();
+            core.write_launch_record(&id, &abierta(now_secs() - 60, pid))
+                .await
+                .unwrap();
             assert!(!core.is_instance_running(&id).await, "{pid:?}");
         }
         // Consultar no cierra el registro: eso solo lo hace la reconciliación.
@@ -542,10 +565,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
-        core.write_launch_record(&id, &abierta(now_secs() - 60, Some(NO_EXISTE))).await.unwrap();
+        core.write_launch_record(&id, &abierta(now_secs() - 60, Some(NO_EXISTE)))
+            .await
+            .unwrap();
         core.inner.games.lock().await.insert(
             7,
-            crate::launch::GameInfo { game_id: 7, instance_id: id.clone(), pid: Some(NO_EXISTE), started_at: 0 },
+            crate::launch::GameInfo {
+                game_id: 7,
+                instance_id: id.clone(),
+                pid: Some(NO_EXISTE),
+                started_at: 0,
+            },
         );
         assert!(core.is_instance_running(&id).await);
         // La cierra la tarea que la vigila, no la reconciliación.
@@ -560,7 +590,9 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
-        core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, None))
+            .await
+            .unwrap();
         // El log es de una partida anterior: el juego murió antes de escribirlo.
         log_con_mtime(&core, &id, started - 3600);
 
@@ -578,10 +610,15 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
-        core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, None))
+            .await
+            .unwrap();
 
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
-        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ended_at, Some(started));
+        assert_eq!(
+            core.last_launch(&id).await.unwrap().unwrap().ended_at,
+            Some(started)
+        );
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
     }
 
@@ -599,14 +636,19 @@ mod tests {
         })
         .await
         .unwrap();
-        core.write_launch_record(&id, &abierta(started, None)).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, None))
+            .await
+            .unwrap();
         log_con_mtime(&core, &id, started + 300);
 
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
         let after = core.get_instance(&id).await.unwrap();
         assert_eq!(after.playtime_seconds, 1300);
         assert_eq!(after.last_played, Some(later));
-        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ended_at, Some(started + 300));
+        assert_eq!(
+            core.last_launch(&id).await.unwrap().unwrap().ended_at,
+            Some(started + 300)
+        );
     }
 
     #[tokio::test]
@@ -617,14 +659,24 @@ mod tests {
         let b = nueva_instancia(&core, "B").await;
         let started = now_secs() - 1000;
         for id in [&a, &b] {
-            core.write_launch_record(id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+            core.write_launch_record(id, &abierta(started, Some(NO_EXISTE)))
+                .await
+                .unwrap();
             log_con_mtime(&core, id, started + 100);
         }
 
-        assert_eq!(core.reconcile_instances(std::slice::from_ref(&a)).await.unwrap(), 1);
+        assert_eq!(
+            core.reconcile_instances(std::slice::from_ref(&a))
+                .await
+                .unwrap(),
+            1
+        );
         assert_eq!(core.get_instance(&a).await.unwrap().playtime_seconds, 100);
         assert_eq!(core.get_instance(&b).await.unwrap().playtime_seconds, 0);
-        assert!(core.last_launch(&b).await.unwrap().unwrap().running, "B queda para su turno");
+        assert!(
+            core.last_launch(&b).await.unwrap().unwrap().running,
+            "B queda para su turno"
+        );
         assert_eq!(core.reconcile_instances(&[]).await.unwrap(), 0);
         assert_eq!(core.reconcile_instances(&[a, b.clone()]).await.unwrap(), 1);
         assert_eq!(core.get_instance(&b).await.unwrap().playtime_seconds, 100);
@@ -639,20 +691,37 @@ mod tests {
         let cerrada = nueva_instancia(&core, "Cerrada").await;
         let _sin_registro = nueva_instancia(&core, "Sin registro").await;
         let started = now_secs() - 1000;
-        core.write_launch_record(&a, &abierta(started, None)).await.unwrap();
+        core.write_launch_record(&a, &abierta(started, None))
+            .await
+            .unwrap();
         log_con_mtime(&core, &a, started + 100);
-        core.write_launch_record(&b, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        core.write_launch_record(&b, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
         log_con_mtime(&core, &b, started + 200);
-        let terminada = LaunchRecord { started_at: started, pid: None, running: false, ended_at: Some(started + 50) };
-        core.write_launch_record(&cerrada, &terminada).await.unwrap();
+        let terminada = LaunchRecord {
+            started_at: started,
+            pid: None,
+            running: false,
+            ended_at: Some(started + 50),
+        };
+        core.write_launch_record(&cerrada, &terminada)
+            .await
+            .unwrap();
         log_con_mtime(&core, &cerrada, started + 900);
 
         assert_eq!(core.reconcile_sessions().await.unwrap(), 2);
         assert_eq!(core.get_instance(&a).await.unwrap().playtime_seconds, 100);
         assert_eq!(core.get_instance(&b).await.unwrap().playtime_seconds, 200);
         // La que ya estaba cerrada no se toca ni suma otra vez.
-        assert_eq!(core.get_instance(&cerrada).await.unwrap().playtime_seconds, 0);
-        assert_eq!(core.last_launch(&cerrada).await.unwrap().unwrap(), terminada);
+        assert_eq!(
+            core.get_instance(&cerrada).await.unwrap().playtime_seconds,
+            0
+        );
+        assert_eq!(
+            core.last_launch(&cerrada).await.unwrap().unwrap(),
+            terminada
+        );
     }
 
     /// Un proceso vivo cuya línea de comandos lleva el `--gameDir` de la instancia
@@ -669,10 +738,19 @@ mod tests {
         let child = juego_vivo(&game_dir);
         let started = now_secs() - 60;
         // Un registro ya cerrado no cuenta aunque su pid siga vivo con el game_dir.
-        let cerrada = LaunchRecord { running: false, ended_at: Some(started + 1), ..abierta(started, Some(child.0.id())) };
+        let cerrada = LaunchRecord {
+            running: false,
+            ended_at: Some(started + 1),
+            ..abierta(started, Some(child.0.id()))
+        };
         core.write_launch_record(&id, &cerrada).await.unwrap();
-        assert!(!core.is_instance_running(&id).await, "un registro cerrado no está en marcha");
-        core.write_launch_record(&id, &abierta(started, Some(child.0.id()))).await.unwrap();
+        assert!(
+            !core.is_instance_running(&id).await,
+            "un registro cerrado no está en marcha"
+        );
+        core.write_launch_record(&id, &abierta(started, Some(child.0.id())))
+            .await
+            .unwrap();
 
         let vivo = core.is_instance_running(&id).await;
         let cerradas = core.reconcile_sessions().await.unwrap();
@@ -699,7 +777,12 @@ mod tests {
     }
 
     async fn en_memoria(core: &Core, game_id: u64, instance_id: &str) {
-        let info = GameInfo { game_id, instance_id: instance_id.into(), pid: None, started_at: 0 };
+        let info = GameInfo {
+            game_id,
+            instance_id: instance_id.into(),
+            pid: None,
+            started_at: 0,
+        };
         core.inner.games.lock().await.insert(game_id, info);
     }
 
@@ -737,14 +820,18 @@ mod tests {
         let core = core(dir.path()).await;
         let a = nueva_instancia(&core, "A").await;
         let b = nueva_instancia(&core, "B").await;
-        core.update_settings(|s| s.allow_multiple_games = true).await.unwrap();
+        core.update_settings(|s| s.allow_multiple_games = true)
+            .await
+            .unwrap();
         en_memoria(&core, 1, &a).await;
 
         assert_eq!(lanzar(&core, &a).await, "instance_running");
         assert_ne!(lanzar(&core, &b).await, "instance_running");
 
         // Sin el ajuste, cualquier lanzamiento espera a que acabe la partida.
-        core.update_settings(|s| s.allow_multiple_games = false).await.unwrap();
+        core.update_settings(|s| s.allow_multiple_games = false)
+            .await
+            .unwrap();
         assert_eq!(lanzar(&core, &b).await, "game_already_running");
     }
 
@@ -835,19 +922,30 @@ mod tests {
             let b = otro_proceso(dir.path()).await;
             let id = nueva_instancia(&a, "X").await;
             let started = now_secs() - 600;
-            a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+            a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+                .await
+                .unwrap();
             log_con_mtime(&a, &id, started + 100);
 
             if vigilante_primero {
-                a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
-                assert_eq!(b.reconcile_sessions().await.unwrap(), 0, "ya estaba cerrada");
+                a.end_watched_session(&id, Some(NO_EXISTE), started, 100)
+                    .await;
+                assert_eq!(
+                    b.reconcile_sessions().await.unwrap(),
+                    0,
+                    "ya estaba cerrada"
+                );
             } else {
                 // `b` la ve muerta antes de que `a` termine de vaciar los logs.
                 assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
-                a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+                a.end_watched_session(&id, Some(NO_EXISTE), started, 100)
+                    .await;
             }
             let i = a.get_instance(&id).await.unwrap();
-            assert_eq!(i.playtime_seconds, 100, "vigilante_primero={vigilante_primero}");
+            assert_eq!(
+                i.playtime_seconds, 100,
+                "vigilante_primero={vigilante_primero}"
+            );
             assert!(!a.last_launch(&id).await.unwrap().unwrap().running);
         }
     }
@@ -861,12 +959,18 @@ mod tests {
         for n in 0..50 {
             let id = nueva_instancia(&core, &format!("X{n}")).await;
             let started = now_secs() - 600;
-            core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+            core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+                .await
+                .unwrap();
             log_con_mtime(&core, &id, started + 100);
 
             let ids = [id.clone()];
             let (a, b) = tokio::join!(core.reconcile_sessions(), core.reconcile_instances(&ids));
-            assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100, "vuelta {n}");
+            assert_eq!(
+                core.get_instance(&id).await.unwrap().playtime_seconds,
+                100,
+                "vuelta {n}"
+            );
             assert_eq!(a.unwrap() + b.unwrap(), 1, "vuelta {n}: se cierra una vez");
         }
     }
@@ -879,15 +983,20 @@ mod tests {
     }
 
     /// Por carpeta de instancia: cada test usa la suya y no frena a los demás.
-    static PAUSAS: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> = std::sync::Mutex::new(Vec::new());
+    static PAUSAS: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> =
+        std::sync::Mutex::new(Vec::new());
 
     /// Igual que `PAUSAS`, pero antes de volver a leer el registro con el candado tomado.
-    static PAUSAS_ANTES: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> = std::sync::Mutex::new(Vec::new());
+    static PAUSAS_ANTES: std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>> =
+        std::sync::Mutex::new(Vec::new());
 
     async fn parar(pausas: &std::sync::Mutex<Vec<(std::path::PathBuf, Pausa)>>, dir: &Path) {
         let pausa = {
             let mut pausas = pausas.lock().unwrap();
-            pausas.iter().position(|(d, _)| d == dir).map(|i| pausas.swap_remove(i).1)
+            pausas
+                .iter()
+                .position(|(d, _)| d == dir)
+                .map(|i| pausas.swap_remove(i).1)
         };
         if let Some(p) = pausa {
             let _ = p.llego.send(());
@@ -911,11 +1020,16 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
-        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
         log_con_mtime(&core, &id, started + 100);
         let (llego, llego_rx) = tokio::sync::oneshot::channel();
         let (sigue_tx, sigue) = tokio::sync::oneshot::channel();
-        PAUSAS_ANTES.lock().unwrap().push((core.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
+        PAUSAS_ANTES
+            .lock()
+            .unwrap()
+            .push((core.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
 
         let reconcilia = tokio::spawn({
             let core = core.clone();
@@ -930,7 +1044,10 @@ mod tests {
 
         assert_eq!(reconcilia.await.unwrap(), 0);
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 0);
-        assert_eq!(core.last_launch(&id).await.unwrap().unwrap().ended_at, Some(started + 50));
+        assert_eq!(
+            core.last_launch(&id).await.unwrap().unwrap().ended_at,
+            Some(started + 50)
+        );
     }
 
     /// El vigilante cierra la partida y la saca de memoria justo después de que
@@ -941,12 +1058,17 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
-        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
         log_con_mtime(&core, &id, started + 100);
         en_memoria(&core, 1, &id).await;
         let (llego, llego_rx) = tokio::sync::oneshot::channel();
         let (sigue_tx, sigue) = tokio::sync::oneshot::channel();
-        PAUSAS.lock().unwrap().push((core.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
+        PAUSAS
+            .lock()
+            .unwrap()
+            .push((core.instance_dir(&id).unwrap(), Pausa { llego, sigue }));
 
         let reconcilia = tokio::spawn({
             let (core, ids) = (core.clone(), [id.clone()]);
@@ -956,13 +1078,15 @@ mod tests {
         let mut vigilante = tokio::spawn({
             let (core, id) = (core.clone(), id.clone());
             async move {
-                core.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+                core.end_watched_session(&id, Some(NO_EXISTE), started, 100)
+                    .await;
                 core.inner.games.lock().await.remove(&1);
             }
         });
         // Si nada lo frena, el vigilante termina aquí; si espera a la
         // reconciliación, termina después.
-        let termino = tokio::time::timeout(std::time::Duration::from_millis(300), &mut vigilante).await;
+        let termino =
+            tokio::time::timeout(std::time::Duration::from_millis(300), &mut vigilante).await;
         sigue_tx.send(()).unwrap();
         reconcilia.await.unwrap();
         match termino {
@@ -987,17 +1111,21 @@ mod tests {
     /// De 2 a 6 cierres; como mucho un vigilante, que solo hay uno por partida.
     fn cierres() -> impl proptest::strategy::Strategy<Value = Vec<Cierre>> {
         use proptest::prelude::*;
-        (proptest::collection::vec(any::<bool>(), 2..=6), proptest::option::of(0..6usize)).prop_map(
-            |(todas, vigilante)| {
-                let mut v: Vec<_> =
-                    todas.into_iter().map(|t| if t { Cierre::Todas } else { Cierre::Instancia }).collect();
+        (
+            proptest::collection::vec(any::<bool>(), 2..=6),
+            proptest::option::of(0..6usize),
+        )
+            .prop_map(|(todas, vigilante)| {
+                let mut v: Vec<_> = todas
+                    .into_iter()
+                    .map(|t| if t { Cierre::Todas } else { Cierre::Instancia })
+                    .collect();
                 if let Some(k) = vigilante {
                     let k = k % v.len();
                     v[k] = Cierre::Vigilante;
                 }
                 v
-            },
-        )
+            })
     }
 
     proptest::proptest! {
@@ -1060,7 +1188,9 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 120;
-        core.write_launch_record(&id, &abierta(started, Some(7))).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, Some(7)))
+            .await
+            .unwrap();
         core.end_watched_session(&id, Some(7), started, 120).await;
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 120);
         let r = core.last_launch(&id).await.unwrap().unwrap();
@@ -1076,10 +1206,15 @@ mod tests {
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 5;
         core.end_watched_session(&id, Some(7), started, 50).await;
-        core.write_launch_record(&id, &abierta(started - 100, Some(8))).await.unwrap();
+        core.write_launch_record(&id, &abierta(started - 100, Some(8)))
+            .await
+            .unwrap();
         core.end_watched_session(&id, Some(7), started, 25).await;
         assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 75);
-        assert!(core.last_launch(&id).await.unwrap().unwrap().running, "el registro ajeno no se toca");
+        assert!(
+            core.last_launch(&id).await.unwrap().unwrap().running,
+            "el registro ajeno no se toca"
+        );
     }
 
     /// Otro proceso reconcilia la partida (pid muerto) y relanza la instancia:
@@ -1092,13 +1227,16 @@ mod tests {
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let started = now_secs() - 600;
-        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
         log_con_mtime(&a, &id, started + 100);
 
         assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
         let nueva = abierta(now_secs() - 10, Some(NO_EXISTE - 1));
         b.write_launch_record(&id, &nueva).await.unwrap();
-        a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+        a.end_watched_session(&id, Some(NO_EXISTE), started, 100)
+            .await;
 
         assert_eq!(a.get_instance(&id).await.unwrap().playtime_seconds, 100);
         assert_eq!(a.last_launch(&id).await.unwrap().unwrap(), nueva);
@@ -1113,11 +1251,14 @@ mod tests {
         let b = otro_proceso(dir.path()).await;
         let id = nueva_instancia(&a, "X").await;
         let started = now_secs() - 600;
-        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        a.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
 
         assert_eq!(b.reconcile_sessions().await.unwrap(), 1);
         assert_eq!(a.get_instance(&id).await.unwrap().playtime_seconds, 0);
-        a.end_watched_session(&id, Some(NO_EXISTE), started, 100).await;
+        a.end_watched_session(&id, Some(NO_EXISTE), started, 100)
+            .await;
         assert_eq!(a.get_instance(&id).await.unwrap().playtime_seconds, 100);
     }
 
@@ -1134,14 +1275,27 @@ mod tests {
         let hijo = juego_vivo(&core.instance_game_dir(&viva).unwrap());
         let hijo_propio = juego_vivo(&core.instance_game_dir(&propia).unwrap());
         let started = now_secs() - 60;
-        core.write_launch_record(&viva, &abierta(started, Some(hijo.0.id()))).await.unwrap();
-        core.write_launch_record(&propia, &abierta(started, Some(hijo_propio.0.id()))).await.unwrap();
+        core.write_launch_record(&viva, &abierta(started, Some(hijo.0.id())))
+            .await
+            .unwrap();
+        core.write_launch_record(&propia, &abierta(started, Some(hijo_propio.0.id())))
+            .await
+            .unwrap();
         en_memoria(&core, 1, &propia).await;
-        core.write_launch_record(&muerta, &abierta(started, Some(NO_EXISTE))).await.unwrap();
-        let fin = LaunchRecord { running: false, ended_at: Some(started + 1), ..abierta(started, Some(hijo.0.id())) };
+        core.write_launch_record(&muerta, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
+        let fin = LaunchRecord {
+            running: false,
+            ended_at: Some(started + 1),
+            ..abierta(started, Some(hijo.0.id()))
+        };
         core.write_launch_record(&cerrada, &fin).await.unwrap();
 
-        assert_eq!(core.external_running_instances().await.unwrap(), std::slice::from_ref(&viva));
+        assert_eq!(
+            core.external_running_instances().await.unwrap(),
+            std::slice::from_ref(&viva)
+        );
         drop(hijo);
         assert!(core.external_running_instances().await.unwrap().is_empty());
     }
@@ -1156,8 +1310,14 @@ mod tests {
         let viva = nueva_instancia(&core, "Viva").await;
         let rota = nueva_instancia(&core, "Rota").await;
         let hijo = juego_vivo(&core.instance_game_dir(&viva).unwrap());
-        core.write_launch_record(&viva, &abierta(now_secs() - 60, Some(hijo.0.id()))).await.unwrap();
-        std::fs::write(core.instance_dir(&rota).unwrap().join("instance.json"), "{ esto no es json").unwrap();
+        core.write_launch_record(&viva, &abierta(now_secs() - 60, Some(hijo.0.id())))
+            .await
+            .unwrap();
+        std::fs::write(
+            core.instance_dir(&rota).unwrap().join("instance.json"),
+            "{ esto no es json",
+        )
+        .unwrap();
         // Un archivo suelto en la carpeta de instancias tampoco cuenta.
         std::fs::write(core.paths().instances_dir().join("suelto.txt"), "x").unwrap();
 
@@ -1172,7 +1332,9 @@ mod tests {
         let core = core(dir.path()).await;
         let id = nueva_instancia(&core, "X").await;
         let started = now_secs() - 600;
-        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        core.write_launch_record(&id, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
         log_con_mtime(&core, &id, started + 100);
         let raiz = core.paths().instances_dir();
         std::fs::create_dir_all(raiz.join("huerfana")).unwrap();
@@ -1194,7 +1356,9 @@ mod tests {
         let x = nueva_instancia(&core, "X").await;
         let otra = nueva_instancia(&core, "Otra").await;
         let started = now_secs() - 600;
-        core.write_launch_record(&otra, &abierta(started, Some(NO_EXISTE))).await.unwrap();
+        core.write_launch_record(&otra, &abierta(started, Some(NO_EXISTE)))
+            .await
+            .unwrap();
         log_con_mtime(&core, &otra, started + 100);
 
         assert_ne!(lanzar(&core, &x).await, "instance_running");
@@ -1203,7 +1367,10 @@ mod tests {
         // El arranque o el sondeo sí la cierran, una sola vez.
         assert_eq!(core.reconcile_sessions().await.unwrap(), 1);
         assert_eq!(core.reconcile_sessions().await.unwrap(), 0);
-        assert_eq!(core.get_instance(&otra).await.unwrap().playtime_seconds, 100);
+        assert_eq!(
+            core.get_instance(&otra).await.unwrap().playtime_seconds,
+            100
+        );
     }
 
     /// Cómo está el registro de una instancia en los tests de propiedades.
@@ -1227,7 +1394,10 @@ mod tests {
     impl Registro {
         /// Abierto y sin juego detrás: `reconcile` lo cierra.
         fn huerfano(self) -> bool {
-            matches!(self, Registro::SinPid | Registro::Muerto | Registro::PidReutilizado)
+            matches!(
+                self,
+                Registro::SinPid | Registro::Muerto | Registro::PidReutilizado
+            )
         }
     }
 
@@ -1247,7 +1417,11 @@ mod tests {
 
     /// Una instancia por registro, con procesos simulados (valen en todos los
     /// sistemas). Los huérfanos terminaron 100 s después de empezar.
-    async fn instancias_con_registros(core: &Core, mundo: &Mundo, registros: &[Registro]) -> Vec<String> {
+    async fn instancias_con_registros(
+        core: &Core,
+        mundo: &Mundo,
+        registros: &[Registro],
+    ) -> Vec<String> {
         let started = now_secs() - 600;
         let mut ids = Vec::new();
         for (n, r) in registros.iter().enumerate() {
@@ -1256,21 +1430,39 @@ mod tests {
             match r {
                 Registro::Ausente => {}
                 Registro::Ilegible => {
-                    std::fs::write(core.instance_dir(&id).unwrap().join(".last_launch.json"), "{ no es json").unwrap();
+                    std::fs::write(
+                        core.instance_dir(&id).unwrap().join(".last_launch.json"),
+                        "{ no es json",
+                    )
+                    .unwrap();
                 }
                 Registro::Cerrado => {
-                    let fin = LaunchRecord { running: false, ended_at: Some(started + 5), ..abierta(started, Some(pid)) };
+                    let fin = LaunchRecord {
+                        running: false,
+                        ended_at: Some(started + 5),
+                        ..abierta(started, Some(pid))
+                    };
                     core.write_launch_record(&id, &fin).await.unwrap();
                 }
-                Registro::SinPid => core.write_launch_record(&id, &abierta(started, None)).await.unwrap(),
-                Registro::Muerto => core.write_launch_record(&id, &abierta(started, Some(pid))).await.unwrap(),
+                Registro::SinPid => core
+                    .write_launch_record(&id, &abierta(started, None))
+                    .await
+                    .unwrap(),
+                Registro::Muerto => core
+                    .write_launch_record(&id, &abierta(started, Some(pid)))
+                    .await
+                    .unwrap(),
                 Registro::PidReutilizado => {
                     mundo.pon(pid, Proceso::ConArgumentos { juego: false });
-                    core.write_launch_record(&id, &abierta(started, Some(pid))).await.unwrap();
+                    core.write_launch_record(&id, &abierta(started, Some(pid)))
+                        .await
+                        .unwrap();
                 }
                 Registro::Vivo | Registro::Propio => {
                     mundo.pon(pid, Proceso::ConArgumentos { juego: true });
-                    core.write_launch_record(&id, &abierta(started, Some(pid))).await.unwrap();
+                    core.write_launch_record(&id, &abierta(started, Some(pid)))
+                        .await
+                        .unwrap();
                     if *r == Registro::Propio {
                         en_memoria(core, n as u64, &id).await;
                     }

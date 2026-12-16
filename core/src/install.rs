@@ -352,8 +352,13 @@ impl Core {
     /// Copia los assets a `<gameDir>/resources` (versiones anteriores a 1.6).
     /// Solo copia lo que falta: un archivo existente no se toca, porque ahí se
     /// cambiaban sonidos a mano. Para reparar, [`Self::map_assets_to_resources_with`].
-    pub async fn map_assets_to_resources(&self, assets: &AssetsLayout, game_dir: &Path) -> Result<()> {
-        self.map_assets_to_resources_with(assets, game_dir, Verify::Size).await
+    pub async fn map_assets_to_resources(
+        &self,
+        assets: &AssetsLayout,
+        game_dir: &Path,
+    ) -> Result<()> {
+        self.map_assets_to_resources_with(assets, game_dir, Verify::Size)
+            .await
     }
 
     /// Como [`Self::map_assets_to_resources`], pero con `Verify::Full` (reparar)
@@ -457,7 +462,12 @@ async fn copy_object(objects: &Path, hash: &str, dest: &Path) -> Result<()> {
 /// se mira el tamaño (un `stat`, como antes); con `Full` se calcula también el
 /// SHA-1 de la copia, para que reparar arregle copias hechas de un objeto que
 /// estaba corrupto y se ha vuelto a descargar.
-async fn refresh_object(objects: &Path, obj: &AssetObject, dest: &Path, verify: Verify) -> Result<()> {
+async fn refresh_object(
+    objects: &Path,
+    obj: &AssetObject,
+    dest: &Path,
+    verify: Verify,
+) -> Result<()> {
     let copy = DownloadTask {
         url: String::new(),
         dest: dest.to_path_buf(),

@@ -34,7 +34,11 @@ struct JarTrasLaSenal {
 impl Respond for JarTrasLaSenal {
     fn respond(&self, _: &Request) -> ResponseTemplate {
         let _ = self.llegada.send(());
-        let _ = self.senal.lock().unwrap().recv_timeout(Duration::from_secs(60));
+        let _ = self
+            .senal
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(60));
         ResponseTemplate::new(200).set_body_bytes(CLIENTE)
     }
 }
@@ -64,7 +68,9 @@ impl Juego {
             let _ = BufReader::new(salida).read_line(&mut linea);
             let _ = avisa.send(linea);
         });
-        let linea = listo.recv_timeout(Duration::from_secs(30)).expect("el juego ajeno no arrancó");
+        let linea = listo
+            .recv_timeout(Duration::from_secs(30))
+            .expect("el juego ajeno no arrancó");
         assert_eq!(linea.trim(), "listo");
         juego
     }
@@ -88,7 +94,10 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     let (llegada, descarga_empezada) = mpsc::channel();
     Mock::given(method("GET"))
         .and(path("/cliente.jar"))
-        .respond_with(JarTrasLaSenal { senal: Mutex::new(senal), llegada })
+        .respond_with(JarTrasLaSenal {
+            senal: Mutex::new(senal),
+            llegada,
+        })
         .mount(&server)
         .await;
 
@@ -106,13 +115,19 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
     let id = core
         .create_instance(NewInstance {
             name: "X".into(),
-            game: GameVersion { mc: "falsa".into(), loader: LoaderKind::Vanilla, loader_version: None },
+            game: GameVersion {
+                mc: "falsa".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+            },
         })
         .await
         .unwrap()
         .id;
     // Con Java propia no hay que instalar ninguno: si llegara a abrirse, `sh` falla enseguida.
-    core.update_instance(&id, |i| i.java.path = Some("/bin/sh".into())).await.unwrap();
+    core.update_instance(&id, |i| i.java.path = Some("/bin/sh".into()))
+        .await
+        .unwrap();
 
     // `shard launch X` empieza y se queda descargando el cliente.
     let lanzamiento = {
@@ -125,24 +140,46 @@ async fn otro_proceso_abre_la_instancia_mientras_se_prepara() {
         assert!(Instant::now() < esperar, "la descarga no empezó");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(!core.is_instance_running(&id).await, "todavía no hay partida: se está preparando");
+    assert!(
+        !core.is_instance_running(&id).await,
+        "todavía no hay partida: se está preparando"
+    );
 
     // Mientras, otro proceso abre la misma instancia (`--detach`, la app...).
     let game_dir = core.instance_game_dir(&id).unwrap();
     let ajeno = Juego::abrir(&game_dir);
-    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let registro = format!(r#"{{"started_at":{started},"pid":{},"running":true}}"#, ajeno.0.id());
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let registro = format!(
+        r#"{{"started_at":{started},"pid":{},"running":true}}"#,
+        ajeno.0.id()
+    );
     let archivo = core.instance_dir(&id).unwrap().join(".last_launch.json");
     std::fs::write(&archivo, &registro).unwrap();
-    assert!(core.is_instance_running(&id).await, "el juego ajeno está vivo y su registro lo dice");
+    assert!(
+        core.is_instance_running(&id).await,
+        "el juego ajeno está vivo y su registro lo dice"
+    );
 
     // Termina la descarga: el lanzamiento se rinde en vez de abrir un segundo juego.
     dar_paso.send(()).unwrap();
-    let resultado = tokio::time::timeout(Duration::from_secs(30), lanzamiento).await.unwrap().unwrap();
+    let resultado = tokio::time::timeout(Duration::from_secs(30), lanzamiento)
+        .await
+        .unwrap()
+        .unwrap();
     match resultado {
         Err(e) => assert_eq!(e.kind(), "instance_running"),
         Ok(g) => panic!("abrió un segundo juego: {g:?}"),
     }
-    assert!(core.running_games().await.is_empty(), "este proceso no vigila ningún juego");
-    assert_eq!(std::fs::read_to_string(&archivo).unwrap(), registro, "el registro de la primera partida sigue intacto");
+    assert!(
+        core.running_games().await.is_empty(),
+        "este proceso no vigila ningún juego"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&archivo).unwrap(),
+        registro,
+        "el registro de la primera partida sigue intacto"
+    );
 }

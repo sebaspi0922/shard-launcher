@@ -58,7 +58,10 @@ pub fn json_value() -> impl Strategy<Value = Value> {
 /// Un objeto con algunas de estas claves (con valores cualquiera) y otras al azar.
 pub fn json_object_with(keys: &'static [&'static str]) -> impl Strategy<Value = Value> {
     (
-        prop::collection::vec((prop::sample::select(keys), json_value()), 0..keys.len() + 1),
+        prop::collection::vec(
+            (prop::sample::select(keys), json_value()),
+            0..keys.len() + 1,
+        ),
         prop::collection::btree_map(weird_string(), json_value(), 0..3),
     )
         .prop_map(|(known, extra)| {

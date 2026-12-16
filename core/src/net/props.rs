@@ -85,7 +85,11 @@ fn un_error_de_tls_cuesta_una_conexion() {
                         download_one(&http, &task).await.unwrap_err()
                     }
                     _ => {
-                        let file = Sha256File { url: &url, sha256: "00", size: None };
+                        let file = Sha256File {
+                            url: &url,
+                            sha256: "00",
+                            size: None,
+                        };
                         download_sha256(&http, &file, &dir.path().join("b.bin"), |_, _| {})
                             .await
                             .unwrap_err()

@@ -3,6 +3,7 @@
 //! Diseño en `docs/arquitectura.md`.
 
 pub mod curseforge;
+mod dependencia_puesta;
 mod hashes;
 mod icons;
 mod install;
