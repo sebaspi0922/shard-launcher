@@ -1776,10 +1776,10 @@ mod tests {
                             Some((ids, total)) => Ok(Page { items: ids.iter().map(|i| p(&format!("p{i}"))).collect(), total }),
                             None => Err(fail()),
                         };
-                        if g == s.generation() {
-                            if let Ok(page) = &result {
-                                vigentes.extend(page.items.iter().map(|x| x.id.clone()));
-                            }
+                        if g == s.generation()
+                            && let Ok(page) = &result
+                        {
+                            vigentes.extend(page.items.iter().map(|x| x.id.clone()));
                         }
                         prop_assert_eq!(s.page(g, result.clone()), g == s.generation());
                     }
