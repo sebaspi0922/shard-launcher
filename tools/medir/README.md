@@ -74,7 +74,8 @@ WAYLAND_DISPLAY=shard-bench SHARD_TIMING=1 SHARD_BENCH=arranque taskset -c 4-7 $
 `pesada`), `contenido`, `skins` (necesita una cuenta de Microsoft con skin:
 sin visor lo anota y termina) y `memoria`; `1` es el de los renderers. Salida:
 `SHARD_PHASE`, `SHARD_MEM`, `SHARD_FRAME`, `SHARD_BENCH_END` (con `invalida=` y
-`red=`).
+`red=`). `SHARD_BENCH_MAX` (con cualquier valor) maximiza la ventana en vez de usar la de
+1120×640.
 
 Una corrida con `SHARD_BENCH_TIMEOUT` (un hito no llegó) o `SHARD_BENCH_ABORT`
 no vale: `SHARD_BENCH_END` lleva `invalida=1` y el proceso sale con código 3
@@ -117,6 +118,39 @@ variante: sus números no se comparan con los de referencia (`SHARD_BENCH_END`
 lleva `red=1` para distinguirlas) y `icons_list` puede tardar lo que tarde Modrinth. Sin red y sin `precarga` (o con la caché
 vencida) la búsqueda falla: el guion lo detecta (`search_page ok=0`), escribe
 `SHARD_BENCH_ABORT busqueda` y termina en vez de medir consultas vacías.
+
+### Memoria (`SHARD_BENCH=memoria`)
+
+El escenario fijo de uso: Inicio 10 s, Instancias, Contenido con la página 1 y
+«cargar más» hasta la página N, abrir la instancia (por defecto `pesada`),
+Capturas, Mundos, vuelta a Inicio y un reposo antes de la última muestra
+(`final`). Cada punto imprime `SHARD_MEM <nombre> pss_kb rss_kb hwm_kb`
+(`inicio_10s`, `instancias`, `contenido_p1`…`contenido_pN`, `capturas`,
+`mundos`, `final`). Variables del guion (todas opcionales):
+
+| Variable | Por defecto | Efecto |
+| --- | --- | --- |
+| `SHARD_BENCH_PAGINAS=N` | `10` | Páginas de Contenido que carga (`contenido_p2`…`contenido_pN`). Con `1` o menos, solo la primera. Si pide más que las de `precarga --paginas`, la búsqueda falla y el guion termina con `SHARD_BENCH_ABORT busqueda`. |
+| `SHARD_BENCH_30S=0` | `1` | Con `0` se salta el reposo de 30 s antes de `final`; con cualquier otro valor (o sin definirla) espera. |
+| `SHARD_BENCH_INSTANCIA=ID` | `pesada` | Instancia que abre. |
+| `SHARD_BENCH_RED=1` | sin definir | Permite correr con red (otra variante: `red=1` en `SHARD_BENCH_END`). |
+
+Procedimiento (3 páginas de Contenido y el reposo de 30 s):
+
+```
+B=~/bench-shard/$(git rev-parse --short HEAD); F=~/bench-shard/fixtures
+cp -a $F/pesada <copia>
+python3 tools/medir/fixtures.py precarga <copia> --paginas 3    # valen 5 min: justo antes de cada corrida
+WAYLAND_DISPLAY=shard-bench unshare -rn env SHARD_TIMING=1 SHARD_BENCH=memoria SHARD_BENCH_PAGINAS=3 SHARD_BENCH_30S=1 \
+  taskset -c 4-7 $B/shard-ui-bench --data-dir <copia> 2> memoria.log
+grep '^SHARD_MEM\|^SHARD_BENCH_END' memoria.log
+```
+
+Sin `SHARD_BENCH_PAGINAS` ni `SHARD_BENCH_30S` corre el escenario completo (10
+páginas; usa `precarga` sin `--paginas`). Con `SHARD_BENCH_30S=0` la corrida
+dura 30 s menos, pero `final` ya no es la memoria tras el reposo: úsalo solo
+para probar el guion. `muestreo.py` (más abajo) mide el mismo proceso por
+tiempo.
 
 ## Frío de disco y memoria
 
