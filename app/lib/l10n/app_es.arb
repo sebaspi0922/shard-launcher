@@ -411,6 +411,7 @@
   "settingsConcurrencyDesc": "Con buena conexión, más es más rápido.",
   "settingsAbout": "Acerca de",
   "settingsAboutBody": "Launcher de Minecraft para uso personal. Núcleo {version}.",
+  "settingsAboutCredits": "Interfaz hecha con Slint (GPLv3).",
   "@settingsAboutBody": {
     "placeholders": {
       "version": {}

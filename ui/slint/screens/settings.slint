@@ -3,7 +3,6 @@
 // integraciones y acerca de. Rust (`settings.rs`) rellena `SettingsState` y
 // guarda cada cambio.
 
-import { AboutSlint } from "std-widgets.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
@@ -822,6 +821,7 @@ export component SettingsPage inherits Rectangle {
                                 horizontal-stretch: 1;
                                 Txt { text: "Shard"; style: Type.title-large; }
                                 Txt { text: @tr("settingsAboutBody", SettingsState.core-version); style: Type.body-small; color: Palette.text-secondary; }
+                                Txt { text: @tr("settingsAboutCredits"); style: Type.body-small; color: Palette.text-secondary; }
                             }
                         }
                         Divider { }
@@ -867,13 +867,6 @@ export component SettingsPage inherits Rectangle {
                                 dot: SettingsState.msa-configured ? Palette.success : Palette.warning;
                             }
                         }
-                    }
-                    // Crédito a Slint, la biblioteca de la interfaz (cortesía:
-                    // Shard es GPLv3 y no está obligado a mostrarlo).
-                    HorizontalLayout {
-                        padding-top: 24px;
-                        alignment: center;
-                        AboutSlint { }
                     }
                 }
             }
