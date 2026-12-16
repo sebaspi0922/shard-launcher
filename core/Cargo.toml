@@ -35,6 +35,8 @@ hex = "0.4.3"
 hickory-resolver = "0.26.3"
 keyring = "4.2.0"
 md-5 = "0.11.0"
+# Buscar las firmas de fin de directorio en los jars anidados (ya llega con zip).
+memchr = "2.8.3"
 minecraft-auth = "0.1.1"
 minisign-verify = "0.3.0"
 regex = "1.13.1"

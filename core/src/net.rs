@@ -201,29 +201,36 @@ impl Http {
     }
 
     /// GET de un JSON con caché en disco. Si la copia tiene menos de `ttl`, no
-    /// se pide; si no, se revalida. Sin red, se usa la copia aunque esté vieja.
+    /// se pide; si no, se revalida. Sin red, o si el servidor falla de forma
+    /// pasajera (408, 429 o 5xx), se usa la copia aunque esté vieja. Una copia
+    /// que ya no encaja con `T` se trata como si no existiera.
     pub async fn get_json_cached<T: DeserializeOwned>(
         &self,
         url: &str,
         ttl: Duration,
     ) -> Result<T> {
         let path = self.cache_path(url);
-        let cached: Option<CacheEntry> = read_json(&path).await.ok().flatten();
-        let parse = |body: &str| serde_json::from_str::<T>(body).map_err(|e| Error::json(url, e));
+        let leida: Option<CacheEntry> = read_json(&path).await.ok().flatten();
+        // La copia solo cuenta si se lee como `T`: si no, pedir de nuevo.
+        let mut cached = leida.and_then(|entry| {
+            let valor = serde_json::from_str::<T>(&entry.body).ok()?;
+            Some((entry, valor))
+        });
 
-        if let Some(entry) = &cached {
+        if let Some((entry, _)) = &cached {
             let age = now_secs().saturating_sub(entry.fetched_at);
             if self.offline || (age >= 0 && (age as u64) < ttl.as_secs()) {
-                return parse(&entry.body);
+                return Ok(cached.take().unwrap().1);
             }
-        } else if self.offline {
+        }
+        if cached.is_none() && self.offline {
             return Err(Error::Offline { url: url.into() });
         }
 
         let result = self
             .send(|c| {
                 let mut req = c.get(url);
-                if let Some(entry) = &cached {
+                if let Some((entry, _)) = &cached {
                     if let Some(etag) = &entry.etag {
                         req = req.header(header::IF_NONE_MATCH, etag);
                     }
@@ -239,38 +246,40 @@ impl Http {
             Ok(resp) => resp,
             Err(e) => {
                 // Sin red: la copia vieja es mejor que nada.
-                if let Some(entry) = &cached {
+                if let Some((_, valor)) = cached {
                     tracing::warn!(%url, error = %e, "uso la copia en caché");
-                    return parse(&entry.body);
+                    return Ok(valor);
                 }
                 return Err(e);
             }
         };
 
         if resp.status() == StatusCode::NOT_MODIFIED
-            && let Some(mut entry) = cached
+            && let Some((mut entry, valor)) = cached.take()
         {
             entry.fetched_at = now_secs();
-            let value = parse(&entry.body)?;
             self.guardar_en_segundo_plano(path, entry);
-            return Ok(value);
+            return Ok(valor);
         }
 
         let resp = match check_status(resp) {
             Ok(resp) => resp,
-            Err(e)
-                if cached.is_some()
-                    && matches!(e, Error::HttpStatus { status, .. } if status >= 500) =>
-            {
-                tracing::warn!(%url, error = %e, "uso la copia en caché");
-                return parse(&cached.unwrap().body);
+            Err(e) => {
+                // 408, 429 y 5xx pasan solos; 403 o 404 no (podrían ser reales).
+                if let Error::HttpStatus { status, .. } = e
+                    && (status == 408 || status == 429 || status >= 500)
+                    && let Some((_, valor)) = cached
+                {
+                    tracing::warn!(%url, error = %e, "uso la copia en caché");
+                    return Ok(valor);
+                }
+                return Err(e);
             }
-            Err(e) => return Err(e),
         };
         let etag = header_string(&resp, header::ETAG);
         let last_modified = header_string(&resp, header::LAST_MODIFIED);
         let body = resp.text().await?;
-        let value = parse(&body)?;
+        let value = serde_json::from_str::<T>(&body).map_err(|e| Error::json(url, e))?;
         let entry = CacheEntry {
             url: url.into(),
             etag,
