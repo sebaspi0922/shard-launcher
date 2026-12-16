@@ -19,6 +19,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::controller::{Controller, sync};
+use crate::create_instance::version_line;
 use crate::errors::Failure;
 use crate::instances::Record;
 use crate::{
@@ -285,15 +286,6 @@ pub fn loader_name(lang: &str, id: &str) -> String {
             c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
         }
     }
-}
-
-/// «1.21.4 · Fabric» (`versionLine`).
-pub fn version_line(lang: &str, mc: &str, loader: &str) -> String {
-    let name = match loader {
-        "vanilla" | "fabric" | "quilt" | "forge" | "neoforge" | "labymod" => loader_name(lang, loader),
-        _ => i18n::text(lang, "loaderCustom"),
-    };
-    format!("{mc} · {name}")
 }
 
 /// Línea de datos de una versión: «1.21.4  ·  Fabric  ·  7 oct 2026  ·  1,1 MB».
@@ -1664,6 +1656,18 @@ mod tests {
             follows: 0,
             categories: vec![],
         }
+    }
+
+    fn rec(loader: &str) -> Record {
+        Record { id: "a".into(), name: "A".into(), mc: "1.21.4".into(), loader: loader.into(), created_at: 0, last_played: None, playtime_seconds: 0 }
+    }
+
+    #[test]
+    fn destino_de_contenido_dice_horizon() {
+        assert_eq!(instance_option("es", &rec("horizon")).subtitle.as_str(), "1.21.4 · Horizon");
+        assert_eq!(instance_option("en", &rec("fabric")).subtitle.as_str(), "1.21.4 · Fabric");
+        assert_eq!(instance_option("en", &rec("vanilla")).subtitle.as_str(), "1.21.4 · Vanilla");
+        assert_eq!(instance_option("es", &rec("raro")).subtitle.as_str(), version_line("es", "1.21.4", "raro"));
     }
 
     fn fail() -> Failure {
