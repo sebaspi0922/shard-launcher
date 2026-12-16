@@ -701,15 +701,49 @@ mod tests {
         v
     }
 
+    /// Copia de las versiones de `preparar_versiones` como `1.1-base` y
+    /// `1.1-loader`, con su propio índice de assets: instalarla a la vez que la
+    /// `1.0` no escribe ningún archivo en común (jar con el nombre de la
+    /// versión, natives ni carpeta virtual).
+    fn preparar_otra_version(core: &Core) {
+        let paths = core.paths();
+        let leer = |id: &str| -> serde_json::Value {
+            let json = paths.versions_dir().join(id).join(format!("{id}.json"));
+            serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap()
+        };
+        let mut base = leer("1.0-base");
+        base["id"] = json!("1.1-base");
+        base["assetIndex"]["id"] = json!("legacy-1.1");
+        let mut loader = leer("1.0-loader");
+        loader["id"] = json!("1.1-loader");
+        loader["inheritsFrom"] = json!("1.1-base");
+        for v in [base, loader] {
+            let id = v["id"].as_str().unwrap();
+            write(
+                &paths.versions_dir().join(id).join(format!("{id}.json")),
+                &serde_json::to_vec(&v).unwrap(),
+            );
+        }
+        write(
+            &paths.versions_dir().join("1.1-base").join("1.1-base.jar"),
+            CLIENTE,
+        );
+        let indices = paths.assets_dir().join("indexes");
+        std::fs::copy(indices.join("legacy.json"), indices.join("legacy-1.1.json")).unwrap();
+    }
+
     #[tokio::test]
     async fn dos_instalaciones_a_la_vez_dicen_de_quien_es_cada_progreso() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path()).await;
         preparar_versiones(&core);
+        // Dos versiones distintas: la misma versión dos veces a la vez choca en
+        // Windows al copiar el jar (#414), y este test es del dueño del progreso.
+        preparar_otra_version(&core);
         let mut rx = core.subscribe();
         let (a, b) = tokio::join!(
             core.install_version_de(Some("survival"), "1.0-loader", Verify::Size),
-            core.install_version_de(Some("skyblock"), "1.0-loader", Verify::Size),
+            core.install_version_de(Some("skyblock"), "1.1-loader", Verify::Size),
         );
         a.unwrap();
         b.unwrap();
