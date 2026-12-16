@@ -76,6 +76,12 @@ pub fn post(f: impl FnOnce(&Controller) + Send + 'static) {
 pub const UPDATE_FIRST_CHECK: Duration = Duration::from_secs(20);
 pub const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
+/// Espera tras el arranque antes del mantenimiento (papelera y backups
+/// automáticos): la ventana ya pintó y el primer uso no compite con el disco.
+pub const MANTENIMIENTO_ESPERA: Duration = Duration::from_secs(5);
+/// Cada cuánto corre el planificador de backups automáticos (como en el bridge).
+pub const BACKUPS_CADA: Duration = Duration::from_secs(15 * 60);
+
 /// Cada cuánto se miran las partidas vivas de otros procesos (`--detach`, otra
 /// CLI o una sesión anterior de la app): no mandan eventos a esta ventana.
 pub const EXTERNAL_GAMES_INTERVAL: Duration = Duration::from_secs(3);
@@ -201,6 +207,31 @@ impl Backend {
             }
         });
         true
+    }
+
+    /// Mantenimiento del núcleo al abrir la app, fuera del hilo de la UI y sin
+    /// que el arranque lo espere: purga lo caducado de la papelera y deja
+    /// corriendo el planificador de backups automáticos (el ajuste de cada
+    /// instancia decide si hace copias). Es lo que hacía `start` del bridge.
+    pub fn schedule_maintenance(&self) {
+        self.programar_mantenimiento(MANTENIMIENTO_ESPERA, BACKUPS_CADA);
+    }
+
+    /// Programa el mantenimiento: tras `espera`, la purga de la papelera y el
+    /// planificador de backups con una pasada cada `cada`. Vuelve al instante.
+    pub fn programar_mantenimiento(&self, espera: Duration, cada: Duration) {
+        let core = self.core.clone();
+        self.rt.spawn(async move {
+            tokio::time::sleep(espera).await;
+            match core.purge_expired_trash().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "papelera: purgadas las instancias caducadas"),
+                Err(e) => tracing::warn!(error = %e, "no se pudo purgar la papelera"),
+            }
+            // Una pasada ya y otra cada `cada`; el ajuste de cada instancia
+            // decide si hay copia.
+            core.spawn_backup_scheduler(cada);
+        });
     }
 
     pub async fn check_update(&self, manual: bool) {
