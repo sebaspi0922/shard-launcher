@@ -186,9 +186,22 @@ pub fn slugify(name: &str) -> String {
     }
     if slug.is_empty() {
         "instancia".into()
+    } else if es_reservado_de_windows(&slug) {
+        // `CON`, `AUX`… son dispositivos en Windows: no se puede crear una carpeta así.
+        format!("instancia-{slug}")
     } else {
         slug
     }
+}
+
+/// Nombres de dispositivo de Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
+/// `LPT1`-`LPT9`). Recibe el slug, ya en minúsculas ASCII y sin puntos.
+fn es_reservado_de_windows(slug: &str) -> bool {
+    matches!(slug, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|p| {
+            slug.strip_prefix(p)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+        })
 }
 
 /// Quita tildes de las letras latinas más comunes.
@@ -1087,6 +1100,21 @@ mod tests {
         assert_eq!(slugify("  Técnico   ñandú!! "), "tecnico-nandu");
         assert_eq!(slugify("¿?"), "instancia");
         assert_eq!(slugify(&"a".repeat(100)).len(), 48);
+    }
+
+    #[test]
+    fn slugify_esquiva_los_nombres_reservados_de_windows() {
+        assert_eq!(slugify("CON"), "instancia-con");
+        assert_eq!(slugify(" Con "), "instancia-con");
+        assert_eq!(slugify("LPT1"), "instancia-lpt1");
+        assert_eq!(slugify("cóm1"), "instancia-com1");
+        assert_eq!(slugify("aux-"), "instancia-aux");
+        // Solo cuenta el nombre entero: el resto no se toca.
+        assert_eq!(slugify("Consola"), "consola");
+        assert_eq!(slugify("com0"), "com0");
+        assert_eq!(slugify("com10"), "com10");
+        assert_eq!(slugify("con 2"), "con-2");
+        assert_eq!(slugify("instancia-con"), "instancia-con");
     }
 
     fn fabric() -> GameVersion {
@@ -2393,6 +2421,38 @@ mod tests {
             proptest::prop_assert!(s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
             proptest::prop_assert!(!s.starts_with('-') && !s.ends_with('-'));
         }
+
+        /// El id nunca es un nombre de dispositivo de Windows (`CON`, `AUX`, `COM1`…),
+        /// escriban como lo escriban: con mayúsculas, tildes o separadores alrededor.
+        #[test]
+        fn slugify_no_da_nombres_reservados_de_windows(nombre in nombre_reservado()) {
+            let s = slugify(&nombre);
+            proptest::prop_assert!(!RESERVADOS_WINDOWS.contains(&s.as_str()), "{nombre:?} dio {s:?}");
+            proptest::prop_assert_eq!(slugify(&s), s.clone());
+            proptest::prop_assert!(s.len() <= 48);
+            proptest::prop_assert!(single_segment(&s).is_ok());
+        }
+    }
+
+    /// Lista escrita a mano, aparte de la del código.
+    const RESERVADOS_WINDOWS: [&str; 22] = [
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+        "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+
+    /// Un reservado de Windows con mayúsculas, tildes y separadores alrededor, o un
+    /// nombre cualquiera.
+    fn nombre_reservado() -> impl proptest::strategy::Strategy<Value = String> {
+        use proptest::prelude::*;
+        let base = prop::sample::select(vec![
+            "con", "prn", "aux", "nul", "com1", "com5", "com9", "lpt1", "lpt9", "cóm1", "Cón",
+            "ÁUX", "nüL", "LPT1", "Con", "NUL", "com0", "com10", "lpt0", "consola", "auxiliar",
+        ]);
+        let borde = prop::sample::select(vec!["", " ", "-", "  ", "--", "_", "!", ".", " - "]);
+        (base, borde.clone(), borde, any::<bool>()).prop_map(|(b, a, d, mayus)| {
+            let b = if mayus { b.to_uppercase() } else { b.to_owned() };
+            format!("{a}{b}{d}")
+        })
     }
 
     /// Un sufijo en el tope de `u32` no desborda (antes: panic en debug, vuelta a 0 en release).
