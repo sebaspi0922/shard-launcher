@@ -112,6 +112,7 @@ fn instancia() -> impl Strategy<Value = Instance> {
                 backups,
                 dev_console,
                 imported_from,
+                extra: Default::default(),
             },
         )
 }
@@ -184,11 +185,12 @@ proptest! {
     }
 }
 
-/// Un `instance.json` de una versión más nueva, con campos que esta no conoce, se lee. Los campos
-/// desconocidos se pierden al reescribirlo (no hay `#[serde(flatten)]` que los conserve): queda
-/// fijado aquí para que un cambio de comportamiento sea una decisión y no un accidente.
+/// Un `instance.json` de una versión más nueva, con campos que esta no conoce, se lee. Los de
+/// primer nivel se conservan al reescribirlo (`Instance.extra`); los de dentro de `game`, `java`,
+/// `window`, `backups` e `imported_from` se pierden (#232): queda fijado aquí para que un cambio
+/// de comportamiento sea una decisión y no un accidente.
 #[test]
-fn campos_desconocidos_se_leen_y_se_pierden_al_reescribir() {
+fn campos_desconocidos_se_leen_y_los_anidados_se_pierden_al_reescribir() {
     let json = r#"{
         "schema": 7,
         "id": "futura",
@@ -212,12 +214,16 @@ fn campos_desconocidos_se_leen_y_se_pierden_al_reescribir() {
 
     let reescrito: serde_json::Value = serde_json::to_value(&i).unwrap();
     let texto = reescrito.to_string();
-    for perdido in [
-        "icon", "notes", "tags", "gc", "monitor", "compress", "url", "extra",
-    ] {
+    for perdido in ["gc", "monitor", "compress", "url", "extra"] {
         assert!(
             !texto.contains(&format!("\"{perdido}\"")),
             "`{perdido}` se conserva al reescribir: {texto}"
+        );
+    }
+    for conservado in ["icon", "notes", "tags"] {
+        assert!(
+            reescrito.get(conservado).is_some(),
+            "`{conservado}` se perdió al reescribir: {texto}"
         );
     }
     // Lo conocido sí vuelve igual.

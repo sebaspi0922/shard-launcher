@@ -57,6 +57,7 @@ fn instancia(id: &str) -> Instance {
         backups: BackupSettings::default(),
         dev_console: false,
         imported_from: None,
+        extra: Default::default(),
     }
 }
 
