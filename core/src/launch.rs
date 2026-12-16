@@ -329,51 +329,16 @@ impl Core {
             return self.prepare_horizon_launch(instance, opts).await;
         }
         let settings = self.settings().await;
-        // Sin cuenta o sin sesión guardada no se descarga nada: se comprueba antes.
+        // Cuenta y sesión primero: sin ellas no se descarga nada.
         let account = self.resolve(opts.account.as_deref()).await?;
-        let stored = self.read_stored_session(&account).await?;
+        let (session, yggdrasil_base) = self.session_with_account(&account).await?;
+        let version_id = self.prepare_loader(&instance.game).await?;
         let verify = if opts.verify_files {
             Verify::Full
         } else {
             Verify::Size
         };
-        // Renovar la sesión (red, llavero) y dejar la versión lista no dependen
-        // entre sí; si falla la sesión, la instalación se cancela. Al revés no: una
-        // renovación a medias dejaría en el llavero el token que el servidor ya
-        // invalidó, así que corre en su propia tarea y se espera hasta el final.
-        let mut sesion = {
-            let core = self.clone();
-            let account = account.clone();
-            tokio::spawn(async move { core.open_session(&account, stored).await })
-        };
-        let mut sesion_terminada = false;
-        let instalada = tokio::try_join!(
-            biased;
-            async {
-                let resultado = (&mut sesion).await;
-                sesion_terminada = true;
-                match resultado {
-                    Ok(resultado) => resultado,
-                    Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-                    Err(_) => Err(Error::InvalidInput(
-                        "la renovación de la sesión se interrumpió".into(),
-                    )),
-                }
-            },
-            async {
-                let version_id = self.prepare_loader(&instance.game).await?;
-                self.install_version(&version_id, verify).await
-            }
-        );
-        if !sesion_terminada {
-            // Falló la instalación con la sesión a medias: que termine y guarde. Si
-            // la sesión también falla, ese error pesa más: es el que pide volver a
-            // iniciar sesión, y es el que daba antes de ponerlas a la vez.
-            if let Ok(Err(e)) = sesion.await {
-                return Err(e);
-            }
-        }
-        let ((session, yggdrasil_base), installed) = instalada?;
+        let installed = self.install_version(&version_id, verify).await?;
 
         let game_dir = self.instance_game_dir(&instance.id)?;
         tokio::fs::create_dir_all(&game_dir)

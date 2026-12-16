@@ -1,13 +1,12 @@
 //! La cuenta no estorba al lanzar: preparar el comando (`launch --print`) no
 //! escribe `accounts.json` ni el llavero si nada cambió, `last_used` se marca al
-//! abrir el juego, la sesión se pide mientras se instala y sin cuenta o sin
-//! sesión no se descarga nada.
+//! abrir el juego y, como en main, sin cuenta o sin sesión válida no se
+//! descarga nada.
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lcore::auth::{Account, AccountKind};
 use lcore::events::Event;
@@ -22,7 +21,7 @@ use proptest::test_runner::{Config, RngSeed};
 use serde_json::json;
 use sha1::Digest;
 use wiremock::matchers::{any, method, path};
-use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const UUID: &str = "11111111222233334444555555555555";
 const CLIENTE: &[u8] = b"cliente";
@@ -496,170 +495,10 @@ async fn sin_sesion_guardada_no_se_descarga_nada() {
     );
 }
 
-/// Responde lo mismo y anota cuándo llegó la primera petición.
-struct Sello {
-    llegada: Arc<Mutex<Option<Instant>>>,
-    respuesta: ResponseTemplate,
-}
-
-impl Respond for Sello {
-    fn respond(&self, _: &Request) -> ResponseTemplate {
-        self.llegada
-            .lock()
-            .unwrap()
-            .get_or_insert_with(Instant::now);
-        self.respuesta.clone()
-    }
-}
-
-/// Lo que tarda el servidor en contestar `validate`; el test no la espera entera.
-/// Es lo bastante larga para que el orden (el cliente se pide antes de que
-/// `validate` conteste) no dependa de lo cargada que vaya la máquina.
-const ESPERA_VALIDATE: Duration = Duration::from_secs(10);
-
+/// Con la sesión caducada el error es el de la sesión (volver a iniciar sesión)
+/// y no se baja nada antes: la cuenta va antes que la descarga.
 #[tokio::test]
-async fn la_sesion_y_la_instalacion_corren_a_la_vez() {
-    let server = MockServer::start().await;
-    let uuid = uuid::Uuid::parse_str(UUID).unwrap();
-    let sesion = |token: &str| {
-        json!({
-            "accessToken": token,
-            "clientToken": "SHARD_CLIENT",
-            "selectedProfile": {"id": uuid, "name": "JugadorShard"},
-        })
-    };
-    let validate = Arc::new(Mutex::new(None));
-    let cliente = Arc::new(Mutex::new(None));
-    Mock::given(method("POST"))
-        .and(path("/authserver/authenticate"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sesion("T0")))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/authserver/validate"))
-        .respond_with(Sello {
-            llegada: validate.clone(),
-            respuesta: ResponseTemplate::new(204).set_delay(ESPERA_VALIDATE),
-        })
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/cliente.jar"))
-        .respond_with(Sello {
-            llegada: cliente.clone(),
-            respuesta: ResponseTemplate::new(200).set_body_bytes(CLIENTE),
-        })
-        .mount(&server)
-        .await;
-    let env = Env::nuevo(&format!("{}/cliente.jar", server.uri()), false, false)
-        .await
-        .con_java(Path::new("java-de-prueba"))
-        .await;
-    env.core
-        .update_settings(|s| s.yggdrasil_base_url = Some(server.uri()))
-        .await
-        .unwrap();
-    env.core.add_shard_account("Steve", "clave").await.unwrap();
-
-    // Basta con ver llegar la petición del cliente: lo que pase después (pedir
-    // authlib-injector, que este servidor no tiene) no importa y se corta.
-    let core = env.core.clone();
-    let instancia = env.instancia.clone();
-    let preparar = tokio::spawn(async move {
-        core.prepare_launch(&instancia, &LaunchOptions::default())
-            .await
-    });
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while cliente.lock().unwrap().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("el cliente no se pidió");
-    preparar.abort();
-
-    let validate = validate.lock().unwrap().expect("preguntó por la sesión");
-    let cliente = cliente.lock().unwrap().expect("bajó el cliente");
-    assert!(
-        cliente.saturating_duration_since(validate) < ESPERA_VALIDATE,
-        "el cliente esperó a que terminara la sesión: {:?}",
-        cliente.saturating_duration_since(validate)
-    );
-}
-
-/// Si la instalación falla mientras la sesión se renueva, la renovación no se
-/// corta a medias: el servidor ya invalidó el token viejo y el llavero tiene que
-/// quedarse con el nuevo.
-#[tokio::test]
-async fn si_la_instalacion_falla_la_sesion_renovada_se_guarda() {
-    let server = MockServer::start().await;
-    let uuid = uuid::Uuid::parse_str(UUID).unwrap();
-    let sesion = |token: &str| {
-        json!({
-            "accessToken": token,
-            "clientToken": "SHARD_CLIENT",
-            "selectedProfile": {"id": uuid, "name": "JugadorShard"},
-        })
-    };
-    Mock::given(method("POST"))
-        .and(path("/authserver/authenticate"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sesion("T0")))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/authserver/validate"))
-        .respond_with(ResponseTemplate::new(403))
-        .mount(&server)
-        .await;
-    // El refresh tarda más que el cliente.jar en dar 404.
-    Mock::given(method("POST"))
-        .and(path("/authserver/refresh"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(sesion("T1"))
-                .set_delay(Duration::from_millis(800)),
-        )
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/cliente.jar"))
-        .respond_with(ResponseTemplate::new(404))
-        .mount(&server)
-        .await;
-    let env = Env::nuevo(&format!("{}/cliente.jar", server.uri()), false, false)
-        .await
-        .con_java(Path::new("java-de-prueba"))
-        .await;
-    env.core
-        .update_settings(|s| s.yggdrasil_base_url = Some(server.uri()))
-        .await
-        .unwrap();
-    let cuenta = env.core.add_shard_account("Steve", "clave").await.unwrap();
-
-    let err = env
-        .core
-        .prepare_launch(&env.instancia, &LaunchOptions::default())
-        .await
-        .unwrap_err();
-
-    assert_eq!(err.kind(), "http_status", "{err}");
-    let guardado = env
-        .llavero
-        .dentro
-        .get("shard.yggdrasil", &cuenta.id)
-        .unwrap()
-        .expect("sesión en el llavero");
-    let guardado: serde_json::Value = serde_json::from_str(&guardado).unwrap();
-    assert_eq!(
-        guardado["credentials"]["accessToken"], "T1",
-        "el llavero se quedó con el token que el servidor ya invalidó: {guardado}"
-    );
-}
-
-/// Con la sesión caducada y la instalación fallando antes que la renovación, el
-/// error es el de la sesión (volver a iniciar sesión), no el de la descarga.
-#[tokio::test]
-async fn si_caduca_la_sesion_y_falla_la_instalacion_el_error_es_el_de_la_sesion() {
+async fn con_la_sesion_caducada_no_se_descarga_nada() {
     let server = MockServer::start().await;
     let uuid = uuid::Uuid::parse_str(UUID).unwrap();
     Mock::given(method("POST"))
@@ -676,15 +515,14 @@ async fn si_caduca_la_sesion_y_falla_la_instalacion_el_error_es_el_de_la_sesion(
         .respond_with(ResponseTemplate::new(403))
         .mount(&server)
         .await;
-    // La renovación se rechaza, pero más tarde de lo que el cliente.jar da 404.
     Mock::given(method("POST"))
         .and(path("/authserver/refresh"))
-        .respond_with(ResponseTemplate::new(403).set_delay(Duration::from_millis(800)))
+        .respond_with(ResponseTemplate::new(403))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/cliente.jar"))
-        .respond_with(ResponseTemplate::new(404))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(CLIENTE))
         .mount(&server)
         .await;
     let env = Env::nuevo(&format!("{}/cliente.jar", server.uri()), false, false)
@@ -704,6 +542,18 @@ async fn si_caduca_la_sesion_y_falla_la_instalacion_el_error_es_el_de_la_sesion(
         .unwrap_err();
 
     assert_eq!(err.kind(), "auth_session_expired", "{err}");
+    let pedidas = server.received_requests().await.unwrap();
+    assert!(
+        pedidas.iter().all(|r| r.url.path() != "/cliente.jar"),
+        "bajó el cliente antes de comprobar la sesión"
+    );
+    assert!(
+        !env.core
+            .paths()
+            .versions_dir()
+            .join("falsa/falsa.jar")
+            .exists()
+    );
 }
 
 #[tokio::test]
