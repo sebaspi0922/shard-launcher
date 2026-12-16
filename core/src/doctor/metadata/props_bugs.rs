@@ -251,7 +251,7 @@ proptest! {
             "id": "paquete", "version": mod_version, "provides": json_entries,
         }})
         .to_string();
-        let (m, _) = parse_quilt(&text).expect("quilt.mod.json válido");
+        let (m, _) = parse_quilt(&text, &mut Budget::new()).expect("quilt.mod.json válido");
         prop_assert_eq!(m.provides, expected);
     }
 }
@@ -333,7 +333,7 @@ proptest! {
             if let Some(s) = side { toml.push_str(&format!("side=\"{s}\"\n")); }
             expected.push((slot_for(format, *ty, *mandatory, *side), format!("dep{i}")));
         }
-        let mods = parse_mods_toml(&toml, format, None);
+        let mods = parse_mods_toml(&toml, format, None, &mut Budget::new());
         prop_assert_eq!(mods.len(), 1);
         let ids = |rules: &[Rule]| rules.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
         let of = |slot| expected.iter().filter(|(s, _)| *s == slot).map(|(_, id)| id.clone()).collect::<Vec<_>>();
