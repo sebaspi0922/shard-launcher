@@ -811,3 +811,20 @@ proptest! {
         prop_assert_eq!(entradas(&dir.path().join("cache")).len(), 1);
     }
 }
+
+#[test]
+fn las_miniaturas_de_instancias_que_ya_no_existen_se_borran_al_listar() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path());
+    for id in ["viva", "borrada"] {
+        let carpeta = ThumbCache::instance_dir(&paths, id).unwrap();
+        fs::create_dir_all(&carpeta).unwrap();
+        fs::write(carpeta.join("x.thumb"), b"datos").unwrap();
+    }
+    ThumbCache::forget_orphans(&paths, &["viva".to_owned()]);
+    assert!(ThumbCache::instance_dir(&paths, "viva").unwrap().join("x.thumb").exists());
+    assert!(!ThumbCache::instance_dir(&paths, "borrada").unwrap().exists());
+    // Sin carpeta de miniaturas no pasa nada.
+    let otra = tempfile::tempdir().unwrap();
+    ThumbCache::forget_orphans(&Paths::new(otra.path()), &[]);
+}
