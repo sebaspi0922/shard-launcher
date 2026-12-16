@@ -13,14 +13,17 @@ mod comun;
 
 use std::fs::{self, File};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use lcore::Core;
+use lcore::download::{DownloadTask, Verify, download_all};
 use lcore::instance::{GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
 use lcore::meta::library::Library;
 use lcore::meta::rules::{Features, Platform};
 use lcore::meta::{MANIFEST_URL, VersionInfo};
+use lcore::net::Http;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -209,5 +212,55 @@ fn lanzamiento(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, lanzamiento);
+/// Lo que hace el lanzamiento con los ~4 000 assets cuando ya está todo en
+/// disco: `download_all` con `Verify::Size` y nada que bajar. Mide solo ese
+/// paso (sin Java ni JSON) y cuenta los avisos de progreso que emite.
+fn todo_valido(c: &mut Criterion) {
+    const N: usize = 4000;
+    let rt = comun::runtime();
+    let dir = tempfile::tempdir().unwrap();
+    let http = Http::new(dir.path().join("cache"), true);
+    let tareas: Vec<DownloadTask> = (0..N)
+        .map(|i| {
+            let hash = sha1_hex(&i.to_le_bytes());
+            let dest = dir.path().join("objects").join(&hash[..2]).join(&hash);
+            let size = 16 + (i % 97) as u64;
+            crear_vacio(&dest, size);
+            DownloadTask {
+                url: format!(
+                    "https://resources.download.minecraft.net/{}/{hash}",
+                    &hash[..2]
+                ),
+                dest,
+                sha1: Some(hash),
+                size: Some(size),
+            }
+        })
+        .collect();
+
+    let mut group = c.benchmark_group("assets_en_disco");
+    group.sample_size(30);
+    group.bench_function("download_all_todo_valido", |b| {
+        b.iter(|| {
+            let avisos = std::sync::Arc::new(AtomicU64::new(0));
+            let cuenta = avisos.clone();
+            let bajados = rt
+                .block_on(download_all(
+                    &http,
+                    tareas.clone(),
+                    8,
+                    Verify::Size,
+                    move |_, _| {
+                        cuenta.fetch_add(1, Ordering::Relaxed);
+                    },
+                ))
+                .unwrap();
+            assert_eq!(bajados, 0);
+            avisos.load(Ordering::Relaxed)
+        });
+    });
+    group.finish();
+}
+
+criterion_group!(benches, lanzamiento, todo_valido);
 criterion_main!(benches);

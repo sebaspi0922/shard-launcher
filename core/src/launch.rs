@@ -470,9 +470,6 @@ impl Core {
         opts: LaunchOptions,
     ) -> Result<GameInfo> {
         self.check_instance_free(instance_id).await?;
-        if let Err(e) = self.reconcile_sessions().await {
-            tracing::warn!(error = %e, "no se pudieron revisar las partidas anteriores");
-        }
         let (instance, cmd) = self.prepare_launch(instance_id, &opts).await?;
         // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
         // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
@@ -485,9 +482,11 @@ impl Core {
         }
         // Un registro `running` de un proceso ya muerto, cuyo vigilante aún vacía
         // los logs, no se pisa sin sumarlo: el vigilante lo vería reemplazado y no
-        // sumaría nada. No basta el `reconcile_sessions` de arriba, que se rinde
-        // entero si otra instancia tiene el registro ilegible. Va antes de abrir
-        // el juego: su `latest.log` nuevo falsearía el final estimado.
+        // sumaría nada. Solo esta instancia: las demás las cierran el arranque de
+        // la app y `instance list`, y el sondeo de la UI las que llegó a ver vivas,
+        // sin hacer esperar a este lanzamiento.
+        // Va antes de abrir el juego: su `latest.log` nuevo falsearía el final
+        // estimado.
         if let Err(e) = self.reconcile_instances(std::slice::from_ref(&instance.id)).await {
             tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
         }

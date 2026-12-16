@@ -333,16 +333,7 @@ impl Core {
     /// Importa instancias de Prism/MultiMC (copia el juego tal cual). Es
     /// idempotente: las ya importadas se omiten salvo `force`.
     pub async fn import_prism(&self, opts: &PrismImport) -> Result<PrismReport> {
-        let existing: HashMap<String, String> = self
-            .list_instances()
-            .await?
-            .into_iter()
-            .filter_map(|i| {
-                i.imported_from
-                    .filter(|f| f.kind == IMPORT_KIND)
-                    .map(|f| (f.original_id, i.id))
-            })
-            .collect();
+        let existing = self.imported_ids(IMPORT_KIND).await?;
         let (job, paths) = (opts.clone(), self.paths().clone());
         let (mut report, work) = blocking(move || plan(&job, &paths, &existing)).await?;
         if opts.dry_run {
@@ -446,6 +437,7 @@ impl Core {
                 kind: IMPORT_KIND.to_owned(),
                 original_id: iw.original_id.clone(),
             }),
+            extra: Default::default(),
         };
         let instance = self
             .place_imported(staged, &iw.new_id, &iw.base, instance)

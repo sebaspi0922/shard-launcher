@@ -9,11 +9,16 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lcore::world::ScreenshotInfo;
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
 use crate::controller::sync;
@@ -270,11 +275,16 @@ impl Screenshots {
         };
         let img = Image::from_rgba8(px);
         if max_width == THUMB_WIDTH {
-            if !self.list.borrow().iter().any(|s| s.path == path) {
-                return;
+            let Some(i) = self.list.borrow().iter().position(|s| s.path == path) else { return };
+            self.thumbs.borrow_mut().insert(path.to_owned(), img.clone());
+            // Solo cambia la imagen de su fila (no hace falta rehacer toda la lista).
+            match self.items.row_data(i) {
+                Some(mut row) if self.items.row_count() == self.list.borrow().len() => {
+                    row.image = img;
+                    self.items.set_row_data(i, row);
+                }
+                _ => self.refresh(),
             }
-            self.thumbs.borrow_mut().insert(path.to_owned(), img);
-            self.refresh();
             self.stamp_loaded();
         } else if self.viewing.borrow().as_deref() == Some(path)
             && let Some(ui) = self.ui.upgrade()
@@ -346,6 +356,11 @@ impl Screenshots {
 pub struct CoreScreenshots(pub Backend);
 
 /// Decodifica `path` y lo reduce a `max_width` de ancho (0 = sin reducir).
+///
+/// Si cambia lo que sale de aquí (el filtro de reducción, el color, el
+/// tamaño), hay que cambiar también [`THUMB_MAGIC`]: la caché de miniaturas
+/// no guarda la versión del algoritmo, y sin eso se seguirían sirviendo las
+/// viejas de capturas que no han cambiado.
 pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
     let img = if max_width > 0 && img.width() > max_width {
@@ -358,27 +373,379 @@ pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     Some(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()))
 }
 
+/// Caché de miniaturas en disco de una instancia: una por captura, con el
+/// nombre `<hash del archivo>-<mtime en ns>-<bytes>`. Si la captura cambia de
+/// fecha o de tamaño, la miniatura vieja ya no vale. Todo fallo de E/S solo
+/// quita la caché: la miniatura se decodifica de nuevo.
+pub struct ThumbCache {
+    dir: PathBuf,
+}
+
+/// Cabecera de una miniatura guardada: marca, ancho, alto y bytes del PNG que
+/// la sigue (comprimida pesa una fracción de los píxeles en bruto).
+///
+/// La marca es también la versión de [`decode`]: súbela (`SHT3`…) cada vez que
+/// cambie su reducción. Las guardadas con otra marca no se aceptan y se
+/// rehacen; el nombre de la entrada solo lleva el estado de la captura.
+const THUMB_MAGIC: &[u8; 4] = b"SHT2";
+const THUMB_HEADER: usize = 16;
+/// Tope de píxeles que se acepta al leer una miniatura guardada.
+const THUMB_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Desde cuándo un `.tmp-` sin renombrar se da por una escritura cortada
+/// (la app se cerró o la mataron al guardar) y [`ThumbCache::keep_only`] lo borra.
+const TMP_VIEJO: Duration = Duration::from_secs(10 * 60);
+
+fn prefix(file: &str) -> String {
+    format!("{:016x}-", crate::media::fnv64(file))
+}
+
+impl ThumbCache {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Carpeta de las miniaturas de la instancia `id` (`<datos>/cache/thumbs/<id>`);
+    /// `None` si `id` no es un nombre de una sola pieza (`..`, `a/b`, vacío…),
+    /// para que nunca apunte fuera de `thumbs`.
+    pub fn instance_dir(paths: &lcore::paths::Paths, id: &str) -> Option<PathBuf> {
+        let id = lcore::paths::single_segment(id).ok()?;
+        Some(paths.root().join("cache").join("thumbs").join(id))
+    }
+
+    /// La caché de la instancia a la que pertenece la captura `path`
+    /// (`<instancias>/<id>/game/screenshots/<archivo>`); `None` si no cuelga
+    /// de la carpeta de instancias.
+    pub fn for_screenshot(paths: &lcore::paths::Paths, path: &Path) -> Option<Self> {
+        let rel = path.strip_prefix(paths.instances_dir()).ok()?;
+        let id = rel.components().next()?.as_os_str().to_str()?;
+        Self::for_instance(paths, id)
+    }
+
+    /// La caché de la instancia `id`; `None` si el id no es válido.
+    pub fn for_instance(paths: &lcore::paths::Paths, id: &str) -> Option<Self> {
+        Some(Self::new(Self::instance_dir(paths, id)?))
+    }
+
+    /// Nombre de la entrada de `path` con su estado actual en disco.
+    fn entry(&self, path: &Path, max_width: u32) -> Option<PathBuf> {
+        let file = path.file_name()?.to_str()?;
+        let meta = fs::metadata(path).ok()?;
+        let nanos = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+        Some(self.dir.join(format!("{}{nanos}-{}-{max_width}", prefix(file), meta.len())))
+    }
+
+    fn read(entry: &Path) -> Option<Pixels> {
+        let data = fs::read(entry).ok()?;
+        let head = data.get(..THUMB_HEADER)?;
+        if &head[..4] != THUMB_MAGIC {
+            return None;
+        }
+        let word = |i: usize| head[i..i + 4].try_into().ok().map(u32::from_le_bytes);
+        let (w, h, len) = (word(4)?, word(8)?, word(12)?);
+        let bytes = u64::from(w).checked_mul(u64::from(h))?.checked_mul(4)?;
+        if w == 0 || h == 0 || bytes > THUMB_MAX_BYTES || data.len() as u64 != THUMB_HEADER as u64 + u64::from(len) {
+            return None;
+        }
+        let mut reader = png::Decoder::new(Cursor::new(&data[THUMB_HEADER..])).read_info().ok()?;
+        let info = reader.info();
+        if (info.width, info.height) != (w, h) || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight) {
+            return None;
+        }
+        let mut px = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+        reader.next_frame(px.make_mut_bytes()).ok()?;
+        Some(px)
+    }
+
+    fn encode(px: &Pixels) -> Result<Vec<u8>, png::EncodingError> {
+        let mut out = Vec::new();
+        out.extend_from_slice(THUMB_MAGIC);
+        out.extend_from_slice(&px.width().to_le_bytes());
+        out.extend_from_slice(&px.height().to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        let mut enc = png::Encoder::new(&mut out, px.width(), px.height());
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        // Rápida: se guarda en la primera carga y pesa casi lo mismo que la mejor.
+        enc.set_compression(png::Compression::Fast);
+        enc.write_header()?.write_image_data(px.as_bytes())?;
+        let len = u32::try_from(out.len() - THUMB_HEADER).map_err(|_| png::EncodingError::LimitsExceeded)?;
+        out[12..THUMB_HEADER].copy_from_slice(&len.to_le_bytes());
+        Ok(out)
+    }
+
+    /// Guarda la miniatura `px` de la captura `path` como `entry`, salvo que
+    /// la captura ya no esté o haya cambiado desde que se decodificó: así una
+    /// escritura diferida no vuelve a crear lo que `forget` o `forget_instance`
+    /// acaban de borrar. Cada comprobación y la escritura que le sigue van
+    /// bajo [`BORRADO`], que también toman los borrados, y no se pueden cruzar.
+    ///
+    /// Antes de codificar el PNG (lo que cuesta CPU) se comprueba que hay algo
+    /// que guardar y dónde: que la captura sigue igual y que se puede crear
+    /// un archivo en la carpeta. Si no, no se codifica nada.
+    fn write(&self, path: &Path, max_width: u32, entry: &Path, px: &Pixels) -> std::io::Result<()> {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let tmp = self.dir.join(format!(".tmp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let vigente = || self.entry(path, max_width).as_deref() == Some(entry);
+        {
+            let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+            if !vigente() {
+                return Ok(());
+            }
+            fs::create_dir_all(&self.dir)?;
+            File::create(&tmp)?;
+        }
+        let r = Self::encode(px).map_err(std::io::Error::other).and_then(|data| {
+            let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+            if !vigente() {
+                return Ok(false);
+            }
+            // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
+            fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, entry)).map(|()| true)
+        });
+        if !matches!(r, Ok(true)) {
+            let _ = fs::remove_file(&tmp);
+        }
+        r.map(drop)
+    }
+
+    /// Borra las miniaturas de la captura `file` (todas sus versiones).
+    pub fn forget(&self, file: &str) {
+        let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+        let pre = prefix(file);
+        let Ok(rd) = fs::read_dir(&self.dir) else { return };
+        for e in rd.flatten() {
+            if e.file_name().to_str().is_some_and(|n| n.starts_with(&pre)) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+
+    /// Deja solo las miniaturas de las capturas `files`, y de cada una la
+    /// última escrita (las demás son de un estado anterior de la captura y ya
+    /// no se usan). Se hace al listar, una vez por carpeta, y no al guardar
+    /// cada miniatura: recorrer la carpeta entera por cada una cuesta tanto
+    /// más cuantas más capturas hay.
+    pub fn keep_only(&self, files: &[&str]) {
+        let keep: HashSet<String> = files.iter().map(|f| prefix(f)).collect();
+        let Ok(rd) = fs::read_dir(&self.dir) else { return };
+        // (captura, ancho) -> la más nueva: (fecha de escritura, nombre, ruta).
+        let mut ultima: HashMap<(String, String), (SystemTime, String, PathBuf)> = HashMap::new();
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let Some(name) = name.to_str() else { continue };
+            // Los `.tmp` de una escritura en curso (dura milisegundos) se
+            // respetan; los que dejó una cortada, no.
+            if name.starts_with(".tmp-") {
+                let vieja = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > TMP_VIEJO);
+                if vieja {
+                    let _ = fs::remove_file(e.path());
+                }
+                continue;
+            }
+            let Some(pre) = name.get(..17).filter(|p| keep.contains(*p)) else {
+                let _ = fs::remove_file(e.path());
+                continue;
+            };
+            let ancho = name.rsplit('-').next().unwrap_or_default();
+            let hecha = e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+            let esta = (hecha, name.to_owned(), e.path());
+            let key = (pre.to_owned(), ancho.to_owned());
+            let sobra = match ultima.get_mut(&key) {
+                Some(otra) if (otra.0, &otra.1) < (esta.0, &esta.1) => std::mem::replace(otra, esta).2,
+                Some(_) => esta.2,
+                None => {
+                    ultima.insert(key, esta);
+                    continue;
+                }
+            };
+            let _ = fs::remove_file(sobra);
+        }
+    }
+
+    /// Borra la carpeta de la instancia `id` (se borró o se fue a la papelera).
+    pub fn forget_instance(paths: &lcore::paths::Paths, id: &str) {
+        if let Some(dir) = Self::instance_dir(paths, id) {
+            let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Lo que falta por guardar de una miniatura recién decodificada: la captura,
+/// su entrada en la caché (calculada al decodificar) y los píxeles.
+struct PorGuardar {
+    path: PathBuf,
+    max_width: u32,
+    entry: PathBuf,
+    px: Pixels,
+}
+
+impl PorGuardar {
+    fn guardar(&self, cache: &ThumbCache) {
+        let _ = cache.write(&self.path, self.max_width, &self.entry, &self.px);
+    }
+}
+
+/// Serializa guardar una miniatura con borrar (una captura o una instancia):
+/// sin él, un borrado podía caer entre la comprobación de que la captura sigue
+/// ahí y la escritura, y la entrada reaparecía.
+static BORRADO: Mutex<()> = Mutex::new(());
+
+/// Miniatura de `path` a `max_width`: de la caché si sigue valiendo y, si no,
+/// decodificada. En ese caso devuelve también lo que hay que guardar para la
+/// próxima vez (no se guarda aquí, para poder soltar antes el turno).
+fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, Option<PorGuardar>) {
+    // El estado se mira antes de leer: si la captura cambia mientras tanto,
+    // la entrada que se guarda ya no coincide con su nuevo estado.
+    let entry = cache.entry(path, max_width);
+    if let Some(px) = entry.as_deref().and_then(ThumbCache::read) {
+        return (Some(px), None);
+    }
+    let Some(px) = decode(path, max_width) else { return (None, None) };
+    // `clone` comparte los píxeles, no los copia.
+    let guardar = entry.map(|entry| PorGuardar { path: path.to_owned(), max_width, entry, px: px.clone() });
+    (Some(px), guardar)
+}
+
+/// Miniatura de `path` a `max_width`: de la caché si sigue valiendo y, si no,
+/// decodificada (y guardada para la próxima vez). Las versiones viejas de la
+/// misma captura las quita [`ThumbCache::keep_only`] al listar.
+pub fn thumbnail(cache: Option<&ThumbCache>, path: &Path, max_width: u32) -> Option<Pixels> {
+    let Some(cache) = cache else { return decode(path, max_width) };
+    let (px, guardar) = cargar(cache, path, max_width);
+    if let Some(guardar) = guardar {
+        guardar.guardar(cache);
+    }
+    px
+}
+
+/// Cuántas miniaturas se decodifican a la vez: una por núcleo. Sin tope, una
+/// instancia con cien capturas lanzaba cien decodificaciones (8 MB cada una)
+/// que se repartían la CPU y llegaban todas al final. Con 2 o 3 turnos por
+/// núcleo la apertura completa tarda menos, pero las primeras llegan más
+/// tarde y la memoria sube (medido en el PR #220).
+fn thumb_gate() -> &'static Arc<tokio::sync::Semaphore> {
+    static GATE: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    GATE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(1, usize::from))))
+}
+
+/// Miniaturas pedidas a [`spawn_load`] cuyo resultado aún no se ha dado.
+static EN_CURSO: AtomicUsize = AtomicUsize::new(0);
+
+/// Miniaturas ya decodificadas a la espera de guardarse (la caché, lo que falta).
+static POR_GUARDAR: Mutex<Vec<(Arc<ThumbCache>, PorGuardar)>> = Mutex::new(Vec::new());
+
+/// Tope de miniaturas a la espera de guardarse (unos 0,8 MB cada una): si se
+/// llega, se guardan ya, aunque aún queden por cargar.
+const TOPE_POR_GUARDAR: usize = 64;
+
+/// Una miniatura pedida y aún sin resolver. Al soltarse, si era la última en
+/// curso, guarda las que esperaban: la escritura (codificar el PNG) es CPU
+/// que no tiene prisa, y hecha entre medias retrasa a las que se están viendo.
+struct EnCurso;
+
+impl EnCurso {
+    fn nueva() -> Self {
+        EN_CURSO.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for EnCurso {
+    fn drop(&mut self) {
+        if EN_CURSO.fetch_sub(1, Ordering::AcqRel) == 1 {
+            guardar_las_pendientes();
+        }
+    }
+}
+
+fn guardar_las_pendientes() {
+    let lista = std::mem::take(&mut *POR_GUARDAR.lock().unwrap_or_else(|e| e.into_inner()));
+    for (cache, guardar) in lista {
+        guardar.guardar(&cache);
+    }
+}
+
+/// Carga `path` en tokio y llama a `done` con el resultado desde un hilo de
+/// fondo. Las miniaturas entran por turno (en el orden en que se piden, o
+/// sea, el de la lista); la imagen del visor no espera a ninguna.
+///
+/// El turno es solo de lo que hace falta para tener la miniatura (leerla o
+/// decodificarla): `done` se llama en cuanto está y se suelta el turno. Las
+/// recién decodificadas se guardan en la caché después, cuando no queda
+/// ninguna otra por cargar. Por eso cuando `done` se llama la miniatura puede
+/// no estar aún en disco.
+pub fn spawn_load(
+    rt: &tokio::runtime::Handle,
+    cache: Option<Arc<ThumbCache>>,
+    path: PathBuf,
+    max_width: u32,
+    done: impl FnOnce(Option<Pixels>) + Send + 'static,
+) {
+    if max_width != THUMB_WIDTH {
+        rt.spawn_blocking(move || done(decode(&path, max_width)));
+        return;
+    }
+    let en_curso = EnCurso::nueva();
+    let handle = rt.clone();
+    rt.spawn(async move {
+        let turn = thumb_gate().clone().acquire_owned().await.ok();
+        handle.spawn_blocking(move || {
+            let Some(cache) = cache else {
+                let px = decode(&path, max_width);
+                drop(turn);
+                return done(px);
+            };
+            let (px, guardar) = cargar(&cache, &path, max_width);
+            done(px);
+            drop(turn);
+            if let Some(guardar) = guardar {
+                let mut cola = POR_GUARDAR.lock().unwrap_or_else(|e| e.into_inner());
+                cola.push((cache, guardar));
+                if cola.len() >= TOPE_POR_GUARDAR {
+                    drop(cola);
+                    guardar_las_pendientes();
+                }
+            }
+            drop(en_curso);
+        });
+    });
+}
+
 impl ScreenshotActions for CoreScreenshots {
     fn list(&self, instance: &str) {
         let (core, id) = (self.0.core.clone(), instance.to_owned());
         self.0.rt.spawn(async move {
             let r = core.list_screenshots(&id).await;
+            if let Ok(list) = &r
+                && let Some(cache) = ThumbCache::for_instance(core.paths(), &id)
+            {
+                // Las miniaturas de capturas que ya no están (borradas fuera de Shard).
+                let files: Vec<String> = list.iter().map(|s| s.file.clone()).collect();
+                tokio::task::spawn_blocking(move || cache.keep_only(&files.iter().map(String::as_str).collect::<Vec<_>>()));
+            }
             post(move |s| s.listed(&id, r.map_err(|e| Failure::new(&s.lang(), &e))));
         });
     }
 
     fn load_image(&self, path: &Path, max_width: u32) {
+        let cache = ThumbCache::for_screenshot(self.0.core.paths(), path).map(Arc::new);
         let path = path.to_owned();
-        self.0.rt.spawn_blocking(move || {
-            let px = decode(&path, max_width);
-            post(move |s| s.image_loaded(&path, max_width, px));
-        });
+        let p = path.clone();
+        spawn_load(&self.0.rt, cache, p, max_width, move |px| post(move |s| s.image_loaded(&path, max_width, px)));
     }
 
     fn delete(&self, instance: &str, file: &str) {
         let (core, id, file) = (self.0.core.clone(), instance.to_owned(), file.to_owned());
         self.0.rt.spawn(async move {
             let r = core.delete_screenshot(&id, &file).await;
+            if r.is_ok()
+                && let Some(cache) = ThumbCache::for_instance(core.paths(), &id)
+            {
+                // E/S de disco: fuera de los hilos de tokio.
+                let file = file.clone();
+                tokio::task::spawn_blocking(move || cache.forget(&file));
+            }
             post(move |s| s.deleted(&id, &file, r.map_err(|e| Failure::new(&s.lang(), &e))));
         });
     }

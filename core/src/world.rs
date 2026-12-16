@@ -549,12 +549,51 @@ fn demasiado_grande() -> String {
     format!("pasa de {} MiB sin comprimir", MAX_LEVEL_BYTES >> 20)
 }
 
+/// Lo más que cabe en un texto NBT: su longitud va en un `u16`.
+const MAX_TEXTO_NBT: usize = u16::MAX as usize;
+
+/// Bytes que ocupa `s` en el NBT (CESU-8 de Java: el NUL son 2 bytes y un
+/// carácter fuera del plano básico, 6). `read_level` acepta textos en UTF-8
+/// corriente, que al escribirse pueden ocupar más (40 000 NUL son 80 000 bytes).
+fn largo_nbt(s: &str) -> usize {
+    s.chars()
+        .map(|c| match c as u32 {
+            0 => 2,
+            1..=0x7f => 1,
+            0x80..=0x7ff => 2,
+            0x800..=0xffff => 3,
+            _ => 6,
+        })
+        .sum()
+}
+
+/// Algún texto (valor o nombre de campo) que no cabe en su `u16` de longitud.
+fn hay_texto_largo(v: &Value) -> bool {
+    match v {
+        Value::String(s) => largo_nbt(s) > MAX_TEXTO_NBT,
+        Value::List(l) => l.iter().any(hay_texto_largo),
+        Value::Compound(c) => c
+            .iter()
+            .any(|(k, v)| largo_nbt(k) > MAX_TEXTO_NBT || hay_texto_largo(v)),
+        _ => false,
+    }
+}
+
 /// Escribe el NBT con gzip: antes copia el actual a `level.dat_old` y después
-/// escribe un temporal y lo renombra.
+/// escribe un temporal y lo renombra. Da error, sin tocar nada, si lo escrito
+/// no se podría volver a leer igual: un texto de más de 65 535 bytes ya en
+/// CESU-8 (`fastnbt` truncaría su longitud sin avisar) o un NBT de más de
+/// `MAX_LEVEL_BYTES`.
 pub fn write_level(path: &Path, value: &Value) -> Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| Error::InvalidPath(path.display().to_string()))?;
+    if hay_texto_largo(value) {
+        return Err(bad_level(
+            path,
+            format!("un texto pasa de {MAX_TEXTO_NBT} bytes al escribirlo"),
+        ));
+    }
     let raw = fastnbt::to_bytes(value).map_err(|e| bad_level(path, e))?;
     // Lo que `read_level` no volvería a leer no se escribe: dejaría el mundo sin
     // poder listarse ni editarse.
@@ -1549,6 +1588,75 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(nombres, ["level.dat"], "sin level.dat_old ni temporales");
+    }
+
+    /// NBT plano con la raíz `{<nombre>: <texto>}`; los textos van tal cual
+    /// (UTF-8 corriente, sin pasar por `fastnbt`, que truncaría su longitud).
+    fn plano_con_texto(nombre: &str, texto: &str) -> Vec<u8> {
+        let mut v = vec![0x0a, 0, 0, 0x08];
+        v.extend((nombre.len() as u16).to_be_bytes());
+        v.extend(nombre.as_bytes());
+        v.extend((texto.len() as u16).to_be_bytes());
+        v.extend(texto.as_bytes());
+        v.push(0);
+        v
+    }
+
+    /// `read_level` acepta textos en UTF-8 corriente (NUL sueltos, emojis de 4
+    /// bytes) que al escribirse en CESU-8 ocupan más: 40 000 NUL son 80 000
+    /// bytes y 16 383 emojis, 98 298. Más de 65 535 bytes no caben en la
+    /// longitud del texto: `write_level` da error y no toca nada, en vez de
+    /// escribir un level.dat que ya no se lee.
+    #[test]
+    fn write_level_no_trunca_un_texto_que_crece_al_escribirse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        let nul = "\0".repeat(40_000);
+        let emojis = "😀".repeat(16_383);
+        let largo_en_el_nombre = [
+            ("x", nul.as_str()),
+            ("x", emojis.as_str()),
+            (nul.as_str(), ""),
+        ];
+        for (nombre, texto) in largo_en_el_nombre {
+            fs::write(&path, plano_con_texto(nombre, texto)).unwrap();
+            let leido = read_level(&path).unwrap();
+            let antes = fs::read(&path).unwrap();
+            let err = write_level(&path, &leido).unwrap_err().to_string();
+            assert!(err.contains("pasa de 65535"), "{err}");
+            assert_eq!(fs::read(&path).unwrap(), antes);
+            assert_eq!(read_level(&path).unwrap(), leido);
+            let nombres: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+            assert_eq!(nombres.len(), 1, "sin level.dat_old ni temporales");
+        }
+    }
+
+    /// El borde exacto: lo que justo cabe en 65 535 bytes ya en CESU-8 se
+    /// escribe y se lee igual (si la cuenta de bytes se quedara corta, la
+    /// lectura fallaría); un byte más, no.
+    #[test]
+    fn un_texto_justo_en_el_tope_de_longitud_va_y_vuelve() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("level.dat");
+        let justos = [
+            "\0".repeat(32_767),                // 2 bytes cada uno (65 534)
+            "…".repeat(21_845),                 // 3 bytes (65 535)
+            "😀".repeat(10_922),                // 4 al leer, 6 al escribir (65 532)
+            format!("{}é", "a".repeat(65_533)), // 65 535
+        ];
+        for texto in justos {
+            fs::write(&path, plano_con_texto("x", &texto)).unwrap();
+            let leido = read_level(&path).unwrap();
+            write_level(&path, &leido).unwrap();
+            assert_eq!(read_level(&path).unwrap(), leido);
+        }
+        // Los que no crecen al escribirse (…) no pueden pasar: ya no cabrían al leer.
+        let pasado = ["\0".repeat(32_768), "😀".repeat(10_923)];
+        for texto in pasado {
+            fs::write(&path, plano_con_texto("x", &texto)).unwrap();
+            let leido = read_level(&path).unwrap();
+            assert!(write_level(&path, &leido).is_err());
+        }
     }
 
     /// En el producto: editar un mundo con un level.dat plano de más de 16 MiB

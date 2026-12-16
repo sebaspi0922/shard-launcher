@@ -35,6 +35,14 @@ for n,b in [("level_clasico",level),("servers",srv),("lista_end",mal_end),("long
     open(os.path.join(out,n),"wb").write(b"\0"+b)  # modo 0 = tal cual
     open(os.path.join(out,n+"_gz"),"wb").write(b"\1"+b)  # modo 1 = el objetivo lo comprime
 
+# Textos en UTF-8 corriente que al escribirse en CESU-8 ocupan más (NUL: 2 bytes,
+# emoji: 6): `write_level` rechaza los que pasan de 65535 y escribe los que caben.
+for n,t in [("texto_nul_40000",tag(8,"x",s("\0"*40000))),
+            ("texto_emoji_16383",tag(8,"x",s("\U0001F600"*16383))),
+            ("texto_nul_justo",tag(8,"x",s("\0"*32767))),
+            ("texto_emoji_justo",tag(8,"x",s("\U0001F600"*10922)))]:
+    open(os.path.join(out,n),"wb").write(b"\0"+tag(10,"",comp([t])))
+
 # gzip ya hecho, en modo 0 (mtime fijo: la semilla sale siempre igual).
 def gz(b): return gzip.compress(b, 9, mtime=0)
 # nbt::check suma lo que ocuparía en memoria (MAX_COSTE = 64 MiB): 56 bytes por

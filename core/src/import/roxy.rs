@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{Progress, alloc_id, copy_file, guard_overlap, split_jvm_args};
+use super::common::{Progress, alloc_id, copy_file, copy_file_new, guard_overlap, split_jvm_args};
 
 // Formato de `backups/<id>/backups.json`: ahora vive en el módulo de backups.
 pub use crate::backup::{BackupEntry, BackupIndex};
@@ -162,16 +162,7 @@ impl Core {
     }
 
     async fn scan_roxy(&self, opts: &RoxyImportOptions) -> Result<(ImportPlan, Work)> {
-        let existing: HashMap<String, String> = self
-            .list_instances()
-            .await?
-            .into_iter()
-            .filter_map(|i| {
-                i.imported_from
-                    .filter(|f| f.kind == IMPORT_KIND)
-                    .map(|f| (f.original_id, i.id))
-            })
-            .collect();
+        let existing = self.imported_ids(IMPORT_KIND).await?;
         let opts = opts.clone();
         let paths = self.paths().clone();
         blocking(move || scan(&opts, &paths, &existing)).await
@@ -439,6 +430,7 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
             kind: IMPORT_KIND.to_owned(),
             original_id: original_id.to_owned(),
         }),
+        extra: Default::default(),
     }
 }
 
@@ -1220,7 +1212,21 @@ fn relative_link(rel: &Path, inside: &Path) -> PathBuf {
     target
 }
 
+/// Una entrada que ya existe en el destino (vacío al empezar): otra del origen
+/// cayó en el mismo nombre, en un disco que no distingue mayúsculas o acentos.
+fn choque(src: &Path, path: &Path, e: io::Error) -> Error {
+    if e.kind() == io::ErrorKind::AlreadyExists {
+        let msg =
+            "dos entradas del origen chocan en el destino (¿el disco no distingue mayúsculas?)";
+        Error::io(src, io::Error::new(io::ErrorKind::AlreadyExists, msg))
+    } else {
+        Error::io(path, e)
+    }
+}
+
 /// Copia las entradas de `src_root` a `dst_root`. Devuelve los archivos creados.
+/// Cada entrada se crea nueva (`create_dir`, `create_new`): si su nombre ya
+/// existe, falla en vez de seguirlo, así nunca escribe a través de un enlace.
 fn copy_entries(
     src_root: &Path,
     dst_root: &Path,
@@ -1230,17 +1236,17 @@ fn copy_entries(
     fs::create_dir_all(dst_root).map_err(|e| Error::io(dst_root, e))?;
     let mut copied = 0;
     for entry in entries {
+        let src = src_root.join(&entry.rel);
         let dst = dst_root.join(&entry.rel);
         match &entry.kind {
-            Kind::Dir => fs::create_dir_all(&dst).map_err(|e| Error::io(&dst, e))?,
+            Kind::Dir => fs::create_dir(&dst).map_err(|e| choque(&src, &dst, e))?,
             Kind::File => {
-                let src = src_root.join(&entry.rel);
-                copy_file(&src, &dst).map_err(|e| Error::io(&src, e))?;
+                copy_file_new(&src, &dst).map_err(|e| choque(&src, &src, e))?;
                 copied += 1;
                 progress.tick(1);
             }
             Kind::Symlink { target } => {
-                make_symlink(target, &dst).map_err(|e| Error::io(&dst, e))?;
+                make_symlink(target, &dst).map_err(|e| choque(&src, &dst, e))?;
                 copied += 1;
                 progress.tick(1);
             }
@@ -2031,5 +2037,120 @@ mod enlaces {
         assert!(conservados >= 100, "conservados: {conservados}");
         assert!(reescritos >= 300, "reescritos: {reescritos}");
         assert!(filtrados.get() >= 100, "con filtro: {}", filtrados.get());
+    }
+}
+
+/// La copia nunca escribe a través de un enlace del destino. En un disco que
+/// no distingue mayúsculas (o acentos), dos entradas del origen pueden caer en
+/// el mismo nombre: si la primera es un enlace, la segunda no debe seguirlo.
+#[cfg(test)]
+mod choques {
+    use super::*;
+    use crate::events::EventBus;
+
+    /// Crea el enlace `link -> target`; `Err` si el sistema no deja (Windows
+    /// sin permiso de enlaces).
+    fn enlaza(target: &Path, link: &Path, es_dir: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            let _ = es_dir;
+            std::os::unix::fs::symlink(target, link)
+        }
+        #[cfg(windows)]
+        {
+            if es_dir {
+                std::os::windows::fs::symlink_dir(target, link)
+            } else {
+                std::os::windows::fs::symlink_file(target, link)
+            }
+        }
+    }
+
+    fn nombres(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn no_escribe_a_traves_de_un_enlace_que_ya_esta_en_el_destino() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        fs::create_dir_all(src.join("x")).unwrap();
+        fs::write(src.join("x/f.txt"), b"x").unwrap();
+        fs::write(src.join("g.txt"), b"g").unwrap();
+        let entries = walk_tree(&src, &|_, _| true, Links::KeepInside, &mut Vec::new()).unwrap();
+        let fuera = tmp.path().join("fuera");
+        fs::create_dir(&fuera).unwrap();
+        let progress = Progress::new(EventBus::new(), 1);
+        // Como si otra entrada del origen ya hubiera dejado en el destino un
+        // enlace con el mismo nombre (una carpeta y un archivo).
+        for (nombre, es_dir) in [("x", true), ("g.txt", false)] {
+            let game = tmp
+                .path()
+                .join(format!(".importando-{nombre}"))
+                .join("game");
+            fs::create_dir_all(&game).unwrap();
+            let objetivo = if es_dir {
+                fuera.clone()
+            } else {
+                fuera.join("g.txt")
+            };
+            if let Err(e) = enlaza(&objetivo, &game.join(nombre), es_dir) {
+                eprintln!("no se pueden crear enlaces aquí ({e}); se omite");
+                return;
+            }
+            let r = copy_entries(&src, &game, &entries, &progress);
+            assert!(
+                nombres(&fuera).is_empty(),
+                "escribió fuera a través de {nombre}"
+            );
+            let err = r.expect_err("la copia debe fallar al chocar").to_string();
+            assert!(err.contains("chocan"), "{err}");
+        }
+    }
+
+    /// El choque real: un origen de Linux con `X -> .` y una carpeta `x/`
+    /// copiado a APFS. Aquí el origen no puede tener los dos nombres, así que
+    /// `X` se añade al plan como lo dejaría el escaneo en Linux.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn choque_por_mayusculas_no_sale_de_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("sonda")).unwrap();
+        if !tmp.path().join("SONDA").exists() {
+            eprintln!("este disco distingue mayúsculas; se omite");
+            return;
+        }
+        let src = tmp.path().join("origen");
+        fs::create_dir_all(src.join("m")).unwrap();
+        fs::create_dir_all(src.join("x")).unwrap();
+        fs::write(src.join("x/f.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink("../m", src.join("x/l")).unwrap();
+        let mut entries =
+            walk_tree(&src, &|_, _| true, Links::KeepInside, &mut Vec::new()).unwrap();
+        assert!(entries.iter().any(|e| e.rel == Path::new("x/l")));
+        entries.insert(
+            0,
+            Entry {
+                rel: "X".into(),
+                kind: Kind::Symlink { target: ".".into() },
+                size: 0,
+            },
+        );
+        let oculta = tmp.path().join(".importando-1-2-3");
+        let game = oculta.join("game");
+        let progress = Progress::new(EventBus::new(), 1);
+        let r = copy_entries(&src, &game, &entries, &progress);
+        // Nada cae en `game/` a través de `X`, ni queda un `l -> ../m` que
+        // resolvería fuera de `game/`.
+        assert_eq!(nombres(&oculta), ["game"]);
+        assert!(fs::symlink_metadata(game.join("f.txt")).is_err());
+        assert!(fs::symlink_metadata(game.join("l")).is_err());
+        let err = r.expect_err("la copia debe fallar al chocar").to_string();
+        assert!(err.contains("chocan"), "{err}");
     }
 }

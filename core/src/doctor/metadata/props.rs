@@ -59,18 +59,18 @@ proptest! {
 
     #[test]
     fn textos_cualquiera(text in "\\PC{0,200}") {
-        let _ = parse_fabric(&text);
-        let _ = parse_quilt(&text);
+        let _ = parse_fabric(&text, &mut Budget::new());
+        let _ = parse_quilt(&text, &mut Budget::new());
         for format in [MetaFormat::Forge, MetaFormat::NeoForge] {
-            let _ = parse_mods_toml(&text, format, Some(&text));
+            let _ = parse_mods_toml(&text, format, Some(&text), &mut Budget::new());
         }
     }
 
     #[test]
     fn fabric_con_valores_raros(mut v in json_object_with(FABRIC_KEYS), id in weird_string(), version in weird_string()) {
-        let _ = parse_fabric(&v.to_string());
+        let _ = parse_fabric(&v.to_string(), &mut Budget::new());
         v["id"] = Value::String(id);
-        let parsed = parse_fabric(&v.to_string());
+        let parsed = parse_fabric(&v.to_string(), &mut Budget::new());
         prop_assert!(parsed.is_some());
         let (m, _) = parsed.unwrap();
         // Comprobar no puede entrar en pánico con nada de lo leído.
@@ -80,16 +80,16 @@ proptest! {
 
     #[test]
     fn quilt_con_valores_raros(mut q in json_object_with(QUILT_KEYS), id in weird_string()) {
-        let _ = parse_quilt(&json!({"quilt_loader": q}).to_string());
+        let _ = parse_quilt(&json!({"quilt_loader": q}).to_string(), &mut Budget::new());
         q["id"] = Value::String(id);
-        let parsed = parse_quilt(&json!({"quilt_loader": q}).to_string());
+        let parsed = parse_quilt(&json!({"quilt_loader": q}).to_string(), &mut Budget::new());
         prop_assert!(parsed.is_some());
     }
 
     #[test]
     fn mods_toml_con_valores_raros(text in mods_toml(), manifest in weird_string()) {
         for format in [MetaFormat::Forge, MetaFormat::NeoForge] {
-            let mods = parse_mods_toml(&text, format, Some(&manifest));
+            let mods = parse_mods_toml(&text, format, Some(&manifest), &mut Budget::new());
             let jars = vec![JarMeta::Mods { mods, packages: Vec::new() }];
             let _ = check(&jars, &target("1.20.1"), &[]);
         }
@@ -189,11 +189,11 @@ fn duplicados_con_una_version_ilegible() {
 fn anidamiento_profundo() {
     let deep = 100_000;
     let json = format!("{}{}", "[".repeat(deep), "]".repeat(deep));
-    assert!(parse_fabric(&json).is_none());
-    assert!(parse_quilt(&json).is_none());
+    assert!(parse_fabric(&json, &mut Budget::new()).is_none());
+    assert!(parse_quilt(&json, &mut Budget::new()).is_none());
     let toml_arrays = format!("a = {}{}", "[".repeat(deep), "]".repeat(deep));
     let toml_tables = format!("a = {}{}", "{b = ".repeat(deep), "}".repeat(deep));
     for text in [toml_arrays, toml_tables] {
-        assert!(parse_mods_toml(&text, MetaFormat::Forge, None).is_empty());
+        assert!(parse_mods_toml(&text, MetaFormat::Forge, None, &mut Budget::new()).is_empty());
     }
 }

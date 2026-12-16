@@ -26,15 +26,26 @@ pub fn restaurar_backup(archive: &Path, dest: &Path, strip: &str) {
 }
 
 /// La tubería de `world::read_level` sobre `bytes` (con o sin gzip) y, si se
-/// pudo leer, la vuelta: escribe lo leído, lo lee otra vez y exige el mismo
-/// valor. Usa `dir/level.dat` (y lo que `write_level` deja al lado).
+/// pudo leer, la vuelta: `write_level` o bien guarda lo leído y al leerlo otra
+/// vez sale el mismo valor, o bien lo rechaza («pasa de …»: el NBT escrito
+/// pasaría de 16 MiB, o un texto de más de 65 535 bytes en CESU-8) y el archivo
+/// queda como estaba. Lo que no se admite es que dé `Ok` y deje algo distinto o
+/// ilegible. Usa `dir/level.dat` (y lo que `write_level` deja al lado).
 pub fn leer_level(bytes: &[u8], dir: &Path) {
     let path = dir.join("level.dat");
     std::fs::write(&path, bytes).unwrap();
     let Ok(v) = crate::world::read_level(&path) else {
         return;
     };
-    crate::world::write_level(&path, &v).expect("lo leído no se puede escribir");
+    if let Err(e) = crate::world::write_level(&path, &v) {
+        assert!(
+            e.to_string().contains("pasa de"),
+            "lo leído no se puede escribir: {e}"
+        );
+        let intacto = crate::world::read_level(&path).expect("el rechazo tocó el archivo");
+        assert!(mismo_valor(&v, &intacto), "el rechazo cambió el archivo");
+        return;
+    }
     let v2 = crate::world::read_level(&path).expect("lo escrito no se puede leer");
     assert!(
         mismo_valor(&v, &v2),
@@ -62,3 +73,10 @@ fn mismo_valor(a: &fastnbt::Value, b: &fastnbt::Value) -> bool {
 pub fn leer_servers_dat(bytes: &[u8]) {
     let _ = crate::servers::parse_servers_dat(bytes);
 }
+
+/// Topes de la lectura de metadatos de jars (`doctor::metadata`), para que el
+/// objetivo de fuzz compruebe los mismos números que usa el código.
+pub const MAX_NESTING: u32 = crate::doctor::metadata::MAX_NESTING;
+pub const MAX_ENTRY_BYTES: u64 = crate::doctor::metadata::MAX_ENTRY_BYTES;
+pub const MAX_NESTED_JARS: u32 = crate::doctor::metadata::MAX_NESTED_JARS;
+pub const MAX_OUTPUT_BYTES: u64 = crate::doctor::metadata::MAX_OUTPUT_BYTES;

@@ -1,0 +1,320 @@
+//! N12: el contenido solo se descarga por https desde un servidor de su fuente
+//! (cdn.modrinth.com; forgecdn.net o curseforge.com). Lo demás se omite con
+//! un aviso que dice el servidor, para poder ampliar la lista.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use proptest::prelude::*;
+use proptest::test_runner::TestRunner;
+
+use super::*;
+use crate::proptest_util::config;
+
+/// URL de descarga tal como podría llegar en la respuesta de la API.
+#[derive(Debug, Clone)]
+struct UrlApi {
+    texto: String,
+    /// Esquema https (en cualquier caja).
+    https: bool,
+    /// Servidor real de la URL (lo que va tras el `@`), en minúsculas.
+    host: Option<String>,
+}
+
+fn url_api() -> impl Strategy<Value = UrlApi> {
+    let esquema = prop::sample::select(vec![
+        "https", "HTTPS", "Https", "http", "HTTP", "file", "ftp", "data", "ws",
+    ]);
+    let usuario = prop::sample::select(vec![
+        "",
+        "usuario@",
+        "u:clave@",
+        "cdn.modrinth.com@",
+        "edge.forgecdn.net:443@",
+    ]);
+    let host = prop::sample::select(vec![
+        "cdn.modrinth.com",
+        "CDN.MODRINTH.COM",
+        "Cdn.Modrinth.com",
+        "modrinth.com",
+        "xcdn.modrinth.com",
+        "cdn.modrinth.com.ejemplo.net",
+        "edge.forgecdn.net",
+        "mediafilez.forgecdn.net",
+        "FORGECDN.NET",
+        "otroforgecdn.net",
+        "forgecdn.net.ejemplo.org",
+        "www.curseforge.com",
+        "curseforge.com",
+        "127.0.0.1",
+        "[::1]",
+        "ejemplo.org",
+        "github.com",
+    ]);
+    let puerto = prop::sample::select(vec!["", ":443", ":8080"]);
+    let armada = (esquema, usuario, host, puerto).prop_map(|(e, u, h, p)| UrlApi {
+        texto: format!("{e}://{u}{h}{p}/data/abc/archivo.jar"),
+        https: e.eq_ignore_ascii_case("https"),
+        host: Some(h.to_ascii_lowercase()),
+    });
+    let rara = prop::sample::select(vec![
+        "",
+        "data:application/java-archive;base64,UEsDBA==",
+        "file:///etc/passwd",
+        "file:///C:/juego/mods/x.jar",
+        "cdn.modrinth.com/data/x.jar",
+        "//cdn.modrinth.com/data/x.jar",
+        "https://",
+        "no es una url",
+    ])
+    .prop_map(|t| UrlApi {
+        texto: t.to_owned(),
+        https: false,
+        host: None,
+    });
+    prop_oneof![4 => armada, 1 => rara]
+}
+
+/// Lo que la fuente declara como suyo, escrito aparte de la implementación.
+fn de_la_fuente(source: Source, host: &str) -> bool {
+    match source {
+        Source::Modrinth => host == "cdn.modrinth.com",
+        Source::CurseForge => ["forgecdn.net", "curseforge.com"]
+            .iter()
+            .any(|d| host == *d || host.ends_with(&format!(".{d}"))),
+    }
+}
+
+fn nombre(source: Source) -> &'static str {
+    match source {
+        Source::Modrinth => "Modrinth",
+        Source::CurseForge => "CurseForge",
+    }
+}
+
+/// Monta un proyecto con una versión (un archivo `archivo` en `url`) que
+/// depende de `dep`; devuelve el id con el que se instala.
+async fn montar(
+    server: &MockServer,
+    source: Source,
+    id: u64,
+    archivo: &str,
+    url: &str,
+    dep: Option<u64>,
+) -> String {
+    match source {
+        Source::Modrinth => {
+            let p = format!("M{id}");
+            mount_project(server, &p, "mod").await;
+            let deps: Vec<Value> = dep
+                .map(|d| json!({"project_id": format!("M{d}"), "version_id": null, "dependency_type": "required"}))
+                .into_iter()
+                .collect();
+            mount_versions(
+                server,
+                &p,
+                vec![json!({
+                    "id": format!("v{id}"), "project_id": p, "name": "1.0.0",
+                    "version_number": "1.0.0", "game_versions": ["1.21.1"],
+                    "loaders": ["fabric"], "version_type": "release",
+                    "date_published": "2024-06-01T00:00:00Z",
+                    "files": [{
+                        "hashes": {"sha1": sha1_hex(archivo.as_bytes())},
+                        "url": url, "filename": archivo, "primary": true, "size": 3,
+                    }],
+                    "dependencies": deps,
+                })],
+            )
+            .await;
+            p
+        }
+        Source::CurseForge => {
+            Mock::given(method("GET"))
+                .and(path(format!("/cf/v1/mods/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"id": id, "slug": format!("p{id}"), "name": format!("Proyecto {id}"), "classId": 6}
+                })))
+                .mount(server)
+                .await;
+            let deps: Vec<Value> = dep
+                .map(|d| json!({"modId": d, "relationType": 3}))
+                .into_iter()
+                .collect();
+            Mock::given(method("GET"))
+                .and(path(format!("/cf/v1/mods/{id}/files")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": [{
+                        "id": id * 10, "modId": id, "displayName": "1.0.0", "fileName": archivo,
+                        "releaseType": 1, "fileDate": "2024-05-01T00:00:00Z", "fileLength": 3,
+                        "downloadUrl": url, "gameVersions": ["1.21.1", "Fabric"],
+                        "hashes": [{"value": sha1_hex(archivo.as_bytes()), "algo": 1}],
+                        "dependencies": deps,
+                    }],
+                    "pagination": {"index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1}
+                })))
+                .mount(server)
+                .await;
+            id.to_string()
+        }
+    }
+}
+
+/// Para cualquier URL que dé la API, en el proyecto pedido o en una
+/// dependencia: el archivo se planifica para descargar solo si es https y de
+/// un servidor de la fuente; si no, el pedido falla y la dependencia se omite,
+/// las dos con un aviso que nombra el servidor.
+#[test]
+fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (env, inst) = rt.block_on(async {
+        let env = env().await;
+        env.core.set_curseforge_key("k").await.unwrap();
+        let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+        (env, inst)
+    });
+    // Sin servidores extra: el de pruebas (127.0.0.1) es un host ajeno más.
+    let content = env.content.clone().with_extra_download_hosts(Vec::new());
+    let siguiente = AtomicU64::new(1);
+    let fuente = prop::sample::select(vec![Source::Modrinth, Source::CurseForge]);
+    TestRunner::new(config(64))
+        .run(
+            &(fuente, url_api(), any::<bool>()),
+            |(source, url, en_la_raiz)| {
+                // Ids nuevos en cada caso: las respuestas de la API se cachean.
+                let n = siguiente.fetch_add(2, Ordering::Relaxed);
+                let buena = match source {
+                    Source::Modrinth => "https://cdn.modrinth.com/data/x/buena.jar",
+                    Source::CurseForge => "https://edge.forgecdn.net/files/1/2/buena.jar",
+                };
+                let (url_raiz, url_dep) = if en_la_raiz {
+                    (url.texto.as_str(), buena)
+                } else {
+                    (buena, url.texto.as_str())
+                };
+                let (raiz, dep) = rt.block_on(async {
+                    let raiz =
+                        montar(&env.server, source, n, "raiz.jar", url_raiz, Some(n + 1)).await;
+                    let dep = montar(&env.server, source, n + 1, "dep.jar", url_dep, None).await;
+                    (raiz, dep)
+                });
+                // Sin `downloadUrl`, CurseForge da la del CDN (edge.forgecdn.net).
+                let fallback = source == Source::CurseForge && url.texto.is_empty();
+                let permitida = fallback
+                    || (url.https && url.host.as_deref().is_some_and(|h| de_la_fuente(source, h)));
+                // El aviso nombra la fuente y, si la URL se entiende, el servidor
+                // (`file://` con puerto, p. ej., no es una URL válida).
+                let host = url
+                    .host
+                    .as_deref()
+                    .filter(|_| url::Url::parse(&url.texto).is_ok());
+                let pista = |msg: &str| {
+                    msg.contains(&format!("servidor de {}", nombre(source)))
+                        && host.is_none_or(|h| msg.contains(h))
+                };
+
+                let res = rt.block_on(content.install_many(
+                    &inst.id,
+                    source,
+                    &[raiz.as_str()],
+                    None,
+                    None,
+                    true,
+                ));
+                match res {
+                    Ok(o) => {
+                        let mut ids: Vec<&str> =
+                            o.installed.iter().map(|i| i.project_id.as_str()).collect();
+                        ids.sort();
+                        if permitida {
+                            prop_assert_eq!(ids, vec![raiz.as_str(), dep.as_str()]);
+                            prop_assert!(!o.warnings.iter().any(|w| w.contains("servidor de")));
+                        } else {
+                            prop_assert!(!en_la_raiz, "la raíz se planificó: {:?}", o);
+                            prop_assert_eq!(ids, vec![raiz.as_str()], "{:?}", o.warnings);
+                            prop_assert!(
+                                o.warnings.iter().any(|w| pista(w)),
+                                "sin aviso con el servidor: {:?}",
+                                o.warnings
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        prop_assert!(!permitida && en_la_raiz, "{}", e);
+                        prop_assert_eq!(e.kind(), "invalid_input");
+                        prop_assert!(pista(&e.to_string()), "{}", e);
+                    }
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
+/// Una actualización cuya versión nueva no está en cdn.modrinth.com falla
+/// antes del backup, sin pedir el archivo y sin tocar el que hay.
+#[tokio::test]
+async fn actualizar_no_baja_de_un_servidor_ajeno() {
+    let env = env().await;
+    let inst = instance(&env, "1.21.1", LoaderKind::Fabric).await;
+    mount_simple(&env.server, "A", "mod", "a-1.jar", b"viejo-a").await;
+    env.content
+        .install(&inst.id, Source::Modrinth, "A", None, None)
+        .await
+        .unwrap();
+    let nueva = Ver::new("va2", "A", "a-2.jar", b"nuevo-a");
+    Mock::given(method("POST"))
+        .and(path("/v2/version_files/update"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ sha1_hex(b"viejo-a"): nueva.json(&env.server) })),
+        )
+        .mount(&env.server)
+        .await;
+    mount_file(&env.server, "a-2.jar", b"nuevo-a").await;
+    let content = env.content.clone().with_extra_download_hosts(Vec::new());
+
+    let err = content
+        .update_with_backup(&inst.id, "a-1.jar", &mut None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err}");
+    assert!(err.to_string().contains("127.0.0.1"), "{err}");
+    let mut backup = None;
+    let err = content
+        .apply_updates(&inst.id, false, &mut backup)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input", "{err}");
+
+    let pedidas = env.server.received_requests().await.unwrap();
+    assert!(
+        !pedidas.iter().any(|r| r.url.path() == "/files/a-2.jar"),
+        "se pidió el archivo"
+    );
+    assert!(backup.is_none());
+    assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
+    let mods = game_dir(&env, &inst).join("mods");
+    assert_eq!(std::fs::read(mods.join("a-1.jar")).unwrap(), b"viejo-a");
+    assert!(!mods.join("a-2.jar").exists());
+}
+
+/// El doctor tampoco baja de un servidor ajeno las candidatas que prueba.
+#[tokio::test]
+async fn el_doctor_no_baja_candidatas_de_un_servidor_ajeno() {
+    let env = env().await;
+    let (inst, fix) = falta_libx(&env, true, true).await;
+    let content = env.content.clone().with_extra_download_hosts(Vec::new());
+
+    let _ = content
+        .apply_content_fix_with_backup(&inst.id, &fix, &mut None)
+        .await;
+
+    let pedidas = env.server.received_requests().await.unwrap();
+    assert!(
+        !pedidas.iter().any(|r| r.url.path().starts_with("/files/")),
+        "se pidió un archivo"
+    );
+    assert!(!game_dir(&env, &inst).join("mods/libx.jar").exists());
+}

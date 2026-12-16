@@ -11,6 +11,7 @@ cargo-fuzz = true
 arbitrary = { version = "1.4", features = ["derive"] }
 flate2 = "1.1.10"
 libfuzzer-sys = "0.4"
+serde_json = "1.0.154"
 tar = "0.4.46"
 tempfile = "3.27.0"
 zip = "9.0.1"
@@ -25,6 +26,13 @@ default-features = false
 [[bin]]
 name = "fuzz_extraccion"
 path = "fuzz_targets/fuzz_extraccion.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_jar"
+path = "fuzz_targets/fuzz_jar.rs"
 test = false
 doc = false
 bench = false

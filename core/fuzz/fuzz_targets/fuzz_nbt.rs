@@ -1,6 +1,10 @@
 //! Invariante: leer un `level.dat` o un `servers.dat` cualquiera (plano o con
 //! gzip) nunca entra en pánico ni gasta memoria sin tope, y lo que se pudo
-//! leer se escribe y se vuelve a leer igual.
+//! leer o bien se escribe y se vuelve a leer igual, o bien `write_level` lo
+//! rechaza («pasa de …») y el archivo queda como estaba: lo que no puede pasar
+//! es un `Ok` que deje algo distinto o ilegible. Se rechaza el NBT que
+//! escrito pasaría de 16 MiB y el texto que en CESU-8 pasa de 65 535 bytes (se
+//! lee en UTF-8 corriente, donde un NUL o un emoji ocupan menos).
 //!
 //! El primer byte elige cómo llegan los demás: tal cual, o dentro de un gzip
 //! que armamos aquí (mutar bytes no acierta con el CRC de un gzip). Ojo: en el
