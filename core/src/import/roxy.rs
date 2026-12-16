@@ -399,19 +399,25 @@ fn map_instance(raw: &RoxyInstance, original_id: &str, new_id: &str, src_dir: &P
             .unwrap_or_else(now_secs)
     };
     let loader = LoaderKind::parse(&raw.loader_type).unwrap_or(LoaderKind::Vanilla);
+    let mut game = GameVersion {
+        mc: raw.mc_version.clone(),
+        loader,
+        // Vanilla no tiene versión de loader aunque el archivo traiga una.
+        loader_version: raw
+            .loader_version
+            .clone()
+            .filter(|v| !v.is_empty() && loader != LoaderKind::Vanilla),
+    };
+    // Un loader de otra Minecraft (NeoForge 21.1.77 con 1.21.4) se descarta, como en Prism:
+    // la instancia queda con la versión más reciente del loader.
+    if crate::loader::check_game(&game).is_err() {
+        game.loader_version = None;
+    }
     Instance {
         schema: INSTANCE_SCHEMA,
         id: new_id.to_owned(),
         name: display_name(raw, original_id),
-        game: GameVersion {
-            mc: raw.mc_version.clone(),
-            loader,
-            // Vanilla no tiene versión de loader aunque el archivo traiga una.
-            loader_version: raw
-                .loader_version
-                .clone()
-                .filter(|v| !v.is_empty() && loader != LoaderKind::Vanilla),
-        },
+        game,
         created_at,
         last_played: raw.last_played.filter(|t| *t > 0),
         playtime_seconds: raw.playtime_seconds,
@@ -1365,6 +1371,65 @@ mod tests {
         let g = juego("neoforge", Some("21.1.77"), "1.21.1");
         assert_eq!(g.loader_version.as_deref(), Some("21.1.77"));
         assert!(crate::loader::check_game(&g).is_ok());
+    }
+
+    #[test]
+    fn loader_de_otra_minecraft_se_descarta() {
+        let juego = |loader: &str, version: &str, mc: &str| {
+            let raw = RoxyInstance {
+                mc_version: mc.into(),
+                loader_type: loader.into(),
+                loader_version: Some(version.into()),
+                ..RoxyInstance::default()
+            };
+            map_instance(&raw, "x", "x", Path::new("x")).game
+        };
+        let g = juego("neoforge", "21.1.77", "1.21.4");
+        assert_eq!(g.loader_version, None);
+        assert!(crate::loader::check_game(&g).is_ok());
+        // 1.20.1 usa las compilaciones 47.x.
+        assert_eq!(juego("neoforge", "21.1.77", "1.20.1").loader_version, None);
+        assert_eq!(
+            juego("neoforge", "47.1.106", "1.20.1")
+                .loader_version
+                .as_deref(),
+            Some("47.1.106")
+        );
+    }
+
+    mod propiedades {
+        use super::*;
+        use crate::proptest_util::config;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(config(64))]
+
+            /// Con cualquier mezcla de loader, versión de loader y Minecraft, lo importado
+            /// pasa `check_game`; si ya era coherente, la versión se conserva.
+            #[test]
+            fn lo_importado_siempre_pasa_check_game(
+                loader in prop::sample::select(vec!["neoforge", "forge", "fabric", "quilt", "vanilla"]),
+                version in prop::sample::select(vec![
+                    "21.1.77", "21.4.10", "20.4.237", "47.1.106", "0.16.1", "47.3.0", "",
+                ]),
+                mc in prop::sample::select(vec![
+                    "1.21.1", "1.21.4", "1.20.4", "1.20.1", "1.20.2", "1.21", "26.1", "24w14a",
+                ]),
+            ) {
+                let raw = RoxyInstance {
+                    mc_version: mc.into(),
+                    loader_type: loader.into(),
+                    loader_version: Some(version.into()),
+                    ..RoxyInstance::default()
+                };
+                let g = map_instance(&raw, "x", "x", Path::new("x")).game;
+                prop_assert!(crate::loader::check_game(&g).is_ok(), "{g:?}");
+                if let Some(v) = &g.loader_version {
+                    prop_assert_eq!(v.as_str(), version);
+                }
+            }
+        }
     }
 
     #[test]
