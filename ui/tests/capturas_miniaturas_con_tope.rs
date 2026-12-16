@@ -119,10 +119,14 @@ fn las_miniaturas_de_las_capturas_tienen_tope() {
         "no se vuelve a pedir lo que no cupo"
     );
     shots.deleted(ID, &lista[0].file, Ok(()));
-    let pedidas = rec.take();
-    assert!(
-        pedidas.iter().all(|c| !c.starts_with("image ")),
-        "tras borrar una captura no se piden de nuevo las que no cupieron: {pedidas:?}"
+    let pedidas = rec
+        .take()
+        .iter()
+        .filter(|c| c.starts_with("image "))
+        .count();
+    assert_eq!(
+        pedidas, 0,
+        "tras borrar una captura se piden de nuevo {pedidas} que no cupieron"
     );
     let (n2, bytes) = bytes_de_miniaturas(&ui);
     assert!(bytes <= THUMBS_MAX_BYTES);

@@ -60,7 +60,12 @@ fn los_iconos_de_mundos_se_sueltan_al_quitarlos_y_al_cambiar_de_instancia() {
     ctl.set_instances(fixtures::sample_instances());
     let rec = Recorder::default();
     let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let worlds = Worlds::new(&ui, &detail, Box::new(rec.clone()), Box::new(|| fixtures::NOW));
+    let worlds = Worlds::new(
+        &ui,
+        &detail,
+        Box::new(rec.clone()),
+        Box::new(|| fixtures::NOW),
+    );
     ui.show().unwrap();
 
     let dir = tempfile::tempdir().unwrap();
@@ -71,7 +76,11 @@ fn los_iconos_de_mundos_se_sueltan_al_quitarlos_y_al_cambiar_de_instancia() {
     detail.open(ID, Some(InstanceTab::Worlds));
     detail.loaded(ID, Ok(fixtures::detail::sample_detail(ID).unwrap()));
     worlds.listed(ID, Ok(lista.clone()));
-    assert_eq!(worlds.icons_bytes(), MUNDOS * ICONO, "uno por mundo, reducido");
+    assert_eq!(
+        worlds.icons_bytes(),
+        MUNDOS * ICONO,
+        "uno por mundo, reducido"
+    );
 
     // Quitar un mundo suelta su icono.
     worlds.deleted(ID, "mundo0", "Mundo 0", Ok(()));
@@ -83,5 +92,9 @@ fn los_iconos_de_mundos_se_sueltan_al_quitarlos_y_al_cambiar_de_instancia() {
 
     // Otra instancia: no se arrastra nada de la anterior.
     detail.open("vanilla-puro", Some(InstanceTab::Worlds));
-    assert_eq!(worlds.icons_bytes(), 0, "los iconos de la instancia anterior");
+    assert_eq!(
+        worlds.icons_bytes(),
+        0,
+        "los iconos de la instancia anterior"
+    );
 }
