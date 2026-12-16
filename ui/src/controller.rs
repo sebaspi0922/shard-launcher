@@ -837,7 +837,7 @@ impl Controller {
         use base64::Engine as _;
         let clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
         let bytes = base64::engine::general_purpose::STANDARD.decode(clean).ok()?;
-        let rgba = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        let rgba = crate::media::decode_rgba(&bytes)?;
         let img = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()));
         self.favicons.borrow_mut().insert(key, img.clone());
         Some(img)

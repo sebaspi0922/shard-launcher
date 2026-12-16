@@ -120,44 +120,6 @@ export component Snackbar inherits Rectangle {
     }
 }
 
-// Diálogo modal (DialogThemeData): velo, panel con borde fuerte y sombra.
-// El contenido va como hijo (@children) dentro del panel. Teclado: el foco
-// queda dentro y Esc cierra (ModalScope).
-export component AppDialog inherits Rectangle {
-    in property <string> title;
-    in property <length> panel-width: 440px;
-    // Hay una confirmación encima (ModalScope.covered).
-    in property <bool> covered;
-    callback dismissed;
-    background: #00000080;
-    accessible-role: none;
-    TouchArea { clicked => { root.dismissed(); } }
-    panel := Rectangle {
-        width: min(root.panel-width, root.width - 48px);
-        height: body.preferred-height;
-        border-radius: Theme.radius-panel;
-        background: Theme.blend(Palette.surface2, Palette.background);
-        border-width: 1px;
-        border-color: Palette.border-strong;
-        drop-shadow-color: Theme.shadow;
-        drop-shadow-blur: Theme.shadow-dialog-blur;
-        drop-shadow-offset-y: Theme.shadow-dialog-y;
-        accessible-role: groupbox;
-        accessible-label: root.title;
-        TouchArea { }
-        ModalScope {
-            covered: root.covered;
-            dismissed => { root.dismissed(); }
-            body := VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
-                if root.title != "": Txt { text: root.title; style: Type.title-large; }
-                @children
-            }
-        }
-    }
-}
-
 // Diálogo de formulario (AppDialog de common.dart): velo, panel centrado de
 // ancho máximo `panel-width`, relleno 24/24/24/20, cabecera con icono de
 // acento y título, 16 hasta el cuerpo. El cuerpo y las acciones van como

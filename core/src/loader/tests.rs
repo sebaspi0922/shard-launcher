@@ -592,3 +592,108 @@ async fn un_forge_recien_publicado_no_se_rechaza_con_la_cache_reciente() {
     super::forge::sembrar_cache(&core2, &["1.21.4-54.0.0"]).await;
     core2.create_instance(nueva("99.9.9")).await.unwrap();
 }
+
+/// Perfiles de Fabric y Quilt con un `id` ajeno: nunca pisan otra versión instalada.
+mod perfil_con_otro_id {
+    use super::*;
+    use proptest::test_runner::TestCaseError;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::super::fabric::{base_de_prueba, install_profile, Flavor};
+
+    const MC: &str = "1.21.1";
+    const LOADER: &str = "0.16.9";
+    const SENTINELA: &str = r#"{"id":"intacto"}"#;
+
+    fn flavor() -> impl Strategy<Value = Flavor> {
+        prop_oneof![Just(Flavor::Fabric), Just(Flavor::Quilt)]
+    }
+
+    /// Ids que un servidor hostil o roto podría devolver: otra versión instalada
+    /// (vanilla, Forge, el perfil del otro loader u otra versión del mismo).
+    fn id_ajeno() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("1.21.1".to_owned()),
+            Just("forge-x".to_owned()),
+            Just("1.21.1-forge-52.0.2".to_owned()),
+            Just("fabric-loader-0.16.9-1.20.1".to_owned()),
+            Just("quilt-loader-0.16.9-1.21.1".to_owned()),
+            Just("fabric-loader-0.1.0-1.21.1".to_owned()),
+            "[a-zA-Z0-9._-]{1,24}",
+        ]
+    }
+
+    async fn probar(flavor: Flavor, otro: String) -> Result<(), TestCaseError> {
+        let esperado = flavor.version_id(MC, LOADER);
+        prop_assume!(otro != esperado);
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/v2/versions/loader/{MC}/{LOADER}/profile/json"
+            )))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(format!(r#"{{"id":"{otro}","inheritsFrom":"{MC}"}}"#)),
+            )
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        let ajena = core
+            .paths()
+            .versions_dir()
+            .join(&otro)
+            .join(format!("{otro}.json"));
+        std::fs::create_dir_all(ajena.parent().unwrap()).unwrap();
+        std::fs::write(&ajena, SENTINELA).unwrap();
+
+        let r = install_profile(&core, flavor, MC, LOADER).await;
+        prop_assert!(r.is_err(), "aceptó el id ajeno {otro:?}: {r:?}");
+        prop_assert_eq!(std::fs::read_to_string(&ajena).unwrap(), SENTINELA);
+        prop_assert!(core
+            .installed_version_json(&esperado)
+            .await
+            .unwrap()
+            .is_none());
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(config(32))]
+
+        /// Si el JSON trae otro id que el pedido, se rechaza y la otra versión queda intacta.
+        #[test]
+        fn un_id_ajeno_no_pisa_otra_version(flavor in flavor(), otro in id_ajeno()) {
+            runtime().block_on(probar(flavor, otro))?;
+        }
+    }
+
+    #[tokio::test]
+    async fn el_id_pedido_se_instala() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        for flavor in [Flavor::Fabric, Flavor::Quilt] {
+            let id = flavor.version_id(MC, LOADER);
+            Mock::given(method("GET"))
+                .and(path(format!(
+                    "/v2/versions/loader/{MC}/{LOADER}/profile/json"
+                )))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(format!(r#"{{"id":"{id}","inheritsFrom":"{MC}"}}"#)),
+                )
+                .mount(&server)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let core = abrir_con_red(dir.path()).await;
+            assert_eq!(
+                install_profile(&core, flavor, MC, LOADER).await.unwrap(),
+                id
+            );
+            assert!(core.installed_version_json(&id).await.unwrap().is_some());
+            server.reset().await;
+        }
+    }
+}

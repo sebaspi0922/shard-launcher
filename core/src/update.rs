@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::download::{Sha256File, download_sha256};
 use crate::events::{Event, ProgressUnit};
-use crate::fsutil::blocking;
+use crate::fsutil::{blocking, read_json, write_json_std};
 use crate::install::next_task_id;
 use crate::launcher::Core;
 use crate::{Error, Result};
@@ -253,7 +253,7 @@ impl Core {
         let latest = Version::parse(&manifest.version).ok_or_else(|| {
             Error::UpdateRejected(format!("versión no válida: {}", manifest.version))
         })?;
-        if latest <= self.version_minima(package, current_v, propia) {
+        if latest <= self.version_minima(package, current_v, propia).await {
             return Ok(None);
         }
         let artifact = package
@@ -272,19 +272,64 @@ impl Core {
 
     /// La versión que hay que superar para ofrecer o instalar algo: la mayor
     /// entre `current` (la declarada), `propia` (la de este programa, que no
-    /// viene de fuera: `current` es un campo público de `UpdateInfo`) y la
+    /// viene de fuera: `current` es un campo público de `UpdateInfo`), la
     /// que este proceso ya dejó en el AppImage de `package` (hasta reiniciar
-    /// no corre, pero ya está en disco). Así ni un `current` bajo ni un
-    /// manifiesto viejo bajan de versión.
-    fn version_minima(&self, package: &Package, current: Version, propia: Version) -> Version {
+    /// no corre, pero ya está en disco) y la que dejó cualquier proceso, si
+    /// sigue siendo ese mismo archivo (ver [`Instalada`]). Así ni un `current`
+    /// bajo ni un manifiesto viejo bajan de versión.
+    async fn version_minima(
+        &self,
+        package: &Package,
+        current: Version,
+        propia: Version,
+    ) -> Version {
         let declarada = current.max(propia);
         let Package::AppImage { path } = package else {
             return declarada;
         };
-        let instaladas = self.inner.instaladas.lock().expect("candado de instaladas");
-        instaladas
+        let en_memoria = self
+            .inner
+            .instaladas
+            .lock()
+            .expect("candado de instaladas")
             .get(&clave_ruta(path))
-            .map_or(declarada, |v| declarada.max(*v))
+            .copied();
+        let guardada = self.version_guardada(path).await;
+        [en_memoria, guardada]
+            .into_iter()
+            .flatten()
+            .fold(declarada, Version::max)
+    }
+
+    /// La versión anotada en disco para `path`, si el archivo sigue siendo el
+    /// que se anotó. Un archivo ausente o ilegible no cuenta: es como si
+    /// nunca se hubiera instalado nada.
+    async fn version_guardada(&self, path: &Path) -> Option<Version> {
+        let anotada = read_json::<Instalada>(&self.inner.paths.update_installed_file())
+            .await
+            .ok()
+            .flatten()?;
+        let path = path.to_owned();
+        blocking(move || Ok(anotada.vale_para(&path)))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Anota en disco lo que acaba de quedar en `destino`. Es un refuerzo: si
+    /// no se puede escribir, la instalación ya está hecha y la memoria sigue
+    /// protegiendo a este proceso. Sin `.await`: va pegado al `rename`, y
+    /// cancelar no puede dejar el AppImage nuevo sin anotar.
+    fn anotar_instalada(&self, destino: &Path, version: Version) {
+        let Ok(mtime_ns) = mtime_ns(destino) else {
+            return;
+        };
+        let anotada = Instalada {
+            version: version.to_string(),
+            path: destino.to_owned(),
+            mtime_ns,
+        };
+        let _ = write_json_std(&self.inner.paths.update_installed_file(), &anotada);
     }
 
     /// Descarga, verifica y pone el AppImage nuevo en lugar del actual.
@@ -325,7 +370,7 @@ impl Core {
                 info.current
             )));
         };
-        let minima = self.version_minima(&info.package, current, propia);
+        let minima = self.version_minima(&info.package, current, propia).await;
         let new = match Version::parse(&info.version) {
             Some(new) if new > minima => new,
             _ => {
@@ -397,6 +442,7 @@ impl Core {
             make_executable(&tmp)?;
             std::fs::rename(&tmp, &destino).map_err(|e| Error::io(&destino, e))?;
             borrar_tmp.desarmar();
+            self.anotar_instalada(&destino, new);
             let mut instaladas = self.inner.instaladas.lock().expect("candado de instaladas");
             let v = instaladas.entry(destino.clone()).or_insert(new);
             *v = (*v).max(new);
@@ -456,6 +502,40 @@ fn clave_ruta(path: &Path) -> PathBuf {
         (Ok(dir), Some(name)) => dir.join(name),
         _ => path.to_path_buf(),
     }
+}
+
+/// Lo último que el actualizador dejó en un AppImage, en
+/// `update-installed.json`: lo leen los demás procesos (la CLI, otra ventana)
+/// para no bajar de versión con un manifiesto viejo. Solo vale mientras el
+/// AppImage sea el mismo archivo (ruta y fecha de modificación): si alguien
+/// pone otro a mano, lo anotado deja de contar y no lo bloquea.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Instalada {
+    version: String,
+    path: PathBuf,
+    /// Fecha de modificación del AppImage justo tras instalarlo, en ns.
+    mtime_ns: u64,
+}
+
+impl Instalada {
+    /// La versión anotada, si `appimage` es el archivo que se anotó.
+    fn vale_para(&self, appimage: &Path) -> Option<Version> {
+        if clave_ruta(appimage) != self.path || mtime_ns(&self.path).ok()? != self.mtime_ns {
+            return None;
+        }
+        Version::parse(&self.version)
+    }
+}
+
+/// Fecha de modificación de `path` en nanosegundos desde la época Unix.
+fn mtime_ns(path: &Path) -> Result<u64> {
+    let ns = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .map_err(|e| Error::io(path, e))?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| Error::InvalidInput(format!("fecha anterior a 1970: {e}")))?
+        .as_nanos();
+    u64::try_from(ns).map_err(|_| Error::InvalidInput("fecha fuera de rango".into()))
 }
 
 /// Comprueba que `path` es el archivo que firma `signature` para la versión
@@ -523,6 +603,28 @@ fn make_executable(path: &Path) -> Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+/// `fuzz_json_red`: un `latest.json`. Si se lee, se escribe y se vuelve a leer
+/// igual; solo se ofrecen los enlaces `https://`; y las firmas ilegibles son un
+/// error y no un pánico.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{acotado, ida_y_vuelta_bytes, leer};
+
+    let Some(m) = leer::<Manifest>(bytes, "latest.json") else {
+        return;
+    };
+    ida_y_vuelta_bytes(&m);
+    if let Some(u) = https_only(m.notes_url.clone()) {
+        assert!(u.starts_with("https://"));
+    }
+    let _ = Version::parse(&m.version);
+    for a in m.files.values() {
+        if let Err(e) = parse_signature(&a.signature, &m.version, PUBLIC_KEY) {
+            acotado(&e.to_string(), bytes, "firma de la actualización");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -919,6 +1021,15 @@ mod tests {
         server.received_requests().await.unwrap().len()
     }
 
+    /// Pedidos del AppImage, sin contar las consultas del manifiesto.
+    async fn descargas(server: &MockServer) -> usize {
+        let pedidos = server.received_requests().await.unwrap();
+        pedidos
+            .iter()
+            .filter(|r| r.url.path() == "/Shard.AppImage")
+            .count()
+    }
+
     /// `.update` en los que la instalación se para tras descargar y antes de
     /// verificar, para cancelarla en esa ventana.
     static PAUSAS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -1191,7 +1302,8 @@ mod tests {
             // La consulta tampoco la ofrece.
             let package = Package::AppImage { path: ruta.clone() };
             assert_eq!(
-                core.version_minima(&package, Version::parse("0.1.0").unwrap(), propia()),
+                core.version_minima(&package, Version::parse("0.1.0").unwrap(), propia())
+                    .await,
                 Version::parse("0.2.0").unwrap(),
                 "{}",
                 ruta.display()
@@ -1308,7 +1420,8 @@ mod tests {
         assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
         assert_eq!(restos(tmp.path()), Vec::<String>::new());
         assert_eq!(
-            core.version_minima(&sube.package, Version::parse("0.1.0").unwrap(), propia()),
+            core.version_minima(&sube.package, Version::parse("0.1.0").unwrap(), propia())
+                .await,
             Version::parse("0.2.0").unwrap()
         );
     }
@@ -1447,5 +1560,288 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+    }
+
+    // El caso real de #255: la interfaz instala la 0.2.0 y otro proceso (otra
+    // `shard update --install`) trae un manifiesto viejo pero bien firmado. Es
+    // otro `Core` sobre la misma carpeta de datos: no comparte memoria.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn otro_proceso_no_baja_de_lo_que_se_instalo() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(url_path("/Shard.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(url_path("/latest.json"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"schema": 1, "version": "0.1.9", "files": {}}),
+                ),
+            )
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "versión vieja").unwrap();
+        let url = format!("{}/Shard.AppImage", server.uri());
+        let manifiesto = format!("{}/latest.json", server.uri());
+
+        let mut nueva = appimage_info(app.clone(), url.clone(), "payload.minisig");
+        nueva.current = "0.1.0".into();
+        core(tmp.path())
+            .await
+            .install_update_with_key(&nueva, &test_key(), propia())
+            .await
+            .unwrap();
+
+        let otro = core(tmp.path()).await;
+        let mut baja = appimage_info(app.clone(), url, "payload-0.1.9.minisig");
+        baja.version = "0.1.9".into();
+        baja.current = "0.1.0".into();
+        match otro
+            .install_update_with_key(&baja, &test_key(), propia())
+            .await
+        {
+            Err(Error::UpdateRejected(m)) => assert!(m.contains("(0.2.0)"), "{m}"),
+            r => panic!("se esperaba rechazo: {r:?}"),
+        }
+        let oferta = otro
+            .check_update_from(&manifiesto, "0.1.0", &baja.package, propia())
+            .await
+            .unwrap();
+        assert!(oferta.is_none(), "la consulta ofrece una bajada");
+        assert_eq!(descargas(&server).await, 1, "no debía descargar de nuevo");
+        assert_eq!(std::fs::read(&app).unwrap(), fixture("payload.AppImage"));
+    }
+
+    fn v(s: &str) -> Version {
+        Version::parse(s).unwrap()
+    }
+
+    /// Lo que anota la instalación, a mano: `app` con la fecha fija de 2001.
+    fn anota(core: &Core, app: &Path, version: &str, mtime_extra: u64, path: &Path) {
+        let f = std::fs::File::options().write(true).open(app).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+            .unwrap();
+        drop(f);
+        let anotada = Instalada {
+            version: version.into(),
+            path: clave_ruta(path),
+            mtime_ns: mtime_ns(app).unwrap() + mtime_extra,
+        };
+        std::fs::write(
+            core.paths().update_installed_file(),
+            serde_json::to_vec(&anotada).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn paquete(path: &Path) -> Package {
+        Package::AppImage {
+            path: path.to_owned(),
+        }
+    }
+
+    // Lo anotado por otro proceso solo vale mientras el AppImage sea el
+    // mismo: otra fecha, otra ruta, una versión ilegible o un archivo roto o
+    // ausente se comportan como antes de existir el archivo.
+    #[tokio::test]
+    async fn lo_anotado_solo_vale_para_el_mismo_appimage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let app = tmp.path().join("Shard.AppImage");
+        let otro = tmp.path().join("Otro.AppImage");
+        std::fs::write(&app, "a").unwrap();
+        std::fs::write(&otro, "b").unwrap();
+        let actual = v("0.1.0");
+
+        // Sin archivo.
+        assert_eq!(
+            core.version_minima(&paquete(&app), actual, propia()).await,
+            actual
+        );
+        // El mismo archivo: cuenta.
+        anota(&core, &app, "0.2.0", 0, &app);
+        assert_eq!(
+            core.version_minima(&paquete(&app), actual, propia()).await,
+            v("0.2.0")
+        );
+        // También por otro nombre del mismo archivo (`..`).
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+        let rodeo = tmp.path().join("sub").join("..").join("Shard.AppImage");
+        assert_eq!(
+            core.version_minima(&paquete(&rodeo), actual, propia())
+                .await,
+            v("0.2.0")
+        );
+        // Otra fecha: lo reinstalaron a mano.
+        anota(&core, &app, "0.2.0", 1, &app);
+        assert_eq!(
+            core.version_minima(&paquete(&app), actual, propia()).await,
+            actual
+        );
+        // Otra ruta: lo anotado es de otro AppImage.
+        anota(&core, &app, "0.2.0", 0, &app);
+        assert_eq!(
+            core.version_minima(&paquete(&otro), actual, propia()).await,
+            actual
+        );
+        // Versión que no se lee.
+        anota(&core, &app, "dos", 0, &app);
+        assert_eq!(
+            core.version_minima(&paquete(&app), actual, propia()).await,
+            actual
+        );
+        // Archivo roto o con otra forma.
+        for basura in ["", "{", "[]", "{\"version\": 2}", "\u{0}\u{1}"] {
+            std::fs::write(core.paths().update_installed_file(), basura).unwrap();
+            assert_eq!(
+                core.version_minima(&paquete(&app), actual, propia()).await,
+                actual,
+                "{basura:?}"
+            );
+        }
+        // Un AppImage que ya no existe no cuenta, y tampoco rompe nada.
+        anota(&core, &app, "0.2.0", 0, &app);
+        std::fs::remove_file(&app).unwrap();
+        assert_eq!(
+            core.version_minima(&paquete(&app), actual, propia()).await,
+            actual
+        );
+        // Lo declarado y lo propio siguen mandando si son mayores.
+        anota(&core, &otro, "0.2.0", 0, &otro);
+        assert_eq!(
+            core.version_minima(&paquete(&otro), v("0.3.0"), propia())
+                .await,
+            v("0.3.0")
+        );
+        assert_eq!(
+            core.version_minima(&paquete(&otro), actual, v("0.4.0"))
+                .await,
+            v("0.4.0")
+        );
+    }
+
+    // Si Sebas pone otro AppImage a mano (otra fecha), lo que se anotó al
+    // instalar la 0.2.0 ya no lo bloquea: se puede instalar una 0.1.9 firmada.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn una_reinstalacion_a_mano_no_queda_bloqueada() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(url_path("/Shard.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("payload.AppImage")))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("Shard.AppImage");
+        std::fs::write(&app, "versión vieja").unwrap();
+        let url = format!("{}/Shard.AppImage", server.uri());
+        let mut nueva = appimage_info(app.clone(), url.clone(), "payload.minisig");
+        nueva.current = "0.1.0".into();
+        core(tmp.path())
+            .await
+            .install_update_with_key(&nueva, &test_key(), propia())
+            .await
+            .unwrap();
+
+        // Otro AppImage en la misma ruta, con su propia fecha.
+        std::fs::write(&app, "puesto a mano").unwrap();
+        let f = std::fs::File::options().write(true).open(&app).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        drop(f);
+
+        let otro = core(tmp.path()).await;
+        let mut baja = appimage_info(app.clone(), url, "payload-0.1.9.minisig");
+        baja.version = "0.1.9".into();
+        baja.current = "0.1.0".into();
+        otro.install_update_with_key(&baja, &test_key(), propia())
+            .await
+            .unwrap();
+        assert_eq!(peticiones(&server).await, 2);
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Caso {
+        Mismo,
+        OtraFecha,
+        OtraRuta,
+        VersionIlegible,
+    }
+
+    // Con versiones cualquiera: si lo anotado vale para este AppImage, nunca
+    // se instala algo menor o igual que max(actual, propia, anotada); si no
+    // vale (otra fecha, otra ruta, versión ilegible), solo cuentan actual y
+    // propia. La consulta es la misma `version_minima` que usa la instalación.
+    #[test]
+    fn nunca_instala_menos_que_lo_anotado() {
+        use proptest::prelude::*;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let core = rt.block_on(core(tmp.path()));
+        let app = tmp.path().join("Shard.AppImage");
+        let otro = tmp.path().join("Otro.AppImage");
+        std::fs::write(&app, "viejo").unwrap();
+        std::fs::write(&otro, "otro").unwrap();
+
+        let version =
+            || (0u64..4, 0u64..4, 0u64..4, 0u64..3).prop_map(|(a, b, c, r)| Version([a, b, c, r]));
+        let caso = prop_oneof![
+            Just(Caso::Mismo),
+            Just(Caso::OtraFecha),
+            Just(Caso::OtraRuta),
+            Just(Caso::VersionIlegible),
+        ];
+        let mut runner = proptest::test_runner::TestRunner::new(crate::proptest_util::config(96));
+        runner
+            .run(
+                &(version(), version(), version(), version(), caso),
+                |(actual, propia, anotada, nueva, caso)| {
+                    let (mtime_extra, ruta, texto) = match caso {
+                        Caso::Mismo => (0, &app, anotada.to_string()),
+                        Caso::OtraFecha => (1, &app, anotada.to_string()),
+                        Caso::OtraRuta => (0, &otro, anotada.to_string()),
+                        Caso::VersionIlegible => (0, &app, "x.y".to_owned()),
+                    };
+                    anota(&core, &app, &texto, mtime_extra, ruta);
+                    let esperada = match caso {
+                        Caso::Mismo => actual.max(propia).max(anotada),
+                        _ => actual.max(propia),
+                    };
+                    let minima = rt.block_on(core.version_minima(&paquete(&app), actual, propia));
+                    prop_assert_eq!(minima, esperada);
+
+                    // La instalación lo respeta: rechaza sin descargar si no sube.
+                    let mut info = appimage_info(
+                        app.clone(),
+                        "http://127.0.0.1:9/Shard.AppImage".into(),
+                        "payload.minisig",
+                    );
+                    info.current = actual.to_string();
+                    info.version = nueva.to_string();
+                    let r = rt.block_on(core.install_update_with_key(&info, &test_key(), propia));
+                    let rechazo_por_version = matches!(
+                        &r,
+                        Err(Error::UpdateRejected(m)) if m.contains("no es mayor que la instalada")
+                    );
+                    prop_assert_eq!(rechazo_por_version, nueva <= esperada, "{:?}", r);
+                    if nueva <= esperada {
+                        let Err(Error::UpdateRejected(m)) = r else {
+                            unreachable!()
+                        };
+                        prop_assert!(m.contains(&format!("({esperada})")), "{}", m);
+                    }
+                    prop_assert_eq!(std::fs::read_to_string(&app).unwrap(), "viejo");
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
 }

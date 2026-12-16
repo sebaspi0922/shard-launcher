@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "app/rust", "ui", "tools/shard-release"]
+members = ["core", "ui", "tools/shard-release"]
 
 [workspace.package]
 version = "0.1.4"
@@ -9,8 +9,7 @@ publish = false
 # Shard es software libre: GPLv3 (LICENSE).
 license = "GPL-3.0-only"
 
-# Binario de la UI Slint para distribuir y medir (no cambia el `release` que
-# usa el bridge de Flutter).
+# Binario de la UI Slint para distribuir y medir.
 [profile.release-ui]
 inherits = "release"
 lto = "thin"

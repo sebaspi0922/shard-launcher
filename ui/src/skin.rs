@@ -12,11 +12,20 @@ pub struct SkinTexture {
 }
 
 impl SkinTexture {
-    /// Decodifica un PNG (paleta, gris y 16 bits incluidos) a ARGB.
+    /// Decodifica un PNG (paleta, gris y 16 bits incluidos) a ARGB, o `None`
+    /// si no es un PNG o decodificado pasaría de
+    /// [`MAX_DECODED`](crate::media::MAX_DECODED) (una skin HD legítima es
+    /// 64·k px de ancho, así que 2048×2048 sobra). Mira las dimensiones antes
+    /// de reservar nada: un PNG gris de 1 bit de 8192×8192 pesa unos KB.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        dec.set_limits(png::Limits { bytes: 2 * crate::media::MAX_DECODED });
         let mut reader = dec.read_info().ok()?;
+        let (w, h) = reader.info().size();
+        if u64::from(w) * u64::from(h) * 4 > crate::media::MAX_DECODED as u64 {
+            return None;
+        }
         let mut buf = vec![0; reader.output_buffer_size()?];
         let info = reader.next_frame(&mut buf).ok()?;
         let (w, h) = (info.width, info.height);

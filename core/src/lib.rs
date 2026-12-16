@@ -18,6 +18,8 @@ pub mod import;
 pub mod install;
 pub mod instance;
 pub mod java;
+#[cfg(any(test, fuzzing))]
+mod json_red;
 pub mod launch;
 pub mod launcher;
 pub mod loader;
@@ -28,6 +30,7 @@ pub mod net;
 pub mod paths;
 #[cfg(test)]
 mod proptest_util;
+mod restos;
 pub mod secrets;
 pub mod servers;
 pub mod sessions;

@@ -560,3 +560,49 @@ impl RawFile {
         }
     }
 }
+
+/// `fuzz_json_red`: las respuestas de la API de CurseForge (proyectos, archivos,
+/// huellas) y lo que el núcleo saca de ellas. La URL de respaldo, si se puede
+/// leer, sigue siendo del CDN de CurseForge sea cual sea el nombre del archivo.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use super::modrinth::comprobar_version;
+    use crate::json_red::{acotado, leer};
+
+    fn version(f: RawFile, bytes: &[u8]) {
+        let sin_url = f.download_url.as_deref().is_none_or(str::is_empty);
+        let dependencias = f.dependencies.len();
+        let v = f.into_version();
+        comprobar_version(&v, 1, dependencias);
+        let archivo = v.primary_file().expect("un archivo");
+        assert_eq!(archivo.fallback_url, sin_url);
+        acotado(&archivo.url, bytes, "URL de CurseForge");
+        if sin_url && let Ok(u) = url::Url::parse(&archivo.url) {
+            assert_eq!(u.host_str(), Some("edge.forgecdn.net"), "{:?}", archivo.url);
+        }
+    }
+
+    if let Some(r) = leer::<RawList<RawMod>>(bytes, "mods de CurseForge") {
+        assert!(
+            r.data
+                .into_iter()
+                .all(|m| m.into_hit().icon_url.as_deref() != Some(""))
+        );
+    }
+    if let Some(r) = leer::<RawOne<RawMod>>(bytes, "mod de CurseForge") {
+        assert!(r.data.into_hit().icon_url.as_deref() != Some(""));
+    }
+    if let Some(r) = leer::<RawList<RawFile>>(bytes, "archivos de CurseForge") {
+        for f in r.data {
+            version(f, bytes);
+        }
+    }
+    if let Some(r) = leer::<RawOne<RawFile>>(bytes, "archivo de CurseForge") {
+        version(r.data, bytes);
+    }
+    if let Some(r) = leer::<RawOne<RawFingerprints>>(bytes, "huellas de CurseForge") {
+        for m in r.data.exact_matches {
+            version(m.file.file, bytes);
+        }
+    }
+}

@@ -13,12 +13,15 @@ SHARD_READY ms=… unix_us=… n=<instancias>          el modelo de Inicio ya ti
 ```
 
 Fases del arranque: `tracing args runtime libs select ventana union ajustes
-prefs controladores shell sysinfo ajustes_ui load primer_arranque show
-primer_frame`, más `core_open` y `reconcile`, que salen del hilo del runtime
+prefs controladores shell sysinfo doctor_new settings_new ajustes_ui load
+primer_arranque show primer_frame`, más `core_open` y `reconcile`, que salen del hilo del runtime
 mientras el principal está en `libs`/`select`/`ventana`: pueden aparecer antes
 de `select` o después de `ventana`, según quién tarde más. `union` es cuando el
 hilo principal ya tiene el núcleo y los ajustes (espera lo que falte de
-`reconcile`). Después: `instancia_abre`,
+`reconcile`). Después: `style_cards` (las
+tarjetas de estilo de Ajustes, la primera vez que se abre la pantalla) y
+`miniatura` (llega la miniatura de la foto de fondo, decodificada en otro
+hilo), `instancia_abre`,
 `instancia_cargada`, `pestana`, `listed`/`loaded` (con `tab=`; en Contenido,
 `icons_list` es la lista de iconos y `loaded` que ya no queda ninguna imagen por
 llegar; en Capturas, `loaded` sale también sin capturas o si fallan), `search_filters`,
@@ -32,7 +35,10 @@ Los sellos marcan cuándo el dato llega al modelo de la UI, no cuándo se ve:
 fotograma (con el renderer por software es la primera vuelta del bucle tras
 `show`, no el pintado). `listed` (Mundos y Copias) sale con la lista ya aplicada al modelo y
 esas pestañas no tienen `loaded`; solo Contenido y Capturas lo tienen. Para
-«tiempo hasta verlo», cruzar el sello con el siguiente `SHARD_FRAME`.
+«tiempo hasta verlo», cruzar el sello con el siguiente `SHARD_FRAME`. En Wayland
+también vale el primer `wl_surface.attach` de `WAYLAND_DEBUG=1`: libwayland
+imprime el reloj real en µs módulo 2^32 como `[ms.µs]`, así que se pasa a ms
+desde `main()` con el `unix_us` de los sellos (`ms` y `unix_us` dan el inicio).
 
 `tools/medir-arranque.sh A=<binario> B=<binario> <salida> [corridas]` compara
 dos binarios (A/B intercalado) hasta `primer_frame`, es decir hasta `show` y no
