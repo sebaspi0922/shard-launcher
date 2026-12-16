@@ -526,3 +526,69 @@ async fn forge_con_una_instancia_ya_guardada_incoherente_sigue_editable() {
     assert_eq!(i.name, "otro");
     assert_eq!(i.game, forge("1.21.4", "47.1.0"));
 }
+
+/// Un Core con red (el servidor es un `MockServer` local, ver `maven_de_prueba`).
+async fn abrir_con_red(dir: &std::path::Path) -> Core {
+    Core::open(Options {
+        data_dir: Some(dir.to_path_buf()),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        offline: false,
+        ..Options::default()
+    })
+    .await
+    .unwrap()
+}
+
+fn lista_de_forge(versiones: &[&str]) -> String {
+    let v: String = versiones
+        .iter()
+        .map(|v| format!("<version>{v}</version>"))
+        .collect();
+    format!("<metadata><versioning><versions>{v}</versions></versioning></metadata>")
+}
+
+#[tokio::test]
+async fn un_forge_recien_publicado_no_se_rechaza_con_la_cache_reciente() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    super::forge::maven_de_prueba(&server.uri());
+    Mock::given(method("GET"))
+        .and(path("/net/minecraftforge/forge/maven-metadata.xml"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(lista_de_forge(&["1.21.4-54.0.0", "1.21.4-54.0.5"])),
+        )
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = abrir_con_red(dir.path()).await;
+    let nueva = |v: &str| NewInstance {
+        name: "pack".into(),
+        game: forge("1.21.4", v),
+    };
+
+    // La caché (reciente) aún no conoce la 54.0.5, pero la red sí: se crea.
+    super::forge::sembrar_cache(&core, &["1.21.4-54.0.0"]).await;
+    let i = core.create_instance(nueva("54.0.5")).await.unwrap();
+    assert_eq!(i.game, forge("1.21.4", "54.0.5"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    // Una versión que tampoco está en la lista de la red se sigue rechazando.
+    let err = core.create_instance(nueva("99.9.9")).await.unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+    // Una versión de la lista no pide nada.
+    core.create_instance(nueva("54.0.0")).await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+    // Si la red no da la lista (aquí, 404), no hay con qué comparar y no se rechaza.
+    let roto = MockServer::start().await;
+    super::forge::maven_de_prueba(&roto.uri());
+    let dir2 = tempfile::tempdir().unwrap();
+    let core2 = abrir_con_red(dir2.path()).await;
+    super::forge::sembrar_cache(&core2, &["1.21.4-54.0.0"]).await;
+    core2.create_instance(nueva("99.9.9")).await.unwrap();
+}

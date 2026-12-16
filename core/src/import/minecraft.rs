@@ -735,6 +735,8 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
     {
         game.loader = loader;
         game.loader_version = None;
+        // Horizon necesita una build (`shard horizon create`): sin ella no existe.
+        crate::loader::check_game(&game)?;
     }
     Ok(game)
 }
@@ -897,6 +899,31 @@ mod no_pisa {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forzar_el_loader_no_deja_una_instancia_incoherente() {
+        let info = DotMinecraftInfo {
+            path: PathBuf::new(),
+            profiles: Vec::new(),
+            versions: Vec::new(),
+            sections: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let con = |loader| DotMinecraftImport {
+            mc_version: Some("1.21.1".into()),
+            loader: Some(loader),
+            ..DotMinecraftImport::new(".")
+        };
+        // Horizon sin build no existe: se rechaza en vez de guardar una instancia que no lanza.
+        let err = resolve_game(&info, &con(LoaderKind::Horizon)).unwrap_err();
+        assert_eq!(err.kind(), "invalid_input");
+        // Los demás loaders quedan con su versión por elegir.
+        for loader in [LoaderKind::Fabric, LoaderKind::NeoForge, LoaderKind::Forge] {
+            let g = resolve_game(&info, &con(loader)).unwrap();
+            assert!(crate::loader::check_game(&g).is_ok());
+            assert_eq!((g.loader, g.loader_version), (loader, None));
+        }
+    }
 
     #[test]
     fn neoforge_sin_inherits_from() {

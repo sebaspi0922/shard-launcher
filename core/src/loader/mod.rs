@@ -115,8 +115,9 @@ impl Core {
 /// - Una instancia Horizon nombra su build (`Core::validate_game` mira que exista).
 ///
 /// Forge no lleva la mc en el número de versión: aquí no se puede comprobar, y
-/// `Core::validate_game` lo mira contra la lista de versiones si la tiene en caché. Sin
-/// lista (nunca se abrió el selector de versiones) `{1.21.4, Forge, 47.1.0}` se guarda y
+/// `Core::validate_game` lo mira contra la lista de versiones si la tiene en caché (si la
+/// versión no está y hay red, la vuelve a pedir antes de rechazar: puede ser recién
+/// publicada). Sin lista (nunca se abrió el selector de versiones) `{1.21.4, Forge, 47.1.0}` se guarda y
 /// falla al lanzar (404 del artefacto `<mc>-<v>`): límite conocido, I14 queda parcial.
 ///
 /// Esto solo valida: quien cambia `mc` o `loader` (la CLI, el Picker de la UI) es quien
@@ -170,11 +171,17 @@ impl Core {
                 )));
             }
         }
-        // Forge no lleva la mc en el número: se mira la lista que ya hay en caché (sin red).
-        // Sin lista (nunca se abrió el selector, o hay red y la copia es vieja) se deja pasar.
+        // Forge no lleva la mc en el número: se mira la lista que ya hay en caché. Sin lista
+        // (nunca se abrió el selector, o hay red y la copia es vieja) se deja pasar. Si la
+        // versión no está en una copia reciente puede ser una recién publicada: con red se
+        // vuelve a pedir la lista antes de rechazar (si falla, no se rechaza).
         if game.loader == LoaderKind::Forge
             && let Some(v) = game.loader_version.as_deref()
             && let Some(list) = forge::cached_versions(self, forge::Flavor::Forge, &game.mc).await
+            && !list.iter().any(|x| x == v)
+            && let Some(list) = forge::refreshed_versions(self, forge::Flavor::Forge, &game.mc)
+                .await
+                .or_else(|| self.http().is_offline().then_some(list))
             && !list.iter().any(|x| x == v)
         {
             return Err(Error::InvalidInput(format!(
