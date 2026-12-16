@@ -643,26 +643,80 @@ impl Core {
     }
 }
 
+/// Tope de bytes de una línea de la salida del juego. Más largo (una barra de
+/// progreso con `\r`, un mod que no escribe `\n`) se corta en trozos, sin perder
+/// bytes, para que la memoria del launcher y del relé no crezca sin límite.
+const MAX_LINE: usize = 64 * 1024;
+
 fn spawn_reader<R>(reader: R, stream: LogStream, tx: tokio::sync::mpsc::Sender<(LogStream, String)>)
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
+        let mut reader = BufReader::new(reader);
+        // Cola de un carácter UTF-8 cortado por el tope, para la línea siguiente.
+        let mut line = Vec::new();
         loop {
-            match lines.next_line().await {
-                Ok(Some(line)) => {
-                    if tx.send((stream, line)).await.is_err() {
-                        break;
-                    }
-                }
-                Ok(None) => break,
-                // Bytes no UTF-8: se ignora la línea.
-                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+            match read_line_capped(&mut reader, &mut line, MAX_LINE).await {
+                Ok(false) => break,
+                Ok(true) => {}
                 Err(_) => break,
             }
+            let mut tail = Vec::new();
+            if line.last() == Some(&b'\n') {
+                line.pop();
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+            } else if let Err(e) = std::str::from_utf8(&line)
+                && e.error_len().is_none()
+            {
+                // Corte a mitad de un carácter: se pasa a la línea siguiente.
+                tail = line.split_off(e.valid_up_to());
+            }
+            // Bytes no UTF-8: se ignora la línea.
+            if let Ok(text) = String::from_utf8(std::mem::take(&mut line))
+                && tx.send((stream, text)).await.is_err()
+            {
+                break;
+            }
+            line = tail;
         }
     });
+}
+
+/// Añade a `buf` hasta el próximo `\n` (incluido) o hasta que `buf` tenga `cap`
+/// bytes. `false` si no queda nada que leer (fin de la entrada).
+async fn read_line_capped<R>(
+    reader: &mut BufReader<R>,
+    buf: &mut Vec<u8>,
+    cap: usize,
+) -> std::io::Result<bool>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    loop {
+        let avail = reader.fill_buf().await?;
+        if avail.is_empty() {
+            return Ok(!buf.is_empty());
+        }
+        if buf.len() >= cap {
+            // Una línea de justo `cap` bytes no deja una línea vacía detrás.
+            if avail[0] == b'\n' {
+                buf.push(b'\n');
+                reader.consume(1);
+            }
+            return Ok(true);
+        }
+        let room = (cap - buf.len()).min(avail.len());
+        if let Some(i) = avail[..room].iter().position(|&b| b == b'\n') {
+            buf.extend_from_slice(&avail[..=i]);
+            reader.consume(i + 1);
+            return Ok(true);
+        }
+        buf.extend_from_slice(&avail[..room]);
+        reader.consume(room);
+    }
 }
 
 /// Arranca el relé de log (desacoplado) y devuelve el extremo de escritura de
@@ -708,21 +762,38 @@ fn relay_masked(
     mut out: impl std::io::Write,
     secret: &str,
 ) -> std::io::Result<()> {
+    use std::io::Read;
+    let secret = secret.as_bytes();
+    // Lo pendiente: una línea a medias y, tras un corte por el tope, la cola
+    // que podría ser el principio del token.
     let mut line = Vec::new();
     loop {
-        line.clear();
-        if input.read_until(b'\n', &mut line)? == 0 {
+        let room = MAX_LINE.saturating_sub(line.len()).max(1) as u64;
+        let n = std::io::BufRead::read_until(&mut (&mut input).take(room), b'\n', &mut line)?;
+        if n == 0 {
+            out.write_all(&mask_bytes(&line, secret))?;
             break;
         }
-        out.write_all(&mask_bytes(&line, secret.as_bytes()))?;
+        if line.last() == Some(&b'\n') {
+            out.write_all(&mask_bytes(&line, secret))?;
+            line.clear();
+        } else if line.len() >= MAX_LINE {
+            // Corte por el tope: lo que podría ser un token a medias espera.
+            let keep = secret.len().saturating_sub(1).min(MAX_LINE / 2);
+            let (head, used) = mask_prefix(&line, secret, keep);
+            out.write_all(&head)?;
+            line.drain(..used);
+        }
     }
     out.flush()
 }
 
-/// Como `mask`, sobre bytes (la salida del juego puede no ser UTF-8).
-fn mask_bytes(line: &[u8], secret: &[u8]) -> Vec<u8> {
+/// Enmascara el principio de `line` dejando sin tocar un final de a lo sumo
+/// `keep` bytes que aún podrían ser el comienzo de un token. Devuelve lo
+/// enmascarado y cuántos bytes de `line` se han consumido.
+fn mask_prefix(line: &[u8], secret: &[u8], keep: usize) -> (Vec<u8>, usize) {
     if secret.len() <= 1 {
-        return line.to_vec();
+        return (line.to_vec(), line.len());
     }
     let mut out = Vec::with_capacity(line.len());
     let mut i = 0;
@@ -730,12 +801,19 @@ fn mask_bytes(line: &[u8], secret: &[u8]) -> Vec<u8> {
         if line[i..].starts_with(secret) {
             out.extend_from_slice(b"***");
             i += secret.len();
+        } else if line.len() - i <= keep && secret.starts_with(&line[i..]) {
+            break;
         } else {
             out.push(line[i]);
             i += 1;
         }
     }
-    out
+    (out, i)
+}
+
+/// Como `mask`, sobre bytes (la salida del juego puede no ser UTF-8).
+fn mask_bytes(line: &[u8], secret: &[u8]) -> Vec<u8> {
+    mask_prefix(line, secret, 0).0
 }
 
 /// El juego no muere si se cierra el launcher o se pulsa Ctrl+C en la CLI.
@@ -1279,6 +1357,127 @@ mod props {
             .collect();
         names.sort();
         names
+    }
+
+    /// `AsyncRead` que entrega los bytes en trozos de los tamaños dados (rotando).
+    struct ChunkedAsync {
+        data: Vec<u8>,
+        pos: usize,
+        sizes: Vec<usize>,
+        turn: usize,
+    }
+
+    impl tokio::io::AsyncRead for ChunkedAsync {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let size = self.sizes[self.turn % self.sizes.len()];
+            self.turn += 1;
+            let n = size.min(buf.remaining()).min(self.data.len() - self.pos);
+            buf.put_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    /// Salida sin saltos de línea (o con pocos): trozos de caracteres de 1, 2 y 4
+    /// bytes repetidos hasta unos 400 KiB, para que el tope caiga en cualquier
+    /// parte, también dentro de un carácter.
+    fn texto_largo() -> impl Strategy<Value = String> {
+        let pieza = (
+            prop::sample::select(&['a', 'é', '€', '😀', '\n'][..]),
+            1usize..60_000,
+        )
+            .prop_map(|(c, n)| {
+                if c == '\n' {
+                    "\n".to_owned()
+                } else {
+                    c.to_string().repeat(n)
+                }
+            });
+        prop::collection::vec(pieza, 1..8).prop_map(|v| v.concat())
+    }
+
+    /// Lo que emite `spawn_reader` con esa entrada, en orden.
+    fn lineas_del_juego(data: Vec<u8>, sizes: Vec<usize>) -> Vec<String> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1024);
+            spawn_reader(
+                ChunkedAsync {
+                    data,
+                    pos: 0,
+                    sizes,
+                    turn: 0,
+                },
+                LogStream::Stdout,
+                tx,
+            );
+            let mut lines = Vec::new();
+            while let Some((_, line)) = rx.recv().await {
+                lines.push(line);
+            }
+            lines
+        })
+    }
+
+    /// Cada escritura que hace el relé.
+    #[derive(Default)]
+    struct Escrituras(Vec<Vec<u8>>);
+
+    impl std::io::Write for Escrituras {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.push(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config(24))]
+
+        /// Una línea sin `\n` (o con muy pocos) no llega entera a la consola: cada
+        /// línea tiene como mucho `MAX_LINE` bytes, no se pierde ni se inventa
+        /// nada (salvo los `\n`) y ningún carácter queda partido.
+        #[test]
+        fn el_lector_acota_las_lineas(
+            text in texto_largo(),
+            sizes in prop::collection::vec(1usize..70_000, 1..5),
+        ) {
+            let lines = lineas_del_juego(text.clone().into_bytes(), sizes);
+            prop_assert!(lines.iter().all(|l| l.len() <= MAX_LINE));
+            prop_assert_eq!(lines.concat(), text.replace('\n', ""));
+        }
+
+        /// El relé escribe como mucho `MAX_LINE` bytes de golpe, aunque el token
+        /// caiga justo en el borde de un corte, y solo cambia el token por `***`.
+        #[test]
+        fn el_rele_acota_las_lineas_y_enmascara_en_el_corte(
+            secret in "[A-Za-z0-9._-]{6,40}",
+            before in (MAX_LINE - 45)..(MAX_LINE + 45),
+            filler in prop::sample::select(&[b'a', b'\r', 0xffu8][..]),
+            extra in 0usize..3 * MAX_LINE,
+            read_sizes in prop::collection::vec(1usize..70_000, 1..5),
+        ) {
+            let mut input = vec![filler; before];
+            input.extend_from_slice(secret.as_bytes());
+            input.extend(std::iter::repeat_n(filler, extra));
+            input.extend_from_slice(secret.as_bytes());
+            let reader = std::io::BufReader::with_capacity(
+                8 * 1024,
+                Chunked { data: &input, pos: 0, sizes: &read_sizes, turn: 0 },
+            );
+            let mut out = Escrituras::default();
+            relay_masked(reader, &mut out, &secret).unwrap();
+            prop_assert!(out.0.iter().all(|w| w.len() <= MAX_LINE));
+            prop_assert_eq!(out.0.concat(), reemplazar(&input, secret.as_bytes()));
+        }
     }
 
     proptest! {
