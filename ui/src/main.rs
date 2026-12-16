@@ -495,8 +495,8 @@ impl shard_ui::change_version::ChangeVersionActions for NoCore {
 }
 
 impl shard_ui::trash::TrashActions for NoCore {
-    fn list(&self) {
-        shard_ui::trash::post(|t| t.listed(Ok(Vec::new())));
+    fn list(&self, seq: u64) {
+        shard_ui::trash::post(move |t| t.listed_seq(seq, Ok(Vec::new())));
     }
     fn restore(&self, _: &str) {}
     fn purge(&self, _: &[String]) {}
