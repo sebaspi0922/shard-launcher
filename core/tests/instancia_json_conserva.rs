@@ -12,7 +12,7 @@ use std::path::Path;
 
 use comun::abrir;
 use lcore::Core;
-use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use lcore::instance::{BackupSettings, GameVersion, Instance, LoaderKind, NewInstance};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use serde_json::{Map, Value, json};
@@ -179,6 +179,41 @@ proptest! {
             prop_assert_eq!(m["java"]["memory_mb"].as_u64().unwrap(), u64::from(mem));
             prop_assert_eq!(m["window"]["fullscreen"].as_bool().unwrap(), true);
             prop_assert_eq!(m["backups"]["auto"].as_bool().unwrap(), true);
+            Ok(())
+        })?;
+    }
+
+    /// Guardar los ajustes de copias automáticas (lo que hacen la UI y el puente, que los arman
+    /// sin campos desconocidos) cambia los conocidos y conserva los desconocidos de `backups`.
+    #[test]
+    fn ajustes_de_copias_conservan_campos(
+        extras in prop::collection::vec(extras(), 5),
+        auto in any::<bool>(),
+        horas in prop::option::of(1u32..1000),
+        max in prop::option::of(1u32..1000),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        rt().block_on(async {
+            let core = abrir(dir.path()).await;
+            let i = nueva(&core, "Mundo").await;
+            let ruta = core.instance_dir(&i.id).unwrap().join("instance.json");
+            let mut m = leer(&ruta);
+            meter_anidados(&mut m, &extras);
+            escribir(&ruta, &m);
+
+            let ajustes = BackupSettings {
+                auto,
+                interval_hours: horas,
+                max_count: max,
+                extra: Default::default(),
+            };
+            core.update_backup_settings(&i.id, ajustes).await.unwrap();
+
+            let m = leer(&ruta);
+            assert_anidados(&m, &extras);
+            prop_assert_eq!(m["backups"]["auto"].as_bool().unwrap(), auto);
+            prop_assert_eq!(m["backups"]["interval_hours"].as_u64().map(|n| n as u32), horas);
+            prop_assert_eq!(m["backups"]["max_count"].as_u64().map(|n| n as u32), max);
             Ok(())
         })?;
     }
