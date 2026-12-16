@@ -98,7 +98,7 @@ impl Core {
             return Ok(Some(seconds));
         };
         // Cerrada por otro proceso, que ya sumó hasta `ended_at`.
-        let sumado = (ended_at - started_at).max(0) as u64;
+        let sumado = ended_at.saturating_sub(started_at).max(0) as u64;
         Ok(Some(seconds.saturating_sub(sumado)).filter(|s| *s > 0))
     }
 
@@ -283,9 +283,9 @@ impl Core {
                 .await
                 .filter(|t| *t >= record.started_at)
                 .unwrap_or(record.started_at);
-            let seconds = (ended_at - record.started_at).max(0) as u64;
+            let seconds = ended_at.saturating_sub(record.started_at).max(0) as u64;
             self.update_instance(&id, |i| {
-                i.playtime_seconds += seconds;
+                i.playtime_seconds = i.playtime_seconds.saturating_add(seconds);
                 i.last_played = Some(ended_at.max(i.last_played.unwrap_or(0)));
             })
             .await?;
@@ -1049,6 +1049,78 @@ mod tests {
                 }
                 proptest::prop_assert_eq!(core.get_instance(&id).await.unwrap().playtime_seconds, 100);
                 proptest::prop_assert!(!core.last_launch(&id).await.unwrap().unwrap().running);
+                Ok(())
+            })?;
+        }
+    }
+
+    /// Marcas de tiempo: los extremos de i64 y valores cualquiera.
+    fn marca() -> impl proptest::strategy::Strategy<Value = i64> {
+        use proptest::prelude::*;
+        prop_oneof![
+            Just(i64::MIN),
+            Just(-1),
+            Just(0),
+            Just(1),
+            Just(i64::MAX),
+            any::<i64>(),
+        ]
+    }
+
+    /// Tiempo de juego u64 con los extremos incluidos.
+    fn segundos() -> impl proptest::strategy::Strategy<Value = u64> {
+        use proptest::prelude::*;
+        prop_oneof![Just(0), Just(1), Just(u64::MAX - 1), Just(u64::MAX), any::<u64>()]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::proptest_util::config(48))]
+
+        /// Sumar una sesión a un contador cualquiera (p. ej. importado con
+        /// `u64::MAX`) ni entra en pánico ni lo hace retroceder.
+        #[test]
+        fn sumar_una_sesion_no_desborda_ni_decrece(antes in segundos(), sumar in segundos()) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core(dir.path()).await;
+                let id = nueva_instancia(&core, "X").await;
+                core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
+                let despues = core.record_play_session(&id, sumar).await.unwrap().playtime_seconds;
+                proptest::prop_assert!(despues >= antes);
+                proptest::prop_assert_eq!(despues, antes.saturating_add(sumar));
+                Ok(())
+            })?;
+        }
+
+        /// Un `.last_launch.json` con marcas extremas no hace entrar en pánico a
+        /// `reconcile` ni al cierre del vigilante, y lo sumado nunca decrece.
+        #[test]
+        fn marcas_extremas_no_desbordan_al_cerrar(
+            started in marca(),
+            ended in proptest::option::of(marca()),
+            running in proptest::bool::ANY,
+            antes in segundos(),
+            segs in segundos(),
+            log in marca(),
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let core = core(dir.path()).await;
+                let id = nueva_instancia(&core, "X").await;
+                core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
+                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended };
+                core.write_launch_record(&id, &registro).await.unwrap();
+                if log >= 0 {
+                    log_con_mtime(&core, &id, log);
+                }
+                core.reconcile_sessions().await.unwrap();
+                let tras_reconciliar = core.get_instance(&id).await.unwrap().playtime_seconds;
+                proptest::prop_assert!(tras_reconciliar >= antes);
+                core.end_watched_session(&id, None, started, segs).await;
+                let tras_cerrar = core.get_instance(&id).await.unwrap().playtime_seconds;
+                proptest::prop_assert!(tras_cerrar >= tras_reconciliar);
                 Ok(())
             })?;
         }

@@ -659,7 +659,7 @@ impl Core {
     /// Suma una sesión de juego al contador.
     pub async fn record_play_session(&self, id: &str, seconds: u64) -> Result<Instance> {
         self.update_instance(id, |i| {
-            i.playtime_seconds += seconds;
+            i.playtime_seconds = i.playtime_seconds.saturating_add(seconds);
             i.last_played = Some(now_secs());
         })
         .await
