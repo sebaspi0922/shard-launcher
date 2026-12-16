@@ -140,7 +140,7 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
             // Se ofrece con el informe a la vista y sin plan en marcha: con
             // «Identificar y arreglar» buscando o aplicando, volver a analizar
             // descarta el plan que viene en camino y la pantalla se queda en
-            // «buscando» (fallo aparte, anotado fuera de este test).
+            // «buscando» (fallo aparte, anotado en #148).
             Op::Rerun
                 if inst.is_some()
                     && st.get_state() != LoadState::Loading

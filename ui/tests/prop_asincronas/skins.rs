@@ -240,8 +240,9 @@ pub fn respuestas_viejas() {
                             reset,
                         } => {
                             // Un resultado de una visita anterior a la misma cuenta
-                            // no se entrega: el orden real entre él y la lectura de
-                            // la visita nueva no se puede saber.
+                            // no se entrega: hoy `changed`/`cape_done` lo tomarían por
+                            // el de la visita actual y apagarían «ocupado» con otra
+                            // aplicación en vuelo (fallo aparte, anotado en #235).
                             if account == ids[active] && v != visit {
                                 continue;
                             }

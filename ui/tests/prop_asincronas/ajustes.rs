@@ -34,7 +34,7 @@ impl SettingsActions for Rec {
         });
     }
     fn list_java(&self) {}
-    fn install_java(&self, _: u32) {}
+    fn install_java(&self, _: u32, _: u64) {}
     fn load_autostart(&self) {}
     fn set_autostart(&self, _: bool) {}
     fn save_prefs(&self, _: &UiPrefs) {}
@@ -94,6 +94,9 @@ fn values(memory: u8, multiple: bool) -> Values {
 ///   solo se acepta si es la última pedida, no hubo ediciones desde que se
 ///   pidió y no hay un guardado pendiente o en camino;
 /// - el aviso de «no se pudo guardar» solo sale para el último guardado.
+///
+/// No cubre que los valores corregidos por el núcleo al guardar lleguen a la
+/// pantalla: `saved` los ignora hoy (#236).
 pub fn lecturas_y_guardados_viejos() {
     comun::run(100, ops(), caso);
 }

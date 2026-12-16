@@ -35,7 +35,7 @@ impl ContentActions for Rec {
     fn load_installed(&self, _: &str) {}
     fn load_worlds(&self, _: &str) {}
     fn load_releases(&self) {}
-    fn load_icon(&self, _: &str) {}
+    fn load_icon(&self, _: &str, _: f32) {}
     fn pick_modpack(&self, _: &str) {}
     fn install_modpack(&self, _: &str, _: Option<&str>, _: u64) {}
 }
@@ -106,7 +106,7 @@ enum Shown {
 /// - una ficha en «cargando» siempre tiene su petición vigente en camino
 ///   (también con otra instancia con los mismos filtros: no se vuelve a pedir).
 pub fn versiones_de_la_ficha() {
-    comun::run(32, ops(), caso);
+    comun::run(128, ops(), caso);
 }
 
 fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
