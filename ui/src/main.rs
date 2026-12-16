@@ -429,9 +429,9 @@ impl shard_ui::inst_settings::InstSettingsActions for NoCore {
 
 // F3 copias
 impl shard_ui::backups::BackupActions for NoCore {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, seq: u64) {
         let id = instance.to_owned();
-        shard_ui::backups::post(move |b| b.listed(&id, Ok(Vec::new())));
+        shard_ui::backups::post(move |b| b.listed_seq(&id, seq, Ok(Vec::new())));
     }
     fn create(&self, _: &str, _: Option<String>, _: bool) {}
     fn set_pinned(&self, _: &str, _: &str, _: bool) {}

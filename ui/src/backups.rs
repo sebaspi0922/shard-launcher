@@ -112,8 +112,8 @@ pub enum Step {
 /// Lo que la pestaña pide fuera de la UI. Cada resultado vuelve con el id de
 /// la instancia.
 pub trait BackupActions {
-    /// → [`Backups::listed`].
-    fn list(&self, instance: &str);
+    /// → [`Backups::listed_seq`] con el mismo `seq`.
+    fn list(&self, instance: &str, seq: u64);
     /// Copia manual → [`Backups::created`]; progreso con [`Backups::progress`].
     fn create(&self, instance: &str, label: Option<String>, pinned: bool);
     /// → [`Backups::updated`].
@@ -147,6 +147,10 @@ pub struct Backups {
     /// Instancia de la lista que se ve.
     instance: RefCell<Option<String>>,
     list: RefCell<Vec<BackupEntry>>,
+    /// Número de la última lectura de la lista pedida: solo su respuesta se
+    /// pinta, las anteriores (que pudieron leer antes de un borrado) se
+    /// descartan, lleguen cuando lleguen.
+    list_seq: Cell<u64>,
     loading: Cell<bool>,
     error: RefCell<Option<Failure>>,
     /// Ajustes a la vista (con el cambio sin guardar, si lo hay) y los
@@ -175,6 +179,7 @@ impl Backups {
             actions,
             instance: RefCell::default(),
             list: RefCell::default(),
+            list_seq: Cell::new(0),
             loading: Cell::new(false),
             error: RefCell::default(),
             shown: Cell::new(None),
@@ -274,7 +279,14 @@ impl Backups {
         }
         self.loading.set(true);
         self.refresh();
-        self.actions.list(id);
+        self.request_list(id);
+    }
+
+    /// Pide la lista otra vez. Solo vale la última respuesta pedida.
+    fn request_list(&self, id: &str) {
+        let seq = self.list_seq.get() + 1;
+        self.list_seq.set(seq);
+        self.actions.list(id, seq);
     }
 
     /// Ajustes de la instancia (al cargarla o tras guardarlos). Un cambio
@@ -290,9 +302,15 @@ impl Backups {
 
     // --- Resultados del núcleo ---------------------------------------------
 
-    /// Resultado de [`BackupActions::list`].
+    /// [`Self::listed_seq`] con la última lectura pedida.
     pub fn listed(&self, instance: &str, result: Result<Vec<BackupEntry>, Failure>) {
-        if !self.is_current(instance) {
+        self.listed_seq(instance, self.list_seq.get(), result);
+    }
+
+    /// Resultado de [`BackupActions::list`], con el `seq` de su petición: si
+    /// ya se pidió otra lectura, esta respuesta no vale.
+    pub fn listed_seq(&self, instance: &str, seq: u64, result: Result<Vec<BackupEntry>, Failure>) {
+        if seq != self.list_seq.get() || !self.is_current(instance) {
             return;
         }
         self.loading.set(false);
@@ -316,7 +334,7 @@ impl Backups {
 
     fn reload(&self) {
         if let Some(id) = self.current() {
-            self.actions.list(&id);
+            self.request_list(&id);
         }
     }
 
@@ -704,11 +722,11 @@ fn fail(b: &Backups, e: &lcore::Error) -> Failure {
 }
 
 impl BackupActions for CoreBackups {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, seq: u64) {
         let (core, id) = (self.backend.core.clone(), instance.to_owned());
         self.backend.rt.spawn(async move {
             let r = core.list_backups(&id).await;
-            post(move |b| b.listed(&id, r.map_err(|e| fail(b, &e))));
+            post(move |b| b.listed_seq(&id, seq, r.map_err(|e| fail(b, &e))));
         });
     }
 
@@ -774,7 +792,7 @@ impl BackupActions for CoreBackups {
 }
 
 impl BackupActions for crate::fixtures::Recorder {
-    fn list(&self, instance: &str) {
+    fn list(&self, instance: &str, _: u64) {
         self.push(format!("backups {instance}"));
     }
     fn create(&self, instance: &str, label: Option<String>, pinned: bool) {
