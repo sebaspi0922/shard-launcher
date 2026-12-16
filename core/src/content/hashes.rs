@@ -685,10 +685,12 @@ mod tests {
         let falta = contenido(ContentKind::Mod, "falta.jar");
         // Un modpack no tiene ruta en disco.
         let modpack = contenido(ContentKind::Modpack, "pack");
-        let error_de_es = sha1_file(&game_dir.join("mods/falta.jar"))
-            .await
-            .unwrap_err()
-            .to_string();
+        // La ruta como la arma el código (en Windows, con `\`), no a mano.
+        let error_de_es =
+            sha1_file(&disk_path(game_dir, ContentKind::Mod, "falta.jar", true).unwrap())
+                .await
+                .unwrap_err()
+                .to_string();
         let error_de_ruta = disk_path(game_dir, ContentKind::Modpack, "pack", true)
             .unwrap_err()
             .to_string();
