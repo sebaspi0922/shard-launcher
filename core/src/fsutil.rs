@@ -59,6 +59,32 @@ pub async fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
+/// Como `write_json`, pero en el hilo actual (para usarla dentro de `blocking`).
+pub(crate) fn write_json_std<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    use std::io::Write;
+    let mut bytes =
+        serde_json::to_vec_pretty(value).map_err(|e| Error::json(path.display().to_string(), e))?;
+    bytes.push(b'\n');
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(Error::InvalidPath(path.display().to_string()));
+    };
+    let tmp = dir.join(format!(
+        ".{}.{:08x}.tmp",
+        name.to_string_lossy(),
+        fastrand::u32(..)
+    ));
+    let result = (|| {
+        let mut file = std::fs::File::create(&tmp).map_err(|e| Error::io(&tmp, e))?;
+        file.write_all(&bytes).map_err(|e| Error::io(&tmp, e))?;
+        file.sync_all().map_err(|e| Error::io(&tmp, e))?;
+        std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Ejecuta `f` en un hilo bloqueante. Si la tarea se interrumpe (pánico o
 /// cancelación) devuelve `Error::InvalidInput("tarea interrumpida: ..")`.
 pub(crate) async fn blocking<T: Send + 'static>(

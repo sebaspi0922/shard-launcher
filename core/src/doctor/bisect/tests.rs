@@ -271,8 +271,10 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
     as_if_owner_died(&core, &id);
     std::fs::rename(game.join("mods/a.jar"), game.join("mods/a.jar.disabled")).unwrap();
     std::fs::write(game.join("options.txt"), "de la prueba\n").unwrap();
-    // El juego de prueba, vivo y con su `game_dir` en la línea de comandos
-    // (`; :` evita que el shell haga exec de sleep y la pierda).
+    // El juego de prueba, vivo y con su `game_dir` en la línea de comandos. Dice
+    // «listo» y se queda leyendo su entrada, sin hijos ni exec pendientes: en
+    // macOS, mientras un proceso arranca o hace fork, el kernel puede negar sus
+    // argumentos (EIO) y se vería «muerto» justo antes de `launch`.
     struct Vivo(std::process::Child);
     impl Drop for Vivo {
         fn drop(&mut self) {
@@ -280,13 +282,25 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
             let _ = self.0.wait();
         }
     }
-    let juego = Vivo(
-        std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :"])
-            .arg(&game)
-            .spawn()
-            .unwrap(),
-    );
+    let mut hijo = std::process::Command::new("sh")
+        .args(["-c", "echo listo; read _"])
+        .arg(&game)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let salida = hijo.stdout.take().unwrap();
+    let juego = Vivo(hijo);
+    let (avisa, listo) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut linea = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(salida), &mut linea);
+        let _ = avisa.send(linea);
+    });
+    let linea = listo
+        .recv_timeout(Duration::from_secs(30))
+        .expect("el juego de prueba no arrancó");
+    assert_eq!(linea.trim(), "listo");
     let registro = crate::sessions::LaunchRecord {
         started_at: crate::fsutil::now_secs(),
         pid: Some(juego.0.id()),
@@ -294,10 +308,10 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
         ended_at: None,
     };
     core.write_launch_record(&id, &registro).await.unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !core.is_instance_running(&id).await && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    assert!(
+        core.is_instance_running(&id).await,
+        "el juego de prueba está vivo y su registro lo dice"
+    );
 
     let err = core
         .launch(&id, LaunchOptions::default())

@@ -3,6 +3,20 @@
 
 slint::include_modules!();
 
+/// Conecta un callback de Slint con un objeto de la UI (referencia débil):
+/// `on!(me, st, on_x, |c, arg| c.hacer(arg))`. Va antes de los `mod` para que
+/// todos los módulos la vean.
+macro_rules! on {
+    ($me:expr, $st:expr, $set:ident, | $c:ident $(, $arg:ident)* | $body:expr) => {{
+        let weak = Rc::downgrade(&$me);
+        $st.$set(move |$($arg),*| {
+            if let Some($c) = weak.upgrade() {
+                $body;
+            }
+        });
+    }};
+}
+
 pub mod accent;
 pub mod accounts;
 pub mod accounts_backend;
@@ -38,6 +52,7 @@ pub mod settings_backend;
 pub mod skin;
 pub mod skin_mesh;
 mod slot;
+mod tanda;
 pub mod servers;
 pub mod skins;
 pub mod theme;

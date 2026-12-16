@@ -982,7 +982,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         }
         Command::Version(cmd) => version(&core, out, cmd).await?,
         Command::Loader(LoaderCmd::Versions { loader, mc }) => {
-            let kind = parse_loader(&loader)?;
+            let kind = LoaderKind::parse_or_err(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
             out.value(&list, || {
                 for v in list.iter().take(30) {
@@ -1177,7 +1177,10 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 source: path.unwrap_or_else(default_dot_minecraft),
                 name,
                 mc_version: version,
-                loader: loader.as_deref().map(parse_loader).transpose()?,
+                loader: loader
+                    .as_deref()
+                    .map(LoaderKind::parse_or_err)
+                    .transpose()?,
                 sections,
                 dry_run,
             };
@@ -1253,7 +1256,7 @@ async fn mc_and_loader(
     loader: Option<&str>,
 ) -> Result<(Option<String>, Option<LoaderKind>)> {
     let mut mc_out = mc;
-    let mut loader_out = loader.map(parse_loader).transpose()?;
+    let mut loader_out = loader.map(LoaderKind::parse_or_err).transpose()?;
     if let Some(q) = instance {
         let inst = core.find_instance(q).await?;
         mc_out = mc_out.or(Some(inst.game.mc));
@@ -1379,10 +1382,12 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             });
         }
         ContentCmd::Enable { instance, file } => {
-            content_toggle(core, out, &instance, &file, true).await?;
+            let item = core.set_content_enabled(&instance, &file, true).await?;
+            out.value(&item, || println!("Activado: {}", item.file));
         }
         ContentCmd::Disable { instance, file } => {
-            content_toggle(core, out, &instance, &file, false).await?;
+            let item = core.set_content_enabled(&instance, &file, false).await?;
+            out.value(&item, || println!("Desactivado: {}", item.file));
         }
         ContentCmd::Remove { instance, file } => {
             let item = core.remove_content(&instance, &file).await?;
@@ -1620,7 +1625,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             loader,
             loader_version,
         } => {
-            let loader = parse_loader(&loader)?;
+            let loader = LoaderKind::parse_or_err(&loader)?;
             check_mc_version(core, out, &mc).await?;
             let game = GameVersion {
                 mc,
@@ -2059,10 +2064,6 @@ fn newer_than(mc: &str, latest: &str) -> bool {
         .is_some_and(|(a, b)| a > b)
 }
 
-fn parse_loader(s: &str) -> Result<LoaderKind> {
-    LoaderKind::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
-}
-
 fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply> {
     let v = value.trim().to_owned();
     let default = v == "default" || v.is_empty();
@@ -2119,7 +2120,7 @@ fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply
             Box::new(move |i| i.game.mc = v)
         }
         InstanceKey::Loader => {
-            let l = parse_loader(&v)?;
+            let l = LoaderKind::parse_or_err(&v)?;
             Box::new(move |i| {
                 i.game.loader = l;
                 i.game.loader_version = None;
@@ -2193,55 +2194,6 @@ fn print_java(j: &JavaInstall) {
         format!("{:?}", j.source).to_lowercase(),
         j.path.display()
     );
-}
-
-/// Resultado de `content enable|disable`: el archivo y el backup que se hizo
-/// antes (solo al cambiar un mod; si no, `null`).
-#[derive(Serialize)]
-struct Toggled {
-    #[serde(flatten)]
-    item: InstalledContent,
-    backup: Option<BackupEntry>,
-}
-
-async fn content_toggle(
-    core: &Core,
-    out: &Out,
-    instance: &str,
-    file: &str,
-    enabled: bool,
-) -> Result<()> {
-    let mut backup = None;
-    let item = match core
-        .content()
-        .set_enabled_with_backup(instance, file, enabled, &mut backup)
-        .await
-    {
-        Ok(item) => item,
-        Err(e) => {
-            if let Some(b) = backup {
-                out.warn(format!(
-                    "cambio a medias; para volver atrás: \
-                     `shard backup restore {instance} {}`",
-                    b.id
-                ));
-                out.set_backup(b);
-            }
-            return Err(e);
-        }
-    };
-    let done = Toggled { item, backup };
-    out.value(&done, || {
-        let what = if enabled { "Activado" } else { "Desactivado" };
-        println!("{what}: {}", done.item.file);
-        if let Some(b) = &done.backup {
-            println!(
-                "Backup previo: {}. Para volver atrás: shard backup restore {instance} {}",
-                b.id, b.id
-            );
-        }
-    });
-    Ok(())
 }
 
 async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Result<()> {
@@ -2652,6 +2604,12 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
 
 /// Id exacto, prefijo único de id o nombre único (sin distinguir mayúsculas).
 fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
+    // Con una consulta vacía todo id es «prefijo»: el único servidor saldría solo.
+    if query.trim().is_empty() {
+        return Err(Error::InvalidInput(format!(
+            "no existe el servidor {query}"
+        )));
+    }
     if let Some(s) = list.iter().find(|s| s.id == query) {
         return Ok(s);
     }
@@ -3625,6 +3583,91 @@ mod tests {
                 for raro in [&snapshot, &palabra] {
                     prop_assert!(!newer_than(raro, &t), "{} vs {}", raro, t);
                     prop_assert!(!newer_than(&t, raro), "{} vs {}", t, raro);
+                }
+            }
+        }
+    }
+
+    /// `find_server` con una consulta vacía o de solo espacios nunca resuelve
+    /// nada; si resuelve, es por id exacto, nombre sin distinguir mayúsculas o
+    /// prefijo no vacío que solo encaja en un servidor.
+    mod find_server_propiedades {
+        use super::super::find_server;
+        use lcore::Error;
+        use lcore::servers::Server;
+        use proptest::prelude::*;
+        use proptest::test_runner::{Config, RngSeed};
+
+        fn config() -> ProptestConfig {
+            Config {
+                cases: 256,
+                rng_seed: RngSeed::Fixed(0x53_4841_5244),
+                failure_persistence: None,
+                ..Config::default()
+            }
+        }
+
+        fn servidor(id: &str, name: &str) -> Server {
+            Server {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                address: format!("{id}.example.com"),
+                instance_id: None,
+                account_id: None,
+            }
+        }
+
+        /// 0 a 4 servidores con ids distintos que a veces comparten prefijo.
+        fn lista() -> impl Strategy<Value = Vec<Server>> {
+            prop::collection::vec(
+                (
+                    prop::sample::select(vec!["srv", "srv-b", "otro", "ñu", "a"]),
+                    prop::sample::select(vec!["Survival", "survival", "Otro", "x y", "srv"]),
+                ),
+                0..5,
+            )
+            .prop_map(|v| {
+                v.iter()
+                    .enumerate()
+                    .map(|(k, (id, name))| servidor(&format!("{id}-{k}"), name))
+                    .collect()
+            })
+        }
+
+        proptest! {
+            #![proptest_config(config())]
+
+            #[test]
+            fn consulta_vacia_no_resuelve_nada(
+                lista in lista(),
+                i in 0usize..6,
+                largo in 0usize..8,
+                tipo in 0usize..6,
+                libre in "\\PC{0,12}",
+            ) {
+                let elegido = (!lista.is_empty()).then(|| &lista[i % lista.len()]);
+                let q = match (tipo, elegido) {
+                    (0, _) => String::new(),
+                    (1, _) => " \t ".to_owned(),
+                    (2, Some(s)) => s.id.clone(),
+                    (3, Some(s)) => s.id.chars().take(largo).collect(),
+                    (4, Some(s)) => s.name.to_uppercase(),
+                    _ => libre,
+                };
+                let real = find_server(&lista, &q);
+                if q.trim().is_empty() {
+                    prop_assert!(
+                        matches!(real, Err(Error::InvalidInput(_))),
+                        "consulta {:?}: {:?}", q, real.map(|s| &s.id)
+                    );
+                } else if let Ok(s) = real {
+                    let prefijos = lista.iter().filter(|x| x.id.starts_with(&q)).count();
+                    prop_assert!(
+                        q == s.id
+                            || s.name.eq_ignore_ascii_case(&q)
+                            || (s.id.starts_with(&q) && prefijos == 1),
+                        "consulta {:?} resolvió {:?}", q, s.id
+                    );
                 }
             }
         }

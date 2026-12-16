@@ -19,7 +19,7 @@ use super::common::{
 use crate::fsutil::{blocking, mtime_secs, now_secs};
 use crate::instance::{
     BackupSettings, GameVersion, INSTANCE_SCHEMA, ImportedFrom, Instance, JavaSettings, LoaderKind,
-    WindowSettings,
+    WindowSettings, slugify,
 };
 use crate::launcher::Core;
 use crate::paths::single_segment;
@@ -480,6 +480,8 @@ pub struct DotMinecraftReport {
 }
 
 struct Work {
+    /// Slug del nombre, del que salió `plan.new_id` (`base` o `base-N`).
+    base: String,
     tree: Tree,
     version_dir: Option<(PathBuf, Tree)>,
 }
@@ -494,7 +496,7 @@ impl Core {
         let paths = self.paths().clone();
         let job = opts.clone();
         let (plan, work) = blocking(move || plan(&job, &paths)).await?;
-        let mut report = DotMinecraftReport {
+        let report = DotMinecraftReport {
             plan,
             imported: None,
             copied_files: 0,
@@ -502,38 +504,51 @@ impl Core {
         if opts.dry_run {
             return Ok(report);
         }
+        self.run_planned_dot_minecraft(report, work).await
+    }
 
+    /// Copia lo que dice el plan a una carpeta oculta y la coloca como instancia. Si otro ocupó
+    /// el id previsto mientras tanto, usa el siguiente libre (queda en el informe). Si se corta o
+    /// falla a medias no queda ninguna carpeta que ocupe el id.
+    async fn run_planned_dot_minecraft(
+        &self,
+        mut report: DotMinecraftReport,
+        work: Work,
+    ) -> Result<DotMinecraftReport> {
         let total = work.tree.files + work.version_dir.as_ref().map_or(0, |(_, t)| t.files);
         let progress = std::sync::Arc::new(Progress::new(self.inner.events.clone(), total));
-        let inst_dir = self.paths().instance_dir(&report.plan.new_id)?;
-        let result = self
-            .run_dot_minecraft(&report.plan, work, &inst_dir, &progress)
-            .await;
+        let result = match self.import_staging_dir().await {
+            Ok(staged) => {
+                let r = self
+                    .run_dot_minecraft(&report.plan, work, &staged, &progress)
+                    .await;
+                if r.is_err() {
+                    // La carpeta oculta es solo de esta importación.
+                    let _ = tokio::fs::remove_dir_all(&staged).await;
+                }
+                r
+            }
+            Err(e) => Err(e),
+        };
         progress.finish(&result);
-        match result {
-            Ok(copied) => {
-                report.copied_files = copied;
-                report.imported = Some(report.plan.new_id.clone());
-                Ok(report)
-            }
-            Err(e) => {
-                // El instance.json se escribe el último: no queda nada a medias.
-                let _ = tokio::fs::remove_dir_all(&inst_dir).await;
-                Err(e)
-            }
-        }
+        let (id, copied) = result?;
+        report.plan.new_id.clone_from(&id);
+        report.copied_files = copied;
+        report.imported = Some(id);
+        Ok(report)
     }
 
     async fn run_dot_minecraft(
         &self,
         plan: &DotMinecraftPlan,
         work: Work,
-        inst_dir: &Path,
+        staged: &Path,
         progress: &std::sync::Arc<Progress>,
-    ) -> Result<u64> {
+    ) -> Result<(String, u64)> {
+        let base = work.base.clone();
         let (source, game_dir, data_root) = (
             plan.source.clone(),
-            inst_dir.join("game"),
+            staged.join("game"),
             self.paths().root().to_path_buf(),
         );
         let prog = progress.clone();
@@ -548,7 +563,7 @@ impl Core {
 
         let instance = Instance {
             schema: INSTANCE_SCHEMA,
-            id: plan.new_id.clone(),
+            id: String::new(),
             name: plan.name.clone(),
             game: plan.game.clone(),
             created_at: now_secs(),
@@ -563,8 +578,10 @@ impl Core {
                 original_id: plan.source.display().to_string(),
             }),
         };
-        self.save_instance(&instance).await?;
-        Ok(copied)
+        let instance = self
+            .place_imported(staged, &plan.new_id, &base, instance)
+            .await?;
+        Ok((instance.id, copied))
     }
 }
 
@@ -636,7 +653,8 @@ fn plan(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .map_or_else(|| format!("Minecraft {}", game.mc), str::to_owned);
-    let new_id = alloc_id(paths, &name, &mut HashSet::new())?;
+    let base = slugify(&name);
+    let new_id = alloc_id(paths, &base, &mut HashSet::new())?;
 
     let plan = DotMinecraftPlan {
         source,
@@ -649,7 +667,14 @@ fn plan(
         copies_version_dir: version_dir.is_some(),
         warnings,
     };
-    Ok((plan, Work { tree, version_dir }))
+    Ok((
+        plan,
+        Work {
+            base,
+            tree,
+            version_dir,
+        },
+    ))
 }
 
 /// Versión de la instancia: la pedida o, por defecto, la del perfil usado
@@ -709,6 +734,161 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
         game.loader_version = None;
     }
     Ok(game)
+}
+
+#[cfg(test)]
+mod no_pisa {
+    //! La importación solo escribe (y solo borra) en la carpeta que reservó ella:
+    //! si entre el plan y la copia el usuario crea una instancia con el id
+    //! previsto, la suya no se toca, ni al terminar ni al fallar.
+
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::Options;
+    use crate::instance::NewInstance;
+    use crate::secrets::MemoryStore;
+
+    fn escribir(path: &Path, contenido: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contenido).unwrap();
+    }
+
+    async fn caso(rompe: bool) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        escribir(
+            &src.join("versions/1.20.1/1.20.1.json"),
+            r#"{"id":"1.20.1","type":"release"}"#,
+        );
+        escribir(&src.join("mods/a.jar"), "a");
+        escribir(&src.join("options.txt"), "fov:70");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+
+        let mut opts = DotMinecraftImport::new(&src);
+        opts.name = Some("Mi mundo".into());
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert_eq!(plan.new_id, "mi-mundo");
+        if rompe {
+            fs::remove_file(src.join("mods/a.jar")).unwrap();
+        }
+
+        // El usuario crea «Mi mundo» mientras tanto.
+        let suya = core
+            .create_instance(NewInstance {
+                name: "Mi mundo".into(),
+                game: GameVersion {
+                    mc: "1.21".into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(suya.id, "mi-mundo");
+        let dir = core.instance_dir(&suya.id).unwrap();
+        escribir(&dir.join("game/marca.txt"), "mía");
+        let json = fs::read(dir.join("instance.json")).unwrap();
+
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        let r = core.run_planned_dot_minecraft(report, work).await;
+
+        assert_eq!(r.is_err(), rompe);
+        assert_eq!(fs::read(dir.join("instance.json")).unwrap(), json);
+        assert_eq!(
+            fs::read_to_string(dir.join("game/marca.txt")).unwrap(),
+            "mía"
+        );
+        assert!(!dir.join("game/options.txt").exists());
+        let ids: Vec<_> = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        if let Ok(r) = r {
+            let nueva = r.imported.unwrap();
+            assert_ne!(nueva, "mi-mundo");
+            assert_eq!(r.plan.new_id, nueva);
+            assert!(ids.contains(&nueva));
+            assert_eq!(
+                fs::read_to_string(core.instance_dir(&nueva).unwrap().join("game/options.txt"))
+                    .unwrap(),
+                "fov:70"
+            );
+        }
+        assert_eq!(ids.len(), if rompe { 1 } else { 2 });
+    }
+
+    #[tokio::test]
+    async fn el_id_del_plan_ya_lo_tiene_otra_instancia() {
+        caso(false).await;
+    }
+
+    #[tokio::test]
+    async fn si_la_copia_falla_no_se_borra_la_instancia_ajena() {
+        caso(true).await;
+    }
+
+    /// Un nombre que acaba en número sigue desde su propio id: `survival-2024` ocupado da
+    /// `survival-2024-2` (como al crear), no `survival-2025`.
+    #[tokio::test]
+    async fn nombre_acabado_en_numero_sigue_desde_su_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, data) = (tmp.path().join(".minecraft"), tmp.path().join("data"));
+        escribir(
+            &src.join("versions/1.20.1/1.20.1.json"),
+            r#"{"id":"1.20.1","type":"release"}"#,
+        );
+        escribir(&src.join("options.txt"), "fov:70");
+        let core = Core::open(Options {
+            data_dir: Some(data),
+            secrets: Some(Arc::new(MemoryStore::default())),
+            offline: true,
+            ..Options::default()
+        })
+        .await
+        .unwrap();
+        let mut opts = DotMinecraftImport::new(&src);
+        opts.name = Some("Survival 2024".into());
+        let (job, paths) = (opts.clone(), core.paths().clone());
+        let (plan, work) = blocking(move || plan(&job, &paths)).await.unwrap();
+        assert_eq!(plan.new_id, "survival-2024");
+
+        let suya = core
+            .create_instance(NewInstance {
+                name: "Survival 2024".into(),
+                game: GameVersion {
+                    mc: "1.21".into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(suya.id, "survival-2024");
+
+        let report = DotMinecraftReport {
+            plan,
+            imported: None,
+            copied_files: 0,
+        };
+        let r = core.run_planned_dot_minecraft(report, work).await.unwrap();
+        assert_eq!(r.imported.as_deref(), Some("survival-2024-2"));
+    }
 }
 
 #[cfg(test)]

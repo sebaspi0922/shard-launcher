@@ -334,7 +334,11 @@ impl Shard {
                 other => return Err(Error::InvalidInput(format!("tipo desconocido: {other}"))),
             };
             let mut mc = a.mc;
-            let mut loader = a.loader.as_deref().map(parse_loader).transpose()?;
+            let mut loader = a
+                .loader
+                .as_deref()
+                .map(LoaderKind::parse_or_err)
+                .transpose()?;
             if let Some(q) = &a.instance {
                 let inst = self.core.find_instance(q).await?;
                 mc = mc.or(Some(inst.game.mc));
@@ -377,7 +381,7 @@ impl Shard {
     )]
     async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let r = async {
-            let loader = parse_loader(a.loader.as_deref().unwrap_or("vanilla"))?;
+            let loader = LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
             let warning = crate::mc_version_warning(&self.core, &a.mc).await?;
             let instance = self
                 .core
@@ -500,17 +504,30 @@ impl Shard {
     async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
         let r = async {
             let id = self.id(&a.instance).await?;
-            // El núcleo hace el backup solo si algo cambia y justo antes de tocarlo.
-            let mut backup = None;
-            match self
-                .core
-                .content()
-                .set_enabled_with_backup(&id, &a.file, a.enabled, &mut backup)
-                .await
-            {
-                Ok(result) => Ok(WithBackup { backup, result }),
-                Err(error) => Err(Failed { error, backup }),
+            // El núcleo no hace backup al activar o desactivar (la UI y la CLI
+            // lo hacen a cada clic); aquí sí, porque lo pide un agente. Antes
+            // del backup: un archivo que no existe o que ya está así no cambia
+            // nada.
+            let current = self.core.find_content(&id, &a.file).await?;
+            if current.enabled == a.enabled {
+                return Ok(WithBackup {
+                    backup: None,
+                    result: current,
+                });
             }
+            let what = if a.enabled { "activar" } else { "desactivar" };
+            let backup = self
+                .backup(&id, &format!("antes de {what} {}", a.file))
+                .await?;
+            let result = self
+                .core
+                .set_content_enabled(&id, &a.file, a.enabled)
+                .await
+                .map_err(Failed::after(&backup))?;
+            Ok(WithBackup {
+                backup: Some(backup),
+                result,
+            })
         }
         .await;
         done_after(r)
@@ -601,10 +618,6 @@ impl Shard {
         .await;
         done_after(r)
     }
-}
-
-fn parse_loader(s: &str) -> lcore::Result<LoaderKind> {
-    LoaderKind::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
 }
 
 #[tool_handler(router = self.tool_router)]
