@@ -11,14 +11,16 @@
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso), con hilos y tiempo real para que corra el bucle de eventos.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+mod comun;
+use comun::*;
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use std::sync::Arc;
+
+use i_slint_backend_testing::ElementHandle;
 use lcore::{Core, Options};
 use shard_ui::backend::{self, Backend};
 use shard_ui::change_version::{ChangeVersion, CoreChangeVersion};
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::create_instance::{CoreCreate, CreateInstance, Version};
 use shard_ui::instance::{CoreInstance, InstanceDetail};
 use shard_ui::trash::{CoreTrash, Trash};
@@ -26,53 +28,9 @@ use shard_ui::{ChangeVersionState, CreateInstanceState, MainWindow, Route, Trash
 use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
-
-/// Corre el bucle de eventos hasta que `cond` se cumpla (20 s como mucho).
+/// Como `comun::wait`, pero con 20 s de tope.
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let start = Instant::now();
-    let timer = slint::Timer::default();
-    let ok = std::rc::Rc::new(std::cell::Cell::new(false));
-    let ok2 = ok.clone();
-    let done = std::rc::Rc::new(std::cell::Cell::new(false));
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
-        // Un solo `quit` por espera: con la máquina lenta el timer puede
-        // saltar otra vez antes de que el bucle salga, y ese `quit` de más
-        // haría volver al instante la siguiente espera.
-        if done.get() {
-            return;
-        }
-        if cond() {
-            done.set(true);
-            ok2.set(true);
-            let _ = slint::quit_event_loop();
-        } else if start.elapsed() > Duration::from_secs(20) {
-            done.set(true);
-            let _ = slint::quit_event_loop();
-        }
-    });
-    // Un `quit_event_loop` pendiente de una espera anterior puede cortar
-    // esta antes de tiempo: se vuelve a entrar hasta que se cumpla o pasen
-    // los 20 s.
-    while !ok.get() && start.elapsed() <= Duration::from_secs(20) {
-        slint::run_event_loop().unwrap();
-    }
-    assert!(ok.get(), "no llegó: {what}");
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
+    comun::wait_hasta(what, 20, cond);
 }
 
 fn click_label(ui: &MainWindow, label: &str) {

@@ -1292,7 +1292,7 @@ async fn instala_un_mrpack_desde_url() {
     let url = serve_pack(&env, "pack.mrpack", zip).await;
 
     let mut events = env.core.subscribe();
-    let out = env.content.install_mrpack(&url, None).await.unwrap();
+    let out = env.content.install_modpack(&url, None).await.unwrap();
     let inst = &out.instance;
     assert_eq!(inst.name, "Mi pack");
     assert_eq!(inst.game.mc, "1.21.1");
@@ -1419,7 +1419,7 @@ async fn mrpack_con_hash_incorrecto_falla_y_limpia() {
 
     let err = env
         .content
-        .install_mrpack(path.to_str().unwrap(), None)
+        .install_modpack(path.to_str().unwrap(), None)
         .await
         .unwrap_err();
     assert!(matches!(err, crate::Error::HashMismatch { .. }), "{err:?}");
@@ -1451,7 +1451,7 @@ async fn mrpack_con_ruta_insegura_se_rechaza_sin_crear_nada() {
         std::fs::write(&path, build_zip(&[("modrinth.index.json", &index)])).unwrap();
         let err = env
             .content
-            .install_mrpack(path.to_str().unwrap(), None)
+            .install_modpack(path.to_str().unwrap(), None)
             .await
             .unwrap_err();
         assert_eq!(err.kind(), "invalid_path", "{bad}: {err:?}");
@@ -1527,7 +1527,7 @@ async fn mrpack_invalido_se_rechaza() {
     std::fs::write(&path, build_zip(&[("otra-cosa.txt", b"x")])).unwrap();
     let err = env
         .content
-        .install_mrpack(path.to_str().unwrap(), None)
+        .install_modpack(path.to_str().unwrap(), None)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("modrinth.index.json"), "{err}");
@@ -1539,7 +1539,7 @@ async fn mrpack_invalido_se_rechaza() {
     std::fs::write(&path, build_zip(&[("modrinth.index.json", &bad)])).unwrap();
     let err = env
         .content
-        .install_mrpack(path.to_str().unwrap(), Some("Nombre".into()))
+        .install_modpack(path.to_str().unwrap(), Some("Nombre".into()))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("formatVersion"), "{err}");
@@ -3406,4 +3406,5 @@ async fn un_arreglo_de_contenido_que_no_se_puede_resolver_no_deja_backup() {
 }
 
 mod indice_huerfano;
+mod origen;
 mod props;

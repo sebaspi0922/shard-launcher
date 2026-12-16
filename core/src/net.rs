@@ -2,6 +2,7 @@
 //! caché de JSON con validación (ETag / Last-Modified) para trabajar sin red.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use reqwest::{RequestBuilder, Response, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::fsutil::{now_secs, read_json, write_json};
+use crate::fsutil::{now_secs, read_json, write_json_std};
 use crate::{Error, Result};
 
 pub const USER_AGENT: &str = concat!(
@@ -57,6 +58,15 @@ pub struct Http {
     cache_dir: PathBuf,
     offline: bool,
     retry: RetryPolicy,
+    /// Escrituras de caché en curso (van en segundo plano).
+    escrituras: Arc<Escrituras>,
+}
+
+/// Cuenta de las escrituras de caché pendientes y aviso de que acabaron.
+#[derive(Debug, Default)]
+struct Escrituras {
+    en_curso: AtomicUsize,
+    acabada: tokio::sync::Notify,
 }
 
 /// El cliente y el cerrojo que serializa su construcción: sin él, varias
@@ -90,6 +100,7 @@ impl Http {
             cache_dir,
             offline,
             retry: RetryPolicy::default(),
+            escrituras: Arc::default(),
         }
     }
 
@@ -241,7 +252,7 @@ impl Http {
         {
             entry.fetched_at = now_secs();
             let value = parse(&entry.body)?;
-            let _ = write_json(&path, &entry).await;
+            self.guardar_en_segundo_plano(path, entry);
             return Ok(value);
         }
 
@@ -267,10 +278,44 @@ impl Http {
             fetched_at: now_secs(),
             body,
         };
-        if let Err(e) = write_json(&path, &entry).await {
-            tracing::warn!(%url, error = %e, "no se pudo guardar en caché");
-        }
+        self.guardar_en_segundo_plano(path, entry);
         Ok(value)
+    }
+
+    /// Guarda la entrada sin hacer esperar a quien pidió el JSON: con la
+    /// escritura atómica de siempre (temporal, `sync_all` y renombrado), pero
+    /// en un hilo bloqueante, que sigue aunque el programa acabe justo
+    /// después. Si falla, se avisa en el log y se vuelve a pedir la próxima vez.
+    fn guardar_en_segundo_plano(&self, path: PathBuf, entry: CacheEntry) {
+        let escrituras = Arc::clone(&self.escrituras);
+        escrituras.en_curso.fetch_add(1, Ordering::SeqCst);
+        tokio::task::spawn_blocking(move || {
+            let guardada = match path.parent() {
+                Some(dir) => std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e)),
+                None => Ok(()),
+            }
+            .and_then(|()| write_json_std(&path, &entry));
+            if let Err(e) = guardada {
+                tracing::warn!(url = %entry.url, error = %e, "no se pudo guardar en caché");
+            }
+            escrituras.en_curso.fetch_sub(1, Ordering::SeqCst);
+            escrituras.acabada.notify_waiters();
+        });
+    }
+
+    /// Espera a que terminen las escrituras de caché que quedaron en segundo
+    /// plano (las pruebas y quien necesite leer la caché a continuación).
+    pub async fn esperar_escrituras(&self) {
+        loop {
+            let acabada = self.escrituras.acabada.notified();
+            tokio::pin!(acabada);
+            // Se apunta antes de mirar la cuenta para no perder un aviso.
+            acabada.as_mut().enable();
+            if self.escrituras.en_curso.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            acabada.await;
+        }
     }
 
     /// Pruebas: deja `body` en la caché de `url` como recién pedido, para
@@ -284,7 +329,9 @@ impl Http {
             fetched_at: now_secs(),
             body: body.into(),
         };
-        write_json(&self.cache_path(url), &entry).await.unwrap();
+        crate::fsutil::write_json(&self.cache_path(url), &entry)
+            .await
+            .unwrap();
     }
 
     fn cache_path(&self, url: &str) -> PathBuf {
@@ -682,6 +729,8 @@ mod tests {
             .with_retry(fast());
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
+        // La caché se guarda en segundo plano: hay que esperarla para revalidar.
+        http.esperar_escrituras().await;
         // TTL cero: revalida y recibe 304.
         let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
         assert_eq!(v["a"], 1);
@@ -694,5 +743,122 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Offline { .. }));
+    }
+
+    /// Nombres de los archivos de la caché (sin temporales sueltos).
+    fn archivos(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    async fn servidor_con(cuerpo: &str) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(cuerpo))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn la_copia_guardada_en_segundo_plano_sirve_sin_red() {
+        let server = servidor_con(r#"{"a":1,"b":[1,2]}"#).await;
+        let url = format!("{}/m.json", server.uri());
+        let dir = tempfile::tempdir().unwrap();
+        // La carpeta de la caché aún no existe (primer uso de la app).
+        let cache = dir.path().join("http").join("cache");
+        let http = Http::new(cache.clone(), false).with_retry(fast());
+        let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
+        assert_eq!(v["b"][1], 2);
+        http.esperar_escrituras().await;
+
+        // Un solo archivo, sin temporales, con la entrada completa.
+        let nombres = archivos(&cache);
+        assert_eq!(nombres.len(), 1, "{nombres:?}");
+        assert!(nombres[0].ends_with(".json") && !nombres[0].starts_with('.'));
+        let entrada: CacheEntry =
+            serde_json::from_slice(&std::fs::read(cache.join(&nombres[0])).unwrap()).unwrap();
+        assert_eq!(entrada.url, url);
+        assert_eq!(entrada.body, r#"{"a":1,"b":[1,2]}"#);
+
+        // Dentro del TTL no se vuelve a pedir; sin red se sirve igual.
+        let v: serde_json::Value = http
+            .get_json_cached(&url, Duration::from_secs(300))
+            .await
+            .unwrap();
+        assert_eq!(v["b"][1], 2);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        let sin_red = Http::new(cache, true);
+        let v: serde_json::Value = sin_red.get_json_cached(&url, Duration::ZERO).await.unwrap();
+        assert_eq!(v["b"][1], 2);
+    }
+
+    #[tokio::test]
+    async fn lee_cachas_viejas_en_formato_bonito_y_compacto() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), true);
+        for (url, bonito) in [
+            ("https://x.invalid/bonito", true),
+            ("https://x.invalid/compacto", false),
+        ] {
+            let entrada = serde_json::json!({
+                "url": url, "etag": "\"v1\"", "last_modified": null,
+                "fetched_at": 1, "body": "{\"a\": 7}",
+            });
+            let texto = if bonito {
+                format!("{}\n", serde_json::to_string_pretty(&entrada).unwrap())
+            } else {
+                entrada.to_string()
+            };
+            std::fs::write(http.cache_path(url), texto).unwrap();
+            let v: serde_json::Value = http.get_json_cached(url, Duration::ZERO).await.unwrap();
+            assert_eq!(v["a"], 7, "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn peticiones_seguidas_de_la_misma_url_dejan_un_archivo_valido() {
+        let server = servidor_con(r#"{"n":42}"#).await;
+        let url = format!("{}/m.json", server.uri());
+        let dir = tempfile::tempdir().unwrap();
+        let http = Http::new(dir.path().into(), false).with_retry(fast());
+        let todas: Vec<_> = (0..8)
+            .map(|_| {
+                let (http, url) = (http.clone(), url.clone());
+                tokio::spawn(async move {
+                    http.get_json_cached::<serde_json::Value>(&url, Duration::ZERO)
+                        .await
+                })
+            })
+            .collect();
+        for t in todas {
+            assert_eq!(t.await.unwrap().unwrap()["n"], 42);
+        }
+        http.esperar_escrituras().await;
+
+        let nombres = archivos(dir.path());
+        assert_eq!(nombres.len(), 1, "{nombres:?}");
+        let entrada: CacheEntry =
+            serde_json::from_slice(&std::fs::read(dir.path().join(&nombres[0])).unwrap()).unwrap();
+        assert_eq!(entrada.body, r#"{"n":42}"#);
+    }
+
+    #[tokio::test]
+    async fn si_no_se_puede_guardar_la_cache_la_respuesta_llega_igual() {
+        let server = servidor_con(r#"{"a":1}"#).await;
+        let dir = tempfile::tempdir().unwrap();
+        // Un archivo donde debería estar la carpeta de la caché.
+        let ocupado = dir.path().join("cache");
+        std::fs::write(&ocupado, b"x").unwrap();
+        let http = Http::new(ocupado.clone(), false).with_retry(fast());
+        let url = format!("{}/m.json", server.uri());
+        let v: serde_json::Value = http.get_json_cached(&url, Duration::ZERO).await.unwrap();
+        assert_eq!(v["a"], 1);
+        http.esperar_escrituras().await;
+        assert_eq!(std::fs::read(&ocupado).unwrap(), b"x");
     }
 }

@@ -6,74 +6,33 @@
 //! Un solo `#[test]` (el backend de pruebas de Slint se inicia una vez por
 //! proceso), con hilos y tiempo real para que corra el bucle de eventos.
 
+mod comun;
+use comun::*;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use i_slint_backend_testing::{ElementHandle, ElementRoot};
+use i_slint_backend_testing::ElementHandle;
 use lcore::{Core, Options};
 use shard_ui::backend::Backend;
-use shard_ui::controller::{Actions, Controller};
+use shard_ui::controller::Controller;
 use shard_ui::doctor::{CoreDoctor, Doctor};
 use shard_ui::first_run::{CoreFirstRun, FirstRun};
 use shard_ui::settings::Settings;
 use shard_ui::settings_backend::CoreSettings;
 use shard_ui::{DoctorState, FirstRunState, LoadState, MainWindow, Route, SettingsState};
 use slint::{ComponentHandle, Model};
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::WindowEvent;
 
-struct NoActions;
-
-impl Actions for NoActions {
-    fn open_instance(&self, _: &str) {}
-    fn play(&self, _: &str) {}
-    fn new_instance(&self) {}
-    fn show_trash(&self) {}
-}
-
-/// Corre el bucle de eventos hasta que `cond` se cumpla (20 s como mucho).
+/// Como `comun::wait`, pero con 20 s de tope.
 fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let timer = slint::Timer::default();
-    let result = std::rc::Rc::new(std::cell::Cell::new(None));
-    let result_from_tick = result.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
-        if result_from_tick.get().is_some() {
-            return;
-        }
-        let ready = cond();
-        if ready || Instant::now() >= deadline {
-            result_from_tick.set(Some(ready));
-            let _ = slint::quit_event_loop();
-        }
-    });
-    // El backend de pruebas puede consumir una salida de una espera anterior.
-    // Solo termina esta espera cuando su propio temporizador da un resultado.
-    while result.get().is_none() && Instant::now() < deadline {
-        slint::run_event_loop().unwrap();
-    }
-    assert_eq!(result.get(), Some(true), "no llegó: {what}");
+    comun::wait_hasta(what, 20, cond);
 }
 
 /// Deja correr el bucle `ms` (temporizadores de guardado).
 fn pause(ms: u64) {
     let start = Instant::now();
     wait("pausa", move || start.elapsed() >= Duration::from_millis(ms));
-}
-
-fn by_label(ui: &MainWindow, label: &str) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label).next().unwrap_or_else(|| panic!("no hay «{label}»"))
-}
-
-fn by_id(ui: &MainWindow, id: &str) -> Vec<ElementHandle> {
-    let id = id.to_owned();
-    ui.root_element()
-        .query_descendants()
-        .match_predicate(move |e| e.accessible_id().as_deref() == Some(id.as_str()))
-        .find_all()
-}
-
-fn click(e: &ElementHandle) {
-    e.mock_single_click(PointerEventButton::Left);
 }
 
 #[test]

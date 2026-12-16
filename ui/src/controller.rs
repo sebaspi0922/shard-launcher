@@ -441,17 +441,42 @@ impl Controller {
         let timers = self.model.borrow_mut().launches.on_event(e);
         self.timers(timers);
         let crash_changed = self.crashes.borrow_mut().on_event(e);
-        if let Event::Progress { stage, done, total, .. } = e
-            && stage == "update"
-            && *total > 0
-        {
-            self.update_progress.set((*done as f32 / *total as f32).min(1.0));
+        if self.update_progress_from(e) {
             self.refresh_notices();
         }
         if crash_changed {
             self.refresh_notices();
         }
         self.refresh();
+    }
+
+    /// Una tanda de eventos `Progress` ya en el hilo de la UI: el estado de
+    /// cada uno, como si hubieran llegado uno a uno, y un solo repintado al
+    /// final (un `Progress` no cambia los avisos de cierre inesperado).
+    pub fn on_progress(&self, events: &[Event]) {
+        let mut update = false;
+        for e in events {
+            let timers = self.model.borrow_mut().launches.on_event(e);
+            self.timers(timers);
+            update |= self.update_progress_from(e);
+        }
+        if update {
+            self.refresh_notices();
+        }
+        self.refresh();
+    }
+
+    /// Guarda el progreso de la actualización de la app si `e` es suyo (etapa
+    /// `update`). `true` si lo era.
+    fn update_progress_from(&self, e: &Event) -> bool {
+        if let Event::Progress { stage, done, total, .. } = e
+            && stage == "update"
+            && *total > 0
+        {
+            self.update_progress.set((*done as f32 / *total as f32).min(1.0));
+            return true;
+        }
+        false
     }
 
     pub fn lang(&self) -> String {
