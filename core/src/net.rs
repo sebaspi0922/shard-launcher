@@ -16,7 +16,7 @@ use crate::{Error, Result};
 pub const USER_AGENT: &str = concat!(
     "Shard/",
     env!("CARGO_PKG_VERSION"),
-    " (personal Minecraft launcher)"
+    " (fast, open-source Minecraft launcher)"
 );
 
 #[derive(Debug, Clone)]

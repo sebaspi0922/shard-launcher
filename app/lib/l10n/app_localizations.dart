@@ -1361,7 +1361,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAboutBody.
   ///
   /// In es, this message translates to:
-  /// **'Launcher de Minecraft para uso personal. Núcleo {version}.'**
+  /// **'Launcher de Minecraft rápido y de código abierto. Núcleo {version}.'**
   String settingsAboutBody(Object version);
 
   /// No description provided for @settingsDataDir.
