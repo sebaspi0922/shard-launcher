@@ -388,7 +388,36 @@ fn build_client(offline: bool) -> reqwest::Result<reqwest::Client> {
             .tls_certs_only(Vec::new())
             .build();
     }
-    builder.build()
+    builder.redirect(politica_redirecciones()).build()
+}
+
+/// Como mucho tantas redirecciones seguidas por petición (las de reqwest).
+const MAX_REDIRECCIONES: usize = 10;
+
+/// Si se sigue una redirección a `siguiente`; `previas` son las URLs ya
+/// pedidas, la inicial incluida. Nunca de https a otro esquema: la regla
+/// «solo https» mira la URL inicial y un 302 a http se la saltaría. Cambiar
+/// de host sí se permite (GitHub redirige a objects.githubusercontent.com).
+pub(crate) fn redireccion_permitida(previas: &[reqwest::Url], siguiente: &reqwest::Url) -> bool {
+    let saltos = previas.len().saturating_sub(1);
+    let bajada = siguiente.scheme() != "https" && previas.iter().any(|u| u.scheme() == "https");
+    saltos < MAX_REDIRECCIONES && !bajada
+}
+
+/// Sigue las redirecciones que permite `redireccion_permitida`; las demás
+/// son un error (con `stop()` el 302 llegaría como si fuera la respuesta).
+fn politica_redirecciones() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|intento| {
+        if redireccion_permitida(intento.previous(), intento.url()) {
+            return intento.follow();
+        }
+        let motivo = if intento.previous().len() > MAX_REDIRECCIONES {
+            format!("más de {MAX_REDIRECCIONES} redirecciones seguidas")
+        } else {
+            format!("redirige de https a {}, que no es https", intento.url())
+        };
+        intento.error(motivo)
+    })
 }
 
 /// Resolutor de nombres que siempre falla (modo `--offline`).
@@ -400,10 +429,13 @@ impl reqwest::dns::Resolve for SinRed {
     }
 }
 
-/// Errores que fallarían igual al repetir: TLS, certificados o el propio
-/// cliente (sin certificados del sistema no se puede crear).
+/// Errores que fallarían igual al repetir: TLS, certificados, el propio
+/// cliente (sin certificados del sistema no se puede crear) o una
+/// redirección rechazada.
 pub(crate) fn is_permanent(e: &reqwest::Error) -> bool {
-    e.is_builder() || crate::error::classify_net(e).is_some_and(|c| c.is_permanent())
+    e.is_builder()
+        || e.is_redirect()
+        || crate::error::classify_net(e).is_some_and(|c| c.is_permanent())
 }
 
 fn is_retryable_error(e: &reqwest::Error) -> bool {
