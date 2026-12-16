@@ -25,10 +25,11 @@ const MAX_NESTED_BYTES: u64 = 256 << 20;
 /// Bytes de archivos de metadatos que se leen en total de los jars anidados
 /// (256 jars con 6 archivos de 1 MiB cada uno se parsearían durante minutos).
 const MAX_NESTED_TEXT: u64 = 16 << 20;
-/// Registros del directorio central que se leen en total de los jars
-/// anidados. El crate zip guarda cada registro (unos 200 bytes) antes de
-/// quitar los repetidos, y un anidado comprimido de pocos KB puede declarar
-/// millones (zip64).
+/// Registros del directorio central que el crate zip guarda a la vez, sumados
+/// en todos los jars anidados (acota la memoria, no los registros que lee:
+/// el crate vuelve a leerlos con cada fin de directorio que prueba). Guarda
+/// cada registro (unos 200 bytes) antes de quitar los repetidos, y un
+/// anidado comprimido de pocos KB puede declarar millones (zip64).
 const MAX_NESTED_ENTRIES: u64 = 1 << 18;
 /// Bytes que ocupan como mucho los mods que salen de un jar, anidados
 /// incluidos (texto y estructuras, ver [`Budget::cobrar`]). Los metadatos se

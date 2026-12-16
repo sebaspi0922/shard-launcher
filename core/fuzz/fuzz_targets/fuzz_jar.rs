@@ -18,16 +18,17 @@
 //! `MAX_NESTED_TEXT` y `MAX_NESTED_ENTRIES`) no se ven en lo que sale: los
 //! prueban los tests de `doctor::metadata::props_topes`. `-timeout=10` y
 //! `-rss_limit_mb=1024` paran la entrada lenta o que gasta mucha memoria, pero
-//! que una pasada no los dispare no demuestra que ninguna entrada los pase: lo
-//! que acota el tiempo y la memoria son esos topes, no un número de segundos.
-//! El jar exterior no tiene tope de registros: el crate zip rechaza un fin de
-//! directorio que declara más de los que caben antes de él (46 bytes cada
-//! uno), así que lo que gasta al abrirlo crece con su tamaño en disco, sin
-//! descomprimir nada (un jar de 47 MB con un millón de registros: 210 MB de
-//! RSS en este binario, con sanitizer). El caso de los registros
-//! repetidos en un anidado (2,3 KB con doble deflate, más de 1 GiB al
-//! abrirlo sin `MAX_NESTED_ENTRIES`) lo arma `con_registros_repetidos` en
-//! `props_topes`; el generador de abajo no lo arma.
+//! que una pasada no los dispare no demuestra que ninguna entrada los pase.
+//! Los topes no acotan todo el tiempo: si falla la lectura del directorio
+//! central, el crate zip vuelve a probar con cada fin de directorio
+//! anterior, así que R registros y K fines de directorio cuestan K × R
+//! lecturas de registro, cuadrático en el tamaño, en el jar exterior y en
+//! los anidados (`MAX_NESTED_ENTRIES` acota los registros guardados a la
+//! vez, no los leídos). Ya pasaba en main y queda pendiente (PR #210). El
+//! caso de los registros repetidos en un anidado (2,3 KB con doble deflate,
+//! más de 1 GiB al abrirlo sin `MAX_NESTED_ENTRIES`) lo arma
+//! `con_registros_repetidos` en `props_topes`; el generador de abajo no lo
+//! arma.
 //!
 //! La entrada que empieza por `PK` se lee tal cual como zip (sirven de
 //! semilla los jars de `core/tests/doctor_corpus`); el resto arma un jar con
