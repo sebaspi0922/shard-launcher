@@ -14,6 +14,7 @@ pub(super) fn host(os: Os, dir: &std::path::Path) -> Host {
         os,
         path: Some(dir.join("bin").into_os_string()),
         home: Some(dir.join("home")),
+        appdata: Some(dir.join("appdata")),
         data: dir.join("bedrock"),
     }
 }
@@ -158,4 +159,99 @@ async fn crear_una_instancia_bedrock() {
     // Y se lee igual de disco.
     let leida = core.get_instance(&i.id).await.unwrap();
     assert_eq!(leida.game, i.game);
+}
+
+/// Un programa falso en `bin/`: un script de shell que hace lo que diga `body`.
+#[cfg(unix)]
+pub(super) fn fake(dir: &std::path::Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let p = bin.join(name);
+    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn instancia(engine: EngineId, mc: &str) -> Instance {
+    let json = serde_json::json!({
+        "schema": 1, "id": "roca", "name": "Roca", "created_at": 0,
+        "game": {"mc": mc, "loader": "bedrock", "loader_version": engine.as_str()},
+    });
+    serde_json::from_value(json).unwrap()
+}
+
+/// `Get-AppxPackage` simulado: contesta la versión de los paquetes de `instalados`.
+#[cfg(unix)]
+fn powershell(dir: &std::path::Path, instalados: &[(&str, &str)]) {
+    let casos: String = instalados
+        .iter()
+        .map(|(p, v)| format!("  *\"-Name {p} \"*) echo {v};;\n"))
+        .collect();
+    fake(dir, "powershell", &format!("case \"$*\" in\n{casos}esac"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn store_detecta_el_paquete_y_su_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Windows, dir.path());
+    // Sin PowerShell, o sin el paquete, no está.
+    assert_eq!(windows_store::detect(&h).await, None);
+    powershell(dir.path(), &[]);
+    assert_eq!(windows_store::detect(&h).await, None);
+    powershell(dir.path(), &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0")]);
+    let d = windows_store::detect(&h).await.unwrap();
+    assert_eq!(
+        d.path,
+        std::path::PathBuf::from(windows_store::PREVIEW_FAMILY)
+    );
+    powershell(
+        dir.path(),
+        &[
+            (windows_store::PACKAGE, "1.21.13004.0"),
+            (windows_store::PREVIEW_PACKAGE, "1.27.2.0"),
+        ],
+    );
+    let d = windows_store::detect(&h).await.unwrap();
+    assert_eq!(
+        (d.version.as_deref(), d.via),
+        (Some("1.21.13004.0"), Via::Store)
+    );
+    let s = engines_with(&h).await;
+    assert!(s[0].available && s[0].detected.is_some());
+}
+
+#[test]
+fn store_abre_minecraft_o_su_appid() {
+    let Launch::Handoff(Handoff::Uri(list)) =
+        windows_store::launch(&instancia(EngineId::WindowsStore, LATEST))
+    else {
+        panic!("la Store es una entrega");
+    };
+    assert_eq!(
+        list,
+        [
+            "minecraft:",
+            "shell:AppsFolder\\Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game"
+        ]
+    );
+    let Launch::Handoff(Handoff::Uri(list)) =
+        windows_store::launch(&instancia(EngineId::WindowsStore, PREVIEW))
+    else {
+        panic!("la Store es una entrega");
+    };
+    assert_eq!(list[0], "minecraft-preview:");
+}
+
+#[test]
+fn store_mundos_en_appdata() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Windows, dir.path());
+    let i = instancia(EngineId::WindowsStore, LATEST);
+    assert_eq!(windows_store::worlds_dir(&h, &i), None, "solo si existe");
+    let w = dir.path().join("appdata/Minecraft Bedrock");
+    std::fs::create_dir_all(&w).unwrap();
+    assert_eq!(windows_store::worlds_dir(&h, &i), Some(w));
+    let p = instancia(EngineId::WindowsStore, PREVIEW);
+    assert_eq!(windows_store::worlds_dir(&h, &p), None);
 }

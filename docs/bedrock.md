@@ -49,6 +49,21 @@ para abrirla.
 Si la versión detectada de un motor es de otra serie mayor que la probada, Shard
 avisa (`version_warning`) y deja intentar igual.
 
+## Windows: Microsoft Store
+
+- **Detectar**: `Get-AppxPackage -Name Microsoft.MinecraftUWP` (Preview:
+  `Microsoft.MinecraftWindowsBeta`) con PowerShell, que da también la versión del
+  paquete. Sin el paquete, el selector ofrece «Instalar», que abre la ficha de la
+  Store (`ms-windows-store://pdp/?productid=9NBLGGH2JHXJ`).
+- **Abrir** (entrega): `ShellExecuteW("minecraft:")` (`minecraft-preview:` en una
+  instancia `preview`). Si Windows no lo acepta, prueba
+  `shell:AppsFolder\Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game`.
+- **Mundos**: `%APPDATA%\Minecraft Bedrock` (Preview: `Minecraft Bedrock Preview`),
+  con una carpeta por cuenta en `Users\`.
+- **Versión**: la de la Store. Elegir otra pide sideload y modo desarrollador: no se hace.
+- **Sin verificar en un Windows real** (falta probarlo): el AppId `Game`, que
+  `minecraft-preview:` abra Preview y el id de producto de la Store.
+
 ## CLI y MCP
 
 ```

@@ -13,6 +13,7 @@
 pub mod host;
 #[cfg(test)]
 mod tests;
+pub mod windows_store;
 
 use std::path::PathBuf;
 
@@ -251,8 +252,8 @@ pub enum Launch {
 /// Lo que se abre en una entrega.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handoff {
-    /// Un URI (`minecraft:`) con el programa que el sistema tenga registrado.
-    Uri(String),
+    /// URIs (`minecraft:`) que se prueban en orden hasta que el sistema acepta uno.
+    Uri(Vec<String>),
     /// Una app de macOS por su bundle id (`open -b`).
     Bundle(String),
     /// Una app o un programa concreto (`open -a` en macOS; directo en los demás).
@@ -262,7 +263,7 @@ pub enum Handoff {
 impl std::fmt::Display for Handoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Handoff::Uri(u) => f.write_str(u),
+            Handoff::Uri(u) => f.write_str(&u.join(" o ")),
             Handoff::Bundle(b) => write!(f, "open -b {b}"),
             Handoff::App(p) => write!(f, "{}", p.display()),
         }
