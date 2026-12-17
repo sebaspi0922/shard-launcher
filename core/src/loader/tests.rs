@@ -706,6 +706,8 @@ mod loader_fijo {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::super::fabric::{Flavor, base_de_prueba};
+    use crate::launch::LaunchOptions;
+    use crate::testutil::sha1_hex;
 
     const MC: &str = "1.21.1";
 
@@ -738,13 +740,77 @@ mod loader_fijo {
     /// Sale una estable nueva: la lista en caché caduca (como pasada media hora).
     async fn sale_una_estable_nueva(core: &Core, server: &MockServer, flavor: Flavor) {
         let _ = std::fs::remove_dir_all(core.paths().http_cache_dir());
+        manifiesto_de_mojang(core).await;
         manifiesto(server, flavor, &["0.17.0", "0.16.10"]).await;
     }
 
-    /// Lo que hace el lanzamiento con el loader (`prepare_launch`): el id de versión que se lanzaría.
+    /// Manifiesto de Mojang en la caché, con `MC` sin SHA-1: vale el JSON local.
+    async fn manifiesto_de_mojang(core: &Core) {
+        let body = serde_json::json!({
+            "latest": {"release": MC, "snapshot": MC},
+            "versions": [{"id": MC, "type": "release", "url": "http://sin-red.invalid/v.json"}],
+        });
+        core.http()
+            .seed_cache(crate::meta::MANIFEST_URL, &body.to_string())
+            .await;
+    }
+
+    /// Lo necesario para lanzar sin red: `MC` vanilla falsa ya instalada (jar e índice de
+    /// assets vacío) y una cuenta offline.
+    async fn vanilla_falsa(core: &Core) {
+        let escribir = |ruta: std::path::PathBuf, datos: &[u8]| {
+            std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+            std::fs::write(ruta, datos).unwrap();
+        };
+        let paths = core.paths();
+        let jar = b"cliente";
+        let indice = br#"{"objects":{}}"#;
+        escribir(paths.assets_dir().join("indexes/vacio.json"), indice);
+        escribir(paths.versions_dir().join(format!("{MC}/{MC}.jar")), jar);
+        let version = serde_json::json!({
+            "id": MC,
+            "mainClass": "net.minecraft.client.main.Main",
+            "minecraftArguments": "--username ${auth_player_name} --version ${version_name}",
+            "downloads": {"client": {
+                "url": "http://sin-red.invalid/c.jar", "sha1": sha1_hex(jar), "size": jar.len(),
+            }},
+            "assetIndex": {
+                "id": "vacio", "url": "http://sin-red.invalid/vacio.json",
+                "sha1": sha1_hex(indice), "size": indice.len(),
+            },
+            "libraries": [],
+        });
+        escribir(
+            paths.versions_dir().join(format!("{MC}/{MC}.json")),
+            &serde_json::to_vec(&version).unwrap(),
+        );
+        manifiesto_de_mojang(core).await;
+        core.add_offline_account("Steve").await.unwrap();
+    }
+
+    /// Instancia nueva con un Java de mentira (no se ejecuta).
+    async fn crear(core: &Core, nombre: &str, game: GameVersion) -> String {
+        let i = core
+            .create_instance(NewInstance {
+                name: nombre.into(),
+                game,
+            })
+            .await
+            .unwrap();
+        core.update_instance(&i.id, |i| i.java.path = Some("java-de-prueba".into()))
+            .await
+            .unwrap();
+        i.id
+    }
+
+    /// Prepara el lanzamiento de verdad (`prepare_launch`): el id de versión que se lanzaría.
     async fn lanzar(core: &Core, id: &str) -> String {
-        let mut instance = core.get_instance(id).await.unwrap();
-        core.prepare_instance_loader(&mut instance).await.unwrap()
+        let (_, cmd) = core
+            .prepare_launch(id, &LaunchOptions::default())
+            .await
+            .unwrap();
+        let n = cmd.args.iter().position(|a| a == "--version").unwrap();
+        cmd.args[n + 1].clone()
     }
 
     async fn guardada(core: &Core, id: &str) -> Option<String> {
@@ -766,17 +832,18 @@ mod loader_fijo {
             manifiesto(&server, flavor, &["0.16.10"]).await;
             let dir = tempfile::tempdir().unwrap();
             let core = abrir_con_red(dir.path()).await;
-            let i = core
-                .create_instance(NewInstance {
-                    name: "Fijo".into(),
-                    game: GameVersion {
-                        mc: MC.into(),
-                        loader: kind(flavor),
-                        loader_version: None,
-                    },
-                })
-                .await
-                .unwrap();
+            vanilla_falsa(&core).await;
+            let id = crear(
+                &core,
+                "Fijo",
+                GameVersion {
+                    mc: MC.into(),
+                    loader: kind(flavor),
+                    loader_version: None,
+                },
+            )
+            .await;
+            let i = core.get_instance(&id).await.unwrap();
             assert_eq!(lanzar(&core, &i.id).await, flavor.version_id(MC, "0.16.10"));
             assert_eq!(
                 guardada(&core, &i.id).await.as_deref(),
@@ -877,13 +944,9 @@ mod loader_fijo {
         manifiesto(&server, Flavor::Fabric, &["0.16.10"]).await;
         let dir = tempfile::tempdir().unwrap();
         let core = abrir_con_red(dir.path()).await;
-        let i = core
-            .create_instance(NewInstance {
-                name: "Vieja".into(),
-                game: juego(MC, LoaderKind::Fabric, "0.16.10"),
-            })
-            .await
-            .unwrap();
+        vanilla_falsa(&core).await;
+        let id = crear(&core, "Vieja", juego(MC, LoaderKind::Fabric, "0.16.10")).await;
+        let i = core.get_instance(&id).await.unwrap();
         // Como la escribió una Shard anterior: `game` sin `loader_version`.
         let json = core.instance_dir(&i.id).unwrap().join("instance.json");
         let mut v: serde_json::Value =
