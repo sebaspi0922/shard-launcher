@@ -10,6 +10,7 @@
 //! - **Proceso propio**: Shard ve el PID, el log y el código de salida.
 //! - **Entrega**: Shard abre el juego (URI o app) y deja de seguirlo.
 
+pub mod bol;
 pub mod host;
 #[cfg(test)]
 mod tests;
@@ -135,8 +136,8 @@ impl EngineId {
             EngineId::WindowsStore => InstallHint::Store {
                 uri: format!("ms-windows-store://pdp/?productid={STORE_PRODUCT_ID}"),
             },
-            EngineId::BedrockOnLinux => InstallHint::Page {
-                url: "https://github.com/Wyze3306/BedrockOnLinux#installation".into(),
+            EngineId::BedrockOnLinux => InstallHint::Verified {
+                url: "https://github.com/Wyze3306/BedrockOnLinux/releases/latest".into(),
             },
             EngineId::Blockintosh => InstallHint::Page {
                 url: "https://blockintosh.multision.dev".into(),
@@ -243,8 +244,13 @@ pub struct GameBuild {
 /// Cómo abrir una instancia.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Launch {
-    /// Proceso propio: Shard lo sigue como a Java.
-    Process { program: PathBuf, args: Vec<String> },
+    /// Proceso propio: Shard lo sigue como a Java. `setup` son los argumentos (del mismo
+    /// programa) que se ejecutan antes y tienen que terminar bien: dejar elegida la build.
+    Process {
+        program: PathBuf,
+        args: Vec<String>,
+        setup: Option<Vec<String>>,
+    },
     /// Entrega: Shard lo abre y deja de seguirlo.
     Handoff(Handoff),
 }
@@ -380,7 +386,100 @@ impl Core {
         let host = self.bedrock_host();
         let engine = engine_of(&instance.game)?;
         let detected = installed(engine, &host).await?;
-        host::launch(engine, &host, &detected, instance)
+        host::launch(engine, &host, &detected, instance).await
+    }
+
+    /// Instala un motor que Shard sabe descargar y comprobar (`InstallHint::Verified`).
+    /// Devuelve el motor ya detectado.
+    pub async fn install_bedrock_engine(&self, engine: EngineId) -> Result<Detected> {
+        self.install_bedrock_engine_from(engine, None).await
+    }
+
+    /// Como [`Self::install_bedrock_engine`], con otra URL de la release (tests).
+    pub(crate) async fn install_bedrock_engine_from(
+        &self,
+        engine: EngineId,
+        url: Option<&str>,
+    ) -> Result<Detected> {
+        let host = self.bedrock_host();
+        if !engine.available_on(host.os) {
+            return Err(Error::InvalidInput(format!(
+                "{engine} no funciona en este sistema"
+            )));
+        }
+        match engine {
+            EngineId::BedrockOnLinux => {
+                self.install_bol(&host, url.unwrap_or(bol::LATEST_RELEASE_URL))
+                    .await?
+            }
+            other => {
+                return Err(Error::InvalidInput(format!(
+                    "Shard no instala {other}: {}",
+                    match other.install_hint() {
+                        InstallHint::Store { uri } => uri,
+                        InstallHint::Page { url } | InstallHint::Verified { url } => url,
+                    }
+                )));
+            }
+        }
+        host::detect(engine, &host).await.ok_or_else(|| {
+            Error::InvalidInput(format!("{engine} se instaló pero no contesta a --version"))
+        })
+    }
+
+    /// Baja el AppImage de la release estable y lo comprueba contra su `SHA256SUMS`, que no
+    /// va firmado: la confianza es la de HTTPS de GitHub, como la primera descarga de
+    /// cualquiera. Después el AppImage se actualiza solo.
+    async fn install_bol(&self, host: &Host, release_url: &str) -> Result<()> {
+        use crate::events::{Event, ProgressUnit, TaskGuard};
+        let release: bol::Release = self.http().get_json(release_url).await?;
+        let (appimage, sums) = bol::pick(&release).ok_or_else(|| {
+            Error::VersionNotFound(format!(
+                "BedrockOnLinux {} sin AppImage o sin SHA256SUMS",
+                release.tag_name
+            ))
+        })?;
+        let sums_text = {
+            let resp = self
+                .http()
+                .send(|c| c.get(&sums.browser_download_url))
+                .await?;
+            crate::net::leer_texto(crate::net::check_status(resp)?).await?
+        };
+        let sha256 =
+            bol::sum_of(&sums_text, &appimage.name).ok_or_else(|| Error::SignatureInvalid {
+                what: format!("{} (no está en {})", appimage.name, sums.name),
+            })?;
+        let dest = host.data.join(bol::APPIMAGE);
+        let task_id = crate::install::next_task_id();
+        let tarea = TaskGuard::new(&self.inner.events, task_id);
+        let events = self.inner.events.clone();
+        let result = async {
+            crate::download::download_sha256(
+                self.http(),
+                &crate::download::Sha256File {
+                    url: &appimage.browser_download_url,
+                    sha256: &sha256,
+                    size: (appimage.size > 0).then_some(appimage.size),
+                },
+                &dest,
+                |done, total| {
+                    events.emit(Event::Progress {
+                        task_id,
+                        owner: None,
+                        stage: "bedrock_engine_download".into(),
+                        done,
+                        total,
+                        unit: ProgressUnit::Bytes,
+                    })
+                },
+            )
+            .await?;
+            bol::make_executable(&dest)
+        }
+        .await;
+        tarea.finish(&result);
+        result
     }
 
     /// Carpeta de los mundos de la instancia, si el motor la tiene en un sitio conocido.

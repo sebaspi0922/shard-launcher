@@ -1,0 +1,17 @@
+Minecraft for Windows  (--mc release)
+    1.26.71.1     
+    1.26.70.3     
+    1.26.65.1     
+    1.26.63.1     
+    1.26.62.1     
+Minecraft Preview for Windows  (--mc preview)
+    1.27.0.22     
+    1.27.0.20     
+    1.26.70.26    
+    1.26.70.24    
+Minecraft Dungeons  (--mc dungeons)
+    latest from the Microsoft Store
+Minecraft Dungeons II  (--mc dungeons2)
+    latest from the Microsoft Store
+    0.13.0.0      
+info   Builds are downloaded from Microsoft's own CDN with your account, which must own Minecraft. Minecraft Education comes from Windows Update and asks for a school or work account when it starts.

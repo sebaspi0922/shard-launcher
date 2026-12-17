@@ -1557,5 +1557,6 @@
   "bedrockHowTo": "Cómo instalar",
   "bedrockAndroidWarning": "Va atrasada respecto a la versión actual: puede que no entres a Realms ni a servidores actualizados.",
   "bedrockWorldsAt": "Los mundos están en {path}",
-  "bedrockWorldsEngine": "Los mundos los guarda el motor ({engine})."
+  "bedrockWorldsEngine": "Los mundos los guarda el motor ({engine}).",
+  "bedrockInstalling": "Instalando y comprobando…"
 }

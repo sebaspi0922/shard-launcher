@@ -188,6 +188,8 @@ pub struct Picker {
     /// Motor de Bedrock elegido.
     pub engine: Option<String>,
     engines: Option<Load<Vec<Engine>>>,
+    /// Motor que se está instalando (no se puede pulsar otra vez).
+    pub installing: Option<String>,
 }
 
 impl Picker {
@@ -202,6 +204,7 @@ impl Picker {
             loader_versions: HashMap::new(),
             engine: None,
             engines: None,
+            installing: None,
         }
     }
 
@@ -507,13 +510,15 @@ impl Picker {
             .unwrap_or_default()
             .iter()
             .map(|e| {
+                let installing = self.installing.as_deref() == Some(e.id.as_str());
                 let status = match (e.available, e.installed, &e.version) {
+                    _ if installing => t("bedrockInstalling"),
                     (false, _, _) => t("bedrockUnavailable"),
                     (true, true, Some(v)) => t("bedrockInstalled").replace("{version}", v),
                     (true, true, None) => t("bedrockInstalledNoVersion"),
                     (true, false, _) => t("bedrockNotInstalled"),
                 };
-                let action = match (&e.install, e.available && !e.installed) {
+                let action = match (&e.install, e.available && !e.installed && !installing) {
                     (_, false) => String::new(),
                     (EngineInstall::Page(_), true) => t("bedrockHowTo"),
                     (_, true) => t("bedrockInstall"),
@@ -802,6 +807,16 @@ impl CreateInstance {
         self.update(|s| s.picker.set_engines(r));
     }
 
+    /// Terminó «Instalar» de un motor: si falló, el error queda en el diálogo.
+    pub fn engine_installed(&self, r: Result<(), Failure>) {
+        self.update(|s| {
+            s.picker.installing = None;
+            if let Err(f) = r {
+                s.error = Some(f);
+            }
+        });
+    }
+
     /// Botón de un motor que no está.
     fn engine_action(&self, id: &str) {
         let engine = self.session.borrow().as_ref().and_then(|s| {
@@ -810,6 +825,9 @@ impl CreateInstance {
                 .and_then(|l| l.iter().find(|e| e.id == id).cloned())
         });
         if let Some(e) = engine {
+            if e.install == EngineInstall::Verified {
+                self.update(|s| s.picker.installing = Some(e.id.clone()));
+            }
             self.actions.engine_action(&e);
         }
     }
@@ -967,7 +985,26 @@ impl CreateActions for CoreCreate {
     fn engine_action(&self, engine: &Engine) {
         let url = match &engine.install {
             EngineInstall::Store(u) | EngineInstall::Page(u) => u.clone(),
-            EngineInstall::Verified => return,
+            EngineInstall::Verified => {
+                let Ok(id) = lcore::bedrock::EngineId::parse_or_err(&engine.id) else {
+                    return;
+                };
+                let core = self.0.core.clone();
+                self.0.rt.spawn(async move {
+                    let r = core.install_bedrock_engine(id).await.map(|_| ());
+                    let list: Vec<Engine> = core
+                        .bedrock_engines()
+                        .await
+                        .into_iter()
+                        .map(Engine::from)
+                        .collect();
+                    post(move |c| {
+                        c.engine_installed(r.map_err(|e| Failure::new(&c.lang(), &e)));
+                        c.engines_loaded(Ok(list));
+                    });
+                });
+                return;
+            }
         };
         if let Err(e) = webbrowser::open(&url) {
             tracing::warn!(url, error = %e, "no se pudo abrir el enlace");

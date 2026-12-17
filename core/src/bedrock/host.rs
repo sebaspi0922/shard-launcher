@@ -6,7 +6,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{Detected, EngineId, GameBuild, Handoff, InstallHint, Launch, windows_store};
+use super::{
+    Channel, Detected, EngineId, GameBuild, Handoff, InstallHint, LATEST, Launch, PREVIEW, bol,
+    windows_store,
+};
 use crate::instance::Instance;
 use crate::{Error, Result};
 
@@ -42,6 +45,8 @@ pub struct Host {
     /// `PATH` donde se buscan los ejecutables.
     pub path: Option<OsString>,
     pub home: Option<PathBuf>,
+    /// `$XDG_DATA_HOME` (Linux); `None` = `~/.local/share`.
+    pub xdg_data_home: Option<PathBuf>,
     /// `%APPDATA%` (Windows).
     pub appdata: Option<PathBuf>,
     /// `<datos de Shard>/bedrock`: lo que instala Shard.
@@ -55,6 +60,9 @@ impl Host {
             path: std::env::var_os("PATH"),
             home: std::env::var_os("HOME")
                 .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from),
+            xdg_data_home: std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             appdata: std::env::var_os("APPDATA").map(PathBuf::from),
             data,
@@ -81,9 +89,6 @@ impl Host {
         cmd.args(args)
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
-        if let Some(p) = &self.path {
-            cmd.env("PATH", p);
-        }
         let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
             .await
             .ok()?
@@ -113,7 +118,8 @@ fn is_executable(p: &Path) -> bool {
 pub(crate) async fn detect(engine: EngineId, host: &Host) -> Option<Detected> {
     match engine {
         EngineId::WindowsStore => windows_store::detect(host).await,
-        EngineId::BedrockOnLinux | EngineId::Blockintosh | EngineId::Mcpelauncher => None,
+        EngineId::BedrockOnLinux => bol::detect(host).await,
+        EngineId::Blockintosh | EngineId::Mcpelauncher => None,
     }
 }
 
@@ -123,10 +129,12 @@ pub(crate) async fn versions(
     host: &Host,
     detected: &Detected,
 ) -> Result<Vec<GameBuild>> {
-    let _ = (host, detected);
-    Err(Error::InvalidInput(format!(
-        "{engine} no deja elegir la versión desde Shard"
-    )))
+    match engine {
+        EngineId::BedrockOnLinux => bol::versions(host, detected).await,
+        _ => Err(Error::InvalidInput(format!(
+            "{engine} no deja elegir la versión desde Shard"
+        ))),
+    }
 }
 
 /// Cómo instalar el motor.
@@ -136,18 +144,31 @@ pub(crate) fn install_hint(engine: EngineId, host: &Host) -> InstallHint {
 }
 
 /// Lanzamiento de la instancia con el motor ya detectado.
-pub(crate) fn launch(
+pub(crate) async fn launch(
     engine: EngineId,
     host: &Host,
     detected: &Detected,
     instance: &Instance,
 ) -> Result<Launch> {
-    let _ = (host, detected);
     match engine {
         EngineId::WindowsStore => Ok(windows_store::launch(instance)),
-        EngineId::BedrockOnLinux | EngineId::Blockintosh | EngineId::Mcpelauncher => Err(
-            Error::InvalidInput(format!("Shard todavía no sabe abrir {engine}")),
-        ),
+        EngineId::BedrockOnLinux => {
+            // Una build concreta: su canal sale de la lista del motor (release si no está).
+            let mc = instance.game.mc.as_str();
+            let channel = if mc == LATEST || mc == PREVIEW {
+                Channel::Release
+            } else {
+                bol::versions(host, detected)
+                    .await
+                    .ok()
+                    .and_then(|l| l.into_iter().find(|b| b.id == mc).map(|b| b.channel))
+                    .unwrap_or(Channel::Release)
+            };
+            Ok(bol::launch(host, detected, instance, channel))
+        }
+        EngineId::Blockintosh | EngineId::Mcpelauncher => Err(Error::InvalidInput(format!(
+            "Shard todavía no sabe abrir {engine}"
+        ))),
     }
 }
 
@@ -158,10 +179,10 @@ pub(crate) fn worlds_dir(
     detected: Option<&Detected>,
     instance: &Instance,
 ) -> Option<PathBuf> {
-    let _ = detected;
     match engine {
         EngineId::WindowsStore => windows_store::worlds_dir(host, instance),
-        EngineId::BedrockOnLinux | EngineId::Blockintosh | EngineId::Mcpelauncher => None,
+        EngineId::BedrockOnLinux => bol::worlds_dir(host, detected),
+        EngineId::Blockintosh | EngineId::Mcpelauncher => None,
     }
 }
 

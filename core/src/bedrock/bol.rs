@@ -1,0 +1,238 @@
+//! BedrockOnLinux (github.com/Wyze3306/BedrockOnLinux, MIT): el port de la versión de
+//! Windows para Linux. Contrato probado con la 3.0.2:
+//!
+//! - `--version` → `BedrockOnLinux 3.0.2`.
+//! - `versions --beta` → por edición una cabecera `Nombre  (--mc <id>)` y una línea por build
+//!   (`    1.26.71.1     installed`).
+//! - `play` abre el juego (proceso propio); `setup --mc <release|preview> [--version B]`
+//!   instala una build y la deja elegida.
+//!
+//! Shard nunca llama a `inject`, `betterrtx` ni a nada de LeviLamina.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::host::Host;
+use super::{Channel, Detected, GameBuild, LATEST, Launch, PREVIEW, Via};
+use crate::instance::Instance;
+use crate::{Error, Result};
+
+pub const EXE: &str = "bedrock-on-linux";
+pub const FLATPAK_ID: &str = "io.github.wyze3306.BedrockOnLinux";
+/// Releases estables (la API de GitHub da la última que no es prerelease).
+pub const LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/Wyze3306/BedrockOnLinux/releases/latest";
+/// Donde Shard deja el AppImage que instala (dentro de `bedrock/`).
+pub const APPIMAGE: &str = "engines/bol/BedrockOnLinux.AppImage";
+
+/// `BedrockOnLinux 3.0.2` → `3.0.2`.
+pub fn parse_version(out: &str) -> Option<String> {
+    let line = out.lines().find(|l| !l.trim().is_empty())?;
+    let v = line.trim().rsplit(' ').next()?;
+    v.starts_with(|c: char| c.is_ascii_digit())
+        .then(|| v.to_owned())
+}
+
+/// Versión de `flatpak info <id>` (`Version: 3.0.2`, también traducido: `Versión: …`).
+pub fn parse_flatpak_version(out: &str) -> Option<String> {
+    out.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        let k = k.trim().to_lowercase();
+        (k == "version" || k == "versión").then(|| v.trim().to_owned())
+    })
+}
+
+/// Builds de `versions --beta`: solo las ediciones release y preview.
+pub fn parse_versions(out: &str) -> Vec<GameBuild> {
+    let mut channel = None;
+    let mut list = Vec::new();
+    for line in out.lines() {
+        if !line.starts_with(' ') {
+            // Cabecera de edición (o una línea de aviso): `Minecraft for Windows  (--mc release)`.
+            channel = match line
+                .rsplit_once("(--mc ")
+                .map(|(_, r)| r.trim_end_matches(')'))
+            {
+                Some("release") => Some(Channel::Release),
+                Some("preview") => Some(Channel::Preview),
+                _ => None,
+            };
+            continue;
+        }
+        let Some(ch) = channel else { continue };
+        let mut parts = line.split_whitespace();
+        let Some(id) = parts.next() else { continue };
+        if !id.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        let rest = parts.collect::<Vec<_>>().join(" ");
+        list.push(GameBuild {
+            id: id.to_owned(),
+            channel: ch,
+            installed: rest.split(',').any(|n| n.trim() == "installed"),
+        });
+    }
+    list
+}
+
+/// Busca BedrockOnLinux: en el `PATH`, como Flatpak y como el AppImage de Shard.
+pub async fn detect(host: &Host) -> Option<Detected> {
+    if let Some(path) = host.which(EXE) {
+        let version = host
+            .output(&path, &["--version"])
+            .await
+            .and_then(|o| parse_version(&o));
+        return Some(Detected {
+            path,
+            version,
+            via: Via::Path,
+        });
+    }
+    if let Some(flatpak) = host.which("flatpak")
+        && let Some(info) = host.output(&flatpak, &["info", FLATPAK_ID]).await
+    {
+        return Some(Detected {
+            path: PathBuf::from(FLATPAK_ID),
+            version: parse_flatpak_version(&info),
+            via: Via::Flatpak,
+        });
+    }
+    let appimage = host.data.join(APPIMAGE);
+    if appimage.is_file() {
+        let version = host
+            .output(&appimage, &["--version"])
+            .await
+            .and_then(|o| parse_version(&o));
+        return Some(Detected {
+            path: appimage,
+            version,
+            via: Via::AppImage,
+        });
+    }
+    None
+}
+
+/// Programa y primeros argumentos para hablar con el motor detectado.
+fn command(host: &Host, d: &Detected) -> (PathBuf, Vec<String>) {
+    match d.via {
+        Via::Flatpak => (
+            host.which("flatpak").unwrap_or_else(|| "flatpak".into()),
+            vec!["run".into(), FLATPAK_ID.into()],
+        ),
+        _ => (d.path.clone(), vec![]),
+    }
+}
+
+pub async fn versions(host: &Host, d: &Detected) -> Result<Vec<GameBuild>> {
+    let (program, mut args) = command(host, d);
+    args.extend(["versions".into(), "--beta".into()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = host.output(&program, &args).await.ok_or_else(|| {
+        Error::InvalidInput(
+            "BedrockOnLinux no pudo listar las versiones (¿sin red? prueba `bedrock-on-linux versions`)"
+                .into(),
+        )
+    })?;
+    Ok(parse_versions(&out))
+}
+
+/// `play`, antes con `setup` si la instancia pide Preview o una build.
+pub fn launch(host: &Host, d: &Detected, instance: &Instance, channel: Channel) -> Launch {
+    let (program, base) = command(host, d);
+    let with = |extra: &[&str]| {
+        let mut a = base.clone();
+        a.extend(extra.iter().map(|s| s.to_string()));
+        a
+    };
+    let setup = match instance.game.mc.as_str() {
+        LATEST => None,
+        PREVIEW => Some(with(&["setup", "--mc", "preview"])),
+        build => Some(with(&[
+            "setup",
+            "--mc",
+            match channel {
+                Channel::Release => "release",
+                Channel::Preview => "preview",
+            },
+            "--version",
+            build,
+        ])),
+    };
+    Launch::Process {
+        program,
+        args: with(&["play"]),
+        setup,
+    }
+}
+
+/// Carpeta de datos del motor (`docs/files.md` de BoL).
+fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
+    let home = host.home.as_ref()?;
+    if d.is_some_and(|d| d.via == Via::Flatpak) {
+        return Some(
+            home.join(".var/app")
+                .join(FLATPAK_ID)
+                .join("data/bedrock-on-linux"),
+        );
+    }
+    let xdg = host
+        .xdg_data_home
+        .clone()
+        .unwrap_or_else(|| home.join(".local/share"));
+    Some(xdg.join("bedrock-on-linux"))
+}
+
+/// Los mundos están en `compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft
+/// Bedrock` (por cuenta, en `Users/*/games/com.mojang/minecraftWorlds`). Solo si ya existe.
+pub fn worlds_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
+    let dir = data_dir(host, d)?
+        .join("compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock");
+    dir.is_dir().then_some(dir)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Release {
+    pub tag_name: String,
+    pub assets: Vec<Asset>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Asset {
+    pub name: String,
+    pub browser_download_url: String,
+    pub size: u64,
+}
+
+/// El AppImage de x86_64 y su `SHA256SUMS` de una release.
+pub fn pick(release: &Release) -> Option<(&Asset, &Asset)> {
+    let v = release.tag_name.trim_start_matches('v');
+    let find = |n: String| release.assets.iter().find(|a| a.name == n);
+    Some((
+        find(format!("BedrockOnLinux-{v}-x86_64.AppImage"))?,
+        find(format!("BedrockOnLinux-{v}-SHA256SUMS"))?,
+    ))
+}
+
+/// La suma de `name` en un `SHA256SUMS` (`<hex>  <nombre>`, o `*<nombre>` en binario).
+pub fn sum_of(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|l| {
+        let (hex, file) = l.trim().split_once(char::is_whitespace)?;
+        let file = file.trim().trim_start_matches('*');
+        (file == name && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| hex.to_ascii_lowercase())
+    })
+}
+
+/// Deja el AppImage ejecutable.
+pub fn make_executable(p: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| Error::io(p, e))?;
+    }
+    #[cfg(not(unix))]
+    let _ = p;
+    Ok(())
+}

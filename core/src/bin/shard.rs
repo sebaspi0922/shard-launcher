@@ -631,6 +631,8 @@ enum BedrockCmd {
         /// `windows_store`, `bedrock_on_linux`, `blockintosh` o `mcpelauncher`.
         engine: String,
     },
+    /// Instala un motor que Shard descarga y comprueba (BedrockOnLinux, Blockintosh).
+    Install { engine: String },
 }
 
 #[derive(Subcommand)]
@@ -1966,6 +1968,21 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                 }
             });
         }
+        BedrockCmd::Install { engine } => {
+            let engine = EngineId::parse_or_err(&engine)?;
+            let progress = spawn_progress(core, out.json);
+            let r = core.install_bedrock_engine(engine).await;
+            progress.abort();
+            let d = r?;
+            out.value(&d, || {
+                eprintln!();
+                println!(
+                    "{engine} {} instalado y comprobado en {}.",
+                    d.version.as_deref().unwrap_or(""),
+                    d.path.display()
+                )
+            });
+        }
         BedrockCmd::Versions { engine } => {
             let engine = EngineId::parse_or_err(&engine)?;
             let list = core.bedrock_versions(engine).await?;
@@ -2017,9 +2034,13 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
                 "args": cmd.masked_args(),
                 "cwd": cmd.cwd,
                 "session_stdin": cmd.session_on_stdin(),
+                "setup": cmd.setup,
             }),
             || {
                 eprintln!();
+                if let Some(setup) = &cmd.setup {
+                    println!("{} {}", cmd.program.display(), setup.join(" "));
+                }
                 println!("{} {}", cmd.program.display(), cmd.masked_args().join(" "));
                 if cmd.session_on_stdin() {
                     println!("(la sesión va por la entrada estándar)");
