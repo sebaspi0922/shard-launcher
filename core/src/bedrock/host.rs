@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{Detected, EngineId, GameBuild, Handoff, InstallHint, Launch};
+use super::{Detected, EngineId, GameBuild, Handoff, InstallHint, Launch, windows_store};
 use crate::instance::Instance;
 use crate::{Error, Result};
 
@@ -42,6 +42,8 @@ pub struct Host {
     /// `PATH` donde se buscan los ejecutables.
     pub path: Option<OsString>,
     pub home: Option<PathBuf>,
+    /// `%APPDATA%` (Windows).
+    pub appdata: Option<PathBuf>,
     /// `<datos de Shard>/bedrock`: lo que instala Shard.
     pub data: PathBuf,
 }
@@ -54,6 +56,7 @@ impl Host {
             home: std::env::var_os("HOME")
                 .or_else(|| std::env::var_os("USERPROFILE"))
                 .map(PathBuf::from),
+            appdata: std::env::var_os("APPDATA").map(PathBuf::from),
             data,
         }
     }
@@ -108,8 +111,10 @@ fn is_executable(p: &Path) -> bool {
 
 /// Busca el motor en el sistema.
 pub(crate) async fn detect(engine: EngineId, host: &Host) -> Option<Detected> {
-    let _ = (engine, host);
-    None
+    match engine {
+        EngineId::WindowsStore => windows_store::detect(host).await,
+        EngineId::BedrockOnLinux | EngineId::Blockintosh | EngineId::Mcpelauncher => None,
+    }
 }
 
 /// Versiones que el motor deja elegir.
@@ -137,10 +142,13 @@ pub(crate) fn launch(
     detected: &Detected,
     instance: &Instance,
 ) -> Result<Launch> {
-    let _ = (host, detected, instance);
-    Err(Error::InvalidInput(format!(
-        "Shard todavía no sabe abrir {engine}"
-    )))
+    let _ = (host, detected);
+    match engine {
+        EngineId::WindowsStore => Ok(windows_store::launch(instance)),
+        EngineId::BedrockOnLinux | EngineId::Blockintosh | EngineId::Mcpelauncher => Err(
+            Error::InvalidInput(format!("Shard todavía no sabe abrir {engine}")),
+        ),
+    }
 }
 
 /// Carpeta de los mundos, si se conoce.
@@ -150,8 +158,11 @@ pub(crate) fn worlds_dir(
     detected: Option<&Detected>,
     instance: &Instance,
 ) -> Option<PathBuf> {
-    let _ = (engine, host, detected, instance);
-    None
+    let _ = detected;
+    match engine {
+        EngineId::WindowsStore => windows_store::worlds_dir(host, instance),
+        EngineId::BedrockOnLinux | EngineId::Blockintosh | EngineId::Mcpelauncher => None,
+    }
 }
 
 /// Abre una entrega y vuelve en cuanto el sistema la acepta.
@@ -159,7 +170,20 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
     #[cfg(windows)]
     {
         match handoff {
-            Handoff::Uri(u) => shell_open(u),
+            // El primero que Windows acepte; si ninguno, el error del primero.
+            Handoff::Uri(list) => {
+                let mut first = None;
+                for u in list {
+                    match shell_open(u) {
+                        Ok(()) => return Ok(()),
+                        Err(e) => {
+                            tracing::warn!(uri = %u, error = %e, "Windows no abrió el URI");
+                            first.get_or_insert(e);
+                        }
+                    }
+                }
+                Err(first.unwrap_or_else(|| Error::InvalidInput("no hay nada que abrir".into())))
+            }
             Handoff::App(p) => shell_open(&p.to_string_lossy()),
             Handoff::Bundle(b) => Err(Error::InvalidInput(format!(
                 "{b} es un bundle de macOS: no se abre en Windows"
@@ -169,8 +193,14 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
     #[cfg(not(windows))]
     {
         let (program, args): (&str, Vec<OsString>) = match handoff {
-            Handoff::Uri(u) if cfg!(target_os = "macos") => ("open", vec![u.into()]),
-            Handoff::Uri(u) => ("xdg-open", vec![u.into()]),
+            Handoff::Uri(list) => {
+                let u = list.first().cloned().unwrap_or_default();
+                if cfg!(target_os = "macos") {
+                    ("open", vec![u.into()])
+                } else {
+                    ("xdg-open", vec![u.into()])
+                }
+            }
             Handoff::Bundle(b) => ("open", vec!["-b".into(), b.into()]),
             Handoff::App(p) if cfg!(target_os = "macos") => {
                 ("open", vec!["-a".into(), p.clone().into_os_string()])
