@@ -170,8 +170,29 @@ pub(super) fn fake(dir: &std::path::Path, name: &str, body: &str) {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let p = bin.join(name);
-    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(
+        &p,
+        format!("#!/bin/sh\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\n{body}\n"),
+    )
+    .unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Si otro test hace fork mientras el archivo está abierto para escribir, el hijo hereda
+    // ese descriptor hasta su exec y ejecutar el script da ETXTBSY. Se espera a que se pueda.
+    for _ in 0..100 {
+        match std::process::Command::new(&p)
+            .env("SHARD_FAKE_PROBE", "1")
+            .status()
+        {
+            Err(e) if e.raw_os_error() == Some(26) => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            r => {
+                r.unwrap();
+                return;
+            }
+        }
+    }
+    panic!("{} sigue ocupado", p.display());
 }
 
 fn instancia(engine: EngineId, mc: &str) -> Instance {
@@ -646,4 +667,122 @@ async fn blockintosh_detecta_la_app_y_su_version() {
         l,
         Launch::Handoff(Handoff::Bundle("dev.bedrockonmacos.launcher".into()))
     );
+}
+
+// --- mcpelauncher ------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[tokio::test]
+async fn mcpelauncher_flatpak_path_o_appimage() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    assert_eq!(mcpelauncher::detect(&h).await, None);
+
+    // Un AppImage suelto en ~/Applications.
+    let apps = dir.path().join("home/Applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    let appimage = apps.join("Mcpelauncher-v1.8.8-x86_64.AppImage");
+    std::fs::write(&appimage, "").unwrap();
+    std::fs::write(apps.join("otra-cosa.AppImage"), "").unwrap();
+    let d = mcpelauncher::detect(&h).await.unwrap();
+    assert_eq!(
+        (d.path.clone(), d.via, d.version.clone()),
+        (appimage.clone(), Via::AppImage, None)
+    );
+    assert_eq!(
+        mcpelauncher::launch(&h, &d),
+        Launch::Handoff(Handoff::Program(appimage, vec![]))
+    );
+
+    // La UI en el PATH gana al AppImage.
+    fake(dir.path(), mcpelauncher::EXE, "exit 0");
+    let d = mcpelauncher::detect(&h).await.unwrap();
+    assert_eq!(d.via, Via::Path);
+    assert_eq!(
+        mcpelauncher::worlds_dir(&h, Some(&d)).unwrap(),
+        dir.path()
+            .join("home/.local/share/mcpelauncher/games/com.mojang/minecraftWorlds")
+    );
+
+    // Y el Flatpak, con versión, gana a todo.
+    fake(
+        dir.path(),
+        "flatpak",
+        "[ \"$1 $2\" = \"info io.mrarm.mcpelauncher\" ] && printf 'ID: io.mrarm.mcpelauncher\\nVersion: 1.8.8\\n'",
+    );
+    let s = engines_with(&h).await;
+    let m = s.iter().find(|e| e.id == EngineId::Mcpelauncher).unwrap();
+    let d = m.detected.clone().unwrap();
+    assert_eq!((d.via, d.version.as_deref()), (Via::Flatpak, Some("1.8.8")));
+    assert!(m.warning.is_some() && m.version_warning.is_none());
+    let l = host::launch(
+        EngineId::Mcpelauncher,
+        &h,
+        &d,
+        &instancia(EngineId::Mcpelauncher, LATEST),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        l,
+        Launch::Handoff(Handoff::Program(
+            dir.path().join("bin/flatpak"),
+            vec!["run".into(), "io.mrarm.mcpelauncher".into()]
+        ))
+    );
+    assert!(mcpelauncher::worlds_dir(&h, Some(&d)).unwrap().ends_with(
+        ".var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang/minecraftWorlds"
+    ));
+}
+
+/// Abrir es lanzar la app y no esperarla: el programa recibe sus argumentos.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn mcpelauncher_se_abre_sin_esperar() {
+    let dir = tempfile::tempdir().unwrap();
+    let marca = dir.path().join("abierto");
+    fake(
+        dir.path(),
+        "ui",
+        &format!("echo \"$@\" > '{}'", marca.display()),
+    );
+    let h = Handoff::Program(dir.path().join("bin/ui"), vec!["run".into(), "x".into()]);
+    assert_eq!(
+        h.to_string(),
+        format!("{} run x", dir.path().join("bin/ui").display())
+    );
+    host::open(&h).await.unwrap();
+    for _ in 0..50 {
+        if marca.is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&marca).unwrap().trim(), "run x");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn mcpelauncher_en_mac_es_la_app_swift() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Mac, dir.path());
+    let app = dir.path().join("Applications").join(mcpelauncher::MAC_APP);
+    std::fs::create_dir_all(app.join("Contents")).unwrap();
+    std::fs::write(app.join("Contents/Info.plist"), "<plist/>").unwrap();
+    fake(dir.path(), "plutil", "echo 0.2.0");
+    let s = engines_with(&h).await;
+    let m = s.iter().find(|e| e.id == EngineId::Mcpelauncher).unwrap();
+    let d = m.detected.clone().unwrap();
+    assert_eq!(
+        (d.path.clone(), d.version.as_deref()),
+        (app.clone(), Some("0.2.0"))
+    );
+    // Numera aparte de mcpelauncher 1.8.8: sin aviso de versión, pero sí el de Android.
+    assert!(m.version_warning.is_none() && m.warning.is_some());
+    assert!(matches!(&m.install, InstallHint::Page { url } if url.contains("mcpelauncher-swift")));
+    assert_eq!(
+        mcpelauncher::launch(&h, &d),
+        Launch::Handoff(Handoff::App(app))
+    );
+    assert_eq!(mcpelauncher::worlds_dir(&h, Some(&d)), None);
 }

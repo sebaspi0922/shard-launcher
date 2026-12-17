@@ -43,7 +43,7 @@ pub async fn detect(host: &Host) -> Option<Detected> {
 }
 
 /// `CFBundleShortVersionString` del `Info.plist` (con `plutil`, que lee también los binarios).
-async fn version_of(host: &Host, app: &Path) -> Option<String> {
+pub(super) async fn version_of(host: &Host, app: &Path) -> Option<String> {
     let plist = app.join("Contents/Info.plist");
     let plutil = host.which("plutil")?;
     let plist = plist.to_string_lossy();

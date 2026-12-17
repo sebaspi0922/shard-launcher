@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::{
     Channel, Detected, EngineId, GameBuild, Handoff, InstallHint, LATEST, Launch, PREVIEW,
-    blockintosh, bol, windows_store,
+    blockintosh, bol, mcpelauncher, windows_store,
 };
 use crate::instance::Instance;
 use crate::{Error, Result};
@@ -130,7 +130,7 @@ pub(crate) async fn detect(engine: EngineId, host: &Host) -> Option<Detected> {
         EngineId::WindowsStore => windows_store::detect(host).await,
         EngineId::BedrockOnLinux => bol::detect(host).await,
         EngineId::Blockintosh => blockintosh::detect(host).await,
-        EngineId::Mcpelauncher => None,
+        EngineId::Mcpelauncher => mcpelauncher::detect(host).await,
     }
 }
 
@@ -150,8 +150,12 @@ pub(crate) async fn versions(
 
 /// Cómo instalar el motor.
 pub(crate) fn install_hint(engine: EngineId, host: &Host) -> InstallHint {
-    let _ = host;
-    engine.install_hint()
+    match (engine, host.os) {
+        (EngineId::Mcpelauncher, Os::Mac) => InstallHint::Page {
+            url: "https://github.com/hugonote/mcpelauncher-swift#installation".into(),
+        },
+        _ => engine.install_hint(),
+    }
 }
 
 /// Lanzamiento de la instancia con el motor ya detectado.
@@ -178,9 +182,7 @@ pub(crate) async fn launch(
             Ok(bol::launch(host, detected, instance, channel))
         }
         EngineId::Blockintosh => Ok(blockintosh::launch()),
-        EngineId::Mcpelauncher => Err(Error::InvalidInput(format!(
-            "Shard todavía no sabe abrir {engine}"
-        ))),
+        EngineId::Mcpelauncher => Ok(mcpelauncher::launch(host, detected)),
     }
 }
 
@@ -194,7 +196,8 @@ pub(crate) fn worlds_dir(
     match engine {
         EngineId::WindowsStore => windows_store::worlds_dir(host, instance),
         EngineId::BedrockOnLinux => bol::worlds_dir(host, detected),
-        EngineId::Blockintosh | EngineId::Mcpelauncher => None,
+        EngineId::Mcpelauncher => mcpelauncher::worlds_dir(host, detected),
+        EngineId::Blockintosh => None,
     }
 }
 
@@ -218,6 +221,10 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
                 Err(first.unwrap_or_else(|| Error::InvalidInput("no hay nada que abrir".into())))
             }
             Handoff::App(p) => shell_open(&p.to_string_lossy()),
+            Handoff::Program(p, _) => Err(Error::InvalidInput(format!(
+                "{} no se abre así en Windows",
+                p.display()
+            ))),
             Handoff::Bundle(b) => Err(Error::InvalidInput(format!(
                 "{b} es un bundle de macOS: no se abre en Windows"
             ))),
@@ -238,7 +245,8 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
             Handoff::App(p) if cfg!(target_os = "macos") => {
                 ("open", vec!["-a".into(), p.clone().into_os_string()])
             }
-            Handoff::App(p) => return spawn_detached(p),
+            Handoff::App(p) => return spawn_detached(p, &[]),
+            Handoff::Program(p, args) => return spawn_detached(p, args),
         };
         let out = tokio::process::Command::new(program)
             .args(&args)
@@ -259,8 +267,9 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
 
 /// Un programa que sigue solo (Linux): Shard no lo espera.
 #[cfg(not(windows))]
-fn spawn_detached(p: &Path) -> Result<()> {
+fn spawn_detached(p: &Path, args: &[String]) -> Result<()> {
     std::process::Command::new(p)
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
