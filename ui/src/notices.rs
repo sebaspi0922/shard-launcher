@@ -116,6 +116,8 @@ pub struct CrashNotice {
     pub instance_id: String,
     pub code: Option<i32>,
     pub crash_report: Option<String>,
+    /// Señal de Unix que mató al juego (11 = SIGSEGV), si no la pidió Shard.
+    pub signal: Option<i32>,
 }
 
 /// `CrashNoticeController`: un aviso por partida que se cierra mal.
@@ -137,16 +139,17 @@ impl Crashes {
     pub fn on_event(&mut self, e: &Event) -> bool {
         let before = self.notice.clone();
         match e {
-            Event::GameCrashed { game_id, instance_id, crash_report } => self.show(CrashNotice {
+            Event::GameCrashed { game_id, instance_id, crash_report, signal } => self.show(CrashNotice {
                 game_id: *game_id,
                 instance_id: instance_id.clone(),
                 code: None,
                 crash_report: crash_report.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                signal: *signal,
             }),
             Event::GameExited { game_id, instance_id, code: Some(code), .. } if *code != 0 => match &mut self.notice {
                 // El `GameCrashed` de esta partida ya avisó (con el informe): le falta el código.
                 Some(n) if n.game_id == *game_id => n.code = n.code.or(Some(*code)),
-                _ => self.show(CrashNotice { game_id: *game_id, instance_id: instance_id.clone(), code: Some(*code), crash_report: None }),
+                _ => self.show(CrashNotice { game_id: *game_id, instance_id: instance_id.clone(), code: Some(*code), crash_report: None, signal: None }),
             },
             // Una partida nueva de la misma instancia deja el aviso viejo sin sentido.
             Event::GameStarted { instance_id, .. } if self.notice.as_ref().is_some_and(|n| &n.instance_id == instance_id) => {
@@ -247,7 +250,7 @@ mod tests {
     #[test]
     fn un_aviso_por_partida_y_se_quita_al_relanzar() {
         let mut c = Crashes::default();
-        assert!(c.on_event(&Event::GameCrashed { game_id: 1, instance_id: "a".into(), crash_report: None }));
+        assert!(c.on_event(&Event::GameCrashed { game_id: 1, instance_id: "a".into(), crash_report: None, signal: None }));
         // El código de la misma partida completa el aviso, sin otro aviso.
         assert!(c.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(1), seconds_played: 3 }));
         assert_eq!(c.notice.as_ref().unwrap().code, Some(1));

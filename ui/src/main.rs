@@ -314,7 +314,9 @@ fn main() {
     let _doctor = backend.as_ref().map(|b| {
         shard_ui::doctor::Doctor::new(&ui, ctl.clone(), Box::new(shard_ui::doctor::CoreDoctor { backend: b.clone(), lang: lang.to_owned() }))
     });
+    stamp!("doctor_new");
     let settings_ctl = Settings::new(&ui, ctl.clone(), settings_actions, total_mb, &data_dir, env!("CARGO_PKG_VERSION"));
+    stamp!("settings_new");
     {
         let shell = shell.clone();
         settings_ctl.on_close_changed(move |c| shell.set_close_behavior(c));

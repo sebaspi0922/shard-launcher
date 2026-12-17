@@ -10,7 +10,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
-use crate::events::{Event, ProgressUnit, TaskGuard};
+use crate::events::{Event, NoticeKind, ProgressUnit, TaskGuard};
 use crate::fsutil::{blocking, read_json, write_atomic};
 use crate::launcher::Core;
 use crate::meta::VersionInfo;
@@ -139,7 +139,8 @@ impl Core {
             )));
         }
 
-        self.fill_maven_sha1(&mut lib_tasks, verify).await?;
+        self.fill_maven_sha1(&mut lib_tasks, verify, task_id)
+            .await?;
         tasks.append(&mut lib_tasks);
 
         let events = self.inner.events.clone();
@@ -196,8 +197,14 @@ impl Core {
     /// Forge antiguo) lo piden al Maven (`<url>.sha1`), para que lo que se baje
     /// quede comprobado. Solo las que se van a bajar (o, con `Verify::Full`,
     /// las que se revisan); sin red no se pide nada. Un 404 las deja sin
-    /// comprobar y queda en el log; otra respuesta es un error.
-    async fn fill_maven_sha1(&self, tasks: &mut [DownloadTask], verify: Verify) -> Result<()> {
+    /// comprobar y se avisa con un `Event::Notice` de la tarea; otra respuesta
+    /// es un error.
+    async fn fill_maven_sha1(
+        &self,
+        tasks: &mut [DownloadTask],
+        verify: Verify,
+        task_id: u64,
+    ) -> Result<()> {
         if self.http().is_offline() {
             return Ok(());
         }
@@ -221,6 +228,12 @@ impl Core {
                 joined.map_err(|e| Error::InvalidInput(format!("tarea de SHA-1: {e}")))??;
             if pedido && sha1.is_none() {
                 tracing::warn!(url = %tasks[i].url, "Maven no publica el SHA-1 de la librería; no se pudo verificar");
+                self.inner.events.emit(Event::Notice {
+                    task_id,
+                    stage: "libraries".into(),
+                    kind: NoticeKind::UnverifiedDownload,
+                    target: tasks[i].url.clone(),
+                });
             }
             tasks[i].sha1 = sha1;
         }
@@ -533,6 +546,29 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
         std::io::copy(&mut entry, &mut f).map_err(|e| Error::io(&out, e))?;
     }
     Ok(())
+}
+
+/// `fuzz_json_red`: un índice de assets cualquiera. Las rutas que se arman con
+/// sus hashes y nombres quedan dentro de `objects/` y de la carpeta virtual.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn indice_de_assets_para_fuzz(bytes: &[u8]) {
+    use crate::json_red::{leer, unida_en_base};
+
+    let Some(index) = leer::<AssetIndex>(bytes, "índice de assets") else {
+        return;
+    };
+    let objects = Path::new("objects");
+    for (name, obj) in &index.objects {
+        if is_object_hash(&obj.hash) {
+            let dest = objects.join(&obj.hash[..2]).join(&obj.hash);
+            assert_eq!(
+                dest.components().count(),
+                3,
+                "objeto fuera de objects/: {dest:?}"
+            );
+        }
+        unida_en_base(Path::new("virtual/id"), name);
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,2 @@
+
+{"schema": 1, "version": "0.1.9", "pub_date": "2025-01-01", "notes": "n", "notes_url": "https://x", "files": {"linux-x86_64-appimage": {"url": "https://x/a.AppImage", "size": 4096, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "signature": "untrusted comment: signature from rsign secret key\nRUQdi7sk0ZKgKeAvKMvCC03gV8wwr6TesPgrJ+3GaN5y1BQLzPZmQKtPus2MIZWPI/rqyIYATEiiv1lDi8EioQ+DIMfT0GphGgI=\ntrusted comment: shard 0.1.9 linux-x86_64-appimage\nWI8gbjImqoHHja41ztwSkZv5lluuAMjjPaV10jhRW+o18L/+RMD3Q2FkK/O8fZa9nlMhk9EqqtYAIBZBdHS+CA==\n"}}}

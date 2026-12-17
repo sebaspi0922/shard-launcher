@@ -615,16 +615,20 @@ impl Core {
             if let Some(f) = log_file.as_mut() {
                 let _ = f.flush().await;
             }
-            let code = child.wait().await.ok().and_then(|s| s.code());
+            let status = child.wait().await.ok();
+            let code = status.as_ref().and_then(|s| s.code());
+            let signal = status.as_ref().and_then(exit_signal);
+            let asked = core.inner.stopped.lock().unwrap().remove(&game_id);
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
             core.end_watched_session(&instance_id, pid, started_at, seconds).await;
             core.inner.games.lock().await.remove(&game_id);
-            if crash_report.is_some() || code.is_some_and(|c| c != 0) {
+            if let Some(signal) = crash_of(crash_report.is_some(), code, signal, asked) {
                 core.inner.events.emit(Event::GameCrashed {
                     game_id,
                     instance_id: instance_id.clone(),
                     crash_report,
+                    signal,
                 });
             }
             core.inner.events.emit(Event::GameExited {
@@ -640,6 +644,92 @@ impl Core {
             tracing::warn!(error = %e, "no se pudo marcar la cuenta como usada");
         }
         Ok(info)
+    }
+}
+
+/// Si el cierre del juego es un fallo: `Some(señal)` (la señal que lo mató, si
+/// la hubo y no la pidió Shard) cuando hay crash report, un código distinto de
+/// 0 o una señal que no pidió Shard; `None`, un cierre normal.
+fn crash_of(
+    has_report: bool,
+    code: Option<i32>,
+    signal: Option<i32>,
+    asked: bool,
+) -> Option<Option<i32>> {
+    let signal = signal.filter(|_| !asked);
+    (has_report || code.is_some_and(|c| c != 0) || signal.is_some()).then_some(signal)
+}
+
+/// La señal de Unix que mató al proceso (`None` si salió solo, y siempre en Windows).
+fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
+/// Nombre de una señal de Unix (`11` → `SIGSEGV`); `None` si no es una común.
+pub fn signal_name(signal: i32) -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        Some(match signal {
+            libc::SIGHUP => "SIGHUP",
+            libc::SIGINT => "SIGINT",
+            libc::SIGQUIT => "SIGQUIT",
+            libc::SIGILL => "SIGILL",
+            libc::SIGTRAP => "SIGTRAP",
+            libc::SIGABRT => "SIGABRT",
+            libc::SIGBUS => "SIGBUS",
+            libc::SIGFPE => "SIGFPE",
+            libc::SIGKILL => "SIGKILL",
+            libc::SIGUSR1 => "SIGUSR1",
+            libc::SIGSEGV => "SIGSEGV",
+            libc::SIGUSR2 => "SIGUSR2",
+            libc::SIGPIPE => "SIGPIPE",
+            libc::SIGALRM => "SIGALRM",
+            libc::SIGTERM => "SIGTERM",
+            _ => return None,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = signal;
+        None
+    }
+}
+
+impl Core {
+    /// Cierra el juego `game_id` (y su grupo de procesos) y lo anota como pedido
+    /// por Shard: que muera por la señal no se avisa como fallo. `false` si esa
+    /// partida no está en marcha.
+    pub async fn stop_game(&self, game_id: u64) -> bool {
+        let Some(pid) = self.inner.games.lock().await.get(&game_id).and_then(|g| g.pid) else {
+            return false;
+        };
+        // Antes de la señal: el vigilante mira la marca al saber cómo murió.
+        self.inner.stopped.lock().unwrap().insert(game_id);
+        kill_group(pid);
+        true
+    }
+}
+
+fn kill_group(pid: u32) {
+    #[cfg(unix)]
+    unsafe {
+        // El juego se lanza en su propio grupo: se cierra entero.
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .status();
     }
 }
 
@@ -1664,5 +1754,47 @@ mod props {
                 prop_assert!(!host.is_empty() || s.trim().starts_with('['));
             }
         }
+    }
+
+    proptest! {
+        #![proptest_config(config(256))]
+
+        /// Un cierre es un fallo si hay crash report, un código ≠ 0 o una señal
+        /// que no pidió Shard; la señal que se avisa es la que mató al juego,
+        /// y ninguna si la pidió Shard.
+        #[test]
+        fn el_cierre_por_senal_es_un_fallo_salvo_si_lo_pidio_shard(
+            has_report in any::<bool>(),
+            code in proptest::option::of(any::<i32>()),
+            signal in proptest::option::of(1i32..65),
+            asked in any::<bool>(),
+        ) {
+            let fallo = crash_of(has_report, code, signal, asked);
+            let por_senal = signal.is_some() && !asked;
+            prop_assert_eq!(
+                fallo.is_some(),
+                has_report || code.is_some_and(|c| c != 0) || por_senal
+            );
+            if let Some(avisada) = fallo {
+                prop_assert_eq!(avisada, signal.filter(|_| !asked));
+            }
+        }
+    }
+
+    #[test]
+    fn el_cierre_normal_no_es_un_fallo() {
+        assert_eq!(crash_of(false, Some(0), None, false), None);
+        assert_eq!(crash_of(false, Some(0), None, true), None);
+        assert_eq!(crash_of(false, None, None, false), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nombres_de_las_senales_comunes() {
+        assert_eq!(signal_name(libc::SIGSEGV), Some("SIGSEGV"));
+        assert_eq!(signal_name(libc::SIGABRT), Some("SIGABRT"));
+        assert_eq!(signal_name(libc::SIGKILL), Some("SIGKILL"));
+        assert_eq!(signal_name(0), None);
+        assert_eq!(signal_name(1000), None);
     }
 }

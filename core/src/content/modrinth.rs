@@ -420,3 +420,54 @@ impl RawVersion {
         }
     }
 }
+
+/// Lo que no puede salir de una versión de cualquier API: archivos y
+/// dependencias de las que traía y un archivo principal si hay alguno.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn comprobar_version(v: &ContentVersion, archivos: usize, dependencias: usize) {
+    assert_eq!(v.files.len(), archivos);
+    assert_eq!(v.dependencies.len(), dependencias);
+    assert_eq!(v.primary_file().is_some(), archivos > 0);
+    for f in &v.files {
+        assert!(f.sha1.as_ref().is_none_or(|h| *h == h.to_ascii_lowercase()));
+    }
+}
+
+/// `fuzz_json_red`: las respuestas de la API de Modrinth (búsqueda, proyecto,
+/// versión y sus listas y mapas por hash) y lo que el núcleo saca de ellas.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::leer;
+
+    if let Some(r) = leer::<RawSearch>(bytes, "búsqueda de Modrinth") {
+        for h in r.hits {
+            let hit = h.into_hit();
+            assert!(hit.icon_url.as_deref() != Some(""));
+        }
+    }
+    if let Some(r) = leer::<RawProject>(bytes, "proyecto de Modrinth") {
+        assert!(r.into_hit().icon_url.as_deref() != Some(""));
+    }
+    if let Some(r) = leer::<Vec<RawProject>>(bytes, "proyectos de Modrinth") {
+        assert!(
+            r.into_iter()
+                .all(|p| p.into_hit().icon_url.as_deref() != Some(""))
+        );
+    }
+    if let Some(r) = leer::<RawVersion>(bytes, "versión de Modrinth") {
+        let (a, d) = (r.files.len(), r.dependencies.len());
+        comprobar_version(&r.into_version(), a, d);
+    }
+    if let Some(r) = leer::<Vec<RawVersion>>(bytes, "versiones de Modrinth") {
+        for v in r {
+            let (a, d) = (v.files.len(), v.dependencies.len());
+            comprobar_version(&v.into_version(), a, d);
+        }
+    }
+    if let Some(r) = leer::<HashMap<String, RawVersion>>(bytes, "versiones por hash de Modrinth") {
+        let n = r.len();
+        let por_hash = into_versions(r);
+        assert!(por_hash.len() <= n);
+        assert!(por_hash.keys().all(|h| *h == h.to_ascii_lowercase()));
+    }
+}

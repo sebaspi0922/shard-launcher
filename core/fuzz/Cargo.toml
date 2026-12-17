@@ -43,3 +43,10 @@ path = "fuzz_targets/fuzz_nbt.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fuzz_json_red"
+path = "fuzz_targets/fuzz_json_red.rs"
+test = false
+doc = false
+bench = false

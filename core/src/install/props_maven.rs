@@ -77,12 +77,28 @@ fn intenta(
     previo: Previo,
     verify: Verify,
 ) -> (Result<Installed>, std::path::PathBuf, tempfile::TempDir) {
+    let (res, dest, dir, _eventos) = intenta_con_eventos(resp, jar_ok, previo, verify);
+    (res, dest, dir)
+}
+
+/// Como `intenta`, y además los eventos que emitió la instalación.
+fn intenta_con_eventos(
+    resp: Sha1Resp,
+    jar_ok: bool,
+    previo: Previo,
+    verify: Verify,
+) -> (
+    Result<Installed>,
+    std::path::PathBuf,
+    tempfile::TempDir,
+    Vec<Event>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
-    let (res, dest) = rt.block_on(async {
+    let (res, dest, eventos) = rt.block_on(async {
         let server = MockServer::start().await;
         let (status, body) = match resp {
             Sha1Resp::Bueno => (200, sha1_hex(LIB)),
@@ -156,9 +172,15 @@ fn intenta(
             Previo::Bueno => write(&dest, LIB),
             Previo::Corrupto => write(&dest, CORRUPTA),
         }
-        (core.install_version("q", verify).await, dest)
+        let mut rx = core.subscribe();
+        let res = core.install_version("q", verify).await;
+        let mut eventos = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            eventos.push(e);
+        }
+        (res, dest, eventos)
     });
-    (res, dest, dir)
+    (res, dest, dir, eventos)
 }
 
 /// El caso del PR: con el `.sha1` bueno, una librería sin hash en el JSON se
@@ -180,6 +202,63 @@ fn libreria_sin_sha1_publicado_se_instala() {
     let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), false, Previo::Ninguno, Verify::Size);
     res.unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), b"PK otro contenido");
+}
+
+/// Sin `.sha1` publicado la librería se baja, y la tarea lo dice con un
+/// `Event::Notice` (no solo en el log); con el `.sha1` bueno no hay aviso.
+#[test]
+fn libreria_sin_sha1_publicado_avisa_con_un_evento() {
+    let (res, _dest, _dir, eventos) =
+        intenta_con_eventos(Sha1Resp::Estado(404), false, Previo::Ninguno, Verify::Size);
+    res.unwrap();
+    let avisos: Vec<_> = eventos
+        .iter()
+        .filter_map(|e| match e {
+            Event::Notice {
+                task_id,
+                stage,
+                kind,
+                target,
+            } => Some((*task_id, stage.as_str(), *kind, target.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(avisos.len(), 1, "{eventos:?}");
+    let (task_id, stage, kind, target) = avisos[0];
+    assert_eq!(stage, "libraries");
+    assert_eq!(kind, NoticeKind::UnverifiedDownload);
+    assert!(target.ends_with(LIB_PATH), "{target}");
+    // Es de la misma tarea que el progreso de la instalación.
+    assert!(
+        eventos
+            .iter()
+            .any(|e| matches!(e, Event::Progress { task_id: t, .. } if *t == task_id)),
+        "{eventos:?}"
+    );
+
+    let (res, _dest, _dir, eventos) =
+        intenta_con_eventos(Sha1Resp::Bueno, true, Previo::Ninguno, Verify::Size);
+    res.unwrap();
+    assert!(
+        !eventos.iter().any(|e| matches!(e, Event::Notice { .. })),
+        "{eventos:?}"
+    );
+}
+
+/// El evento viaja a la CLI y al MCP como JSON con `type: "notice"`.
+#[test]
+fn el_aviso_se_serializa_como_notice() {
+    let e = Event::Notice {
+        task_id: 3,
+        stage: "libraries".into(),
+        kind: NoticeKind::UnverifiedDownload,
+        target: "https://m/x.jar".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(&e).unwrap(),
+        json!({"type": "notice", "task_id": 3, "stage": "libraries",
+               "kind": "unverified_download", "target": "https://m/x.jar"})
+    );
 }
 
 /// Reparar sustituye la librería corrupta cuando el Maven publica su hash.

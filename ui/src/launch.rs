@@ -21,8 +21,9 @@ pub const STARTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 pub enum Failure {
     /// El núcleo rechazó el lanzamiento (`Error::kind`, `cause` y `detail`).
     Launch { kind: String, cause: Option<String>, message: String },
-    /// El juego se cerró con un crash report o un código distinto de 0.
-    Crash { code: Option<i32>, crash_report: Option<String> },
+    /// El juego se cerró con un crash report, un código distinto de 0 o una
+    /// señal de Unix que no pidió Shard.
+    Crash { code: Option<i32>, crash_report: Option<String>, signal: Option<i32> },
 }
 
 impl Failure {
@@ -88,6 +89,9 @@ pub struct Launches {
     closed: HashMap<u64, String>,
     /// Instancias que están «En juego» por una partida de otro proceso (sin evento de fin).
     external: HashSet<String>,
+    /// Descargas que el núcleo avisó sin verificar (`Event::Notice`), por
+    /// instancia y en orden de llegada, mientras se prepara su lanzamiento.
+    unverified: HashMap<String, Vec<String>>,
 }
 
 impl Launches {
@@ -99,12 +103,21 @@ impl Launches {
         self.states.get(id).map(|s| s.phase).unwrap_or_default()
     }
 
+    /// Descargas sin verificar de la preparación en curso de `id` (las URL, sin repetir).
+    pub fn unverified(&self, id: &str) -> &[String] {
+        self.unverified.get(id).map_or(&[], Vec::as_slice)
+    }
+
     /// Ids con algo que mostrar (no inactivos).
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.states.iter().filter(|(_, s)| s.phase != Phase::Idle).map(|(k, _)| k.as_str())
     }
 
     fn set(&mut self, id: &str, s: State) {
+        // El aviso es un detalle de la preparación: no sobrevive a ella.
+        if !matches!(s.phase, Phase::Preparing | Phase::Downloading { .. }) {
+            self.unverified.remove(id);
+        }
         if s.phase == Phase::Idle {
             self.states.remove(id);
         } else {
@@ -312,6 +325,17 @@ impl Launches {
                 }
                 vec![]
             }
+            Event::Notice { task_id, stage, target, .. } => {
+                if let Some(id) = self.owner_of(*task_id, stage)
+                    && matches!(self.phase(&id), Phase::Preparing | Phase::Downloading { .. })
+                {
+                    let lista = self.unverified.entry(id).or_default();
+                    if !lista.contains(target) {
+                        lista.push(target.clone());
+                    }
+                }
+                vec![]
+            }
             Event::TaskFinished { task_id, .. } => {
                 self.foreign.remove(task_id);
                 // Al terminar una descarga se vuelve a «Preparando» hasta la siguiente.
@@ -333,7 +357,7 @@ impl Launches {
                 Some(id) if self.phase(&id) == Phase::Starting && is_ready_line(line) => self.running(&id),
                 _ => vec![],
             },
-            Event::GameCrashed { game_id, instance_id, crash_report } => {
+            Event::GameCrashed { game_id, instance_id, crash_report, signal } => {
                 self.games.remove(game_id);
                 self.closed_game(*game_id, instance_id);
                 let report = crash_report.as_ref().map(|p| p.to_string_lossy().into_owned());
@@ -342,7 +366,7 @@ impl Launches {
                     instance_id,
                     State {
                         phase: Phase::Error,
-                        failure: Some(Failure::Crash { code: None, crash_report: report }),
+                        failure: Some(Failure::Crash { code: None, crash_report: report, signal: *signal }),
                         game_id: Some(*game_id),
                     },
                 );
@@ -355,15 +379,15 @@ impl Launches {
                 let s = self.state(instance_id);
                 if s.phase != Phase::Error {
                     let s = match failed {
-                        Some(_) => State { phase: Phase::Error, failure: Some(Failure::Crash { code: failed, crash_report: None }), game_id: None },
+                        Some(_) => State { phase: Phase::Error, failure: Some(Failure::Crash { code: failed, crash_report: None, signal: None }), game_id: None },
                         None => State::default(),
                     };
                     self.set(instance_id, s);
-                } else if let (Some(code), Some(Failure::Crash { code: None, crash_report }), true) =
+                } else if let (Some(code), Some(Failure::Crash { code: None, crash_report, signal }), true) =
                     (failed, &s.failure, s.game_id == Some(*game_id))
                 {
                     // El `GameCrashed` de esta partida ya dejó el error: se le pone el código.
-                    let failure = Some(Failure::Crash { code: Some(code), crash_report: crash_report.clone() });
+                    let failure = Some(Failure::Crash { code: Some(code), crash_report: crash_report.clone(), signal: *signal });
                     self.set(instance_id, State { failure, ..s });
                 }
                 vec![Timer::Cancel(instance_id.clone())]
@@ -442,6 +466,53 @@ mod tests {
         assert_eq!(l.phase("a"), Phase::Idle);
     }
 
+    fn aviso(task_id: u64, stage: &str, target: &str) -> Event {
+        Event::Notice { task_id, stage: stage.into(), kind: lcore::events::NoticeKind::UnverifiedDownload, target: target.into() }
+    }
+
+    #[test]
+    fn el_aviso_de_descarga_sin_verificar_acompana_a_la_preparacion() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.begin("b");
+        // Llega antes que el primer progreso de la tarea: la reclama la primera instancia.
+        l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
+        l.on_event(&aviso(7, "libraries", "https://m/x/b.jar"));
+        l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
+        l.on_event(&progress(7, "libraries", 1, 4));
+        assert_eq!(l.unverified("a"), ["https://m/x/a.jar", "https://m/x/b.jar"]);
+        assert!(l.unverified("b").is_empty());
+        // Sigue mientras se prepara, también entre dos descargas.
+        l.on_event(&Event::TaskFinished { task_id: 7, ok: true, message: None });
+        assert_eq!(l.unverified("a").len(), 2);
+        // Al pasar a «Iniciando» ya no hay tarea de la que hablar.
+        l.launched("a", 3);
+        assert!(l.unverified("a").is_empty());
+    }
+
+    #[test]
+    fn el_aviso_se_va_con_el_error_y_no_pasa_al_siguiente_lanzamiento() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
+        l.failed("a", Failure::Launch { kind: "network".into(), cause: None, message: String::new() });
+        assert!(l.unverified("a").is_empty());
+        l.dismiss("a");
+        l.begin("a");
+        assert!(l.unverified("a").is_empty());
+    }
+
+    #[test]
+    fn el_aviso_de_una_tarea_ajena_no_es_de_ninguna_instancia() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.foreign_task(9);
+        l.on_event(&aviso(9, "libraries", "https://m/x/a.jar"));
+        // Ni de una etapa que no es de lanzamiento.
+        l.on_event(&aviso(10, "content", "https://m/x/b.jar"));
+        assert!(l.unverified("a").is_empty());
+    }
+
     #[test]
     fn etapas_ajenas_al_lanzamiento_no_cuentan() {
         let mut l = Launches::default();
@@ -486,13 +557,13 @@ mod tests {
         let mut l = Launches::default();
         l.on_event(&Event::GameStarted { game_id: 9, instance_id: "a".into(), pid: None });
         assert_eq!(l.phase("a"), Phase::Starting);
-        l.on_event(&Event::GameCrashed { game_id: 9, instance_id: "a".into(), crash_report: Some("c.txt".into()) });
+        l.on_event(&Event::GameCrashed { game_id: 9, instance_id: "a".into(), crash_report: Some("c.txt".into()), signal: None });
         l.on_event(&Event::GameExited { game_id: 9, instance_id: "a".into(), code: Some(1), seconds_played: 1 });
-        assert_eq!(l.state("a").failure, Some(Failure::Crash { code: Some(1), crash_report: Some("c.txt".into()) }));
+        assert_eq!(l.state("a").failure, Some(Failure::Crash { code: Some(1), crash_report: Some("c.txt".into()), signal: None }));
         let mut l = Launches::default();
         l.restore("b", 2);
         l.on_event(&Event::GameExited { game_id: 2, instance_id: "b".into(), code: Some(-1), seconds_played: 1 });
-        assert_eq!(l.state("b").failure, Some(Failure::Crash { code: Some(-1), crash_report: None }));
+        assert_eq!(l.state("b").failure, Some(Failure::Crash { code: Some(-1), crash_report: None, signal: None }));
     }
 
     #[test]
@@ -562,7 +633,7 @@ mod tests {
     }
 
     // --- La partida que termina, como la emite el núcleo -------------------
-    // El núcleo emite `GameCrashed` (si hay informe o código ≠ 0) y después
+    // El núcleo emite `GameCrashed` (si hay informe, código ≠ 0 o señal) y después
     // `GameExited` con el código: la tarjeta y el aviso tienen que llevar el
     // código y la ruta del informe juntos.
 
@@ -586,10 +657,10 @@ mod tests {
     }
 
     /// Eventos del final de la partida, en el orden de `core/src/launch.rs`.
-    fn cierre(game_id: u64, code: Option<i32>, report: Option<&str>) -> Vec<Event> {
+    fn cierre(game_id: u64, code: Option<i32>, report: Option<&str>, signal: Option<i32>) -> Vec<Event> {
         let mut out = vec![];
-        if report.is_some() || code.is_some_and(|c| c != 0) {
-            out.push(Event::GameCrashed { game_id, instance_id: "a".into(), crash_report: report.map(Into::into) });
+        if report.is_some() || code.is_some_and(|c| c != 0) || signal.is_some() {
+            out.push(Event::GameCrashed { game_id, instance_id: "a".into(), crash_report: report.map(Into::into), signal });
         }
         out.push(Event::GameExited { game_id, instance_id: "a".into(), code, seconds_played: 4 });
         out
@@ -602,14 +673,15 @@ mod tests {
     proptest! {
         #![proptest_config(config(256))]
 
-        /// Al terminar una partida con código ≠ 0 o con informe, la tarjeta
-        /// (`Launches`) y el aviso (`Crashes`) llevan el código y la ruta;
-        /// si salió bien, no queda nada.
+        /// Al terminar una partida con código ≠ 0, con informe o por una señal,
+        /// la tarjeta (`Launches`) y el aviso (`Crashes`) llevan el código, la
+        /// ruta y la señal; si salió bien, no queda nada.
         #[test]
         fn el_cierre_muestra_el_codigo_y_el_informe(
             arranque in prop_oneof![Just(Arranque::Normal), Just(Arranque::EventosPrimero), Just(Arranque::Restaurada)],
             code in salida(),
             report in proptest::option::of("[a-z/._-]{1,12}"),
+            signal in proptest::option::of(1i32..65),
             listo in any::<bool>(),
             game in 1u64..1000,
         ) {
@@ -635,7 +707,7 @@ mod tests {
                 Arranque::Restaurada => l.restore("a", game),
             }
             let mut ultimo = vec![];
-            for e in cierre(game, code, report.as_deref()) {
+            for e in cierre(game, code, report.as_deref(), signal) {
                 ultimo = feed(&mut l, &mut c, &e);
             }
             if matches!(arranque, Arranque::EventosPrimero) {
@@ -643,14 +715,14 @@ mod tests {
             }
             prop_assert_eq!(ultimo, vec![Timer::Cancel("a".into())], "sin temporizador de «Iniciando» tras el cierre");
 
-            let fallo = report.is_some() || code.is_some_and(|c| c != 0);
+            let fallo = report.is_some() || code.is_some_and(|c| c != 0) || signal.is_some();
             let code_visible = code.filter(|c| *c != 0);
             if fallo {
                 prop_assert_eq!(l.phase("a"), Phase::Error);
-                prop_assert_eq!(l.state("a").failure, Some(Failure::Crash { code: code_visible, crash_report: report.clone() }));
+                prop_assert_eq!(l.state("a").failure, Some(Failure::Crash { code: code_visible, crash_report: report.clone(), signal }));
                 prop_assert_eq!(
                     c.notice,
-                    Some(CrashNotice { game_id: game, instance_id: "a".into(), code: code_visible, crash_report: report })
+                    Some(CrashNotice { game_id: game, instance_id: "a".into(), code: code_visible, crash_report: report, signal })
                 );
             } else {
                 prop_assert_eq!(l.state("a"), State::default());
@@ -814,7 +886,7 @@ mod tests {
                     Paso::Exit(i, code, informe) => {
                         if let Some(g) = partidas[i].take() {
                             let id = IDS[i];
-                            let mut ev = cierre(g, code, informe.then_some("crash.txt"));
+                            let mut ev = cierre(g, code, informe.then_some("crash.txt"), None);
                             for e in &mut ev {
                                 match e {
                                     Event::GameCrashed { instance_id, .. } | Event::GameExited { instance_id, .. } => *instance_id = id.into(),

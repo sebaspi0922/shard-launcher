@@ -741,6 +741,37 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
     Ok(game)
 }
 
+/// `fuzz_json_red`: un `launcher_profiles.json` y un JSON de versión de
+/// `.minecraft`. De un id de versión sale siempre un juego con Minecraft, y si
+/// la versión trae `inheritsFrom` esa es la Minecraft.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn para_fuzz(bytes: &[u8]) {
+    use crate::json_red::leer;
+
+    if let Some(f) = leer::<ProfilesFile>(bytes, "launcher_profiles.json") {
+        for (id, p) in f.profiles {
+            let _ = (id, p.name, p.game_dir, p.kind, p.last_used);
+            if let Some(v) = p.last_version_id.filter(|v| !v.is_empty()) {
+                let g = infer_game(&v, None);
+                assert!(!g.mc.is_empty() || v.is_empty());
+            }
+        }
+    }
+    if let Some(v) = leer::<RawVersion>(bytes, "JSON de versión") {
+        let hereda = v.inherits_from.filter(|s| !s.is_empty());
+        let id = String::from_utf8_lossy(&bytes[..bytes.len().min(64)]).into_owned();
+        let g = infer_game(&id, hereda.as_deref());
+        if let Some(mc) = hereda {
+            assert_eq!(g.mc, mc);
+        }
+    }
+    // Y el id suelto, que es lo que más se parece a los nombres de carpeta.
+    let id = String::from_utf8_lossy(bytes);
+    let g = infer_game(&id, None);
+    let _ = crate::loader::check_game(&g);
+    let _ = neoforge_mc(&id);
+}
+
 #[cfg(test)]
 mod no_pisa {
     //! La importación solo escribe (y solo borra) en la carpeta que reservó ella:

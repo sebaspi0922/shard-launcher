@@ -1,4 +1,4 @@
-// Piezas comunes de common.dart y del tema: panel, etiqueta, título de
+// Piezas comunes de common.dart y del tema: etiqueta, título de
 // sección, botón de icono tonal y tooltips (Tooltip y SideTooltip).
 //
 // Tooltips: un solo globo por ventana. Quien quiera uno pone `TipArea`
@@ -7,17 +7,6 @@
 import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Icon, Spinner } from "base.slint";
 import { FocusRing } from "focus.slint";
-
-// Panel (common.dart): superficie de tarjeta con borde y radio de tarjeta.
-// El contenido va 1 px dentro (el borde, como Container de Flutter).
-export component Panel inherits Rectangle {
-    in property <int> level: 1;
-    in property <length> radius: Theme.radius-card;
-    border-radius: radius;
-    background: Palette.card(level == 1 ? Palette.surface1 : level == 2 ? Palette.surface2 : Palette.surface3);
-    border-width: 1px;
-    border-color: Palette.border;
-}
 
 // Tag: píldora pequeña con punto de color o icono. `strong` = sobre imagen.
 export component Tag inherits Rectangle {

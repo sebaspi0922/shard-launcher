@@ -91,6 +91,11 @@ impl Paths {
         self.root.join("cache").join("java-probe.json")
     }
 
+    /// SHA-1 recordados de los archivos de contenido (sello de cada archivo y hash).
+    pub fn content_hashes_file(&self) -> PathBuf {
+        self.root.join("cache").join("content-hashes.json")
+    }
+
     pub fn versions_dir(&self) -> PathBuf {
         self.root.join("versions")
     }
@@ -233,7 +238,14 @@ mod tests {
             assert!(safe_join(base, bad).is_err(), "{bad:?}");
         }
         #[cfg(windows)]
-        for bad in ["a/C:/x", "mods/C:/x.jar", "28y//c:..", ".//c:..", "a/C:", "C:x"] {
+        for bad in [
+            "a/C:/x",
+            "mods/C:/x.jar",
+            "28y//c:..",
+            ".//c:..",
+            "a/C:",
+            "C:x",
+        ] {
             assert!(safe_join(base, bad).is_err(), "{bad:?}");
         }
     }
