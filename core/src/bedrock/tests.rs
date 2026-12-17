@@ -14,6 +14,7 @@ pub(super) fn host(os: Os, dir: &std::path::Path) -> Host {
         os,
         path: Some(dir.join("bin").into_os_string()),
         home: Some(dir.join("home")),
+        xdg_data_home: None,
         appdata: Some(dir.join("appdata")),
         data: dir.join("bedrock"),
     }
@@ -254,4 +255,285 @@ fn store_mundos_en_appdata() {
     assert_eq!(windows_store::worlds_dir(&h, &i), Some(w));
     let p = instancia(EngineId::WindowsStore, PREVIEW);
     assert_eq!(windows_store::worlds_dir(&h, &p), None);
+}
+
+// --- BedrockOnLinux -----------------------------------------------------------------------
+
+const BOL_VERSIONS: &str = include_str!("fixtures/bol-3.0.2-versions.txt");
+
+#[test]
+fn bol_lee_su_salida() {
+    assert_eq!(
+        bol::parse_version("BedrockOnLinux 3.0.2\n").as_deref(),
+        Some("3.0.2")
+    );
+    assert_eq!(bol::parse_version("algo raro"), None);
+    assert_eq!(
+        bol::parse_flatpak_version("Ref: app/io.github…\nVersion: 3.0.2\nBranch: stable\n")
+            .as_deref(),
+        Some("3.0.2")
+    );
+    let list = bol::parse_versions(BOL_VERSIONS);
+    let ids: Vec<_> = list.iter().map(|b| (b.id.as_str(), b.channel)).collect();
+    assert_eq!(ids.len(), 9, "solo release y preview: {ids:?}");
+    assert_eq!(ids[0], ("1.26.71.1", Channel::Release));
+    assert_eq!(ids[5], ("1.27.0.22", Channel::Preview));
+    assert!(list.iter().all(|b| !b.installed));
+    let marcada = bol::parse_versions(
+        "Minecraft for Windows  (--mc release)\n    1.26.71.1     installed, from the Microsoft Store, not in the index yet\n",
+    );
+    assert!(marcada[0].installed);
+}
+
+#[test]
+fn bol_sumas() {
+    let sums = "807f5b2aba78915bd6a8fd17f6c91f7ed3ac63e8702403af6b4b4cd03e574d4b  BedrockOnLinux-3.0.2-x86_64.AppImage\n\
+                58b403eeb84161a987acfd6026f9984859d90b45e5fa134f20f10bee3c91d96c  BedrockOnLinux-3.0.2-x86_64.AppImage.zsync\n";
+    assert_eq!(
+        bol::sum_of(sums, "BedrockOnLinux-3.0.2-x86_64.AppImage").as_deref(),
+        Some("807f5b2aba78915bd6a8fd17f6c91f7ed3ac63e8702403af6b4b4cd03e574d4b")
+    );
+    assert_eq!(bol::sum_of(sums, "otro.AppImage"), None);
+    assert_eq!(
+        bol::sum_of(
+            "xyz  BedrockOnLinux-3.0.2-x86_64.AppImage",
+            "BedrockOnLinux-3.0.2-x86_64.AppImage"
+        ),
+        None
+    );
+}
+
+/// Un `bedrock-on-linux` falso que contesta como la 3.0.2 y anota sus argumentos.
+#[cfg(unix)]
+fn bol_falso(dir: &std::path::Path, name: &str) {
+    let fixture = dir.join("versions.txt");
+    std::fs::write(&fixture, BOL_VERSIONS).unwrap();
+    let log = dir.join("args.log");
+    fake(
+        dir,
+        name,
+        &format!(
+            "echo \"$*\" >> '{}'\ncase \"$1\" in\n  --version) echo 'BedrockOnLinux 3.0.2';;\n  versions) cat '{}';;\nesac",
+            log.display(),
+            fixture.display()
+        ),
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_en_el_path_con_versiones_y_lanzamiento() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    assert_eq!(bol::detect(&h).await, None);
+    bol_falso(dir.path(), bol::EXE);
+    let d = bol::detect(&h).await.unwrap();
+    assert_eq!((d.via, d.version.as_deref()), (Via::Path, Some("3.0.2")));
+    assert_eq!(bol::versions(&h, &d).await.unwrap().len(), 9);
+
+    let args = |l: &Launch| match l {
+        Launch::Process { args, setup, .. } => {
+            (args.join(" "), setup.as_ref().map(|s| s.join(" ")))
+        }
+        Launch::Handoff(_) => panic!("BoL es un proceso propio"),
+    };
+    let i = |mc| instancia(EngineId::BedrockOnLinux, mc);
+    let l = host::launch(EngineId::BedrockOnLinux, &h, &d, &i(LATEST))
+        .await
+        .unwrap();
+    assert_eq!(args(&l), ("play".into(), None));
+    let l = host::launch(EngineId::BedrockOnLinux, &h, &d, &i(PREVIEW))
+        .await
+        .unwrap();
+    assert_eq!(args(&l).1.as_deref(), Some("setup --mc preview"));
+    let l = host::launch(EngineId::BedrockOnLinux, &h, &d, &i("1.27.0.20"))
+        .await
+        .unwrap();
+    assert_eq!(
+        args(&l).1.as_deref(),
+        Some("setup --mc preview --version 1.27.0.20"),
+        "el canal sale de la lista"
+    );
+    let l = host::launch(EngineId::BedrockOnLinux, &h, &d, &i("1.26.70.3"))
+        .await
+        .unwrap();
+    assert_eq!(
+        args(&l).1.as_deref(),
+        Some("setup --mc release --version 1.26.70.3")
+    );
+    // Nunca nada de inyección ni mods.
+    let log = std::fs::read_to_string(dir.path().join("args.log")).unwrap();
+    assert!(
+        !log.contains("inject") && !log.contains("betterrtx"),
+        "{log}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_como_flatpak() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Linux, dir.path());
+    fake(
+        dir.path(),
+        "flatpak",
+        &format!(
+            "case \"$*\" in\n  'info {}') printf 'ID: x\\nVersion: 3.0.2\\n';;\n  *) exit 1;;\nesac",
+            bol::FLATPAK_ID
+        ),
+    );
+    let d = bol::detect(&h).await.unwrap();
+    assert_eq!((d.via, d.version.as_deref()), (Via::Flatpak, Some("3.0.2")));
+    let Launch::Process { program, args, .. } = host::launch(
+        EngineId::BedrockOnLinux,
+        &h,
+        &d,
+        &instancia(EngineId::BedrockOnLinux, LATEST),
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert!(program.ends_with("flatpak"));
+    assert_eq!(args, ["run", bol::FLATPAK_ID, "play"]);
+    // Sus mundos van en ~/.var/app.
+    let w = dir.path().join(format!(
+        "home/.var/app/{}/data/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock",
+        bol::FLATPAK_ID
+    ));
+    assert_eq!(bol::worlds_dir(&h, Some(&d)), None, "solo si existe");
+    std::fs::create_dir_all(&w).unwrap();
+    assert_eq!(bol::worlds_dir(&h, Some(&d)), Some(w));
+}
+
+/// Release de GitHub servida por wiremock, con `appimage` como AppImage.
+#[cfg(unix)]
+async fn release_falsa(appimage: &[u8], sums_ok: bool) -> wiremock::MockServer {
+    use sha2::Digest;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let base = server.uri();
+    let name = "BedrockOnLinux-3.0.2-x86_64.AppImage";
+    let sum = if sums_ok {
+        hex::encode(sha2::Sha256::digest(appimage))
+    } else {
+        "0".repeat(64)
+    };
+    Mock::given(method("GET"))
+        .and(path("/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "tag_name": "v3.0.2",
+            "assets": [
+                {"name": name, "browser_download_url": format!("{base}/app"), "size": appimage.len()},
+                {"name": "BedrockOnLinux-3.0.2-SHA256SUMS", "browser_download_url": format!("{base}/sums"), "size": 1},
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sums"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!("{sum}  {name}\n")))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/app"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(appimage.to_vec()))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Instala un AppImage falso con la suma buena, y lo lanza: `play` como proceso propio.
+#[cfg(unix)]
+#[tokio::test]
+async fn bol_se_instala_comprobado_y_se_lanza() {
+    let dir = tempfile::tempdir().unwrap();
+    // Sin un BedrockOnLinux real en la máquina de pruebas (lo encontraría antes).
+    if host::Host::current(dir.path().into())
+        .which(bol::EXE)
+        .is_some()
+    {
+        return;
+    }
+    let core = crate::testutil::core_un_intento(dir.path(), false).await;
+    let log = dir.path().join("args.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1\" in --version) echo 'BedrockOnLinux 3.0.2';; esac\n",
+        log.display()
+    );
+
+    // Suma alterada: no se instala nada.
+    let mala = release_falsa(script.as_bytes(), false).await;
+    let err = core
+        .install_bedrock_engine_from(
+            EngineId::BedrockOnLinux,
+            Some(&format!("{}/latest", mala.uri())),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "hash_mismatch", "{err}");
+    assert!(!core.bedrock_dir().join(bol::APPIMAGE).exists());
+
+    let buena = release_falsa(script.as_bytes(), true).await;
+    let d = core
+        .install_bedrock_engine_from(
+            EngineId::BedrockOnLinux,
+            Some(&format!("{}/latest", buena.uri())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (d.via, d.version.as_deref()),
+        (Via::AppImage, Some("3.0.2"))
+    );
+
+    let i = core
+        .create_bedrock_instance("Roca", EngineId::BedrockOnLinux, None)
+        .await
+        .unwrap();
+    let mut events = core.subscribe();
+    let info = core.launch(&i.id, Default::default()).await.unwrap();
+    assert!(info.pid.is_some(), "proceso propio");
+    loop {
+        if let crate::events::Event::GameExited { game_id, code, .. } = events.recv().await.unwrap()
+            && game_id == info.game_id
+        {
+            assert_eq!(code, Some(0));
+            break;
+        }
+    }
+    let texto = std::fs::read_to_string(&log).unwrap();
+    assert!(texto.lines().any(|l| l == "play"), "{texto}");
+
+    // Con una build: `--print` no ejecuta `setup` (puede bajar el juego); lanzar sí, antes de `play`.
+    let b = core
+        .create_bedrock_instance("Build", EngineId::BedrockOnLinux, Some("1.26.70.3"))
+        .await
+        .unwrap();
+    std::fs::write(&log, "").unwrap();
+    let (_, cmd) = core
+        .prepare_launch(&b.id, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        cmd.setup.as_ref().map(|s| s.join(" ")).as_deref(),
+        Some("setup --mc release --version 1.26.70.3")
+    );
+    let texto = std::fs::read_to_string(&log).unwrap();
+    assert!(!texto.contains("setup"), "{texto}");
+    let info = core.launch(&b.id, Default::default()).await.unwrap();
+    loop {
+        if let crate::events::Event::GameExited { game_id, .. } = events.recv().await.unwrap()
+            && game_id == info.game_id
+        {
+            break;
+        }
+    }
+    let texto = std::fs::read_to_string(&log).unwrap();
+    let orden: Vec<&str> = texto
+        .lines()
+        .filter(|l| l.starts_with("setup") || *l == "play")
+        .collect();
+    assert_eq!(orden, ["setup --mc release --version 1.26.70.3", "play"]);
 }

@@ -53,6 +53,9 @@ pub struct LaunchCommand {
     secret: String,
     /// Se escribe en la entrada del proceso y se cierra (sesión de Horizon).
     stdin: Option<String>,
+    /// Bedrock: argumentos del mismo programa que se ejecutan antes de lanzar y tienen que
+    /// terminar bien (dejar elegida la build). Solo al lanzar de verdad, no con `--print`.
+    pub setup: Option<Vec<String>>,
 }
 
 impl LaunchCommand {
@@ -76,6 +79,39 @@ impl std::fmt::Debug for LaunchCommand {
             .field("cwd", &self.cwd)
             .finish()
     }
+}
+
+/// Paso previo de un motor de Bedrock (dejar elegida la build). Puede tardar: baja el juego.
+async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
+    tracing::info!(program = %program.display(), ?args, "preparando Bedrock");
+    let out = Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| Error::io(program, e))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    // BoL escribe sus errores en la salida estándar: se miran las dos.
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tail: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .rev()
+        .take(3)
+        .collect();
+    Err(Error::InvalidInput(format!(
+        "el motor no pudo preparar la versión ({}): {}",
+        out.status,
+        tail.into_iter().rev().collect::<Vec<_>>().join(" · ")
+    )))
 }
 
 /// Lo que sale de preparar un lanzamiento.
@@ -407,6 +443,7 @@ impl Core {
                 cwd: game_dir,
                 secret: session.access_token.expose().to_owned(),
                 stdin: None,
+                setup: None,
             },
             Some(account.id),
         ))
@@ -416,7 +453,11 @@ impl Core {
     /// o una entrega.
     async fn prepare_bedrock_launch(&self, instance: Instance) -> Result<Prepared> {
         match self.bedrock_launch(&instance).await? {
-            crate::bedrock::Launch::Process { program, args } => {
+            crate::bedrock::Launch::Process {
+                program,
+                args,
+                setup,
+            } => {
                 let cwd = self.instance_dir(&instance.id)?;
                 Ok(Prepared::Command(
                     instance,
@@ -426,6 +467,7 @@ impl Core {
                         cwd,
                         secret: String::new(),
                         stdin: None,
+                        setup,
                     },
                     None,
                 ))
@@ -504,6 +546,7 @@ impl Core {
                 cwd: game_dir,
                 secret: session.access_token.expose().to_owned(),
                 stdin: Some(session_json),
+                setup: None,
             },
             account.id,
         ))
@@ -590,6 +633,9 @@ impl Core {
             .await
         {
             tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
+        }
+        if let Some(setup) = &cmd.setup {
+            run_setup(&cmd.program, setup, &cmd.cwd).await?;
         }
         tracing::info!(program = %cmd.program.display(), args = ?cmd.masked_args(), "lanzando");
 

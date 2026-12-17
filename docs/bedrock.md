@@ -64,11 +64,40 @@ avisa (`version_warning`) y deja intentar igual.
 - **Sin verificar en un Windows real** (falta probarlo): el AppId `Game`, que
   `minecraft-preview:` abra Preview y el id de producto de la Store.
 
+## Linux: BedrockOnLinux
+
+Probado con la 3.0.2 (`--version`, `versions`, `doctor` en una máquina real, sin
+iniciar sesión ni abrir el juego).
+
+- **Detectar**, por orden: `bedrock-on-linux` en el `PATH`, el Flatpak
+  `io.github.wyze3306.BedrockOnLinux` (`flatpak info`) y el AppImage que instala
+  Shard en `bedrock/engines/bol/BedrockOnLinux.AppImage`. La versión sale de
+  `--version` (`BedrockOnLinux 3.0.2`).
+- **Instalar** (`shard bedrock install bedrock_on_linux` o «Instalar»): baja el
+  AppImage de la última release estable de GitHub y lo comprueba contra
+  `BedrockOnLinux-<v>-SHA256SUMS`. Ese archivo no va firmado: la confianza es la de
+  HTTPS de GitHub, como la primera descarga de cualquiera. Después el AppImage se
+  actualiza solo.
+- **Versiones**: `versions --beta`, solo las ediciones `release` y `preview`. No
+  tiene salida JSON: se lee el texto (cabecera `Nombre  (--mc <id>)` y una build por
+  línea, con `installed` si ya está).
+- **Lanzar** (proceso propio): `bedrock-on-linux play`, con stdout y stderr al log
+  de Shard. Con `preview` o una build, antes `setup --mc <release|preview>
+  [--version <build>]`, que la deja elegida (puede bajarla: pide la cuenta enlazada
+  en BoL). En un Flatpak, `flatpak run io.github.wyze3306.BedrockOnLinux …`.
+- **Perfil**: el Default de BoL, con su cuenta y sus mundos. Un perfil por
+  instancia (`--profile`) pide crearlo e iniciar sesión otra vez: queda para después.
+- **Mundos**: `<datos>/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock`
+  (`~/.local/share/bedrock-on-linux`, o `~/.var/app/<id>/data/bedrock-on-linux` en Flatpak).
+- **Nunca** llama a `inject`, `betterrtx` ni a LeviLamina.
+- Si Shard corre como Flatpak no ve el BoL del sistema (haría falta `flatpak-spawn --host`).
+
 ## CLI y MCP
 
 ```
 shard bedrock engines [--json]
 shard bedrock versions <motor> [--json]
+shard bedrock install <motor> [--json]
 shard instance create <nombre> --bedrock <motor> [--build <build>]
 shard launch <instancia>
 ```
