@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Blockintosh</title>
+    <item>
+      <title>Blockintosh 0.7.1 Beta · Build 85</title>
+      <pubDate>Sun, 13 Dec 2026 18:00:00 +0000</pubDate>
+      <sparkle:version>85</sparkle:version>
+      <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:releaseNotesLink>https://raw.githubusercontent.com/multision/blockintosh-releases/main/updates/Blockintosh-0.7.1-build85.html</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.1-beta.85/Blockintosh-0.7.1-build85.zip" length="914248642" type="application/octet-stream" sparkle:edSignature="Fk5WvIjwSOPlrVBEsyudspfRKFVB464hxpOaFeniWPg+LvQV3go1LlWNOtxpF+SlXJ7gHcJIBoyWNvfWrhYbBg==" />
+      <sparkle:deltas>
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.1-beta.85/Blockintosh-0.7.1-build85-from84.delta" sparkle:deltaFrom="84" length="163188514" type="application/octet-stream" sparkle:edSignature="qPHOofqwQJEc+7avggnnLC+ekIwnP+fyAyAwgBIXeifc9Voi+cegOzDtJMGR9jZEXgBIil2HFoUB/HYRCRZ7Dg==" />
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.1-beta.85/Blockintosh-0.7.1-build85-from83.delta" sparkle:deltaFrom="83" length="208152578" type="application/octet-stream" sparkle:edSignature="UsW9Ks9kS8KEEDw96LsKB+51VMGanDN0T+/opr2dxpn4HkPhvNetrI4xx91KQMS1T+ThtOPe566xXopKkQYFDA==" />
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.1-beta.85/Blockintosh-0.7.1-build85-from82.delta" sparkle:deltaFrom="82" length="220953614" type="application/octet-stream" sparkle:edSignature="1wYFeHYGJ0/S/0/yflNukNdfbSH0stdpJPHRl2GyHfOsOhzUn28HxKd4nPehyqForFlWile5gQtSL1x2ZXvKCA==" />
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.1-beta.85/Blockintosh-0.7.1-build85-from81.delta" sparkle:deltaFrom="81" length="226867470" type="application/octet-stream" sparkle:edSignature="fZTZat4yBlQYSPBLnIJSL09oEIRH3OprJ4/FnRnmdg4NYf0U4spn+J9bmfyJtu+8bZWIpRG8iEW1EUxdqmbqBQ==" />
+      </sparkle:deltas>
+    </item>
+    <item>
+      <title>Blockintosh 0.7.0 Beta · Build 84</title>
+      <pubDate>Mon, 30 Nov 2026 16:24:55 +0000</pubDate>
+      <sparkle:version>84</sparkle:version>
+      <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <sparkle:releaseNotesLink>https://raw.githubusercontent.com/multision/blockintosh-releases/main/updates/Blockintosh-0.7.0-build84.html</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.0-beta.84/Blockintosh-0.7.0-build84.zip" length="813861812" type="application/octet-stream" sparkle:edSignature="jU5XpXBni/Ipabuf+P1NEVgma2I9EvoLvYpHvFmlbUTgfUPh7pbWjr0sPlt1pUWGY+/ZPXwIYiwTffO5kLsNCg==" />
+      <sparkle:deltas>
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.0-beta.84/Blockintosh-0.7.0-build84-from83.delta" sparkle:deltaFrom="83" length="95440662" type="application/octet-stream" sparkle:edSignature="thtJtXoOZLlOz6RfeVOCnsp+G5ro9EWQMxLVKMxoc87FtQWvm491le9jXok8VaqhGUmWVsLpByo8hDHrqBffBA==" />
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.0-beta.84/Blockintosh-0.7.0-build84-from82.delta" sparkle:deltaFrom="82" length="116594454" type="application/octet-stream" sparkle:edSignature="JcUfk5lu5J+vF0Xg/ESGCr3sZIcdhCcq5g+zag5WqUCUaozd2m1g0mxencPudhG83AGnrgjMg2TiWeGi6HReCw==" />
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.0-beta.84/Blockintosh-0.7.0-build84-from81.delta" sparkle:deltaFrom="81" length="124455674" type="application/octet-stream" sparkle:edSignature="aMjQXhdv/lWcjxVYXfjH2ifF8pHJRC359IPjlKRg8HHMu2yGoClK1yltuvthHfak45JmRH8q3N5WII6vCL2hAg==" />
+        <enclosure url="https://github.com/multision/blockintosh-releases/releases/download/v0.7.0-beta.84/Blockintosh-0.7.0-build84-from80.delta" sparkle:deltaFrom="80" length="123664990" type="application/octet-stream" sparkle:edSignature="9zOriHHZX1S9bDKY2E7qYDaHmYwNTnIIjeyfiv23PYiwdm+/lU4kQLgVc+8L+C2a6yq3CBb20SZj/jQRF8DhAg==" />
+      </sparkle:deltas>
+    </item>
+  </channel>
+</rss>

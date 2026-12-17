@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{
-    Channel, Detected, EngineId, GameBuild, Handoff, InstallHint, LATEST, Launch, PREVIEW, bol,
-    windows_store,
+    Channel, Detected, EngineId, GameBuild, Handoff, InstallHint, LATEST, Launch, PREVIEW,
+    blockintosh, bol, windows_store,
 };
 use crate::instance::Instance;
 use crate::{Error, Result};
@@ -47,6 +47,8 @@ pub struct Host {
     pub home: Option<PathBuf>,
     /// `$XDG_DATA_HOME` (Linux); `None` = `~/.local/share`.
     pub xdg_data_home: Option<PathBuf>,
+    /// Carpetas donde se buscan las apps de macOS (`/Applications`, `~/Applications`).
+    pub applications: Vec<PathBuf>,
     /// `%APPDATA%` (Windows).
     pub appdata: Option<PathBuf>,
     /// `<datos de Shard>/bedrock`: lo que instala Shard.
@@ -55,16 +57,24 @@ pub struct Host {
 
 impl Host {
     pub fn current(data: PathBuf) -> Self {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
         Self {
             os: Os::current(),
             path: std::env::var_os("PATH"),
-            home: std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from),
+            home: home.clone(),
             xdg_data_home: std::env::var_os("XDG_DATA_HOME")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             appdata: std::env::var_os("APPDATA").map(PathBuf::from),
+            applications: [
+                Some(PathBuf::from("/Applications")),
+                home.map(|h| h.join("Applications")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
             data,
         }
     }
@@ -119,7 +129,8 @@ pub(crate) async fn detect(engine: EngineId, host: &Host) -> Option<Detected> {
     match engine {
         EngineId::WindowsStore => windows_store::detect(host).await,
         EngineId::BedrockOnLinux => bol::detect(host).await,
-        EngineId::Blockintosh | EngineId::Mcpelauncher => None,
+        EngineId::Blockintosh => blockintosh::detect(host).await,
+        EngineId::Mcpelauncher => None,
     }
 }
 
@@ -166,7 +177,8 @@ pub(crate) async fn launch(
             };
             Ok(bol::launch(host, detected, instance, channel))
         }
-        EngineId::Blockintosh | EngineId::Mcpelauncher => Err(Error::InvalidInput(format!(
+        EngineId::Blockintosh => Ok(blockintosh::launch()),
+        EngineId::Mcpelauncher => Err(Error::InvalidInput(format!(
             "Shard todavía no sabe abrir {engine}"
         ))),
     }
