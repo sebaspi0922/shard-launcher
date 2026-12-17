@@ -28,6 +28,16 @@ pub enum Event {
         ok: bool,
         message: Option<String>,
     },
+    /// Algo que no impide terminar la tarea pero que el usuario debe saber
+    /// (hoy, una descarga que no se pudo verificar). Va con la tarea y la
+    /// etapa de las que sale, como `Progress`.
+    Notice {
+        task_id: u64,
+        stage: String,
+        kind: NoticeKind,
+        /// Lo que lo causa: la URL de la descarga.
+        target: String,
+    },
     AccountsChanged,
     GameStarted {
         game_id: u64,
@@ -43,6 +53,10 @@ pub enum Event {
         game_id: u64,
         instance_id: String,
         crash_report: Option<std::path::PathBuf>,
+        /// Señal de Unix que mató al juego (11 = SIGSEGV), salvo que la pidiera
+        /// Shard. El nombre sale de `lcore::launch::signal_name`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
     },
     GameExited {
         game_id: u64,
@@ -50,6 +64,25 @@ pub enum Event {
         code: Option<i32>,
         seconds_played: u64,
     },
+}
+
+/// Qué avisa un [`Event::Notice`].
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    /// Se bajó sin comprobar: ni la API ni el Maven (404 en `.sha1`) dan su SHA-1.
+    UnverifiedDownload,
+}
+
+impl NoticeKind {
+    /// El texto del aviso para la CLI.
+    pub fn message(self, target: &str) -> String {
+        match self {
+            NoticeKind::UnverifiedDownload => {
+                format!("{target}: Maven no publica su SHA-1; no se pudo verificar")
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

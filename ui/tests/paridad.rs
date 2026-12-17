@@ -164,6 +164,8 @@ fn servers_ready(c: &Ctx) {
 /// referencia.
 fn settings(c: &Ctx, language: Option<&str>) {
     c.ui.set_route(Route::Settings);
+    // Como al llegar por el raíl: abrir Ajustes prepara tarjetas y valores.
+    c.ui.invoke_route_changed(Route::Settings);
     c.settings.loaded(c.settings.last_load(), Ok(fixtures::sample_values(language)));
     c.settings.java_listed(Ok(fixtures::sample_javas()));
     c.settings.autostart_loaded(false);
@@ -298,7 +300,7 @@ const SCENES: &[Scene] = &[
         setup: |x| {
             let (c, ui) = (x.ctl, x.ui);
             home(c, ui);
-            c.show_crash(CrashNotice { game_id: 2, instance_id: "create-aeronautica".into(), code: Some(1), crash_report: None });
+            c.show_crash(CrashNotice { game_id: 2, instance_id: "create-aeronautica".into(), code: Some(1), crash_report: None, signal: None });
         },
     },
     Scene {

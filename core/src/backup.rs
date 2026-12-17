@@ -24,7 +24,7 @@ use zip::write::SimpleFileOptions;
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::fsutil::{mtime_secs, now_secs, read_json, write_json};
 use crate::install::next_task_id;
-use crate::instance::{BackupSettings, JavaSettings};
+use crate::instance::{BackupSettings, GameVersion, JavaSettings};
 use crate::launcher::Core;
 use crate::paths::{is_plain_relative, single_segment};
 use crate::{Error, Result};
@@ -102,8 +102,8 @@ pub struct RestoreReport {
     pub files: u64,
     /// Se aplicó el `content.json` del backup.
     pub content_restored: bool,
-    /// El backup traía `instance.json`: se aplican sus ajustes de Java y se
-    /// conserva el resto de ajustes actuales.
+    /// El backup traía `instance.json`: se aplican sus ajustes de Java y, si lo
+    /// trae, la versión de Minecraft y el loader; el resto de ajustes actuales se conserva.
     pub instance_settings_kept: bool,
     pub notes: Vec<String>,
 }
@@ -135,6 +135,40 @@ impl Core {
         &self,
         instance_id: &str,
         request: BackupRequest,
+    ) -> Result<BackupEntry> {
+        self.create_backup_protegiendo(instance_id, request, None)
+            .await
+    }
+
+    /// La copia del estado actual que va antes de restaurar `backup_id`: la
+    /// misma que hace [`Core::restore_backup`], para quien restaura con
+    /// [`Core::restore_backup_without_safety_copy`] (UI, MCP). Es automática y
+    /// sin fijar (entra en la retención), pero la poda nunca toca `backup_id`,
+    /// que es justo el que se va a restaurar.
+    pub async fn create_backup_before_restore(
+        &self,
+        instance_id: &str,
+        backup_id: &str,
+        label: String,
+    ) -> Result<BackupEntry> {
+        self.create_backup_protegiendo(
+            instance_id,
+            BackupRequest {
+                label: Some(label),
+                pinned: false,
+                automatic: true,
+            },
+            Some(backup_id),
+        )
+        .await
+    }
+
+    /// Como [`Core::create_backup`]; la retención no poda `protegido`.
+    async fn create_backup_protegiendo(
+        &self,
+        instance_id: &str,
+        request: BackupRequest,
+        protegido: Option<&str>,
     ) -> Result<BackupEntry> {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
@@ -194,7 +228,10 @@ impl Core {
                 // `now` se toma aquí, dentro del bloqueo: `entry.created_at` se fijó antes
                 // de esperarlo y otra copia pudo entrar mientras tanto.
                 let now = now_secs().max(entry.created_at);
-                apply_retention(&dir, &mut entries, max as usize, &entry.id, now).await;
+                let keep: Vec<&str> = std::iter::once(entry.id.as_str())
+                    .chain(protegido)
+                    .collect();
+                apply_retention(&dir, &mut entries, max as usize, &keep, now).await;
             }
             self.save_entries(&instance.id, entries).await?;
         }
@@ -278,8 +315,9 @@ impl Core {
     /// de la instancia está en marcha.
     ///
     /// Antes guarda el estado actual en otro backup («antes de restaurar <id>»,
-    /// manual y sin fijar), para que restaurar siempre se pueda deshacer; su id
-    /// va en las notas del informe. Cuesta una copia más de `game/`: quien ya
+    /// automático y sin fijar: entra en la retención, pero no poda el que se
+    /// restaura), para que restaurar siempre se pueda deshacer; su id va en las
+    /// notas del informe. Cuesta una copia más de `game/`: quien ya
     /// guardó la suya, o el usuario que renuncia a ella, usa
     /// [`Core::restore_backup_without_safety_copy`].
     pub async fn restore_backup(
@@ -290,15 +328,14 @@ impl Core {
     ) -> Result<RestoreReport> {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
-        self.existing_backup_zip(&instance.id, backup_id).await?;
+        let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
+        // Antes de la copia de seguridad: si la versión guardada ya no vale, no se empieza.
+        self.backup_game(&zip, mode, &instance.game).await?;
         let safety = self
-            .create_backup(
+            .create_backup_before_restore(
                 &instance.id,
-                BackupRequest {
-                    label: Some(format!("antes de restaurar {backup_id}")),
-                    pinned: false,
-                    automatic: false,
-                },
+                backup_id,
+                format!("antes de restaurar {backup_id}"),
             )
             .await?;
         let mut report = self
@@ -323,6 +360,7 @@ impl Core {
         let instance = self.get_instance(instance_id).await?;
         self.ensure_instance_stopped(&instance.id).await?;
         let zip = self.existing_backup_zip(&instance.id, backup_id).await?;
+        let game = self.backup_game(&zip, mode, &instance.game).await?;
         let job = RestoreJob {
             backup_id: backup_id.to_owned(),
             archive: zip.clone(),
@@ -334,10 +372,24 @@ impl Core {
         };
         let task_id = job.task_id;
         let report = match blocking(move || job.run(), &zip).await {
-            Ok((report, Some(java))) => self
-                .update_instance(&instance.id, |i| i.java = java)
+            Ok((mut report, Some(java))) => {
+                // La versión y el loader vuelven con los archivos: los mods de la copia no
+                // valen sobre otro Minecraft. `backup_game` ya los comprobó antes de extraer.
+                if let Some(g) = &game {
+                    report.notes.push(format!(
+                        "se restauran la versión de Minecraft y el loader del backup: {} {:?}",
+                        g.mc, g.loader
+                    ));
+                }
+                self.update_instance(&instance.id, |i| {
+                    i.java = java;
+                    if let Some(g) = game {
+                        i.game = g;
+                    }
+                })
                 .await
-                .map(|_| report),
+                .map(|_| report)
+            }
             Ok((report, None)) => Ok(report),
             Err(e) => Err(e),
         };
@@ -347,6 +399,38 @@ impl Core {
             message: report.as_ref().err().map(|e| e.to_string()),
         });
         report
+    }
+
+    /// La versión de Minecraft y el loader que guarda el `instance.json` de un backup
+    /// completo, ya comprobados contra el loader (I14). `None` si no restaura ajustes
+    /// (solo mundos, formato de Roxy), la copia no trae ese dato o es la misma que ya
+    /// tiene la instancia `actual` (no cambia nada, así que no se valida, como en
+    /// `update_instance`). Si la combinación guardada cambia y ya no vale, falla antes
+    /// de tocar nada.
+    async fn backup_game(
+        &self,
+        zip: &Path,
+        mode: RestoreMode,
+        actual: &GameVersion,
+    ) -> Result<Option<GameVersion>> {
+        if mode != RestoreMode::Full {
+            return Ok(None);
+        }
+        let path = zip.to_owned();
+        let Some(game) = blocking(move || read_backup_game(&path), zip).await? else {
+            return Ok(None);
+        };
+        if game == *actual {
+            return Ok(None);
+        }
+        match self.validate_game(&game).await {
+            Ok(()) => Ok(Some(game)),
+            Err(Error::InvalidInput(e)) => Err(Error::InvalidInput(format!(
+                "la versión guardada en el backup ({} {:?}) ya no es válida: {e}; no se restaura nada",
+                game.mc, game.loader
+            ))),
+            Err(e) => Err(e),
+        }
     }
 
     /// El zip de un backup, o `no_backup` si no está en disco.
@@ -570,25 +654,27 @@ fn es_futura(created_at: i64, now: i64) -> bool {
 }
 
 /// Deja como mucho `max` automáticos sin fijar (los más nuevos). Manuales y
-/// fijados no se tocan jamás, ni tampoco `keep` (la copia recién hecha). Una
+/// fijados no se tocan jamás, ni tampoco los de `keep` (la copia recién hecha y,
+/// si la hay, el backup que se va a restaurar). Una
 /// fecha futura (ver `es_futura`) cuenta como la más vieja: así no hace pasar por
 /// vieja a la recién hecha ni ocupa para siempre uno de los `max` sitios.
 async fn apply_retention(
     dir: &Path,
     entries: &mut Vec<BackupEntry>,
     max: usize,
-    keep: &str,
+    keep: &[&str],
     now: i64,
 ) {
     let mut candidates: Vec<&BackupEntry> = entries
         .iter()
-        .filter(|e| e.automatic && !e.pinned && e.id != keep)
+        .filter(|e| e.automatic && !e.pinned && !keep.contains(&e.id.as_str()))
         .collect();
-    // Si `keep` cuenta como automático sin fijar, ocupa uno de los `max` sitios.
+    // Los de `keep` que cuentan como automáticos sin fijar ocupan sitios de los `max`.
     let keep_cuenta = entries
         .iter()
-        .any(|e| e.id == keep && e.automatic && !e.pinned);
-    let max = max.saturating_sub(usize::from(keep_cuenta));
+        .filter(|e| keep.contains(&e.id.as_str()) && e.automatic && !e.pinned)
+        .count();
+    let max = max.saturating_sub(keep_cuenta);
     if candidates.len() <= max {
         return;
     }
@@ -1193,6 +1279,41 @@ fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
     }
 }
 
+/// El `game` del `instance.json` de un backup en formato nuevo; `None` si no hay
+/// `instance.json`, no trae `game` o no se puede leer (se queda lo actual).
+fn read_backup_game(archive: &Path) -> Result<Option<GameVersion>> {
+    #[derive(Deserialize)]
+    struct OnlyGame {
+        #[serde(default)]
+        game: Option<GameVersion>,
+    }
+    let file = fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| zip_error(archive, e))?;
+    let mut nuevo = false;
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i).map_err(|e| zip_error(archive, e))?;
+        nuevo |= entry
+            .enclosed_name()
+            .is_some_and(|r| path_to_slash(&r).split('/').next() == Some("game"));
+    }
+    if !nuevo {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    match zip.by_name("instance.json") {
+        Ok(mut entry) => {
+            entry
+                .read_to_end(&mut buf)
+                .map_err(|e| Error::io(archive, e))?;
+        }
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(zip_error(archive, e)),
+    }
+    Ok(serde_json::from_slice::<OnlyGame>(&buf)
+        .ok()
+        .and_then(|o| o.game))
+}
+
 /// El bloque `java` de un `instance.json`.
 fn backup_java(bytes: &[u8]) -> serde_json::Result<JavaSettings> {
     #[derive(Deserialize)]
@@ -1655,6 +1776,213 @@ mod tests {
         assert_eq!(inst.java.memory_mb, Some(3072));
         // El resto de ajustes sigue siendo el actual.
         assert_eq!(inst.name, "Renombrada");
+    }
+
+    fn game(mc: &str, loader: LoaderKind, lv: Option<&str>) -> GameVersion {
+        GameVersion {
+            mc: mc.into(),
+            loader,
+            loader_version: lv.map(str::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn restaurar_devuelve_la_version_y_el_loader() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let vieja = game("1.20.1", LoaderKind::Fabric, Some("0.15.11"));
+        let v = vieja.clone();
+        core.update_instance(&id, move |i| i.game = v)
+            .await
+            .unwrap();
+        let gamedir = core.instance_game_dir(&id).unwrap();
+        put(&gamedir.join("mods/viejo.jar"), "jar");
+        let backup = core
+            .create_backup(
+                &id,
+                BackupRequest {
+                    label: Some("Antes de cambiar desde 1.20.1 · Fabric".into()),
+                    ..BackupRequest::default()
+                },
+            )
+            .await
+            .unwrap();
+        core.update_instance(&id, |i| i.game = game("1.21.4", LoaderKind::Fabric, None))
+            .await
+            .unwrap();
+
+        let rep = core
+            .restore_backup(&id, &backup.id, RestoreMode::Full)
+            .await
+            .unwrap();
+        let inst = core.get_instance(&id).await.unwrap();
+        assert_eq!(inst.game, vieja);
+        assert!(gamedir.join("mods/viejo.jar").exists());
+        assert!(
+            rep.notes.iter().any(|n| n.contains("versión de Minecraft")),
+            "el informe debe decir que volvió la versión: {:?}",
+            rep.notes
+        );
+    }
+
+    #[tokio::test]
+    async fn restaurar_solo_mundos_no_toca_la_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        put(
+            &core
+                .instance_game_dir(&id)
+                .unwrap()
+                .join("saves/Mundo/level.dat"),
+            "nbt",
+        );
+        let backup = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        let nueva = game("1.21.4", LoaderKind::Fabric, None);
+        let n = nueva.clone();
+        core.update_instance(&id, move |i| i.game = n)
+            .await
+            .unwrap();
+
+        core.restore_backup(&id, &backup.id, RestoreMode::WorldsOnly)
+            .await
+            .unwrap();
+        assert_eq!(core.get_instance(&id).await.unwrap().game, nueva);
+    }
+
+    #[tokio::test]
+    async fn restaurar_una_copia_sin_version_deja_la_actual() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let nueva = game("1.21.4", LoaderKind::Fabric, None);
+        let n = nueva.clone();
+        core.update_instance(&id, move |i| i.game = n)
+            .await
+            .unwrap();
+        let dir = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        write_zip(
+            &dir.join("backup-1700000000.zip"),
+            &[
+                ("instance.json", r#"{"java":{"memory_mb":3072}}"#),
+                ("game/", ""),
+                ("game/options.txt", "fov:90"),
+            ],
+        );
+
+        let rep = core
+            .restore_backup(&id, "backup-1700000000", RestoreMode::Full)
+            .await
+            .unwrap();
+        let inst = core.get_instance(&id).await.unwrap();
+        assert_eq!(inst.game, nueva);
+        assert_eq!(inst.java.memory_mb, Some(3072));
+        // La versión no volvió: el informe no puede decir que sí.
+        assert!(
+            !rep.notes
+                .iter()
+                .any(|n| n.contains("versión") || n.contains("loader")),
+            "notas: {:?}",
+            rep.notes
+        );
+        assert!(
+            core.instance_game_dir(&id)
+                .unwrap()
+                .join("options.txt")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn restaurar_una_combinacion_no_valida_falla_sin_tocar_nada() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        let gamedir = core.instance_game_dir(&id).unwrap();
+        put(&gamedir.join("options.txt"), "actual");
+        let dir = core.paths().backups_dir().join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        // NeoForge 47.x no es de Minecraft 1.21.4.
+        write_zip(
+            &dir.join("backup-1700000000.zip"),
+            &[
+                (
+                    "instance.json",
+                    r#"{"game":{"mc":"1.21.4","loader":"neoforge","loader_version":"47.1.0"},"java":{"memory_mb":3072}}"#,
+                ),
+                ("game/", ""),
+                ("game/options.txt", "de la copia"),
+            ],
+        );
+        let antes = core.get_instance(&id).await.unwrap();
+
+        for sin_copia in [false, true] {
+            let r = if sin_copia {
+                core.restore_backup_without_safety_copy(&id, "backup-1700000000", RestoreMode::Full)
+                    .await
+            } else {
+                core.restore_backup(&id, "backup-1700000000", RestoreMode::Full)
+                    .await
+            };
+            assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+        }
+        assert_eq!(core.get_instance(&id).await.unwrap(), antes);
+        assert_eq!(
+            fs::read_to_string(gamedir.join("options.txt")).unwrap(),
+            "actual"
+        );
+        // Ni siquiera la copia de seguridad: no se llegó a empezar.
+        assert_eq!(core.list_backups(&id).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn restaurar_la_misma_combinacion_no_valida_sigue_funcionando() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let id = instance(&core, "Pruebas").await;
+        // La instancia ya estaba en una combinación que hoy no vale (guardada sin validar).
+        let mut inst = core.get_instance(&id).await.unwrap();
+        inst.game = GameVersion {
+            mc: "1.21.4".into(),
+            loader: LoaderKind::NeoForge,
+            loader_version: Some("47.1.0".into()),
+        };
+        core.save_instance(&inst).await.unwrap();
+        let gamedir = core.instance_game_dir(&id).unwrap();
+        put(&gamedir.join("options.txt"), "de la copia");
+        let guardado = core
+            .create_backup(&id, BackupRequest::default())
+            .await
+            .unwrap();
+        for sin_copia in [false, true] {
+            put(&gamedir.join("options.txt"), "actual");
+            let r = if sin_copia {
+                core.restore_backup_without_safety_copy(&id, &guardado.id, RestoreMode::Full)
+                    .await
+            } else {
+                core.restore_backup(&id, &guardado.id, RestoreMode::Full)
+                    .await
+            };
+            let r = r.unwrap();
+            // No cambia la versión, así que no hay nota de versión.
+            assert!(
+                !r.notes
+                    .iter()
+                    .any(|n| n.contains("se restauran la versión")),
+                "{:?}",
+                r.notes
+            );
+            assert_eq!(core.get_instance(&id).await.unwrap().game, inst.game);
+            assert_eq!(
+                fs::read_to_string(gamedir.join("options.txt")).unwrap(),
+                "de la copia"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2184,7 +2512,7 @@ mod tests {
         for e in &entries {
             fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
         }
-        apply_retention(tmp.path(), &mut entries, 1, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-1700000003"]);
         assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1700000003.zip"]);
     }
@@ -2199,7 +2527,7 @@ mod tests {
         ];
         // Solo queda en disco el más nuevo: los otros dos dan NotFound al borrarlos.
         fs::write(tmp.path().join("backup-3.zip"), "").unwrap();
-        apply_retention(tmp.path(), &mut entries, 1, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-3"]);
         assert!(tmp.path().join("backup-3.zip").exists());
     }
@@ -2217,15 +2545,15 @@ mod tests {
             fs::write(tmp.path().join(format!("{}.zip", e.id)), "").unwrap();
         }
         let mut entries = base.clone();
-        apply_retention(tmp.path(), &mut entries, 1, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 1, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-1", "backup-2", "backup-4"]);
         assert!(!tmp.path().join("backup-3.zip").exists());
-        apply_retention(tmp.path(), &mut entries, 0, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 0, &[], i64::MAX).await;
         assert_eq!(ids(&entries), ["backup-1", "backup-2"]);
         assert_eq!(nombres(tmp.path(), "backup-"), ["backup-1.zip", "backup-2.zip"]);
         // Con sitio de sobra no se toca nada.
         let mut entries = base.clone();
-        apply_retention(tmp.path(), &mut entries, 5, "", i64::MAX).await;
+        apply_retention(tmp.path(), &mut entries, 5, &[], i64::MAX).await;
         assert_eq!(entries, base);
     }
 }
