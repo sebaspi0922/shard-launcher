@@ -18,7 +18,7 @@ use shard_ui::errors::Failure;
 use shard_ui::fixtures::{self, Recorder, inst_content as fx};
 use shard_ui::inst_content::InstContent;
 use shard_ui::instance::InstanceDetail;
-use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow, Route};
+use shard_ui::{InstContentState, InstanceTab, LoadState, MainWindow};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
@@ -329,9 +329,8 @@ fn vacio_error_e_ingles() {
     assert!(by_id(&a.ui, "banner").is_empty());
     click(&by_label(&a.ui, "Explorar contenido")[0]);
     assert_eq!(a.rec.take(), [format!("content-browse {ID} mod")]);
-    // «Añadir» de verdad (CoreContent::browse) lleva a la pantalla Contenido.
-    a.content.go_browse(ID, "mod");
-    assert_eq!(a.ui.get_route(), Route::Content);
+    // Que «Añadir» abre Contenido para la instancia lo comprueba
+    // `contenido_anadir_con_destino.rs` (aquí no hay pantalla Contenido).
 
     // Error al leer: la nota con su texto y su detalle.
     let a = app("es");
