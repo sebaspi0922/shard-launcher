@@ -476,6 +476,17 @@ impl Core {
         self.install_java_from(ADOPTIUM_API, major, task_id).await
     }
 
+    /// Como [`Core::install_java`], para la instancia `owner`: el progreso de
+    /// la descarga lleva su id.
+    pub(crate) async fn install_java_para(
+        &self,
+        owner: Option<&str>,
+        major: u32,
+    ) -> Result<JavaInstall> {
+        self.install_java_de(owner, ADOPTIUM_API, major, next_task_id())
+            .await
+    }
+
     /// La Java adecuada si existe; si no, la instala.
     pub async fn ensure_java(&self, major: u32) -> Result<JavaInstall> {
         match self.find_java(major).await? {
@@ -486,6 +497,18 @@ impl Core {
 
     pub(crate) async fn install_java_from(
         &self,
+        api_base: &str,
+        major: u32,
+        task_id: u64,
+    ) -> Result<JavaInstall> {
+        self.install_java_de(None, api_base, major, task_id).await
+    }
+
+    /// Como `install_java_from`, con la instancia que pide la Java: sus
+    /// eventos `Progress` la llevan en `owner`.
+    pub(crate) async fn install_java_de(
+        &self,
+        owner: Option<&str>,
         api_base: &str,
         major: u32,
         task_id: u64,
@@ -514,9 +537,11 @@ impl Core {
         let archive = tmp.join(&name);
         let extract = tmp.join(format!("extract-{:08x}", fastrand::u32(..)));
         let events = self.inner.events.clone();
+        let owner = owner.map(str::to_owned);
         let progress = move |done: u64, total: u64| {
             events.emit(Event::Progress {
                 task_id,
+                owner: owner.clone(),
                 stage: "java".into(),
                 done,
                 total,
@@ -1597,6 +1622,53 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn el_progreso_de_java_lleva_la_instancia_que_la_pide() {
+        let server = MockServer::start().await;
+        let bytes = fake_jre_tar_gz("21.0.5");
+        Mock::given(method("GET"))
+            .and(path("/v3/assets/latest/21/hotspot"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(asset_json(
+                &format!("{}/files/jre.tar.gz", server.uri()),
+                "OpenJDK21U-jre_x64_linux_hotspot_21.0.5_11.tar.gz",
+                &bytes,
+            )))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/files/jre.tar.gz"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let mut events = core.subscribe();
+        let task = next_task_id();
+        for _ in 0..20 {
+            match core
+                .install_java_de(Some("survival"), &server.uri(), 21, task)
+                .await
+            {
+                Err(Error::Io { source, .. }) if source.raw_os_error() == Some(26) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                other => {
+                    other.unwrap();
+                    break;
+                }
+            }
+        }
+        let mut progresos = 0;
+        while let Ok(ev) = events.try_recv() {
+            if let Event::Progress { owner, .. } = ev {
+                assert_eq!(owner.as_deref(), Some("survival"));
+                progresos += 1;
+            }
+        }
+        assert!(progresos > 0, "sin progreso");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn instala_desde_un_servidor_simulado() {
         let server = MockServer::start().await;
         let bytes = fake_jre_tar_gz("21.0.5");
@@ -1660,6 +1732,7 @@ mod tests {
             match ev {
                 Event::Progress {
                     task_id,
+                    owner,
                     stage,
                     done,
                     total,
@@ -1669,6 +1742,7 @@ mod tests {
                         (task_id, stage.as_str(), unit),
                         (task, "java", ProgressUnit::Bytes)
                     );
+                    assert_eq!(owner, None, "sin instancia que la pida");
                     last = Some((done, total));
                 }
                 Event::TaskFinished { task_id, ok, .. } => {

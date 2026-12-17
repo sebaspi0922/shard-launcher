@@ -532,8 +532,12 @@ fn log_path(core: &Core, src: &Source, full: &str) -> PathBuf {
 /// Deja el instalador en `installers/`, comprobado con el SHA-1 que publica
 /// Maven. Si ya estaba, se vuelve a comprobar (uno bajado sin verificar, o
 /// sustituido después, no se ejecuta): si no coincide se borra y se baja otra
-/// vez. Solo con `--offline` se usa el que haya sin comprobarlo; si la red
-/// falla sin ese modo, el error de red de `maven_sha1` se propaga.
+/// vez. El `.sha1` es obligatorio: los Maven de Forge y NeoForge siempre lo
+/// publican y el instalador se ejecuta con Java, así que sin él no se ejecuta.
+/// Si el `.sha1` da 404 y el jar también, la versión no existe
+/// (`VersionNotFound`); si el jar existe, `InvalidInput`. Cualquier otra
+/// respuesta al `.sha1` (403, 5xx) o un fallo de red devuelve el error de red
+/// de `maven_sha1`. Solo con `--offline` se usa el que haya sin comprobarlo.
 async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathBuf> {
     let dest = core.paths().installers_dir().join(src.installer_name(full));
     let existing = tokio::fs::metadata(&dest).await.is_ok_and(|m| m.len() > 0);
@@ -544,20 +548,26 @@ async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathB
     if core.http().is_offline() {
         return Err(Error::Offline { url });
     }
-    // Solo un 404 permite seguir sin hash; lo demás (5xx, página de error,
-    // texto que no es un SHA-1) es un error: el instalador se ejecuta con Java
-    // y no debe llegar sin comprobar.
-    let sha1 = maven_sha1(core.http(), &url).await?;
-    if sha1.is_none() {
-        tracing::warn!(url = %url, "Maven no publica el SHA-1 del instalador; no se pudo verificar");
-    }
+    let Some(sha1) = maven_sha1(core.http(), &url).await? else {
+        // Sin `.sha1`: si tampoco hay jar, esa versión no existe; si lo hay, es
+        // el `.sha1` el que falta y no se ejecuta sin comprobarlo.
+        let jar = core.http().send(|c| c.head(&url)).await?;
+        return Err(if jar.status() == reqwest::StatusCode::NOT_FOUND {
+            Error::VersionNotFound(format!(
+                "{} {full} (no tiene instalador)",
+                src.flavor.name()
+            ))
+        } else {
+            Error::InvalidInput(format!(
+                "{url}.sha1: Maven no publica el SHA-1 del instalador de {}; no se ejecuta sin comprobarlo",
+                src.flavor.name()
+            ))
+        });
+    };
     if existing {
-        let ok = match &sha1 {
-            Some(expected) => sha1_file(&dest)
-                .await
-                .is_ok_and(|h| h.eq_ignore_ascii_case(expected)),
-            None => true,
-        };
+        let ok = sha1_file(&dest)
+            .await
+            .is_ok_and(|h| h.eq_ignore_ascii_case(&sha1));
         if ok {
             return Ok(dest);
         }
@@ -569,7 +579,7 @@ async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathB
     let task = DownloadTask {
         url,
         dest: dest.clone(),
-        sha1,
+        sha1: Some(sha1),
         size: None,
     };
     match download_one(core.http(), &task).await {
@@ -1631,8 +1641,9 @@ mod props {
 }
 
 /// El instalador se ejecuta con Java: no llega a `installers/` ni se reutiliza
-/// de `installers/` sin que su SHA-1 (el `.sha1` de Maven) lo haya comprobado,
-/// salvo que el Maven no lo publique (404).
+/// de `installers/` sin que su SHA-1 (el `.sha1` de Maven) lo haya comprobado.
+/// Los Maven de Forge y NeoForge siempre lo publican, así que un 404 también
+/// es un error.
 #[cfg(test)]
 mod instalador_verificado {
     use std::sync::Arc;
@@ -1640,7 +1651,7 @@ mod instalador_verificado {
 
     use proptest::prelude::*;
     use sha1::{Digest, Sha1};
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
@@ -1742,8 +1753,8 @@ mod instalador_verificado {
                 .respond_with(ResponseTemplate::new(status).set_body_string(body))
                 .mount(&server)
                 .await;
-            Mock::given(method("GET"))
-                .and(path(jar_path))
+            // Sin `method`: vale para el GET de la descarga y el HEAD de la comprobación.
+            Mock::given(path(jar_path))
                 .respond_with(ResponseTemplate::new(200).set_body_bytes(if jar_ok {
                     JAR
                 } else {
@@ -1792,6 +1803,49 @@ mod instalador_verificado {
         assert!(!dest.exists());
     }
 
+    /// De punta a punta: con el Maven sin `.sha1`, `install` falla diciendo por
+    /// qué y el «java» de mentira (que dejaría una marca) no llega a lanzarse.
+    #[cfg(unix)]
+    #[test]
+    fn sin_sha1_no_se_lanza_java() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let marca = dir.path().join("java-lanzado");
+        let java = dir.path().join("java-falso.sh");
+        std::fs::write(&java, format!("#!/bin/sh\ntouch '{}'\n", marca.display())).unwrap();
+        std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let res = rt().block_on(async {
+            let server = MockServer::start().await;
+            maven_de_prueba(&server.uri());
+            Mock::given(path_regex(r"-installer\.jar$"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(JAR))
+                .mount(&server)
+                .await;
+            let core = Core::open(Options {
+                data_dir: Some(dir.path().join("datos")),
+                secrets: Some(Arc::new(MemoryStore::default())),
+                retry: Some(RetryPolicy {
+                    max_attempts: 2,
+                    base_delay: Duration::from_millis(1),
+                    max_delay: Duration::from_millis(2),
+                }),
+                ..Options::default()
+            })
+            .await
+            .unwrap();
+            let res = install(&core, Flavor::Forge, "1.20.1", "47.4.10", &java).await;
+            let jars = std::fs::read_dir(core.paths().installers_dir())
+                .map(|d| d.count())
+                .unwrap_or(0);
+            (res, jars)
+        });
+        let (res, jars) = res;
+        let e = res.expect_err("no debía instalarse sin `.sha1`");
+        assert!(e.to_string().contains("SHA-1"), "mensaje poco claro: {e}");
+        assert!(!marca.exists(), "se lanzó java");
+        assert_eq!(jars, 0, "quedó algo en installers/");
+    }
+
     /// Un `.sha1` vacío (200) tampoco vale como «no hay hash».
     #[test]
     fn sha1_vacio_no_instala_sin_verificar() {
@@ -1800,12 +1854,56 @@ mod instalador_verificado {
         assert!(!dest.exists());
     }
 
-    /// Si el Maven no publica el `.sha1` (404) se instala igualmente.
+    /// Sin `.sha1` publicado (404) el instalador no se instala: error claro.
     #[test]
-    fn sha1_inexistente_permite_instalar() {
+    fn sha1_inexistente_no_instala() {
         let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Ninguno);
-        assert_eq!(res.unwrap(), dest);
-        assert_eq!(std::fs::read(&dest).unwrap(), JAR);
+        let e = res.expect_err("se instaló sin verificar");
+        assert_eq!(e.kind(), "invalid_input", "{e:?}");
+        assert!(e.to_string().contains("SHA-1"), "mensaje poco claro: {e}");
+        assert!(!dest.exists());
+    }
+
+    /// Una versión que no existe (ni `.sha1` ni jar, todo 404) sigue dando
+    /// `VersionNotFound`, no un error de `.sha1` que despista.
+    #[test]
+    fn version_inexistente_es_version_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let res = rt().block_on(async {
+            let server = MockServer::start().await; // nada montado: todo 404
+            let src = Source {
+                maven: Box::leak(server.uri().into_boxed_str()),
+                ..Source::new(Flavor::Forge, "1.21.4").unwrap()
+            };
+            let core = Core::open(Options {
+                data_dir: Some(dir.path().to_path_buf()),
+                secrets: Some(Arc::new(MemoryStore::default())),
+                retry: Some(RetryPolicy {
+                    max_attempts: 2,
+                    base_delay: Duration::from_millis(1),
+                    max_delay: Duration::from_millis(2),
+                }),
+                ..Options::default()
+            })
+            .await
+            .unwrap();
+            let full = src.full_version("47.1.0");
+            ensure_installer(&core, &src, &full).await
+        });
+        let e = res.expect_err("la versión no existe");
+        assert!(matches!(e, Error::VersionNotFound(_)), "{e:?}");
+        assert_eq!(e.kind(), "version_not_found");
+    }
+
+    /// Un 5xx o un 403 al `.sha1` es un error de red (`http_status`), no
+    /// `invalid_input`: no se sabe si el `.sha1` existe.
+    #[test]
+    fn sha1_con_503_o_403_es_error_de_red() {
+        for status in [503, 403] {
+            let (res, _dest, _dir) = intenta(Sha1Resp::Estado(status), true, Previo::Ninguno);
+            let e = res.expect_err("no debía instalarse");
+            assert_eq!(e.kind(), "http_status", "{status}: {e:?}");
+        }
     }
 
     /// El caso del PR: `installers/` tiene un jar sustituido y el `.sha1` publica
@@ -1833,12 +1931,11 @@ mod instalador_verificado {
         assert_eq!(std::fs::read(&dest).unwrap(), JAR);
     }
 
-    /// Sin `.sha1` publicado (404) se usa el que hay, avisando en el log.
+    /// Sin `.sha1` publicado (404) tampoco se usa el que hay.
     #[test]
-    fn instalador_previo_sin_sha1_publicado_se_usa() {
-        let (res, dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Sustituido);
-        assert_eq!(res.unwrap(), dest);
-        assert_eq!(std::fs::read(&dest).unwrap(), SUSTITUIDO);
+    fn instalador_previo_sin_sha1_publicado_no_se_usa() {
+        let (res, _dest, _dir) = intenta(Sha1Resp::Estado(404), true, Previo::Sustituido);
+        assert!(res.is_err(), "se usó sin verificar: {res:?}");
     }
 
     /// Con el `.sha1` en 503 no se da por bueno un previo sin comprobar.
@@ -1853,7 +1950,7 @@ mod instalador_verificado {
 
         /// Sea cual sea lo que haya ya en `installers/` y lo que conteste el
         /// Maven: si se devuelve el instalador, su SHA-1 es el que publica el
-        /// Maven, o el Maven no publica ninguno (404). Cuando el hash publicado
+        /// Maven (sin `.sha1`, ni 404, no hay instalador). Cuando el hash publicado
         /// es el bueno y se puede conseguir el jar, siempre se devuelve; con
         /// uno que no es de ese jar no se devuelve ni queda nada en `installers/`.
         #[test]
@@ -1864,12 +1961,11 @@ mod instalador_verificado {
         ) {
             let (res, dest, _dir) = intenta(sha1_resp, jar_ok, previo);
             let publica_el_bueno = matches!(sha1_resp, Sha1Resp::Bueno | Sha1Resp::BuenoConNombre);
-            let sin_hash_publicado = sha1_resp == Sha1Resp::Estado(404);
             match res {
                 Ok(p) => {
                     prop_assert_eq!(&p, &dest);
                     prop_assert!(
-                        publica_el_bueno || sin_hash_publicado,
+                        publica_el_bueno,
                         "se devolvió sin verificar: {:?}", sha1_resp
                     );
                     if publica_el_bueno {
@@ -1877,8 +1973,7 @@ mod instalador_verificado {
                     }
                 }
                 Err(e) => {
-                    let se_podia = sin_hash_publicado
-                        || (publica_el_bueno && (jar_ok || previo == Previo::Bueno));
+                    let se_podia = publica_el_bueno && (jar_ok || previo == Previo::Bueno);
                     prop_assert!(!se_podia, "{e:?}");
                     if matches!(sha1_resp, Sha1Resp::Otro) {
                         // El hash publicado no es el de ningún jar: se borró el previo.

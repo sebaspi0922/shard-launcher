@@ -79,6 +79,7 @@ fn apply(l: &mut Launches, op: &Op) {
             let _ = i;
             l.on_event(&Event::Progress {
                 task_id: *t,
+                owner: None,
                 stage: "assets".into(),
                 done: 1,
                 total: 9,
@@ -100,6 +101,7 @@ fn apply(l: &mut Launches, op: &Op) {
             Failure::Crash {
                 code: None,
                 crash_report: None,
+                signal: None,
             },
         ),
         Op::Dismiss(i) => l.dismiss(IDS[*i]),
@@ -132,6 +134,7 @@ fn apply(l: &mut Launches, op: &Op) {
                 game_id: game(*i, *k),
                 instance_id: id(i),
                 crash_report: None,
+                signal: None,
             });
         }
         Op::Restore(i, k) => l.restore(IDS[*i], game(*i, *k)),

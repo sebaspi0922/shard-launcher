@@ -24,7 +24,8 @@ use shard_ui::fixtures::{self, Recorder};
 use shard_ui::instance::InstanceDetail;
 use shard_ui::trash::Trash;
 use shard_ui::{
-    ChangeVersionState, CreateInstanceState, InstanceTab, MainWindow, Route, SelectMenu, TrashState,
+    ChangeVersionState, CreateInstanceState, InstanceState, InstanceTab, MainWindow, Route,
+    SelectMenu, TrashState,
 };
 use slint::platform::Key;
 use slint::{ComponentHandle, Model};
@@ -355,6 +356,85 @@ fn cambiar_version_con_y_sin_copia() {
     );
 }
 
+fn hay(ui: &MainWindow, label: &str) -> bool {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .is_some()
+}
+
+/// «Actualizar loader» (decisión de Sebas del 16-dic, punto 2): solo con una
+/// estable más nueva que la fijada, con copia previa, y avisa del resultado.
+fn actualizar_loader_desde_el_menu() {
+    let a = app("es");
+    let st = a.ui.global::<InstanceState>();
+    a.detail
+        .open("survival-amigos", Some(InstanceTab::Settings));
+    a.detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
+    settle();
+    a.rec.take();
+
+    // Sin una estable más nueva no se ofrece.
+    click(&by_label(&a.ui, "Más opciones"));
+    assert!(st.get_menu_open());
+    assert!(!hay(&a.ui, "Actualizar loader a 0.17.0"));
+    st.set_menu_open(false);
+
+    // La de otra instancia no cuenta; la de esta sí.
+    a.detail.loader_checked("create-aeronautica", "47.4.0");
+    a.detail.loader_checked("survival-amigos", "0.17.0");
+    click(&by_label(&a.ui, "Más opciones"));
+    assert!(!hay(&a.ui, "Actualizar loader a 47.4.0"));
+    click(&by_label(&a.ui, "Actualizar loader a 0.17.0"));
+    assert!(!st.get_menu_open());
+    assert_eq!(
+        a.rec.take(),
+        ["update-loader survival-amigos|Antes de cambiar desde 1.21.4 · Fabric 0.16.10"]
+    );
+    click(&by_label(&a.ui, "Más opciones"));
+    assert!(
+        !hay(&a.ui, "Actualizar loader a 0.17.0"),
+        "mientras se actualiza no se pide otra vez"
+    );
+    st.set_menu_open(false);
+
+    // Falla (p. ej. con el juego abierto): se avisa del motivo.
+    a.detail.loader_updated("survival-amigos", Err(failure()));
+    settle();
+    assert_eq!(toast(&a.ui), "Sin conexión");
+    assert!(a.ui.get_toast_error());
+
+    // Sale bien: aviso y el detalle se recarga.
+    a.detail
+        .loader_updated("survival-amigos", Ok("0.17.0".into()));
+    settle();
+    assert_eq!(toast(&a.ui), "Loader actualizado a 0.17.0");
+    assert_eq!(a.rec.take(), ["load-instance survival-amigos"]);
+
+    // En inglés.
+    let en = app("en");
+    en.detail
+        .open("survival-amigos", Some(InstanceTab::Settings));
+    en.detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
+    en.detail.loader_checked("survival-amigos", "0.17.0");
+    settle();
+    click(&by_label(&en.ui, "More options"));
+    click(&by_label(&en.ui, "Update loader to 0.17.0"));
+    assert_eq!(
+        en.rec.take().last().unwrap(),
+        "update-loader survival-amigos|Before changing from 1.21.4 · Fabric 0.16.10"
+    );
+    en.detail
+        .loader_updated("survival-amigos", Ok("0.17.0".into()));
+    settle();
+    assert_eq!(toast(&en.ui), "Loader updated to 0.17.0");
+}
+
 fn papelera_recuperar_borrar_y_vaciar() {
     let a = app("en");
     let st = a.ui.global::<TrashState>();
@@ -473,5 +553,6 @@ fn dialogos_de_instancias() {
     crear_elige_version_loader_y_nombre();
     crear_valida_el_nombre_snapshots_y_cancelar();
     cambiar_version_con_y_sin_copia();
+    actualizar_loader_desde_el_menu();
     papelera_recuperar_borrar_y_vaciar();
 }

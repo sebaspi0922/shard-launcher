@@ -50,6 +50,7 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
 fn progreso(task_id: u64, stage: &str, done: u64, total: u64) -> Event {
     Event::Progress {
         task_id,
+        owner: None,
         stage: stage.into(),
         done,
         total,

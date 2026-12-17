@@ -9,7 +9,8 @@ mod tests;
 
 use serde::Serialize;
 
-use crate::instance::{GameVersion, LoaderKind};
+use crate::backup::{BackupEntry, BackupRequest};
+use crate::instance::{GameVersion, Instance, LoaderKind};
 use crate::launcher::Core;
 use crate::{Error, Result};
 
@@ -17,6 +18,28 @@ use crate::{Error, Result};
 pub struct LoaderVersion {
     pub version: String,
     pub stable: bool,
+}
+
+/// Resultado de `Core::update_loader` (`shard instance update-loader`).
+#[derive(Debug, Clone, Serialize)]
+pub struct LoaderUpdate {
+    pub instance_id: String,
+    pub dry_run: bool,
+    /// Versión de antes; `None` = aún sin fijar («la más reciente», sin lanzar todavía).
+    pub from: Option<String>,
+    pub to: String,
+    pub updated: bool,
+    /// Backup hecho antes de cambiarla (solo si cambió y sin `dry_run`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupEntry>,
+}
+
+/// Loaders cuya versión sale de una lista y se puede dejar en «la más reciente».
+fn con_lista(loader: LoaderKind) -> bool {
+    matches!(
+        loader,
+        LoaderKind::Fabric | LoaderKind::Quilt | LoaderKind::Forge | LoaderKind::NeoForge
+    )
 }
 
 impl Core {
@@ -49,6 +72,122 @@ impl Core {
             tracing::warn!("{aviso}");
         }
         Ok(id)
+    }
+
+    /// `prepare_loader` para lanzar `instance`. Si pedía «la más reciente» (sin
+    /// `loader_version`, también un `instance.json` anterior a este campo), queda fijada en la
+    /// que se resuelve ahora y se guarda: una estable nueva no le llega sola, sino con
+    /// `update_loader`. Si no se puede guardar, se lanza igual y se avisa en el log.
+    pub(crate) async fn prepare_instance_loader(&self, instance: &mut Instance) -> Result<String> {
+        let antes = instance.game.clone();
+        if antes.loader_version.is_none() && con_lista(antes.loader) {
+            instance.game.loader_version = Some(self.latest_loader(&antes).await?);
+        }
+        let id = self.prepare_loader(&instance.game).await?;
+        if instance.game != antes {
+            let fijada = instance.game.loader_version.clone();
+            // Solo si nadie cambió el juego mientras tanto.
+            let r = self
+                .update_instance(&instance.id, |i| {
+                    if i.game == antes {
+                        i.game.loader_version = fijada;
+                    }
+                })
+                .await;
+            if let Err(e) = r {
+                tracing::warn!(instance = %instance.id, error = %e, "no se pudo fijar la versión del loader");
+            }
+        }
+        Ok(id)
+    }
+
+    /// Última estable del loader de `game` para su versión de Minecraft.
+    async fn latest_loader(&self, game: &GameVersion) -> Result<String> {
+        match game.loader {
+            LoaderKind::Fabric | LoaderKind::Quilt => {
+                fabric::latest_stable(self, fabric::Flavor::from(game.loader), &game.mc).await
+            }
+            LoaderKind::Forge | LoaderKind::NeoForge => {
+                forge::latest_stable(self, forge::Flavor::from(game.loader), &game.mc).await
+            }
+            other => Err(unsupported(other)),
+        }
+    }
+
+    /// «Actualizar loader»: pasa la instancia a la última estable de su loader para su
+    /// Minecraft. Como un cambio de versión, se comprueba antes que sea compatible
+    /// (`validate_game`) y se hace un backup (`backup_label`, o «antes de actualizar el
+    /// loader desde …»). Si ya está en ella, o en una más nueva elegida a mano, no toca nada.
+    pub async fn update_loader(
+        &self,
+        instance_id: &str,
+        dry_run: bool,
+        backup_label: Option<String>,
+    ) -> Result<LoaderUpdate> {
+        let instance = self.get_instance(instance_id).await?;
+        let game = &instance.game;
+        if !con_lista(game.loader) {
+            return Err(Error::InvalidInput(match game.loader {
+                LoaderKind::Horizon => format!(
+                    "{} es una instancia Horizon: usa `shard horizon update`",
+                    instance.id
+                ),
+                other => format!(
+                    "{} no tiene un loader que actualizar ({})",
+                    instance.id,
+                    other.as_str()
+                ),
+            }));
+        }
+        let to = self.latest_loader(game).await?;
+        let from = game.loader_version.clone();
+        let updated = match from.as_deref() {
+            None => true,
+            Some(v) if v == to => false,
+            Some(v) => {
+                // La lista va de la más nueva a la más vieja: no se baja a la estable.
+                let list = self.loader_versions(game.loader, &game.mc).await?;
+                let pos = |x: &str| list.iter().position(|l| l.version == x);
+                match (pos(v), pos(&to)) {
+                    (Some(actual), Some(nueva)) => nueva < actual,
+                    _ => true,
+                }
+            }
+        };
+        let mut backup = None;
+        if updated {
+            let nuevo = GameVersion {
+                loader_version: Some(to.clone()),
+                ..game.clone()
+            };
+            // Antes del backup: un cambio que no se puede guardar no deja un zip.
+            self.validate_game(&nuevo).await?;
+            if !dry_run {
+                let label = backup_label.unwrap_or_else(|| {
+                    format!(
+                        "antes de actualizar el loader desde {}",
+                        from.as_deref().unwrap_or("la más reciente")
+                    )
+                });
+                let request = BackupRequest {
+                    label: Some(label),
+                    pinned: false,
+                    automatic: false,
+                };
+                backup = Some(self.create_backup(&instance.id, request).await?);
+                let v = to.clone();
+                self.update_instance(&instance.id, |i| i.game.loader_version = Some(v))
+                    .await?;
+            }
+        }
+        Ok(LoaderUpdate {
+            instance_id: instance.id,
+            dry_run,
+            from,
+            to,
+            updated,
+            backup,
+        })
     }
 
     /// Aviso si el perfil instalado `id` hereda de una Minecraft distinta a `game.mc`.

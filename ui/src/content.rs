@@ -22,8 +22,8 @@ use crate::controller::{Controller, sync};
 use crate::errors::Failure;
 use crate::instances::Record;
 use crate::{
-    ContentState, InstanceItem, LaunchState, MainWindow, ModpackPhase, ProjectItem, Route,
-    SelectOption, SheetVersion, art, i18n,
+    ContentState, InstanceItem, InstanceTab, LaunchState, MainWindow, ModpackPhase, ProjectItem,
+    Route, SelectOption, SheetVersion, art, i18n,
 };
 
 // --- Lógica pura ---------------------------------------------------------
@@ -520,6 +520,11 @@ pub fn post(f: impl FnOnce(&Content) + Send + 'static) {
     crate::slot::post_to(&CONTENT, move |x| f(x));
 }
 
+/// El shell avisa de un cambio de ruta (el raíl, o `open_for`).
+pub(crate) fn route_changed() {
+    with(Content::route_changed);
+}
+
 /// `f` con el controlador, ya en el hilo de la UI (si existe).
 pub fn with(f: impl FnOnce(&Content)) {
     crate::slot::with_slot(&CONTENT, |x| f(x));
@@ -611,6 +616,8 @@ pub struct Content {
     actions: Box<dyn ContentActions>,
     search: RefCell<Search>,
     target: RefCell<Option<Target>>,
+    /// `open_for` está cambiando la ruta: ese cambio no quita el destino.
+    entering: Cell<bool>,
     /// Lo instalado por instancia (para «Instalado» y «Ya está instalado»).
     installed: RefCell<HashMap<String, Vec<Installed>>>,
     worlds: RefCell<HashMap<String, Vec<(String, String)>>>,
@@ -767,6 +774,7 @@ impl Content {
             actions,
             search: RefCell::default(),
             target: RefCell::default(),
+            entering: Cell::new(false),
             installed: RefCell::default(),
             worlds: RefCell::default(),
             releases: RefCell::default(),
@@ -990,10 +998,20 @@ impl Content {
             self.set_filters(f, false);
         }
         if let Some(ui) = self.ui() {
+            self.entering.set(true);
             ui.set_route(Route::Content);
             ui.invoke_route_changed(Route::Content);
+            self.entering.set(false);
         }
         self.refresh();
+    }
+
+    /// Cualquier otro cambio de ruta (el raíl, el detalle…) deja el buscador
+    /// sin destino, como `/content` sin parámetros.
+    fn route_changed(&self) {
+        if !self.entering.get() && self.target.borrow().is_some() {
+            self.clear_target();
+        }
     }
 
     pub fn target(&self) -> Option<Target> {
@@ -1008,7 +1026,7 @@ impl Content {
     fn back_to_instance(&self) {
         let id = self.target.borrow().as_ref().map(|t| t.instance_id.clone());
         if let Some(id) = id {
-            self.shell.actions().open_instance(&id);
+            self.shell.open_instance(&id, Some(InstanceTab::Content));
         }
     }
 

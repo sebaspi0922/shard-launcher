@@ -133,6 +133,7 @@ fn phase_state(p: Phase) -> LaunchState {
         done: done.min(i32::MAX as u64) as i32,
         total: total.min(i32::MAX as u64) as i32,
         progress,
+        notice: Default::default(),
     }
 }
 
@@ -151,9 +152,26 @@ pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 }
 
 /// `{nombre}` → valor en un texto del ARB.
+/// El archivo al que apunta una URL (lo último de la ruta, sin consulta ni ancla).
+fn nombre_de_url(url: &str) -> &str {
+    let ruta = url.split(['?', '#']).next().unwrap_or(url);
+    ruta.rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(ruta)
+}
+
 pub(crate) fn fill(text: String, args: &[(&str, &str)]) -> String {
     args.iter()
         .fold(text, |t, (k, v)| t.replace(&format!("{{{k}}}"), v))
+}
+
+/// La señal como se muestra: `SIGSEGV (11)`, o solo el número si no tiene nombre común.
+fn signal_label(signal: i32) -> String {
+    match lcore::launch::signal_name(signal) {
+        Some(name) => format!("{name} ({signal})"),
+        None => signal.to_string(),
+    }
 }
 
 impl Controller {
@@ -324,6 +342,7 @@ impl Controller {
                 crate::skin_mesh::soltar_profundidad();
             }
             crate::settings::with(|s| s.route_changed(r));
+            crate::content::route_changed();
         });
         on!(ctl, ui, on_resized, |c, w, h| c.appearance.resized(w, h));
         ctl.appearance.set_prefs(UiPrefs::default());
@@ -858,7 +877,26 @@ impl Controller {
             initials: art::initials(&r.name).into(),
             icon_from: from.into(),
             icon_to: to.into(),
-            launch: phase_state(m.phase(&r.id)),
+            launch: LaunchState {
+                notice: self.launch_notice(m.launches.unverified(&r.id)).into(),
+                ..phase_state(m.phase(&r.id))
+            },
+        }
+    }
+
+    /// La línea de detalle de una preparación con descargas sin verificar ("" si no hay).
+    fn launch_notice(&self, unverified: &[String]) -> String {
+        let Some(first) = unverified.first() else {
+            return String::new();
+        };
+        let lang = self.lang();
+        let file = nombre_de_url(first);
+        match unverified.len() - 1 {
+            0 => fill(i18n::text(&lang, "launchUnverified"), &[("file", file)]),
+            n => fill(
+                i18n::text(&lang, "launchUnverifiedMore"),
+                &[("file", file), ("n", &n.to_string())],
+            ),
         }
     }
 
@@ -883,10 +921,17 @@ impl Controller {
                 .into(),
                 crashed: false,
             },
-            Some(Failure::Crash { code, crash_report }) => {
+            Some(Failure::Crash {
+                code,
+                crash_report,
+                signal,
+            }) => {
                 let mut lines = vec![];
                 if let Some(c) = code {
                     lines.push(fill(t("launchExitCode"), &[("code", &c.to_string())]));
+                }
+                if let Some(s) = signal {
+                    lines.push(fill(t("launchSignal"), &[("signal", &signal_label(*s))]));
                 }
                 if let Some(p) = crash_report {
                     lines.push(fill(t("launchCrashReport"), &[("path", p)]));
@@ -1022,6 +1067,12 @@ impl Controller {
             if let Some(code) = n.code {
                 parts.push(fill(t("crashBannerCode"), &[("code", &code.to_string())]));
             }
+            if let Some(signal) = n.signal {
+                parts.push(fill(
+                    t("crashBannerSignal"),
+                    &[("signal", &signal_label(signal))],
+                ));
+            }
             nt.set_crash_line(parts.join(" · ").into());
             nt.set_crash_has_instance(name.is_some());
         }
@@ -1124,6 +1175,18 @@ mod tests {
     use proptest::test_runner::{Config, RngSeed};
 
     use super::*;
+
+    #[test]
+    fn el_nombre_de_una_url_es_su_archivo() {
+        assert_eq!(
+            nombre_de_url("https://m/org/q/lib/1/lib-1.jar"),
+            "lib-1.jar"
+        );
+        assert_eq!(nombre_de_url("https://m/a/lib-1.jar?x=a/b#c"), "lib-1.jar");
+        // Sin archivo al final, la ruta entera antes que nada.
+        assert_eq!(nombre_de_url("https://m/a/"), "https://m/a/");
+        assert_eq!(nombre_de_url(""), "");
+    }
 
     proptest! {
         #![proptest_config(Config { cases: 256, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() })]

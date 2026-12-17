@@ -698,3 +698,207 @@ mod perfil_con_otro_id {
         }
     }
 }
+
+/// I25: una instancia con «la más reciente» queda fijada en la versión del loader que
+/// resuelve su primer lanzamiento; una estable nueva solo le llega con `update_loader`.
+mod loader_fijo {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::super::fabric::{Flavor, base_de_prueba};
+
+    const MC: &str = "1.21.1";
+
+    /// Servidor de metadatos simulado: la lista de versiones (la primera, estable) y sus perfiles.
+    async fn manifiesto(server: &MockServer, flavor: Flavor, versiones: &[&str]) {
+        server.reset().await;
+        let lista: Vec<_> = versiones
+            .iter()
+            .enumerate()
+            .map(|(n, v)| serde_json::json!({"loader": {"version": v, "stable": n == 0}}))
+            .collect();
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/versions/loader/{MC}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(lista))
+            .mount(server)
+            .await;
+        for v in versiones {
+            let id = flavor.version_id(MC, v);
+            Mock::given(method("GET"))
+                .and(path(format!("/v2/versions/loader/{MC}/{v}/profile/json")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(format!(r#"{{"id":"{id}","inheritsFrom":"{MC}"}}"#)),
+                )
+                .mount(server)
+                .await;
+        }
+    }
+
+    /// Sale una estable nueva: la lista en caché caduca (como pasada media hora).
+    async fn sale_una_estable_nueva(core: &Core, server: &MockServer, flavor: Flavor) {
+        let _ = std::fs::remove_dir_all(core.paths().http_cache_dir());
+        manifiesto(server, flavor, &["0.17.0", "0.16.10"]).await;
+    }
+
+    /// Lo que hace el lanzamiento con el loader (`prepare_launch`): el id de versión que se lanzaría.
+    async fn lanzar(core: &Core, id: &str) -> String {
+        let mut instance = core.get_instance(id).await.unwrap();
+        core.prepare_instance_loader(&mut instance).await.unwrap()
+    }
+
+    async fn guardada(core: &Core, id: &str) -> Option<String> {
+        core.get_instance(id).await.unwrap().game.loader_version
+    }
+
+    fn kind(flavor: Flavor) -> LoaderKind {
+        match flavor {
+            Flavor::Fabric => LoaderKind::Fabric,
+            Flavor::Quilt => LoaderKind::Quilt,
+        }
+    }
+
+    #[tokio::test]
+    async fn la_mas_reciente_queda_fijada_al_lanzar() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        for flavor in [Flavor::Fabric, Flavor::Quilt] {
+            manifiesto(&server, flavor, &["0.16.10"]).await;
+            let dir = tempfile::tempdir().unwrap();
+            let core = abrir_con_red(dir.path()).await;
+            let i = core
+                .create_instance(NewInstance {
+                    name: "Fijo".into(),
+                    game: GameVersion {
+                        mc: MC.into(),
+                        loader: kind(flavor),
+                        loader_version: None,
+                    },
+                })
+                .await
+                .unwrap();
+            assert_eq!(lanzar(&core, &i.id).await, flavor.version_id(MC, "0.16.10"));
+            assert_eq!(
+                guardada(&core, &i.id).await.as_deref(),
+                Some("0.16.10"),
+                "{flavor:?}"
+            );
+
+            sale_una_estable_nueva(&core, &server, flavor).await;
+            assert_eq!(
+                lanzar(&core, &i.id).await,
+                flavor.version_id(MC, "0.16.10"),
+                "{flavor:?}: la estable nueva no llega sola"
+            );
+
+            // «Actualizar loader» la pasa a la nueva, con backup antes.
+            let prueba = core.update_loader(&i.id, true, None).await.unwrap();
+            assert!(prueba.updated && prueba.backup.is_none());
+            assert_eq!(
+                guardada(&core, &i.id).await.as_deref(),
+                Some("0.16.10"),
+                "--dry-run no toca nada"
+            );
+            let u = core.update_loader(&i.id, false, None).await.unwrap();
+            assert_eq!(
+                (u.from.as_deref(), u.to.as_str(), u.updated),
+                (Some("0.16.10"), "0.17.0", true)
+            );
+            let backups = core.list_backups(&i.id).await.unwrap();
+            assert_eq!(backups.len(), 1);
+            assert_eq!(
+                backups[0].label.as_deref(),
+                Some("antes de actualizar el loader desde 0.16.10")
+            );
+            assert_eq!(guardada(&core, &i.id).await.as_deref(), Some("0.17.0"));
+            assert_eq!(lanzar(&core, &i.id).await, flavor.version_id(MC, "0.17.0"));
+
+            // Ya en la última: no cambia ni hace otro backup.
+            let u = core.update_loader(&i.id, false, None).await.unwrap();
+            assert!(!u.updated && u.backup.is_none());
+            assert_eq!(core.list_backups(&i.id).await.unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn actualizar_no_baja_a_la_estable_ni_toca_lo_que_no_tiene_lista() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        manifiesto(&server, Flavor::Fabric, &["0.16.10", "0.16.9"]).await;
+        // `0.17.0-beta.1` es más nueva que la estable (la lista va de la más nueva a la más vieja).
+        Mock::given(method("GET"))
+            .and(path(format!("/v2/versions/loader/{MC}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"loader": {"version": "0.17.0-beta.1"}},
+                {"loader": {"version": "0.16.10", "stable": true}},
+            ])))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        let beta = core
+            .create_instance(NewInstance {
+                name: "Beta".into(),
+                game: juego(MC, LoaderKind::Fabric, "0.17.0-beta.1"),
+            })
+            .await
+            .unwrap();
+        let u = core.update_loader(&beta.id, false, None).await.unwrap();
+        assert_eq!((u.to.as_str(), u.updated), ("0.16.10", false));
+        assert_eq!(
+            guardada(&core, &beta.id).await.as_deref(),
+            Some("0.17.0-beta.1")
+        );
+
+        let vanilla = core
+            .create_instance(NewInstance {
+                name: "Vanilla".into(),
+                game: GameVersion {
+                    mc: MC.into(),
+                    loader: LoaderKind::Vanilla,
+                    loader_version: None,
+                },
+            })
+            .await
+            .unwrap();
+        let e = core
+            .update_loader(&vanilla.id, false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), "invalid_input");
+        assert!(core.list_backups(&vanilla.id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn un_instance_json_viejo_sin_el_campo_se_fija_en_el_proximo_lanzamiento() {
+        let server = MockServer::start().await;
+        base_de_prueba(&format!("{}/v2", server.uri()));
+        manifiesto(&server, Flavor::Fabric, &["0.16.10"]).await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = abrir_con_red(dir.path()).await;
+        let i = core
+            .create_instance(NewInstance {
+                name: "Vieja".into(),
+                game: juego(MC, LoaderKind::Fabric, "0.16.10"),
+            })
+            .await
+            .unwrap();
+        // Como la escribió una Shard anterior: `game` sin `loader_version`.
+        let json = core.instance_dir(&i.id).unwrap().join("instance.json");
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        v["game"].as_object_mut().unwrap().remove("loader_version");
+        std::fs::write(&json, serde_json::to_vec(&v).unwrap()).unwrap();
+        assert_eq!(guardada(&core, &i.id).await, None);
+
+        lanzar(&core, &i.id).await;
+        assert_eq!(guardada(&core, &i.id).await.as_deref(), Some("0.16.10"));
+        sale_una_estable_nueva(&core, &server, Flavor::Fabric).await;
+        assert_eq!(
+            lanzar(&core, &i.id).await,
+            Flavor::Fabric.version_id(MC, "0.16.10")
+        );
+    }
+}

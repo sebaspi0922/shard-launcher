@@ -549,6 +549,7 @@ impl Content {
             move |done, total| {
                 events.emit(Event::Progress {
                     task_id,
+                    owner: None,
                     stage: "content".into(),
                     done,
                     total,

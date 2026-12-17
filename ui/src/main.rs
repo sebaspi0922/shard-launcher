@@ -531,6 +531,7 @@ impl shard_ui::instance::InstanceActions for NoCore {
     fn load(&self, _: &str) {}
     fn open_folder(&self, _: &std::path::Path) {}
     fn delete(&self, _: &str, _: &str) {}
+    fn update_loader(&self, _: &str, _: &str) {}
 }
 
 // F3 contenido

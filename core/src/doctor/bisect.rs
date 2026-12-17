@@ -610,7 +610,7 @@ impl Core {
     pub async fn abort_bisect(&self, instance_id: &str) -> Result<bool> {
         for game in self.running_games().await {
             if game.instance_id == instance_id {
-                terminate(game.pid);
+                self.stop_game(game.game_id).await;
             }
         }
         // El juego suelta sus archivos al salir.
@@ -630,7 +630,7 @@ impl Core {
             .launch_now(instance_id, LaunchOptions::default())
             .await?;
         let started = watch_probe(&mut events, info.game_id, timeout).await;
-        terminate(info.pid);
+        self.stop_game(info.game_id).await;
         // Espera a que salga del todo antes de tocar los archivos.
         let wait = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
@@ -687,22 +687,6 @@ async fn watch_probe(
         }
     };
     Ok(started)
-}
-
-/// Cierra el juego (y su grupo de procesos).
-fn terminate(pid: Option<u32>) {
-    let Some(pid) = pid else { return };
-    #[cfg(unix)]
-    unsafe {
-        // El juego se lanza en su propio grupo: se cierra entero.
-        libc::kill(-(pid as i32), libc::SIGKILL);
-    }
-    #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .status();
-    }
 }
 
 fn outcome_diagnosis(outcome: &BisectOutcome) -> Option<Diagnosis> {

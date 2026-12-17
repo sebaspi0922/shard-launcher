@@ -322,6 +322,7 @@ fn ajustes(a: &App) {
     assert!(st.get_java_installing());
     let progreso = |task_id, done| lcore::events::Event::Progress {
         task_id,
+        owner: None,
         stage: "java".into(),
         done,
         total: 40 * 1024 * 1024,
@@ -746,6 +747,7 @@ fn primer_arranque(a: &App) {
     assert_eq!(st.get_roxy_status(), 1);
     a.first_run.on_event(&lcore::events::Event::Progress {
         task_id: 1,
+        owner: None,
         stage: "import".into(),
         done: 120,
         total: 4000,

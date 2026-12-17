@@ -528,6 +528,7 @@ fn modpacks() {
     assert!(a.ui.global::<ContentState>().get_modpack_open());
     a.content.on_event(&lcore::events::Event::Progress {
         task_id: 1,
+        owner: None,
         stage: "modpack".into(),
         done: 5,
         total: 10,

@@ -44,6 +44,7 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
 fn progreso(done: u64) -> Event {
     Event::Progress {
         task_id: 7,
+        owner: None,
         stage: "assets".into(),
         done,
         total: 10,

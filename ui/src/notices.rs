@@ -137,6 +137,8 @@ pub struct CrashNotice {
     pub instance_id: String,
     pub code: Option<i32>,
     pub crash_report: Option<String>,
+    /// Señal de Unix que mató al juego (11 = SIGSEGV), si no la pidió Shard.
+    pub signal: Option<i32>,
 }
 
 /// `CrashNoticeController`: un aviso por partida que se cierra mal.
@@ -162,6 +164,7 @@ impl Crashes {
                 game_id,
                 instance_id,
                 crash_report,
+                signal,
             } => self.show(CrashNotice {
                 game_id: *game_id,
                 instance_id: instance_id.clone(),
@@ -169,6 +172,7 @@ impl Crashes {
                 crash_report: crash_report
                     .as_ref()
                     .map(|p| p.to_string_lossy().into_owned()),
+                signal: *signal,
             }),
             Event::GameExited {
                 game_id,
@@ -183,6 +187,7 @@ impl Crashes {
                     instance_id: instance_id.clone(),
                     code: Some(*code),
                     crash_report: None,
+                    signal: None,
                 }),
             },
             // Una partida nueva de la misma instancia deja el aviso viejo sin sentido.
@@ -311,7 +316,8 @@ mod tests {
         assert!(c.on_event(&Event::GameCrashed {
             game_id: 1,
             instance_id: "a".into(),
-            crash_report: None
+            crash_report: None,
+            signal: None
         }));
         // El código de la misma partida completa el aviso, sin otro aviso.
         assert!(c.on_event(&Event::GameExited {

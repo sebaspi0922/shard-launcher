@@ -29,6 +29,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      # Los tests de shard-ui y lcore (más de 100 binarios de ~100 MB) y la
+      # paridad llenan el disco del runner: el enlazador muere con «Bus error»
+      # al final. Se quitan SDK que este job no usa (.NET, Android, GHC, CodeQL).
+      - name: Liberar disco
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Dependencias del sistema
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libxkbcommon-dev libwayland-dev libdbus-1-dev
       - uses: dtolnay/rust-toolchain@stable
@@ -52,6 +60,9 @@ jobs:
         run: pip install numpy==2.5.5 pillow==13.0.0 scikit-image==0.26.0
       - name: Paridad (escenas contra tools/paridad/ref)
         run: tools/paridad.sh all
+      - name: Disco al terminar
+        if: always()
+        run: df -h /
       - name: Informe de paridad
         if: always()
         uses: actions/upload-artifact@v4

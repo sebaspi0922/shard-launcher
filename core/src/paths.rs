@@ -91,6 +91,11 @@ impl Paths {
         self.root.join("cache").join("java-probe.json")
     }
 
+    /// SHA-1 recordados de los archivos de contenido (sello de cada archivo y hash).
+    pub fn content_hashes_file(&self) -> PathBuf {
+        self.root.join("cache").join("content-hashes.json")
+    }
+
     pub fn versions_dir(&self) -> PathBuf {
         self.root.join("versions")
     }

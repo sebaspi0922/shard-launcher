@@ -79,6 +79,7 @@ impl Patron {
         let progreso = |done: u64, total: u64| {
             bus.emit(Event::Progress {
                 task_id,
+                owner: None,
                 stage: "assets".into(),
                 done,
                 total,

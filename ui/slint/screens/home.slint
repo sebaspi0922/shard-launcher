@@ -7,7 +7,7 @@ import { AccountsState } from "accounts.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
-import { Txt, Para, Icon, Spinner } from "../components/base.slint";
+import { Txt, Para, Wrapped, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedButton, TextButton, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { EmptyState, ErrorNote, LaunchFailureNote, LaunchFailure } from "../components/feedback.slint";
 import { Tag, Overline, TonalIconButton, TipArea, TipSide, PingBars } from "../components/common.slint";
@@ -522,6 +522,10 @@ component HeroCard inherits Rectangle {
                             }
                         }
                     }
+                }
+                if root.item.launch.notice != "": VerticalLayout {
+                    Rectangle { height: 12px; }
+                    Wrapped { text: root.item.launch.notice; style: Type.body-small; accessible-id: "hero-notice"; }
                 }
                 if root.failed: VerticalLayout {
                     Rectangle { height: 16px; }

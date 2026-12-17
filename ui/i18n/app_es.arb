@@ -179,6 +179,14 @@
       }
     }
   },
+  "launchSignal": "El juego se cerró por la señal {signal}.",
+  "@launchSignal": {
+    "placeholders": {
+      "signal": {
+        "type": "String"
+      }
+    }
+  },
   "launchCrashReport": "Informe del fallo: {path}",
   "@launchCrashReport": {
     "placeholders": {
@@ -186,6 +194,21 @@
     }
   },
   "launchSeeLogs": "Ver registros",
+  "launchUnverified": "No se pudo verificar {file}: Maven no publica su SHA-1.",
+  "@launchUnverified": {
+    "placeholders": {
+      "file": {}
+    }
+  },
+  "launchUnverifiedMore": "No se pudo verificar {file} y {n} más: Maven no publica su SHA-1.",
+  "@launchUnverifiedMore": {
+    "placeholders": {
+      "file": {},
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "stageLibraries": "Librerías",
   "stageAssets": "Recursos",
   "stageOther": "Archivos",
@@ -1007,6 +1030,18 @@
       "version": {}
     }
   },
+  "instanceUpdateLoader": "Actualizar loader a {version}",
+  "@instanceUpdateLoader": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "instanceLoaderUpdated": "Loader actualizado a {version}",
+  "@instanceLoaderUpdated": {
+    "placeholders": {
+      "version": {}
+    }
+  },
   "trashTitle": "Papelera",
   "trashHint": "Las instancias eliminadas se guardan aquí {days} días, con sus copias de seguridad.",
   "@trashHint": {
@@ -1445,6 +1480,14 @@
     "placeholders": {
       "code": {
         "type": "int"
+      }
+    }
+  },
+  "crashBannerSignal": "señal {signal}",
+  "@crashBannerSignal": {
+    "placeholders": {
+      "signal": {
+        "type": "String"
       }
     }
   },

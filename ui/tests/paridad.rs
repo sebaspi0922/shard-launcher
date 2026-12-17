@@ -385,6 +385,7 @@ const SCENES: &[Scene] = &[
                 instance_id: "create-aeronautica".into(),
                 code: Some(1),
                 crash_report: None,
+                signal: None,
             });
         },
     },

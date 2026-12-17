@@ -86,7 +86,7 @@ Las operaciones largas aceptan un `CancelToken` y publican progreso en el bus co
 
 ```rust
 enum Event {
-    Progress { task_id, stage, done, total, unit },   // archivos o bytes
+    Progress { task_id, owner?, stage, done, total, unit },   // archivos o bytes; owner = instancia, si se sabe
     TaskFinished { task_id, result },
     GameLog { game_id, stream: LogStream, line: String },
     GameCrashed { game_id, crash_report: Option<PathBuf> },

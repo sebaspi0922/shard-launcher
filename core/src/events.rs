@@ -12,6 +12,12 @@ use crate::Result;
 pub enum Event {
     Progress {
         task_id: u64,
+        /// Instancia a la que pertenece la tarea, si se sabe (p. ej. el
+        /// lanzamiento que descarga librerías, assets o Java). Con dos
+        /// lanzamientos a la vez permite repartir el progreso sin adivinar.
+        /// Se omite del JSON cuando no hay.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
         stage: String,
         done: u64,
         total: u64,
@@ -21,6 +27,16 @@ pub enum Event {
         task_id: u64,
         ok: bool,
         message: Option<String>,
+    },
+    /// Algo que no impide terminar la tarea pero que el usuario debe saber
+    /// (hoy, una descarga que no se pudo verificar). Va con la tarea y la
+    /// etapa de las que sale, como `Progress`.
+    Notice {
+        task_id: u64,
+        stage: String,
+        kind: NoticeKind,
+        /// Lo que lo causa: la URL de la descarga.
+        target: String,
     },
     AccountsChanged,
     GameStarted {
@@ -37,6 +53,10 @@ pub enum Event {
         game_id: u64,
         instance_id: String,
         crash_report: Option<std::path::PathBuf>,
+        /// Señal de Unix que mató al juego (11 = SIGSEGV), salvo que la pidiera
+        /// Shard. El nombre sale de `lcore::launch::signal_name`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
     },
     GameExited {
         game_id: u64,
@@ -44,6 +64,25 @@ pub enum Event {
         code: Option<i32>,
         seconds_played: u64,
     },
+}
+
+/// Qué avisa un [`Event::Notice`].
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    /// Se bajó sin comprobar: ni la API ni el Maven (404 en `.sha1`) dan su SHA-1.
+    UnverifiedDownload,
+}
+
+impl NoticeKind {
+    /// El texto del aviso para la CLI.
+    pub fn message(self, target: &str) -> String {
+        match self {
+            NoticeKind::UnverifiedDownload => {
+                format!("{target}: Maven no publica su SHA-1; no se pudo verificar")
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -161,6 +200,39 @@ mod tests {
         assert_eq!(cerradas[0], (1, true, None));
         assert_eq!((cerradas[1].0, cerradas[1].1), (2, false));
         assert!(cerradas[1].2.as_deref().unwrap().contains("roto"));
+    }
+
+    fn progreso(owner: Option<&str>) -> serde_json::Value {
+        serde_json::to_value(Event::Progress {
+            task_id: 3,
+            owner: owner.map(str::to_owned),
+            stage: "assets".into(),
+            done: 1,
+            total: 4,
+            unit: ProgressUnit::Files,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn el_json_del_progreso_sin_dueno_no_trae_el_campo() {
+        // Lo que ya leían los consumidores: ni un campo más ni uno menos.
+        assert_eq!(
+            progreso(None),
+            serde_json::json!({
+                "type": "progress", "task_id": 3, "stage": "assets",
+                "done": 1, "total": 4, "unit": "files"
+            })
+        );
+    }
+
+    #[test]
+    fn el_json_del_progreso_con_dueno_solo_suma_owner() {
+        let mut con = progreso(Some("survival"));
+        assert_eq!(con["owner"], "survival");
+        // Quitado `owner`, es el mismo documento: quien no lo conoce lo ignora.
+        con.as_object_mut().unwrap().remove("owner");
+        assert_eq!(con, progreso(None));
     }
 
     #[test]

@@ -318,6 +318,93 @@ fn error_tras_el_backup_devuelve_su_id() {
     );
 }
 
+/// Restaurar por MCP un backup automático con el tope de copias lleno: la copia
+/// previa entra en la retención (es automática) pero no poda el backup que se
+/// restaura, que sigue en la lista.
+#[test]
+fn restaurar_un_automatico_con_el_tope_lleno_no_lo_pierde() {
+    use lcore::backup::BackupRequest;
+    use lcore::instance::BackupSettings;
+    use lcore::{Core, Options};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    c.call(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "prueba", "version": "0"},
+        }),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let (err, _) = c.tool(
+        2,
+        "create_instance",
+        json!({"name": "Humo", "mc": "1.21.1", "loader": "fabric"}),
+    );
+    assert!(!err);
+    let juego = dir.path().join("instances/humo/game");
+    std::fs::create_dir_all(&juego).unwrap();
+
+    // Dos automáticos con tope 2, hechos desde el núcleo (el MCP solo crea manuales).
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let core = rt
+        .block_on(Core::open(Options {
+            data_dir: Some(dir.path().to_path_buf()),
+            offline: true,
+            ..Options::default()
+        }))
+        .unwrap();
+    rt.block_on(core.update_backup_settings(
+        "humo",
+        BackupSettings {
+            auto: true,
+            interval_hours: None,
+            max_count: Some(2),
+        },
+    ))
+    .unwrap();
+    let mut autos = Vec::new();
+    for n in 0..2 {
+        std::fs::write(juego.join("options.txt"), format!("v{n}")).unwrap();
+        let b = rt
+            .block_on(core.create_backup(
+                "humo",
+                BackupRequest {
+                    label: Some(format!("auto {n}")),
+                    pinned: false,
+                    automatic: true,
+                },
+            ))
+            .unwrap();
+        autos.push(b.id);
+    }
+    std::fs::write(juego.join("options.txt"), "actual").unwrap();
+
+    let (err, body) = c.tool(
+        3,
+        "restore_backup",
+        json!({"instance": "humo", "backup_id": autos[0]}),
+    );
+    assert!(!err, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(juego.join("options.txt")).unwrap(),
+        "v0"
+    );
+    let previa = body["backup"]["id"].as_str().expect("copia previa");
+    let ids: Vec<String> = rt
+        .block_on(core.list_backups("humo"))
+        .unwrap()
+        .into_iter()
+        .map(|b| b.id)
+        .collect();
+    assert!(ids.contains(&autos[0]), "{ids:?}");
+    assert!(ids.contains(&previa.to_owned()), "{ids:?}");
+    assert_eq!(ids.len(), 2, "{ids:?}");
+}
+
 /// Deja en la caché HTTP la respuesta de `url` (como si se hubiera bajado).
 fn seed_http(data: &std::path::Path, url: &str, body: &Value) {
     use sha2::{Digest, Sha256};

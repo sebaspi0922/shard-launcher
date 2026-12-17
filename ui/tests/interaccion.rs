@@ -481,6 +481,7 @@ fn jugar_con_progreso_hasta_en_juego() {
     // Descargas del núcleo (Progress / TaskFinished).
     a.ctl.on_event(&Event::Progress {
         task_id: 7,
+        owner: None,
         stage: "assets".into(),
         done: 1834,
         total: 3920,
@@ -621,11 +622,58 @@ fn aviso_de_cierre_inesperado() {
         game_id: 10,
         instance_id: "vanilla-puro".into(),
         crash_report: None,
+        signal: None,
     });
     settle();
     assert!(n.get_crash_shown());
     click(&by_id(&a.ui, "crash-logs")[0]);
     assert_eq!(a.log.0.borrow().last().unwrap(), "logs vanilla-puro");
+}
+
+/// Un juego que muere por una señal (SIGSEGV del driver, OOM killer): el aviso
+/// y la tarjeta dicen cuál, aunque no haya código de salida. Solo Unix conoce
+/// los nombres; fuera de Unix se muestra el número a secas.
+fn cierre_por_senal() {
+    let senal = if cfg!(unix) { "SIGSEGV (11)" } else { "11" };
+    for (lang, aviso, detalle) in [
+        (
+            "es",
+            format!("Survival con amigos · señal {senal}"),
+            format!("El juego se cerró por la señal {senal}."),
+        ),
+        (
+            "en",
+            format!("Survival con amigos · signal {senal}"),
+            format!("The game was closed by signal {senal}."),
+        ),
+    ] {
+        let a = home_app(lang);
+        a.ctl.on_event(&Event::GameStarted {
+            game_id: 12,
+            instance_id: "survival-amigos".into(),
+            pid: None,
+        });
+        a.ctl.on_event(&Event::GameCrashed {
+            game_id: 12,
+            instance_id: "survival-amigos".into(),
+            crash_report: None,
+            signal: Some(11),
+        });
+        a.ctl.on_event(&Event::GameExited {
+            game_id: 12,
+            instance_id: "survival-amigos".into(),
+            code: None,
+            seconds_played: 5,
+        });
+        settle();
+        let n = a.ui.global::<Notices>();
+        assert!(n.get_crash_shown(), "{lang}");
+        assert_eq!(n.get_crash_line(), aviso);
+        assert_eq!(
+            a.ui.global::<HomeState>().get_hero_failure().detail,
+            detalle
+        );
+    }
 }
 
 fn aviso_de_version_nueva() {
@@ -929,6 +977,7 @@ fn interacciones() {
     iniciando_pasa_a_en_juego_a_los_20_s();
     fallo_al_lanzar_y_cerrar_el_aviso();
     aviso_de_cierre_inesperado();
+    cierre_por_senal();
     aviso_de_version_nueva();
     entrar_a_un_servidor();
     jugar_visible_en_ventanas_bajas();

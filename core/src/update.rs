@@ -402,6 +402,7 @@ impl Core {
         let progress = move |done: u64, total: u64| {
             events.emit(Event::Progress {
                 task_id,
+                owner: None,
                 stage: "update".into(),
                 done,
                 total,

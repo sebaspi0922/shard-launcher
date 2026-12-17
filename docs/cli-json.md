@@ -8,10 +8,11 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 
 - **stdout** lleva un único documento JSON: el resultado o el error.
 - **stderr** lleva el progreso de descargas (solo sin `--json`) y el log de
-  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo, con una excepción:
+  `tracing` (`-v`, `RUST_LOG`). No hay que parsearlo, con dos excepciones. Una:
   `account login` escribe ahí, en una línea, el código que hay que introducir
   (`{"verification_uri": "…", "user_code": "…"}`) en cuanto lo tiene, porque
-  stdout no sale hasta que termina el inicio de sesión.
+  stdout no sale hasta que termina el inicio de sesión. La otra son los
+  avisos de tarea (`notice`, ver «Avisos de tarea»).
 - El resultado es un objeto o una lista, según la orden.
 
 ### `launch`
@@ -170,6 +171,55 @@ hash, un log que no existe) va en `warnings`, una lista de textos:
   cambia de forma y los avisos salen en stderr como una línea
   `{"warnings": [...]}`.
 
+## Eventos de progreso
+
+Los eventos del núcleo (los que la CLI pinta como progreso en stderr y los que
+reciben las interfaces) se serializan como objetos con `type` en `snake_case`. Por
+ejemplo, `progress`:
+
+```json
+{"type": "progress", "task_id": 7, "owner": "survival-amigos", "stage": "assets",
+ "done": 1834, "total": 3920, "unit": "files"}
+```
+
+- `owner` es el id de la instancia a la que pertenece la tarea, para repartir
+  el progreso cuando hay dos lanzamientos a la vez. Hoy lo llevan los de la
+  preparación de un lanzamiento (`libraries`, `assets` y `java`; no los de
+  Horizon ni los de otras tareas como contenido o copias). Es opcional:
+  si la tarea no es de una instancia o no se sabe, el campo no sale. Quien no
+  lo conoce lo ignora: el resto del objeto no cambia.
+- `unit` es `files`, `bytes` o `permille` (0 a 1000).
+
+## Avisos de tarea
+
+Una descarga que no se pudo verificar (hoy, una librería cuyo Maven responde
+404 a su `.sha1` y cuyo JSON de versión tampoco trae hash) no impide terminar,
+pero la CLI lo dice siempre, con `--json` o sin él, en **stderr**, según
+ocurre:
+
+- Sin `--json`, una línea de texto: `aviso: <url>: Maven no publica su SHA-1; no se pudo verificar`.
+- Con `--json`, el evento del núcleo en una línea (stdout sigue llevando solo
+  el resultado):
+
+```json
+{"type":"notice","task_id":4,"stage":"libraries","kind":"unverified_download","target":"https://maven.ejemplo/org/q/lib/1/lib-1.jar"}
+```
+
+- `type` es siempre `notice`; `task_id` y `stage` son los de la tarea de
+  descarga que lo causó (los mismos que en sus eventos de progreso); `kind` dice
+  qué avisa (hoy solo `unverified_download`: se bajó sin comprobar) y `target`
+  es la URL descargada. `kind` puede ganar valores nuevos.
+- Es una línea JSON por aviso, en el orden en que ocurren, mezcladas con las
+  líneas del log de `tracing` (que no son JSON): quien las lea debe ignorar las
+  que no empiezan por `{`.
+
+El instalador de Forge/NeoForge es distinto: como se ejecuta con Java, su
+`.sha1` es obligatorio. Si Maven da 404 a su `.sha1` pero el jar existe, la
+orden falla con `invalid_input` (exit 2) y el instalador no llega a ejecutarse;
+si el jar tampoco existe, la versión no existe (`version_not_found`, exit 3).
+Cualquier otra respuesta al `.sha1` (403, 5xx) o un fallo de red da el error de
+red de siempre (`http_status` o `network`, exit 5).
+
 ## `--dry-run`
 
 Las órdenes que cambian contenido aceptan `--dry-run`: hacen la misma
@@ -287,6 +337,27 @@ se rechaza nada). Con
 `instance set mc` en Forge o NeoForge se suelta la versión del loader (queda «la
 más reciente»; `instance set loader` también la suelta). `instance set loader
 horizon` se rechaza (la build fija la versión): usa `horizon create`.
+
+`game.loader_version` en `null` es «la más reciente» solo hasta el primer
+lanzamiento: Fabric, Quilt, Forge y NeoForge guardan ahí la versión que resolvió
+ese lanzamiento y la usan desde entonces (un `instance.json` anterior, sin el
+campo, se fija igual la próxima vez que se lanza). Una estable nueva no llega
+sola: llega con `instance update-loader`.
+
+### `instance update-loader <inst> [--dry-run]`
+
+Pasa el loader de la instancia a su última estable para la misma versión de
+Minecraft. Como un cambio de versión, comprueba antes que sea compatible
+(`invalid_input` si no) y hace un backup antes de guardar (`backup`, solo si
+cambia); con el juego abierto falla con `instance_running` (7) sin tocar nada.
+Si ya está en ella, o en una más nueva elegida a mano, `updated` es `false`.
+`from` es `null` si la instancia aún no se había lanzado. Vanilla, Horizon (usa
+`horizon update`) y las versiones importadas tal cual dan `invalid_input`.
+
+```json
+{"instance_id": "mi-pack", "dry_run": false, "from": "0.16.10", "to": "0.17.0",
+ "updated": true, "backup": {"id": "…", "label": "antes de actualizar el loader desde 0.16.10", "...": "..."}}
+```
 
 ### `doctor <inst> --identify`
 
