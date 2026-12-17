@@ -16,16 +16,29 @@ pub struct Record {
 
 impl From<lcore::instance::Instance> for Record {
     fn from(i: lcore::instance::Instance) -> Self {
+        let mc = bedrock_version(&i.game).unwrap_or(i.game.mc);
         Self {
             id: i.id,
             name: i.name,
-            mc: i.game.mc,
+            mc,
             loader: i.game.loader.as_str().to_owned(),
             created_at: i.created_at,
             last_played: i.last_played,
             playtime_seconds: i.playtime_seconds,
         }
     }
+}
+
+/// Lo que se ve como «versión» de una instancia Bedrock: el motor si abre la que tenga
+/// («BedrockOnLinux · Bedrock»), o la build elegida. `None` si no es Bedrock.
+fn bedrock_version(game: &lcore::instance::GameVersion) -> Option<String> {
+    use lcore::bedrock::{LATEST, PREVIEW};
+    let engine = lcore::bedrock::engine_of(game).ok()?;
+    Some(match game.mc.as_str() {
+        LATEST => engine.name().to_owned(),
+        PREVIEW => format!("{} Preview", engine.name()),
+        build => build.to_owned(),
+    })
 }
 
 /// `recentInstancesProvider`: última partida primero, «nunca» al final y,
@@ -59,6 +72,7 @@ pub fn loader_label(lang: &str, loader: &str) -> String {
         "neoforge" => "NeoForge".into(),
         "labymod" => "LabyMod".into(),
         "horizon" => "Horizon".into(),
+        "bedrock" => "Bedrock".into(),
         _ => crate::i18n::text(lang, "loaderCustom"),
     }
 }

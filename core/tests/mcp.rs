@@ -89,7 +89,7 @@ fn initialize_tools_list_y_llamadas() {
 
     let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert!((10..=12).contains(&tools.len()), "{}", tools.len());
+    assert!((10..=13).contains(&tools.len()), "{}", tools.len());
     let get = |name: &str| {
         tools
             .iter()
@@ -97,7 +97,12 @@ fn initialize_tools_list_y_llamadas() {
             .unwrap_or_else(|| panic!("falta {name}"))
     };
     // Las de lectura lo dicen; las que cambian una instancia, también.
-    for name in ["list_instances", "instance_details", "search_content"] {
+    for name in [
+        "list_instances",
+        "instance_details",
+        "search_content",
+        "bedrock_engines",
+    ] {
         assert_eq!(get(name)["annotations"]["readOnlyHint"], true, "{name}");
     }
     for name in [
@@ -130,6 +135,20 @@ fn initialize_tools_list_y_llamadas() {
     let (err, details) = c.tool(5, "instance_details", json!({"instance": "humo"}));
     assert!(!err);
     assert_eq!(details["content"], json!([]));
+
+    // Bedrock: los motores, y una instancia sin `mc`.
+    let (err, engines) = c.tool(30, "bedrock_engines", json!({}));
+    assert!(!err, "{engines}");
+    assert_eq!(engines.as_array().unwrap().len(), 4);
+    let (err, inst) = c.tool(
+        31,
+        "create_instance",
+        json!({"name": "Roca", "bedrock": "windows_store"}),
+    );
+    assert!(!err, "{inst}");
+    assert_eq!(inst["game"]["loader"], "bedrock");
+    let (err, _) = c.tool(32, "create_instance", json!({"name": "Sin mc"}));
+    assert!(err);
 
     // Escritura sobre una instancia existente: backup antes, y se puede deshacer.
     let mods = dir.path().join("instances/humo/game/mods");

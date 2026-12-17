@@ -10,7 +10,7 @@ import { Icons } from "../icons.slint";
 import { Fmt } from "../fmt.slint";
 import { FocusRing } from "../components/focus.slint";
 import { Txt, Wrapped, Icon, Spinner } from "../components/base.slint";
-import { PlayButton, OutlinedButton, LaunchPhase } from "../components/buttons.slint";
+import { PlayButton, OutlinedButton, TextButton, LaunchPhase } from "../components/buttons.slint";
 import { EmptyState, LaunchFailureNote, LaunchFailure, ConfirmDialog } from "../components/feedback.slint";
 import { Tag, TipArea } from "../components/common.slint";
 import { MenuPanel, MenuEntry, MenuDivider } from "../components/menu.slint";
@@ -39,6 +39,8 @@ export global InstanceState {
     // Estable más nueva del loader a la que se puede pasar («Actualizar
     // loader»); "" = no hay (o aún no se sabe).
     in property <string> loader-update;
+    // Bedrock: carpeta de los mundos ("" = no se sabe: la guarda el motor).
+    in property <string> bedrock-worlds;
     in property <LaunchFailure> failure;
     // Paisaje de la cabecera, pintado por Rust al tamaño de `art-size`.
     in property <image> art;
@@ -264,6 +266,7 @@ component TabItem inherits GroupItem {
 }
 
 component TabBar inherits Rectangle {
+    in property <bool> bedrock;
     property <int> destination: -1;
     height: 45px;
     accessible-role: tab-list;
@@ -272,7 +275,11 @@ component TabBar inherits Rectangle {
         alignment: start;
         height: 44px;
         y: 0;
-        for t[i] in [
+        // Bedrock: sin contenido, mundos, capturas ni copias (son del motor).
+        for t[i] in root.bedrock ? [
+            { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
+            { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
+        ] : [
             { tab: InstanceTab.content, icon: Icons.extension, text: @tr("tabContent") },
             { tab: InstanceTab.worlds, icon: Icons.public, text: @tr("tabWorlds") },
             { tab: InstanceTab.screenshots, icon: Icons.photo-library, text: @tr("tabScreenshots") },
@@ -281,7 +288,7 @@ component TabBar inherits Rectangle {
             { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
         ]: TabItem {
             position: i;
-            total: 6;
+            total: root.bedrock ? 2 : 6;
             target <=> root.destination;
             inset: 4px;
             icon: t.icon;
@@ -291,6 +298,30 @@ component TabBar inherits Rectangle {
         }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: Palette.border; }
+}
+
+// Bedrock: dónde están los mundos, con el botón para abrir la carpeta.
+component BedrockWorlds inherits HorizontalLayout {
+    padding-top: 4px;
+    spacing: 8px;
+    accessible-role: groupbox;
+    accessible-id: "bedrock-worlds";
+    Icon { glyph: Icons.public; size: 18px; color: Fmt.loader-color("bedrock"); y: (parent.height - self.height) / 2; }
+    Txt {
+        horizontal-stretch: 1;
+        text: InstanceState.bedrock-worlds != "" ? @tr("bedrockWorldsAt", InstanceState.bedrock-worlds)
+            : @tr("bedrockWorldsEngine", InstanceState.item.mc);
+        style: Type.body-small;
+        color: Palette.text-secondary;
+        y: (parent.height - self.height) / 2;
+    }
+    if InstanceState.bedrock-worlds != "": TextButton {
+        text: @tr("instanceOpenFolder");
+        icon: Icons.folder-open;
+        tint: Palette.accent;
+        accessible-id: "bedrock-worlds-open";
+        clicked => { InstanceState.open-folder(); }
+    }
 }
 
 export component InstancePage inherits Rectangle {
@@ -321,8 +352,9 @@ export component InstancePage inherits Rectangle {
             diagnose => { InstanceState.diagnose(); }
             show-logs => { InstanceState.select-tab(InstanceTab.logs); }
         }
+        if InstanceState.item.loader == "bedrock": BedrockWorlds { }
         Rectangle { height: 8px; }
-        TabBar { }
+        TabBar { bedrock: InstanceState.item.loader == "bedrock"; }
         Rectangle { height: 16px; }
         Rectangle {
             vertical-stretch: 1;
@@ -331,7 +363,10 @@ export component InstancePage inherits Rectangle {
             if InstanceState.tab == InstanceTab.screenshots: ScreenshotsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.backups: BackupsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.logs: LogsTab { instance-id: InstanceState.id; }
-            if InstanceState.tab == InstanceTab.settings: SettingsTab { instance-id: InstanceState.id; }
+            if InstanceState.tab == InstanceTab.settings: SettingsTab {
+                instance-id: InstanceState.id;
+                bedrock: InstanceState.item.loader == "bedrock";
+            }
         }
     }
 }
@@ -344,7 +379,7 @@ export component InstanceLayer inherits Rectangle {
     if InstanceState.menu-open: ModalScope {
         dismissed => { InstanceState.menu-open = false; }
         TouchArea { clicked => { InstanceState.menu-open = false; } }
-        MenuPanel {
+        if InstanceState.item.loader != "bedrock": MenuPanel {
             x: InstanceState.menu-x;
             y: InstanceState.menu-y + 6px;
             accessible-id: "menu";
@@ -363,6 +398,25 @@ export component InstanceLayer inherits Rectangle {
                 text: @tr("doctorDiagnose");
                 activated => { InstanceState.menu-open = false; InstanceState.diagnose(); }
             }
+            MenuEntry {
+                icon: Icons.folder-open;
+                text: @tr("instanceOpenFolder");
+                activated => { InstanceState.menu-open = false; InstanceState.open-folder(); }
+            }
+            MenuDivider { }
+            MenuEntry {
+                icon: Icons.delete;
+                text: @tr("instanceDelete");
+                danger: true;
+                activated => { InstanceState.menu-open = false; InstanceState.confirm-delete = true; }
+            }
+        }
+        // Bedrock: sin cambiar versión ni Doctor (entradas aparte: el orden de ↑/↓ sale
+        // del orden de creación y una entrada condicional lo rompe).
+        if InstanceState.item.loader == "bedrock": MenuPanel {
+            x: InstanceState.menu-x;
+            y: InstanceState.menu-y + 6px;
+            accessible-id: "menu";
             MenuEntry {
                 icon: Icons.folder-open;
                 text: @tr("instanceOpenFolder");

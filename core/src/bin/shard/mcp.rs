@@ -159,14 +159,28 @@ pub struct SearchArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {
     pub name: String,
-    /// Versión de Minecraft, p. ej. "1.21.1".
-    pub mc: String,
+    /// Versión de Minecraft, p. ej. "1.21.1". Obligatoria salvo con `bedrock`.
+    #[serde(default)]
+    pub mc: Option<String>,
+    /// Minecraft Bedrock con este motor (`bedrock_engines`); entonces no van `mc` ni `loader`.
+    #[serde(default)]
+    pub bedrock: Option<String>,
+    /// Con `bedrock`, la build del juego (por defecto, la que tenga el motor).
+    #[serde(default)]
+    pub build: Option<String>,
     /// vanilla (por defecto), fabric, quilt, forge o neoforge.
     #[serde(default)]
     pub loader: Option<String>,
     /// Versión del loader (por defecto, la estable más nueva).
     #[serde(default)]
     pub loader_version: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BedrockArgs {
+    /// Con un motor, devuelve sus versiones elegibles en vez de la lista de motores.
+    #[serde(default)]
+    pub engine: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -389,7 +403,26 @@ impl Shard {
     }
 
     #[tool(
-        description = "Crea una instancia vacía. Valida la versión de Minecraft. No toca \
+        description = "Minecraft Bedrock: motores que lo abren (Microsoft Store, BedrockOnLinux, \
+                       Blockintosh, mcpelauncher), si sirven en este sistema y si están \
+                       instalados. Con `engine`, las versiones que ese motor deja elegir.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn bedrock_engines(&self, Parameters(a): Parameters<BedrockArgs>) -> ToolResult {
+        match a.engine {
+            None => ok(&self.core.bedrock_engines().await),
+            Some(e) => done(
+                async {
+                    let engine = lcore::bedrock::EngineId::parse_or_err(&e)?;
+                    self.core.bedrock_versions(engine).await
+                }
+                .await,
+            ),
+        }
+    }
+
+    #[tool(
+        description = "Crea una instancia vacía (o de Bedrock, con `bedrock`). Valida la versión de Minecraft. No toca \
                        instancias existentes.",
         annotations(
             read_only_hint = false,
@@ -399,14 +432,31 @@ impl Shard {
     )]
     async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let r = async {
+            if let Some(engine) = &a.bedrock {
+                if a.mc.is_some() || a.loader.is_some() || a.loader_version.is_some() {
+                    return Err(Error::InvalidInput(
+                        "una instancia Bedrock no lleva mc, loader ni loader_version".into(),
+                    ));
+                }
+                let engine = lcore::bedrock::EngineId::parse_or_err(engine)?;
+                let instance = self
+                    .core
+                    .create_bedrock_instance(&a.name, engine, a.build.as_deref())
+                    .await?;
+                return serde_json::to_value(&instance).map_err(|e| Error::Json {
+                    context: "instancia".into(),
+                    source: e,
+                });
+            }
+            let mc = a.mc.ok_or_else(|| Error::InvalidInput("falta mc".into()))?;
             let loader = LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
-            let warning = crate::mc_version_warning(&self.core, &a.mc).await?;
+            let warning = crate::mc_version_warning(&self.core, &mc).await?;
             let instance = self
                 .core
                 .create_instance(NewInstance {
                     name: a.name,
                     game: GameVersion {
-                        mc: a.mc,
+                        mc,
                         loader,
                         loader_version: a.loader_version,
                     },

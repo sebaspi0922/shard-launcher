@@ -209,6 +209,8 @@ impl ChangeVersion {
                 Request::LoaderVersions { loader, mc } => {
                     self.actions.loader_versions(&loader, &mc)
                 }
+                // «Cambiar versión» no ofrece Bedrock.
+                Request::Engines => {}
             }
         }
         self.refresh();

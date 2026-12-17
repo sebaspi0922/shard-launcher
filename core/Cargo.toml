@@ -65,9 +65,10 @@ zip = "9.9.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.190"
 
-# Identificador de archivo en Windows (el sello de la caché de SHA-1).
+# Identificador de archivo en Windows (el sello de la caché de SHA-1) y
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# `ShellExecuteW`: abrir Minecraft Bedrock de la Store (`minecraft:`).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Benches de CPU pura (`cargo bench -p lcore`); sin gráficos ni rayon.

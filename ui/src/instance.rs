@@ -29,7 +29,11 @@ use crate::{InstanceState, InstanceTab, MainWindow, Route, i18n};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Detail {
     pub instance: lcore::instance::Instance,
+    /// Carpeta que abre «Abrir carpeta»: `game/` o, en Bedrock, la de los mundos del motor
+    /// (o la de la instancia, con sus registros, si no se sabe).
     pub game_dir: PathBuf,
+    /// Bedrock: carpeta de los mundos del motor, si se sabe.
+    pub bedrock_worlds: Option<PathBuf>,
 }
 
 /// Algo que pasó en el detalle (para los controladores de las pestañas y de
@@ -231,8 +235,21 @@ impl InstanceDetail {
             if let Some(ui) = self.ui.upgrade() {
                 ui.global::<InstanceState>().set_loader_version("".into());
                 ui.global::<InstanceState>().set_loader_update("".into());
+                ui.global::<InstanceState>().set_bedrock_worlds("".into());
             }
         }
+        // Bedrock solo tiene Registros y Ajustes.
+        let bedrock = self
+            .ctl
+            .model
+            .borrow()
+            .by_id(id)
+            .is_some_and(|r| r.loader == "bedrock");
+        let tab = match tab {
+            Some(InstanceTab::Logs) => Some(InstanceTab::Logs),
+            _ if bedrock => None,
+            t => t,
+        };
         self.tab.set(tab.unwrap_or(InstanceTab::Settings));
         let st = ui.global::<InstanceState>();
         st.set_confirm_delete(false);
@@ -289,8 +306,19 @@ impl InstanceDetail {
             Ok(d) => {
                 crate::stamp!("instancia_cargada", "id={id}");
                 if let Some(ui) = self.ui.upgrade() {
-                    let v = d.instance.game.loader_version.clone().unwrap_or_default();
-                    ui.global::<InstanceState>().set_loader_version(v.into());
+                    let st = ui.global::<InstanceState>();
+                    // En Bedrock `loader_version` es el motor: ya sale en la versión.
+                    let v = match d.instance.game.loader {
+                        lcore::instance::LoaderKind::Bedrock => String::new(),
+                        _ => d.instance.game.loader_version.clone().unwrap_or_default(),
+                    };
+                    st.set_loader_version(v.into());
+                    let worlds = d
+                        .bedrock_worlds
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    st.set_bedrock_worlds(worlds.into());
                 }
                 *self.detail.borrow_mut() = Some(d.clone());
                 self.emit(&DetailEvent::Loaded(&d));
@@ -420,12 +448,32 @@ impl InstanceActions for CoreInstance {
         let core = self.0.core.clone();
         let id = id.to_owned();
         self.0.rt.spawn(async move {
-            let r = async {
-                let instance = core.get_instance(&id).await?;
-                let game_dir = core.instance_game_dir(&id)?;
-                Ok::<_, lcore::Error>(Detail { instance, game_dir })
-            }
-            .await;
+            let r =
+                async {
+                    let instance = core.get_instance(&id).await?;
+                    if instance.game.loader == lcore::instance::LoaderKind::Bedrock {
+                        let worlds = core.bedrock_worlds_dir(&instance).await.unwrap_or_else(|e| {
+                        tracing::debug!(id, error = %e, "no se sabe dónde están los mundos");
+                        None
+                    });
+                        let game_dir = match &worlds {
+                            Some(w) => w.clone(),
+                            None => core.instance_dir(&id)?,
+                        };
+                        return Ok(Detail {
+                            instance,
+                            game_dir,
+                            bedrock_worlds: worlds,
+                        });
+                    }
+                    let game_dir = core.instance_game_dir(&id)?;
+                    Ok::<_, lcore::Error>(Detail {
+                        instance,
+                        game_dir,
+                        bedrock_worlds: None,
+                    })
+                }
+                .await;
             let ok = r.is_ok();
             let id2 = id.clone();
             post(move |d| d.loaded(&id2, r.map_err(|e| Failure::new(&d.lang(), &e))));

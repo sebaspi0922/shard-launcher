@@ -132,6 +132,10 @@ impl Core {
                     "{} es una instancia Horizon: usa `shard horizon update`",
                     instance.id
                 ),
+                LoaderKind::Bedrock => format!(
+                    "{} es una instancia Bedrock: la versión la maneja su motor",
+                    instance.id
+                ),
                 other => format!(
                     "{} no tiene un loader que actualizar ({})",
                     instance.id,
@@ -289,6 +293,7 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
         (LoaderKind::Horizon, None) => {
             bad("una instancia Horizon necesita la build: usa `shard horizon create`".into())
         }
+        (LoaderKind::Bedrock, _) => crate::bedrock::check_game(game),
         _ => Ok(()),
     }
 }

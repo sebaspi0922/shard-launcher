@@ -431,6 +431,78 @@ fn horizon_sin_builds_ni_red() {
     assert_eq!(create.json["error"], "version_not_found");
 }
 
+#[test]
+fn bedrock_motores_e_instancia() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+
+    // Siempre salen los cuatro motores, con los mismos campos (docs/cli-json.md).
+    let engines = shard(data, &["bedrock", "engines"]);
+    assert_eq!(engines.code, 0, "{}", engines.stderr);
+    let ids: Vec<&str> = engines
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "windows_store",
+            "bedrock_on_linux",
+            "blockintosh",
+            "mcpelauncher"
+        ]
+    );
+    let disponibles = engines
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["available"] == true)
+        .count();
+    assert!(disponibles <= 2);
+
+    // La Store no deja elegir versión: la lista está vacía.
+    let versions = shard(data, &["bedrock", "versions", "windows_store"]);
+    assert_eq!(versions.code, 0, "{}", versions.stderr);
+    assert_eq!(versions.json, json!([]));
+    let bad = shard(data, &["bedrock", "versions", "flarial"]);
+    assert_eq!(bad.code, 2);
+    assert_eq!(bad.json["error"], "invalid_input");
+
+    // Crear no necesita el motor instalado ni red; `--mc` no hace falta.
+    let create = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Bedrock",
+            "--bedrock",
+            "windows_store",
+        ],
+    );
+    assert_eq!(create.code, 0, "{}", create.stderr);
+    assert_eq!(create.json["game"]["loader"], "bedrock");
+    assert_eq!(create.json["game"]["mc"], "latest");
+    assert_eq!(create.json["game"]["loader_version"], "windows_store");
+    let build = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "B2",
+            "--bedrock",
+            "windows_store",
+            "--build",
+            "1.21.130.4",
+        ],
+    );
+    assert_eq!(build.code, 2, "{}", build.stderr);
+    assert_eq!(build.json["error"], "invalid_input");
+}
+
 // --- Propiedades ---------------------------------------------------------------------------
 
 const SKILL_MD: &str = include_str!("../../skills/shard/SKILL.md");

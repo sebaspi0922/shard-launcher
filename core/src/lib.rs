@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod auth;
 pub mod backup;
+pub mod bedrock;
 pub mod content;
 pub mod doctor;
 pub mod download;

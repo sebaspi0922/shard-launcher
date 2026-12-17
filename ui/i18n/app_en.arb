@@ -823,5 +823,18 @@
   "createHorizonBuild": "Build",
   "contentAddFile": "Add file",
   "contentAddFileFilter": "Packs and shaders",
-  "contentHorizonShaderHint": "Horizon loads a single shader: the one that's turned on."
+  "contentHorizonShaderHint": "Horizon loads a single shader: the one that's turned on.",
+  "createBedrockEngine": "Engine",
+  "createBedrockVersion": "Version",
+  "createBedrockLatest": "Whatever the engine has",
+  "createBedrockInfo": "Shard doesn't store your account or modify the game: the engine handles sign-in.",
+  "bedrockInstalled": "Installed {version}",
+  "bedrockInstalledNoVersion": "Installed",
+  "bedrockNotInstalled": "Not installed",
+  "bedrockUnavailable": "Not available on this system",
+  "bedrockInstall": "Install",
+  "bedrockHowTo": "How to install",
+  "bedrockAndroidWarning": "It lags behind the current version: you may not get into Realms or updated servers.",
+  "bedrockWorldsAt": "Worlds are in {path}",
+  "bedrockWorldsEngine": "The engine keeps the worlds ({engine})."
 }

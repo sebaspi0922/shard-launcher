@@ -18,7 +18,9 @@ use crate::backend::Backend;
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::instances::loader_label;
-use crate::{CreateInstanceState, MainWindow, PickerData, SelectOption, VersionRow, i18n};
+use crate::{
+    CreateInstanceState, EngineRow, MainWindow, PickerData, SelectOption, VersionRow, i18n,
+};
 
 /// Loaders que se pueden elegir al crear o cambiar de versión
 /// (`kCreatableLoaders`).
@@ -27,6 +29,61 @@ pub const LOADERS: [&str; 5] = ["vanilla", "fabric", "quilt", "forge", "neoforge
 /// Horizon (cliente en Rust): solo al crear, y la versión del «loader» es la
 /// build. Trae su propia versión de Minecraft, así que la lista no se usa.
 pub const HORIZON: &str = "horizon";
+
+/// Minecraft Bedrock: en lugar de la lista de versiones de Java hay un selector de motor,
+/// y la «versión del loader» es la build (`None` = la que tenga el motor).
+pub const BEDROCK: &str = "bedrock";
+
+/// Un motor de Bedrock tal como lo muestra el selector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Engine {
+    pub id: String,
+    pub name: String,
+    /// Funciona en este sistema.
+    pub available: bool,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub install: EngineInstall,
+    pub chooses_version: bool,
+    /// Aviso fijo (vía Android) o de versión no probada.
+    pub warning: Option<String>,
+}
+
+/// Qué hace el botón de un motor que no está.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineInstall {
+    /// «Instalar»: Shard lo descarga y lo comprueba.
+    Verified,
+    /// «Instalar»: abre la ficha de la Microsoft Store.
+    Store(String),
+    /// «Cómo instalar»: abre la página del motor.
+    Page(String),
+}
+
+impl From<lcore::bedrock::EngineStatus> for Engine {
+    fn from(e: lcore::bedrock::EngineStatus) -> Self {
+        use lcore::bedrock::InstallHint;
+        let warning = [e.warning.map(str::to_owned), e.version_warning]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        Self {
+            id: e.id.as_str().into(),
+            name: e.name.into(),
+            available: e.available,
+            installed: e.detected.is_some(),
+            version: e.detected.and_then(|d| d.version),
+            install: match e.install {
+                InstallHint::Verified { .. } => EngineInstall::Verified,
+                InstallHint::Store { uri } => EngineInstall::Store(uri),
+                InstallHint::Page { url } => EngineInstall::Page(url),
+            },
+            chooses_version: e.chooses_version,
+            warning: (!warning.is_empty()).then_some(warning),
+        }
+    }
+}
 
 /// Una versión de Minecraft (`VersionView`): id y tipo (`release`, `snapshot`…).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +140,7 @@ pub fn suggested_name(lang: &str, loader: &str, mc: &str) -> String {
     match loader {
         "vanilla" => format!("Minecraft {mc}"),
         HORIZON => "Horizon".into(),
+        BEDROCK => "Bedrock".into(),
         _ => format!("{} {mc}", loader_label(lang, loader)),
     }
 }
@@ -103,8 +161,15 @@ pub enum Load<T> {
 /// Lo que el selector necesita pedir al núcleo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    Versions { snapshots: bool },
-    LoaderVersions { loader: String, mc: String },
+    Versions {
+        snapshots: bool,
+    },
+    LoaderVersions {
+        loader: String,
+        mc: String,
+    },
+    /// Motores de Bedrock.
+    Engines,
 }
 
 /// Selector de versión y loader (`VersionPicker`, `LoaderOption`,
@@ -120,6 +185,9 @@ pub struct Picker {
     pub loader_version: Option<String>,
     versions: HashMap<bool, Load<Vec<Version>>>,
     loader_versions: HashMap<(String, String), Load<Vec<String>>>,
+    /// Motor de Bedrock elegido.
+    pub engine: Option<String>,
+    engines: Option<Load<Vec<Engine>>>,
 }
 
 impl Picker {
@@ -132,7 +200,72 @@ impl Picker {
             loader_version,
             versions: HashMap::new(),
             loader_versions: HashMap::new(),
+            engine: None,
+            engines: None,
         }
+    }
+
+    /// Motores de Bedrock, si ya llegaron.
+    pub fn engines(&self) -> Option<&[Engine]> {
+        match &self.engines {
+            Some(Load::Ready(l)) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// El motor elegido, si está en la lista.
+    fn chosen_engine(&self) -> Option<&Engine> {
+        let id = self.engine.as_deref()?;
+        self.engines()?.iter().find(|e| e.id == id)
+    }
+
+    pub fn set_engines(&mut self, r: Result<Vec<Engine>, Failure>) {
+        self.engines = Some(r.map_or_else(Load::Failed, Load::Ready));
+        // Si el elegido ya no sirve, se suelta; si no hay ninguno, el primero instalado.
+        if self.chosen_engine().is_none_or(|e| !e.installed) {
+            self.engine = self
+                .engines()
+                .and_then(|l| l.iter().find(|e| e.available && e.installed))
+                .map(|e| e.id.clone());
+            self.loader_version = None;
+        }
+    }
+
+    /// Elige un motor (solo uno instalado: los demás no se pueden abrir).
+    pub fn select_engine(&mut self, id: &str) {
+        let ok = self
+            .engines()
+            .is_some_and(|l| l.iter().any(|e| e.id == id && e.available && e.installed));
+        if ok && self.engine.as_deref() != Some(id) {
+            self.engine = Some(id.to_owned());
+            self.loader_version = None;
+        }
+    }
+
+    /// La instancia que se crearía con `name`.
+    pub fn new_instance(&self, name: &str) -> Option<NewInstance> {
+        if self.loader == BEDROCK {
+            let engine = self.chosen_engine()?.id.clone();
+            return Some(NewInstance {
+                name: name.to_owned(),
+                mc: self
+                    .loader_version
+                    .clone()
+                    .unwrap_or_else(|| lcore::bedrock::LATEST.to_owned()),
+                loader: BEDROCK.into(),
+                loader_version: Some(engine),
+            });
+        }
+        let mc = self
+            .mc
+            .clone()
+            .or_else(|| (self.loader == HORIZON).then(String::new))?;
+        Some(NewInstance {
+            name: name.to_owned(),
+            mc,
+            loader: self.loader.clone(),
+            loader_version: self.chosen_loader_version(),
+        })
     }
 
     /// Lista de versiones de la vista actual (con o sin snapshots).
@@ -153,7 +286,12 @@ impl Picker {
     /// Versión de Minecraft con la que se piden las del loader. Horizon no
     /// depende de ella (`""`).
     fn loader_mc(&self) -> Option<String> {
-        if self.loader == HORIZON {
+        if self.loader == BEDROCK {
+            // Las builds son del motor: solo de uno que deja elegir.
+            self.chosen_engine()
+                .filter(|e| e.chooses_version)
+                .map(|e| e.id.clone())
+        } else if self.loader == HORIZON {
             Some(String::new())
         } else {
             self.mc.clone()
@@ -162,7 +300,11 @@ impl Picker {
 
     /// Hay lo necesario para crear (Horizon no usa la lista de versiones).
     pub fn ready(&self) -> bool {
-        self.loader == HORIZON || self.mc.is_some()
+        match self.loader.as_str() {
+            BEDROCK => self.chosen_engine().is_some_and(|e| e.installed),
+            HORIZON => true,
+            _ => self.mc.is_some(),
+        }
     }
 
     pub fn select_mc(&mut self, id: &str) {
@@ -186,6 +328,9 @@ impl Picker {
     /// Volver a elegir tras un fallo (no hay botón «Reintentar»): olvida el
     /// error de lo que se ve para que [`Self::requests`] lo pida otra vez.
     fn retry_failed(&mut self) {
+        if matches!(self.engines, Some(Load::Failed(_))) {
+            self.engines = None;
+        }
         if matches!(self.versions.get(&self.snapshots), Some(Load::Failed(_))) {
             self.versions.remove(&self.snapshots);
         }
@@ -218,6 +363,10 @@ impl Picker {
             out.push(Request::Versions {
                 snapshots: self.snapshots,
             });
+        }
+        if self.loader == BEDROCK && self.engines.is_none() {
+            self.engines = Some(Load::Loading);
+            out.push(Request::Engines);
         }
         if let Some(mc) = self.loader_mc()
             && self.loader != "vanilla"
@@ -259,7 +408,14 @@ impl Picker {
                 latest: Some(v.id.as_str()) == latest,
             })
             .collect();
-        let latest_label = i18n::text(lang, "createLoaderLatest");
+        let latest_label = i18n::text(
+            lang,
+            if self.loader == BEDROCK {
+                "createBedrockLatest"
+            } else {
+                "createLoaderLatest"
+            },
+        );
         let mut data = PickerData {
             rows: ModelRc::new(VecModel::from(rows)),
             loading,
@@ -282,11 +438,27 @@ impl Picker {
                 .into(),
             ..Default::default()
         };
+        if self.loader == BEDROCK {
+            self.bedrock_view(lang, &mut data);
+        }
+        let only_latest =
+            self.loader == BEDROCK && self.chosen_engine().is_some_and(|e| !e.chooses_version);
         // 0 = sin campo, 1 = cargando, 2 = lista, 3 = vacía, 4 = error.
         data.lv_state = match self.loader_versions() {
+            // Un motor que no deja elegir: solo «La que tenga el motor».
+            None if only_latest => {
+                data.lv_options = ModelRc::new(VecModel::from(vec![SelectOption {
+                    value: "".into(),
+                    label: latest_label.into(),
+                    ..Default::default()
+                }]));
+                2
+            }
             None if self.loader_mc().is_none() || self.loader == "vanilla" => 0,
             None | Some(Load::Loading) => 1,
-            Some(Load::Ready(l)) if l.is_empty() && self.loader != HORIZON => {
+            Some(Load::Ready(l))
+                if l.is_empty() && self.loader != HORIZON && self.loader != BEDROCK =>
+            {
                 let mc = self.mc.as_deref().unwrap_or_default();
                 let text = i18n::text(lang, "createNoLoaderVersions")
                     .replace("{loader}", &loader_label(lang, &self.loader))
@@ -316,6 +488,58 @@ impl Picker {
         };
         data
     }
+
+    /// Filas del selector de motor.
+    fn bedrock_view(&self, lang: &str, data: &mut PickerData) {
+        let t = |k: &str| i18n::text(lang, k);
+        data.engine = self.engine.clone().unwrap_or_default().into();
+        data.engines_state = match &self.engines {
+            None | Some(Load::Loading) => 0,
+            Some(Load::Ready(_)) => 1,
+            Some(Load::Failed(f)) => {
+                data.engines_error = f.message.as_str().into();
+                data.engines_error_detail = f.detail.as_str().into();
+                2
+            }
+        };
+        let rows: Vec<EngineRow> = self
+            .engines()
+            .unwrap_or_default()
+            .iter()
+            .map(|e| {
+                let status = match (e.available, e.installed, &e.version) {
+                    (false, _, _) => t("bedrockUnavailable"),
+                    (true, true, Some(v)) => t("bedrockInstalled").replace("{version}", v),
+                    (true, true, None) => t("bedrockInstalledNoVersion"),
+                    (true, false, _) => t("bedrockNotInstalled"),
+                };
+                let action = match (&e.install, e.available && !e.installed) {
+                    (_, false) => String::new(),
+                    (EngineInstall::Page(_), true) => t("bedrockHowTo"),
+                    (_, true) => t("bedrockInstall"),
+                };
+                let warning = if e.id == "mcpelauncher" {
+                    t("bedrockAndroidWarning")
+                } else {
+                    e.warning.clone().unwrap_or_default()
+                };
+                EngineRow {
+                    id: e.id.as_str().into(),
+                    name: e.name.as_str().into(),
+                    status: status.into(),
+                    available: e.available,
+                    selectable: e.available && e.installed,
+                    action: action.into(),
+                    warning: if e.available {
+                        warning.into()
+                    } else {
+                        "".into()
+                    },
+                }
+            })
+            .collect();
+        data.engines = ModelRc::new(VecModel::from(rows));
+    }
 }
 
 /// Instancia que se pide crear.
@@ -341,6 +565,14 @@ pub trait CreateActions {
     fn horizon(&self) -> bool {
         false
     }
+    /// Se ofrece Bedrock (tampoco en las escenas de paridad).
+    fn bedrock(&self) -> bool {
+        false
+    }
+    /// → [`CreateInstance::engines_loaded`].
+    fn bedrock_engines(&self) {}
+    /// «Instalar» o «Cómo instalar» de un motor que no está.
+    fn engine_action(&self, _engine: &Engine) {}
 }
 
 thread_local! {
@@ -412,6 +644,9 @@ impl CreateInstance {
             .update(|s| s.picker.select_mc(&id)));
         on!(me, st, on_select_loader, |c, l| c
             .update(|s| s.picker.select_loader(&l)));
+        on!(me, st, on_select_engine, |c, id| c
+            .update(|s| s.picker.select_engine(&id)));
+        on!(me, st, on_engine_action, |c, id| c.engine_action(&id));
         on!(me, st, on_select_loader_version, |c, v| c
             .update(
                 |s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())
@@ -431,12 +666,7 @@ impl CreateInstance {
     pub fn pending(&self) -> Option<NewInstance> {
         let s = self.session.borrow();
         let s = s.as_ref()?;
-        Some(NewInstance {
-            name: s.name.trim().to_owned(),
-            mc: s.picker.mc.clone()?,
-            loader: s.picker.loader.clone(),
-            loader_version: s.picker.chosen_loader_version(),
-        })
+        s.picker.new_instance(s.name.trim())
     }
 
     /// Abre el diálogo limpio (vanilla, sin nombre) y pide las versiones.
@@ -497,6 +727,7 @@ impl CreateInstance {
                 Request::LoaderVersions { loader, mc } => {
                     self.actions.loader_versions(&loader, &mc)
                 }
+                Request::Engines => self.actions.bedrock_engines(),
             }
         }
         self.refresh();
@@ -521,6 +752,7 @@ impl CreateInstance {
         st.set_busy(s.busy);
         st.set_can_create(!s.busy && s.picker.ready());
         st.set_horizon(self.actions.horizon());
+        st.set_bedrock(self.actions.bedrock());
         st.set_error(
             s.error
                 .as_ref()
@@ -543,21 +775,11 @@ impl CreateInstance {
             let mut guard = self.session.borrow_mut();
             let Some(s) = guard.as_mut() else { return };
             s.touched = true;
-            match s
-                .picker
-                .mc
-                .clone()
-                .or_else(|| s.picker.ready().then(String::new))
-            {
-                Some(mc) if !s.name.trim().is_empty() && !s.busy => {
+            match s.picker.new_instance(s.name.trim()) {
+                Some(new) if !new.name.is_empty() && !s.busy && s.picker.ready() => {
                     s.busy = true;
                     s.error = None;
-                    Some(NewInstance {
-                        name: s.name.trim().to_owned(),
-                        mc,
-                        loader: s.picker.loader.clone(),
-                        loader_version: s.picker.chosen_loader_version(),
-                    })
+                    Some(new)
                 }
                 _ => None,
             }
@@ -574,6 +796,22 @@ impl CreateInstance {
 
     pub fn loader_versions_loaded(&self, loader: &str, mc: &str, r: Result<Vec<String>, Failure>) {
         self.update(|s| s.picker.set_loader_versions(loader, mc, r));
+    }
+
+    pub fn engines_loaded(&self, r: Result<Vec<Engine>, Failure>) {
+        self.update(|s| s.picker.set_engines(r));
+    }
+
+    /// Botón de un motor que no está.
+    fn engine_action(&self, id: &str) {
+        let engine = self.session.borrow().as_ref().and_then(|s| {
+            s.picker
+                .engines()
+                .and_then(|l| l.iter().find(|e| e.id == id).cloned())
+        });
+        if let Some(e) = engine {
+            self.actions.engine_action(&e);
+        }
     }
 
     /// Resultado de [`CreateActions::create`]: `(id, nombre)` de la nueva.
@@ -637,6 +875,15 @@ pub(crate) async fn core_loader_versions(
     loader: &str,
     mc: &str,
 ) -> lcore::Result<Vec<String>> {
+    if loader == BEDROCK {
+        let engine = lcore::bedrock::EngineId::parse_or_err(mc)?;
+        return Ok(core
+            .bedrock_versions(engine)
+            .await?
+            .into_iter()
+            .map(|b| b.id)
+            .collect());
+    }
     if loader == HORIZON {
         return Ok(core
             .horizon_builds()
@@ -699,6 +946,33 @@ impl CreateActions for CoreCreate {
     fn horizon(&self) -> bool {
         true
     }
+
+    fn bedrock(&self) -> bool {
+        true
+    }
+
+    fn bedrock_engines(&self) {
+        let core = self.0.core.clone();
+        self.0.rt.spawn(async move {
+            let list: Vec<Engine> = core
+                .bedrock_engines()
+                .await
+                .into_iter()
+                .map(Engine::from)
+                .collect();
+            post(move |c| c.engines_loaded(Ok(list)));
+        });
+    }
+
+    fn engine_action(&self, engine: &Engine) {
+        let url = match &engine.install {
+            EngineInstall::Store(u) | EngineInstall::Page(u) => u.clone(),
+            EngineInstall::Verified => return,
+        };
+        if let Err(e) = webbrowser::open(&url) {
+            tracing::warn!(url, error = %e, "no se pudo abrir el enlace");
+        }
+    }
 }
 
 /// `create_instance` del bridge.
@@ -739,6 +1013,12 @@ impl CreateActions for crate::fixtures::Recorder {
             "create {}|{}|{}|{lv} #{attempt}",
             new.name, new.mc, new.loader
         ));
+    }
+    fn bedrock_engines(&self) {
+        self.push("bedrock-engines".into());
+    }
+    fn engine_action(&self, engine: &Engine) {
+        self.push(format!("engine-action {}", engine.id));
     }
 }
 
@@ -845,6 +1125,99 @@ mod tests {
             Some("nightly-2026-11-13-9f42064")
         );
         assert_eq!(suggested_name("es", HORIZON, "1.21.5"), "Horizon");
+    }
+
+    fn motor(id: &str, available: bool, installed: bool, chooses: bool) -> Engine {
+        Engine {
+            id: id.into(),
+            name: id.into(),
+            available,
+            installed,
+            version: installed.then(|| "3.0.2".into()),
+            install: EngineInstall::Page("https://example.invalid".into()),
+            chooses_version: chooses,
+            warning: None,
+        }
+    }
+
+    #[test]
+    fn bedrock_elige_motor_y_version() {
+        let mut p = Picker::new(Some("1.21.5".into()), BEDROCK, None);
+        assert_eq!(
+            p.requests(),
+            [Request::Versions { snapshots: false }, Request::Engines]
+        );
+        assert!(p.requests().is_empty(), "no pide dos veces");
+        assert!(!p.ready(), "sin motores no se crea");
+        assert_eq!(p.view("es").engines_state, 0);
+
+        // Se elige solo el primero instalado de este sistema.
+        p.set_engines(Ok(vec![
+            motor("windows_store", false, false, false),
+            motor("mcpelauncher", true, false, false),
+            motor("bedrock_on_linux", true, true, true),
+        ]));
+        assert_eq!(p.engine.as_deref(), Some("bedrock_on_linux"));
+        assert!(p.ready());
+        assert_eq!(
+            p.requests(),
+            [Request::LoaderVersions {
+                loader: BEDROCK.into(),
+                mc: "bedrock_on_linux".into()
+            }]
+        );
+        let v = p.view("es");
+        assert_eq!((v.engines_state, v.engines.row_count()), (1, 3));
+        let filas: Vec<_> = (0..3).map(|i| v.engines.row_data(i).unwrap()).collect();
+        assert_eq!(filas[0].status, "No disponible en este sistema");
+        assert!(!filas[0].selectable && filas[0].action.is_empty());
+        assert_eq!(filas[1].action, "Cómo instalar");
+        assert!(
+            filas[1].warning.contains("Realms"),
+            "aviso de la vía Android"
+        );
+        assert_eq!(filas[2].status, "Instalado 3.0.2");
+
+        // Uno que no está instalado no se puede elegir.
+        p.select_engine("mcpelauncher");
+        assert_eq!(p.engine.as_deref(), Some("bedrock_on_linux"));
+
+        p.set_loader_versions(BEDROCK, "bedrock_on_linux", Ok(vec!["1.21.130.4".into()]));
+        let v = p.view("es");
+        assert_eq!(
+            (v.lv_state, v.lv_label.as_str()),
+            (2, "La que tenga el motor")
+        );
+        assert_eq!(v.lv_options.row_count(), 2);
+        let n = p.new_instance("Bedrock").unwrap();
+        assert_eq!(
+            (
+                n.mc.as_str(),
+                n.loader.as_str(),
+                n.loader_version.as_deref()
+            ),
+            ("latest", "bedrock", Some("bedrock_on_linux"))
+        );
+        p.loader_version = Some("1.21.130.4".into());
+        assert_eq!(p.new_instance("Bedrock").unwrap().mc, "1.21.130.4");
+        assert_eq!(suggested_name("es", BEDROCK, "1.21.5"), "Bedrock");
+    }
+
+    #[test]
+    fn bedrock_sin_eleccion_de_version_no_pide_lista() {
+        let mut p = Picker::new(None, BEDROCK, None);
+        p.requests();
+        p.set_engines(Ok(vec![motor("windows_store", true, true, false)]));
+        assert!(p.requests().is_empty());
+        let v = p.view("es");
+        assert_eq!((v.lv_state, v.lv_options.row_count()), (2, 1));
+        // Un fallo al listar se reintenta al volver a elegir.
+        let mut p = Picker::new(None, BEDROCK, None);
+        p.requests();
+        p.set_engines(Err(failure()));
+        assert_eq!(p.view("es").engines_state, 2);
+        p.select_loader(BEDROCK);
+        assert_eq!(p.requests(), [Request::Engines]);
     }
 
     #[test]

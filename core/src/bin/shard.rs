@@ -153,6 +153,9 @@ enum Command {
     /// Horizon, el cliente de Minecraft en Rust: builds e instancias (docs/horizon.md).
     #[command(subcommand)]
     Horizon(HorizonCmd),
+    /// Minecraft Bedrock: motores externos que lo abren (docs/bedrock.md).
+    #[command(subcommand)]
+    Bedrock(BedrockCmd),
     /// Busca una versión nueva de la app en el manifiesto de releases.
     Update {
         /// Versión con la que comparar (por defecto, la del núcleo). Una menor
@@ -620,6 +623,17 @@ enum HorizonCmd {
 }
 
 #[derive(Subcommand)]
+enum BedrockCmd {
+    /// Motores de Bedrock: cuáles sirven en este sistema y cuáles están instalados.
+    Engines,
+    /// Versiones del juego que un motor deja elegir (vacío si no deja).
+    Versions {
+        /// `windows_store`, `bedrock_on_linux`, `blockintosh` o `mcpelauncher`.
+        engine: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum LoaderCmd {
     /// Versiones de un loader para una versión de Minecraft.
     Versions { loader: String, mc: String },
@@ -630,12 +644,18 @@ enum InstanceCmd {
     List,
     Create {
         name: String,
-        #[arg(long)]
-        mc: String,
+        #[arg(long, required_unless_present = "bedrock")]
+        mc: Option<String>,
         #[arg(long, default_value = "vanilla")]
         loader: String,
         #[arg(long)]
         loader_version: Option<String>,
+        /// Instancia de Minecraft Bedrock con este motor (`shard bedrock engines`).
+        #[arg(long, conflicts_with_all = ["mc", "loader", "loader_version"])]
+        bedrock: Option<String>,
+        /// Con --bedrock, la build del juego (por defecto, la que tenga el motor).
+        #[arg(long, requires = "bedrock")]
+        build: Option<String>,
     },
     Show {
         instance: String,
@@ -1016,6 +1036,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         Command::Instance(cmd) => instance(&core, out, cmd).await?,
         Command::Launch(args) => launch(&core, out, args).await?,
         Command::Horizon(cmd) => horizon(&core, out, cmd).await?,
+        Command::Bedrock(cmd) => bedrock(&core, out, cmd).await?,
         Command::Update { current, install } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
@@ -1642,10 +1663,26 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
         }
         InstanceCmd::Create {
             name,
+            bedrock: Some(engine),
+            build,
+            ..
+        } => {
+            let engine = lcore::bedrock::EngineId::parse_or_err(&engine)?;
+            let i = core
+                .create_bedrock_instance(&name, engine, build.as_deref())
+                .await?;
+            out.value(&i, || {
+                println!("Instancia {} creada (Bedrock con {engine}).", i.id)
+            });
+        }
+        InstanceCmd::Create {
+            name,
             mc,
             loader,
             loader_version,
+            ..
         } => {
+            let mc = mc.ok_or_else(|| Error::InvalidInput("falta --mc".into()))?;
             let loader = LoaderKind::parse_or_err(&loader)?;
             check_mc_version(core, out, &mc).await?;
             let game = GameVersion {
@@ -1885,6 +1922,64 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
                         r.to,
                         r.from.as_deref().unwrap_or("?")
                     ),
+                }
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
+    use lcore::bedrock::{EngineId, InstallHint};
+    match cmd {
+        BedrockCmd::Engines => {
+            let list = core.bedrock_engines().await;
+            out.value(&list, || {
+                for e in &list {
+                    let estado = match (&e.detected, e.available) {
+                        (_, false) => "no disponible en este sistema".to_owned(),
+                        (Some(d), _) => format!(
+                            "instalado{} ({})",
+                            d.version
+                                .as_deref()
+                                .map(|v| format!(" {v}"))
+                                .unwrap_or_default(),
+                            d.path.display()
+                        ),
+                        (None, _) => match &e.install {
+                            InstallHint::Verified { .. } => {
+                                format!("no instalado: `shard bedrock install {}`", e.id.as_str())
+                            }
+                            InstallHint::Store { uri } => format!("no instalado: {uri}"),
+                            InstallHint::Page { url } => format!("no instalado: {url}"),
+                        },
+                    };
+                    println!("{:<18} {:<16} {estado}", e.id.as_str(), e.name);
+                    for aviso in e
+                        .warning
+                        .iter()
+                        .copied()
+                        .chain(e.version_warning.as_deref())
+                    {
+                        println!("{:<18} aviso: {aviso}", "");
+                    }
+                }
+            });
+        }
+        BedrockCmd::Versions { engine } => {
+            let engine = EngineId::parse_or_err(&engine)?;
+            let list = core.bedrock_versions(engine).await?;
+            out.value(&list, || {
+                if list.is_empty() {
+                    println!("{engine} no deja elegir la versión: abre la que tenga.");
+                }
+                for b in &list {
+                    let canal = match b.channel {
+                        lcore::bedrock::Channel::Release => "",
+                        lcore::bedrock::Channel::Preview => " (preview)",
+                    };
+                    let mark = if b.installed { " · instalada" } else { "" };
+                    println!("{}{canal}{mark}", b.id);
                 }
             });
         }
