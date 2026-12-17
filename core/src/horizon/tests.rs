@@ -94,21 +94,26 @@ async fn core(dir: &Path, offline: bool) -> Core {
     .unwrap()
 }
 
-/// Servidor con una release `nightly-2026-12-04-abc` firmada con la clave de prueba.
+/// Servidor como el de Horizon: la nightly es el tag móvil `nightly`, su título
+/// dice la versión `nightly-2026-12-04-abc1234` y `SHA256SUMS.v2.sig` la firma
+/// (la `.sig` firma el canal) con la clave de prueba.
 async fn release_server(archive: &[u8], signed_sums: Option<&str>) -> MockServer {
     use sha2::Digest;
     let server = MockServer::start().await;
-    let tag = "nightly-2026-12-04-abc";
+    let version = "nightly-2026-12-04-abc1234";
     let hex = hex::encode(sha2::Sha256::digest(archive));
     let sums = signed_sums.map_or_else(|| format!("{hex}  {ARCHIVE}\n"), str::to_owned);
     let (pair, _) = test_key();
     let sig = sign(&pair, "nightly", sums.as_bytes());
+    let sig_v2 = sign(&pair, version, sums.as_bytes());
     let base = server.uri();
     let asset = |name: &str| serde_json::json!({"name": name, "browser_download_url": format!("{base}/dl/{name}"), "size": 0});
     let releases = serde_json::json!([
         {"tag_name": "pr-evidence", "published_at": "2026-12-05T00:00:00Z", "assets": [asset("x.png")]},
-        {"tag_name": tag, "published_at": "2026-12-04T00:00:00Z",
-         "assets": [asset(ARCHIVE), asset(release::SUMS), asset(release::SUMS_SIG)]},
+        {"tag_name": "launcher@0.2.110", "name": "Horizon launcher 0.2.110", "published_at": "2026-12-06T00:00:00Z",
+         "assets": [asset(release::SUMS), asset(release::SUMS_SIG)]},
+        {"tag_name": "nightly", "name": "Nightly 2026-12-04 · abc1234", "published_at": "2026-12-04T00:00:00Z",
+         "assets": [asset(ARCHIVE), asset(release::SUMS), asset(release::SUMS_SIG), asset(release::SUMS_SIG_V2)]},
     ]);
     Mock::given(method("GET"))
         .and(path("/releases"))
@@ -119,6 +124,7 @@ async fn release_server(archive: &[u8], signed_sums: Option<&str>) -> MockServer
         (ARCHIVE, archive.to_vec()),
         (release::SUMS, sums.into_bytes()),
         (release::SUMS_SIG, format!("{sig}\n").into_bytes()),
+        (release::SUMS_SIG_V2, format!("{sig_v2}\n").into_bytes()),
     ] {
         Mock::given(method("GET"))
             .and(path(format!("/dl/{name}")))
@@ -148,7 +154,7 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
         .install_horizon_build_with("latest", true, &[&public])
         .await
         .unwrap();
-    assert_eq!(plan.tag, "nightly-2026-12-04-abc");
+    assert_eq!(plan.tag, "nightly-2026-12-04-abc1234");
     assert!(plan.build.is_none());
     assert!(
         core.horizon_builds().await.unwrap().is_empty(),
@@ -174,7 +180,7 @@ async fn descarga_la_ultima_build_firmada_y_la_registra() {
 
     // La segunda vez no baja nada.
     let again = core
-        .install_horizon_build_with("nightly-2026-12-04-abc", false, &[&public])
+        .install_horizon_build_with("nightly-2026-12-04-abc1234", false, &[&public])
         .await
         .unwrap();
     assert!(again.already_installed);

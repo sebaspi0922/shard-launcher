@@ -508,11 +508,13 @@ encaje.
 Baja la build de la plataforma, comprueba `SHA256SUMS` contra su firma Ed25519
 (clave de Horizon incluida en Shard) y el SHA-256 del archivo, la desempaqueta
 y le pregunta `--launch-api`. Con `--dry-run` resuelve la release y comprueba la
-firma, sin descargar el archivo.
+firma, sin descargar el archivo. `tag` es la versión con la que se instala: la
+de la nightly sale de su título (`nightly-<fecha>-<commit>`), aunque en GitHub
+se llame `nightly`; también se puede pedir así.
 
 ```json
-{"tag": "nightly-2026-12-04-abc", "dry_run": true, "already_installed": false,
- "url": "https://github.com/…/horizon-linux-x86_64.tar.gz",
+{"tag": "nightly-2026-12-13-7ec3f5b", "dry_run": true, "already_installed": false,
+ "url": "https://github.com/…/download/nightly/horizon-linux-x86_64.tar.gz",
  "sha256": "5f1c…", "size": 98123456, "build": null}
 ```
 
@@ -562,7 +564,7 @@ disco.
 
 ```json
 {"instance_id": "rust-ms", "dry_run": true, "from": "nightly-2026-11-13-9f42064",
- "to": "nightly-2026-12-04-abc", "updated": true}
+ "to": "nightly-2026-12-13-7ec3f5b", "updated": true}
 ```
 
 ### `launch <inst> --print` con Horizon

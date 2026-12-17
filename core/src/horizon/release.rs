@@ -1,8 +1,13 @@
 //! Releases de Horizon: qué build bajar y cómo comprobarla.
 //!
-//! Cada release trae el archivo de la plataforma, `SHA256SUMS` y `SHA256SUMS.sig`
-//! (Ed25519 sobre `horizon release <tag>\n` + `SHA256SUMS`, una firma en base64
-//! por línea). Las claves públicas son las de
+//! Cada release trae el archivo de la plataforma, `SHA256SUMS` y su firma
+//! (Ed25519 sobre `horizon release <versión>\n` + `SHA256SUMS`, una firma en
+//! base64 por línea). Una release normal firma su tag en `SHA256SUMS.sig`. Una
+//! nightly (tag `nightly`, que se mueve) se instala como la versión de su título
+//! (`Nightly 2026-12-13 · 7ec3f5b` → `nightly-2026-12-13-7ec3f5b`) y solo con
+//! `SHA256SUMS.v2.sig`, firmada para esa versión exacta: su `SHA256SUMS.sig`
+//! firma el canal `nightly` y cualquier nightly vieja la tiene (docs/security.md
+//! de Horizon, «Nightly signatures»). Las claves públicas son las de
 //! `crates/horizon-release-sign/release-keys.txt` de Horizon.
 
 use base64::Engine;
@@ -20,13 +25,16 @@ pub const RELEASE_KEYS: &[&str] = &["MU4oiIQcCxkZvbwSjjXs7SySCuM6ywRQ3nGaJYZG0gw
 
 pub const SUMS: &str = "SHA256SUMS";
 pub const SUMS_SIG: &str = "SHA256SUMS.sig";
+pub const SUMS_SIG_V2: &str = "SHA256SUMS.v2.sig";
 
-/// Tag móvil que apunta a la nightly más reciente; no se fija en una instancia.
-const MOVING_TAG: &str = "nightly";
+const NIGHTLY: &str = "nightly";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Release {
     pub tag_name: String,
+    /// Título; el de una nightly dice su versión.
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(default)]
     pub draft: bool,
     #[serde(default)]
@@ -48,13 +56,51 @@ impl Release {
         self.assets.iter().find(|a| a.name == name)
     }
 
-    /// Tiene lo necesario para instalarla en esta plataforma.
-    fn installable(&self, archive: &str) -> bool {
-        !self.draft
-            && self.asset(archive).is_some()
-            && self.asset(SUMS).is_some()
-            && self.asset(SUMS_SIG).is_some()
+    /// Si se puede instalar en esta plataforma: con qué versión y qué firma.
+    fn installable(&self, archive: &str) -> Option<Pick<'_>> {
+        if self.draft || self.asset(archive).is_none() || self.asset(SUMS).is_none() {
+            return None;
+        }
+        let is_nightly = self.tag_name == NIGHTLY || self.tag_name.starts_with("nightly-");
+        let (version, signature) = if is_nightly {
+            (nightly_version(self.name.as_deref()?)?, SUMS_SIG_V2)
+        } else {
+            (self.tag_name.clone(), SUMS_SIG)
+        };
+        self.asset(signature)?;
+        Some(Pick {
+            release: self,
+            version,
+            signature,
+        })
     }
+}
+
+/// La release elegida, la versión con la que se instala (la que firma) y el
+/// archivo de su firma.
+#[derive(Debug)]
+pub struct Pick<'a> {
+    pub release: &'a Release,
+    pub version: String,
+    pub signature: &'static str,
+}
+
+/// `Nightly <fecha> · <commit>` → `nightly-<fecha>-<commit>`; otro título, nada.
+fn nightly_version(title: &str) -> Option<String> {
+    let (date, commit) = title.strip_prefix("Nightly ")?.split_once(" · ")?;
+    let date_ok = date.len() == 10
+        && date.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    let commit_ok = (7..=40).contains(&commit.len())
+        && commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    (date_ok && commit_ok).then(|| format!("{NIGHTLY}-{date}-{commit}"))
 }
 
 /// Nombre del archivo de la build para la plataforma actual.
@@ -74,18 +120,14 @@ pub fn platform_archive() -> Option<&'static str> {
     }
 }
 
-/// Elige la release: `latest` es la más reciente con tag fijo (no el móvil
-/// `nightly`); cualquier otro valor es un tag exacto.
-pub fn pick<'a>(releases: &'a [Release], wanted: &str, archive: &str) -> Option<&'a Release> {
+/// Elige la release: `latest` es la instalable publicada más tarde; cualquier
+/// otro valor es una versión (`nightly-2026-12-13-7ec3f5b`) o un tag exacto.
+pub fn pick<'a>(releases: &'a [Release], wanted: &str, archive: &str) -> Option<Pick<'a>> {
+    let mut found = releases.iter().filter_map(|r| r.installable(archive));
     if wanted == "latest" {
-        releases
-            .iter()
-            .filter(|r| r.tag_name != MOVING_TAG && r.installable(archive))
-            .max_by(|a, b| a.published_at.cmp(&b.published_at))
+        found.max_by(|a, b| a.release.published_at.cmp(&b.release.published_at))
     } else {
-        releases
-            .iter()
-            .find(|r| r.tag_name == wanted && r.installable(archive))
+        found.find(|p| p.version == wanted || p.release.tag_name == wanted)
     }
 }
 
@@ -105,8 +147,8 @@ pub fn parse_sums(text: &str) -> Result<Vec<(String, String)>> {
         .collect()
 }
 
-/// Comprueba que alguna de `keys` firmó `sums` para `tag` y devuelve la lista.
-/// Las nightlies con fecha se firman como `nightly`, así que también se acepta.
+/// Comprueba que alguna de `keys` firmó `sums` para exactamente `tag` y
+/// devuelve la lista.
 pub fn verify_sums(
     tag: &str,
     sums: &[u8],
@@ -118,24 +160,18 @@ pub fn verify_sums(
         .filter_map(|k| STANDARD.decode(k.trim()).ok())
         .filter(|k| k.len() == 32)
         .collect();
-    let mut tags = vec![tag];
-    if tag.starts_with("nightly-") {
-        tags.push(MOVING_TAG);
-    }
-    let signed = tags.iter().any(|t| {
-        let mut message = format!("horizon release {t}\n").into_bytes();
-        message.extend_from_slice(sums);
-        signatures
-            .lines()
-            .filter_map(|l| STANDARD.decode(l.trim()).ok())
-            .any(|sig| {
-                keys.iter().any(|k| {
-                    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, k)
-                        .verify(&message, &sig)
-                        .is_ok()
-                })
+    let mut message = format!("horizon release {tag}\n").into_bytes();
+    message.extend_from_slice(sums);
+    let signed = signatures
+        .lines()
+        .filter_map(|l| STANDARD.decode(l.trim()).ok())
+        .any(|sig| {
+            keys.iter().any(|k| {
+                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, k)
+                    .verify(&message, &sig)
+                    .is_ok()
             })
-    });
+        });
     if !signed {
         return Err(Error::SignatureInvalid {
             what: format!("{SUMS} de Horizon {tag}"),
@@ -191,19 +227,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn la_nightly_con_fecha_se_firma_como_nightly() {
+    fn la_firma_del_canal_no_vale_por_la_de_la_version() {
+        // `SHA256SUMS.sig` firma `nightly`: cualquier nightly vieja la tiene.
         let (pair, public) = test_key();
         let sig = sign(&pair, "nightly", SUMS_TEXT.as_bytes());
-        assert!(
-            verify_sums(
-                "nightly-2026-12-04-abc",
-                SUMS_TEXT.as_bytes(),
-                &sig,
-                &[&public]
-            )
-            .is_ok()
-        );
-        assert!(verify_sums("v0.3.0", SUMS_TEXT.as_bytes(), &sig, &[&public]).is_err());
+        let err = verify_sums(
+            "nightly-2026-12-04-abc1234",
+            SUMS_TEXT.as_bytes(),
+            &sig,
+            &[&public],
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), "signature_invalid");
     }
 
     #[test]
@@ -222,9 +257,10 @@ pub(crate) mod tests {
         assert!(parse_sums("corto  a.zip").is_err());
     }
 
-    fn release(tag: &str, published: &str, assets: &[&str]) -> Release {
+    fn release(tag: &str, title: &str, published: &str, assets: &[&str]) -> Release {
         Release {
             tag_name: tag.into(),
+            name: Some(title.into()),
             draft: false,
             published_at: Some(published.into()),
             assets: assets
@@ -238,29 +274,131 @@ pub(crate) mod tests {
         }
     }
 
+    const ARCHIVE: &str = "horizon-linux-x86_64.tar.gz";
+
     #[test]
-    fn latest_es_la_mas_nueva_instalable_y_no_la_movil() {
-        let a = "horizon-linux-x86_64.tar.gz";
-        let full = [a, SUMS, SUMS_SIG];
+    fn latest_es_la_mas_nueva_instalable_con_la_version_de_su_titulo() {
+        let a = ARCHIVE;
+        let nightly = [a, SUMS, SUMS_SIG, SUMS_SIG_V2];
         let releases = vec![
-            release("nightly", "2026-12-05T00:00:00Z", &full),
-            release("nightly-2026-12-04-aaa", "2026-12-04T00:00:00Z", &full),
-            release("nightly-2026-12-03-bbb", "2026-12-03T00:00:00Z", &full),
-            release("pr-evidence-x", "2026-12-06T00:00:00Z", &["captura.png"]),
-            release("v0.3.0", "2026-12-01T00:00:00Z", &[a, SUMS]),
+            release(
+                "nightly",
+                "Nightly 2026-12-13 · 7ec3f5b",
+                "2026-12-14T00:00:00Z",
+                &nightly,
+            ),
+            release(
+                "nightly-2026-12-04-aaa",
+                "Nightly 2026-12-04 · aaa1111",
+                "2026-12-04T00:00:00Z",
+                &nightly,
+            ),
+            // Nightly de antes de la v2: ya no se instala.
+            release(
+                "nightly-2026-12-03-bbb",
+                "Nightly 2026-12-03 · bbb2222",
+                "2026-12-03T00:00:00Z",
+                &[a, SUMS, SUMS_SIG],
+            ),
+            release(
+                "pr-evidence-x",
+                "",
+                "2026-12-16T00:00:00Z",
+                &["captura.png"],
+            ),
+            release("v0.3.0", "v0.3.0", "2026-12-01T00:00:00Z", &[a, SUMS]),
+            release(
+                "v0.2.0",
+                "v0.2.0",
+                "2026-11-01T00:00:00Z",
+                &[a, SUMS, SUMS_SIG],
+            ),
         ];
+        let latest = pick(&releases, "latest", a).unwrap();
+        assert_eq!(latest.release.tag_name, "nightly");
+        assert_eq!(latest.version, "nightly-2026-12-13-7ec3f5b");
+        assert_eq!(latest.signature, SUMS_SIG_V2);
+        // Por versión o por tag.
+        let older = pick(&releases, "nightly-2026-12-04-aaa1111", a).unwrap();
+        assert_eq!(older.release.tag_name, "nightly-2026-12-04-aaa");
         assert_eq!(
-            pick(&releases, "latest", a).unwrap().tag_name,
-            "nightly-2026-12-04-aaa"
+            pick(&releases, "nightly", a).unwrap().version,
+            latest.version
         );
-        assert_eq!(
-            pick(&releases, "nightly-2026-12-03-bbb", a)
-                .unwrap()
-                .tag_name,
-            "nightly-2026-12-03-bbb"
-        );
+        assert!(pick(&releases, "nightly-2026-12-03-bbb2222", a).is_none());
+        // Las releases normales se firman para su tag con `SHA256SUMS.sig`.
+        let v = pick(&releases, "v0.2.0", a).unwrap();
+        assert_eq!((v.version.as_str(), v.signature), ("v0.2.0", SUMS_SIG));
         // Sin firma no se puede instalar.
         assert!(pick(&releases, "v0.3.0", a).is_none());
         assert!(pick(&releases, "latest", "horizon-macos-arm64.zip").is_none());
+    }
+
+    #[test]
+    fn nightly_con_titulo_que_no_dice_fecha_y_commit_no_se_instala() {
+        let assets = [ARCHIVE, SUMS, SUMS_SIG_V2];
+        for title in [
+            "Nightly",
+            "Nightly 2026-12-13",
+            "Nightly 13-12-2026 · 7ec3f5b",
+            "Nightly 2026-12-13 · xyz",
+            "Snapshot 2026-12-13 · 7ec3f5b",
+        ] {
+            let releases = vec![release("nightly", title, "2026-12-14T00:00:00Z", &assets)];
+            assert!(pick(&releases, "latest", ARCHIVE).is_none(), "{title}");
+        }
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        let path = format!(
+            "{}/tests/fixtures/horizon/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    /// Respuesta real de la API de releases de `horizon-rust/horizon` (14-dic-2026,
+    /// una de cada clase): `launcher@…`, `sdk-…` y `mod-index-…` no son builds.
+    #[test]
+    fn releases_reales_de_horizon_eligen_la_nightly() {
+        let releases: Vec<Release> =
+            serde_json::from_slice(&fixture("releases-2026-12-14.json")).unwrap();
+        assert_eq!(releases.len(), 4);
+        for archive in [
+            "horizon-linux-x86_64.tar.gz",
+            "horizon-windows-x64.zip",
+            "horizon-macos-arm64.zip",
+        ] {
+            let p = pick(&releases, "latest", archive).unwrap();
+            assert_eq!(p.release.tag_name, "nightly");
+            assert_eq!(p.version, "nightly-2026-12-13-7ec3f5b");
+        }
+        for other in [
+            "launcher@0.2.110",
+            "sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19",
+            "mod-index-nightly-2026-11-22-2b77287",
+        ] {
+            assert!(pick(&releases, other, ARCHIVE).is_none(), "{other}");
+        }
+    }
+
+    /// Firmas reales de esa nightly, con la clave de Horizon que trae Shard.
+    #[test]
+    fn firma_v2_real_de_horizon_se_comprueba() {
+        let sums = fixture("nightly-SHA256SUMS");
+        let v2 = String::from_utf8(fixture("nightly-SHA256SUMS.v2.sig")).unwrap();
+        let v1 = String::from_utf8(fixture("nightly-SHA256SUMS.sig")).unwrap();
+        let list = verify_sums("nightly-2026-12-13-7ec3f5b", &sums, &v2, RELEASE_KEYS).unwrap();
+        assert!(list.iter().any(|(n, h)| n == ARCHIVE
+            && h == "d7b952a591caa323d8f02cd7b25d876fc475abf8c60ee658e7c3b4b14d3a3774"));
+        // La v2 no sirve para otra versión y la del canal no sirve para esta.
+        for (tag, sig) in [
+            ("nightly-2026-12-12-7ec3f5b", &v2),
+            ("nightly", &v2),
+            ("nightly-2026-12-13-7ec3f5b", &v1),
+        ] {
+            let err = verify_sums(tag, &sums, sig, RELEASE_KEYS).unwrap_err();
+            assert_eq!(err.kind(), "signature_invalid", "{tag}");
+        }
     }
 }

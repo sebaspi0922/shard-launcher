@@ -9,7 +9,7 @@ redistribuye, y no usa `horizon-launcher`.
 
 | Paso | Cómo |
 | --- | --- |
-| Build | `horizon install` baja `horizon-<plataforma>` de las releases de GitHub, comprueba `SHA256SUMS.sig` (Ed25519 sobre `horizon release <tag>\n` + `SHA256SUMS`; las nightlies con fecha se firman como `nightly`) con la clave de `crates/horizon-release-sign/release-keys.txt` y el SHA-256 del archivo. `horizon import` acepta una carpeta o archivo local, sin firma. |
+| Build | `horizon install` baja `horizon-<plataforma>` de las releases de GitHub y comprueba la firma de `SHA256SUMS` (Ed25519 sobre `horizon release <versión>\n` + `SHA256SUMS`) con la clave de `crates/horizon-release-sign/release-keys.txt`, y después el SHA-256 del archivo. Una release normal firma su tag en `SHA256SUMS.sig`. La nightly (tag móvil `nightly`) se instala como la versión de su título (`Nightly 2026-12-13 · 7ec3f5b` → `nightly-2026-12-13-7ec3f5b`) y solo con `SHA256SUMS.v2.sig`, firmada para esa versión exacta; su `SHA256SUMS.sig` firma el canal y la tiene cualquier nightly vieja. `horizon import` acepta una carpeta o archivo local, sin firma. |
 | Compatibilidad | `horizon-client --launch-api` y `horizon-prepare --launch-api` antes de usar la build. Solo la línea 0.1 y solo opciones que la build lista. |
 | Preparar | `horizon-prepare --prepare --minecraft-dir <datos de Shard> --server-jar … --java-home … --output horizon/prepared/<tag> --complete --progress json`, con los archivos de 26.3 y la Java 25 de Shard. Antes de cada inicio, `--check`. |
 | Lanzar | `horizon-client --resources … --game-dir <inst>/game --home <inst>/game … --session-stdin`. El JSON de sesión (`name`, `uuid`, `access_token`, `user_type: "msa"`) se escribe en la entrada estándar y se cierra; el log de Shard oculta el token. |
@@ -32,16 +32,17 @@ horizon/server/<mc>.jar      jar del servidor para la primera preparación
 instances/<id>/game/         saves, options.txt, resourcepacks/, shaderpacks/, horizon-mods/, logs/
 ```
 
-`horizon update` no borra la build anterior: las `nightly-<fecha>` desaparecen
-de GitHub a los 7 días y conviene poder volver.
+`horizon update` no borra la build anterior: GitHub solo tiene la nightly de
+hoy y conviene poder volver.
 
 ## Origen de las builds
 
 Por defecto `https://api.github.com/repos/horizon-rust/horizon/releases`. El
 ajuste `horizon_releases_url` de `settings.json` lo cambia si el origen se
-muda; la firma se sigue comprobando con la clave de Horizon. El 4-dic-2026 ese
-repositorio seguía dando 404 y el fork `rdbtCVS/horizon` no publicaba builds,
-así que solo funcionaba `horizon import`.
+muda; la firma se sigue comprobando con la clave de Horizon. Las releases
+`launcher@…`, `sdk-…` y `mod-index-…` no traen el archivo de la build y no se
+eligen. Probado el 17-dic-2026 con la nightly del 13-dic (`7ec3f5b`): instala,
+crea la instancia y `prepare`/`launch` piden la cuenta Microsoft.
 
 ## UI (Slint)
 

@@ -1,0 +1,273 @@
+[
+ {
+  "tag_name": "launcher@0.2.110",
+  "name": "Horizon launcher 0.2.110",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-14T20:51:36Z",
+  "assets": [
+   {
+    "name": "horizon-launcher-linux-x86_64.AppImage",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-linux-x86_64.AppImage",
+    "size": 33786360
+   },
+   {
+    "name": "horizon-launcher-linux-x86_64.tar.gz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-linux-x86_64.tar.gz",
+    "size": 35821996
+   },
+   {
+    "name": "horizon-launcher-macos-arm64.dmg",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-macos-arm64.dmg",
+    "size": 28670785
+   },
+   {
+    "name": "horizon-launcher-macos-arm64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-macos-arm64.zip",
+    "size": 26005221
+   },
+   {
+    "name": "horizon-launcher-macos-x64.dmg",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-macos-x64.dmg",
+    "size": 31096362
+   },
+   {
+    "name": "horizon-launcher-macos-x64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-macos-x64.zip",
+    "size": 27911356
+   },
+   {
+    "name": "horizon-launcher-setup-arm64.exe",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-setup-arm64.exe",
+    "size": 72570880
+   },
+   {
+    "name": "horizon-launcher-setup.exe",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-setup.exe",
+    "size": 85678592
+   },
+   {
+    "name": "horizon-launcher-windows-arm64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-windows-arm64.zip",
+    "size": 26460092
+   },
+   {
+    "name": "horizon-launcher-windows-x64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/horizon-launcher-windows-x64.zip",
+    "size": 28193281
+   },
+   {
+    "name": "SHA256SUMS",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/SHA256SUMS",
+    "size": 992
+   },
+   {
+    "name": "SHA256SUMS.sig",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.110/SHA256SUMS.sig",
+    "size": 89
+   }
+  ]
+ },
+ {
+  "tag_name": "sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19",
+  "name": "Mod SDK 7ec3f5b46c",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-14T01:05:33Z",
+  "assets": [
+   {
+    "name": "api-aarch64-apple-darwin.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/api-aarch64-apple-darwin.tar.xz",
+    "size": 21950652
+   },
+   {
+    "name": "api-source.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/api-source.tar.xz",
+    "size": 1794000
+   },
+   {
+    "name": "api-x86_64-pc-windows-gnu.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/api-x86_64-pc-windows-gnu.tar.xz",
+    "size": 20563304
+   },
+   {
+    "name": "api-x86_64-unknown-linux-gnu-server.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/api-x86_64-unknown-linux-gnu-server.tar.xz",
+    "size": 25222136
+   },
+   {
+    "name": "api-x86_64-unknown-linux-gnu.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/api-x86_64-unknown-linux-gnu.tar.xz",
+    "size": 25220428
+   },
+   {
+    "name": "build-data.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/build-data.tar.xz",
+    "size": 2254532
+   },
+   {
+    "name": "calls.json",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/calls.json",
+    "size": 813142
+   },
+   {
+    "name": "engine-aarch64-apple-darwin.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/engine-aarch64-apple-darwin.tar.xz",
+    "size": 156695284
+   },
+   {
+    "name": "engine-x86_64-pc-windows-gnu.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/engine-x86_64-pc-windows-gnu.tar.xz",
+    "size": 191587132
+   },
+   {
+    "name": "engine-x86_64-unknown-linux-gnu-server.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/engine-x86_64-unknown-linux-gnu-server.tar.xz",
+    "size": 169248980
+   },
+   {
+    "name": "engine-x86_64-unknown-linux-gnu.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/engine-x86_64-unknown-linux-gnu.tar.xz",
+    "size": 172202796
+   },
+   {
+    "name": "runtime-aarch64-apple-darwin.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/runtime-aarch64-apple-darwin.tar.xz",
+    "size": 52337676
+   },
+   {
+    "name": "runtime-x86_64-pc-windows-gnu.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/runtime-x86_64-pc-windows-gnu.tar.xz",
+    "size": 61066248
+   },
+   {
+    "name": "runtime-x86_64-unknown-linux-gnu-server.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/runtime-x86_64-unknown-linux-gnu-server.tar.xz",
+    "size": 61607120
+   },
+   {
+    "name": "runtime-x86_64-unknown-linux-gnu.tar.xz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/runtime-x86_64-unknown-linux-gnu.tar.xz",
+    "size": 62329528
+   },
+   {
+    "name": "sdk.json",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/sdk.json",
+    "size": 65503
+   },
+   {
+    "name": "SHA256SUMS",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/SHA256SUMS",
+    "size": 1651
+   },
+   {
+    "name": "SHA256SUMS.sig",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/SHA256SUMS.sig",
+    "size": 89
+   },
+   {
+    "name": "surface.json",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/sdk-7ec3f5b46c2cd06bff377e8080bffef3e7edff19/surface.json",
+    "size": 8051990
+   }
+  ]
+ },
+ {
+  "tag_name": "nightly",
+  "name": "Nightly 2026-12-13 · 7ec3f5b",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-14T01:08:56Z",
+  "assets": [
+   {
+    "name": "horizon-linux-musl-x86_64.tar.gz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-linux-musl-x86_64.tar.gz",
+    "size": 87310513
+   },
+   {
+    "name": "horizon-linux-x86_64.tar.gz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-linux-x86_64.tar.gz",
+    "size": 86366468
+   },
+   {
+    "name": "horizon-macos-arm64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-macos-arm64.zip",
+    "size": 74169205
+   },
+   {
+    "name": "horizon-macos-x64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-macos-x64.zip",
+    "size": 81359185
+   },
+   {
+    "name": "horizon-server-linux-x86_64.tar.gz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-server-linux-x86_64.tar.gz",
+    "size": 84810305
+   },
+   {
+    "name": "horizon-source.tar.gz",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-source.tar.gz",
+    "size": 66412241
+   },
+   {
+    "name": "horizon-windows-arm64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-windows-arm64.zip",
+    "size": 72631794
+   },
+   {
+    "name": "horizon-windows-x64.zip",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/horizon-windows-x64.zip",
+    "size": 88290827
+   },
+   {
+    "name": "sdk.json",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/sdk.json",
+    "size": 65503
+   },
+   {
+    "name": "SHA256SUMS",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/SHA256SUMS",
+    "size": 817
+   },
+   {
+    "name": "SHA256SUMS.sig",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/SHA256SUMS.sig",
+    "size": 89
+   },
+   {
+    "name": "SHA256SUMS.v2.sig",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/SHA256SUMS.v2.sig",
+    "size": 89
+   },
+   {
+    "name": "smoke-test.json",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/nightly/smoke-test.json",
+    "size": 186
+   }
+  ]
+ },
+ {
+  "tag_name": "mod-index-nightly-2026-11-22-2b77287",
+  "name": "Mod SDK index for nightly-2026-11-22-2b77287",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-14T01:08:36Z",
+  "assets": [
+   {
+    "name": "sdk.json",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/mod-index-nightly-2026-11-22-2b77287/sdk.json",
+    "size": 7174
+   },
+   {
+    "name": "SHA256SUMS",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/mod-index-nightly-2026-11-22-2b77287/SHA256SUMS",
+    "size": 817
+   },
+   {
+    "name": "SHA256SUMS.v2.sig",
+    "browser_download_url": "https://github.com/horizon-rust/horizon/releases/download/mod-index-nightly-2026-11-22-2b77287/SHA256SUMS.v2.sig",
+    "size": 89
+   }
+  ]
+ }
+]
