@@ -171,6 +171,25 @@ hash, un log que no existe) va en `warnings`, una lista de textos:
   cambia de forma y los avisos salen en stderr como una línea
   `{"warnings": [...]}`.
 
+## Eventos de progreso
+
+Los eventos del núcleo (los que la CLI pinta como progreso en stderr y los que
+reciben las interfaces) se serializan como objetos con `type` en `snake_case`. Por
+ejemplo, `progress`:
+
+```json
+{"type": "progress", "task_id": 7, "owner": "survival-amigos", "stage": "assets",
+ "done": 1834, "total": 3920, "unit": "files"}
+```
+
+- `owner` es el id de la instancia a la que pertenece la tarea, para repartir
+  el progreso cuando hay dos lanzamientos a la vez. Hoy lo llevan los de la
+  preparación de un lanzamiento (`libraries`, `assets` y `java`; no los de
+  Horizon ni los de otras tareas como contenido o copias). Es opcional:
+  si la tarea no es de una instancia o no se sabe, el campo no sale. Quien no
+  lo conoce lo ignora: el resto del objeto no cambia.
+- `unit` es `files`, `bytes` o `permille` (0 a 1000).
+
 ## Avisos de tarea
 
 Una descarga que no se pudo verificar (hoy, una librería cuyo Maven responde

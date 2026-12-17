@@ -70,10 +70,21 @@ impl Core {
     /// Su progreso es una tarea del bus: acaba siempre con `TaskFinished`, con
     /// éxito, con error o si se suelta el future.
     pub async fn install_version(&self, version_id: &str, verify: Verify) -> Result<Installed> {
+        self.install_version_de(None, version_id, verify).await
+    }
+
+    /// Como [`Core::install_version`], con la instancia que lo pide: sus
+    /// eventos `Progress` la llevan en `owner`.
+    pub(crate) async fn install_version_de(
+        &self,
+        owner: Option<&str>,
+        version_id: &str,
+        verify: Verify,
+    ) -> Result<Installed> {
         let task_id = next_task_id();
         let tarea = TaskGuard::new(&self.inner.events, task_id);
         let result = self
-            .install_version_tarea(version_id, verify, task_id)
+            .install_version_tarea(owner, version_id, verify, task_id)
             .await;
         tarea.finish(&result);
         result
@@ -81,6 +92,7 @@ impl Core {
 
     async fn install_version_tarea(
         &self,
+        owner: Option<&str>,
         version_id: &str,
         verify: Verify,
         task_id: u64,
@@ -144,6 +156,7 @@ impl Core {
         tasks.append(&mut lib_tasks);
 
         let events = self.inner.events.clone();
+        let dueno = owner.map(str::to_owned);
         download_all(
             self.http(),
             tasks,
@@ -152,6 +165,7 @@ impl Core {
             move |done, total| {
                 events.emit(Event::Progress {
                     task_id,
+                    owner: dueno.clone(),
                     stage: "libraries".into(),
                     done,
                     total,
@@ -177,7 +191,9 @@ impl Core {
 
         let natives_dir = paths.natives_dir().join(&version.id);
         self.extract_natives(&libs, &natives_dir).await?;
-        let assets = self.install_assets(&version, verify, task_id).await?;
+        let assets = self
+            .install_assets(owner, &version, verify, task_id)
+            .await?;
 
         let classpath = libs
             .iter()
@@ -302,6 +318,7 @@ impl Core {
 
     async fn install_assets(
         &self,
+        owner: Option<&str>,
         version: &VersionInfo,
         verify: Verify,
         task_id: u64,
@@ -351,6 +368,7 @@ impl Core {
             });
         }
         let events = self.inner.events.clone();
+        let owner = owner.map(str::to_owned);
         download_all(
             self.http(),
             tasks,
@@ -359,6 +377,7 @@ impl Core {
             move |done, total| {
                 events.emit(Event::Progress {
                     task_id,
+                    owner: owner.clone(),
                     stage: "assets".into(),
                     done,
                     total,
@@ -388,8 +407,13 @@ impl Core {
     /// Copia los assets a `<gameDir>/resources` (versiones anteriores a 1.6).
     /// Solo copia lo que falta: un archivo existente no se toca, porque ahí se
     /// cambiaban sonidos a mano. Para reparar, [`Self::map_assets_to_resources_with`].
-    pub async fn map_assets_to_resources(&self, assets: &AssetsLayout, game_dir: &Path) -> Result<()> {
-        self.map_assets_to_resources_with(assets, game_dir, Verify::Size).await
+    pub async fn map_assets_to_resources(
+        &self,
+        assets: &AssetsLayout,
+        game_dir: &Path,
+    ) -> Result<()> {
+        self.map_assets_to_resources_with(assets, game_dir, Verify::Size)
+            .await
     }
 
     /// Como [`Self::map_assets_to_resources`], pero con `Verify::Full` (reparar)
@@ -493,7 +517,12 @@ async fn copy_object(objects: &Path, hash: &str, dest: &Path) -> Result<()> {
 /// se mira el tamaño (un `stat`, como antes); con `Full` se calcula también el
 /// SHA-1 de la copia, para que reparar arregle copias hechas de un objeto que
 /// estaba corrupto y se ha vuelto a descargar.
-async fn refresh_object(objects: &Path, obj: &AssetObject, dest: &Path, verify: Verify) -> Result<()> {
+async fn refresh_object(
+    objects: &Path,
+    obj: &AssetObject,
+    dest: &Path,
+    verify: Verify,
+) -> Result<()> {
     let copy = DownloadTask {
         url: String::new(),
         dest: dest.to_path_buf(),
@@ -663,6 +692,114 @@ mod tests {
                 &serde_json::to_vec(&v).unwrap(),
             );
         }
+    }
+
+    /// Dueño de cada tarea que emitió progreso, por etapa: `(task_id, etapa) → owner`.
+    fn duenos(
+        rx: &mut tokio::sync::broadcast::Receiver<Event>,
+    ) -> Vec<(u64, String, Option<String>)> {
+        let mut v = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let Event::Progress {
+                task_id,
+                owner,
+                stage,
+                ..
+            } = ev
+                && !v.iter().any(|(t, s, _)| (*t, s) == (task_id, &stage))
+            {
+                v.push((task_id, stage, owner));
+            }
+        }
+        v
+    }
+
+    /// Copia de las versiones de `preparar_versiones` como `1.1-base` y
+    /// `1.1-loader`, con su propio índice de assets: instalarla a la vez que la
+    /// `1.0` no escribe ningún archivo en común (jar con el nombre de la
+    /// versión, natives ni carpeta virtual).
+    fn preparar_otra_version(core: &Core) {
+        let paths = core.paths();
+        let leer = |id: &str| -> serde_json::Value {
+            let json = paths.versions_dir().join(id).join(format!("{id}.json"));
+            serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap()
+        };
+        let mut base = leer("1.0-base");
+        base["id"] = json!("1.1-base");
+        base["assetIndex"]["id"] = json!("legacy-1.1");
+        let mut loader = leer("1.0-loader");
+        loader["id"] = json!("1.1-loader");
+        loader["inheritsFrom"] = json!("1.1-base");
+        for v in [base, loader] {
+            let id = v["id"].as_str().unwrap();
+            write(
+                &paths.versions_dir().join(id).join(format!("{id}.json")),
+                &serde_json::to_vec(&v).unwrap(),
+            );
+        }
+        write(
+            &paths.versions_dir().join("1.1-base").join("1.1-base.jar"),
+            CLIENTE,
+        );
+        let indices = paths.assets_dir().join("indexes");
+        std::fs::copy(indices.join("legacy.json"), indices.join("legacy-1.1.json")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn dos_instalaciones_a_la_vez_dicen_de_quien_es_cada_progreso() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        // Dos versiones distintas: la misma versión dos veces a la vez choca en
+        // Windows al copiar el jar (#414), y este test es del dueño del progreso.
+        preparar_otra_version(&core);
+        let mut rx = core.subscribe();
+        let (a, b) = tokio::join!(
+            core.install_version_de(Some("survival"), "1.0-loader", Verify::Size),
+            core.install_version_de(Some("skyblock"), "1.1-loader", Verify::Size),
+        );
+        a.unwrap();
+        b.unwrap();
+        let por_tarea = duenos(&mut rx);
+        // Cada una de las dos instalaciones abrió su tarea, con libraries y assets.
+        let mut tareas: Vec<u64> = por_tarea.iter().map(|(t, ..)| *t).collect();
+        tareas.sort_unstable();
+        tareas.dedup();
+        assert_eq!(tareas.len(), 2, "{por_tarea:?}");
+        for t in tareas {
+            let de_la_tarea: Vec<_> = por_tarea.iter().filter(|(x, ..)| *x == t).collect();
+            let etapas: Vec<&str> = de_la_tarea.iter().map(|(_, s, _)| s.as_str()).collect();
+            assert!(
+                etapas.contains(&"libraries") && etapas.contains(&"assets"),
+                "{etapas:?}"
+            );
+            // Todos los eventos de una tarea llevan el mismo dueño.
+            assert!(
+                de_la_tarea.iter().all(|(.., o)| *o == de_la_tarea[0].2),
+                "{de_la_tarea:?}"
+            );
+        }
+        let mut duenos: Vec<_> = por_tarea
+            .iter()
+            .filter_map(|(.., o)| o.as_deref())
+            .collect();
+        duenos.sort_unstable();
+        duenos.dedup();
+        assert_eq!(duenos, ["skyblock", "survival"]);
+    }
+
+    #[tokio::test]
+    async fn install_version_sin_dueno_no_lo_inventa() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        preparar_versiones(&core);
+        let mut rx = core.subscribe();
+        core.install_version("1.0-loader", Verify::Size)
+            .await
+            .unwrap();
+        let por_tarea = duenos(&mut rx);
+        assert!(!por_tarea.is_empty());
+        assert!(por_tarea.iter().all(|(.., o)| o.is_none()), "{por_tarea:?}");
     }
 
     #[tokio::test]

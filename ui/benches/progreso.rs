@@ -77,7 +77,7 @@ impl Patron {
     /// Emite el patrón en el bus.
     fn emitir(self, bus: &EventBus, task_id: u64) {
         let progreso = |done: u64, total: u64| {
-            bus.emit(Event::Progress { task_id, stage: "assets".into(), done, total, unit: ProgressUnit::Files });
+            bus.emit(Event::Progress { task_id, owner: None, stage: "assets".into(), done, total, unit: ProgressUnit::Files });
         };
         match self {
             Patron::Stat64 => {

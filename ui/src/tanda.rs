@@ -88,7 +88,7 @@ mod tests {
     }
 
     fn progress(task_id: u64, stage: &str, done: u64) -> Event {
-        Event::Progress { task_id, stage: stage.into(), done, total: 1000, unit: lcore::events::ProgressUnit::Files }
+        Event::Progress { task_id, owner: None, stage: stage.into(), done, total: 1000, unit: lcore::events::ProgressUnit::Files }
     }
 
     fn hecho(e: &Event) -> u64 {

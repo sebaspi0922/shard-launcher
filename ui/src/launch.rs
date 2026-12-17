@@ -289,15 +289,25 @@ impl Launches {
     }
 
     /// Instancia a la que pertenece una tarea de progreso, si es de un
-    /// lanzamiento. Una tarea nueva de las etapas de lanzamiento la reclama la
-    /// primera instancia en preparación sin otra tarea activa; si todas
+    /// lanzamiento. Si el evento trae `owner` (la instancia que lo pidió),
+    /// esa es. Si no, una tarea nueva de las etapas de lanzamiento la reclama
+    /// la primera instancia en preparación sin otra tarea activa; si todas
     /// tienen una, la más antigua.
-    fn owner_of(&mut self, task_id: u64, stage: &str) -> Option<String> {
+    fn owner_of(&mut self, task_id: u64, stage: &str, owner: Option<&str>) -> Option<String> {
         if let Some(o) = self.task_owner.get(&task_id) {
             return Some(o.clone());
         }
         if self.foreign.contains(&task_id) || !LAUNCH_STAGES.contains(&stage) {
             return None;
+        }
+        if let Some(id) = owner {
+            // Un dueño que ya no está preparando (cancelado o fallido) no
+            // reclama nada ni se reparte a otra instancia.
+            if !self.pending.iter().any(|p| p == id) {
+                return None;
+            }
+            self.task_owner.insert(task_id, id.to_owned());
+            return Some(id.to_owned());
         }
         let candidates: Vec<&String> = self
             .pending
@@ -317,8 +327,8 @@ impl Launches {
     /// Un evento del núcleo. Devuelve los temporizadores a tocar.
     pub fn on_event(&mut self, e: &Event) -> Vec<Timer> {
         match e {
-            Event::Progress { task_id, stage, done, total, .. } => {
-                if let Some(id) = self.owner_of(*task_id, stage)
+            Event::Progress { task_id, owner, stage, done, total, .. } => {
+                if let Some(id) = self.owner_of(*task_id, stage, owner.as_deref())
                     && matches!(self.phase(&id), Phase::Preparing | Phase::Downloading { .. })
                 {
                     self.set(&id, State::of(Phase::Downloading { done: *done, total: *total }));
@@ -326,7 +336,9 @@ impl Launches {
                 vec![]
             }
             Event::Notice { task_id, stage, target, .. } => {
-                if let Some(id) = self.owner_of(*task_id, stage)
+                // El aviso no lleva `owner`: vale el dueño que su tarea ya
+                // tenga por el progreso o, si aún no tiene, el reparto de siempre.
+                if let Some(id) = self.owner_of(*task_id, stage, None)
                     && matches!(self.phase(&id), Phase::Preparing | Phase::Downloading { .. })
                 {
                     let lista = self.unverified.entry(id).or_default();
@@ -445,7 +457,7 @@ mod tests {
     use super::*;
 
     fn progress(task_id: u64, stage: &str, done: u64, total: u64) -> Event {
-        Event::Progress { task_id, stage: stage.into(), done, total, unit: lcore::events::ProgressUnit::Files }
+        Event::Progress { task_id, owner: None, stage: stage.into(), done, total, unit: lcore::events::ProgressUnit::Files }
     }
 
     #[test]
@@ -528,6 +540,47 @@ mod tests {
         l.begin("b");
         l.on_event(&progress(1, "libraries", 1, 10));
         l.on_event(&progress(2, "libraries", 2, 20));
+        assert_eq!(l.phase("a"), Phase::Downloading { done: 1, total: 10 });
+        assert_eq!(l.phase("b"), Phase::Downloading { done: 2, total: 20 });
+    }
+
+    fn progress_de(owner: &str, task_id: u64, stage: &str, done: u64, total: u64) -> Event {
+        Event::Progress { task_id, owner: Some(owner.into()), stage: stage.into(), done, total, unit: lcore::events::ProgressUnit::Files }
+    }
+
+    #[test]
+    fn el_dueno_del_evento_manda_sobre_el_orden_de_llegada() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.begin("b");
+        // La tarea de «b» avisa primero: sin dueño se la quedaría «a».
+        l.on_event(&progress_de("b", 2, "libraries", 5, 10));
+        assert_eq!(l.phase("a"), Phase::Preparing);
+        assert_eq!(l.phase("b"), Phase::Downloading { done: 5, total: 10 });
+        l.on_event(&progress_de("a", 1, "assets", 3, 40));
+        assert_eq!(l.phase("a"), Phase::Downloading { done: 3, total: 40 });
+        // Al acabar la de «b» solo «b» vuelve a «Preparando».
+        l.on_event(&Event::TaskFinished { task_id: 2, ok: true, message: None });
+        assert_eq!(l.phase("b"), Phase::Preparing);
+        assert_eq!(l.phase("a"), Phase::Downloading { done: 3, total: 40 });
+    }
+
+    #[test]
+    fn un_dueno_que_ya_no_prepara_no_pasa_su_progreso_a_otra_instancia() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.on_event(&progress_de("b", 2, "libraries", 5, 10));
+        assert_eq!(l.phase("a"), Phase::Preparing);
+        assert_eq!(l.phase("b"), Phase::Idle);
+    }
+
+    #[test]
+    fn sin_dueno_se_reparte_como_siempre() {
+        let mut l = Launches::default();
+        l.begin("a");
+        l.begin("b");
+        l.on_event(&progress(1, "libraries", 1, 10));
+        l.on_event(&progress_de("b", 2, "libraries", 2, 20));
         assert_eq!(l.phase("a"), Phase::Downloading { done: 1, total: 10 });
         assert_eq!(l.phase("b"), Phase::Downloading { done: 2, total: 20 });
     }

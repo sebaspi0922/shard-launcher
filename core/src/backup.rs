@@ -734,6 +734,7 @@ impl Ticker {
         if self.done.is_multiple_of(32) || self.done >= self.total {
             self.events.emit(Event::Progress {
                 task_id: self.task_id,
+                owner: None,
                 stage: self.stage.into(),
                 done: self.done,
                 total: self.total.max(self.done),

@@ -38,7 +38,7 @@ fn wait(what: &str, cond: impl Fn() -> bool + 'static) {
 }
 
 fn progreso(done: u64) -> Event {
-    Event::Progress { task_id: 7, stage: "assets".into(), done, total: 10, unit: ProgressUnit::Files }
+    Event::Progress { task_id: 7, owner: None, stage: "assets".into(), done, total: 10, unit: ProgressUnit::Files }
 }
 
 /// Deja que el relé procese lo emitido y que la UI atienda lo que le mandó.

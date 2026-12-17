@@ -398,7 +398,7 @@ fn jugar_con_progreso_hasta_en_juego() {
     click(&by_id(&a.ui, "hero-play-btn")[0]);
     assert_eq!(a.log.0.borrow().len(), 1);
     // Descargas del núcleo (Progress / TaskFinished).
-    a.ctl.on_event(&Event::Progress { task_id: 7, stage: "assets".into(), done: 1834, total: 3920, unit: ProgressUnit::Files });
+    a.ctl.on_event(&Event::Progress { task_id: 7, owner: None, stage: "assets".into(), done: 1834, total: 3920, unit: ProgressUnit::Files });
     settle();
     let hero = a.ui.global::<HomeState>().get_hero();
     assert_eq!((hero.launch.phase, hero.launch.done, hero.launch.total), (LaunchPhase::Downloading, 1834, 3920));

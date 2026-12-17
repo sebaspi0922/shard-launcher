@@ -282,6 +282,7 @@ impl Core {
                 |done, total| {
                     events.emit(Event::Progress {
                         task_id,
+                        owner: None,
                         stage: "horizon_download".into(),
                         done,
                         total,
@@ -544,7 +545,7 @@ impl Core {
         }
         let mc = &build.info.minecraft;
         let installed = self.install_version(mc, Verify::Size).await?;
-        let java = self.java_for(build.info.java_major).await?;
+        let java = self.java_for(build.info.java_major, None).await?;
         let server = installed
             .version
             .downloads
@@ -648,6 +649,7 @@ impl Core {
             match parsed {
                 api::PrepareLine::Fraction(f) => self.inner.events.emit(Event::Progress {
                     task_id,
+                    owner: None,
                     stage: "horizon_prepare".into(),
                     done: (f * 1000.0) as u64,
                     total: 1000,
