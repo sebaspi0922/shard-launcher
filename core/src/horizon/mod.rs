@@ -203,12 +203,15 @@ impl Core {
             .unwrap_or_else(|| release::DEFAULT_RELEASES_URL.to_owned());
         let releases: Vec<release::Release> =
             self.http().get_json(&format!("{url}?per_page=100")).await?;
-        let chosen = release::pick(&releases, wanted, archive).ok_or_else(|| {
+        let release::Pick {
+            release: chosen,
+            version: tag,
+            signature,
+        } = release::pick(&releases, wanted, archive).ok_or_else(|| {
             Error::VersionNotFound(format!(
                 "Horizon {wanted} (ninguna release con {archive} firmado)"
             ))
         })?;
-        let tag = chosen.tag_name.clone();
         single_segment(&tag)?;
         if let Ok(build) = self.horizon_build(&tag).await {
             return Ok(BuildInstall {
@@ -231,12 +234,7 @@ impl Core {
             )
             .await?;
         let sig = self
-            .get_text(
-                &chosen
-                    .asset(release::SUMS_SIG)
-                    .expect("pick")
-                    .browser_download_url,
-            )
+            .get_text(&chosen.asset(signature).expect("pick").browser_download_url)
             .await?;
         let list = release::verify_sums(&tag, sums.as_bytes(), &sig, keys)?;
         let sha256 = list
