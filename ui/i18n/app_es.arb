@@ -1030,6 +1030,18 @@
       "version": {}
     }
   },
+  "instanceUpdateLoader": "Actualizar loader a {version}",
+  "@instanceUpdateLoader": {
+    "placeholders": {
+      "version": {}
+    }
+  },
+  "instanceLoaderUpdated": "Loader actualizado a {version}",
+  "@instanceLoaderUpdated": {
+    "placeholders": {
+      "version": {}
+    }
+  },
   "trashTitle": "Papelera",
   "trashHint": "Las instancias eliminadas se guardan aquí {days} días, con sus copias de seguridad.",
   "@trashHint": {

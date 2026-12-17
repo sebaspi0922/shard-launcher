@@ -646,6 +646,14 @@ enum InstanceCmd {
         key: InstanceKey,
         value: String,
     },
+    /// Pasa el loader a la última estable (con backup antes). La versión del loader queda
+    /// fija desde el primer lanzamiento: una estable nueva solo llega así.
+    UpdateLoader {
+        instance: String,
+        /// Muestra a qué versión pasaría, sin backup ni cambios.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Manda la instancia a la papelera (30 días).
     Delete {
         instance: String,
@@ -1686,6 +1694,23 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             let apply = parse_instance_setting(key, &value)?;
             let i = core.update_instance(&i.id, apply).await?;
             out.value(&i, || println!("Guardado."));
+        }
+        InstanceCmd::UpdateLoader { instance, dry_run } => {
+            let i = core.find_instance(&instance).await?;
+            let r = core.update_loader(&i.id, dry_run, None).await?;
+            out.value(&r, || {
+                let from = r.from.as_deref().unwrap_or("la más reciente");
+                match (r.updated, r.dry_run) {
+                    (false, _) => println!(
+                        "{} ya está al día ({from}; la última estable es {}).",
+                        r.instance_id, r.to
+                    ),
+                    (true, true) => println!("{} pasaría de {from} a {}.", r.instance_id, r.to),
+                    (true, false) => {
+                        println!("{} usa ahora {} (antes {from}).", r.instance_id, r.to)
+                    }
+                }
+            });
         }
         InstanceCmd::Delete { instance } => {
             let i = core.find_instance(&instance).await?;

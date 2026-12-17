@@ -128,6 +128,8 @@ fn las_ordenes_sin_red_dan_un_solo_documento() {
         (&["instance", "show", "nada"], 3),
         (&["instance", "set", "uno", "memory-mb", "3000"], 0),
         (&["instance", "set", "uno", "memory-mb", "mucho"], 2),
+        (&["instance", "update-loader", "uno"], 2),
+        (&["instance", "update-loader", "nada"], 3),
         (&["instance", "trash"], 0),
         (&["logs", "uno"], 0),
         (&["logs", "nada"], 3),

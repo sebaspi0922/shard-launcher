@@ -269,6 +269,9 @@ impl crate::instance::InstanceActions for Recorder {
     fn delete(&self, id: &str, name: &str) {
         self.push(format!("delete-instance {id} {name}"));
     }
+    fn update_loader(&self, id: &str, label: &str) {
+        self.push(format!("update-loader {id}|{label}"));
+    }
 }
 
 // --- Contenido y servidores (fase 4) -----------------------------------------

@@ -16,8 +16,10 @@ use std::rc::Rc;
 
 use slint::ComponentHandle;
 
+use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::controller::Controller;
+use crate::create_instance::version_line;
 use crate::errors::Failure;
 use crate::{InstanceState, InstanceTab, MainWindow, Route, i18n};
 
@@ -52,6 +54,8 @@ pub trait InstanceActions {
     fn open_folder(&self, path: &Path);
     /// Mover a la papelera → [`InstanceDetail::deleted`].
     fn delete(&self, id: &str, name: &str);
+    /// «Actualizar loader», con un backup `label` antes → [`InstanceDetail::loader_updated`].
+    fn update_loader(&self, id: &str, label: &str);
 }
 
 thread_local! {
@@ -119,6 +123,7 @@ impl InstanceDetail {
                 d.emit(&DetailEvent::ChangeVersion(&x));
             }
         });
+        on!(me, st, on_update_loader, |d| d.update_loader());
         on!(me, st, on_diagnose, |d| {
             if let Some(id) = d.id() {
                 d.ctl.actions().diagnose(&id);
@@ -207,6 +212,7 @@ impl InstanceDetail {
             self.actions.load(id);
             if let Some(ui) = self.ui.upgrade() {
                 ui.global::<InstanceState>().set_loader_version("".into());
+                ui.global::<InstanceState>().set_loader_update("".into());
             }
         }
         self.tab.set(tab.unwrap_or(InstanceTab::Settings));
@@ -269,6 +275,46 @@ impl InstanceDetail {
                 self.emit(&DetailEvent::Loaded(&d));
             }
             Err(f) => tracing::warn!(id, error = %f.detail, "no se pudo leer la instancia"),
+        }
+    }
+
+    /// Estable más nueva del loader de `id` a la que se puede pasar ("" = ninguna): con
+    /// ella aparece «Actualizar loader» en el menú.
+    pub fn loader_checked(&self, id: &str, to: &str) {
+        if self.id().as_deref() == Some(id)
+            && let Some(ui) = self.ui.upgrade()
+        {
+            ui.global::<InstanceState>().set_loader_update(to.into());
+        }
+    }
+
+    /// «Actualizar loader» del menú, con copia previa como «Cambiar versión».
+    fn update_loader(&self) {
+        let Some(d) = self.detail() else { return };
+        let Some(ui) = self.ui.upgrade() else { return };
+        let lang = self.lang();
+        let game = &d.instance.game;
+        let mut old = version_line(&lang, &game.mc, game.loader.as_str());
+        if let Some(v) = &game.loader_version {
+            old = format!("{old} {v}");
+        }
+        let label = fill(&i18n::text(&lang, "changeVersionBackupLabel"), &old);
+        // Fuera del menú mientras se actualiza: no se pide dos veces.
+        ui.global::<InstanceState>().set_loader_update("".into());
+        self.actions.update_loader(&d.instance.id, &label);
+    }
+
+    /// Resultado de [`InstanceActions::update_loader`]: la versión nueva o el fallo.
+    pub fn loader_updated(&self, id: &str, result: Result<String, Failure>) {
+        match result {
+            Ok(to) => {
+                let msg = fill(&i18n::text(&self.lang(), "instanceLoaderUpdated"), &to);
+                self.ctl.toast(&msg, false);
+                if self.id().as_deref() == Some(id) {
+                    self.reload();
+                }
+            }
+            Err(f) => self.ctl.toast(&f.message, true),
         }
     }
 
@@ -355,7 +401,23 @@ impl InstanceActions for CoreInstance {
                 Ok::<_, lcore::Error>(Detail { instance, game_dir })
             }
             .await;
-            post(move |d| d.loaded(&id, r.map_err(|e| Failure::new(&d.lang(), &e))));
+            let ok = r.is_ok();
+            let id2 = id.clone();
+            post(move |d| d.loaded(&id2, r.map_err(|e| Failure::new(&d.lang(), &e))));
+            if !ok {
+                return;
+            }
+            // «Actualizar loader» solo si ya está fijada y hay una estable más nueva (la
+            // lista sale de la caché si es reciente; si no se puede saber, no se ofrece).
+            let to = match core.update_loader(&id, true, None).await {
+                Ok(u) if u.updated && u.from.is_some() => u.to,
+                Ok(_) => String::new(),
+                Err(e) => {
+                    tracing::debug!(id, error = %e, "no se pudo mirar si hay un loader más nuevo");
+                    String::new()
+                }
+            };
+            post(move |d| d.loader_checked(&id, &to));
         });
     }
 
@@ -375,6 +437,15 @@ impl InstanceActions for CoreInstance {
                 b.load();
             }
             post(move |d| d.deleted(&id, &name, r.map_err(|e| Failure::new(&d.lang(), &e))));
+        });
+    }
+
+    fn update_loader(&self, id: &str, label: &str) {
+        let core = self.0.core.clone();
+        let (id, label) = (id.to_owned(), label.to_owned());
+        self.0.rt.spawn(async move {
+            let r = core.update_loader(&id, false, Some(label)).await.map(|u| u.to);
+            post(move |d| d.loader_updated(&id, r.map_err(|e| Failure::new(&d.lang(), &e))));
         });
     }
 }
