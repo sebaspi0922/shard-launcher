@@ -19,7 +19,7 @@ use crate::backend::Backend;
 use crate::controller::{Controller, fill};
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
-use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, Route, i18n};
+use crate::{ContentRow, InstContentState, InstanceTab, LoadState, MainWindow, i18n};
 
 /// Identificador sin ambigüedad de un archivo (`tipo/archivo`), el que
 /// aceptan `set_content_enabled`, `remove_content` y `update_content`.
@@ -743,14 +743,10 @@ impl InstContent {
         self.actions.remove(&id, key, &name);
     }
 
-    /// Va a la pantalla Contenido (lo pide `CoreContent::browse`).
-    /// Pendiente de F4: que esa pantalla reciba la instancia y el tipo.
+    /// Va a la pantalla Contenido para esta instancia y este tipo, con el
+    /// aviso de destino (lo pide `CoreContent::browse`).
     pub fn go_browse(&self, id: &str, kind: &str) {
-        tracing::info!(id, kind, "Añadir contenido: pantalla Contenido (F4 la enlazará con la instancia y el tipo)");
-        if let Some(ui) = self.ui.upgrade() {
-            ui.set_route(Route::Content);
-            ui.invoke_route_changed(Route::Content);
-        }
+        crate::content::with(|c| c.open_for(id, Some(kind), None));
     }
 
     // --- Vista ------------------------------------------------------------
