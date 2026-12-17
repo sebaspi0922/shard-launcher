@@ -1544,5 +1544,18 @@
   "createHorizonBuild": "Build",
   "contentAddFile": "Añadir archivo",
   "contentAddFileFilter": "Paquetes y shaders",
-  "contentHorizonShaderHint": "Horizon carga un solo shader: el que esté activado."
+  "contentHorizonShaderHint": "Horizon carga un solo shader: el que esté activado.",
+  "createBedrockEngine": "Motor",
+  "createBedrockVersion": "Versión",
+  "createBedrockLatest": "La que tenga el motor",
+  "createBedrockInfo": "Shard no guarda tu cuenta ni modifica el juego: el inicio de sesión lo hace el motor.",
+  "bedrockInstalled": "Instalado {version}",
+  "bedrockInstalledNoVersion": "Instalado",
+  "bedrockNotInstalled": "No instalado",
+  "bedrockUnavailable": "No disponible en este sistema",
+  "bedrockInstall": "Instalar",
+  "bedrockHowTo": "Cómo instalar",
+  "bedrockAndroidWarning": "Va atrasada respecto a la versión actual: puede que no entres a Realms ni a servidores actualizados.",
+  "bedrockWorldsAt": "Los mundos están en {path}",
+  "bedrockWorldsEngine": "Los mundos los guarda el motor ({engine})."
 }

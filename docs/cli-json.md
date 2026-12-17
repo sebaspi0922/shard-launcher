@@ -496,6 +496,44 @@ identificar y arreglar»), aplica las acciones y anota el backup en
  "backup": null, "results": []}
 ```
 
+## Bedrock
+
+Minecraft Bedrock con un motor externo. Detalle en [bedrock.md](bedrock.md).
+
+### `bedrock engines`
+
+Siempre los cuatro motores, en este orden. `available` dice si sirve en este
+sistema; `detected` es `null` si no está instalado. `install.kind` es
+`verified` (`shard bedrock install`), `store` (ficha de la Microsoft Store, `uri`)
+o `page` (instrucciones, `url`). `launch` es `process` (Shard sigue el proceso)
+o `handoff` (Shard lo abre y deja de seguirlo).
+
+```json
+[{"id": "bedrock_on_linux", "name": "BedrockOnLinux", "available": true,
+  "detected": {"path": "/usr/bin/bedrock-on-linux", "version": "3.0.2", "via": "path"},
+  "install": {"kind": "verified", "url": "https://github.com/…"}, "chooses_version": true,
+  "launch": "process", "warning": null, "version_warning": null}]
+```
+
+`via` es `path`, `flatpak`, `app_image`, `app` o `store`. `version_warning` sale si
+la versión detectada es de otra serie mayor que la probada; se puede lanzar igual.
+
+### `bedrock versions <motor>`
+
+`[{"id": "1.21.130.4", "channel": "release", "installed": true}]`. Vacía si el
+motor no deja elegir (Store, Blockintosh, mcpelauncher). Motor desconocido:
+`invalid_input`.
+
+### `instance create <nombre> --bedrock <motor> [--build B]`
+
+Sin `--mc` ni `--loader`. Guarda `game.loader: "bedrock"`, `game.loader_version`
+= el motor y `game.mc` = `latest` (la que tenga el motor), `preview` o la build.
+Solo un motor que deja elegir acepta una build (`invalid_input` si no). No
+comprueba que el motor esté instalado: eso lo hace `launch`, que da
+`invalid_input` con cómo instalarlo. Con un motor de entrega, `launch` emite
+`GameStarted` y `GameExited` (código 0, 0 s) seguidos y `launch --print` da
+`invalid_input` (no hay comando).
+
 ## Horizon
 
 Instancias del cliente [Horizon](https://github.com/rdbtCVS/horizon) (Rust,
@@ -591,7 +629,8 @@ resto del CLI. Configuración típica de un cliente:
 | `diagnose` | doctor + último crash report + final de `latest.log` | solo lectura |
 | `search_content` | busca en Modrinth por versión y loader (o los de una instancia) | solo lectura, red |
 | `check_updates` | actualizaciones disponibles | solo lectura, red |
-| `create_instance` | crea una instancia vacía (valida la versión) | escribe, no destructiva |
+| `create_instance` | crea una instancia vacía (valida la versión); con `bedrock`, una de Bedrock | escribe, no destructiva |
+| `bedrock_engines` | motores de Bedrock y su estado; con `engine`, sus versiones | solo lectura |
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |

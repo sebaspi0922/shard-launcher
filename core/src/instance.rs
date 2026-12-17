@@ -33,6 +33,9 @@ pub enum LoaderKind {
     Custom,
     /// Cliente Horizon (Rust); `loader_version` es el tag de la build.
     Horizon,
+    /// Minecraft Bedrock con un motor externo; `loader_version` es el motor y `mc` la
+    /// versión (`latest` = la que tenga el motor). Ver `crate::bedrock`.
+    Bedrock,
 }
 
 impl LoaderKind {
@@ -46,6 +49,7 @@ impl LoaderKind {
             LoaderKind::LabyMod => "labymod",
             LoaderKind::Custom => "custom",
             LoaderKind::Horizon => "horizon",
+            LoaderKind::Bedrock => "bedrock",
         }
     }
 
@@ -59,6 +63,7 @@ impl LoaderKind {
             "labymod" => LoaderKind::LabyMod,
             "custom" => LoaderKind::Custom,
             "horizon" => LoaderKind::Horizon,
+            "bedrock" => LoaderKind::Bedrock,
             _ => return None,
         })
     }
@@ -1040,7 +1045,7 @@ mod tests {
 
     /// Todas las variantes, en el orden de `posicion` (su `match` exhaustivo hace fallar la
     /// compilación al añadir una y obliga a ponerla aquí).
-    const LOADERS: [LoaderKind; 8] = [
+    const LOADERS: [LoaderKind; 9] = [
         LoaderKind::Vanilla,
         LoaderKind::Fabric,
         LoaderKind::Quilt,
@@ -1049,6 +1054,7 @@ mod tests {
         LoaderKind::LabyMod,
         LoaderKind::Custom,
         LoaderKind::Horizon,
+        LoaderKind::Bedrock,
     ];
 
     fn posicion(l: LoaderKind) -> usize {
@@ -1061,6 +1067,7 @@ mod tests {
             LoaderKind::LabyMod => 5,
             LoaderKind::Custom => 6,
             LoaderKind::Horizon => 7,
+            LoaderKind::Bedrock => 8,
         }
     }
 

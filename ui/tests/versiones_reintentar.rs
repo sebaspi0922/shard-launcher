@@ -53,6 +53,8 @@ fn responder(p: &mut Picker, r: &Request, ok: bool) {
                 Err(fallo())
             },
         ),
+        // Esta propiedad no elige Bedrock.
+        Request::Engines => p.set_engines(if ok { Ok(vec![]) } else { Err(fallo()) }),
     }
 }
 

@@ -1,0 +1,446 @@
+//! Instancias «Bedrock» (docs/bedrock.md). Shard no incluye, no descarga ni modifica el
+//! juego, y no guarda cuentas: cada motor hace su propio login. Shard detecta el motor que
+//! el usuario tiene, ofrece instalarlo (con verificación, si el motor la permite) y lo abre.
+//!
+//! La instancia guarda el motor en `game.loader_version` y la versión del juego en `game.mc`:
+//! [`LATEST`] («la que tenga el motor»), [`PREVIEW`] o una build concreta si el motor deja
+//! elegir. No tiene Java, `game/` ni mods: los mundos viven donde los guarda el motor.
+//!
+//! Dos formas de abrir ([`Launch`]):
+//! - **Proceso propio**: Shard ve el PID, el log y el código de salida.
+//! - **Entrega**: Shard abre el juego (URI o app) y deja de seguirlo.
+
+pub mod host;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::launcher::Core;
+use crate::{Error, Result};
+
+pub use host::{Host, Os};
+
+/// `game.mc` de una instancia que usa la versión que tenga el motor.
+pub const LATEST: &str = "latest";
+/// `game.mc` de una instancia que abre la versión Preview (si el motor la tiene).
+pub const PREVIEW: &str = "preview";
+
+/// Motores que Shard sabe abrir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineId {
+    /// El juego de la Microsoft Store (Windows).
+    WindowsStore,
+    /// Port de la versión de Windows para Linux (github.com/Wyze3306/BedrockOnLinux).
+    BedrockOnLinux,
+    /// Port de la versión de Windows para macOS (blockintosh.multision.dev).
+    Blockintosh,
+    /// La versión de Android con la licencia de Google Play (Linux y macOS).
+    Mcpelauncher,
+}
+
+/// Todos, en el orden en que se muestran.
+pub const ENGINES: [EngineId; 4] = [
+    EngineId::WindowsStore,
+    EngineId::BedrockOnLinux,
+    EngineId::Blockintosh,
+    EngineId::Mcpelauncher,
+];
+
+impl EngineId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EngineId::WindowsStore => "windows_store",
+            EngineId::BedrockOnLinux => "bedrock_on_linux",
+            EngineId::Blockintosh => "blockintosh",
+            EngineId::Mcpelauncher => "mcpelauncher",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        ENGINES
+            .into_iter()
+            .find(|e| e.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+
+    pub fn parse_or_err(s: &str) -> Result<Self> {
+        Self::parse(s).ok_or_else(|| {
+            let ids: Vec<_> = ENGINES.iter().map(|e| e.as_str()).collect();
+            Error::InvalidInput(format!(
+                "motor de Bedrock desconocido: «{s}» (son {})",
+                ids.join(", ")
+            ))
+        })
+    }
+
+    /// Nombre para mostrar.
+    pub fn name(self) -> &'static str {
+        match self {
+            EngineId::WindowsStore => "Microsoft Store",
+            EngineId::BedrockOnLinux => "BedrockOnLinux",
+            EngineId::Blockintosh => "Blockintosh",
+            EngineId::Mcpelauncher => "mcpelauncher",
+        }
+    }
+
+    /// Funciona en este sistema.
+    pub fn available_on(self, os: Os) -> bool {
+        match self {
+            EngineId::WindowsStore => os == Os::Windows,
+            EngineId::BedrockOnLinux => os == Os::Linux,
+            EngineId::Blockintosh => os == Os::Mac,
+            EngineId::Mcpelauncher => matches!(os, Os::Linux | Os::Mac),
+        }
+    }
+
+    /// Deja elegir la build desde Shard. En los demás la elige el motor (o la Store).
+    pub fn chooses_version(self) -> bool {
+        self == EngineId::BedrockOnLinux
+    }
+
+    /// Cómo se abre: proceso propio o entrega.
+    pub fn launch_kind(self) -> LaunchKind {
+        match self {
+            EngineId::BedrockOnLinux => LaunchKind::Process,
+            EngineId::WindowsStore | EngineId::Blockintosh | EngineId::Mcpelauncher => {
+                LaunchKind::Handoff
+            }
+        }
+    }
+
+    /// Usa la licencia de Android, que va por detrás de la versión actual.
+    pub fn android(self) -> bool {
+        self == EngineId::Mcpelauncher
+    }
+
+    /// Versión del motor con la que se probó el contrato (argumentos, salida). Si la
+    /// detectada es de otra serie mayor, se avisa y se deja intentar igual.
+    pub fn tested_version(self) -> Option<&'static str> {
+        match self {
+            EngineId::BedrockOnLinux => Some("3.0.2"),
+            EngineId::Blockintosh => Some("0.7.1"),
+            EngineId::Mcpelauncher => Some("1.8.8"),
+            EngineId::WindowsStore => None,
+        }
+    }
+
+    /// Cómo instalarlo si no está.
+    pub fn install_hint(self) -> InstallHint {
+        match self {
+            EngineId::WindowsStore => InstallHint::Store {
+                uri: format!("ms-windows-store://pdp/?productid={STORE_PRODUCT_ID}"),
+            },
+            EngineId::BedrockOnLinux => InstallHint::Page {
+                url: "https://github.com/Wyze3306/BedrockOnLinux#installation".into(),
+            },
+            EngineId::Blockintosh => InstallHint::Page {
+                url: "https://blockintosh.multision.dev".into(),
+            },
+            EngineId::Mcpelauncher => InstallHint::Page {
+                url: "https://mcpelauncher.readthedocs.io/en/latest/getting_started/index.html"
+                    .into(),
+            },
+        }
+    }
+}
+
+impl std::fmt::Display for EngineId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Id de producto de Minecraft for Windows en la Microsoft Store.
+pub const STORE_PRODUCT_ID: &str = "9NBLGGH2JHXJ";
+
+/// Aviso fijo de la vía Android.
+pub const ANDROID_WARNING: &str = "Va atrasada respecto a la versión actual: puede que no entres a \
+                                   Realms ni a servidores actualizados.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchKind {
+    /// Shard lanza el proceso y lo sigue (log, código de salida, tiempo de juego).
+    Process,
+    /// Shard abre el juego y deja de seguirlo.
+    Handoff,
+}
+
+/// Cómo está instalado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    /// Un ejecutable en el `PATH` (paquete del sistema).
+    Path,
+    Flatpak,
+    AppImage,
+    /// Una app de macOS (`.app`).
+    App,
+    /// Paquete de la Microsoft Store.
+    Store,
+}
+
+/// Un motor encontrado en el sistema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Detected {
+    /// Ejecutable, AppImage o `.app`; en un Flatpak, el id de la app.
+    pub path: PathBuf,
+    /// Versión del motor (o del paquete en la Store), si se pudo leer.
+    pub version: Option<String>,
+    pub via: Via,
+}
+
+/// Cómo se instala un motor que falta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InstallHint {
+    /// Shard lo descarga y lo comprueba (`shard bedrock install <motor>`).
+    Verified { url: String },
+    /// Ficha de la Microsoft Store.
+    Store { uri: String },
+    /// Página con las instrucciones («Cómo instalar»).
+    Page { url: String },
+}
+
+/// Estado de un motor, para `shard bedrock engines` y el selector de la UI.
+#[derive(Debug, Clone, Serialize)]
+pub struct EngineStatus {
+    pub id: EngineId,
+    pub name: &'static str,
+    /// Funciona en este sistema.
+    pub available: bool,
+    pub detected: Option<Detected>,
+    pub install: InstallHint,
+    pub chooses_version: bool,
+    pub launch: LaunchKind,
+    /// Aviso fijo del motor (vía Android).
+    pub warning: Option<&'static str>,
+    /// La versión detectada es de otra serie mayor que la probada.
+    pub version_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    Release,
+    Preview,
+}
+
+/// Una versión del juego que el motor puede instalar o abrir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GameBuild {
+    pub id: String,
+    pub channel: Channel,
+    /// Ya está instalada en el motor.
+    pub installed: bool,
+}
+
+/// Cómo abrir una instancia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Launch {
+    /// Proceso propio: Shard lo sigue como a Java.
+    Process { program: PathBuf, args: Vec<String> },
+    /// Entrega: Shard lo abre y deja de seguirlo.
+    Handoff(Handoff),
+}
+
+/// Lo que se abre en una entrega.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handoff {
+    /// Un URI (`minecraft:`) con el programa que el sistema tenga registrado.
+    Uri(String),
+    /// Una app de macOS por su bundle id (`open -b`).
+    Bundle(String),
+    /// Una app o un programa concreto (`open -a` en macOS; directo en los demás).
+    App(PathBuf),
+}
+
+impl std::fmt::Display for Handoff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Handoff::Uri(u) => f.write_str(u),
+            Handoff::Bundle(b) => write!(f, "open -b {b}"),
+            Handoff::App(p) => write!(f, "{}", p.display()),
+        }
+    }
+}
+
+/// Motor de una instancia Bedrock (su `loader_version`).
+pub fn engine_of(game: &GameVersion) -> Result<EngineId> {
+    match (game.loader, game.loader_version.as_deref()) {
+        (LoaderKind::Bedrock, Some(e)) => EngineId::parse_or_err(e),
+        (LoaderKind::Bedrock, None) => Err(Error::InvalidInput(
+            "una instancia Bedrock necesita el motor: usa `shard instance create <nombre> --bedrock <motor>`"
+                .into(),
+        )),
+        (other, _) => Err(Error::InvalidInput(format!(
+            "no es una instancia Bedrock (es {})",
+            other.as_str()
+        ))),
+    }
+}
+
+/// Reglas de una instancia Bedrock que no necesitan mirar el sistema: el motor existe, y
+/// solo un motor que deja elegir acepta una build concreta.
+pub fn check_game(game: &GameVersion) -> Result<()> {
+    let engine = engine_of(game)?;
+    let mc = game.mc.as_str();
+    if mc.trim().is_empty() {
+        return Err(Error::InvalidInput(
+            "falta la versión de Bedrock (`latest` = la que tenga el motor)".into(),
+        ));
+    }
+    if mc != LATEST && mc != PREVIEW && !engine.chooses_version() {
+        return Err(Error::InvalidInput(format!(
+            "{engine} no deja elegir la versión desde Shard: usa `{LATEST}` o `{PREVIEW}`"
+        )));
+    }
+    Ok(())
+}
+
+/// Serie mayor de una versión (`3.0.2` → `3`, `v0.7.1-beta.85` → `0.7`). En `0.x` la serie
+/// incluye el segundo número: en esa etapa cada menor puede romper.
+fn series(v: &str) -> Option<String> {
+    let v = v.trim().trim_start_matches(['v', 'V']);
+    let mut parts = v.split(['.', '-', '+', ' ']);
+    let major = parts.next()?.parse::<u32>().ok()?;
+    if major == 0 {
+        let minor = parts.next()?.parse::<u32>().ok()?;
+        Some(format!("0.{minor}"))
+    } else {
+        Some(major.to_string())
+    }
+}
+
+/// Aviso si `detected` es de otra serie mayor que la probada.
+pub fn version_warning(engine: EngineId, detected: Option<&str>) -> Option<String> {
+    let tested = engine.tested_version()?;
+    let found = detected?;
+    let (a, b) = (series(tested)?, series(found)?);
+    (a != b).then(|| {
+        format!("Shard se probó con {engine} {tested} y tienes la {found}: si algo no abre, avisa.")
+    })
+}
+
+impl Core {
+    /// Datos de Shard para los motores (`bedrock/`): AppImages instalados, etc.
+    pub fn bedrock_dir(&self) -> PathBuf {
+        self.paths().root().join("bedrock")
+    }
+
+    fn bedrock_host(&self) -> Host {
+        Host::current(self.bedrock_dir())
+    }
+
+    /// Todos los motores, con lo que se sabe de cada uno en este sistema.
+    pub async fn bedrock_engines(&self) -> Vec<EngineStatus> {
+        engines_with(&self.bedrock_host()).await
+    }
+
+    /// Estado de un motor.
+    pub async fn bedrock_engine(&self, engine: EngineId) -> EngineStatus {
+        status(engine, &self.bedrock_host()).await
+    }
+
+    /// Versiones que el motor puede abrir. Vacía si el motor no deja elegir.
+    pub async fn bedrock_versions(&self, engine: EngineId) -> Result<Vec<GameBuild>> {
+        let host = self.bedrock_host();
+        if !engine.chooses_version() {
+            return Ok(Vec::new());
+        }
+        let detected = installed(engine, &host).await?;
+        host::versions(engine, &host, &detected).await
+    }
+
+    /// Crea una instancia Bedrock. `build` = `None` usa la versión que tenga el motor.
+    pub async fn create_bedrock_instance(
+        &self,
+        name: &str,
+        engine: EngineId,
+        build: Option<&str>,
+    ) -> Result<Instance> {
+        self.create_instance(NewInstance {
+            name: name.to_owned(),
+            game: GameVersion {
+                mc: build.unwrap_or(LATEST).to_owned(),
+                loader: LoaderKind::Bedrock,
+                loader_version: Some(engine.as_str().to_owned()),
+            },
+        })
+        .await
+    }
+
+    /// Cómo abrir la instancia. Falla si el motor no sirve en este sistema o no está.
+    pub async fn bedrock_launch(&self, instance: &Instance) -> Result<Launch> {
+        let host = self.bedrock_host();
+        let engine = engine_of(&instance.game)?;
+        let detected = installed(engine, &host).await?;
+        host::launch(engine, &host, &detected, instance)
+    }
+
+    /// Carpeta de los mundos de la instancia, si el motor la tiene en un sitio conocido.
+    pub async fn bedrock_worlds_dir(&self, instance: &Instance) -> Result<Option<PathBuf>> {
+        let host = self.bedrock_host();
+        let engine = engine_of(&instance.game)?;
+        if !engine.available_on(host.os) {
+            return Ok(None);
+        }
+        let detected = host::detect(engine, &host).await;
+        Ok(host::worlds_dir(engine, &host, detected.as_ref(), instance))
+    }
+}
+
+/// [`Core::bedrock_engines`] con un sistema dado (tests).
+pub async fn engines_with(host: &Host) -> Vec<EngineStatus> {
+    let mut out = Vec::with_capacity(ENGINES.len());
+    for e in ENGINES {
+        out.push(status(e, host).await);
+    }
+    out
+}
+
+async fn status(engine: EngineId, host: &Host) -> EngineStatus {
+    let available = engine.available_on(host.os);
+    let detected = if available {
+        host::detect(engine, host).await
+    } else {
+        None
+    };
+    let version_warning =
+        version_warning(engine, detected.as_ref().and_then(|d| d.version.as_deref()));
+    EngineStatus {
+        id: engine,
+        name: engine.name(),
+        available,
+        detected,
+        install: host::install_hint(engine, host),
+        chooses_version: engine.chooses_version(),
+        launch: engine.launch_kind(),
+        warning: engine.android().then_some(ANDROID_WARNING),
+        version_warning,
+    }
+}
+
+/// El motor detectado, o el error que explica por qué no se puede usar.
+async fn installed(engine: EngineId, host: &Host) -> Result<Detected> {
+    if !engine.available_on(host.os) {
+        return Err(Error::InvalidInput(format!(
+            "{engine} no funciona en este sistema"
+        )));
+    }
+    host::detect(engine, host).await.ok_or_else(|| {
+        Error::InvalidInput(format!(
+            "{engine} no está instalado ({})",
+            match host::install_hint(engine, host) {
+                InstallHint::Verified { .. } =>
+                    format!("instálalo con `shard bedrock install {}`", engine.as_str()),
+                InstallHint::Store { uri } => format!("instálalo desde la Microsoft Store: {uri}"),
+                InstallHint::Page { url } => format!("cómo instalarlo: {url}"),
+            }
+        ))
+    })
+}

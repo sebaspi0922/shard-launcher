@@ -78,6 +78,14 @@ impl std::fmt::Debug for LaunchCommand {
     }
 }
 
+/// Lo que sale de preparar un lanzamiento.
+enum Prepared {
+    /// Un proceso que Shard lanza y sigue, con la cuenta cuya sesión usa (si usa una).
+    Command(Instance, LaunchCommand, Option<String>),
+    /// Bedrock abierto por entrega: Shard no lo sigue.
+    Handoff(Instance, crate::bedrock::Handoff),
+}
+
 fn mask(s: &str, secret: &str) -> String {
     if secret.len() > 1 && s.contains(secret) {
         s.replace(secret, "***")
@@ -313,20 +321,29 @@ impl Core {
         instance_id: &str,
         opts: &LaunchOptions,
     ) -> Result<(Instance, LaunchCommand)> {
-        self.prepare_launch_with_account(instance_id, opts)
-            .await
-            .map(|(instance, cmd, _)| (instance, cmd))
+        match self.prepare_launch_with_account(instance_id, opts).await? {
+            Prepared::Command(instance, cmd, _) => Ok((instance, cmd)),
+            Prepared::Handoff(instance, h) => Err(Error::InvalidInput(format!(
+                "{} se abre con «{h}» y Shard deja de seguirlo: no hay comando que mostrar",
+                instance.id
+            ))),
+        }
     }
 
-    /// `prepare_launch` y el id de la cuenta cuya sesión se usó.
+    /// `prepare_launch` y el id de la cuenta cuya sesión se usó (Bedrock no usa cuenta), o
+    /// la entrega de una instancia Bedrock que no corre como proceso propio.
     async fn prepare_launch_with_account(
         &self,
         instance_id: &str,
         opts: &LaunchOptions,
-    ) -> Result<(Instance, LaunchCommand, String)> {
+    ) -> Result<Prepared> {
         let mut instance = self.get_instance(instance_id).await?;
         if instance.game.loader == crate::instance::LoaderKind::Horizon {
-            return self.prepare_horizon_launch(instance, opts).await;
+            let (instance, cmd, account) = self.prepare_horizon_launch(instance, opts).await?;
+            return Ok(Prepared::Command(instance, cmd, Some(account)));
+        }
+        if instance.game.loader == crate::instance::LoaderKind::Bedrock {
+            return self.prepare_bedrock_launch(instance).await;
         }
         let settings = self.settings().await;
         // Cuenta y sesión primero: sin ellas no se descarga nada.
@@ -382,7 +399,7 @@ impl Core {
             server,
             platform: &platform,
         });
-        Ok((
+        Ok(Prepared::Command(
             instance,
             LaunchCommand {
                 program: java,
@@ -391,8 +408,63 @@ impl Core {
                 secret: session.access_token.expose().to_owned(),
                 stdin: None,
             },
-            account.id,
+            Some(account.id),
         ))
+    }
+
+    /// Bedrock: el motor da un proceso propio (se lanza como Java, sin cuenta ni secreto)
+    /// o una entrega.
+    async fn prepare_bedrock_launch(&self, instance: Instance) -> Result<Prepared> {
+        match self.bedrock_launch(&instance).await? {
+            crate::bedrock::Launch::Process { program, args } => {
+                let cwd = self.instance_dir(&instance.id)?;
+                Ok(Prepared::Command(
+                    instance,
+                    LaunchCommand {
+                        program,
+                        args,
+                        cwd,
+                        secret: String::new(),
+                        stdin: None,
+                    },
+                    None,
+                ))
+            }
+            crate::bedrock::Launch::Handoff(h) => Ok(Prepared::Handoff(instance, h)),
+        }
+    }
+
+    /// Abre una entrega de Bedrock. Para quien escucha es una partida que empieza y termina
+    /// enseguida (código 0, 0 s): Shard no puede seguirla.
+    async fn launch_handoff(
+        &self,
+        instance: Instance,
+        handoff: crate::bedrock::Handoff,
+    ) -> Result<GameInfo> {
+        tracing::info!(%handoff, "abriendo Bedrock (entrega)");
+        crate::bedrock::host::open(&handoff).await?;
+        let game_id = next_task_id();
+        let info = GameInfo {
+            game_id,
+            instance_id: instance.id.clone(),
+            pid: None,
+            started_at: crate::fsutil::now_secs(),
+        };
+        if let Err(e) = self.record_play_session(&instance.id, 0).await {
+            tracing::warn!(error = %e, "no se pudo anotar la partida");
+        }
+        self.inner.events.emit(Event::GameStarted {
+            game_id,
+            instance_id: instance.id.clone(),
+            pid: None,
+        });
+        self.inner.events.emit(Event::GameExited {
+            game_id,
+            instance_id: instance.id,
+            code: Some(0),
+            seconds_played: 0,
+        });
+        Ok(info)
     }
 
     /// Horizon: `horizon-client` con la sesión por stdin (Launch API).
@@ -493,7 +565,10 @@ impl Core {
     ) -> Result<GameInfo> {
         self.check_instance_free(instance_id).await?;
         let (instance, cmd, account_id) =
-            self.prepare_launch_with_account(instance_id, &opts).await?;
+            match self.prepare_launch_with_account(instance_id, &opts).await? {
+                Prepared::Command(instance, cmd, account) => (instance, cmd, account),
+                Prepared::Handoff(instance, h) => return self.launch_handoff(instance, h).await,
+            };
         // Preparar puede tardar minutos (sesión, descargas, Java): otro proceso o este
         // mismo pudo abrir la instancia mientras tanto. Se vuelve a mirar justo antes
         // de abrir el juego, así la ventana pasa de minutos a milisegundos. Entre esta
@@ -648,7 +723,9 @@ impl Core {
         });
         // Con el juego ya abierto: escribir `accounts.json` (fsync) y avisar a la UI
         // antes habría retrasado el arranque. Si falla, la partida sigue.
-        if let Err(e) = self.mark_account_used(&account_id).await {
+        if let Some(account_id) = account_id
+            && let Err(e) = self.mark_account_used(&account_id).await
+        {
             tracing::warn!(error = %e, "no se pudo marcar la cuenta como usada");
         }
         Ok(info)

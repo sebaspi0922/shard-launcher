@@ -21,6 +21,21 @@ export struct VersionRow {
     latest: bool,
 }
 
+// Un motor de Bedrock en el selector («Nueva instancia → Bedrock»).
+export struct EngineRow {
+    id: string,
+    name: string,
+    // «Instalado 3.0.2», «No instalado» o «No disponible en este sistema».
+    status: string,
+    available: bool,
+    // Instalado y de este sistema: se puede elegir.
+    selectable: bool,
+    // Texto del botón («Instalar», «Cómo instalar»); "" = sin botón.
+    action: string,
+    // Aviso fijo del motor (vía Android) o de versión no probada.
+    warning: string,
+}
+
 // Estado del selector (Rust lo calcula con `Picker::view`).
 export struct PickerData {
     // Ya filtradas por la búsqueda.
@@ -40,12 +55,20 @@ export struct PickerData {
     lv-empty: string,
     lv-error: string,
     lv-error-detail: string,
+    // Bedrock: 0 = cargando los motores, 1 = lista, 2 = error.
+    engines-state: int,
+    engines: [EngineRow],
+    engine: string,
+    engines-error: string,
+    engines-error-detail: string,
 }
 
 export global CreateInstanceState {
     in property <bool> open;
     // Se ofrece Horizon (no en las escenas de paridad: Flutter no lo tiene).
     in property <bool> horizon;
+    // Se ofrece Bedrock (tampoco en las escenas de paridad).
+    in property <bool> bedrock;
     in property <PickerData> picker;
     in-out property <string> name;
     in-out property <string> search;
@@ -63,6 +86,8 @@ export global CreateInstanceState {
     callback select-version(string);
     callback select-loader(string);
     callback select-loader-version(string);
+    callback select-engine(string);
+    callback engine-action(string);
 }
 
 // Switch del tema a escala 0,8 (Transform.scale): ocupa 60 × 48 en el
@@ -286,7 +311,7 @@ component LoaderVersionField inherits Rectangle {
     border-width: 1px;
     border-color: Palette.border;
     accessible-role: combobox;
-    accessible-label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : @tr("createLoaderVersion");
+    accessible-label: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
     accessible-value: data.lv-label;
     accessible-expandable: true;
     accessible-expanded: SelectMenu.open && SelectMenu.owner == root.owner;
@@ -302,7 +327,7 @@ component LoaderVersionField inherits Rectangle {
         x: 18px;
         y: 0.75px - self.height / 2;
         width: self.preferred-width;
-        text: root.data.loader == "horizon" ? @tr("createHorizonBuild") : @tr("createLoaderVersion");
+        text: root.data.loader == "horizon" ? @tr("createHorizonBuild") : root.data.loader == "bedrock" ? @tr("createBedrockVersion") : @tr("createLoaderVersion");
         style: { size: Type.body-small.size * 0.75, weight: Type.body-small.weight, line-height: Type.body-small.line-height, letter-spacing: 0 };
         color: Palette.accent;
         accessible-role: none;
@@ -336,11 +361,126 @@ component LoaderVersionField inherits Rectangle {
     }
 }
 
+// Un motor en el selector: radio, nombre, estado y, si no está, su botón.
+component EngineItem inherits Rectangle {
+    in property <EngineRow> engine;
+    in property <bool> selected;
+    callback clicked;
+    callback action;
+    min-height: 56px;
+    border-radius: Theme.radius-control;
+    background: root.selected ? Palette.accent-container.with-alpha(0.7)
+        : ta.has-hover && root.engine.selectable ? Palette.surface2 : transparent;
+    border-width: 1px;
+    border-color: root.selected ? Palette.accent.with-alpha(0.6) : Palette.border;
+    accessible-role: radio-button;
+    accessible-label: root.engine.name;
+    accessible-description: root.engine.status;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-enabled: root.engine.selectable;
+    accessible-id: "engine";
+    accessible-action-default => { if root.engine.selectable { root.clicked(); } }
+    ta := TouchArea {
+        enabled: root.engine.selectable;
+        mouse-cursor: root.engine.selectable ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        Icon {
+            glyph: root.selected ? Icons.radio-checked : Icons.radio-unchecked;
+            size: 18px;
+            color: root.selected ? Palette.on-accent-container : root.engine.selectable ? Palette.text-muted : Palette.border-strong;
+            y: (parent.height - self.height) / 2;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Txt {
+                text: root.engine.name;
+                style: root.selected ? { size: Type.body-medium.size, weight: 600, line-height: Type.body-medium.line-height, letter-spacing: 0 } : Type.body-medium;
+                color: root.selected ? Palette.on-accent-container : root.engine.available ? Palette.text : Palette.text-muted;
+            }
+            Txt {
+                text: root.engine.status;
+                style: Type.body-small;
+                color: root.selected ? Palette.on-accent-container : root.engine.available ? Palette.text-secondary : Palette.text-muted;
+                accessible-id: "engine-status";
+            }
+            if root.engine.warning != "": HorizontalLayout {
+                spacing: 6px;
+                padding-top: 2px;
+                Icon { glyph: Icons.warning; size: 14px; color: Palette.warning; }
+                Para {
+                    text: root.engine.warning;
+                    style: Type.body-small;
+                    color: Palette.warning;
+                    accessible-id: "engine-warning";
+                }
+            }
+        }
+        if root.engine.action != "": TextButton {
+            text: root.engine.action;
+            tint: Palette.accent;
+            y: (parent.height - self.height) / 2;
+            accessible-id: "engine-action";
+            clicked => { root.action(); }
+        }
+    }
+}
+
+// Selector de motor de Bedrock (en lugar de la lista de versiones de Java).
+component EnginePanel inherits Rectangle {
+    in property <PickerData> data;
+    callback select(string);
+    callback action(string);
+    border-radius: Theme.radius-control;
+    background: Palette.surface1;
+    border-width: 1px;
+    border-color: Palette.border;
+    accessible-role: groupbox;
+    accessible-id: "engines";
+    Flickable {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        content-height: max(self.height, col.preferred-height);
+        col := VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            alignment: start;
+            Txt { text: @tr("createBedrockEngine"); style: Type.title-small; }
+            if root.data.engines-state == 0: Rectangle { height: 80px; Spinner { } }
+            if root.data.engines-state == 2: ErrorNote {
+                message: root.data.engines-error;
+                detail: root.data.engines-error-detail;
+                details-label: @tr("details");
+            }
+            for e in root.data.engines: EngineItem {
+                engine: e;
+                selected: e.id == root.data.engine;
+                clicked => { root.select(e.id); }
+                action => { root.action(e.id); }
+            }
+            Para { text: @tr("createBedrockInfo"); style: Type.body-small; }
+        }
+    }
+}
+
 // Columna del loader: título, las cinco opciones y, abajo, su versión.
 export component LoaderColumn inherits VerticalLayout {
     in property <PickerData> data;
     // Añade Horizon (solo al crear).
     in property <bool> horizon;
+    // Añade Bedrock (solo al crear).
+    in property <bool> bedrock;
     callback select(string);
     callback select-version(string);
     Txt { text: @tr("createLoader"); style: Type.title-small; }
@@ -354,6 +494,11 @@ export component LoaderColumn inherits VerticalLayout {
         loader: "horizon";
         selected: root.data.loader == "horizon";
         clicked => { root.select("horizon"); }
+    }
+    if root.bedrock: LoaderOption {
+        loader: "bedrock";
+        selected: root.data.loader == "bedrock";
+        clicked => { root.select("bedrock"); }
     }
     Rectangle { vertical-stretch: 1; }
     if root.data.lv-state == 1: Rectangle {
@@ -388,9 +533,9 @@ component CreateInstanceDialog inherits FormDialog {
     }
     Rectangle { height: 20px; }
     HorizontalLayout {
-        // Con Horizon hay una opción más de loader (44 px).
-        height: CreateInstanceState.horizon ? 374px : 330px;
-        if CreateInstanceState.picker.loader != "horizon": VersionPicker {
+        // Con Horizon y Bedrock hay una opción más de loader cada uno (44 px).
+        height: 330px + (CreateInstanceState.horizon ? 44px : 0) + (CreateInstanceState.bedrock ? 44px : 0);
+        if CreateInstanceState.picker.loader != "horizon" && CreateInstanceState.picker.loader != "bedrock": VersionPicker {
             width: (parent.width - 20px) * 5 / 9;
             data: CreateInstanceState.picker;
             search <=> CreateInstanceState.search;
@@ -418,10 +563,17 @@ component CreateInstanceDialog inherits FormDialog {
                 Para { text: @tr("createHorizonInfo"); }
             }
         }
+        if CreateInstanceState.picker.loader == "bedrock": EnginePanel {
+            width: (parent.width - 20px) * 5 / 9;
+            data: CreateInstanceState.picker;
+            select(id) => { CreateInstanceState.select-engine(id); }
+            action(id) => { CreateInstanceState.engine-action(id); }
+        }
         Rectangle { width: 20px; }
         LoaderColumn {
             width: (parent.width - 20px) * 4 / 9;
             horizon: CreateInstanceState.horizon;
+            bedrock: CreateInstanceState.bedrock;
             data: CreateInstanceState.picker;
             select(l) => { CreateInstanceState.select-loader(l); }
             select-version(v) => { CreateInstanceState.select-loader-version(v); }

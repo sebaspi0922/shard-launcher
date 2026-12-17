@@ -1,0 +1,236 @@
+//! Lo que cada motor hace con el sistema: detectarlo, listar versiones, armar el lanzamiento
+//! y abrir una entrega. Todo pasa por [`Host`] (sistema, `PATH`, carpetas) para que los tests
+//! lo simulen con carpetas temporales y programas falsos.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::{Detected, EngineId, GameBuild, Handoff, InstallHint, Launch};
+use crate::instance::Instance;
+use crate::{Error, Result};
+
+/// Lo que puede tardar un motor en contestar `--version` o similares (no arranca el juego).
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    Linux,
+    Mac,
+    Other,
+}
+
+impl Os {
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Mac
+        } else if cfg!(target_os = "linux") {
+            Os::Linux
+        } else {
+            Os::Other
+        }
+    }
+}
+
+/// El sistema tal como lo ven los motores.
+#[derive(Debug, Clone)]
+pub struct Host {
+    pub os: Os,
+    /// `PATH` donde se buscan los ejecutables.
+    pub path: Option<OsString>,
+    pub home: Option<PathBuf>,
+    /// `<datos de Shard>/bedrock`: lo que instala Shard.
+    pub data: PathBuf,
+}
+
+impl Host {
+    pub fn current(data: PathBuf) -> Self {
+        Self {
+            os: Os::current(),
+            path: std::env::var_os("PATH"),
+            home: std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from),
+            data,
+        }
+    }
+
+    /// Ruta de un ejecutable del `PATH` (en Windows, también con `.exe`).
+    pub fn which(&self, name: &str) -> Option<PathBuf> {
+        let path = self.path.as_ref()?;
+        std::env::split_paths(path).find_map(|dir| {
+            let p = dir.join(name);
+            if is_executable(&p) {
+                return Some(p);
+            }
+            let exe = dir.join(format!("{name}.exe"));
+            (self.os == Os::Windows && exe.is_file()).then_some(exe)
+        })
+    }
+
+    /// Salida estándar de un programa que termina bien, con tiempo máximo. `None` si no
+    /// existe, falla o tarda demasiado: para detectar, un motor que no contesta no está.
+    pub async fn output(&self, program: &Path, args: &[&str]) -> Option<String> {
+        let mut cmd = tokio::process::Command::new(program);
+        cmd.args(args)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        if let Some(p) = &self.path {
+            cmd.env("PATH", p);
+        }
+        let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
+            .await
+            .ok()?
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+fn is_executable(p: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
+/// Busca el motor en el sistema.
+pub(crate) async fn detect(engine: EngineId, host: &Host) -> Option<Detected> {
+    let _ = (engine, host);
+    None
+}
+
+/// Versiones que el motor deja elegir.
+pub(crate) async fn versions(
+    engine: EngineId,
+    host: &Host,
+    detected: &Detected,
+) -> Result<Vec<GameBuild>> {
+    let _ = (host, detected);
+    Err(Error::InvalidInput(format!(
+        "{engine} no deja elegir la versión desde Shard"
+    )))
+}
+
+/// Cómo instalar el motor.
+pub(crate) fn install_hint(engine: EngineId, host: &Host) -> InstallHint {
+    let _ = host;
+    engine.install_hint()
+}
+
+/// Lanzamiento de la instancia con el motor ya detectado.
+pub(crate) fn launch(
+    engine: EngineId,
+    host: &Host,
+    detected: &Detected,
+    instance: &Instance,
+) -> Result<Launch> {
+    let _ = (host, detected, instance);
+    Err(Error::InvalidInput(format!(
+        "Shard todavía no sabe abrir {engine}"
+    )))
+}
+
+/// Carpeta de los mundos, si se conoce.
+pub(crate) fn worlds_dir(
+    engine: EngineId,
+    host: &Host,
+    detected: Option<&Detected>,
+    instance: &Instance,
+) -> Option<PathBuf> {
+    let _ = (engine, host, detected, instance);
+    None
+}
+
+/// Abre una entrega y vuelve en cuanto el sistema la acepta.
+pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
+    #[cfg(windows)]
+    {
+        match handoff {
+            Handoff::Uri(u) => shell_open(u),
+            Handoff::App(p) => shell_open(&p.to_string_lossy()),
+            Handoff::Bundle(b) => Err(Error::InvalidInput(format!(
+                "{b} es un bundle de macOS: no se abre en Windows"
+            ))),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let (program, args): (&str, Vec<OsString>) = match handoff {
+            Handoff::Uri(u) if cfg!(target_os = "macos") => ("open", vec![u.into()]),
+            Handoff::Uri(u) => ("xdg-open", vec![u.into()]),
+            Handoff::Bundle(b) => ("open", vec!["-b".into(), b.into()]),
+            Handoff::App(p) if cfg!(target_os = "macos") => {
+                ("open", vec!["-a".into(), p.clone().into_os_string()])
+            }
+            Handoff::App(p) => return spawn_detached(p),
+        };
+        let out = tokio::process::Command::new(program)
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .await
+            .map_err(|e| Error::io(program, e))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(Error::InvalidInput(format!(
+                "no se pudo abrir {handoff}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )))
+        }
+    }
+}
+
+/// Un programa que sigue solo (Linux): Shard no lo espera.
+#[cfg(not(windows))]
+fn spawn_detached(p: &Path) -> Result<()> {
+    std::process::Command::new(p)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| Error::io(p, e))
+}
+
+/// `ShellExecuteW("open", target)`: lo mismo que hacer clic en el icono.
+#[cfg(windows)]
+fn shell_open(target: &str) -> Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open"), wide(target));
+    // SAFETY: cadenas UTF-16 terminadas en 0 que viven durante la llamada; sin ventana padre.
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Según la documentación, un valor de 32 o menos es un código de error.
+    if r as isize > 32 {
+        Ok(())
+    } else {
+        Err(Error::InvalidInput(format!(
+            "Windows no pudo abrir {target} (código {})",
+            r as isize
+        )))
+    }
+}

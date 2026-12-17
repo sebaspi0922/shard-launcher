@@ -151,6 +151,8 @@ component SettingRow inherits HorizontalLayout {
 
 export component SettingsTab inherits Rectangle {
     in property <string> instance-id;
+    // Bedrock: sin memoria, JVM ni ventana (los maneja el motor).
+    in property <bool> bedrock;
     property <color> field-backdrop: Palette.card(Palette.surface1);
     if InstSettingsState.ready: VerticalLayout {
         fl := Flickable {
@@ -182,7 +184,7 @@ export component SettingsTab inherits Rectangle {
                             edited => { InstSettingsState.edited(); }
                         }
                     }
-                    Panel {
+                    if !root.bedrock: Panel {
                         accessible-role: groupbox;
                         accessible-id: "section";
                         SectionHeader {
@@ -223,7 +225,7 @@ export component SettingsTab inherits Rectangle {
                     width: cols.col-w;
                     height: self.preferred-height;
                     spacing: 16px;
-                    Panel {
+                    if !root.bedrock: Panel {
                         accessible-role: groupbox;
                         accessible-id: "section";
                         SectionHeader {
@@ -246,7 +248,7 @@ export component SettingsTab inherits Rectangle {
                             edited => { InstSettingsState.edited(); }
                         }
                     }
-                    Panel {
+                    if !root.bedrock: Panel {
                         accessible-role: groupbox;
                         accessible-id: "section";
                         SectionHeader { icon: Icons.aspect-ratio; title: @tr("isWindow"); }

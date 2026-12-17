@@ -39,6 +39,7 @@ fn cargador() -> impl Strategy<Value = LoaderKind> {
         LoaderKind::LabyMod,
         LoaderKind::Custom,
         LoaderKind::Horizon,
+        LoaderKind::Bedrock,
     ])
 }
 
