@@ -13,6 +13,7 @@
 pub mod blockintosh;
 pub mod bol;
 pub mod host;
+pub mod mcpelauncher;
 #[cfg(test)]
 mod tests;
 pub mod windows_store;
@@ -265,6 +266,8 @@ pub enum Handoff {
     Bundle(String),
     /// Una app o un programa concreto (`open -a` en macOS; directo en los demás).
     App(PathBuf),
+    /// Un programa con sus argumentos que sigue solo (`flatpak run <id>`); Shard no lo espera.
+    Program(PathBuf, Vec<String>),
 }
 
 impl std::fmt::Display for Handoff {
@@ -273,6 +276,10 @@ impl std::fmt::Display for Handoff {
             Handoff::Uri(u) => f.write_str(&u.join(" o ")),
             Handoff::Bundle(b) => write!(f, "open -b {b}"),
             Handoff::App(p) => write!(f, "{}", p.display()),
+            Handoff::Program(p, args) => {
+                write!(f, "{}", p.display())?;
+                args.iter().try_for_each(|a| write!(f, " {a}"))
+            }
         }
     }
 }
@@ -565,8 +572,11 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
     } else {
         None
     };
-    let version_warning =
-        version_warning(engine, detected.as_ref().and_then(|d| d.version.as_deref()));
+    // La app de Mac de mcpelauncher (mcpelauncher-swift) numera aparte: no se compara.
+    let version_warning = detected
+        .as_ref()
+        .filter(|d| !(engine == EngineId::Mcpelauncher && d.via == Via::App))
+        .and_then(|d| version_warning(engine, d.version.as_deref()));
     EngineStatus {
         id: engine,
         name: engine.name(),

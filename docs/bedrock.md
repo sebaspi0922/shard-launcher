@@ -108,6 +108,28 @@ iniciar sesión ni abrir el juego).
   interno, así que no se usa.
 - **Mundos**: los guarda Blockintosh por perfil; Shard no sabe dónde.
 
+## Android: mcpelauncher (Linux) y mcpelauncher-swift (macOS)
+
+Solo se detecta y se abre lo que el usuario ya instaló. Shard no baja la APK, no
+aplica los módulos de compatibilidad de mcpelauncher, no toca la protección PairIP
+y no llama a `mcpelauncher-client` directo. Siempre muestra el aviso de que va
+atrasado respecto al juego (Realms y servidores nuevos pueden no entrar).
+
+- **Detectar en Linux**: el Flatpak `io.mrarm.mcpelauncher` (con su versión, por
+  `flatpak info`), `mcpelauncher-ui-qt` en el `PATH` o un AppImage con
+  «mcpelauncher» en el nombre en `~/Applications` o `~/.local/bin`. La UI no tiene
+  `--version`, así que fuera del Flatpak se ve sin versión.
+- **Detectar en macOS**: `Minecraft Bedrock Launcher.app` (mcpelauncher-swift) en
+  `/Applications` o `~/Applications`. Numera aparte (0.x), así que no se compara
+  con la 1.8.8 de Linux.
+- **Lanzar** (entrega): `flatpak run io.mrarm.mcpelauncher`, el programa o el
+  AppImage sin esperar a que cierre; en macOS, `open -a`.
+- **Mundos** (Linux): `~/.local/share/mcpelauncher/games/com.mojang/minecraftWorlds`
+  (Flatpak: bajo `~/.var/app/io.mrarm.mcpelauncher/data/`). No verificado con el
+  juego instalado.
+- **Instalar**: «Cómo instalar» abre la guía de mcpelauncher (en macOS, la de
+  mcpelauncher-swift).
+
 ## CLI y MCP
 
 ```
