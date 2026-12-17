@@ -92,6 +92,22 @@ iniciar sesión ni abrir el juego).
 - **Nunca** llama a `inject`, `betterrtx` ni a LeviLamina.
 - Si Shard corre como Flatpak no ve el BoL del sistema (haría falta `flatpak-spawn --host`).
 
+## macOS: Blockintosh
+
+- **Detectar**: `Blockintosh.app` en `/Applications` o `~/Applications`, o por su
+  bundle id `dev.bedrockonmacos.launcher` con `mdfind`. La versión es
+  `CFBundleShortVersionString` del `Info.plist` (con `plutil`).
+- **Instalar** (`shard bedrock install blockintosh` o «Instalar»): lee el feed de
+  Sparkle (`updates/appcast.xml`; `appcast-intel.xml` en Intel), baja el zip de la
+  versión más nueva y comprueba su firma Ed25519 (`sparkle:edSignature`) con la clave
+  de `sparkle-public-key.txt`, que va dentro de Shard. La firma es del archivo
+  entero, así que el zip (~900 MB) se tiene en memoria mientras se comprueba. Después
+  lo abre con `ditto` en `/Applications` (o `~/Applications`) y Sparkle lo actualiza.
+- **Lanzar** (entrega): `open -b dev.bedrockonmacos.launcher`. Blockintosh elige la
+  versión y la cuenta; no tiene CLI ni URL scheme, y su `launcher_service.py` es
+  interno, así que no se usa.
+- **Mundos**: los guarda Blockintosh por perfil; Shard no sabe dónde.
+
 ## CLI y MCP
 
 ```

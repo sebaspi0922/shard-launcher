@@ -16,6 +16,7 @@ pub(super) fn host(os: Os, dir: &std::path::Path) -> Host {
         home: Some(dir.join("home")),
         xdg_data_home: None,
         appdata: Some(dir.join("appdata")),
+        applications: vec![dir.join("Applications")],
         data: dir.join("bedrock"),
     }
 }
@@ -536,4 +537,113 @@ async fn bol_se_instala_comprobado_y_se_lanza() {
         .filter(|l| l.starts_with("setup") || *l == "play")
         .collect();
     assert_eq!(orden, ["setup --mc release --version 1.26.70.3", "play"]);
+}
+
+// --- Blockintosh --------------------------------------------------------------------------
+
+const APPCAST: &str = include_str!("fixtures/blockintosh-appcast.xml");
+
+#[test]
+fn blockintosh_lee_el_appcast() {
+    let item = blockintosh::newest(APPCAST).unwrap();
+    assert_eq!((item.version.as_str(), item.build), ("0.7.1", 85));
+    assert_eq!(
+        item.url,
+        "https://github.com/multision/blockintosh-releases/releases/download/v0.7.1-beta.85/Blockintosh-0.7.1-build85.zip",
+        "el zip entero, no un delta"
+    );
+    assert_eq!(item.length, 914_248_642);
+    assert!(item.signature.starts_with("Fk5WvIjw"));
+    assert_eq!(blockintosh::newest("<rss></rss>"), None);
+}
+
+#[test]
+fn blockintosh_firma_ed25519() {
+    use base64::Engine as _;
+    use ring::signature::KeyPair as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let rng = ring::rand::SystemRandom::new();
+    let par = |_: ()| {
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap()
+    };
+    let (clave, otra) = (par(()), par(()));
+    let zip = b"PK\x03\x04 un zip de mentira";
+    let firma = b64.encode(clave.sign(zip));
+    let publica = b64.encode(clave.public_key().as_ref());
+    blockintosh::verify(zip, &firma, &publica).unwrap();
+    // Alterado, con otra clave o con basura: firma no válida.
+    let mut alterado = zip.to_vec();
+    alterado[5] ^= 1;
+    let malas = [
+        blockintosh::verify(&alterado, &firma, &publica),
+        blockintosh::verify(zip, &firma, &b64.encode(otra.public_key().as_ref())),
+        blockintosh::verify(zip, "no es base64", &publica),
+    ];
+    for r in malas {
+        assert_eq!(r.unwrap_err().kind(), "signature_invalid");
+    }
+    // La clave publicada se lee bien.
+    assert_eq!(b64.decode(blockintosh::PUBLIC_KEY).unwrap().len(), 32);
+}
+
+/// El zip real de una release con la firma de su appcast (lo baja quien lo corra):
+/// `BLOCKINTOSH_ZIP=… BLOCKINTOSH_SIG=… cargo test -p lcore blockintosh_firma_real -- --ignored`.
+#[test]
+#[ignore]
+fn blockintosh_firma_real() {
+    let zip = std::fs::read(std::env::var("BLOCKINTOSH_ZIP").unwrap()).unwrap();
+    let sig = std::env::var("BLOCKINTOSH_SIG").unwrap();
+    blockintosh::verify(&zip, &sig, blockintosh::PUBLIC_KEY).unwrap();
+    let mut mal = zip;
+    let n = mal.len() / 2;
+    mal[n] ^= 1;
+    assert!(blockintosh::verify(&mal, &sig, blockintosh::PUBLIC_KEY).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn blockintosh_detecta_la_app_y_su_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Mac, dir.path());
+    assert_eq!(blockintosh::detect(&h).await, None);
+    let app = dir.path().join("Applications").join(blockintosh::APP);
+    std::fs::create_dir_all(app.join("Contents")).unwrap();
+    std::fs::write(app.join("Contents/Info.plist"), "<plist/>").unwrap();
+    // Sin `plutil`, se ve sin versión.
+    let d = blockintosh::detect(&h).await.unwrap();
+    assert_eq!(
+        (d.path.clone(), d.version.clone(), d.via),
+        (app.clone(), None, Via::App)
+    );
+    fake(
+        dir.path(),
+        "plutil",
+        "case \"$*\" in *CFBundleShortVersionString*) echo 0.7.1;; *) exit 1;; esac",
+    );
+    let d = blockintosh::detect(&h).await.unwrap();
+    assert_eq!(d.version.as_deref(), Some("0.7.1"));
+    // También fuera de /Applications, por Spotlight.
+    std::fs::remove_dir_all(&app).unwrap();
+    let otra = dir.path().join("Descargas").join(blockintosh::APP);
+    std::fs::create_dir_all(otra.join("Contents")).unwrap();
+    std::fs::write(otra.join("Contents/Info.plist"), "<plist/>").unwrap();
+    fake(dir.path(), "mdfind", &format!("echo '{}'", otra.display()));
+    assert_eq!(blockintosh::detect(&h).await.unwrap().path, otra);
+
+    let s = engines_with(&h).await;
+    let bk = s.iter().find(|e| e.id == EngineId::Blockintosh).unwrap();
+    assert!(bk.available && bk.detected.is_some() && bk.version_warning.is_none());
+    let l = host::launch(
+        EngineId::Blockintosh,
+        &h,
+        bk.detected.as_ref().unwrap(),
+        &instancia(EngineId::Blockintosh, LATEST),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        l,
+        Launch::Handoff(Handoff::Bundle("dev.bedrockonmacos.launcher".into()))
+    );
 }

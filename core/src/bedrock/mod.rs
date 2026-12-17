@@ -10,6 +10,7 @@
 //! - **Proceso propio**: Shard ve el PID, el log y el código de salida.
 //! - **Entrega**: Shard abre el juego (URI o app) y deja de seguirlo.
 
+pub mod blockintosh;
 pub mod bol;
 pub mod host;
 #[cfg(test)]
@@ -139,7 +140,7 @@ impl EngineId {
             EngineId::BedrockOnLinux => InstallHint::Verified {
                 url: "https://github.com/Wyze3306/BedrockOnLinux/releases/latest".into(),
             },
-            EngineId::Blockintosh => InstallHint::Page {
+            EngineId::Blockintosh => InstallHint::Verified {
                 url: "https://blockintosh.multision.dev".into(),
             },
             EngineId::Mcpelauncher => InstallHint::Page {
@@ -412,6 +413,10 @@ impl Core {
                 self.install_bol(&host, url.unwrap_or(bol::LATEST_RELEASE_URL))
                     .await?
             }
+            EngineId::Blockintosh => {
+                self.install_blockintosh(&host, url.unwrap_or(blockintosh::appcast_url()))
+                    .await?
+            }
             other => {
                 return Err(Error::InvalidInput(format!(
                     "Shard no instala {other}: {}",
@@ -425,6 +430,56 @@ impl Core {
         host::detect(engine, &host).await.ok_or_else(|| {
             Error::InvalidInput(format!("{engine} se instaló pero no contesta a --version"))
         })
+    }
+
+    /// Baja el zip de Blockintosh de su feed de Sparkle, comprueba su firma Ed25519 con la
+    /// clave publicada y lo deja en `/Applications` (o `~/Applications`). Desde ahí Sparkle
+    /// lo actualiza. La firma es del archivo entero: el zip (~900 MB) se tiene en memoria.
+    async fn install_blockintosh(&self, host: &Host, appcast_url: &str) -> Result<()> {
+        use crate::events::{Event, ProgressUnit, TaskGuard};
+        let appcast = {
+            let resp = self.http().send(|c| c.get(appcast_url)).await?;
+            crate::net::leer_texto(crate::net::check_status(resp)?).await?
+        };
+        let item = blockintosh::newest(&appcast).ok_or_else(|| {
+            Error::VersionNotFound("Blockintosh: el appcast no tiene ninguna versión".into())
+        })?;
+        let task_id = crate::install::next_task_id();
+        let tarea = TaskGuard::new(&self.inner.events, task_id);
+        let result = async {
+            let mut resp = crate::net::check_status(self.http().send(|c| c.get(&item.url)).await?)?;
+            let mut data = Vec::with_capacity(item.length.min(2 << 30) as usize);
+            while let Some(chunk) = resp.chunk().await? {
+                data.extend_from_slice(&chunk);
+                self.inner.events.emit(Event::Progress {
+                    task_id,
+                    owner: None,
+                    stage: "bedrock_engine_download".into(),
+                    done: data.len() as u64,
+                    total: item.length,
+                    unit: ProgressUnit::Bytes,
+                });
+            }
+            blockintosh::verify(&data, &item.signature, blockintosh::PUBLIC_KEY)?;
+            let dir = host.data.join("downloads");
+            tokio::fs::create_dir_all(&dir)
+                .await
+                .map_err(|e| Error::io(&dir, e))?;
+            let zip = dir.join(format!(
+                "Blockintosh-{}-build{}.zip",
+                item.version, item.build
+            ));
+            tokio::fs::write(&zip, &data)
+                .await
+                .map_err(|e| Error::io(&zip, e))?;
+            drop(data);
+            let r = blockintosh::unpack(host, &zip).await;
+            let _ = tokio::fs::remove_file(&zip).await;
+            r
+        }
+        .await;
+        tarea.finish(&result);
+        result
     }
 
     /// Baja el AppImage de la release estable y lo comprueba contra su `SHA256SUMS`, que no
