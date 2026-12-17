@@ -4,7 +4,9 @@
 
 use std::path::PathBuf;
 
-use lcore::instance::{GameVersion, INSTANCE_SCHEMA, Instance, JavaSettings, LoaderKind, WindowSettings};
+use lcore::instance::{
+    GameVersion, INSTANCE_SCHEMA, Instance, JavaSettings, LoaderKind, WindowSettings,
+};
 
 use super::sample_instances;
 use crate::instance::Detail;
@@ -19,18 +21,33 @@ pub fn sample_detail(id: &str) -> Option<Detail> {
             JavaSettings {
                 path: None,
                 memory_mb: Some(6144),
-                jvm_args: Some(vec!["-XX:+UseG1GC".into(), "-XX:MaxGCPauseMillis=50".into()]),
+                jvm_args: Some(vec![
+                    "-XX:+UseG1GC".into(),
+                    "-XX:MaxGCPauseMillis=50".into(),
+                ]),
             },
-            WindowSettings { width: Some(1600), height: Some(900), fullscreen: false },
+            WindowSettings {
+                width: Some(1600),
+                height: Some(900),
+                fullscreen: false,
+            },
         ),
-        "create-aeronautica" => (Some("47.3.0".to_owned()), JavaSettings::default(), WindowSettings::default()),
+        "create-aeronautica" => (
+            Some("47.3.0".to_owned()),
+            JavaSettings::default(),
+            WindowSettings::default(),
+        ),
         _ => (None, JavaSettings::default(), WindowSettings::default()),
     };
     let instance = Instance {
         schema: INSTANCE_SCHEMA,
         id: r.id.clone(),
         name: r.name,
-        game: GameVersion { mc: r.mc, loader, loader_version },
+        game: GameVersion {
+            mc: r.mc,
+            loader,
+            loader_version,
+        },
         created_at: r.created_at,
         last_played: r.last_played,
         playtime_seconds: r.playtime_seconds,
@@ -42,5 +59,8 @@ pub fn sample_detail(id: &str) -> Option<Detail> {
         imported_from: None,
         extra: Default::default(),
     };
-    Some(Detail { instance, game_dir: PathBuf::from(format!("/tmp/shard-test/instances/{id}/minecraft")) })
+    Some(Detail {
+        instance,
+        game_dir: PathBuf::from(format!("/tmp/shard-test/instances/{id}/minecraft")),
+    })
 }

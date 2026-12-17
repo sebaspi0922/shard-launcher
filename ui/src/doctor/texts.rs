@@ -15,19 +15,31 @@ fn param<'a>(d: &'a Diagnosis, name: &str) -> Option<&'a str> {
 fn variant(d: &Diagnosis) -> &str {
     let has = |key| param(d, key).is_some();
     match d.kind.as_str() {
-        "java_version_mismatch" if has("mod_file") && has("required") => "java_version_mismatch_mod",
+        "java_version_mismatch" if has("mod_file") && has("required") => {
+            "java_version_mismatch_mod"
+        }
         "java_version_mismatch" if has("class_file_major") => "java_version_mismatch_tool",
         "java_version_mismatch" if has("flag") => "java_version_mismatch_flag",
         "java_version_mismatch" if has("required") => "java_version_mismatch_required",
         "out_of_memory" if param(d, "scope") == Some("native") => "out_of_memory_native",
-        "bad_jvm_flag" if param(d, "flag").is_some_and(|f| !f.to_ascii_lowercase().starts_with("-xmx")) => "bad_jvm_flag_arg",
+        "bad_jvm_flag"
+            if param(d, "flag").is_some_and(|f| !f.to_ascii_lowercase().starts_with("-xmx")) =>
+        {
+            "bad_jvm_flag_arg"
+        }
         "missing_dependency" if has("dependencies") => "missing_dependency_list",
-        "missing_dependency" if has("required_by") && has("dependency") && has("expected") => "missing_dependency_by",
+        "missing_dependency" if has("required_by") && has("dependency") && has("expected") => {
+            "missing_dependency_by"
+        }
         "dependency_version_mismatch" if has("class") => "dependency_version_mismatch_class",
-        "dependency_version_mismatch" if has("expected") && has("actual") => "dependency_version_mismatch_exact",
+        "dependency_version_mismatch" if has("expected") && has("actual") => {
+            "dependency_version_mismatch_exact"
+        }
         "duplicate_mods" if has("files") && has("mod_id") => "duplicate_mods_files",
         "corrupted_archive" if has("mod_file") => "corrupted_archive_mod",
-        "bisect_culprit" if param(d, "files").is_some_and(|s| s.contains(", ")) => "bisect_culprit_pair",
+        "bisect_culprit" if param(d, "files").is_some_and(|s| s.contains(", ")) => {
+            "bisect_culprit_pair"
+        }
         kind => kind,
     }
 }
@@ -65,7 +77,10 @@ pub(super) fn diagnosis(lang: &str, d: &Diagnosis) -> (String, String) {
                 ("expected", "*") => i18n::text(lang, "doctorExpectedAny"),
                 ("expected", s) if s.contains("||") => {
                     let or = i18n::text(lang, "doctorExpectedOr");
-                    s.split("||").map(str::trim).collect::<Vec<_>>().join(&format!(" {or} "))
+                    s.split("||")
+                        .map(str::trim)
+                        .collect::<Vec<_>>()
+                        .join(&format!(" {or} "))
                 }
                 _ => value.to_owned(),
             })
@@ -106,7 +121,12 @@ mod propiedades {
     use super::render;
 
     fn config(cases: u32) -> Config {
-        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+        Config {
+            cases,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        }
     }
 
     /// Un trozo de plantilla: texto sin `{` (puede llevar `}`) o un marcador.
@@ -137,7 +157,11 @@ mod propiedades {
     }
 
     fn valores() -> impl Strategy<Value = BTreeMap<String, String>> {
-        prop::collection::btree_map(prop::sample::select(vec!["a", "b", "c"]).prop_map(str::to_owned), valor(), 3)
+        prop::collection::btree_map(
+            prop::sample::select(vec!["a", "b", "c"]).prop_map(str::to_owned),
+            valor(),
+            3,
+        )
     }
 
     proptest! {

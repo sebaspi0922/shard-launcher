@@ -62,7 +62,11 @@ fn fondo(c: &mut Criterion) {
         let base = backdrop::landscape(W, H, escala, 0.0);
         group.bench_function(format!("blur_{escala:.1}"), |b| {
             b.iter_batched_ref(
-                || Pixels { w: base.w, h: base.h, px: base.px.clone() },
+                || Pixels {
+                    w: base.w,
+                    h: base.h,
+                    px: base.px.clone(),
+                },
                 |p| backdrop::blur(p, 24.0 * escala),
                 BatchSize::PerIteration,
             );
@@ -95,7 +99,11 @@ fn foto_de_prueba(path: &std::path::Path, w: u32, h: u32) {
     let img = image::RgbImage::from_fn(w, h, |x, y| {
         estado = estado.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let ruido = (estado >> 28) as u8;
-        image::Rgb([(x * 255 / w) as u8 / 2 + ruido, (y * 255 / h) as u8 / 2 + ruido, ((x + y) % 256) as u8 / 2 + ruido])
+        image::Rgb([
+            (x * 255 / w) as u8 / 2 + ruido,
+            (y * 255 / h) as u8 / 2 + ruido,
+            ((x + y) % 256) as u8 / 2 + ruido,
+        ])
     });
     img.save(path).unwrap();
 }

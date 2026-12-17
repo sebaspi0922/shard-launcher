@@ -20,15 +20,27 @@ pub const STARTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     /// El núcleo rechazó el lanzamiento (`Error::kind`, `cause` y `detail`).
-    Launch { kind: String, cause: Option<String>, message: String },
+    Launch {
+        kind: String,
+        cause: Option<String>,
+        message: String,
+    },
     /// El juego se cerró con un crash report, un código distinto de 0 o una
     /// señal de Unix que no pidió Shard.
-    Crash { code: Option<i32>, crash_report: Option<String>, signal: Option<i32> },
+    Crash {
+        code: Option<i32>,
+        crash_report: Option<String>,
+        signal: Option<i32>,
+    },
 }
 
 impl Failure {
     pub fn from_error(e: &lcore::Error) -> Self {
-        Self::Launch { kind: e.kind().to_owned(), cause: e.cause().map(str::to_owned), message: e.detail() }
+        Self::Launch {
+            kind: e.kind().to_owned(),
+            cause: e.cause().map(str::to_owned),
+            message: e.detail(),
+        }
     }
 }
 
@@ -41,11 +53,17 @@ pub struct State {
 
 impl State {
     fn of(phase: Phase) -> Self {
-        Self { phase, ..Default::default() }
+        Self {
+            phase,
+            ..Default::default()
+        }
     }
 
     pub fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Preparing | Phase::Downloading { .. } | Phase::Starting)
+        matches!(
+            self.phase,
+            Phase::Preparing | Phase::Downloading { .. } | Phase::Starting
+        )
     }
 }
 
@@ -59,7 +77,12 @@ pub enum Timer {
 
 /// ¿Esta línea dice que la ventana del juego ya está en pie?
 pub fn is_ready_line(line: &str) -> bool {
-    const PLAIN: [&str; 4] = ["Sound engine started", "OpenAL initialized", "Backend library: LWJGL", "Reloading ResourceManager"];
+    const PLAIN: [&str; 4] = [
+        "Sound engine started",
+        "OpenAL initialized",
+        "Backend library: LWJGL",
+        "Reloading ResourceManager",
+    ];
     if PLAIN.iter().any(|p| line.contains(p)) {
         return true;
     }
@@ -67,7 +90,10 @@ pub fn is_ready_line(line: &str) -> bool {
     line.match_indices("Created: ").any(|(i, m)| {
         let rest = &line[i + m.len()..];
         let w = rest.chars().take_while(char::is_ascii_digit).count();
-        w > 0 && rest[w..].strip_prefix('x').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+        w > 0
+            && rest[w..]
+                .strip_prefix('x')
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
     })
 }
 
@@ -110,7 +136,10 @@ impl Launches {
 
     /// Ids con algo que mostrar (no inactivos).
     pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.states.iter().filter(|(_, s)| s.phase != Phase::Idle).map(|(k, _)| k.as_str())
+        self.states
+            .iter()
+            .filter(|(_, s)| s.phase != Phase::Idle)
+            .map(|(k, _)| k.as_str())
     }
 
     fn set(&mut self, id: &str, s: State) {
@@ -127,13 +156,27 @@ impl Launches {
 
     /// Solo para tests y escenas (`debugSet`).
     pub fn force(&mut self, id: &str, phase: Phase, failure: Option<Failure>) {
-        self.set(id, State { phase, failure, game_id: None });
+        self.set(
+            id,
+            State {
+                phase,
+                failure,
+                game_id: None,
+            },
+        );
     }
 
     /// Partida abierta al arrancar la app.
     pub fn restore(&mut self, id: &str, game_id: u64) {
         self.games.insert(game_id, id.to_owned());
-        self.set(id, State { phase: Phase::Running, game_id: Some(game_id), failure: None });
+        self.set(
+            id,
+            State {
+                phase: Phase::Running,
+                game_id: Some(game_id),
+                failure: None,
+            },
+        );
     }
 
     /// El núcleo dice qué partidas siguen vivas (`live`: instancia y partida):
@@ -151,7 +194,14 @@ impl Launches {
             match (s.phase, s.game_id) {
                 (Phase::Starting | Phase::Running, Some(g)) if g == *game_id => {}
                 // Ya «En juego» (de otro proceso o por una partida anterior): sigue así, con esta partida.
-                (Phase::Running, _) => self.set(id, State { phase: Phase::Running, game_id: Some(*game_id), failure: None }),
+                (Phase::Running, _) => self.set(
+                    id,
+                    State {
+                        phase: Phase::Running,
+                        game_id: Some(*game_id),
+                        failure: None,
+                    },
+                ),
                 _ => timers.extend(self.starting(id, *game_id)),
             }
         }
@@ -159,7 +209,10 @@ impl Launches {
             .states
             .iter()
             .filter(|(_, s)| matches!(s.phase, Phase::Starting | Phase::Running))
-            .filter(|(_, s)| s.game_id.is_some_and(|g| !live.iter().any(|(_, l)| *l == g)))
+            .filter(|(_, s)| {
+                s.game_id
+                    .is_some_and(|g| !live.iter().any(|(_, l)| *l == g))
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
@@ -182,12 +235,24 @@ impl Launches {
         let mut changed = false;
         for id in running {
             if matches!(self.phase(id), Phase::Idle | Phase::Error) {
-                self.set(id, State { phase: Phase::Running, game_id: None, failure: None });
+                self.set(
+                    id,
+                    State {
+                        phase: Phase::Running,
+                        game_id: None,
+                        failure: None,
+                    },
+                );
                 self.external.insert(id.clone());
                 changed = true;
             }
         }
-        let gone: Vec<String> = self.external.iter().filter(|id| !running.contains(id)).cloned().collect();
+        let gone: Vec<String> = self
+            .external
+            .iter()
+            .filter(|id| !running.contains(id))
+            .cloned()
+            .collect();
         for id in gone {
             self.external.remove(&id);
             if self.state(&id).phase == Phase::Running && self.state(&id).game_id.is_none() {
@@ -229,7 +294,14 @@ impl Launches {
 
     /// `Core::launch` falló.
     pub fn failed(&mut self, id: &str, failure: Failure) {
-        self.set(id, State { phase: Phase::Error, failure: Some(failure), game_id: None });
+        self.set(
+            id,
+            State {
+                phase: Phase::Error,
+                failure: Some(failure),
+                game_id: None,
+            },
+        );
         self.finish_pending(id);
     }
 
@@ -264,7 +336,14 @@ impl Launches {
     }
 
     fn starting(&mut self, id: &str, game_id: u64) -> Vec<Timer> {
-        self.set(id, State { phase: Phase::Starting, game_id: Some(game_id), failure: None });
+        self.set(
+            id,
+            State {
+                phase: Phase::Starting,
+                game_id: Some(game_id),
+                failure: None,
+            },
+        );
         vec![Timer::Start(id.to_owned())]
     }
 
@@ -272,7 +351,14 @@ impl Launches {
     pub fn running(&mut self, id: &str) -> Vec<Timer> {
         let s = self.state(id);
         if s.phase == Phase::Starting {
-            self.set(id, State { phase: Phase::Running, game_id: s.game_id, failure: None });
+            self.set(
+                id,
+                State {
+                    phase: Phase::Running,
+                    game_id: s.game_id,
+                    failure: None,
+                },
+            );
         }
         vec![Timer::Cancel(id.to_owned())]
     }
@@ -327,19 +413,43 @@ impl Launches {
     /// Un evento del núcleo. Devuelve los temporizadores a tocar.
     pub fn on_event(&mut self, e: &Event) -> Vec<Timer> {
         match e {
-            Event::Progress { task_id, owner, stage, done, total, .. } => {
+            Event::Progress {
+                task_id,
+                owner,
+                stage,
+                done,
+                total,
+                ..
+            } => {
                 if let Some(id) = self.owner_of(*task_id, stage, owner.as_deref())
-                    && matches!(self.phase(&id), Phase::Preparing | Phase::Downloading { .. })
+                    && matches!(
+                        self.phase(&id),
+                        Phase::Preparing | Phase::Downloading { .. }
+                    )
                 {
-                    self.set(&id, State::of(Phase::Downloading { done: *done, total: *total }));
+                    self.set(
+                        &id,
+                        State::of(Phase::Downloading {
+                            done: *done,
+                            total: *total,
+                        }),
+                    );
                 }
                 vec![]
             }
-            Event::Notice { task_id, stage, target, .. } => {
+            Event::Notice {
+                task_id,
+                stage,
+                target,
+                ..
+            } => {
                 // El aviso no lleva `owner`: vale el dueño que su tarea ya
                 // tenga por el progreso o, si aún no tiene, el reparto de siempre.
                 if let Some(id) = self.owner_of(*task_id, stage, None)
-                    && matches!(self.phase(&id), Phase::Preparing | Phase::Downloading { .. })
+                    && matches!(
+                        self.phase(&id),
+                        Phase::Preparing | Phase::Downloading { .. }
+                    )
                 {
                     let lista = self.unverified.entry(id).or_default();
                     if !lista.contains(target) {
@@ -358,7 +468,11 @@ impl Launches {
                 }
                 vec![]
             }
-            Event::GameStarted { game_id, instance_id, .. } => {
+            Event::GameStarted {
+                game_id,
+                instance_id,
+                ..
+            } => {
                 self.games.insert(*game_id, instance_id.clone());
                 if self.phase(instance_id) != Phase::Running {
                     return self.starting(instance_id, *game_id);
@@ -366,40 +480,77 @@ impl Launches {
                 vec![]
             }
             Event::GameLog { game_id, line, .. } => match self.games.get(game_id).cloned() {
-                Some(id) if self.phase(&id) == Phase::Starting && is_ready_line(line) => self.running(&id),
+                Some(id) if self.phase(&id) == Phase::Starting && is_ready_line(line) => {
+                    self.running(&id)
+                }
                 _ => vec![],
             },
-            Event::GameCrashed { game_id, instance_id, crash_report, signal } => {
+            Event::GameCrashed {
+                game_id,
+                instance_id,
+                crash_report,
+                signal,
+            } => {
                 self.games.remove(game_id);
                 self.closed_game(*game_id, instance_id);
-                let report = crash_report.as_ref().map(|p| p.to_string_lossy().into_owned());
+                let report = crash_report
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned());
                 // El código llega después, en `GameExited` de la misma partida.
                 self.set(
                     instance_id,
                     State {
                         phase: Phase::Error,
-                        failure: Some(Failure::Crash { code: None, crash_report: report, signal: *signal }),
+                        failure: Some(Failure::Crash {
+                            code: None,
+                            crash_report: report,
+                            signal: *signal,
+                        }),
                         game_id: Some(*game_id),
                     },
                 );
                 vec![Timer::Cancel(instance_id.clone())]
             }
-            Event::GameExited { game_id, instance_id, code, .. } => {
+            Event::GameExited {
+                game_id,
+                instance_id,
+                code,
+                ..
+            } => {
                 self.games.remove(game_id);
                 self.closed_game(*game_id, instance_id);
                 let failed = code.filter(|c| *c != 0);
                 let s = self.state(instance_id);
                 if s.phase != Phase::Error {
                     let s = match failed {
-                        Some(_) => State { phase: Phase::Error, failure: Some(Failure::Crash { code: failed, crash_report: None, signal: None }), game_id: None },
+                        Some(_) => State {
+                            phase: Phase::Error,
+                            failure: Some(Failure::Crash {
+                                code: failed,
+                                crash_report: None,
+                                signal: None,
+                            }),
+                            game_id: None,
+                        },
                         None => State::default(),
                     };
                     self.set(instance_id, s);
-                } else if let (Some(code), Some(Failure::Crash { code: None, crash_report, signal }), true) =
-                    (failed, &s.failure, s.game_id == Some(*game_id))
+                } else if let (
+                    Some(code),
+                    Some(Failure::Crash {
+                        code: None,
+                        crash_report,
+                        signal,
+                    }),
+                    true,
+                ) = (failed, &s.failure, s.game_id == Some(*game_id))
                 {
                     // El `GameCrashed` de esta partida ya dejó el error: se le pone el código.
-                    let failure = Some(Failure::Crash { code: Some(code), crash_report: crash_report.clone(), signal: *signal });
+                    let failure = Some(Failure::Crash {
+                        code: Some(code),
+                        crash_report: crash_report.clone(),
+                        signal: *signal,
+                    });
                     self.set(instance_id, State { failure, ..s });
                 }
                 vec![Timer::Cancel(instance_id.clone())]
@@ -446,7 +597,12 @@ impl Vigilante {
             .into_iter()
             .filter(|id| !ahora.contains(id))
             .collect();
-        self.muertas = self.vivas.iter().filter(|id| !ahora.contains(id)).cloned().collect();
+        self.muertas = self
+            .vivas
+            .iter()
+            .filter(|id| !ahora.contains(id))
+            .cloned()
+            .collect();
         self.vivas = ahora.to_vec();
         toca
     }
@@ -457,7 +613,14 @@ mod tests {
     use super::*;
 
     fn progress(task_id: u64, stage: &str, done: u64, total: u64) -> Event {
-        Event::Progress { task_id, owner: None, stage: stage.into(), done, total, unit: lcore::events::ProgressUnit::Files }
+        Event::Progress {
+            task_id,
+            owner: None,
+            stage: stage.into(),
+            done,
+            total,
+            unit: lcore::events::ProgressUnit::Files,
+        }
     }
 
     #[test]
@@ -467,19 +630,39 @@ mod tests {
         assert!(!l.begin("a"), "no se lanza dos veces");
         assert_eq!(l.phase("a"), Phase::Preparing);
         l.on_event(&progress(7, "assets", 10, 40));
-        assert_eq!(l.phase("a"), Phase::Downloading { done: 10, total: 40 });
-        l.on_event(&Event::TaskFinished { task_id: 7, ok: true, message: None });
+        assert_eq!(
+            l.phase("a"),
+            Phase::Downloading {
+                done: 10,
+                total: 40
+            }
+        );
+        l.on_event(&Event::TaskFinished {
+            task_id: 7,
+            ok: true,
+            message: None,
+        });
         assert_eq!(l.phase("a"), Phase::Preparing);
         assert_eq!(l.launched("a", 3), vec![Timer::Start("a".into())]);
         assert_eq!(l.phase("a"), Phase::Starting);
         l.on_event(&Event::GameLog { game_id: 3, stream: lcore::events::LogStream::Stdout, line: "[Render thread/INFO]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png-atlas".into() });
         assert_eq!(l.phase("a"), Phase::Running);
-        l.on_event(&Event::GameExited { game_id: 3, instance_id: "a".into(), code: Some(0), seconds_played: 5 });
+        l.on_event(&Event::GameExited {
+            game_id: 3,
+            instance_id: "a".into(),
+            code: Some(0),
+            seconds_played: 5,
+        });
         assert_eq!(l.phase("a"), Phase::Idle);
     }
 
     fn aviso(task_id: u64, stage: &str, target: &str) -> Event {
-        Event::Notice { task_id, stage: stage.into(), kind: lcore::events::NoticeKind::UnverifiedDownload, target: target.into() }
+        Event::Notice {
+            task_id,
+            stage: stage.into(),
+            kind: lcore::events::NoticeKind::UnverifiedDownload,
+            target: target.into(),
+        }
     }
 
     #[test]
@@ -492,10 +675,17 @@ mod tests {
         l.on_event(&aviso(7, "libraries", "https://m/x/b.jar"));
         l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
         l.on_event(&progress(7, "libraries", 1, 4));
-        assert_eq!(l.unverified("a"), ["https://m/x/a.jar", "https://m/x/b.jar"]);
+        assert_eq!(
+            l.unverified("a"),
+            ["https://m/x/a.jar", "https://m/x/b.jar"]
+        );
         assert!(l.unverified("b").is_empty());
         // Sigue mientras se prepara, también entre dos descargas.
-        l.on_event(&Event::TaskFinished { task_id: 7, ok: true, message: None });
+        l.on_event(&Event::TaskFinished {
+            task_id: 7,
+            ok: true,
+            message: None,
+        });
         assert_eq!(l.unverified("a").len(), 2);
         // Al pasar a «Iniciando» ya no hay tarea de la que hablar.
         l.launched("a", 3);
@@ -507,7 +697,14 @@ mod tests {
         let mut l = Launches::default();
         l.begin("a");
         l.on_event(&aviso(7, "libraries", "https://m/x/a.jar"));
-        l.failed("a", Failure::Launch { kind: "network".into(), cause: None, message: String::new() });
+        l.failed(
+            "a",
+            Failure::Launch {
+                kind: "network".into(),
+                cause: None,
+                message: String::new(),
+            },
+        );
         assert!(l.unverified("a").is_empty());
         l.dismiss("a");
         l.begin("a");
@@ -545,7 +742,14 @@ mod tests {
     }
 
     fn progress_de(owner: &str, task_id: u64, stage: &str, done: u64, total: u64) -> Event {
-        Event::Progress { task_id, owner: Some(owner.into()), stage: stage.into(), done, total, unit: lcore::events::ProgressUnit::Files }
+        Event::Progress {
+            task_id,
+            owner: Some(owner.into()),
+            stage: stage.into(),
+            done,
+            total,
+            unit: lcore::events::ProgressUnit::Files,
+        }
     }
 
     #[test]
@@ -560,7 +764,11 @@ mod tests {
         l.on_event(&progress_de("a", 1, "assets", 3, 40));
         assert_eq!(l.phase("a"), Phase::Downloading { done: 3, total: 40 });
         // Al acabar la de «b» solo «b» vuelve a «Preparando».
-        l.on_event(&Event::TaskFinished { task_id: 2, ok: true, message: None });
+        l.on_event(&Event::TaskFinished {
+            task_id: 2,
+            ok: true,
+            message: None,
+        });
         assert_eq!(l.phase("b"), Phase::Preparing);
         assert_eq!(l.phase("a"), Phase::Downloading { done: 3, total: 40 });
     }
@@ -589,34 +797,94 @@ mod tests {
     fn fallo_al_lanzar_y_cerrar_el_aviso() {
         let mut l = Launches::default();
         l.begin("a");
-        l.failed("a", Failure::Launch { kind: "java_required".into(), cause: None, message: "x".into() });
+        l.failed(
+            "a",
+            Failure::Launch {
+                kind: "java_required".into(),
+                cause: None,
+                message: "x".into(),
+            },
+        );
         assert_eq!(l.phase("a"), Phase::Error);
         assert!(l.begin("a"), "reintentar desde el error");
-        l.failed("a", Failure::Launch { kind: "io".into(), cause: None, message: "x".into() });
+        l.failed(
+            "a",
+            Failure::Launch {
+                kind: "io".into(),
+                cause: None,
+                message: "x".into(),
+            },
+        );
         l.dismiss("a");
         assert_eq!(l.phase("a"), Phase::Idle);
     }
 
     #[test]
     fn el_fallo_al_lanzar_guarda_la_causa_y_el_detalle() {
-        let e = lcore::Error::HttpStatus { status: 429, url: "https://meta.example/v1/x".into() };
-        let Failure::Launch { kind, cause, message } = Failure::from_error(&e) else { panic!() };
-        assert_eq!((kind.as_str(), cause.as_deref()), ("http_status", Some("rate_limited")));
+        let e = lcore::Error::HttpStatus {
+            status: 429,
+            url: "https://meta.example/v1/x".into(),
+        };
+        let Failure::Launch {
+            kind,
+            cause,
+            message,
+        } = Failure::from_error(&e)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (kind.as_str(), cause.as_deref()),
+            ("http_status", Some("rate_limited"))
+        );
         assert!(message.contains("https://meta.example/v1/x"), "{message}");
     }
 
     #[test]
     fn salida_con_codigo_es_un_fallo_y_el_crash_no_se_pisa() {
         let mut l = Launches::default();
-        l.on_event(&Event::GameStarted { game_id: 9, instance_id: "a".into(), pid: None });
+        l.on_event(&Event::GameStarted {
+            game_id: 9,
+            instance_id: "a".into(),
+            pid: None,
+        });
         assert_eq!(l.phase("a"), Phase::Starting);
-        l.on_event(&Event::GameCrashed { game_id: 9, instance_id: "a".into(), crash_report: Some("c.txt".into()), signal: None });
-        l.on_event(&Event::GameExited { game_id: 9, instance_id: "a".into(), code: Some(1), seconds_played: 1 });
-        assert_eq!(l.state("a").failure, Some(Failure::Crash { code: Some(1), crash_report: Some("c.txt".into()), signal: None }));
+        l.on_event(&Event::GameCrashed {
+            game_id: 9,
+            instance_id: "a".into(),
+            crash_report: Some("c.txt".into()),
+            signal: None,
+        });
+        l.on_event(&Event::GameExited {
+            game_id: 9,
+            instance_id: "a".into(),
+            code: Some(1),
+            seconds_played: 1,
+        });
+        assert_eq!(
+            l.state("a").failure,
+            Some(Failure::Crash {
+                code: Some(1),
+                crash_report: Some("c.txt".into()),
+                signal: None
+            })
+        );
         let mut l = Launches::default();
         l.restore("b", 2);
-        l.on_event(&Event::GameExited { game_id: 2, instance_id: "b".into(), code: Some(-1), seconds_played: 1 });
-        assert_eq!(l.state("b").failure, Some(Failure::Crash { code: Some(-1), crash_report: None, signal: None }));
+        l.on_event(&Event::GameExited {
+            game_id: 2,
+            instance_id: "b".into(),
+            code: Some(-1),
+            seconds_played: 1,
+        });
+        assert_eq!(
+            l.state("b").failure,
+            Some(Failure::Crash {
+                code: Some(-1),
+                crash_report: None,
+                signal: None
+            })
+        );
     }
 
     #[test]
@@ -629,7 +897,11 @@ mod tests {
         // GameStarted antes de que vuelva `launch`: no retrocede.
         let mut l = Launches::default();
         l.begin("b");
-        l.on_event(&Event::GameStarted { game_id: 4, instance_id: "b".into(), pid: None });
+        l.on_event(&Event::GameStarted {
+            game_id: 4,
+            instance_id: "b".into(),
+            pid: None,
+        });
         l.running("b");
         assert_eq!(l.launched("b", 4), vec![]);
         assert_eq!(l.phase("b"), Phase::Running);
@@ -639,13 +911,27 @@ mod tests {
     fn un_cierre_que_llega_antes_que_la_respuesta_no_se_pisa() {
         let mut l = Launches::default();
         l.begin("a");
-        l.on_event(&Event::GameStarted { game_id: 5, instance_id: "a".into(), pid: None });
-        l.on_event(&Event::GameExited { game_id: 5, instance_id: "a".into(), code: Some(1), seconds_played: 0 });
+        l.on_event(&Event::GameStarted {
+            game_id: 5,
+            instance_id: "a".into(),
+            pid: None,
+        });
+        l.on_event(&Event::GameExited {
+            game_id: 5,
+            instance_id: "a".into(),
+            code: Some(1),
+            seconds_played: 0,
+        });
         assert_eq!(l.launched("a", 5), vec![]);
         assert_eq!(l.phase("a"), Phase::Error);
         // Cierre normal antes de la respuesta: queda inactiva.
         l.begin("a");
-        l.on_event(&Event::GameExited { game_id: 6, instance_id: "a".into(), code: Some(0), seconds_played: 0 });
+        l.on_event(&Event::GameExited {
+            game_id: 6,
+            instance_id: "a".into(),
+            code: Some(0),
+            seconds_played: 0,
+        });
         assert_eq!(l.launched("a", 6), vec![]);
         assert_eq!(l.phase("a"), Phase::Idle);
     }
@@ -654,8 +940,17 @@ mod tests {
     fn la_respuesta_de_una_partida_cerrada_no_pisa_el_jugar_nuevo() {
         let mut l = Launches::default();
         l.begin("a");
-        l.on_event(&Event::GameStarted { game_id: 1, instance_id: "a".into(), pid: None });
-        l.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(0), seconds_played: 1 });
+        l.on_event(&Event::GameStarted {
+            game_id: 1,
+            instance_id: "a".into(),
+            pid: None,
+        });
+        l.on_event(&Event::GameExited {
+            game_id: 1,
+            instance_id: "a".into(),
+            code: Some(0),
+            seconds_played: 1,
+        });
         assert!(l.begin("a"));
         // Llega tarde la respuesta del primer «Jugar»: su partida ya cerró.
         assert_eq!(l.launched("a", 1), vec![]);
@@ -664,17 +959,36 @@ mod tests {
         l.on_event(&progress(3, "assets", 1, 4));
         assert_eq!(l.phase("a"), Phase::Downloading { done: 1, total: 4 });
         assert_eq!(l.launched("a", 2), vec![Timer::Start("a".into())]);
-        assert_eq!((l.phase("a"), l.state("a").game_id), (Phase::Starting, Some(2)));
+        assert_eq!(
+            (l.phase("a"), l.state("a").game_id),
+            (Phase::Starting, Some(2))
+        );
     }
 
     #[test]
     fn un_fallo_del_jugar_nuevo_no_deja_viva_la_respuesta_vieja() {
         let mut l = Launches::default();
         l.begin("a");
-        l.on_event(&Event::GameStarted { game_id: 1, instance_id: "a".into(), pid: None });
-        l.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(0), seconds_played: 1 });
+        l.on_event(&Event::GameStarted {
+            game_id: 1,
+            instance_id: "a".into(),
+            pid: None,
+        });
+        l.on_event(&Event::GameExited {
+            game_id: 1,
+            instance_id: "a".into(),
+            code: Some(0),
+            seconds_played: 1,
+        });
         l.begin("a");
-        l.failed("a", Failure::Launch { kind: "io".into(), cause: None, message: "x".into() });
+        l.failed(
+            "a",
+            Failure::Launch {
+                kind: "io".into(),
+                cause: None,
+                message: "x".into(),
+            },
+        );
         assert_eq!(l.launched("a", 1), vec![]);
         assert_eq!(l.phase("a"), Phase::Error);
         // Y el siguiente «Jugar» arranca limpio.
@@ -696,7 +1010,12 @@ mod tests {
     use crate::notices::{CrashNotice, Crashes};
 
     fn config(cases: u32) -> Config {
-        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+        Config {
+            cases,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        }
     }
 
     #[derive(Debug, Clone, Copy)]
@@ -710,17 +1029,38 @@ mod tests {
     }
 
     /// Eventos del final de la partida, en el orden de `core/src/launch.rs`.
-    fn cierre(game_id: u64, code: Option<i32>, report: Option<&str>, signal: Option<i32>) -> Vec<Event> {
+    fn cierre(
+        game_id: u64,
+        code: Option<i32>,
+        report: Option<&str>,
+        signal: Option<i32>,
+    ) -> Vec<Event> {
         let mut out = vec![];
         if report.is_some() || code.is_some_and(|c| c != 0) || signal.is_some() {
-            out.push(Event::GameCrashed { game_id, instance_id: "a".into(), crash_report: report.map(Into::into), signal });
+            out.push(Event::GameCrashed {
+                game_id,
+                instance_id: "a".into(),
+                crash_report: report.map(Into::into),
+                signal,
+            });
         }
-        out.push(Event::GameExited { game_id, instance_id: "a".into(), code, seconds_played: 4 });
+        out.push(Event::GameExited {
+            game_id,
+            instance_id: "a".into(),
+            code,
+            seconds_played: 4,
+        });
         out
     }
 
     fn salida() -> impl Strategy<Value = Option<i32>> {
-        prop_oneof![Just(None), Just(Some(0)), Just(Some(1)), Just(Some(-1)), any::<i32>().prop_map(Some)]
+        prop_oneof![
+            Just(None),
+            Just(Some(0)),
+            Just(Some(1)),
+            Just(Some(-1)),
+            any::<i32>().prop_map(Some)
+        ]
     }
 
     proptest! {
@@ -993,8 +1333,12 @@ mod tests {
 
     #[test]
     fn lineas_de_listo() {
-        assert!(is_ready_line("[Sound Library Loader/INFO]: Sound engine started"));
-        assert!(is_ready_line("Created: 256x256x0 minecraft:textures/atlas/x"));
+        assert!(is_ready_line(
+            "[Sound Library Loader/INFO]: Sound engine started"
+        ));
+        assert!(is_ready_line(
+            "Created: 256x256x0 minecraft:textures/atlas/x"
+        ));
         assert!(!is_ready_line("Created: axb"));
         assert!(!is_ready_line("Loading 34 mods"));
     }
@@ -1020,7 +1364,10 @@ mod tests {
         assert!(l.sync_external(&ids(&["a"])));
         assert_eq!(l.phase("a"), Phase::Running);
         assert!(!l.begin("a"), "no se puede jugar encima");
-        assert!(!l.sync_external(&ids(&["a"])), "sin cambios no hay nada que repintar");
+        assert!(
+            !l.sync_external(&ids(&["a"])),
+            "sin cambios no hay nada que repintar"
+        );
         assert_eq!(l.phase("a"), Phase::Running);
         assert!(l.sync_external(&[]));
         assert_eq!(l.phase("a"), Phase::Idle);
@@ -1041,12 +1388,21 @@ mod tests {
         assert_eq!(l.phase("b"), Phase::Running);
         // Una partida de otro proceso que esta sesión relevó con la suya sigue en pie.
         assert!(l.sync_external(&ids(&["c"])));
-        l.on_event(&Event::GameExited { game_id: 1, instance_id: "c".into(), code: Some(0), seconds_played: 1 });
+        l.on_event(&Event::GameExited {
+            game_id: 1,
+            instance_id: "c".into(),
+            code: Some(0),
+            seconds_played: 1,
+        });
         l.sync_external(&ids(&["c"]));
         assert_eq!(l.phase("c"), Phase::Running);
         l.force("c", Phase::Error, None);
         assert!(!l.sync_external(&[]));
-        assert_eq!(l.phase("c"), Phase::Error, "un error de esta sesión no lo cierra la sincronización");
+        assert_eq!(
+            l.phase("c"),
+            Phase::Error,
+            "un error de esta sesión no lo cierra la sincronización"
+        );
     }
 
     #[test]

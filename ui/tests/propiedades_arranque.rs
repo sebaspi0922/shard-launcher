@@ -90,8 +90,7 @@ fn main_oculta_la_ventana_con_start_hidden() {
         .replace("shard_ui::", "")
         .replace("window::", "");
     assert_eq!(
-        condicion,
-        "start_hidden(args.background,first_run,tray_host_available)",
+        condicion, "start_hidden(args.background,first_run,tray_host_available)",
         "la condición de ocultar ya no es solo `start_hidden(args.background, first_run, tray_host_available)`"
     );
 }

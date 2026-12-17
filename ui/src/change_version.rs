@@ -12,7 +12,10 @@ use slint::ComponentHandle;
 
 use crate::accounts::fill;
 use crate::backend::Backend;
-use crate::create_instance::{LOADERS, Picker, Request, Version, core_loader_versions, core_versions, reload_instances, version_line};
+use crate::create_instance::{
+    LOADERS, Picker, Request, Version, core_loader_versions, core_versions, reload_instances,
+    version_line,
+};
 use crate::errors::Failure;
 use crate::instance::{Detail, DetailEvent, InstanceDetail};
 use crate::{ChangeVersionState, MainWindow, i18n};
@@ -42,7 +45,11 @@ impl Current {
     /// Loader con el que abre el selector: el suyo si se puede elegir, si no
     /// vanilla.
     pub fn picker(&self) -> Picker {
-        let loader = if LOADERS.contains(&self.loader.as_str()) { self.loader.as_str() } else { "vanilla" };
+        let loader = if LOADERS.contains(&self.loader.as_str()) {
+            self.loader.as_str()
+        } else {
+            "vanilla"
+        };
         Picker::new(Some(self.mc.clone()), loader, self.loader_version.clone())
     }
 
@@ -116,8 +123,18 @@ pub struct ChangeVersion {
 }
 
 impl ChangeVersion {
-    pub fn new(ui: &MainWindow, detail: Rc<InstanceDetail>, actions: Box<dyn ChangeVersionActions>) -> Rc<Self> {
-        let me = Rc::new(Self { ui: ui.as_weak(), detail: detail.clone(), actions, session: RefCell::default(), attempt: Cell::new(0) });
+    pub fn new(
+        ui: &MainWindow,
+        detail: Rc<InstanceDetail>,
+        actions: Box<dyn ChangeVersionActions>,
+    ) -> Rc<Self> {
+        let me = Rc::new(Self {
+            ui: ui.as_weak(),
+            detail: detail.clone(),
+            actions,
+            session: RefCell::default(),
+            attempt: Cell::new(0),
+        });
         CHANGE.with(|c| *c.borrow_mut() = Some(me.clone()));
         let weak = Rc::downgrade(&me);
         detail.on(move |e| {
@@ -129,11 +146,18 @@ impl ChangeVersion {
         on!(me, st, on_cancel, |c| c.close());
         on!(me, st, on_apply, |c| c.apply());
         on!(me, st, on_backup_toggled, |c, v| c.update(|s| s.backup = v));
-        on!(me, st, on_search_edited, |c, t| c.update(|s| s.picker.query = t.to_string()));
-        on!(me, st, on_snapshots, |c, v| c.update(|s| s.picker.set_snapshots(v)));
-        on!(me, st, on_select_version, |c, id| c.update(|s| s.picker.select_mc(&id)));
-        on!(me, st, on_select_loader, |c, l| c.update(|s| s.picker.select_loader(&l)));
-        on!(me, st, on_select_loader_version, |c, v| c.update(|s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())));
+        on!(me, st, on_search_edited, |c, t| c
+            .update(|s| s.picker.query = t.to_string()));
+        on!(me, st, on_snapshots, |c, v| c
+            .update(|s| s.picker.set_snapshots(v)));
+        on!(me, st, on_select_version, |c, id| c
+            .update(|s| s.picker.select_mc(&id)));
+        on!(me, st, on_select_loader, |c, l| c
+            .update(|s| s.picker.select_loader(&l)));
+        on!(me, st, on_select_loader_version, |c, v| c
+            .update(
+                |s| s.picker.loader_version = (!v.is_empty()).then(|| v.to_string())
+            ));
         me
     }
 
@@ -149,7 +173,13 @@ impl ChangeVersion {
     pub fn open(&self, current: Current) {
         self.attempt.set(self.attempt.get() + 1);
         let picker = current.picker();
-        *self.session.borrow_mut() = Some(Session { current, picker, backup: true, busy: false, error: None });
+        *self.session.borrow_mut() = Some(Session {
+            current,
+            picker,
+            backup: true,
+            busy: false,
+            error: None,
+        });
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<ChangeVersionState>();
             st.set_search("".into());
@@ -176,7 +206,9 @@ impl ChangeVersion {
         for r in requests {
             match r {
                 Request::Versions { snapshots } => self.actions.list_versions(snapshots),
-                Request::LoaderVersions { loader, mc } => self.actions.loader_versions(&loader, &mc),
+                Request::LoaderVersions { loader, mc } => {
+                    self.actions.loader_versions(&loader, &mc)
+                }
             }
         }
         self.refresh();
@@ -193,14 +225,33 @@ impl ChangeVersion {
         st.set_current(s.current.label(&lang).into());
         st.set_current_loader(s.current.loader.as_str().into());
         st.set_changed(is_changed && s.picker.mc.is_some());
-        st.set_target(s.picker.mc.as_deref().map(|mc| version_line(&lang, mc, &s.picker.loader)).unwrap_or_default().into());
+        st.set_target(
+            s.picker
+                .mc
+                .as_deref()
+                .map(|mc| version_line(&lang, mc, &s.picker.loader))
+                .unwrap_or_default()
+                .into(),
+        );
         st.set_target_loader(s.picker.loader.as_str().into());
         st.set_picker(s.picker.view(&lang));
         st.set_backup(s.backup);
         st.set_busy(s.busy);
         st.set_can_apply(!s.busy && s.picker.mc.is_some() && is_changed);
-        st.set_error(s.error.as_ref().map(|f| f.message.as_str()).unwrap_or_default().into());
-        st.set_error_detail(s.error.as_ref().map(|f| f.detail.as_str()).unwrap_or_default().into());
+        st.set_error(
+            s.error
+                .as_ref()
+                .map(|f| f.message.as_str())
+                .unwrap_or_default()
+                .into(),
+        );
+        st.set_error_detail(
+            s.error
+                .as_ref()
+                .map(|f| f.detail.as_str())
+                .unwrap_or_default()
+                .into(),
+        );
     }
 
     /// Lo que se pediría al aplicar ahora (`None` = el botón está desactivado).
@@ -218,7 +269,9 @@ impl ChangeVersion {
             mc,
             loader: s.picker.loader.clone(),
             loader_version: s.picker.chosen_loader_version(),
-            backup_label: s.backup.then(|| fill(&i18n::text(&lang, "changeVersionBackupLabel"), &old)),
+            backup_label: s
+                .backup
+                .then(|| fill(&i18n::text(&lang, "changeVersionBackupLabel"), &old)),
         })
     }
 
@@ -252,7 +305,10 @@ impl ChangeVersion {
             Ok((mc, loader)) => {
                 self.close();
                 let lang = self.lang();
-                let msg = fill(&i18n::text(&lang, "changeVersionDone"), &version_line(&lang, &mc, &loader));
+                let msg = fill(
+                    &i18n::text(&lang, "changeVersionDone"),
+                    &version_line(&lang, &mc, &loader),
+                );
                 self.detail.controller().toast(&msg, false);
                 self.detail.reload();
             }
@@ -281,7 +337,9 @@ impl ChangeVersionActions for CoreChangeVersion {
         let (loader, mc) = (loader.to_owned(), mc.to_owned());
         self.0.rt.spawn(async move {
             let r = core_loader_versions(&core, &loader, &mc).await;
-            post(move |c| c.loader_versions_loaded(&loader, &mc, r.map_err(|e| Failure::new(&c.lang(), &e))));
+            post(move |c| {
+                c.loader_versions_loaded(&loader, &mc, r.map_err(|e| Failure::new(&c.lang(), &e)))
+            });
         });
     }
 
@@ -301,17 +359,37 @@ impl ChangeVersionActions for CoreChangeVersion {
 
 /// Copia previa (`backupsProvider.create`) y `change_instance_version` del
 /// bridge.
-pub async fn change_in_core(core: &lcore::Core, c: Change) -> lcore::Result<lcore::instance::Instance> {
+pub async fn change_in_core(
+    core: &lcore::Core,
+    c: Change,
+) -> lcore::Result<lcore::instance::Instance> {
     let kind = lcore::instance::LoaderKind::parse_or_err(&c.loader)?;
     if c.mc.trim().is_empty() {
-        return Err(lcore::Error::InvalidInput("falta la versión de Minecraft".into()));
+        return Err(lcore::Error::InvalidInput(
+            "falta la versión de Minecraft".into(),
+        ));
     }
     if let Some(label) = c.backup_label {
-        let req = lcore::backup::BackupRequest { label: Some(label), pinned: false, automatic: false };
+        let req = lcore::backup::BackupRequest {
+            label: Some(label),
+            pinned: false,
+            automatic: false,
+        };
         core.create_backup(&c.id, req).await?;
     }
-    let loader_version = if kind == lcore::instance::LoaderKind::Vanilla { None } else { c.loader_version };
-    core.update_instance(&c.id, |i| i.game = lcore::instance::GameVersion { mc: c.mc, loader: kind, loader_version }).await
+    let loader_version = if kind == lcore::instance::LoaderKind::Vanilla {
+        None
+    } else {
+        c.loader_version
+    };
+    core.update_instance(&c.id, |i| {
+        i.game = lcore::instance::GameVersion {
+            mc: c.mc,
+            loader: kind,
+            loader_version,
+        }
+    })
+    .await
 }
 
 impl ChangeVersionActions for crate::fixtures::Recorder {
@@ -324,7 +402,10 @@ impl ChangeVersionActions for crate::fixtures::Recorder {
     fn change(&self, c: &Change, attempt: u64) {
         let lv = c.loader_version.as_deref().unwrap_or("-");
         let backup = c.backup_label.as_deref().unwrap_or("-");
-        self.push(format!("change {}|{}|{}|{lv}|{backup} #{attempt}", c.id, c.mc, c.loader));
+        self.push(format!(
+            "change {}|{}|{}|{lv}|{backup} #{attempt}",
+            c.id, c.mc, c.loader
+        ));
     }
 }
 

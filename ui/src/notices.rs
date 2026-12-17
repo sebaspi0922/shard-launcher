@@ -61,7 +61,13 @@ impl Update {
     pub fn visible(&self) -> bool {
         self.info.is_some()
             && !self.dismissed
-            && matches!(self.status, UpdateStatus::Available | UpdateStatus::Installing | UpdateStatus::Ready | UpdateStatus::Failed)
+            && matches!(
+                self.status,
+                UpdateStatus::Available
+                    | UpdateStatus::Installing
+                    | UpdateStatus::Ready
+                    | UpdateStatus::Failed
+            )
     }
 
     /// Resultado de una consulta. Un aviso cerrado vuelve a salir solo si
@@ -75,10 +81,21 @@ impl Update {
             return false;
         }
         *self = match info {
-            None => Update { status: UpdateStatus::UpToDate, ..Default::default() },
+            None => Update {
+                status: UpdateStatus::UpToDate,
+                ..Default::default()
+            },
             Some(info) => {
-                let same = self.info.as_ref().is_some_and(|p| p.version == info.version);
-                Update { status: UpdateStatus::Available, dismissed: !manual && same && self.dismissed, info: Some(info), ..Default::default() }
+                let same = self
+                    .info
+                    .as_ref()
+                    .is_some_and(|p| p.version == info.version);
+                Update {
+                    status: UpdateStatus::Available,
+                    dismissed: !manual && same && self.dismissed,
+                    info: Some(info),
+                    ..Default::default()
+                }
             }
         };
         true
@@ -93,7 +110,11 @@ impl Update {
             self.status = UpdateStatus::Failed;
             self.error = Some(error);
         } else if self.status == UpdateStatus::Checking {
-            self.status = if self.info.is_some() { UpdateStatus::Available } else { UpdateStatus::Idle };
+            self.status = if self.info.is_some() {
+                UpdateStatus::Available
+            } else {
+                UpdateStatus::Idle
+            };
         }
     }
 
@@ -139,20 +160,43 @@ impl Crashes {
     pub fn on_event(&mut self, e: &Event) -> bool {
         let before = self.notice.clone();
         match e {
-            Event::GameCrashed { game_id, instance_id, crash_report, signal } => self.show(CrashNotice {
+            Event::GameCrashed {
+                game_id,
+                instance_id,
+                crash_report,
+                signal,
+            } => self.show(CrashNotice {
                 game_id: *game_id,
                 instance_id: instance_id.clone(),
                 code: None,
-                crash_report: crash_report.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                crash_report: crash_report
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
                 signal: *signal,
             }),
-            Event::GameExited { game_id, instance_id, code: Some(code), .. } if *code != 0 => match &mut self.notice {
+            Event::GameExited {
+                game_id,
+                instance_id,
+                code: Some(code),
+                ..
+            } if *code != 0 => match &mut self.notice {
                 // El `GameCrashed` de esta partida ya avisó (con el informe): le falta el código.
                 Some(n) if n.game_id == *game_id => n.code = n.code.or(Some(*code)),
-                _ => self.show(CrashNotice { game_id: *game_id, instance_id: instance_id.clone(), code: Some(*code), crash_report: None, signal: None }),
+                _ => self.show(CrashNotice {
+                    game_id: *game_id,
+                    instance_id: instance_id.clone(),
+                    code: Some(*code),
+                    crash_report: None,
+                    signal: None,
+                }),
             },
             // Una partida nueva de la misma instancia deja el aviso viejo sin sentido.
-            Event::GameStarted { instance_id, .. } if self.notice.as_ref().is_some_and(|n| &n.instance_id == instance_id) => {
+            Event::GameStarted { instance_id, .. }
+                if self
+                    .notice
+                    .as_ref()
+                    .is_some_and(|n| &n.instance_id == instance_id) =>
+            {
                 self.notice = None
             }
             _ => {}
@@ -170,7 +214,14 @@ mod tests {
     use super::*;
 
     fn info(v: &str) -> UpdateView {
-        UpdateView { version: v.into(), current: "0.1".into(), notes: None, notes_url: None, can_install: true, download_url: "u".into() }
+        UpdateView {
+            version: v.into(),
+            current: "0.1".into(),
+            notes: None,
+            notes_url: None,
+            can_install: true,
+            download_url: "u".into(),
+        }
     }
 
     #[test]
@@ -201,7 +252,10 @@ mod tests {
         u.status = UpdateStatus::Ready;
         u.path = Some("/x".into());
         u.checked(None, false);
-        assert_eq!((u.status, u.path.as_deref()), (UpdateStatus::Ready, Some(std::path::Path::new("/x"))));
+        assert_eq!(
+            (u.status, u.path.as_deref()),
+            (UpdateStatus::Ready, Some(std::path::Path::new("/x")))
+        );
     }
 
     // Instalada la 0.2, un manifiesto viejo (no va firmado) no puede ofrecer
@@ -229,7 +283,10 @@ mod tests {
 
     #[test]
     fn fallo_automatico_no_se_muestra() {
-        let mut u = Update { status: UpdateStatus::Checking, ..Default::default() };
+        let mut u = Update {
+            status: UpdateStatus::Checking,
+            ..Default::default()
+        };
         u.check_failed(("sin red".into(), "network".into()), false);
         assert_eq!(u.status, UpdateStatus::Idle);
         u.check_failed(("sin red".into(), "network".into()), true);
@@ -240,7 +297,13 @@ mod tests {
     fn instalar_solo_si_se_puede() {
         let mut u = Update::default();
         assert!(!u.begin_install());
-        u.checked(Some(UpdateView { can_install: false, ..info("0.2") }), false);
+        u.checked(
+            Some(UpdateView {
+                can_install: false,
+                ..info("0.2")
+            }),
+            false,
+        );
         assert!(!u.begin_install());
         u.checked(Some(info("0.2")), false);
         assert!(u.begin_install());
@@ -250,16 +313,45 @@ mod tests {
     #[test]
     fn un_aviso_por_partida_y_se_quita_al_relanzar() {
         let mut c = Crashes::default();
-        assert!(c.on_event(&Event::GameCrashed { game_id: 1, instance_id: "a".into(), crash_report: None, signal: None }));
+        assert!(c.on_event(&Event::GameCrashed {
+            game_id: 1,
+            instance_id: "a".into(),
+            crash_report: None,
+            signal: None
+        }));
         // El código de la misma partida completa el aviso, sin otro aviso.
-        assert!(c.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(1), seconds_played: 3 }));
+        assert!(c.on_event(&Event::GameExited {
+            game_id: 1,
+            instance_id: "a".into(),
+            code: Some(1),
+            seconds_played: 3
+        }));
         assert_eq!(c.notice.as_ref().unwrap().code, Some(1));
-        assert!(!c.on_event(&Event::GameExited { game_id: 1, instance_id: "a".into(), code: Some(1), seconds_played: 3 }));
+        assert!(!c.on_event(&Event::GameExited {
+            game_id: 1,
+            instance_id: "a".into(),
+            code: Some(1),
+            seconds_played: 3
+        }));
         c.dismiss();
-        assert!(!c.on_event(&Event::GameExited { game_id: 2, instance_id: "a".into(), code: Some(0), seconds_played: 3 }));
-        assert!(c.on_event(&Event::GameExited { game_id: 3, instance_id: "a".into(), code: Some(-1), seconds_played: 3 }));
+        assert!(!c.on_event(&Event::GameExited {
+            game_id: 2,
+            instance_id: "a".into(),
+            code: Some(0),
+            seconds_played: 3
+        }));
+        assert!(c.on_event(&Event::GameExited {
+            game_id: 3,
+            instance_id: "a".into(),
+            code: Some(-1),
+            seconds_played: 3
+        }));
         assert_eq!(c.notice.as_ref().unwrap().code, Some(-1));
-        assert!(c.on_event(&Event::GameStarted { game_id: 4, instance_id: "a".into(), pid: None }));
+        assert!(c.on_event(&Event::GameStarted {
+            game_id: 4,
+            instance_id: "a".into(),
+            pid: None
+        }));
         assert!(c.notice.is_none());
     }
 }

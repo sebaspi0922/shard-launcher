@@ -101,7 +101,11 @@ impl From<lcore::import::DotMinecraftPlan> for MinecraftPlan {
             sections: p
                 .sections
                 .into_iter()
-                .map(|s| Section { section: s.section.as_str().into(), present: s.present, bytes: s.bytes })
+                .map(|s| Section {
+                    section: s.section.as_str().into(),
+                    present: s.present,
+                    bytes: s.bytes,
+                })
                 .collect(),
             warnings: p.warnings,
         }
@@ -173,7 +177,12 @@ pub struct FirstRun {
 
 impl FirstRun {
     /// `language` = ajuste actual del núcleo (`None` = el del sistema).
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn FirstRunActions>, language: Option<String>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        actions: Box<dyn FirstRunActions>,
+        language: Option<String>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
@@ -281,7 +290,10 @@ impl FirstRun {
                 }
                 // Si solo está .minecraft, se marca (Flutter empieza con
                 // Roxy marcado y .minecraft no).
-                let wants_mc = self.ui.upgrade().is_some_and(|u| u.global::<FirstRunState>().get_minecraft_selected());
+                let wants_mc = self
+                    .ui
+                    .upgrade()
+                    .is_some_and(|u| u.global::<FirstRunState>().get_minecraft_selected());
                 if minecraft && wants_mc {
                     self.actions.plan_minecraft();
                 }
@@ -353,7 +365,9 @@ impl FirstRun {
 
     /// Progreso de la importación (etapa `import`).
     pub fn on_event(&self, e: &Event) {
-        if let Event::Progress { stage, done, total, .. } = e
+        if let Event::Progress {
+            stage, done, total, ..
+        } = e
             && stage == "import"
             && self.phase.get() == 1
         {
@@ -408,9 +422,12 @@ impl FirstRun {
                 st.set_roxy_plan_state(LoadState::Failed);
             }
             Some(Ok(p)) => {
-                let todo: Vec<&Planned> = p.instances.iter().filter(|i| i.skipped.is_none()).collect();
+                let todo: Vec<&Planned> =
+                    p.instances.iter().filter(|i| i.skipped.is_none()).collect();
                 st.set_roxy_count(todo.len() as i32);
-                st.set_roxy_size(i18n::format_bytes(&lang, todo.iter().map(|i| i.bytes).sum()).into());
+                st.set_roxy_size(
+                    i18n::format_bytes(&lang, todo.iter().map(|i| i.bytes).sum()).into(),
+                );
                 st.set_roxy_shared(i18n::format_bytes(&lang, p.shared_bytes).into());
                 let rows: Vec<RoxyRow> = p
                     .instances
@@ -451,7 +468,9 @@ impl FirstRun {
                     .iter()
                     .filter(|s| s.present)
                     .map(|s| {
-                        let name = section_key(&s.section).map(|k| i18n::text(&lang, k)).unwrap_or_else(|| s.section.clone());
+                        let name = section_key(&s.section)
+                            .map(|k| i18n::text(&lang, k))
+                            .unwrap_or_else(|| s.section.clone());
                         format!("{name} · {}", i18n::format_bytes(&lang, s.bytes))
                     })
                     .collect();
@@ -464,7 +483,11 @@ impl FirstRun {
 }
 
 fn strings(list: &[String]) -> ModelRc<slint::SharedString> {
-    ModelRc::new(VecModel::from(list.iter().map(|s| s.as_str().into()).collect::<Vec<slint::SharedString>>()))
+    ModelRc::new(VecModel::from(
+        list.iter()
+            .map(|s| s.as_str().into())
+            .collect::<Vec<slint::SharedString>>(),
+    ))
 }
 
 /// El asistente contra el núcleo (sustituye a `api/import.rs`).
@@ -478,10 +501,15 @@ impl FirstRunActions for CoreFirstRun {
         self.backend.rt.spawn(async move {
             let roxy = lcore::import::roxy::default_source_root();
             let mc = lcore::import::minecraft::default_source_root();
-            let roxy_ok = tokio::fs::metadata(roxy.join("game").join("accounts")).await.is_ok_and(|m| m.is_dir());
+            let roxy_ok = tokio::fs::metadata(roxy.join("game").join("accounts"))
+                .await
+                .is_ok_and(|m| m.is_dir());
             let mut mc_ok = false;
             for marker in ["versions", "launcher_profiles.json", "saves"] {
-                if tokio::fs::try_exists(mc.join(marker)).await.unwrap_or(false) {
+                if tokio::fs::try_exists(mc.join(marker))
+                    .await
+                    .unwrap_or(false)
+                {
                     mc_ok = true;
                     break;
                 }
@@ -497,8 +525,15 @@ impl FirstRunActions for CoreFirstRun {
     fn plan_roxy(&self) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let opts = lcore::import::RoxyImportOptions { dry_run: true, ..Default::default() };
-            let r = core.plan_roxy_import(&opts).await.map(RoxyPlan::from).map_err(|e| Failure::new(&lang, &e));
+            let opts = lcore::import::RoxyImportOptions {
+                dry_run: true,
+                ..Default::default()
+            };
+            let r = core
+                .plan_roxy_import(&opts)
+                .await
+                .map(RoxyPlan::from)
+                .map_err(|e| Failure::new(&lang, &e));
             post(move |f| f.roxy_plan(r));
         });
     }
@@ -506,9 +541,15 @@ impl FirstRunActions for CoreFirstRun {
     fn plan_minecraft(&self) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let mut opts = lcore::import::DotMinecraftImport::new(lcore::import::minecraft::default_source_root());
+            let mut opts = lcore::import::DotMinecraftImport::new(
+                lcore::import::minecraft::default_source_root(),
+            );
             opts.dry_run = true;
-            let r = core.import_dot_minecraft(&opts).await.map(|r| MinecraftPlan::from(r.plan)).map_err(|e| Failure::new(&lang, &e));
+            let r = core
+                .import_dot_minecraft(&opts)
+                .await
+                .map(|r| MinecraftPlan::from(r.plan))
+                .map_err(|e| Failure::new(&lang, &e));
             post(move |f| f.minecraft_plan(r));
         });
     }
@@ -520,7 +561,10 @@ impl FirstRunActions for CoreFirstRun {
             let mut error = None;
             if roxy {
                 post(|f| f.importing("roxy"));
-                let opts = lcore::import::RoxyImportOptions { dry_run: false, ..Default::default() };
+                let opts = lcore::import::RoxyImportOptions {
+                    dry_run: false,
+                    ..Default::default()
+                };
                 match core.import_roxy(&opts).await {
                     Ok(r) => count += r.imported.len() as u32,
                     Err(e) => error = error.or(Some(Failure::new(&lang, &e))),
@@ -528,7 +572,9 @@ impl FirstRunActions for CoreFirstRun {
             }
             if minecraft {
                 post(|f| f.importing("minecraft"));
-                let opts = lcore::import::DotMinecraftImport::new(lcore::import::minecraft::default_source_root());
+                let opts = lcore::import::DotMinecraftImport::new(
+                    lcore::import::minecraft::default_source_root(),
+                );
                 match core.import_dot_minecraft(&opts).await {
                     Ok(r) => count += u32::from(r.imported.is_some()),
                     Err(e) => error = error.or(Some(Failure::new(&lang, &e))),
@@ -567,8 +613,14 @@ mod tests {
     fn asistente_solo_la_primera_vez() {
         let mut p = UiPrefs::default();
         assert!(needs_first_run(&p, false, false));
-        assert!(!needs_first_run(&p, true, false), "con instancias, sin marca: no");
-        assert!(!needs_first_run(&p, false, true), "con cuentas, sin marca: no");
+        assert!(
+            !needs_first_run(&p, true, false),
+            "con instancias, sin marca: no"
+        );
+        assert!(
+            !needs_first_run(&p, false, true),
+            "con cuentas, sin marca: no"
+        );
         p.first_run_done = Some(false);
         assert!(needs_first_run(&p, true, true), "pendiente a mano: sí");
         p.first_run_done = Some(true);

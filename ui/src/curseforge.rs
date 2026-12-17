@@ -48,7 +48,13 @@ pub struct Keys {
 impl Keys {
     /// Crea el controlador, lo registra para [`post`] y pregunta si hay clave.
     pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn KeyActions>) -> Rc<Self> {
-        let me = Rc::new(Self { ui: ui.as_weak(), shell, actions, has: Cell::new(None), listeners: RefCell::default() });
+        let me = Rc::new(Self {
+            ui: ui.as_weak(),
+            shell,
+            actions,
+            has: Cell::new(None),
+            listeners: RefCell::default(),
+        });
         KEYS.with(|k| *k.borrow_mut() = Some(me.clone()));
         let ck = ui.global::<CurseforgeKey>();
         let weak = Rc::downgrade(&me);
@@ -116,7 +122,8 @@ impl Keys {
     pub fn saved(&self, result: Result<(), Failure>) {
         match result {
             Ok(()) => {
-                self.shell.toast(&i18n::text(&self.shell.lang(), "cfKeySaved"), false);
+                self.shell
+                    .toast(&i18n::text(&self.shell.lang(), "cfKeySaved"), false);
                 self.state(true);
             }
             Err(f) => self.shell.toast(&f.message, true),
@@ -155,7 +162,10 @@ impl KeyActions for CoreKeys {
     fn set(&self, key: &str) {
         let (core, lang, key) = (self.backend.core.clone(), self.lang.clone(), key.to_owned());
         self.backend.rt.spawn(async move {
-            let r = core.set_curseforge_key(&key).await.map_err(|e| Failure::new(&lang, &e));
+            let r = core
+                .set_curseforge_key(&key)
+                .await
+                .map_err(|e| Failure::new(&lang, &e));
             post(move |k| k.saved(r));
         });
     }
@@ -163,7 +173,10 @@ impl KeyActions for CoreKeys {
     fn clear(&self) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let r = core.clear_curseforge_key().await.map_err(|e| Failure::new(&lang, &e));
+            let r = core
+                .clear_curseforge_key()
+                .await
+                .map_err(|e| Failure::new(&lang, &e));
             post(move |k| k.cleared(r));
         });
     }

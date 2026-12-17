@@ -38,15 +38,19 @@ fn wait(rt: &Rc<tokio::runtime::Runtime>, what: &str, cond: impl Fn() -> bool + 
     let ok = Rc::new(std::cell::Cell::new(false));
     let ok2 = ok.clone();
     let rt = rt.clone();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
-        rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
-        if cond() {
-            ok2.set(true);
-            let _ = slint::quit_event_loop();
-        } else if start.elapsed() > Duration::from_secs(30) {
-            let _ = slint::quit_event_loop();
-        }
-    });
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(10),
+        move || {
+            rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+            if cond() {
+                ok2.set(true);
+                let _ = slint::quit_event_loop();
+            } else if start.elapsed() > Duration::from_secs(30) {
+                let _ = slint::quit_event_loop();
+            }
+        },
+    );
     while !ok.get() && start.elapsed() <= Duration::from_secs(30) {
         slint::run_event_loop().unwrap();
     }
@@ -54,17 +58,30 @@ fn wait(rt: &Rc<tokio::runtime::Runtime>, what: &str, cond: impl Fn() -> bool + 
 }
 
 fn juego(game_id: u64, instance_id: &str) -> GameInfo {
-    GameInfo { game_id, instance_id: instance_id.into(), pid: None, started_at: 0 }
+    GameInfo {
+        game_id,
+        instance_id: instance_id.into(),
+        pid: None,
+        started_at: 0,
+    }
 }
 
 fn linea(game_id: u64, i: usize) -> Event {
-    Event::GameLog { game_id, stream: LogStream::Stdout, line: format!("[Render thread/INFO]: línea {i}") }
+    Event::GameLog {
+        game_id,
+        stream: LogStream::Stdout,
+        line: format!("[Render thread/INFO]: línea {i}"),
+    }
 }
 
 #[test]
 fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let ui = MainWindow::new().unwrap();
@@ -74,8 +91,14 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     let consola = Console::new(&ui, &detail);
 
     // Un runtime de un hilo que solo avanza dentro de `avanzar` y de `wait`.
-    let rt = Rc::new(tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap());
-    let avanzar = |ms: u64| rt.block_on(async { tokio::time::sleep(Duration::from_millis(ms)).await });
+    let rt = Rc::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+    );
+    let avanzar =
+        |ms: u64| rt.block_on(async { tokio::time::sleep(Duration::from_millis(ms)).await });
 
     let bus = EventBus::new();
     let vivas: Arc<Mutex<Vec<GameInfo>>> = Arc::default();
@@ -99,7 +122,11 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
 
     // B arranca con normalidad: el evento llega.
     *vivas.lock().unwrap() = vec![juego(2, "b")];
-    bus.emit(Event::GameStarted { game_id: 2, instance_id: "b".into(), pid: None });
+    bus.emit(Event::GameStarted {
+        game_id: 2,
+        instance_id: "b".into(),
+        pid: None,
+    });
     avanzar(50);
     let f = fase.clone();
     wait(&rt, "B arrancada", move || en_marcha(f("b")));
@@ -108,25 +135,45 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     // en el bus sin que el relé corra: se pierden `GameExited` de B,
     // `GameStarted` de A y las primeras líneas de A.
     *vivas.lock().unwrap() = vec![juego(1, "a")];
-    bus.emit(Event::GameExited { game_id: 2, instance_id: "b".into(), code: Some(0), seconds_played: 3 });
-    bus.emit(Event::GameStarted { game_id: 1, instance_id: "a".into(), pid: None });
+    bus.emit(Event::GameExited {
+        game_id: 2,
+        instance_id: "b".into(),
+        code: Some(0),
+        seconds_played: 3,
+    });
+    bus.emit(Event::GameStarted {
+        game_id: 1,
+        instance_id: "a".into(),
+        pid: None,
+    });
     for i in 0..2500 {
         bus.emit(linea(1, i));
     }
 
     let f = fase.clone();
-    wait(&rt, "la fase de A y de B vuelven a coincidir con el núcleo", move || en_marcha(f("a")) && f("b") == Phase::Idle);
+    wait(
+        &rt,
+        "la fase de A y de B vuelven a coincidir con el núcleo",
+        move || en_marcha(f("a")) && f("b") == Phase::Idle,
+    );
     // El desborde se llevó un `GameExited`: la lista se vuelve a leer.
     let n = recargas.clone();
-    wait(&rt, "recarga de la lista tras el desborde", move || n.load(Ordering::SeqCst) >= 1);
+    wait(&rt, "recarga de la lista tras el desborde", move || {
+        n.load(Ordering::SeqCst) >= 1
+    });
     let c = consola.clone();
-    wait(&rt, "la consola de A recibe sus líneas", move || c.buffer("a").is_some_and(|b| b.game == Some(1) && !b.is_empty()));
+    wait(&rt, "la consola de A recibe sus líneas", move || {
+        c.buffer("a")
+            .is_some_and(|b| b.game == Some(1) && !b.is_empty())
+    });
 
     // Y lo que llega después del resync se ve en la consola de la instancia.
     bus.emit(linea(1, 9999));
     let c = consola.clone();
     wait(&rt, "línea posterior al resync", move || {
-        c.buffer("a").is_some_and(|b| (0..b.len()).any(|i| b.get(i).is_some_and(|e| e.text.ends_with("línea 9999"))))
+        c.buffer("a").is_some_and(|b| {
+            (0..b.len()).any(|i| b.get(i).is_some_and(|e| e.text.ends_with("línea 9999")))
+        })
     });
 
     // Un lote pendiente de una partida cuyo `GameStarted` se perdió no se
@@ -134,17 +181,32 @@ fn tras_perder_eventos_la_ui_vuelve_a_coincidir_con_el_nucleo() {
     let antes = recargas.load(Ordering::SeqCst);
     *vivas.lock().unwrap() = vec![juego(1, "a"), juego(3, "c")];
     for i in 0..10 {
-        bus.emit(Event::GameLog { game_id: 3, stream: LogStream::Stdout, line: format!("[Render thread/INFO]: previa {i}") });
+        bus.emit(Event::GameLog {
+            game_id: 3,
+            stream: LogStream::Stdout,
+            line: format!("[Render thread/INFO]: previa {i}"),
+        });
     }
     avanzar(1); // el relé los recibe y los deja en el lote, sin vaciarlo todavía
     for i in 0..2500 {
         bus.emit(linea(1, 20_000 + i));
     }
     let f = fase.clone();
-    wait(&rt, "C en marcha tras el segundo desborde", move || en_marcha(f("c")));
-    let c = consola.clone();
-    wait(&rt, "las líneas previas de C llegan a su consola", move || {
-        c.buffer("c").is_some_and(|b| (0..b.len()).any(|i| b.get(i).is_some_and(|e| e.text.ends_with("previa 0"))))
+    wait(&rt, "C en marcha tras el segundo desborde", move || {
+        en_marcha(f("c"))
     });
-    assert!(recargas.load(Ordering::SeqCst) > antes, "el segundo desborde también recarga la lista");
+    let c = consola.clone();
+    wait(
+        &rt,
+        "las líneas previas de C llegan a su consola",
+        move || {
+            c.buffer("c").is_some_and(|b| {
+                (0..b.len()).any(|i| b.get(i).is_some_and(|e| e.text.ends_with("previa 0")))
+            })
+        },
+    );
+    assert!(
+        recargas.load(Ordering::SeqCst) > antes,
+        "el segundo desborde también recarga la lista"
+    );
 }

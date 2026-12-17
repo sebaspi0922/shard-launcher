@@ -5,7 +5,9 @@
 /// Clave del ARB para un `kind` y una causa de `lcore::Error`: la de la
 /// causa si tiene una propia; si no, la del `kind`.
 pub fn key(kind: &str, cause: Option<&str>) -> &'static str {
-    cause.and_then(|c| cause_key(kind, c)).unwrap_or_else(|| kind_key(kind))
+    cause
+        .and_then(|c| cause_key(kind, c))
+        .unwrap_or_else(|| kind_key(kind))
 }
 
 fn cause_key(kind: &str, cause: &str) -> Option<&'static str> {
@@ -65,7 +67,10 @@ fn kind_key(kind: &str) -> &'static str {
 /// (texto, detalle) de un error del núcleo. El detalle lleva la cadena
 /// completa (`Error::detail`), con el texto del sistema («os error N»).
 pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
-    (crate::i18n::text(lang, key(e.kind(), e.cause())), tech(e.kind(), e.cause(), &e.detail()))
+    (
+        crate::i18n::text(lang, key(e.kind(), e.cause())),
+        tech(e.kind(), e.cause(), &e.detail()),
+    )
 }
 
 /// Detalle para depurar: «kind/causa: cadena técnica» (o «kind: …»).
@@ -90,7 +95,12 @@ pub struct Failure {
 impl Failure {
     pub fn new(lang: &str, e: &lcore::Error) -> Self {
         let (message, detail) = describe(lang, e);
-        Self { kind: e.kind().to_owned(), cause: e.cause().map(str::to_owned), message, detail }
+        Self {
+            kind: e.kind().to_owned(),
+            cause: e.cause().map(str::to_owned),
+            message,
+            detail,
+        }
     }
 
     /// Lo que ven Inicio y Ajustes sin núcleo: el error real de `Core::open`
@@ -112,7 +122,10 @@ mod tests {
     fn el_detalle_conserva_el_error_del_sistema() {
         // Por ErrorKind y no por código: el 13 no es «permiso» en Windows.
         let source = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "texto del sistema");
-        let e = lcore::Error::Io { path: "/datos/x".into(), source };
+        let e = lcore::Error::Io {
+            path: "/datos/x".into(),
+            source,
+        };
         let (_, detail) = super::describe("en", &e);
         assert!(detail.starts_with("io/permission_denied: "), "{detail}");
         assert!(detail.contains("/datos/x"), "{detail}");
@@ -122,13 +135,36 @@ mod tests {
     #[test]
     fn todas_las_claves_existen_en_los_arb() {
         let kinds = [
-            "auth_declined", "auth_device_code_expired", "auth_session_expired", "auth_invalid_offline_name", "auth_msa",
-            "auth_missing_client_id", "auth_app_not_approved", "auth_not_entitled", "auth_no_profile", "auth_xbox",
-            "network", "offline", "java_required", "game_already_running", "instance_running", "instance_not_found", "account_not_found",
+            "auth_declined",
+            "auth_device_code_expired",
+            "auth_session_expired",
+            "auth_invalid_offline_name",
+            "auth_msa",
+            "auth_missing_client_id",
+            "auth_app_not_approved",
+            "auth_not_entitled",
+            "auth_no_profile",
+            "auth_xbox",
+            "network",
+            "offline",
+            "java_required",
+            "game_already_running",
+            "instance_running",
+            "instance_not_found",
+            "account_not_found",
             "instance_id_case_conflict",
-            "version_not_found", "hash_mismatch", "io", "invalid_input", "curseforge_key_missing", "secrets",
-            "update_rejected", "signature_invalid", "horizon_incompatible", "horizon_prepare_failed",
-            "microsoft_required", "otro",
+            "version_not_found",
+            "hash_mismatch",
+            "io",
+            "invalid_input",
+            "curseforge_key_missing",
+            "secrets",
+            "update_rejected",
+            "signature_invalid",
+            "horizon_incompatible",
+            "horizon_prepare_failed",
+            "microsoft_required",
+            "otro",
         ];
         for lang in ["es", "en"] {
             for k in kinds {
@@ -149,11 +185,17 @@ mod tests {
             AuthError::MissingClientId,
             AuthError::DeviceCodeExpired,
             AuthError::DeviceCodeDeclined,
-            AuthError::Msa { code: "c".into(), description: "d".into() },
+            AuthError::Msa {
+                code: "c".into(),
+                description: "d".into(),
+            },
             AuthError::SessionExpired,
             AuthError::LegacyMsaSession,
             AuthError::InvalidCredentials,
-            AuthError::Xbox { xerr: 1, message: "m".into() },
+            AuthError::Xbox {
+                xerr: 1,
+                message: "m".into(),
+            },
             AuthError::AppNotApproved,
             AuthError::NotEntitled,
             AuthError::NoProfile,
@@ -161,24 +203,46 @@ mod tests {
             AuthError::InvalidOfflineName("x".into()),
             AuthError::OfflineAccount,
             AuthError::MicrosoftRequired,
-            AuthError::Unexpected { service: "s", detail: "d".into() },
+            AuthError::Unexpected {
+                service: "s",
+                detail: "d".into(),
+            },
         ];
         let mut v: Vec<Error> = auth.into_iter().map(Error::Auth).collect();
         v.extend([
-            Error::Io { path: "/x".into(), source: std::io::Error::other("e") },
-            Error::Json { context: "x.json".into(), source: json },
-            Error::HttpStatus { status: 500, url: "u".into() },
+            Error::Io {
+                path: "/x".into(),
+                source: std::io::Error::other("e"),
+            },
+            Error::Json {
+                context: "x.json".into(),
+                source: json,
+            },
+            Error::HttpStatus {
+                status: 500,
+                url: "u".into(),
+            },
             Error::Offline { url: "u".into() },
             Error::InvalidPath("p".into()),
             Error::Secrets("s".into()),
-            Error::HashMismatch { url: "u".into(), expected: "a".into(), actual: "b".into() },
+            Error::HashMismatch {
+                url: "u".into(),
+                expected: "a".into(),
+                actual: "b".into(),
+            },
             Error::VersionNotFound("1".into()),
             Error::JavaRequired { major: 21 },
             Error::GameAlreadyRunning,
             Error::InstanceRunning("a".into()),
             Error::InstanceNotFound("a".into()),
-            Error::AmbiguousInstance { query: "q".into(), candidates: vec!["a".into(), "b".into()] },
-            Error::InstanceIdCaseConflict { id: "a".into(), existing: "A".into() },
+            Error::AmbiguousInstance {
+                query: "q".into(),
+                candidates: vec!["a".into(), "b".into()],
+            },
+            Error::InstanceIdCaseConflict {
+                id: "a".into(),
+                existing: "A".into(),
+            },
             Error::AccountNotFound("a".into()),
             Error::CurseForgeKeyMissing,
             Error::UpdateRejected("r".into()),
@@ -195,19 +259,46 @@ mod tests {
     #[allow(dead_code)]
     fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         match e {
-            Error::Io { .. } | Error::Json { .. } | Error::Network(_) | Error::HttpStatus { .. } | Error::Offline { .. } => {}
-            Error::InvalidPath(_) | Error::Secrets(_) | Error::Auth(_) | Error::HashMismatch { .. } => {}
-            Error::VersionNotFound(_) | Error::JavaRequired { .. } | Error::GameAlreadyRunning | Error::InstanceRunning(_) => {}
-            Error::InstanceNotFound(_) | Error::AmbiguousInstance { .. } | Error::AccountNotFound(_) => {}
+            Error::Io { .. }
+            | Error::Json { .. }
+            | Error::Network(_)
+            | Error::HttpStatus { .. }
+            | Error::Offline { .. } => {}
+            Error::InvalidPath(_)
+            | Error::Secrets(_)
+            | Error::Auth(_)
+            | Error::HashMismatch { .. } => {}
+            Error::VersionNotFound(_)
+            | Error::JavaRequired { .. }
+            | Error::GameAlreadyRunning
+            | Error::InstanceRunning(_) => {}
+            Error::InstanceNotFound(_)
+            | Error::AmbiguousInstance { .. }
+            | Error::AccountNotFound(_) => {}
             Error::InstanceIdCaseConflict { .. } => {}
-            Error::CurseForgeKeyMissing | Error::UpdateRejected(_) | Error::InvalidInput(_) | Error::SignatureInvalid { .. } => {}
+            Error::CurseForgeKeyMissing
+            | Error::UpdateRejected(_)
+            | Error::InvalidInput(_)
+            | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
         }
         match a {
-            AuthError::MissingClientId | AuthError::DeviceCodeExpired | AuthError::DeviceCodeDeclined | AuthError::Msa { .. } => {}
-            AuthError::SessionExpired | AuthError::LegacyMsaSession | AuthError::InvalidCredentials | AuthError::Xbox { .. } => {}
-            AuthError::AppNotApproved | AuthError::NotEntitled | AuthError::NoProfile | AuthError::RefreshTokenMissing => {}
-            AuthError::InvalidOfflineName(_) | AuthError::OfflineAccount | AuthError::MicrosoftRequired | AuthError::Unexpected { .. } => {}
+            AuthError::MissingClientId
+            | AuthError::DeviceCodeExpired
+            | AuthError::DeviceCodeDeclined
+            | AuthError::Msa { .. } => {}
+            AuthError::SessionExpired
+            | AuthError::LegacyMsaSession
+            | AuthError::InvalidCredentials
+            | AuthError::Xbox { .. } => {}
+            AuthError::AppNotApproved
+            | AuthError::NotEntitled
+            | AuthError::NoProfile
+            | AuthError::RefreshTokenMissing => {}
+            AuthError::InvalidOfflineName(_)
+            | AuthError::OfflineAccount
+            | AuthError::MicrosoftRequired
+            | AuthError::Unexpected { .. } => {}
         }
     }
 
@@ -216,7 +307,10 @@ mod tests {
     #[test]
     fn ningun_error_del_nucleo_cae_en_el_texto_generico() {
         let generico = |lang| crate::i18n::text(lang, "errGeneric");
-        let mut kinds: Vec<(String, Option<&'static str>)> = muestras().iter().map(|e| (e.kind().to_owned(), e.cause())).collect();
+        let mut kinds: Vec<(String, Option<&'static str>)> = muestras()
+            .iter()
+            .map(|e| (e.kind().to_owned(), e.cause()))
+            .collect();
         kinds.push(("network".into(), None));
         assert!(kinds.len() > 30, "{}", kinds.len());
         let mut errs = vec![];
@@ -230,7 +324,11 @@ mod tests {
             }
         }
         errs.dedup();
-        assert!(errs.is_empty(), "errores sin texto propio:\n{}", errs.join("\n"));
+        assert!(
+            errs.is_empty(),
+            "errores sin texto propio:\n{}",
+            errs.join("\n")
+        );
     }
 
     /// (kind, causa) → clave específica; las causas salen de `Error::cause`.
@@ -271,18 +369,32 @@ mod tests {
         assert_eq!(super::key("io", Some("dns")), "errIo");
         // `not_found` de HTTP no es el de disco.
         assert_eq!(super::key("http_status", Some("not_found")), "errNetwork");
-        assert_eq!(super::key("java_required", Some("timeout")), "errJavaRequired");
+        assert_eq!(
+            super::key("java_required", Some("timeout")),
+            "errJavaRequired"
+        );
     }
 
     #[test]
     fn failure_conserva_la_causa_y_el_detalle_lleva_la_url() {
-        let e = lcore::Error::HttpStatus { status: 503, url: "https://meta.example/v1/x.json?q=1".into() };
+        let e = lcore::Error::HttpStatus {
+            status: 503,
+            url: "https://meta.example/v1/x.json?q=1".into(),
+        };
         let f = super::Failure::new("es", &e);
         assert_eq!(f.kind, "http_status");
         assert_eq!(f.cause.as_deref(), Some("server_error"));
         assert_eq!(f.message, crate::i18n::text("es", "errHttpServer"));
-        assert!(f.detail.starts_with("http_status/server_error: "), "{}", f.detail);
-        assert!(f.detail.contains("https://meta.example/v1/x.json?q=1"), "{}", f.detail);
+        assert!(
+            f.detail.starts_with("http_status/server_error: "),
+            "{}",
+            f.detail
+        );
+        assert!(
+            f.detail.contains("https://meta.example/v1/x.json?q=1"),
+            "{}",
+            f.detail
+        );
         // Sin causa, el detalle es «kind: …».
         let f = super::Failure::new("en", &lcore::Error::VersionNotFound("9.9".into()));
         assert_eq!(f.cause, None);

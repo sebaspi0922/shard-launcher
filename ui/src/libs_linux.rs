@@ -10,8 +10,14 @@
 pub const SALIDA: i32 = 3;
 
 /// Sonames que abre winit 0.30 en X11 (x11-dl y xkbcommon-dl).
-pub const X11: [&str; 6] =
-    ["libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXi.so.6", "libxkbcommon.so.0", "libxkbcommon-x11.so.0"];
+pub const X11: [&str; 6] = [
+    "libX11.so.6",
+    "libX11-xcb.so.1",
+    "libXcursor.so.1",
+    "libXi.so.6",
+    "libxkbcommon.so.0",
+    "libxkbcommon-x11.so.0",
+];
 /// Sonames que abre winit 0.30 en Wayland (wayland-sys y xkbcommon-dl).
 pub const WAYLAND: [&str; 2] = ["libwayland-client.so.0", "libxkbcommon.so.0"];
 
@@ -38,7 +44,10 @@ pub enum Diagnostico {
     /// Wayland sin libwayland-client pero con X11 completo: abrir con X11.
     ForzarX11,
     SinSesion,
-    Faltan { sesion: Sesion, faltan: Vec<&'static str> },
+    Faltan {
+        sesion: Sesion,
+        faltan: Vec<&'static str>,
+    },
 }
 
 /// Sesión con la regla de winit: WAYLAND_DISPLAY o WAYLAND_SOCKET no vacías
@@ -60,7 +69,10 @@ fn usa_winit(slint_backend: Option<String>) -> bool {
     let Some(b) = slint_backend else { return true };
     let b = b.to_ascii_lowercase();
     let backend = b.split_once('-').map_or(b.as_str(), |(b, _)| b);
-    matches!(backend, "" | "winit" | "gl" | "femtovg" | "skia" | "sw" | "software" | "vello")
+    matches!(
+        backend,
+        "" | "winit" | "gl" | "femtovg" | "skia" | "sw" | "software" | "vello"
+    )
 }
 
 fn faltan(sonames: &[&'static str], sonda: &impl Fn(&str) -> bool) -> Vec<&'static str> {
@@ -68,7 +80,10 @@ fn faltan(sonames: &[&'static str], sonda: &impl Fn(&str) -> bool) -> Vec<&'stat
 }
 
 /// Qué hacer antes de `select()`.
-pub fn diagnosticar(var: impl Fn(&str) -> Option<String>, sonda: impl Fn(&str) -> bool) -> Diagnostico {
+pub fn diagnosticar(
+    var: impl Fn(&str) -> Option<String>,
+    sonda: impl Fn(&str) -> bool,
+) -> Diagnostico {
     if !usa_winit(var("SLINT_BACKEND")) {
         return Diagnostico::Ok;
     }
@@ -85,7 +100,14 @@ pub fn diagnosticar(var: impl Fn(&str) -> Option<String>, sonda: impl Fn(&str) -
             (Sesion::Wayland, f)
         }
     };
-    if f.is_empty() { Diagnostico::Ok } else { Diagnostico::Faltan { sesion: s, faltan: f } }
+    if f.is_empty() {
+        Diagnostico::Ok
+    } else {
+        Diagnostico::Faltan {
+            sesion: s,
+            faltan: f,
+        }
+    }
 }
 
 /// Red de seguridad: errores conocidos de winit al crear el bucle o la ventana.
@@ -93,11 +115,17 @@ pub fn diagnosticar_error(error: &str, sonda: impl Fn(&str) -> bool) -> Option<D
     if error.contains("neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set") {
         Some(Diagnostico::SinSesion)
     } else if error.contains("wayland library could not be loaded") {
-        Some(Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: vec!["libwayland-client.so.0"] })
+        Some(Diagnostico::Faltan {
+            sesion: Sesion::Wayland,
+            faltan: vec!["libwayland-client.so.0"],
+        })
     } else if error.contains("Failed to load one of xlib's shared libraries") {
         // winit no dice cuál: se vuelve a sondear.
         let f = faltan(&X11, &sonda);
-        (!f.is_empty()).then_some(Diagnostico::Faltan { sesion: Sesion::X11, faltan: f })
+        (!f.is_empty()).then_some(Diagnostico::Faltan {
+            sesion: Sesion::X11,
+            faltan: f,
+        })
     } else {
         None
     }
@@ -129,12 +157,42 @@ pub fn distro(os_release: &str) -> Distro {
 /// soname → paquete en Debian/Ubuntu, Fedora, Arch y openSUSE.
 const PAQUETES: [(&str, [&str; 4]); 7] = [
     ("libX11.so.6", ["libx11-6", "libX11", "libx11", "libX11-6"]),
-    ("libX11-xcb.so.1", ["libx11-xcb1", "libX11-xcb", "libx11", "libX11-xcb1"]),
-    ("libXcursor.so.1", ["libxcursor1", "libXcursor", "libxcursor", "libXcursor1"]),
+    (
+        "libX11-xcb.so.1",
+        ["libx11-xcb1", "libX11-xcb", "libx11", "libX11-xcb1"],
+    ),
+    (
+        "libXcursor.so.1",
+        ["libxcursor1", "libXcursor", "libxcursor", "libXcursor1"],
+    ),
     ("libXi.so.6", ["libxi6", "libXi", "libxi", "libXi6"]),
-    ("libxkbcommon.so.0", ["libxkbcommon0", "libxkbcommon", "libxkbcommon", "libxkbcommon0"]),
-    ("libxkbcommon-x11.so.0", ["libxkbcommon-x11-0", "libxkbcommon-x11", "libxkbcommon-x11", "libxkbcommon-x11-0"]),
-    ("libwayland-client.so.0", ["libwayland-client0", "libwayland-client", "wayland", "libwayland-client0"]),
+    (
+        "libxkbcommon.so.0",
+        [
+            "libxkbcommon0",
+            "libxkbcommon",
+            "libxkbcommon",
+            "libxkbcommon0",
+        ],
+    ),
+    (
+        "libxkbcommon-x11.so.0",
+        [
+            "libxkbcommon-x11-0",
+            "libxkbcommon-x11",
+            "libxkbcommon-x11",
+            "libxkbcommon-x11-0",
+        ],
+    ),
+    (
+        "libwayland-client.so.0",
+        [
+            "libwayland-client0",
+            "libwayland-client",
+            "wayland",
+            "libwayland-client0",
+        ],
+    ),
 ];
 
 /// Orden de instalación (`sudo apt install a b`) en una distro conocida.
@@ -158,32 +216,66 @@ fn orden(faltan: &[&str], d: Distro) -> String {
 
 /// Texto para cuando faltan bibliotecas. `en`: inglés; `cli`: cómo abrir el
 /// modo consola (`Shard.AppImage --cli` o `shard`).
-pub fn mensaje_faltan(sesion: Sesion, faltan: &[&str], distro: Distro, en: bool, cli: &str) -> String {
-    let s = if sesion == Sesion::Wayland { "Wayland" } else { "X11" };
+pub fn mensaje_faltan(
+    sesion: Sesion,
+    faltan: &[&str],
+    distro: Distro,
+    en: bool,
+    cli: &str,
+) -> String {
+    let s = if sesion == Sesion::Wayland {
+        "Wayland"
+    } else {
+        "X11"
+    };
     let lista = faltan.join(", ");
     let como = match distro {
         Distro::Desconocida => {
-            let todas = [("Debian/Ubuntu", Distro::Debian), ("Fedora", Distro::Fedora), ("Arch", Distro::Arch)]
-                .map(|(n, d)| format!("  {n}: {}", orden(faltan, d)))
-                .join("\n");
-            let intro = if en { "Install them with your distribution's package manager:" } else { "Instálalas con el gestor de paquetes de tu distribución:" };
+            let todas = [
+                ("Debian/Ubuntu", Distro::Debian),
+                ("Fedora", Distro::Fedora),
+                ("Arch", Distro::Arch),
+            ]
+            .map(|(n, d)| format!("  {n}: {}", orden(faltan, d)))
+            .join("\n");
+            let intro = if en {
+                "Install them with your distribution's package manager:"
+            } else {
+                "Instálalas con el gestor de paquetes de tu distribución:"
+            };
             format!("{intro}\n{todas}")
         }
-        d => format!("{}\n  {}", if en { "Install them with:" } else { "Instálalas con:" }, orden(faltan, d)),
+        d => format!(
+            "{}\n  {}",
+            if en {
+                "Install them with:"
+            } else {
+                "Instálalas con:"
+            },
+            orden(faltan, d)
+        ),
     };
     if en {
-        format!("Shard can't open its window: missing system libraries for {s}: {lista}.\n\n{como}\n\nConsole mode works without them: {cli}")
+        format!(
+            "Shard can't open its window: missing system libraries for {s}: {lista}.\n\n{como}\n\nConsole mode works without them: {cli}"
+        )
     } else {
-        format!("Shard no puede abrir la ventana: faltan bibliotecas del sistema para {s}: {lista}.\n\n{como}\n\nEl modo consola funciona sin ellas: {cli}")
+        format!(
+            "Shard no puede abrir la ventana: faltan bibliotecas del sistema para {s}: {lista}.\n\n{como}\n\nEl modo consola funciona sin ellas: {cli}"
+        )
     }
 }
 
 /// Texto para cuando no hay sesión gráfica.
 pub fn mensaje_sin_sesion(en: bool, cli: &str) -> String {
     if en {
-        format!("No graphical session (DISPLAY and WAYLAND_DISPLAY are empty): open Shard from your desktop or use console mode: {cli}")
+        format!(
+            "No graphical session (DISPLAY and WAYLAND_DISPLAY are empty): open Shard from your desktop or use console mode: {cli}"
+        )
     } else {
-        format!("No hay sesión gráfica (DISPLAY y WAYLAND_DISPLAY vacías): abre Shard desde el escritorio o usa el modo consola: {cli}")
+        format!(
+            "No hay sesión gráfica (DISPLAY y WAYLAND_DISPLAY vacías): abre Shard desde el escritorio o usa el modo consola: {cli}"
+        )
     }
 }
 
@@ -191,7 +283,13 @@ pub fn mensaje_sin_sesion(en: bool, cli: &str) -> String {
 /// carpeta: `--cli` desde el AppImage (variable APPIMAGE del runtime, ya
 /// absoluta) o el binario `shard` de al lado (tar.gz), si existe.
 pub fn cli(appimage: Option<&str>, junto: Option<&std::path::Path>) -> String {
-    let citar = |s: String| if s.contains(' ') { format!("\"{s}\"") } else { s };
+    let citar = |s: String| {
+        if s.contains(' ') {
+            format!("\"{s}\"")
+        } else {
+            s
+        }
+    };
     match appimage.filter(|a| !a.is_empty()) {
         Some(a) => format!("{} --cli", citar(a.to_owned())),
         None => match junto {
@@ -209,7 +307,9 @@ fn shard_junto() -> Option<std::path::PathBuf> {
 
 /// ¿Se puede abrir `soname` con dlopen, como lo hará winit?
 pub fn sonda(soname: &str) -> bool {
-    let Ok(c) = std::ffi::CString::new(soname) else { return false };
+    let Ok(c) = std::ffi::CString::new(soname) else {
+        return false;
+    };
     // SAFETY: `c` es una cadena C válida; el handle se cierra enseguida y no
     // se usa ningún símbolo.
     unsafe {
@@ -239,7 +339,10 @@ pub fn bucle_x11() -> slint::winit_030::EventLoopBuilder {
 /// y sale con [`SALIDA`].
 pub fn avisar_y_salir(d: &Diagnostico) -> ! {
     let en = crate::i18n::resolve(None, crate::i18n::system_locale().as_deref()) == "en";
-    let cli = cli(std::env::var("APPIMAGE").ok().as_deref(), shard_junto().as_deref());
+    let cli = cli(
+        std::env::var("APPIMAGE").ok().as_deref(),
+        shard_junto().as_deref(),
+    );
     match d {
         Diagnostico::Faltan { sesion, faltan } => {
             let os = std::fs::read_to_string("/etc/os-release")
@@ -263,13 +366,30 @@ fn dialogo(msg: &str) {
     use std::time::{Duration, Instant};
     let text = format!("--text={msg}");
     let programas: [(&str, Vec<&str>); 4] = [
-        ("zenity", vec!["--error", "--no-wrap", "--no-markup", "--title=Shard", &text]),
+        (
+            "zenity",
+            vec![
+                "--error",
+                "--no-wrap",
+                "--no-markup",
+                "--title=Shard",
+                &text,
+            ],
+        ),
         ("kdialog", vec!["--title", "Shard", "--error", msg]),
-        ("notify-send", vec!["-u", "critical", "-a", "Shard", "Shard", msg]),
+        (
+            "notify-send",
+            vec!["-u", "critical", "-a", "Shard", "Shard", msg],
+        ),
         ("xmessage", vec!["-center", msg]),
     ];
     for (programa, args) in programas {
-        let hijo = Command::new(programa).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let hijo = Command::new(programa)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
         let Ok(mut hijo) = hijo else { continue };
         let tope = Instant::now() + Duration::from_secs(2);
         loop {
@@ -289,7 +409,10 @@ mod tests {
     use std::collections::HashMap;
 
     fn env(pares: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let m: HashMap<String, String> = pares.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let m: HashMap<String, String> = pares
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         move |k| m.get(k).cloned()
     }
 
@@ -299,19 +422,34 @@ mod tests {
 
     #[test]
     fn sesion_como_winit() {
-        assert_eq!(sesion(env(&[("WAYLAND_DISPLAY", "wayland-0"), ("DISPLAY", ":0")])), Sesion::Wayland);
+        assert_eq!(
+            sesion(env(&[("WAYLAND_DISPLAY", "wayland-0"), ("DISPLAY", ":0")])),
+            Sesion::Wayland
+        );
         assert_eq!(sesion(env(&[("WAYLAND_SOCKET", "5")])), Sesion::Wayland);
         // Vacías cuentan como no puestas.
-        assert_eq!(sesion(env(&[("WAYLAND_DISPLAY", ""), ("DISPLAY", ":0")])), Sesion::X11);
-        assert_eq!(sesion(env(&[("WAYLAND_DISPLAY", ""), ("WAYLAND_SOCKET", "3")])), Sesion::Wayland);
+        assert_eq!(
+            sesion(env(&[("WAYLAND_DISPLAY", ""), ("DISPLAY", ":0")])),
+            Sesion::X11
+        );
+        assert_eq!(
+            sesion(env(&[("WAYLAND_DISPLAY", ""), ("WAYLAND_SOCKET", "3")])),
+            Sesion::Wayland
+        );
         assert_eq!(sesion(env(&[("DISPLAY", "")])), Sesion::Ninguna);
         assert_eq!(sesion(env(&[])), Sesion::Ninguna);
     }
 
     #[test]
     fn todo_presente() {
-        assert_eq!(diagnosticar(env(&[("DISPLAY", ":0")]), |_| true), Diagnostico::Ok);
-        assert_eq!(diagnosticar(env(&[("WAYLAND_DISPLAY", "w")]), |_| true), Diagnostico::Ok);
+        assert_eq!(
+            diagnosticar(env(&[("DISPLAY", ":0")]), |_| true),
+            Diagnostico::Ok
+        );
+        assert_eq!(
+            diagnosticar(env(&[("WAYLAND_DISPLAY", "w")]), |_| true),
+            Diagnostico::Ok
+        );
     }
 
     #[test]
@@ -321,30 +459,60 @@ mod tests {
 
     #[test]
     fn faltan_en_x11_en_orden() {
-        let d = diagnosticar(env(&[("DISPLAY", ":0")]), sin(&["libXi.so.6", "libXcursor.so.1"]));
-        assert_eq!(d, Diagnostico::Faltan { sesion: Sesion::X11, faltan: vec!["libXcursor.so.1", "libXi.so.6"] });
+        let d = diagnosticar(
+            env(&[("DISPLAY", ":0")]),
+            sin(&["libXi.so.6", "libXcursor.so.1"]),
+        );
+        assert_eq!(
+            d,
+            Diagnostico::Faltan {
+                sesion: Sesion::X11,
+                faltan: vec!["libXcursor.so.1", "libXi.so.6"]
+            }
+        );
         let d = diagnosticar(env(&[("DISPLAY", ":0")]), sin(&["libxkbcommon-x11.so.0"]));
-        assert_eq!(d, Diagnostico::Faltan { sesion: Sesion::X11, faltan: vec!["libxkbcommon-x11.so.0"] });
+        assert_eq!(
+            d,
+            Diagnostico::Faltan {
+                sesion: Sesion::X11,
+                faltan: vec!["libxkbcommon-x11.so.0"]
+            }
+        );
     }
 
     #[test]
     fn wayland_sin_libwayland_usa_x11_si_esta_completo() {
         let vars = env(&[("WAYLAND_DISPLAY", "w"), ("DISPLAY", ":0")]);
-        assert_eq!(diagnosticar(&vars, sin(&["libwayland-client.so.0"])), Diagnostico::ForzarX11);
+        assert_eq!(
+            diagnosticar(&vars, sin(&["libwayland-client.so.0"])),
+            Diagnostico::ForzarX11
+        );
         // X11 incompleto: se nombra lo que falta para Wayland.
         assert_eq!(
             diagnosticar(&vars, sin(&["libwayland-client.so.0", "libXi.so.6"])),
-            Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: vec!["libwayland-client.so.0"] }
+            Diagnostico::Faltan {
+                sesion: Sesion::Wayland,
+                faltan: vec!["libwayland-client.so.0"]
+            }
         );
         // Sin DISPLAY no hay a dónde ir.
         assert_eq!(
-            diagnosticar(env(&[("WAYLAND_DISPLAY", "w")]), sin(&["libwayland-client.so.0"])),
-            Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: vec!["libwayland-client.so.0"] }
+            diagnosticar(
+                env(&[("WAYLAND_DISPLAY", "w")]),
+                sin(&["libwayland-client.so.0"])
+            ),
+            Diagnostico::Faltan {
+                sesion: Sesion::Wayland,
+                faltan: vec!["libwayland-client.so.0"]
+            }
         );
         // libxkbcommon la necesitan las dos: no se cambia de sesión.
         assert_eq!(
             diagnosticar(&vars, sin(&["libxkbcommon.so.0"])),
-            Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: vec!["libxkbcommon.so.0"] }
+            Diagnostico::Faltan {
+                sesion: Sesion::Wayland,
+                faltan: vec!["libxkbcommon.so.0"]
+            }
         );
     }
 
@@ -352,11 +520,26 @@ mod tests {
     fn slint_backend_ajeno_no_se_comprueba() {
         let nada = |_: &str| false;
         for b in ["testing", "qt", "linuxkms-software"] {
-            assert_eq!(diagnosticar(env(&[("SLINT_BACKEND", b)]), nada), Diagnostico::Ok, "{b}");
+            assert_eq!(
+                diagnosticar(env(&[("SLINT_BACKEND", b)]), nada),
+                Diagnostico::Ok,
+                "{b}"
+            );
         }
         // winit (o sus alias) sí.
-        for b in ["winit-software", "winit", "software", "femtovg", "", "Winit-Software"] {
-            assert_eq!(diagnosticar(env(&[("SLINT_BACKEND", b)]), nada), Diagnostico::SinSesion, "{b}");
+        for b in [
+            "winit-software",
+            "winit",
+            "software",
+            "femtovg",
+            "",
+            "Winit-Software",
+        ] {
+            assert_eq!(
+                diagnosticar(env(&[("SLINT_BACKEND", b)]), nada),
+                Diagnostico::SinSesion,
+                "{b}"
+            );
         }
     }
 
@@ -365,14 +548,24 @@ mod tests {
         let xlib = "Error initializing winit event loop: os error at …/mod.rs:788: Failed to load one of xlib's shared libraries";
         assert_eq!(
             diagnosticar_error(xlib, sin(&["libX11-xcb.so.1"])),
-            Some(Diagnostico::Faltan { sesion: Sesion::X11, faltan: vec!["libX11-xcb.so.1"] })
+            Some(Diagnostico::Faltan {
+                sesion: Sesion::X11,
+                faltan: vec!["libX11-xcb.so.1"]
+            })
         );
         let nada = "Error initializing winit event loop: os error at …/mod.rs:765: neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set.";
-        assert_eq!(diagnosticar_error(nada, |_| true), Some(Diagnostico::SinSesion));
-        let wl = "os error at …/wayland/event_loop/mod.rs:89: The wayland library could not be loaded";
+        assert_eq!(
+            diagnosticar_error(nada, |_| true),
+            Some(Diagnostico::SinSesion)
+        );
+        let wl =
+            "os error at …/wayland/event_loop/mod.rs:89: The wayland library could not be loaded";
         assert_eq!(
             diagnosticar_error(wl, |_| true),
-            Some(Diagnostico::Faltan { sesion: Sesion::Wayland, faltan: vec!["libwayland-client.so.0"] })
+            Some(Diagnostico::Faltan {
+                sesion: Sesion::Wayland,
+                faltan: vec!["libwayland-client.so.0"]
+            })
         );
         assert_eq!(diagnosticar_error("otra cosa", |_| false), None);
         // xlib falla pero la sonda no encuentra qué: no se inventa una lista.
@@ -381,14 +574,26 @@ mod tests {
 
     #[test]
     fn distro_por_os_release() {
-        assert_eq!(distro("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n"), Distro::Debian);
+        assert_eq!(
+            distro("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n"),
+            Distro::Debian
+        );
         assert_eq!(distro("ID=debian\n"), Distro::Debian);
-        assert_eq!(distro("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"), Distro::Debian);
+        assert_eq!(
+            distro("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"),
+            Distro::Debian
+        );
         assert_eq!(distro("ID=fedora\n"), Distro::Fedora);
-        assert_eq!(distro("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"), Distro::Fedora);
+        assert_eq!(
+            distro("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"),
+            Distro::Fedora
+        );
         assert_eq!(distro("ID=arch\n"), Distro::Arch);
         assert_eq!(distro("ID=endeavouros\nID_LIKE=arch\n"), Distro::Arch);
-        assert_eq!(distro("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n"), Distro::Suse);
+        assert_eq!(
+            distro("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n"),
+            Distro::Suse
+        );
         assert_eq!(distro("ID=nixos\n"), Distro::Desconocida);
         assert_eq!(distro(""), Distro::Desconocida);
     }
@@ -396,7 +601,13 @@ mod tests {
     #[test]
     fn mensaje_con_el_paquete_de_cada_distro() {
         let faltan = ["libXcursor.so.1", "libXi.so.6"];
-        let m = mensaje_faltan(Sesion::X11, &faltan, Distro::Debian, false, "Shard.AppImage --cli");
+        let m = mensaje_faltan(
+            Sesion::X11,
+            &faltan,
+            Distro::Debian,
+            false,
+            "Shard.AppImage --cli",
+        );
         assert!(m.contains("libXcursor.so.1, libXi.so.6"), "{m}");
         assert!(m.contains("sudo apt install libxcursor1 libxi6"), "{m}");
         assert!(m.contains("X11"), "{m}");
@@ -407,16 +618,37 @@ mod tests {
         let m = mensaje_faltan(Sesion::X11, &faltan, Distro::Suse, false, "shard");
         assert!(m.contains("sudo zypper install libXcursor1 libXi6"), "{m}");
         // Arch: libX11 y libX11-xcb vienen en el mismo paquete (sin repetir).
-        let m = mensaje_faltan(Sesion::X11, &["libX11.so.6", "libX11-xcb.so.1"], Distro::Arch, false, "shard");
-        assert!(m.contains("sudo pacman -S libx11\n") || m.ends_with("sudo pacman -S libx11"), "{m}");
-        let m = mensaje_faltan(Sesion::Wayland, &["libwayland-client.so.0"], Distro::Arch, false, "shard");
+        let m = mensaje_faltan(
+            Sesion::X11,
+            &["libX11.so.6", "libX11-xcb.so.1"],
+            Distro::Arch,
+            false,
+            "shard",
+        );
+        assert!(
+            m.contains("sudo pacman -S libx11\n") || m.ends_with("sudo pacman -S libx11"),
+            "{m}"
+        );
+        let m = mensaje_faltan(
+            Sesion::Wayland,
+            &["libwayland-client.so.0"],
+            Distro::Arch,
+            false,
+            "shard",
+        );
         assert!(m.contains("sudo pacman -S wayland"), "{m}");
         assert!(m.contains("Wayland"), "{m}");
     }
 
     #[test]
     fn distro_desconocida_da_las_tres() {
-        let m = mensaje_faltan(Sesion::X11, &["libxkbcommon-x11.so.0"], Distro::Desconocida, false, "shard");
+        let m = mensaje_faltan(
+            Sesion::X11,
+            &["libxkbcommon-x11.so.0"],
+            Distro::Desconocida,
+            false,
+            "shard",
+        );
         assert!(m.contains("sudo apt install libxkbcommon-x11-0"), "{m}");
         assert!(m.contains("sudo dnf install libxkbcommon-x11"), "{m}");
         assert!(m.contains("sudo pacman -S libxkbcommon-x11"), "{m}");
@@ -443,7 +675,10 @@ mod tests {
     fn cli_segun_appimage() {
         let ai = "/home/a/Descargas/Shard-0.1.2-linux-x86_64.AppImage";
         assert_eq!(cli(Some(ai), None), format!("{ai} --cli"));
-        assert_eq!(cli(Some("/home/a/Mis cosas/Shard.AppImage"), None), "\"/home/a/Mis cosas/Shard.AppImage\" --cli");
+        assert_eq!(
+            cli(Some("/home/a/Mis cosas/Shard.AppImage"), None),
+            "\"/home/a/Mis cosas/Shard.AppImage\" --cli"
+        );
         let junto = std::path::Path::new("/opt/shard/shard");
         assert_eq!(cli(Some(""), Some(junto)), "/opt/shard/shard");
         assert_eq!(cli(None, None), "shard");
@@ -469,7 +704,12 @@ mod propiedades {
     const LIBWAYLAND: &str = "libwayland-client.so.0";
 
     fn config(cases: u32) -> Config {
-        Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+        Config {
+            cases,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        }
     }
 
     /// X11 ∪ WAYLAND sin repetir, en el orden de las constantes.
@@ -497,7 +737,13 @@ mod propiedades {
     /// SLINT_BACKEND y si winit lo atiende: ausente, winit y sus alias (con
     /// mayúsculas y sufijo), backends ajenos o texto que no puede ser winit.
     fn backend() -> impl Strategy<Value = (Option<String>, bool)> {
-        let winit = (select(vec!["", "winit", "gl", "femtovg", "skia", "sw", "software", "vello"]), any::<bool>(), prop::option::of(any::<String>()))
+        let winit = (
+            select(vec![
+                "", "winit", "gl", "femtovg", "skia", "sw", "software", "vello",
+            ]),
+            any::<bool>(),
+            prop::option::of(any::<String>()),
+        )
             .prop_map(|(base, mayus, sufijo)| {
                 let b = match sufijo {
                     Some(x) => format!("{base}-{x}"),
@@ -505,13 +751,18 @@ mod propiedades {
                 };
                 (Some(if mayus { b.to_ascii_uppercase() } else { b }), true)
             });
-        let ajeno = (select(vec!["testing", "qt", "linuxkms"]), any::<bool>(), prop::option::of("[a-z]{0,6}")).prop_map(|(base, mayus, sufijo)| {
-            let b = match sufijo {
-                Some(x) => format!("{base}-{x}"),
-                None => base.to_owned(),
-            };
-            (Some(if mayus { b.to_ascii_uppercase() } else { b }), false)
-        });
+        let ajeno = (
+            select(vec!["testing", "qt", "linuxkms"]),
+            any::<bool>(),
+            prop::option::of("[a-z]{0,6}"),
+        )
+            .prop_map(|(base, mayus, sufijo)| {
+                let b = match sufijo {
+                    Some(x) => format!("{base}-{x}"),
+                    None => base.to_owned(),
+                };
+                (Some(if mayus { b.to_ascii_uppercase() } else { b }), false)
+            });
         // Empieza por «x»: ningún alias de winit lo hace.
         let texto = any::<String>().prop_map(|t| (Some(format!("x{t}")), false));
         prop_oneof![2 => Just((None, true)), 4 => winit, 2 => ajeno, 1 => texto]
@@ -561,8 +812,15 @@ mod propiedades {
     }
 
     fn entorno() -> impl Strategy<Value = Entorno> {
-        (valor(), valor(), valor(), backend())
-            .prop_map(|(wayland_display, wayland_socket, display, (backend, winit))| Entorno { wayland_display, wayland_socket, display, backend, winit })
+        (valor(), valor(), valor(), backend()).prop_map(
+            |(wayland_display, wayland_socket, display, (backend, winit))| Entorno {
+                wayland_display,
+                wayland_socket,
+                display,
+                backend,
+                winit,
+            },
+        )
     }
 
     /// Sonames que NO están en la sonda. Mezcla subconjuntos cualquiera con
@@ -579,7 +837,11 @@ mod propiedades {
     }
 
     fn faltan_de(sonames: &[&'static str], ausentes: &HashSet<&'static str>) -> Vec<&'static str> {
-        sonames.iter().copied().filter(|s| ausentes.contains(s)).collect()
+        sonames
+            .iter()
+            .copied()
+            .filter(|s| ausentes.contains(s))
+            .collect()
     }
 
     fn constante(s: Sesion) -> &'static [&'static str] {
@@ -737,11 +999,17 @@ mod propiedades {
         for s in &todas {
             let filas: Vec<_> = PAQUETES.iter().filter(|(so, _)| so == s).collect();
             assert_eq!(filas.len(), 1, "{s}: {} filas en PAQUETES", filas.len());
-            assert!(filas[0].1.iter().all(|p| !p.is_empty()), "{s}: paquete vacío");
+            assert!(
+                filas[0].1.iter().all(|p| !p.is_empty()),
+                "{s}: paquete vacío"
+            );
         }
         // Una fila sin biblioteca delata que se quitó un soname de la constante.
         for (so, _) in PAQUETES {
-            assert!(todas.contains(&so), "{so} está en PAQUETES pero no en X11 ni WAYLAND");
+            assert!(
+                todas.contains(&so),
+                "{so} está en PAQUETES pero no en X11 ni WAYLAND"
+            );
         }
         assert_eq!(PAQUETES.len(), todas.len());
     }

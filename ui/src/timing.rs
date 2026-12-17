@@ -120,16 +120,20 @@ pub fn busqueda(lineas: &[String]) -> Busqueda {
     else {
         return Busqueda::Pendiente;
     };
-    let Some(i) = lineas
-        .iter()
-        .position(|l| fase(l) == Some("search_page") && campo(l, "gen=") == Some(gen_) && campo(l, "vigente=") == Some("1"))
-    else {
+    let Some(i) = lineas.iter().position(|l| {
+        fase(l) == Some("search_page")
+            && campo(l, "gen=") == Some(gen_)
+            && campo(l, "vigente=") == Some("1")
+    }) else {
         return Busqueda::Pendiente;
     };
     if campo(&lineas[i], "ok=") == Some("0") {
         return Busqueda::Fallida;
     }
-    if lineas[i + 1..].iter().any(|l| fase(l) == Some("search_icons_done")) {
+    if lineas[i + 1..]
+        .iter()
+        .any(|l| fase(l) == Some("search_icons_done"))
+    {
         Busqueda::Lista
     } else {
         Busqueda::Pendiente
@@ -138,7 +142,9 @@ pub fn busqueda(lineas: &[String]) -> Busqueda {
 
 /// Estado de la última búsqueda desde `mark` (ver [`busqueda`]).
 pub fn busqueda_desde(mark: usize) -> Busqueda {
-    LOG.lock().map_or(Busqueda::Pendiente, |l| busqueda(l.get(mark..).unwrap_or_default()))
+    LOG.lock().map_or(Busqueda::Pendiente, |l| {
+        busqueda(l.get(mark..).unwrap_or_default())
+    })
 }
 
 /// `stamp!("fase")` o `stamp!("fase", "tab={} n={}", tab, n)`.
@@ -215,7 +221,11 @@ mod tests {
 
     #[test]
     fn busqueda_detecta_la_pagina_con_error() {
-        let v = [l("search_fetch gen=1 offset=0 q=0"), l("search_page gen=1 vigente=1 ok=0 n=0"), l("search_icons_done cache=1")];
+        let v = [
+            l("search_fetch gen=1 offset=0 q=0"),
+            l("search_page gen=1 vigente=1 ok=0 n=0"),
+            l("search_icons_done cache=1"),
+        ];
         assert_eq!(busqueda(&v), Busqueda::Fallida);
     }
 

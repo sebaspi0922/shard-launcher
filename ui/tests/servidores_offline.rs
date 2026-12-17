@@ -36,19 +36,33 @@ fn abrir(rt: &tokio::runtime::Runtime, dir: &std::path::Path, offline: bool) -> 
 
 #[test]
 fn con_offline_la_ui_no_hace_ping() {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
 
     // Control: sin `offline` el ping llega al contador; si no, el test no prueba nada.
     let (direccion, visto) = contador();
     let online = abrir(&rt, &dir.path().join("online"), false);
     rt.block_on(ping_statuses(&online, std::slice::from_ref(&direccion)));
-    assert!(visto.load(Ordering::SeqCst) > 0, "el contador no ve el ping del modo online");
+    assert!(
+        visto.load(Ordering::SeqCst) > 0,
+        "el contador no ve el ping del modo online"
+    );
 
     let (direccion, visto) = contador();
     let offline = abrir(&rt, &dir.path().join("offline"), true);
-    let estados = rt.block_on(ping_statuses(&offline, &[direccion.clone(), "no.existe:25565".into()]));
-    assert_eq!(visto.load(Ordering::SeqCst), 0, "con offline se abrió una conexión directa");
+    let estados = rt.block_on(ping_statuses(
+        &offline,
+        &[direccion.clone(), "no.existe:25565".into()],
+    ));
+    assert_eq!(
+        visto.load(Ordering::SeqCst),
+        0,
+        "con offline se abrió una conexión directa"
+    );
     // Cada dirección sale, en orden, como «No responde».
     assert_eq!(estados.len(), 2);
     assert_eq!(estados[0].0, direccion);

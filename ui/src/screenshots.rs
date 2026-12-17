@@ -55,7 +55,10 @@ pub fn format_datetime(lang: &str, local_secs: i64) -> String {
     if lang == "es" {
         format!("{d} {} {y} {hh}:{mm:02}", i18n::MONTHS_ES[m as usize - 1])
     } else {
-        format!("{} {d}, {y} {hh:02}:{mm:02}", i18n::MONTHS_EN[m as usize - 1])
+        format!(
+            "{} {d}, {y} {hh:02}:{mm:02}",
+            i18n::MONTHS_EN[m as usize - 1]
+        )
     }
 }
 
@@ -166,9 +169,14 @@ impl Screenshots {
         let weak = Rc::downgrade(&me);
         detail.controller().on_refresh(move |m| {
             if let Some(s) = weak.upgrade() {
-                let Some(id) = s.instance.borrow().clone() else { return };
+                let Some(id) = s.instance.borrow().clone() else {
+                    return;
+                };
                 let running = m.phase(&id) == Phase::Running;
-                if s.running.replace(running) && !running && s.detail.tab() == InstanceTab::Screenshots {
+                if s.running.replace(running)
+                    && !running
+                    && s.detail.tab() == InstanceTab::Screenshots
+                {
                     s.actions.list(&id);
                 }
             }
@@ -203,7 +211,11 @@ impl Screenshots {
         self.thumbs_bytes.set(0);
         self.no_caben.borrow_mut().clear();
         *self.viewing.borrow_mut() = None;
-        self.running.set(id.is_some_and(|id| self.detail.controller().model.borrow().phase(id) == Phase::Running));
+        self.running.set(
+            id.is_some_and(|id| {
+                self.detail.controller().model.borrow().phase(id) == Phase::Running
+            }),
+        );
         if let Some(ui) = self.ui.upgrade() {
             let st = ui.global::<ScreenshotsState>();
             st.set_loading(false);
@@ -215,7 +227,9 @@ impl Screenshots {
     }
 
     pub fn load(&self) {
-        let Some(id) = self.instance.borrow().clone() else { return };
+        let Some(id) = self.instance.borrow().clone() else {
+            return;
+        };
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ScreenshotsState>().set_loading(true);
         }
@@ -230,7 +244,11 @@ impl Screenshots {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ScreenshotsState>();
         st.set_loading(false);
-        crate::stamp!("listed", "tab=capturas n={}", result.as_ref().map_or(0, Vec::len));
+        crate::stamp!(
+            "listed",
+            "tab=capturas n={}",
+            result.as_ref().map_or(0, Vec::len)
+        );
         match result {
             Ok(list) => {
                 st.set_error("".into());
@@ -263,7 +281,9 @@ impl Screenshots {
             keep
         });
         self.thumbs_bytes.set(bytes);
-        self.no_caben.borrow_mut().retain(|p| alive.contains(p.as_path()));
+        self.no_caben
+            .borrow_mut()
+            .retain(|p| alive.contains(p.as_path()));
     }
 
     /// Suelta miniaturas de capturas más viejas que la de la fila `i` hasta
@@ -273,7 +293,17 @@ impl Screenshots {
     fn make_room(&self, i: usize, excess: usize) -> Option<bool> {
         let mut older: Vec<(usize, PathBuf, usize)> = {
             let thumbs = self.thumbs.borrow();
-            self.list.borrow().iter().enumerate().skip(i + 1).filter_map(|(at, s)| thumbs.get(&s.path).map(|img| (at, s.path.clone(), thumb_cost(img)))).collect()
+            self.list
+                .borrow()
+                .iter()
+                .enumerate()
+                .skip(i + 1)
+                .filter_map(|(at, s)| {
+                    thumbs
+                        .get(&s.path)
+                        .map(|img| (at, s.path.clone(), thumb_cost(img)))
+                })
+                .collect()
         };
         if older.iter().map(|o| o.2).sum::<usize>() < excess {
             return None;
@@ -310,9 +340,20 @@ impl Screenshots {
                 Some(t) => format_datetime(&lang, t + (self.utc_offset)(t)),
                 None => s.file.clone(),
             };
-            items.push(ShotItem { file: s.file.as_str().into(), caption: caption.into(), image });
+            items.push(ShotItem {
+                file: s.file.as_str().into(),
+                caption: caption.into(),
+                image,
+            });
         }
-        let missing: Vec<PathBuf> = list.iter().filter(|s| !self.thumbs.borrow().contains_key(&s.path) && !self.no_caben.borrow().contains(&s.path)).map(|s| s.path.clone()).collect();
+        let missing: Vec<PathBuf> = list
+            .iter()
+            .filter(|s| {
+                !self.thumbs.borrow().contains_key(&s.path)
+                    && !self.no_caben.borrow().contains(&s.path)
+            })
+            .map(|s| s.path.clone())
+            .collect();
         drop(list);
         sync(&self.items, items);
         for p in missing {
@@ -321,7 +362,11 @@ impl Screenshots {
     }
 
     fn request(&self, path: &Path, max_width: u32) {
-        if self.pending.borrow_mut().insert((path.to_owned(), max_width)) {
+        if self
+            .pending
+            .borrow_mut()
+            .insert((path.to_owned(), max_width))
+        {
             self.actions.load_image(path, max_width);
         }
     }
@@ -329,7 +374,9 @@ impl Screenshots {
     /// Resultado de [`ScreenshotActions::load_image`] (`None` = no se pudo:
     /// se queda el paisaje).
     pub fn image_loaded(&self, path: &Path, max_width: u32, pixels: Option<Pixels>) {
-        self.pending.borrow_mut().remove(&(path.to_owned(), max_width));
+        self.pending
+            .borrow_mut()
+            .remove(&(path.to_owned(), max_width));
         let Some(px) = pixels else {
             // Una miniatura que falla también deja de estar pendiente.
             if max_width == THUMB_WIDTH {
@@ -339,7 +386,9 @@ impl Screenshots {
         };
         let img = Image::from_rgba8(px);
         if max_width == THUMB_WIDTH {
-            let Some(i) = self.list.borrow().iter().position(|s| s.path == path) else { return };
+            let Some(i) = self.list.borrow().iter().position(|s| s.path == path) else {
+                return;
+            };
             let cost = thumb_cost(&img);
             let old = self.thumbs.borrow().get(path).map_or(0, thumb_cost);
             let used = self.thumbs_bytes.get() - old;
@@ -355,7 +404,9 @@ impl Screenshots {
                 }
             }
             self.thumbs_bytes.set(self.thumbs_bytes.get() - old + cost);
-            self.thumbs.borrow_mut().insert(path.to_owned(), img.clone());
+            self.thumbs
+                .borrow_mut()
+                .insert(path.to_owned(), img.clone());
             // Solo cambia la imagen de su fila (no hace falta rehacer toda la lista).
             match self.items.row_data(i) {
                 Some(mut row) if !evicted && self.items.row_count() == self.list.borrow().len() => {
@@ -383,7 +434,12 @@ impl Screenshots {
     /// Abre el visor en la captura `i` (o pasa a ella).
     pub fn view(&self, i: i32) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let Some(path) = usize::try_from(i).ok().and_then(|i| self.list.borrow().get(i).map(|s| s.path.clone())) else { return };
+        let Some(path) = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.list.borrow().get(i).map(|s| s.path.clone()))
+        else {
+            return;
+        };
         let st = ui.global::<ScreenshotsState>();
         st.set_viewer_index(i);
         st.set_viewer_open(true);
@@ -397,7 +453,9 @@ impl Screenshots {
     /// Tras cambiar la lista, el visor sigue en la captura que se ve (`viewing`):
     /// su índice pasa a la nueva posición, o el visor se cierra si ya no está.
     fn follow_viewing(&self, st: &ScreenshotsState<'_>) {
-        let Some(path) = self.viewing.borrow().clone() else { return };
+        let Some(path) = self.viewing.borrow().clone() else {
+            return;
+        };
         let at = self.list.borrow().iter().position(|s| s.path == path);
         match at {
             Some(i) => st.set_viewer_index(i as i32),
@@ -411,9 +469,18 @@ impl Screenshots {
 
     /// Borra la captura que se ve (`viewing`), no la que ocupe el índice del visor.
     fn delete(&self) {
-        let Some(id) = self.instance.borrow().clone() else { return };
-        let Some(path) = self.viewing.borrow().clone() else { return };
-        let file = self.list.borrow().iter().find(|s| s.path == path).map(|s| s.file.clone());
+        let Some(id) = self.instance.borrow().clone() else {
+            return;
+        };
+        let Some(path) = self.viewing.borrow().clone() else {
+            return;
+        };
+        let file = self
+            .list
+            .borrow()
+            .iter()
+            .find(|s| s.path == path)
+            .map(|s| s.file.clone());
         if let Some(file) = file {
             self.actions.delete(&id, &file);
         }
@@ -431,10 +498,13 @@ impl Screenshots {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<ScreenshotsState>();
-        let Some(index) = self.list.borrow().iter().position(|s| s.file == file) else { return };
+        let Some(index) = self.list.borrow().iter().position(|s| s.file == file) else {
+            return;
+        };
         let removed = self.list.borrow_mut().remove(index);
         if let Some(img) = self.thumbs.borrow_mut().remove(&removed.path) {
-            self.thumbs_bytes.set(self.thumbs_bytes.get() - thumb_cost(&img));
+            self.thumbs_bytes
+                .set(self.thumbs_bytes.get() - thumb_cost(&img));
         }
         self.no_caben.borrow_mut().remove(&removed.path);
         let left = self.list.borrow().len();
@@ -472,7 +542,12 @@ pub const MAX_CAPTURA: u64 = 512 << 20;
 /// viejas de capturas que no han cambiado.
 pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     use image::ImageDecoder as _;
-    let mut dec = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let mut dec = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
     let (w, h) = dec.dimensions();
     if u64::from(w) * u64::from(h) * 4 > MAX_CAPTURA {
         return None;
@@ -482,7 +557,8 @@ pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
     dec.set_limits(image::Limits::default()).ok()?;
     let img = image::DynamicImage::from_decoder(dec).ok()?;
     let mut img = if max_width > 0 && img.width() > max_width {
-        let h = (u64::from(img.height()) * u64::from(max_width) / u64::from(img.width())).max(1) as u32;
+        let h =
+            (u64::from(img.height()) * u64::from(max_width) / u64::from(img.width())).max(1) as u32;
         img.resize_exact(max_width, h, image::imageops::FilterType::Triangle)
     } else {
         img
@@ -494,7 +570,11 @@ pub fn decode(path: &Path, max_width: u32) -> Option<Pixels> {
         }
     }
     let rgba = img.into_rgba8();
-    Some(SharedPixelBuffer::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height()))
+    Some(SharedPixelBuffer::clone_from_slice(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+    ))
 }
 
 /// Caché de miniaturas en disco de una instancia: una por captura, con el
@@ -554,8 +634,17 @@ impl ThumbCache {
     fn entry(&self, path: &Path, max_width: u32) -> Option<PathBuf> {
         let file = path.file_name()?.to_str()?;
         let meta = fs::metadata(path).ok()?;
-        let nanos = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
-        Some(self.dir.join(format!("{}{nanos}-{}-{max_width}", prefix(file), meta.len())))
+        let nanos = meta
+            .modified()
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        Some(self.dir.join(format!(
+            "{}{nanos}-{}-{max_width}",
+            prefix(file),
+            meta.len()
+        )))
     }
 
     fn read(entry: &Path) -> Option<Pixels> {
@@ -567,12 +656,20 @@ impl ThumbCache {
         let word = |i: usize| head[i..i + 4].try_into().ok().map(u32::from_le_bytes);
         let (w, h, len) = (word(4)?, word(8)?, word(12)?);
         let bytes = u64::from(w).checked_mul(u64::from(h))?.checked_mul(4)?;
-        if w == 0 || h == 0 || bytes > THUMB_MAX_BYTES || data.len() as u64 != THUMB_HEADER as u64 + u64::from(len) {
+        if w == 0
+            || h == 0
+            || bytes > THUMB_MAX_BYTES
+            || data.len() as u64 != THUMB_HEADER as u64 + u64::from(len)
+        {
             return None;
         }
-        let mut reader = png::Decoder::new(Cursor::new(&data[THUMB_HEADER..])).read_info().ok()?;
+        let mut reader = png::Decoder::new(Cursor::new(&data[THUMB_HEADER..]))
+            .read_info()
+            .ok()?;
         let info = reader.info();
-        if (info.width, info.height) != (w, h) || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight) {
+        if (info.width, info.height) != (w, h)
+            || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight)
+        {
             return None;
         }
         let mut px = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
@@ -592,7 +689,8 @@ impl ThumbCache {
         // Rápida: se guarda en la primera carga y pesa casi lo mismo que la mejor.
         enc.set_compression(png::Compression::Fast);
         enc.write_header()?.write_image_data(px.as_bytes())?;
-        let len = u32::try_from(out.len() - THUMB_HEADER).map_err(|_| png::EncodingError::LimitsExceeded)?;
+        let len = u32::try_from(out.len() - THUMB_HEADER)
+            .map_err(|_| png::EncodingError::LimitsExceeded)?;
         out[12..THUMB_HEADER].copy_from_slice(&len.to_le_bytes());
         Ok(out)
     }
@@ -608,7 +706,11 @@ impl ThumbCache {
     /// un archivo en la carpeta. Si no, no se codifica nada.
     fn write(&self, path: &Path, max_width: u32, entry: &Path, px: &Pixels) -> std::io::Result<()> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let tmp = self.dir.join(format!(".tmp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let tmp = self.dir.join(format!(
+            ".tmp-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
         let vigente = || self.entry(path, max_width).as_deref() == Some(entry);
         {
             let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
@@ -618,14 +720,18 @@ impl ThumbCache {
             fs::create_dir_all(&self.dir)?;
             File::create(&tmp)?;
         }
-        let r = Self::encode(px).map_err(std::io::Error::other).and_then(|data| {
-            let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
-            if !vigente() {
-                return Ok(false);
-            }
-            // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
-            fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, entry)).map(|()| true)
-        });
+        let r = Self::encode(px)
+            .map_err(std::io::Error::other)
+            .and_then(|data| {
+                let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
+                if !vigente() {
+                    return Ok(false);
+                }
+                // Se escribe aparte y se renombra: nadie lee una miniatura a medias.
+                fs::write(&tmp, data)
+                    .and_then(|()| fs::rename(&tmp, entry))
+                    .map(|()| true)
+            });
         if !matches!(r, Ok(true)) {
             let _ = fs::remove_file(&tmp);
         }
@@ -636,7 +742,9 @@ impl ThumbCache {
     pub fn forget(&self, file: &str) {
         let _borrado = BORRADO.lock().unwrap_or_else(|e| e.into_inner());
         let pre = prefix(file);
-        let Ok(rd) = fs::read_dir(&self.dir) else { return };
+        let Ok(rd) = fs::read_dir(&self.dir) else {
+            return;
+        };
         for e in rd.flatten() {
             if e.file_name().to_str().is_some_and(|n| n.starts_with(&pre)) {
                 let _ = fs::remove_file(e.path());
@@ -651,7 +759,9 @@ impl ThumbCache {
     /// más cuantas más capturas hay.
     pub fn keep_only(&self, files: &[&str]) {
         let keep: HashSet<String> = files.iter().map(|f| prefix(f)).collect();
-        let Ok(rd) = fs::read_dir(&self.dir) else { return };
+        let Ok(rd) = fs::read_dir(&self.dir) else {
+            return;
+        };
         // (captura, ancho) -> la más nueva: (fecha de escritura, nombre, ruta).
         let mut ultima: HashMap<(String, String), (SystemTime, String, PathBuf)> = HashMap::new();
         for e in rd.flatten() {
@@ -660,7 +770,12 @@ impl ThumbCache {
             // Los `.tmp` de una escritura en curso (dura milisegundos) se
             // respetan; los que dejó una cortada, no.
             if name.starts_with(".tmp-") {
-                let vieja = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > TMP_VIEJO);
+                let vieja = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|d| d > TMP_VIEJO);
                 if vieja {
                     let _ = fs::remove_file(e.path());
                 }
@@ -671,11 +786,16 @@ impl ThumbCache {
                 continue;
             };
             let ancho = name.rsplit('-').next().unwrap_or_default();
-            let hecha = e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+            let hecha = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
             let esta = (hecha, name.to_owned(), e.path());
             let key = (pre.to_owned(), ancho.to_owned());
             let sobra = match ultima.get_mut(&key) {
-                Some(otra) if (otra.0, &otra.1) < (esta.0, &esta.1) => std::mem::replace(otra, esta).2,
+                Some(otra) if (otra.0, &otra.1) < (esta.0, &esta.1) => {
+                    std::mem::replace(otra, esta).2
+                }
                 Some(_) => esta.2,
                 None => {
                     ultima.insert(key, esta);
@@ -725,9 +845,16 @@ fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, O
     if let Some(px) = entry.as_deref().and_then(ThumbCache::read) {
         return (Some(px), None);
     }
-    let Some(px) = decode(path, max_width) else { return (None, None) };
+    let Some(px) = decode(path, max_width) else {
+        return (None, None);
+    };
     // `clone` comparte los píxeles, no los copia.
-    let guardar = entry.map(|entry| PorGuardar { path: path.to_owned(), max_width, entry, px: px.clone() });
+    let guardar = entry.map(|entry| PorGuardar {
+        path: path.to_owned(),
+        max_width,
+        entry,
+        px: px.clone(),
+    });
     (Some(px), guardar)
 }
 
@@ -735,7 +862,9 @@ fn cargar(cache: &ThumbCache, path: &Path, max_width: u32) -> (Option<Pixels>, O
 /// decodificada (y guardada para la próxima vez). Las versiones viejas de la
 /// misma captura las quita [`ThumbCache::keep_only`] al listar.
 pub fn thumbnail(cache: Option<&ThumbCache>, path: &Path, max_width: u32) -> Option<Pixels> {
-    let Some(cache) = cache else { return decode(path, max_width) };
+    let Some(cache) = cache else {
+        return decode(path, max_width);
+    };
     let (px, guardar) = cargar(cache, path, max_width);
     if let Some(guardar) = guardar {
         guardar.guardar(cache);
@@ -750,7 +879,11 @@ pub fn thumbnail(cache: Option<&ThumbCache>, path: &Path, max_width: u32) -> Opt
 /// tarde y la memoria sube (medido en el PR #220).
 fn thumb_gate() -> &'static Arc<tokio::sync::Semaphore> {
     static GATE: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
-    GATE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(1, usize::from))))
+    GATE.get_or_init(|| {
+        Arc::new(tokio::sync::Semaphore::new(
+            std::thread::available_parallelism().map_or(1, usize::from),
+        ))
+    })
 }
 
 /// Miniaturas pedidas a [`spawn_load`] cuyo resultado aún no se ha dado.
@@ -846,7 +979,9 @@ impl ScreenshotActions for CoreScreenshots {
             {
                 // Las miniaturas de capturas que ya no están (borradas fuera de Shard).
                 let files: Vec<String> = list.iter().map(|s| s.file.clone()).collect();
-                tokio::task::spawn_blocking(move || cache.keep_only(&files.iter().map(String::as_str).collect::<Vec<_>>()));
+                tokio::task::spawn_blocking(move || {
+                    cache.keep_only(&files.iter().map(String::as_str).collect::<Vec<_>>())
+                });
             }
             post(move |s| s.listed(&id, r.map_err(|e| Failure::new(&s.lang(), &e))));
         });
@@ -856,7 +991,9 @@ impl ScreenshotActions for CoreScreenshots {
         let cache = ThumbCache::for_screenshot(self.0.core.paths(), path).map(Arc::new);
         let path = path.to_owned();
         let p = path.clone();
-        spawn_load(&self.0.rt, cache, p, max_width, move |px| post(move |s| s.image_loaded(&path, max_width, px)));
+        spawn_load(&self.0.rt, cache, p, max_width, move |px| {
+            post(move |s| s.image_loaded(&path, max_width, px))
+        });
     }
 
     fn delete(&self, instance: &str, file: &str) {
@@ -923,7 +1060,9 @@ mod tests {
     fn miniatura_reducida() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.png");
-        image::RgbaImage::from_pixel(1200, 600, image::Rgba([10, 20, 30, 255])).save(&path).unwrap();
+        image::RgbaImage::from_pixel(1200, 600, image::Rgba([10, 20, 30, 255]))
+            .save(&path)
+            .unwrap();
         let px = decode(&path, 600).unwrap();
         assert_eq!((px.width(), px.height()), (600, 300));
         let px = decode(&path, 0).unwrap();

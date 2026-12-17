@@ -153,7 +153,12 @@ fn app(lang: &str, datos: bool) -> App {
         fixtures::CORE_VERSION,
     );
     let doctor = Doctor::new(&ui, ctl.clone(), Box::new(rec.clone()));
-    let first_run = FirstRun::new(&ui, ctl.clone(), Box::new(rec.clone()), Some(lang.to_owned()));
+    let first_run = FirstRun::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        Some(lang.to_owned()),
+    );
     ui.show().unwrap();
     settle();
     rec.take();

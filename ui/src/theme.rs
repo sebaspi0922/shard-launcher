@@ -19,7 +19,12 @@ pub enum Style {
 }
 
 impl Style {
-    pub const ALL: [Style; 4] = [Style::Graphite, Style::Sebaspi, Style::Landscape, Style::Aurora];
+    pub const ALL: [Style; 4] = [
+        Style::Graphite,
+        Style::Sebaspi,
+        Style::Landscape,
+        Style::Aurora,
+    ];
 
     /// Nombre en `ui.json` (`AppStyle.name`).
     pub fn name(self) -> &'static str {
@@ -222,12 +227,20 @@ pub fn brand_tones(accent: u32) -> [u32; 4] {
 /// Color con el tono desplazado (`HSLColor.withHue(hue + delta)`), para el
 /// segundo halo del fondo «aurora».
 pub fn rotate_hue(argb_: u32, delta: f64) -> u32 {
-    let (r, g, b) = (((argb_ >> 16) & 0xff) as f64 / 255.0, ((argb_ >> 8) & 0xff) as f64 / 255.0, (argb_ & 0xff) as f64 / 255.0);
+    let (r, g, b) = (
+        ((argb_ >> 16) & 0xff) as f64 / 255.0,
+        ((argb_ >> 8) & 0xff) as f64 / 255.0,
+        (argb_ & 0xff) as f64 / 255.0,
+    );
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let l = (max + min) / 2.0;
     let d = max - min;
-    let s = if d == 0.0 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+    let s = if d == 0.0 {
+        0.0
+    } else {
+        d / (1.0 - (2.0 * l - 1.0).abs())
+    };
     let h = if d == 0.0 {
         0.0
     } else if max == r {
@@ -274,7 +287,10 @@ mod tests {
     #[test]
     fn marca_gris_con_acento_blanco() {
         // `Hct.from(hue, chroma, tono)` del blanco en Dart.
-        assert_eq!(brand_tones(0xFFFFFFFF), [0xFFDCDDDD, 0xFFB0B1B1, 0xFF858687, 0xFF626364]);
+        assert_eq!(
+            brand_tones(0xFFFFFFFF),
+            [0xFFDCDDDD, 0xFFB0B1B1, 0xFF858687, 0xFF626364]
+        );
     }
 
     #[test]

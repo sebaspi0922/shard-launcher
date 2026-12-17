@@ -15,7 +15,18 @@ use shard_ui::{MainWindow, Route};
 
 fn pintar() -> Vec<u8> {
     let textura = sample_skin();
-    render_buffer(&textura, None, false, DEFAULT_CAMERA, 300.0, 420.0, 2.0, true).as_bytes().to_vec()
+    render_buffer(
+        &textura,
+        None,
+        false,
+        DEFAULT_CAMERA,
+        300.0,
+        420.0,
+        2.0,
+        true,
+    )
+    .as_bytes()
+    .to_vec()
 }
 
 fn ir_a(ui: &MainWindow, ruta: Route) {
@@ -38,22 +49,37 @@ fn salir_de_skins_suelta_la_profundidad_y_la_imagen_no_cambia() {
 
     ir_a(&ui, Route::Skins);
     let con_skins = pintar();
-    assert!(profundidad_retenida() > 0, "el visor debe guardar el búfer entre fotogramas");
+    assert!(
+        profundidad_retenida() > 0,
+        "el visor debe guardar el búfer entre fotogramas"
+    );
 
     // Seguir en Skins no lo suelta.
     let antes = profundidad_retenida();
     ir_a(&ui, Route::Skins);
     assert_eq!(profundidad_retenida(), antes);
 
-    for ruta in [Route::Home, Route::Instances, Route::Content, Route::Settings] {
+    for ruta in [
+        Route::Home,
+        Route::Instances,
+        Route::Content,
+        Route::Settings,
+    ] {
         ir_a(&ui, Route::Skins);
         pintar();
         assert!(profundidad_retenida() > 0);
         ir_a(&ui, ruta);
-        assert_eq!(profundidad_retenida(), 0, "al salir de Skins no debe quedar nada reservado");
+        assert_eq!(
+            profundidad_retenida(),
+            0,
+            "al salir de Skins no debe quedar nada reservado"
+        );
     }
 
     // Al volver se reserva otra vez y se pinta lo mismo, píxel a píxel.
     ir_a(&ui, Route::Skins);
-    assert!(pintar() == con_skins, "la imagen cambió tras soltar el búfer");
+    assert!(
+        pintar() == con_skins,
+        "la imagen cambió tras soltar el búfer"
+    );
 }

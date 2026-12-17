@@ -20,7 +20,9 @@ impl SkinTexture {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        dec.set_limits(png::Limits { bytes: 2 * crate::media::MAX_DECODED });
+        dec.set_limits(png::Limits {
+            bytes: 2 * crate::media::MAX_DECODED,
+        });
         let mut reader = dec.read_info().ok()?;
         let (w, h) = reader.info().size();
         if u64::from(w) * u64::from(h) * 4 > crate::media::MAX_DECODED as u64 {
@@ -49,7 +51,11 @@ impl SkinTexture {
                 (a as u32) << 24 | (r as u32) << 16 | (g as u32) << 8 | b as u32
             })
             .collect::<Vec<_>>();
-        (argb.len() == (w * h) as usize && w > 0).then_some(Self { width: w, height: h, argb })
+        (argb.len() == (w * h) as usize && w > 0).then_some(Self {
+            width: w,
+            height: h,
+            argb,
+        })
     }
 
     /// Factor respecto a la plantilla de 64 de ancho.
@@ -93,7 +99,12 @@ pub fn face_rgba(skin: &SkinTexture) -> Vec<u8> {
     for y in 0..8 {
         for x in 0..8 {
             let px = over(skin.at(40 + x, 8 + y), skin.at(8 + x, 8 + y));
-            out.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, px as u8, (px >> 24) as u8]);
+            out.extend_from_slice(&[
+                (px >> 16) as u8,
+                (px >> 8) as u8,
+                px as u8,
+                (px >> 24) as u8,
+            ]);
         }
     }
     out
@@ -138,7 +149,11 @@ struct Canvas {
 
 impl Canvas {
     fn new(w: i64, h: i64) -> Self {
-        Self { w, h, px: vec![0; (w * h) as usize] }
+        Self {
+            w,
+            h,
+            px: vec![0; (w * h) as usize],
+        }
     }
 
     fn set(&mut self, x: i64, y: i64, argb: u32, noise: bool) {
@@ -173,7 +188,11 @@ impl Canvas {
     }
 
     fn texture(self) -> SkinTexture {
-        SkinTexture { width: self.w as u32, height: self.h as u32, argb: self.px }
+        SkinTexture {
+            width: self.w as u32,
+            height: self.h as u32,
+            argb: self.px,
+        }
     }
 }
 
@@ -277,24 +296,43 @@ mod tests {
         assert!(!skin.legacy());
         assert_eq!(skin.scale(), 1);
         assert_eq!(skin.at(8, 8) >> 24, 0xFF);
-        let legacy = SkinTexture { width: 64, height: 32, argb: skin.argb[..64 * 32].to_vec() };
+        let legacy = SkinTexture {
+            width: 64,
+            height: 32,
+            argb: skin.argb[..64 * 32].to_vec(),
+        };
         assert!(legacy.legacy());
         assert_eq!(legacy.at(-1, 0), 0);
         assert_eq!(legacy.at(64, 0), 0);
         assert!(legacy.valid_skin_size());
         let cape = sample_cape(SAMPLE_CAPE_1.0, SAMPLE_CAPE_1.1);
-        assert!(!SkinTexture { width: 32, height: 32, argb: cape.argb[..32 * 32].to_vec() }.valid_skin_size());
+        assert!(
+            !SkinTexture {
+                width: 32,
+                height: 32,
+                argb: cape.argb[..32 * 32].to_vec()
+            }
+            .valid_skin_size()
+        );
     }
 
     #[test]
     fn url_de_textura_segura() {
-        assert_eq!(secure_texture_url("http://textures.minecraft.net/texture/abc"), "https://textures.minecraft.net/texture/abc");
+        assert_eq!(
+            secure_texture_url("http://textures.minecraft.net/texture/abc"),
+            "https://textures.minecraft.net/texture/abc"
+        );
         assert_eq!(secure_texture_url("https://x.y/z.png"), "https://x.y/z.png");
     }
 
     #[test]
     fn decodifica_rgba_y_gris() {
-        let rgba = encode(2, 1, png::ColorType::Rgba, &[255, 0, 0, 255, 0, 0, 255, 128]);
+        let rgba = encode(
+            2,
+            1,
+            png::ColorType::Rgba,
+            &[255, 0, 0, 255, 0, 0, 255, 128],
+        );
         let t = SkinTexture::decode(&rgba).unwrap();
         assert_eq!((t.width, t.height), (2, 1));
         assert_eq!(t.argb, vec![0xFFFF0000, 0x800000FF]);
@@ -310,10 +348,16 @@ mod tests {
         assert_eq!(face.len(), 256);
         // Abajo el sombrero de la muestra es transparente: se ve la base.
         let base = skin.at(8, 15);
-        assert_eq!(&face[224..228], &[(base >> 16) as u8, (base >> 8) as u8, base as u8, 255]);
+        assert_eq!(
+            &face[224..228],
+            &[(base >> 16) as u8, (base >> 8) as u8, base as u8, 255]
+        );
         // Arriba lo tapa el gorro (sombrero opaco en 40,8).
         let hat = skin.at(40, 8);
-        assert_eq!(&face[..4], &[(hat >> 16) as u8, (hat >> 8) as u8, hat as u8, 255]);
+        assert_eq!(
+            &face[..4],
+            &[(hat >> 16) as u8, (hat >> 8) as u8, hat as u8, 255]
+        );
         // Medio transparente: mezcla.
         skin.argb[15 * 64 + 40] = 0x80FFFFFF;
         assert!(face_rgba(&skin)[224] > face[224]);

@@ -717,7 +717,14 @@ impl Core {
     /// por Shard: que muera por la señal no se avisa como fallo. `false` si esa
     /// partida no está en marcha.
     pub async fn stop_game(&self, game_id: u64) -> bool {
-        let Some(pid) = self.inner.games.lock().await.get(&game_id).and_then(|g| g.pid) else {
+        let Some(pid) = self
+            .inner
+            .games
+            .lock()
+            .await
+            .get(&game_id)
+            .and_then(|g| g.pid)
+        else {
             return false;
         };
         // Antes de la señal: el vigilante mira la marca al saber cómo murió.

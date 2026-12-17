@@ -45,13 +45,25 @@ fn app() -> App {
     fx::deliver(&inst, ID);
     settle();
     rec.take();
-    App { ui, inst, content, rec }
+    App {
+        ui,
+        inst,
+        content,
+        rec,
+    }
 }
 
 /// Contesta la búsqueda en curso con los datos de ejemplo.
 fn answer(a: &App) {
     let s = a.content.search_state();
-    a.content.page(s.generation(), Ok(fixtures::search_page(&s.filters, 0, shard_ui::content::PAGE)));
+    a.content.page(
+        s.generation(),
+        Ok(fixtures::search_page(
+            &s.filters,
+            0,
+            shard_ui::content::PAGE,
+        )),
+    );
     settle();
 }
 
@@ -59,14 +71,21 @@ fn answer(a: &App) {
 fn anadir(a: &App) {
     click(&by_id(&a.ui, "content-add-play")[0]);
     let asked = a.rec.take();
-    let [browse] = asked.as_slice() else { panic!("{asked:?}") };
-    let kind = browse.strip_prefix(&format!("content-browse {ID} ")).unwrap_or_else(|| panic!("{browse}"));
+    let [browse] = asked.as_slice() else {
+        panic!("{asked:?}")
+    };
+    let kind = browse
+        .strip_prefix(&format!("content-browse {ID} "))
+        .unwrap_or_else(|| panic!("{browse}"));
     a.inst.go_browse(ID, kind);
     settle();
 }
 
 fn el_destino() -> Option<Target> {
-    Some(Target { instance_id: ID.into(), world: None })
+    Some(Target {
+        instance_id: ID.into(),
+        world: None,
+    })
 }
 
 fn anadir_abre_el_buscador_para_la_instancia() {
@@ -76,14 +95,20 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     assert_eq!(a.ui.get_route(), Route::Content);
     assert_eq!(a.content.target(), el_destino());
     let f = a.content.filters();
-    assert_eq!((f.kind.as_str(), f.mc.as_deref(), f.loader.as_deref()), ("mod", Some("1.21.4"), Some("fabric")));
+    assert_eq!(
+        (f.kind.as_str(), f.mc.as_deref(), f.loader.as_deref()),
+        ("mod", Some("1.21.4"), Some("fabric"))
+    );
     a.content.installed_loaded(ID, fixtures::sample_installed());
     answer(&a);
     assert_eq!(by_id(&a.ui, "target").len(), 1);
     // Lo que se instala desde ahí va a esa instancia.
     a.rec.take();
     click(&by_id(&a.ui, "card-play")[3]);
-    assert_eq!(a.rec.take(), ["install survival-amigos entityculling None None"]);
+    assert_eq!(
+        a.rec.take(),
+        ["install survival-amigos entityculling None None"]
+    );
     assert!(a.ui.global::<ContentState>().get_items().row_count() > 0);
 
     // Con el filtro de resource packs, se buscan resource packs.
@@ -111,7 +136,10 @@ fn anadir_abre_el_buscador_para_la_instancia() {
     assert_eq!(a.ui.get_route(), Route::Instances);
     assert_eq!(a.ui.global::<InstanceState>().get_id(), ID);
     // Vuelve a la pestaña de la que salió, no a Ajustes.
-    assert_eq!(a.ui.global::<InstanceState>().get_tab(), InstanceTab::Content);
+    assert_eq!(
+        a.ui.global::<InstanceState>().get_tab(),
+        InstanceTab::Content
+    );
     assert_eq!(a.content.target(), None);
 }
 

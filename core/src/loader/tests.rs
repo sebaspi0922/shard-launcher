@@ -600,7 +600,7 @@ mod perfil_con_otro_id {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    use super::super::fabric::{base_de_prueba, install_profile, Flavor};
+    use super::super::fabric::{Flavor, base_de_prueba, install_profile};
 
     const MC: &str = "1.21.1";
     const LOADER: &str = "0.16.9";
@@ -652,11 +652,12 @@ mod perfil_con_otro_id {
         let r = install_profile(&core, flavor, MC, LOADER).await;
         prop_assert!(r.is_err(), "aceptó el id ajeno {otro:?}: {r:?}");
         prop_assert_eq!(std::fs::read_to_string(&ajena).unwrap(), SENTINELA);
-        prop_assert!(core
-            .installed_version_json(&esperado)
-            .await
-            .unwrap()
-            .is_none());
+        prop_assert!(
+            core.installed_version_json(&esperado)
+                .await
+                .unwrap()
+                .is_none()
+        );
         Ok(())
     }
 

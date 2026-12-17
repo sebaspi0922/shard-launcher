@@ -33,7 +33,9 @@ fn fix_text(lang: &str, fix: &FixAction, done: bool) -> String {
         InstallDependency { mod_id } => ("InstallDependency", mod_id.clone()),
         SelectResourcePack { file } => ("SelectResourcePack", file.clone()),
         SetShaderPack { file } => ("SetShaderPack", file.clone()),
-        UpdateMod { mod_id, file_name } => ("UpdateMod", file_name.as_ref().unwrap_or(mod_id).clone()),
+        UpdateMod { mod_id, file_name } => {
+            ("UpdateMod", file_name.as_ref().unwrap_or(mod_id).clone())
+        }
     };
     let suffix = if done { "Done" } else { "" };
     i18n::text(lang, &format!("fix{name}{suffix}")).replace("{value}", &value)
@@ -92,7 +94,10 @@ impl Plan {
                 .actions
                 .iter()
                 .map(|a| PlanAction {
-                    title: p.report.diagnoses.iter()
+                    title: p
+                        .report
+                        .diagnoses
+                        .iter()
                         .find(|d| d.id == a.diagnosis_id)
                         .map(|d| texts::diagnosis(lang, d).0)
                         .unwrap_or_else(|| a.title.clone()),
@@ -102,7 +107,14 @@ impl Plan {
                         .results
                         .iter()
                         .find(|r| r.diagnosis_id == a.diagnosis_id)
-                        .map(|r| (r.ok, r.error_code.map(error).unwrap_or_else(|| fix_text(lang, &a.fix, true)))),
+                        .map(|r| {
+                            (
+                                r.ok,
+                                r.error_code
+                                    .map(error)
+                                    .unwrap_or_else(|| fix_text(lang, &a.fix, true)),
+                            )
+                        }),
                 })
                 .collect(),
             applied: p.backup.is_some(),
@@ -161,7 +173,10 @@ impl Report {
                 })
                 .collect(),
             crash_excerpt: r.crash_excerpt.clone(),
-            crash_report_path: r.crash_report_path.as_ref().map(|p| p.display().to_string()),
+            crash_report_path: r
+                .crash_report_path
+                .as_ref()
+                .map(|p| p.display().to_string()),
             can_undo: false,
         }
     }
@@ -215,7 +230,11 @@ pub struct Doctor {
 }
 
 impl Doctor {
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn DoctorActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        actions: Box<dyn DoctorActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
@@ -273,7 +292,11 @@ impl Doctor {
         let weak = Rc::downgrade(&me);
         st.on_open_report(move || {
             if let Some(d) = weak.upgrade()
-                && let Some(p) = d.report.borrow().as_ref().and_then(|r| r.crash_report_path.clone())
+                && let Some(p) = d
+                    .report
+                    .borrow()
+                    .as_ref()
+                    .and_then(|r| r.crash_report_path.clone())
             {
                 d.actions.open_path(&p);
             }
@@ -289,7 +312,13 @@ impl Doctor {
 
     /// Abre Doctor para una instancia (`showDoctor`).
     pub fn open(&self, instance_id: &str) {
-        let name = self.shell.model.borrow().by_id(instance_id).map(|r| r.name.clone()).unwrap_or_else(|| instance_id.to_owned());
+        let name = self
+            .shell
+            .model
+            .borrow()
+            .by_id(instance_id)
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| instance_id.to_owned());
         *self.instance.borrow_mut() = Some(instance_id.to_owned());
         self.reset_auto();
         if let Some(ui) = self.ui.upgrade() {
@@ -301,11 +330,15 @@ impl Doctor {
     }
 
     pub fn is_open(&self) -> bool {
-        self.ui.upgrade().is_some_and(|u| u.global::<DoctorState>().get_open())
+        self.ui
+            .upgrade()
+            .is_some_and(|u| u.global::<DoctorState>().get_open())
     }
 
     fn analyze(&self) {
-        let Some(id) = self.instance.borrow().clone() else { return };
+        let Some(id) = self.instance.borrow().clone() else {
+            return;
+        };
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
         *self.report.borrow_mut() = None;
@@ -335,13 +368,21 @@ impl Doctor {
     /// Pide el plan (o aplicarlo). Comparte `seq` con el análisis: si se vuelve
     /// a analizar o se cambia de instancia, el resultado viejo no pisa.
     fn start_auto(&self, apply: bool) {
-        if self.applying.borrow().is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying) {
+        if self.applying.borrow().is_some()
+            || matches!(self.auto.get(), Auto::Planning | Auto::Applying)
+        {
             return;
         }
-        let Some(id) = self.instance.borrow().clone() else { return };
+        let Some(id) = self.instance.borrow().clone() else {
+            return;
+        };
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
-        self.auto.set(if apply { Auto::Applying } else { Auto::Planning });
+        self.auto.set(if apply {
+            Auto::Applying
+        } else {
+            Auto::Planning
+        });
         self.refresh(None);
         self.actions.auto_fix(&id, seq, apply);
     }
@@ -355,10 +396,12 @@ impl Doctor {
             Ok(plan) => {
                 let applied = plan.applied;
                 *self.plan.borrow_mut() = Some(plan);
-                self.auto.set(if applied { Auto::Done } else { Auto::Ready });
+                self.auto
+                    .set(if applied { Auto::Done } else { Auto::Ready });
                 if applied {
                     let lang = self.shell.lang();
-                    self.shell.toast(&i18n::text(&lang, "doctorAutoDone"), false);
+                    self.shell
+                        .toast(&i18n::text(&lang, "doctorAutoDone"), false);
                     // El informe cambia: se analiza otra vez sin perder el resumen.
                     if let Some(id) = self.instance.borrow().clone() {
                         let seq = self.seq.get() + 1;
@@ -376,10 +419,14 @@ impl Doctor {
     }
 
     fn start_undo(&self) {
-        if self.applying.borrow().is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying) {
+        if self.applying.borrow().is_some()
+            || matches!(self.auto.get(), Auto::Planning | Auto::Applying)
+        {
             return;
         }
-        let Some(id) = self.instance.borrow().clone() else { return };
+        let Some(id) = self.instance.borrow().clone() else {
+            return;
+        };
         self.auto.set(Auto::Applying);
         self.refresh(None);
         self.actions.undo(&id);
@@ -403,7 +450,9 @@ impl Doctor {
         if self.applying.borrow().is_some() {
             return;
         }
-        let Some(id) = self.instance.borrow().clone() else { return };
+        let Some(id) = self.instance.borrow().clone() else {
+            return;
+        };
         *self.applying.borrow_mut() = Some((id.clone(), diagnosis_id.to_owned()));
         self.refresh(None);
         self.actions.apply_fix(&id, diagnosis_id);
@@ -418,7 +467,11 @@ impl Doctor {
         let lang = self.shell.lang();
         match r {
             Ok(msg) => {
-                let text = if msg.is_empty() { i18n::text(&lang, "doctorFixApplied") } else { msg };
+                let text = if msg.is_empty() {
+                    i18n::text(&lang, "doctorFixApplied")
+                } else {
+                    msg
+                };
                 self.shell.toast(&text, false);
                 if current {
                     self.analyze();
@@ -463,7 +516,9 @@ impl Doctor {
         st.set_notes(count("info"));
         st.set_crash_excerpt(r.crash_excerpt.clone().unwrap_or_default().into());
         st.set_has_report(r.crash_report_path.is_some());
-        st.set_applying(applying.is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying));
+        st.set_applying(
+            applying.is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying),
+        );
         st.set_can_undo(r.can_undo);
         st.set_auto_stage(self.auto.get() as i32);
         let plan = self.plan.borrow();
@@ -480,7 +535,12 @@ impl Doctor {
                 error: a.error.clone().unwrap_or_default().into(),
                 done: a.result.is_some(),
                 ok: a.result.as_ref().is_some_and(|(ok, _)| *ok),
-                result: a.result.as_ref().map(|(_, m)| m.clone()).unwrap_or_default().into(),
+                result: a
+                    .result
+                    .as_ref()
+                    .map(|(_, m)| m.clone())
+                    .unwrap_or_default()
+                    .into(),
             })
             .collect();
         crate::controller::sync(&self.plan_items, plan_items);
@@ -500,8 +560,15 @@ impl Doctor {
                 explanation: d.explanation.as_str().into(),
                 confidence: d.confidence as i32,
                 culprit: d.culprit.clone().unwrap_or_default().into(),
-                fix: d.fix.as_ref().map(|f| fix_text(&lang, f, false)).unwrap_or_default().into(),
-                applying: applying.as_ref().is_some_and(|(i, a)| self.instance.borrow().as_deref() == Some(i.as_str()) && *a == d.id),
+                fix: d
+                    .fix
+                    .as_ref()
+                    .map(|f| fix_text(&lang, f, false))
+                    .unwrap_or_default()
+                    .into(),
+                applying: applying.as_ref().is_some_and(|(i, a)| {
+                    self.instance.borrow().as_deref() == Some(i.as_str()) && *a == d.id
+                }),
             })
             .collect();
         crate::controller::sync(&self.items, items);
@@ -516,7 +583,11 @@ pub struct CoreDoctor {
 
 impl DoctorActions for CoreDoctor {
     fn diagnose(&self, instance_id: &str, seq: u64) {
-        let (core, lang, id) = (self.backend.core.clone(), self.lang.clone(), instance_id.to_owned());
+        let (core, lang, id) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            instance_id.to_owned(),
+        );
         self.backend.rt.spawn(async move {
             let r = async {
                 let report = core.diagnose(&id).await?;
@@ -537,7 +608,11 @@ impl DoctorActions for CoreDoctor {
 
     fn apply_fix(&self, instance_id: &str, diagnosis_id: &str) {
         let b = self.backend.clone();
-        let (lang, id, did) = (self.lang.clone(), instance_id.to_owned(), diagnosis_id.to_owned());
+        let (lang, id, did) = (
+            self.lang.clone(),
+            instance_id.to_owned(),
+            diagnosis_id.to_owned(),
+        );
         self.backend.rt.spawn(async move {
             // Como el bridge: se vuelve a analizar y se aplica el arreglo de
             // ese diagnóstico si sigue ahí.
@@ -547,8 +622,14 @@ impl DoctorActions for CoreDoctor {
                     .diagnoses
                     .iter()
                     .find(|d| d.id == did)
-                    .ok_or_else(|| lcore::Error::InvalidInput(format!("el diagnóstico {did:?} ya no aparece")))?;
-                let fix = d.fix.as_ref().ok_or_else(|| lcore::Error::InvalidInput(format!("el diagnóstico {did:?} no tiene arreglo automático")))?;
+                    .ok_or_else(|| {
+                        lcore::Error::InvalidInput(format!("el diagnóstico {did:?} ya no aparece"))
+                    })?;
+                let fix = d.fix.as_ref().ok_or_else(|| {
+                    lcore::Error::InvalidInput(format!(
+                        "el diagnóstico {did:?} no tiene arreglo automático"
+                    ))
+                })?;
                 b.core.apply_fix(&id, fix).await.map(|_| fix.clone())
             }
             .await
@@ -580,7 +661,12 @@ impl DoctorActions for CoreDoctor {
         let b = self.backend.clone();
         let (lang, id) = (self.lang.clone(), instance_id.to_owned());
         self.backend.rt.spawn(async move {
-            let r = b.core.undo_doctor_fix(&id).await.map(|_| ()).map_err(|e| Failure::new(&lang, &e));
+            let r = b
+                .core
+                .undo_doctor_fix(&id)
+                .await
+                .map(|_| ())
+                .map_err(|e| Failure::new(&lang, &e));
             if r.is_ok() {
                 b.load();
             }
@@ -601,7 +687,13 @@ mod tests {
 
     #[test]
     fn categorias_con_los_nombres_del_bridge() {
-        assert_eq!(category(lcore::doctor::Category::MissingDependency), "missing_dependency");
-        assert_eq!(category(lcore::doctor::Category::WorldCorruption), "world_corruption");
+        assert_eq!(
+            category(lcore::doctor::Category::MissingDependency),
+            "missing_dependency"
+        );
+        assert_eq!(
+            category(lcore::doctor::Category::WorldCorruption),
+            "world_corruption"
+        );
     }
 }

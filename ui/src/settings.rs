@@ -22,7 +22,10 @@ use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::prefs::{AccentMode, UiPrefs};
 use crate::theme::{Colors, Style};
-use crate::{JavaInstallItem, JavaItem, LoadState, MainWindow, Route, SettingsState, StyleCard, backdrop, i18n};
+use crate::{
+    JavaInstallItem, JavaItem, LoadState, MainWindow, Route, SettingsState, StyleCard, backdrop,
+    i18n,
+};
 
 /// Lo que se edita en Ajustes de `settings.json` (`SettingsView`).
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +73,10 @@ impl Values {
         set(self.jvm_args != other.jvm_args, Fields::JVM_ARGS);
         set(self.concurrency != other.concurrency, Fields::CONCURRENCY);
         set(self.discord != other.discord, Fields::DISCORD);
-        set(self.check_updates != other.check_updates, Fields::CHECK_UPDATES);
+        set(
+            self.check_updates != other.check_updates,
+            Fields::CHECK_UPDATES,
+        );
         f
     }
 
@@ -187,7 +193,13 @@ pub struct Java {
 
 impl From<lcore::java::JavaInstall> for Java {
     fn from(j: lcore::java::JavaInstall) -> Self {
-        Self { major: j.major, version: j.version, vendor: j.vendor, path: j.path.display().to_string(), source: j.source }
+        Self {
+            major: j.major,
+            version: j.version,
+            vendor: j.vendor,
+            path: j.path.display().to_string(),
+            source: j.source,
+        }
     }
 }
 
@@ -195,8 +207,9 @@ impl From<lcore::java::JavaInstall> for Java {
 pub const INSTALLABLE_JAVA: [u32; 4] = [8, 17, 21, 25];
 
 /// `kAccentPresets` (ARGB).
-pub const ACCENT_PRESETS: [u32; 8] =
-    [0xFF35D69B, 0xFF4FA8FF, 0xFF9B7BFF, 0xFFFF6F91, 0xFFFFA94D, 0xFF3CC8E0, 0xFFE5C04A, 0xFFE879C6];
+pub const ACCENT_PRESETS: [u32; 8] = [
+    0xFF35D69B, 0xFF4FA8FF, 0xFF9B7BFF, 0xFFFF6F91, 0xFFFFA94D, 0xFF3CC8E0, 0xFFE5C04A, 0xFFE879C6,
+];
 
 /// Máximos de los deslizadores de apariencia (el deslizador va de 0 a 1).
 pub const BLUR_MAX: f64 = 40.0;
@@ -336,7 +349,9 @@ impl Settings {
         let st = ui.global::<SettingsState>();
         st.set_javas(ModelRc::from(me.javas.clone()));
         st.set_installs(ModelRc::from(me.installs.clone()));
-        st.set_presets(ModelRc::new(VecModel::from(ACCENT_PRESETS.iter().map(|c| color(*c)).collect::<Vec<_>>())));
+        st.set_presets(ModelRc::new(VecModel::from(
+            ACCENT_PRESETS.iter().map(|c| color(*c)).collect::<Vec<_>>(),
+        )));
         st.set_total_mb(total_mb.min(i32::MAX as u64) as i32);
         st.set_data_dir(data_dir.into());
         st.set_core_version(core_version.into());
@@ -356,36 +371,55 @@ impl Settings {
                 _ => CloseBehavior::Ask,
             }
         }));
-        on!(me, st, on_multiple_changed, |s, b| s.edit(false, |v| v.multiple = b));
-        on!(me, st, on_memory_changed, |s, mb| s.edit(true, |v| v.memory_mb = mb.max(0) as u32));
-        on!(me, st, on_jvm_changed, |s, t| s.edit(true, |v| v.jvm_args = split_args(&t)));
-        on!(me, st, on_concurrency_changed, |s, n| s.edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
-        on!(me, st, on_discord_changed, |s, b| s.edit(false, |v| v.discord = b));
-        on!(me, st, on_auto_updates_changed, |s, b| s.edit(false, |v| v.check_updates = b));
+        on!(me, st, on_multiple_changed, |s, b| s
+            .edit(false, |v| v.multiple = b));
+        on!(me, st, on_memory_changed, |s, mb| s
+            .edit(true, |v| v.memory_mb = mb.max(0) as u32));
+        on!(me, st, on_jvm_changed, |s, t| s
+            .edit(true, |v| v.jvm_args = split_args(&t)));
+        on!(me, st, on_concurrency_changed, |s, n| s
+            .edit(true, |v| v.concurrency = n.clamp(1, 32) as u32));
+        on!(me, st, on_discord_changed, |s, b| s
+            .edit(false, |v| v.discord = b));
+        on!(me, st, on_auto_updates_changed, |s, b| s
+            .edit(false, |v| v.check_updates = b));
         on!(me, st, on_autostart_changed, |s, b| {
             s.set_state(|st| st.set_autostart(b));
             s.actions.set_autostart(b);
         });
 
-        on!(me, st, on_style_changed, |s, i| s.prefs(false, |p| p.style = Style::ALL[(i.clamp(0, 3)) as usize]));
-        on!(me, st, on_background_style, |s| s.prefs(false, |p| p.background_image = false));
-        on!(me, st, on_background_image, |s| s.prefs(false, |p| p.background_image = true));
+        on!(me, st, on_style_changed, |s, i| s
+            .prefs(false, |p| p.style =
+                Style::ALL[(i.clamp(0, 3)) as usize]));
+        on!(me, st, on_background_style, |s| s
+            .prefs(false, |p| p.background_image = false));
+        on!(me, st, on_background_image, |s| s
+            .prefs(false, |p| p.background_image = true));
         on!(me, st, on_pick_image, |s| s.actions.pick_background());
-        on!(me, st, on_accent_style, |s| s.prefs(false, |p| p.accent = AccentMode::Style));
-        on!(me, st, on_accent_auto, |s| s.prefs(false, |p| p.accent = AccentMode::Auto));
+        on!(me, st, on_accent_style, |s| s
+            .prefs(false, |p| p.accent = AccentMode::Style));
+        on!(me, st, on_accent_auto, |s| s
+            .prefs(false, |p| p.accent = AccentMode::Auto));
         on!(me, st, on_accent_preset, |s, i| s.prefs(false, |p| {
             p.accent = AccentMode::Preset;
             p.accent_preset = ACCENT_PRESETS[(i.clamp(0, 7)) as usize];
         }));
-        on!(me, st, on_blur_changed, |s, x| s.prefs(true, |p| p.blur = (x as f64).clamp(0.0, 1.0) * BLUR_MAX));
-        on!(me, st, on_dim_changed, |s, x| s.prefs(true, |p| p.dim = (x as f64).clamp(0.0, 1.0) * DIM_MAX));
-        on!(me, st, on_performance_changed, |s, b| s.prefs(false, |p| p.performance = b));
+        on!(me, st, on_blur_changed, |s, x| s.prefs(true, |p| p.blur =
+            (x as f64).clamp(0.0, 1.0) * BLUR_MAX));
+        on!(me, st, on_dim_changed, |s, x| s.prefs(true, |p| p.dim =
+            (x as f64).clamp(0.0, 1.0) * DIM_MAX));
+        on!(me, st, on_performance_changed, |s, b| s
+            .prefs(false, |p| p.performance = b));
 
         on!(me, st, on_java_rescan, |s| s.rescan_java());
-        on!(me, st, on_java_install, |s, major| s.install_java(major.max(0) as u32));
+        on!(me, st, on_java_install, |s, major| s
+            .install_java(major.max(0) as u32));
         on!(me, st, on_check_updates, |s| s.actions.check_update());
         on!(me, st, on_copy_data_dir, |s| {
-            let dir = s.ui.upgrade().map(|u| u.global::<SettingsState>().get_data_dir().to_string()).unwrap_or_default();
+            let dir =
+                s.ui.upgrade()
+                    .map(|u| u.global::<SettingsState>().get_data_dir().to_string())
+                    .unwrap_or_default();
             if s.actions.copy_text(&dir) {
                 s.toast(&i18n::text(&s.shell.lang(), "copied"), false);
             }
@@ -489,11 +523,12 @@ impl Settings {
         self.refresh_values();
         if debounce {
             let weak = Rc::downgrade(self);
-            self.save_timer.start(slint::TimerMode::SingleShot, SAVE_DEBOUNCE, move || {
-                if let Some(s) = weak.upgrade() {
-                    s.flush();
-                }
-            });
+            self.save_timer
+                .start(slint::TimerMode::SingleShot, SAVE_DEBOUNCE, move || {
+                    if let Some(s) = weak.upgrade() {
+                        s.flush();
+                    }
+                });
         } else {
             self.save_timer.stop();
             self.flush();
@@ -515,7 +550,9 @@ impl Settings {
 
     /// Guarda ya lo pendiente.
     pub fn flush(&self) {
-        let Some(v) = self.values.borrow().clone() else { return };
+        let Some(v) = self.values.borrow().clone() else {
+            return;
+        };
         self.save_timer.stop();
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
@@ -527,7 +564,10 @@ impl Settings {
     /// Campos editados aquí que el núcleo aún no ha confirmado: lo que no se
     /// envió y lo que está en vuelo.
     fn unconfirmed(&self) -> Fields {
-        self.in_flight.borrow().iter().fold(self.dirty.get(), |all, (_, f)| all.union(*f))
+        self.in_flight
+            .borrow()
+            .iter()
+            .fold(self.dirty.get(), |all, (_, f)| all.union(*f))
     }
 
     /// Resultado de guardar.
@@ -545,9 +585,11 @@ impl Settings {
                 tracing::warn!(error = %f.detail, "no se pudieron guardar los ajustes");
                 // Lo que no se escribió vuelve a pendiente, salvo lo que un
                 // guardado posterior ya lleva con el valor más nuevo.
-                let union = |l: &[(u64, Fields)]| l.iter().fold(Fields::NONE, |all, (_, f)| all.union(*f));
+                let union =
+                    |l: &[(u64, Fields)]| l.iter().fold(Fields::NONE, |all, (_, f)| all.union(*f));
                 let mut in_flight = self.in_flight.borrow_mut();
-                let (failed, later): (Vec<_>, Vec<_>) = in_flight.drain(..).partition(|(s, _)| *s <= seq);
+                let (failed, later): (Vec<_>, Vec<_>) =
+                    in_flight.drain(..).partition(|(s, _)| *s <= seq);
                 *in_flight = later;
                 let back = union(&failed).without(union(&in_flight));
                 self.dirty.set(self.dirty.get().union(back));
@@ -599,7 +641,9 @@ impl Settings {
     }
 
     fn refresh_values(&self) {
-        let Some(v) = self.values.borrow().clone() else { return };
+        let Some(v) = self.values.borrow().clone() else {
+            return;
+        };
         self.set_state(|st| {
             st.set_language(match v.language.as_deref() {
                 Some("es") => 1,
@@ -641,11 +685,12 @@ impl Settings {
         self.refresh_prefs();
         if debounce {
             let weak = Rc::downgrade(self);
-            self.prefs_timer.start(slint::TimerMode::SingleShot, PREFS_DEBOUNCE, move || {
-                if let Some(s) = weak.upgrade() {
-                    s.actions.save_prefs(&s.shell.appearance.prefs());
-                }
-            });
+            self.prefs_timer
+                .start(slint::TimerMode::SingleShot, PREFS_DEBOUNCE, move || {
+                    if let Some(s) = weak.upgrade() {
+                        s.actions.save_prefs(&s.shell.appearance.prefs());
+                    }
+                });
         } else {
             self.prefs_timer.stop();
             self.actions.save_prefs(&p);
@@ -667,14 +712,27 @@ impl Settings {
     fn refresh_prefs(&self) {
         let p = self.shell.appearance.prefs();
         if self.styles.borrow().is_empty() {
-            let scale = self.ui.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0) as f64;
+            let scale = self
+                .ui
+                .upgrade()
+                .map(|u| u.window().scale_factor())
+                .unwrap_or(1.0) as f64;
             let lang = self.shell.lang();
-            *self.styles.borrow_mut() = Style::ALL.iter().map(|s| style_card(*s, &lang, scale)).collect();
+            *self.styles.borrow_mut() = Style::ALL
+                .iter()
+                .map(|s| style_card(*s, &lang, scale))
+                .collect();
             crate::stamp!("style_cards");
         }
         let has_image = p.background_path.as_deref().is_some_and(Path::exists);
         let image = p.background_image && has_image;
-        let thumb = if has_image { p.background_path.as_deref().and_then(|path| self.thumb(path)) } else { None };
+        let thumb = if has_image {
+            p.background_path
+                .as_deref()
+                .and_then(|path| self.thumb(path))
+        } else {
+            None
+        };
         // El nombre en el idioma actual (cambia en vivo).
         let lang = self.shell.lang();
         let styles: Vec<StyleCard> = self
@@ -682,7 +740,10 @@ impl Settings {
             .borrow()
             .iter()
             .zip(Style::ALL)
-            .map(|(c, s)| StyleCard { name: i18n::text(&lang, style_key(s)).into(), ..c.clone() })
+            .map(|(c, s)| StyleCard {
+                name: i18n::text(&lang, style_key(s)).into(),
+                ..c.clone()
+            })
             .collect();
         self.set_state(|st| {
             st.set_styles(ModelRc::new(VecModel::from(styles)));
@@ -695,7 +756,13 @@ impl Settings {
                 AccentMode::Auto => 1,
                 AccentMode::Preset => 2,
             });
-            st.set_preset(ACCENT_PRESETS.iter().position(|c| *c == p.accent_preset).map(|i| i as i32).unwrap_or(-1));
+            st.set_preset(
+                ACCENT_PRESETS
+                    .iter()
+                    .position(|c| *c == p.accent_preset)
+                    .map(|i| i as i32)
+                    .unwrap_or(-1),
+            );
             st.set_blur((p.blur / BLUR_MAX) as f32);
             st.set_dim((p.dim / DIM_MAX) as f32);
             st.set_tunable(image || p.style == Style::Landscape);
@@ -722,17 +789,25 @@ impl Settings {
 
     /// Decodifica en otro hilo la miniatura de la foto de fondo, si hay una.
     fn prewarm_thumb(&self) {
-        let Some(path) = self.shell.appearance.prefs().background_path.filter(|p| p.exists()) else {
+        let Some(path) = self
+            .shell
+            .appearance
+            .prefs()
+            .background_path
+            .filter(|p| p.exists())
+        else {
             return;
         };
         *self.thumb_pending.borrow_mut() = Some(path.clone());
-        let spawned = std::thread::Builder::new().name("ajustes-miniatura".into()).spawn({
-            let path = path.clone();
-            move || {
-                let buf = decode_thumb(&path);
-                post(move |s| s.thumb_ready(&path, buf));
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("ajustes-miniatura".into())
+            .spawn({
+                let path = path.clone();
+                move || {
+                    let buf = decode_thumb(&path);
+                    post(move |s| s.thumb_ready(&path, buf));
+                }
+            });
         if spawned.is_err() {
             *self.thumb_pending.borrow_mut() = None;
         }
@@ -745,7 +820,8 @@ impl Settings {
             *self.thumb_pending.borrow_mut() = None;
         }
         let Some(buf) = buf else { return };
-        if self.shell.appearance.prefs().background_path.as_deref() != Some(path) || !path.exists() {
+        if self.shell.appearance.prefs().background_path.as_deref() != Some(path) || !path.exists()
+        {
             return;
         }
         let img = Image::from_rgba8(buf);
@@ -784,11 +860,17 @@ impl Settings {
 
     pub fn java_installed(&self, major: u32, r: Result<Java, Failure>) {
         self.installing.set(None);
-        self.shell.model.borrow_mut().launches.forget_foreign(self.java_task.replace(0));
+        self.shell
+            .model
+            .borrow_mut()
+            .launches
+            .forget_foreign(self.java_task.replace(0));
         let lang = self.shell.lang();
         match r {
             Ok(j) => {
-                let text = i18n::text(&lang, "javaInstalled").replace("{major}", &j.major.to_string()).replace("{version}", &j.version);
+                let text = i18n::text(&lang, "javaInstalled")
+                    .replace("{major}", &j.major.to_string())
+                    .replace("{version}", &j.version);
                 self.toast(&text, false);
                 self.rescan_java();
             }
@@ -802,7 +884,12 @@ impl Settings {
 
     /// Eventos del núcleo: progreso de la instalación de Java.
     pub fn on_event(&self, e: &Event) {
-        if let Event::Progress { task_id, done, total, .. } = e
+        if let Event::Progress {
+            task_id,
+            done,
+            total,
+            ..
+        } = e
             && *task_id == self.java_task.get()
             && self.installing.get().is_some()
         {
@@ -841,14 +928,22 @@ impl Settings {
             .iter()
             .map(|m| JavaInstallItem {
                 major: *m as i32,
-                installed: list.iter().any(|j| j.major == *m && j.source == JavaSource::Managed),
+                installed: list
+                    .iter()
+                    .any(|j| j.major == *m && j.source == JavaSource::Managed),
                 installing: installing == Some(*m),
-                fraction: if installing == Some(*m) && total > 0 { (done as f32 / total as f32).min(1.0) } else { -1.0 },
+                fraction: if installing == Some(*m) && total > 0 {
+                    (done as f32 / total as f32).min(1.0)
+                } else {
+                    -1.0
+                },
             })
             .collect();
         let description = match installing {
             None => i18n::text(&lang, "javaInstallDesc"),
-            Some(m) if total == 0 => i18n::text(&lang, "javaInstalling").replace("{major}", &m.to_string()),
+            Some(m) if total == 0 => {
+                i18n::text(&lang, "javaInstalling").replace("{major}", &m.to_string())
+            }
             Some(m) => i18n::text(&lang, "javaInstallingProgress")
                 .replace("{major}", &m.to_string())
                 .replace("{done}", &i18n::format_bytes(&lang, done))
@@ -910,9 +1005,18 @@ impl Settings {
 
 /// Miniatura de 360 px de una foto (lo único que se ve de ella en Ajustes).
 fn decode_thumb(path: &Path) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let img = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
     let small = img.thumbnail(360, 360).to_rgba8();
-    Some(SharedPixelBuffer::clone_from_slice(small.as_raw(), small.width(), small.height()))
+    Some(SharedPixelBuffer::clone_from_slice(
+        small.as_raw(),
+        small.width(),
+        small.height(),
+    ))
 }
 
 /// Miniatura de un estilo (StylePreview): fondo del estilo quieto, a escala
@@ -926,11 +1030,18 @@ pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
         Style::Sebaspi => {
             let mut base = backdrop::sebaspi_base(c.accent.accent, 1280.0, 800.0, s);
             let f = backdrop::Sphere::new().frame(0.0, 1280.0, 800.0, s, c.accent.accent);
-            over(&mut base, (f.width(), f.height(), f.bytes()), (f.x * s).round() as i64, (f.y * s).round() as i64);
+            over(
+                &mut base,
+                (f.width(), f.height(), f.bytes()),
+                (f.x * s).round() as i64,
+                (f.y * s).round() as i64,
+            );
             Some(base.image())
         }
         Style::Landscape => Some(backdrop::landscape(1280.0, 800.0, s, 0.0).image()),
-        Style::Aurora => Some(backdrop::aurora(c.accent.glow, c.background_deep, 1280.0, 800.0, s).image()),
+        Style::Aurora => {
+            Some(backdrop::aurora(c.accent.glow, c.background_deep, 1280.0, 800.0, s).image())
+        }
     };
     StyleCard {
         name: i18n::text(lang, style_key(style)).into(),
@@ -984,7 +1095,10 @@ mod tests {
 
     #[test]
     fn argumentos_separados_por_espacios() {
-        assert_eq!(split_args("  -Xss2M   -XX:+UseG1GC "), vec!["-Xss2M", "-XX:+UseG1GC"]);
+        assert_eq!(
+            split_args("  -Xss2M   -XX:+UseG1GC "),
+            vec!["-Xss2M", "-XX:+UseG1GC"]
+        );
         assert!(split_args("   ").is_empty());
     }
 

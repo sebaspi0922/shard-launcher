@@ -48,7 +48,9 @@ fn nombres_de_dominio(fuente: &str) -> Vec<String> {
     for linea in fuente.lines().filter(|l| !l.trim_start().starts_with("//")) {
         for (i, t) in linea.split('"').enumerate() {
             let tramos: Vec<&str> = t.split('.').collect();
-            let valido = |s: &&str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            let valido = |s: &&str| {
+                !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            };
             if i % 2 == 1
                 && tramos.len() >= 3
                 && tramos.iter().all(valido)

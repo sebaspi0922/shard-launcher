@@ -6,8 +6,8 @@ use crate::instances::Record;
 
 // Fase 3: un archivo por pestaña o diálogo (`fixtures/<nombre>.rs`).
 pub mod backups;
-pub mod inst_content;
 pub mod detail;
+pub mod inst_content;
 pub mod logs;
 pub mod screenshots;
 pub mod trash;
@@ -20,7 +20,14 @@ pub const NOW: i64 = 1_791_822_600;
 const H: i64 = 3600;
 const D: i64 = 86_400;
 
-fn instance(id: &str, name: &str, mc: &str, loader: &str, ago: Option<i64>, minutes: u64) -> Record {
+fn instance(
+    id: &str,
+    name: &str,
+    mc: &str,
+    loader: &str,
+    ago: Option<i64>,
+    minutes: u64,
+) -> Record {
     Record {
         id: id.into(),
         name: name.into(),
@@ -35,11 +42,46 @@ fn instance(id: &str, name: &str, mc: &str, loader: &str, ago: Option<i64>, minu
 /// `sampleInstances()`.
 pub fn sample_instances() -> Vec<Record> {
     vec![
-        instance("survival-amigos", "Survival con amigos", "1.21.4", "fabric", Some(2 * H), 86 * 60 + 12),
-        instance("create-aeronautica", "Create: Aeronáutica", "1.20.1", "forge", Some(3 * D), 41 * 60),
-        instance("vanilla-puro", "Vanilla puro", "1.21.4", "vanilla", Some(D + 2 * H), 640),
-        instance("skyblock-tecnico", "Skyblock técnico", "1.21.1", "neoforge", Some(64 * D), 19 * 60 + 45),
-        instance("quilt-pruebas", "Pruebas de shaders", "1.21.5", "quilt", None, 0),
+        instance(
+            "survival-amigos",
+            "Survival con amigos",
+            "1.21.4",
+            "fabric",
+            Some(2 * H),
+            86 * 60 + 12,
+        ),
+        instance(
+            "create-aeronautica",
+            "Create: Aeronáutica",
+            "1.20.1",
+            "forge",
+            Some(3 * D),
+            41 * 60,
+        ),
+        instance(
+            "vanilla-puro",
+            "Vanilla puro",
+            "1.21.4",
+            "vanilla",
+            Some(D + 2 * H),
+            640,
+        ),
+        instance(
+            "skyblock-tecnico",
+            "Skyblock técnico",
+            "1.21.1",
+            "neoforge",
+            Some(64 * D),
+            19 * 60 + 45,
+        ),
+        instance(
+            "quilt-pruebas",
+            "Pruebas de shaders",
+            "1.21.5",
+            "quilt",
+            None,
+            0,
+        ),
     ]
 }
 
@@ -52,7 +94,10 @@ pub const ACTIVE_ACCOUNT: &str = "NadiaK";
 /// mismos datos.
 pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
     use lcore::instance::{GameVersion, INSTANCE_SCHEMA, Instance, LoaderKind};
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
     for r in sample_instances() {
         let loader = match r.loader.as_str() {
             "fabric" => LoaderKind::Fabric,
@@ -65,7 +110,11 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
             schema: INSTANCE_SCHEMA,
             id: r.id,
             name: r.name,
-            game: GameVersion { mc: r.mc, loader, loader_version: None },
+            game: GameVersion {
+                mc: r.mc,
+                loader,
+                loader_version: None,
+            },
             created_at: r.created_at - NOW + now,
             last_played: r.last_played.map(|t| t - NOW + now),
             playtime_seconds: r.playtime_seconds,
@@ -84,8 +133,14 @@ pub async fn seed(core: &lcore::Core) -> lcore::Result<()> {
     })
     .await?;
     // Flutter: sin primer arranque (tema grafito, el de los goldens).
-    std::fs::write(core.paths().root().join("ui.json"), br#"{"firstRunDone":true}"#)
-        .map_err(|source| lcore::Error::Io { path: core.paths().root().join("ui.json"), source })?;
+    std::fs::write(
+        core.paths().root().join("ui.json"),
+        br#"{"firstRunDone":true}"#,
+    )
+    .map_err(|source| lcore::Error::Io {
+        path: core.paths().root().join("ui.json"),
+        source,
+    })?;
     Ok(())
 }
 
@@ -99,29 +154,72 @@ pub fn sample_servers() -> Vec<crate::home::Server> {
         account_id: None,
     };
     vec![
-        s("s1", "Servidor de los amigos", "mc.amigos.example", Some("survival-amigos")),
+        s(
+            "s1",
+            "Servidor de los amigos",
+            "mc.amigos.example",
+            Some("survival-amigos"),
+        ),
         s("s2", "Hypixel", "mc.hypixel.net", Some("vanilla-puro")),
-        s("s3", "Create SMP", "create.smp.example:25570", Some("create-aeronautica")),
+        s(
+            "s3",
+            "Create SMP",
+            "create.smp.example:25570",
+            Some("create-aeronautica"),
+        ),
         s("s4", "Servidor de pruebas", "localhost", None),
     ]
 }
 
 /// `sampleStatuses()` (sin favicon: se ve el paisaje de la dirección).
 pub fn sample_statuses() -> Vec<(String, crate::home::Status)> {
-    let st = |latency_ms, players_online, players_max, version: &str, motd: &str, sample: &[&str]| crate::home::Status {
-        online: true,
-        latency_ms,
-        players_online,
-        players_max,
-        favicon_png_base64: None,
-        version_name: version.into(),
-        motd: motd.into(),
-        sample: sample.iter().map(|s| (*s).into()).collect(),
-    };
+    let st =
+        |latency_ms, players_online, players_max, version: &str, motd: &str, sample: &[&str]| {
+            crate::home::Status {
+                online: true,
+                latency_ms,
+                players_online,
+                players_max,
+                favicon_png_base64: None,
+                version_name: version.into(),
+                motd: motd.into(),
+                sample: sample.iter().map(|s| (*s).into()).collect(),
+            }
+        };
     vec![
-        ("mc.amigos.example".into(), st(23, 3, 20, "1.21.4", "Temporada 4 · ¡Nueva aldea en el spawn!", &["NadiaK", "Rulo", "Mai"])),
-        ("mc.hypixel.net".into(), st(118, 31_842, 200_000, "Requires MC 1.8 / 1.21", "Hypixel Network  [1.8-1.21]", &[])),
-        ("create.smp.example:25570".into(), st(64, 0, 12, "1.20.1", "Create SMP — trenes, molinos y mucha paciencia", &[])),
+        (
+            "mc.amigos.example".into(),
+            st(
+                23,
+                3,
+                20,
+                "1.21.4",
+                "Temporada 4 · ¡Nueva aldea en el spawn!",
+                &["NadiaK", "Rulo", "Mai"],
+            ),
+        ),
+        (
+            "mc.hypixel.net".into(),
+            st(
+                118,
+                31_842,
+                200_000,
+                "Requires MC 1.8 / 1.21",
+                "Hypixel Network  [1.8-1.21]",
+                &[],
+            ),
+        ),
+        (
+            "create.smp.example:25570".into(),
+            st(
+                64,
+                0,
+                12,
+                "1.20.1",
+                "Create SMP — trenes, molinos y mucha paciencia",
+                &[],
+            ),
+        ),
     ]
 }
 
@@ -133,7 +231,8 @@ pub fn sample_update() -> crate::notices::UpdateView {
         notes: Some("Actualizador integrado y arreglos de la bandeja.".into()),
         notes_url: Some("https://shardlauncher.com/novedades".into()),
         can_install: true,
-        download_url: "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.AppImage".into(),
+        download_url:
+            "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.AppImage".into(),
     }
 }
 
@@ -147,12 +246,22 @@ use crate::skin::{SAMPLE_CAPE_1, SAMPLE_CAPE_2, SkinTexture, sample_cape, sample
 use crate::skins::{Apply, CapeRef, Profile, SkinActions, SkinRef};
 
 fn account(id: &str, name: &str, microsoft: bool, active: bool) -> Account {
-    Account { id: id.into(), name: name.into(), microsoft, unavailable: false, skin_url: None, active }
+    Account {
+        id: id.into(),
+        name: name.into(),
+        microsoft,
+        unavailable: false,
+        skin_url: None,
+        active,
+    }
 }
 
 /// `sampleAccounts()`: NadiaK (Microsoft, activa) y Pruebas_01 (offline).
 pub fn sample_accounts() -> Vec<Account> {
-    vec![account("a1", ACTIVE_ACCOUNT, true, true), account("a2", "Pruebas_01", false, false)]
+    vec![
+        account("a1", ACTIVE_ACCOUNT, true, true),
+        account("a2", "Pruebas_01", false, false),
+    ]
 }
 
 /// Solo la cuenta offline, activa (escena `skins_offline_en`).
@@ -167,10 +276,24 @@ pub const CAPE_2_URL: &str = "http://textures.minecraft.net/texture/muestra-capa
 /// `sampleProfile()`: skin delgada y dos capas, la primera puesta.
 pub fn sample_profile() -> Profile {
     Profile {
-        skins: vec![SkinRef { url: SKIN_URL.into(), slim: true, active: true }],
+        skins: vec![SkinRef {
+            url: SKIN_URL.into(),
+            slim: true,
+            active: true,
+        }],
         capes: vec![
-            CapeRef { id: "c1".into(), url: CAPE_1_URL.into(), alias: Some("Pionera".into()), active: true },
-            CapeRef { id: "c2".into(), url: CAPE_2_URL.into(), alias: Some("Aniversario".into()), active: false },
+            CapeRef {
+                id: "c1".into(),
+                url: CAPE_1_URL.into(),
+                alias: Some("Pionera".into()),
+                active: true,
+            },
+            CapeRef {
+                id: "c2".into(),
+                url: CAPE_2_URL.into(),
+                alias: Some("Aniversario".into()),
+                active: false,
+            },
         ],
     }
 }
@@ -189,7 +312,11 @@ pub fn sample_texture(url: &str) -> SkinTexture {
 
 /// Código de `FakeBridge.beginMicrosoftLogin`.
 pub fn sample_device_code() -> DeviceCode {
-    DeviceCode { user_code: "K7QF-M2XP".into(), verification_uri: "https://www.microsoft.com/link".into(), expires_in: 900 }
+    DeviceCode {
+        user_code: "K7QF-M2XP".into(),
+        verification_uri: "https://www.microsoft.com/link".into(),
+        expires_in: 900,
+    }
 }
 
 /// Acciones de cuentas y skins que solo se apuntan (tests y escenas): el
@@ -276,14 +403,28 @@ impl crate::instance::InstanceActions for Recorder {
 
 // --- Contenido y servidores (fase 4) -----------------------------------------
 
-use crate::content::{ContentActions, Filters, InstallRequest, Installed, Page, Project, Rgba, Version, VersionsQuery};
+use crate::content::{
+    ContentActions, Filters, InstallRequest, Installed, Page, Project, Rgba, Version, VersionsQuery,
+};
 
 /// Base de las URLs de los iconos de ejemplo (`kFixtureIconBase`): se sirven
 /// desde `ui/tests/data/icons/<slug>.png`, sin red.
 pub const ICON_BASE: &str = "https://cdn.modrinth.com/data/test/";
 
-fn project(id: &str, title: &str, author: &str, description: &str, downloads: u64, kind: &str, categories: &[&str]) -> Project {
-    let slug = if id == "complementary" { "complementary-reimagined" } else { id };
+fn project(
+    id: &str,
+    title: &str,
+    author: &str,
+    description: &str,
+    downloads: u64,
+    kind: &str,
+    categories: &[&str],
+) -> Project {
+    let slug = if id == "complementary" {
+        "complementary-reimagined"
+    } else {
+        id
+    };
     Project {
         source: "modrinth".into(),
         id: id.into(),
@@ -302,16 +443,96 @@ fn project(id: &str, title: &str, author: &str, description: &str, downloads: u6
 /// `sampleProjects()`.
 pub fn sample_projects() -> Vec<Project> {
     vec![
-        project("sodium", "Sodium", "jellysquid3", "El motor de renderizado más rápido para Minecraft, con muchas más imágenes por segundo.", 98_400_000, "mod", &["optimización"]),
-        project("lithium", "Lithium", "jellysquid3", "Optimiza la física, la IA de las criaturas y la generación sin cambiar el juego.", 51_200_000, "mod", &["optimización"]),
-        project("iris", "Iris Shaders", "coderbot", "Shaders modernos compatibles con OptiFine y con Sodium.", 77_300_000, "mod", &["decoración"]),
-        project("entityculling", "Entity Culling", "tr7zw", "Deja de dibujar entidades y bloques que no se ven.", 31_900_000, "mod", &["optimización"]),
-        project("modmenu", "Mod Menu", "Prospector", "Añade un menú de mods para ver y configurar lo que tienes instalado.", 64_100_000, "mod", &["utilidad"]),
-        project("ferrite-core", "FerriteCore", "malte0811", "Reduce el uso de memoria del juego.", 45_800_000, "mod", &["optimización"]),
-        project("fresh-animations", "Fresh Animations", "FreshLX", "Animaciones nuevas para las criaturas del juego.", 12_300_000, "resourcepack", &["animaciones"]),
-        project("complementary", "Complementary Shaders", "EminGT", "Shaders bonitos y equilibrados.", 18_800_000, "shader", &["realista"]),
-        project("terralith", "Terralith", "Starmute", "Más de 95 biomas nuevos sin bloques nuevos.", 9_100_000, "datapack", &["generación"]),
-        project("fabulously-optimized", "Fabulously Optimized", "robotkoer", "Modpack de rendimiento con buenos gráficos.", 13_200_000, "modpack", &["optimización"]),
+        project(
+            "sodium",
+            "Sodium",
+            "jellysquid3",
+            "El motor de renderizado más rápido para Minecraft, con muchas más imágenes por segundo.",
+            98_400_000,
+            "mod",
+            &["optimización"],
+        ),
+        project(
+            "lithium",
+            "Lithium",
+            "jellysquid3",
+            "Optimiza la física, la IA de las criaturas y la generación sin cambiar el juego.",
+            51_200_000,
+            "mod",
+            &["optimización"],
+        ),
+        project(
+            "iris",
+            "Iris Shaders",
+            "coderbot",
+            "Shaders modernos compatibles con OptiFine y con Sodium.",
+            77_300_000,
+            "mod",
+            &["decoración"],
+        ),
+        project(
+            "entityculling",
+            "Entity Culling",
+            "tr7zw",
+            "Deja de dibujar entidades y bloques que no se ven.",
+            31_900_000,
+            "mod",
+            &["optimización"],
+        ),
+        project(
+            "modmenu",
+            "Mod Menu",
+            "Prospector",
+            "Añade un menú de mods para ver y configurar lo que tienes instalado.",
+            64_100_000,
+            "mod",
+            &["utilidad"],
+        ),
+        project(
+            "ferrite-core",
+            "FerriteCore",
+            "malte0811",
+            "Reduce el uso de memoria del juego.",
+            45_800_000,
+            "mod",
+            &["optimización"],
+        ),
+        project(
+            "fresh-animations",
+            "Fresh Animations",
+            "FreshLX",
+            "Animaciones nuevas para las criaturas del juego.",
+            12_300_000,
+            "resourcepack",
+            &["animaciones"],
+        ),
+        project(
+            "complementary",
+            "Complementary Shaders",
+            "EminGT",
+            "Shaders bonitos y equilibrados.",
+            18_800_000,
+            "shader",
+            &["realista"],
+        ),
+        project(
+            "terralith",
+            "Terralith",
+            "Starmute",
+            "Más de 95 biomas nuevos sin bloques nuevos.",
+            9_100_000,
+            "datapack",
+            &["generación"],
+        ),
+        project(
+            "fabulously-optimized",
+            "Fabulously Optimized",
+            "robotkoer",
+            "Modpack de rendimiento con buenos gráficos.",
+            13_200_000,
+            "modpack",
+            &["optimización"],
+        ),
     ]
 }
 
@@ -324,41 +545,70 @@ pub fn search_page(f: &Filters, offset: u32, limit: u32) -> Page {
         .filter(|p| text.is_empty() || p.title.to_lowercase().contains(&text))
         .collect();
     let total = all.len() as u32;
-    Page { items: all.into_iter().skip(offset as usize).take(limit as usize).collect(), total }
+    Page {
+        items: all
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect(),
+        total,
+    }
 }
 
 /// `sampleVersions()`: cuatro versiones a 4, 26, 41 y 63 días del 11 oct 2026.
 pub fn sample_versions(project: &str, mc: Option<&str>, loader: Option<&str>) -> Vec<Version> {
     let dates = ["2026-10-07", "2026-09-15", "2026-08-31", "2026-08-09"];
-    [("0.6.14", "release"), ("0.6.13", "release"), ("0.6.12-beta.2", "beta"), ("0.6.11", "release")]
-        .iter()
-        .enumerate()
-        .map(|(i, (v, rel))| Version {
-            id: format!("{project}-v{i}"),
-            version_number: (*v).into(),
-            mc_versions: vec![mc.unwrap_or("1.21.4").into()],
-            loaders: vec![loader.unwrap_or("fabric").into()],
-            release: (*rel).into(),
-            date_published: format!("{}T00:00:00.000", dates[i]),
-            file_url: Some(format!("https://cdn.modrinth.com/data/{project}/{v}.jar")),
-            file_sha1: None,
-            file_size: 1_200_000 - i as u64 * 40_000,
-        })
-        .collect()
+    [
+        ("0.6.14", "release"),
+        ("0.6.13", "release"),
+        ("0.6.12-beta.2", "beta"),
+        ("0.6.11", "release"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (v, rel))| Version {
+        id: format!("{project}-v{i}"),
+        version_number: (*v).into(),
+        mc_versions: vec![mc.unwrap_or("1.21.4").into()],
+        loaders: vec![loader.unwrap_or("fabric").into()],
+        release: (*rel).into(),
+        date_published: format!("{}T00:00:00.000", dates[i]),
+        file_url: Some(format!("https://cdn.modrinth.com/data/{project}/{v}.jar")),
+        file_sha1: None,
+        file_size: 1_200_000 - i as u64 * 40_000,
+    })
+    .collect()
 }
 
 /// Lo instalado en `survival-amigos` (`sampleContent()`): el proyecto es lo
 /// que va antes del primer `-`, `_` o `.` del archivo.
 pub fn sample_installed() -> Vec<Installed> {
     let c = |file: &str, version: Option<&str>, known: bool| Installed {
-        project_id: known.then(|| file.split(['-', '_', '.']).next().unwrap_or(file).to_owned()),
+        project_id: known.then(|| {
+            file.split(['-', '_', '.'])
+                .next()
+                .unwrap_or(file)
+                .to_owned()
+        }),
         version_number: version.map(Into::into),
         file: file.into(),
     };
     vec![
-        c("fabric-api-0.119.2+1.21.4.jar", Some("0.119.2+1.21.4"), true),
-        c("sodium-fabric-0.6.13+mc1.21.4.jar", Some("0.6.13+mc1.21.4"), true),
-        c("iris-fabric-1.8.8+mc1.21.4.jar", Some("1.8.8+mc1.21.4"), true),
+        c(
+            "fabric-api-0.119.2+1.21.4.jar",
+            Some("0.119.2+1.21.4"),
+            true,
+        ),
+        c(
+            "sodium-fabric-0.6.13+mc1.21.4.jar",
+            Some("0.6.13+mc1.21.4"),
+            true,
+        ),
+        c(
+            "iris-fabric-1.8.8+mc1.21.4.jar",
+            Some("1.8.8+mc1.21.4"),
+            true,
+        ),
         c("lithium-fabric-0.14.7+mc1.21.4.jar", Some("0.14.7"), true),
         c("journeymap-1.21.4-6.0.0.jar", Some("6.0.0"), true),
         c("appleskin-fabric-mc1.21.4-3.0.6.jar", Some("3.0.6"), true),
@@ -371,19 +621,30 @@ pub fn sample_installed() -> Vec<Installed> {
 /// Icono de ejemplo de una URL (`fixtureIconPath`), o `None` (iniciales).
 pub fn sample_icon(url: &str) -> Option<Rgba> {
     let name = url.strip_prefix(ICON_BASE)?;
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/icons").join(name);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/icons")
+        .join(name);
     crate::content::decode_icon(&std::fs::read(path).ok()?)
 }
 
 impl ContentActions for Recorder {
     fn search(&self, f: &Filters, offset: u32, generation: u64) {
-        self.push(format!("search {} {} «{}» {offset} g{generation}", f.source, f.kind, f.text));
+        self.push(format!(
+            "search {} {} «{}» {offset} g{generation}",
+            f.source, f.kind, f.text
+        ));
     }
     fn versions(&self, q: &VersionsQuery, seq: u64) {
-        self.push(format!("versions {} {:?} {:?} s{seq}", q.project, q.mc, q.loader));
+        self.push(format!(
+            "versions {} {:?} {:?} s{seq}",
+            q.project, q.mc, q.loader
+        ));
     }
     fn install(&self, r: &InstallRequest) {
-        self.push(format!("install {} {} {:?} {:?}", r.instance_id, r.project, r.version, r.world));
+        self.push(format!(
+            "install {} {} {:?} {:?}",
+            r.instance_id, r.project, r.version, r.world
+        ));
     }
     fn load_installed(&self, instance_id: &str) {
         self.push(format!("installed {instance_id}"));
@@ -423,7 +684,10 @@ impl crate::curseforge::KeyActions for Recorder {
 
 impl crate::servers::ServerActions for Recorder {
     fn save(&self, d: &crate::servers::Draft) {
-        self.push(format!("save-server {:?} «{}» {} {:?} {:?}", d.id, d.name, d.address, d.instance_id, d.account_id));
+        self.push(format!(
+            "save-server {:?} «{}» {} {:?} {:?}",
+            d.id, d.name, d.address, d.instance_id, d.account_id
+        ));
     }
     fn remove(&self, id: &str, name: &str) {
         self.push(format!("remove-server {id} «{name}»"));
@@ -497,9 +761,27 @@ pub fn sample_javas() -> Vec<Java> {
         source,
     };
     vec![
-        j("/home/user/.local/share/shard/java/21/bin/java", 21, "21.0.5", "Eclipse Adoptium", JavaSource::Managed),
-        j("/usr/lib/jvm/java-17-openjdk/bin/java", 17, "17.0.13", "Arch Linux", JavaSource::System),
-        j("/usr/lib/jvm/java-8-openjdk/jre/bin/java", 8, "1.8.0_432", "Oracle Corporation", JavaSource::System),
+        j(
+            "/home/user/.local/share/shard/java/21/bin/java",
+            21,
+            "21.0.5",
+            "Eclipse Adoptium",
+            JavaSource::Managed,
+        ),
+        j(
+            "/usr/lib/jvm/java-17-openjdk/bin/java",
+            17,
+            "17.0.13",
+            "Arch Linux",
+            JavaSource::System,
+        ),
+        j(
+            "/usr/lib/jvm/java-8-openjdk/jre/bin/java",
+            8,
+            "1.8.0_432",
+            "Oracle Corporation",
+            JavaSource::System,
+        ),
     ]
 }
 
@@ -511,7 +793,8 @@ pub fn flatpak_update() -> crate::notices::UpdateView {
         notes: None,
         notes_url: None,
         can_install: false,
-        download_url: "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.flatpak".into(),
+        download_url: "https://dl.shardlauncher.com/linux/0.2.0.r40/Shard-0.2.0.r40-x86_64.flatpak"
+            .into(),
     }
 }
 
@@ -610,7 +893,10 @@ impl DoctorActions for Recorder {
         self.push(format!("open-path {path}"));
     }
     fn auto_fix(&self, instance_id: &str, seq: u64, apply: bool) {
-        self.push(format!("auto-fix {instance_id} {seq} {}", if apply { "apply" } else { "plan" }));
+        self.push(format!(
+            "auto-fix {instance_id} {seq} {}",
+            if apply { "apply" } else { "plan" }
+        ));
     }
     fn undo(&self, instance_id: &str) {
         self.push(format!("undo {instance_id}"));
@@ -625,7 +911,9 @@ pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
         actions: vec![
             PlanAction {
                 title: "Falta una dependencia de un mod".into(),
-                description: "sodium-0.5.11.jar → sodium-fabric-0.6.13+mc1.21.4.jar (mc1.21.4-0.6.13-fabric)".into(),
+                description:
+                    "sodium-0.5.11.jar → sodium-fabric-0.6.13+mc1.21.4.jar (mc1.21.4-0.6.13-fabric)"
+                        .into(),
                 error: None,
                 result: done("Hecho: sodium cambiado."),
             },
@@ -638,7 +926,9 @@ pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
             PlanAction {
                 title: "Mod para otra versión".into(),
                 description: "Cambiar casero.jar por una versión compatible de Modrinth".into(),
-                error: Some("casero.jar no se encontró en Modrinth: no se puede buscar otra versión".into()),
+                error: Some(
+                    "casero.jar no se encontró en Modrinth: no se puede buscar otra versión".into(),
+                ),
                 result: None,
             },
         ],
@@ -653,14 +943,23 @@ use crate::first_run::{FirstRunActions, MinecraftPlan, Planned, RoxyPlan, Sectio
 
 /// `sources` de fake_bridge.dart.
 pub fn sample_sources() -> Sources {
-    Sources { roxy: Some("/home/user/.local/share/.roxy".into()), minecraft: Some("/home/user/.minecraft".into()) }
+    Sources {
+        roxy: Some("/home/user/.local/share/.roxy".into()),
+        minecraft: Some("/home/user/.minecraft".into()),
+    }
 }
 
 /// `sampleRoxyPlan`.
 pub fn sample_roxy_plan() -> RoxyPlan {
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
     const MB: u64 = 1024 * 1024;
-    let p = |id: &str, name: &str, mc: &str, loader: &str, bytes: u64, backups: u32, skipped: Option<&str>| Planned {
+    let p = |id: &str,
+             name: &str,
+             mc: &str,
+             loader: &str,
+             bytes: u64,
+             backups: u32,
+             skipped: Option<&str>| Planned {
         original_id: id.into(),
         name: name.into(),
         mc: mc.into(),
@@ -671,10 +970,42 @@ pub fn sample_roxy_plan() -> RoxyPlan {
     };
     RoxyPlan {
         instances: vec![
-            p("survival-amigos", "Survival con amigos", "1.21.4", "fabric", (1.4 * GB).round() as u64, 3, None),
-            p("create-aeronautica", "Create: Aeronáutica", "1.20.1", "forge", (2.1 * GB).round() as u64, 1, None),
-            p("vanilla-puro", "Vanilla puro", "1.21.4", "vanilla", 412 * MB, 0, None),
-            p("viejo", "Pruebas 2023", "1.19.2", "fabric", 0, 0, Some("ya importada")),
+            p(
+                "survival-amigos",
+                "Survival con amigos",
+                "1.21.4",
+                "fabric",
+                (1.4 * GB).round() as u64,
+                3,
+                None,
+            ),
+            p(
+                "create-aeronautica",
+                "Create: Aeronáutica",
+                "1.20.1",
+                "forge",
+                (2.1 * GB).round() as u64,
+                1,
+                None,
+            ),
+            p(
+                "vanilla-puro",
+                "Vanilla puro",
+                "1.21.4",
+                "vanilla",
+                412 * MB,
+                0,
+                None,
+            ),
+            p(
+                "viejo",
+                "Pruebas 2023",
+                "1.19.2",
+                "fabric",
+                0,
+                0,
+                Some("ya importada"),
+            ),
         ],
         shared_bytes: (1.2 * GB).round() as u64,
         warnings: vec![],
@@ -684,7 +1015,11 @@ pub fn sample_roxy_plan() -> RoxyPlan {
 /// `sampleMinecraftPlan`.
 pub fn sample_minecraft_plan() -> MinecraftPlan {
     const MB: u64 = 1024 * 1024;
-    let s = |name: &str, files: u64, bytes: u64| Section { section: name.into(), present: files > 0, bytes };
+    let s = |name: &str, files: u64, bytes: u64| Section {
+        section: name.into(),
+        present: files > 0,
+        bytes,
+    };
     MinecraftPlan {
         name: "Minecraft 1.21.4".into(),
         mc: "1.21.4".into(),

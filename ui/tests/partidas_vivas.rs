@@ -66,26 +66,54 @@ fn abrir_juego_ajeno(rt: &tokio::runtime::Runtime, core: &Core, id: &str, hace: 
         let _ = BufReader::new(salida).read_line(&mut linea);
         let _ = avisa.send(linea);
     });
-    let linea = listo.recv_timeout(Duration::from_secs(30)).expect("el juego ajeno no arrancó");
+    let linea = listo
+        .recv_timeout(Duration::from_secs(30))
+        .expect("el juego ajeno no arrancó");
     assert_eq!(linea.trim(), "listo");
-    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - hace;
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - hace;
     // El final de una partida que nadie vigiló se estima con la última escritura del log.
     std::fs::create_dir_all(game_dir.join("logs")).unwrap();
-    std::fs::write(game_dir.join("logs/latest.log"), "[Render thread/INFO]: listo\n").unwrap();
-    let record = format!(r#"{{"started_at":{started},"pid":{},"running":true}}"#, juego.0.id());
-    std::fs::write(core.instance_dir(id).unwrap().join(".last_launch.json"), record).unwrap();
-    assert!(rt.block_on(core.is_instance_running(id)), "el juego ajeno está vivo y su registro lo dice");
+    std::fs::write(
+        game_dir.join("logs/latest.log"),
+        "[Render thread/INFO]: listo\n",
+    )
+    .unwrap();
+    let record = format!(
+        r#"{{"started_at":{started},"pid":{},"running":true}}"#,
+        juego.0.id()
+    );
+    std::fs::write(
+        core.instance_dir(id).unwrap().join(".last_launch.json"),
+        record,
+    )
+    .unwrap();
+    assert!(
+        rt.block_on(core.is_instance_running(id)),
+        "el juego ajeno está vivo y su registro lo dice"
+    );
     juego
 }
 
 #[test]
 fn la_ui_refleja_las_partidas_de_otros_procesos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -97,7 +125,11 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     let nueva = |name: &str| {
         rt.block_on(core.create_instance(NewInstance {
             name: name.into(),
-            game: GameVersion { mc: "1.21.5".into(), loader: LoaderKind::Vanilla, loader_version: None },
+            game: GameVersion {
+                mc: "1.21.5".into(),
+                loader: LoaderKind::Vanilla,
+                loader_version: None,
+            },
         }))
         .unwrap()
         .id
@@ -107,7 +139,12 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     let juego_a = abrir_juego_ajeno(&rt, &core, &a, 600);
 
     let ui = MainWindow::new().unwrap();
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
     let ctl = Controller::new(&ui, "es", Box::new(now), Box::new(NoActions));
     backend::install(ctl.clone());
     let backend = Backend::new(core.clone(), rt.handle().clone());
@@ -130,7 +167,8 @@ fn la_ui_refleja_las_partidas_de_otros_procesos() {
     let (ctl2, a2) = (ctl.clone(), a.clone());
     wait("tiempo jugado de A", move || {
         let m = ctl2.model.borrow();
-        m.by_id(&a2).is_some_and(|r| r.playtime_seconds >= 590 && r.last_played.is_some())
+        m.by_id(&a2)
+            .is_some_and(|r| r.playtime_seconds >= 590 && r.last_played.is_some())
     });
 
     // `shard launch B --detach` con la app abierta.

@@ -7,12 +7,18 @@ use crate::instances::Record;
 /// `homeInstanceProvider`: la elegida si sigue existiendo; si no, la última
 /// jugada. `recent` ya viene en orden «recientes».
 pub fn home_instance<'a>(recent: &'a [Record], selected: Option<&str>) -> Option<&'a Record> {
-    selected.and_then(|id| recent.iter().find(|r| r.id == id)).or_else(|| recent.first())
+    selected
+        .and_then(|id| recent.iter().find(|r| r.id == id))
+        .or_else(|| recent.first())
 }
 
 /// Las tres siguientes a la de la tarjeta grande.
 pub fn recent_cards<'a>(recent: &'a [Record], home: Option<&str>) -> Vec<&'a Record> {
-    recent.iter().filter(|r| Some(r.id.as_str()) != home).take(3).collect()
+    recent
+        .iter()
+        .filter(|r| Some(r.id.as_str()) != home)
+        .take(3)
+        .collect()
 }
 
 /// Servidor guardado (lo que Inicio necesita de `lcore::servers::Server`).
@@ -27,7 +33,13 @@ pub struct Server {
 
 impl From<lcore::servers::Server> for Server {
     fn from(s: lcore::servers::Server) -> Self {
-        Self { id: s.id, name: s.name, address: s.address, instance_id: s.instance_id, account_id: s.account_id }
+        Self {
+            id: s.id,
+            name: s.name,
+            address: s.address,
+            instance_id: s.instance_id,
+            account_id: s.account_id,
+        }
     }
 }
 
@@ -85,7 +97,13 @@ pub fn compact(lang: &str, n: u64) -> String {
         _ => (1e9, if es { "\u{a0}mil\u{a0}M" } else { "B" }),
     };
     let v = n as f64 / div;
-    let decimals = if v >= 100.0 { 0 } else if v >= 10.0 { 1 } else { 2 };
+    let decimals = if v >= 100.0 {
+        0
+    } else if v >= 10.0 {
+        1
+    } else {
+        2
+    };
     let mut s = format!("{v:.decimals$}");
     if s.contains('.') {
         s = s.trim_end_matches('0').trim_end_matches('.').to_owned();
@@ -102,8 +120,16 @@ pub fn players(lang: &str, s: Option<&Status>) -> String {
     if !s.online {
         return crate::i18n::text(lang, "serverOffline");
     }
-    let n = |v: u32| if v >= 10_000 { compact(lang, v as u64) } else { v.to_string() };
-    crate::i18n::text(lang, "serverPlayersText").replace("{online}", &n(s.players_online)).replace("{max}", &n(s.players_max))
+    let n = |v: u32| {
+        if v >= 10_000 {
+            compact(lang, v as u64)
+        } else {
+            v.to_string()
+        }
+    };
+    crate::i18n::text(lang, "serverPlayersText")
+        .replace("{online}", &n(s.players_online))
+        .replace("{max}", &n(s.players_max))
 }
 
 /// `serverPlayers` + latencia: «3 / 20 · 23 ms», «Sin conexión» o «…».
@@ -113,7 +139,11 @@ pub fn status_line(lang: &str, s: Option<&Status>) -> String {
     if !s.online {
         return t("serverOffline");
     }
-    format!("{} · {}", players(lang, Some(s)), t("serverPing").replace("{ms}", &s.latency_ms.to_string()))
+    format!(
+        "{} · {}",
+        players(lang, Some(s)),
+        t("serverPing").replace("{ms}", &s.latency_ms.to_string())
+    )
 }
 
 #[cfg(test)]
@@ -121,7 +151,15 @@ mod tests {
     use super::*;
 
     fn rec(id: &str) -> Record {
-        Record { id: id.into(), name: id.into(), mc: "1.21".into(), loader: "vanilla".into(), created_at: 0, last_played: None, playtime_seconds: 0 }
+        Record {
+            id: id.into(),
+            name: id.into(),
+            mc: "1.21".into(),
+            loader: "vanilla".into(),
+            created_at: 0,
+            last_played: None,
+            playtime_seconds: 0,
+        }
     }
 
     #[test]
@@ -131,7 +169,10 @@ mod tests {
         assert_eq!(home_instance(&v, Some("c")).unwrap().id, "c");
         assert_eq!(home_instance(&v, Some("borrada")).unwrap().id, "a");
         assert!(home_instance(&[], Some("a")).is_none());
-        let ids: Vec<_> = recent_cards(&v, Some("c")).iter().map(|r| r.id.as_str()).collect();
+        let ids: Vec<_> = recent_cards(&v, Some("c"))
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
         assert_eq!(ids, ["a", "b", "d"]);
     }
 
@@ -150,8 +191,17 @@ mod tests {
 
     #[test]
     fn linea_de_estado() {
-        let s = Status { online: true, latency_ms: 118, players_online: 31_842, players_max: 200_000, ..Default::default() };
-        assert_eq!(status_line("es", Some(&s)), "31,8\u{a0}mil / 200\u{a0}mil · 118 ms");
+        let s = Status {
+            online: true,
+            latency_ms: 118,
+            players_online: 31_842,
+            players_max: 200_000,
+            ..Default::default()
+        };
+        assert_eq!(
+            status_line("es", Some(&s)),
+            "31,8\u{a0}mil / 200\u{a0}mil · 118 ms"
+        );
         assert_eq!(status_line("en", Some(&s)), "31.8K / 200K · 118 ms");
         assert_eq!(status_line("es", Some(&Status::default())), "Sin conexión");
         assert_eq!(status_line("es", None), "…");

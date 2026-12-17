@@ -11,16 +11,25 @@ pub const LANGS: [&str; 2] = ["es", "en"];
 /// `es` o `en` a partir del ajuste del núcleo o del idioma del sistema.
 pub fn resolve(setting: Option<&str>, system: Option<&str>) -> &'static str {
     let pick = |s: &str| {
-        let code = s.split(['_', '.', '-', '@']).next().unwrap_or("").to_ascii_lowercase();
+        let code = s
+            .split(['_', '.', '-', '@'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
         LANGS.iter().copied().find(|l| *l == code)
     };
-    setting.and_then(pick).or_else(|| system.and_then(pick)).unwrap_or(LANGS[0])
+    setting
+        .and_then(pick)
+        .or_else(|| system.and_then(pick))
+        .unwrap_or(LANGS[0])
 }
 
 /// Idioma del sistema según las variables POSIX (en Windows/macOS, `LANG`
 /// suele no estar: queda el de reserva hasta la fase de plataforma).
 pub fn system_locale() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
 }
 
 /// Cambia el idioma de todos los `@tr` de la UI.
@@ -37,12 +46,20 @@ fn table(lang: &str) -> &'static HashMap<String, String> {
         "en" => (&EN, include_str!("../i18n/app_en.arb")),
         _ => (&ES, include_str!("../i18n/app_es.arb")),
     };
-    cell.get_or_init(|| crate::arb::parse_arb(src).unwrap_or_default().into_iter().collect())
+    cell.get_or_init(|| {
+        crate::arb::parse_arb(src)
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    })
 }
 
 /// Texto simple (sin argumentos ni plurales) de una clave del ARB.
 pub fn text(lang: &str, key: &str) -> String {
-    table(lang).get(key).cloned().unwrap_or_else(|| key.to_owned())
+    table(lang)
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| key.to_owned())
 }
 
 /// Separador decimal del idioma (`NumberFormat` de intl).
@@ -51,8 +68,12 @@ pub fn decimal(lang: &str) -> &'static str {
 }
 
 /// Meses abreviados de `DateFormat.yMMMd` (es y en).
-pub const MONTHS_ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
-pub const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub const MONTHS_ES: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
+];
+pub const MONTHS_EN: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 /// (año, mes 1–12, día) del día `days` contado desde 1970-01-01 (algoritmo
 /// `civil_from_days` de H. Hinnant).
@@ -74,7 +95,11 @@ pub fn format_bytes(lang: &str, bytes: u64) -> String {
     let b = bytes as f64;
     let one = |v: f64| {
         let t = (v * 10.0).round() / 10.0;
-        let s = if t.fract() == 0.0 { format!("{}", t as u64) } else { format!("{t:.1}") };
+        let s = if t.fract() == 0.0 {
+            format!("{}", t as u64)
+        } else {
+            format!("{t:.1}")
+        };
         s.replace('.', decimal(lang))
     };
     if b < 1024.0 {
@@ -149,7 +174,11 @@ mod tests {
         let mut out = Vec::new();
         for p in files {
             let src = std::fs::read_to_string(&p).unwrap();
-            let shown = p.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            let shown = p
+                .strip_prefix(root.parent().unwrap())
+                .unwrap()
+                .display()
+                .to_string();
             for (i, _) in src.match_indices("@tr(\"") {
                 let rest = &src[i + 5..];
                 let key = &rest[..rest.find('"').unwrap()];
@@ -166,7 +195,9 @@ mod tests {
         let base = key.strip_suffix(".zero").unwrap_or(key);
         match table(lang).get(base) {
             None => Some(format!("{at}: «{key}» no está en app_{lang}.arb")),
-            Some(m) if key.ends_with(".zero") && !m.contains("=0{") => Some(format!("{at}: «{base}» no tiene caso =0 en app_{lang}.arb")),
+            Some(m) if key.ends_with(".zero") && !m.contains("=0{") => {
+                Some(format!("{at}: «{base}» no tiene caso =0 en app_{lang}.arb"))
+            }
             Some(_) => None,
         }
     }
@@ -174,7 +205,11 @@ mod tests {
     #[test]
     fn toda_clave_de_la_ui_existe_en_los_dos_arb() {
         let keys = tr_keys();
-        assert!(keys.len() > 30, "solo {} claves: ¿cambió la ruta?", keys.len());
+        assert!(
+            keys.len() > 30,
+            "solo {} claves: ¿cambió la ruta?",
+            keys.len()
+        );
         let mut errs = Vec::new();
         for lang in LANGS {
             for (at, key) in &keys {
@@ -208,23 +243,37 @@ mod tests {
     /// `ui/i18n/app_<lang>.arb:<línea>` de una clave.
     fn donde(lang: &str, key: &str) -> String {
         let pat = format!("\"{key}\":");
-        let line = arb_src(lang).lines().position(|l| l.trim_start().starts_with(&pat)).map_or(0, |i| i + 1);
+        let line = arb_src(lang)
+            .lines()
+            .position(|l| l.trim_start().starts_with(&pat))
+            .map_or(0, |i| i + 1);
         format!("ui/i18n/app_{lang}.arb:{line}")
     }
 
     /// Falla con todos los problemas a la vez, uno por línea.
     fn sin_errores(what: &str, errs: Vec<String>) {
-        assert!(errs.is_empty(), "{what} ({}):\n{}", errs.len(), errs.join("\n"));
+        assert!(
+            errs.is_empty(),
+            "{what} ({}):\n{}",
+            errs.len(),
+            errs.join("\n")
+        );
     }
 
     #[test]
     fn los_dos_arb_tienen_las_mismas_claves_y_ninguna_vacia() {
         let mut errs = Vec::new();
         for (lang, other) in [("es", "en"), ("en", "es")] {
-            let theirs = arb(other).into_iter().map(|(k, _)| k).collect::<std::collections::HashSet<_>>();
+            let theirs = arb(other)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect::<std::collections::HashSet<_>>();
             for (key, msg) in arb(lang) {
                 if !theirs.contains(&key) {
-                    errs.push(format!("{}: «{key}» no está en app_{other}.arb", donde(lang, &key)));
+                    errs.push(format!(
+                        "{}: «{key}» no está en app_{other}.arb",
+                        donde(lang, &key)
+                    ));
                 }
                 if msg.trim().is_empty() {
                     errs.push(format!("{}: «{key}» está vacía", donde(lang, &key)));
@@ -257,18 +306,55 @@ mod tests {
     /// Claves con el mismo texto en es y en a propósito.
     const IGUALES_EN_ES: &[&str] = &[
         // Marcas y nombres propios.
-        "accountMicrosoft", "settingsCurseforge", "settingsDiscord", "firstRunRoxy", "styleSebaspi", "appearanceAurora",
-        "loaderVanilla", "settingsJava", "doctorTitle", "firstRunFeatureDoctor",
+        "accountMicrosoft",
+        "settingsCurseforge",
+        "settingsDiscord",
+        "firstRunRoxy",
+        "styleSebaspi",
+        "appearanceAurora",
+        "loaderVanilla",
+        "settingsJava",
+        "doctorTitle",
+        "firstRunFeatureDoctor",
         // Términos de Minecraft que en español se usan tal cual.
-        "navSkins", "skinsTitle", "kindMod", "kindMods", "kindShader", "kindShaders", "kindDatapack", "kindDatapacks",
-        "kindModpack", "kindModpacks", "modpackFiles", "sectionMods", "sectionShaderpacks", "createSnapshots", "createLoader",
-        "filterLoader", "createHorizonBuild", "worldHardcore", "releaseBeta", "accountOffline", "logLevelInfo",
+        "navSkins",
+        "skinsTitle",
+        "kindMod",
+        "kindMods",
+        "kindShader",
+        "kindShaders",
+        "kindDatapack",
+        "kindDatapacks",
+        "kindModpack",
+        "kindModpacks",
+        "modpackFiles",
+        "sectionMods",
+        "sectionShaderpacks",
+        "createSnapshots",
+        "createLoader",
+        "filterLoader",
+        "createHorizonBuild",
+        "worldHardcore",
+        "releaseBeta",
+        "accountOffline",
+        "logLevelInfo",
         "appearanceAccentAuto",
         // Palabras iguales en los dos idiomas.
-        "isGeneral", "settingsGeneral", "isMemoryGlobal", "diffNormal", "modpackFromUrl", "skinsFromUrl",
+        "isGeneral",
+        "settingsGeneral",
+        "isMemoryGlobal",
+        "diffNormal",
+        "modpackFromUrl",
+        "skinsFromUrl",
         // Solo números y unidades.
-        "playtimeHours", "playtimeMinutes", "playtimeHoursMinutes", "playtimeNone", "memoryGb", "backupKeepCount",
-        "serverPing", "serverPlayersText",
+        "playtimeHours",
+        "playtimeMinutes",
+        "playtimeHoursMinutes",
+        "playtimeNone",
+        "memoryGb",
+        "backupKeepCount",
+        "serverPing",
+        "serverPlayersText",
     ];
 
     #[test]
@@ -307,7 +393,9 @@ mod tests {
                 '(' if depth > 0 => depth -= 1,
                 '(' => {
                     let name = &before[..i];
-                    let start = name.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |j| j + 1);
+                    let start = name
+                        .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .map_or(0, |j| j + 1);
                     return &name[start..];
                 }
                 _ => {}
@@ -340,10 +428,14 @@ mod tests {
                 let after = &rest[i + 1..];
                 let Some(j) = after.find('"') else { break };
                 let lit = &after[..j];
-                let word = !lit.is_empty() && lit.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+                let word =
+                    !lit.is_empty() && lit.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
                 let before = &line[..line.len() - rest.len() + i];
                 let single = lit.chars().all(|c| c.is_ascii_lowercase());
-                if word && (is_camel(lit) || (single && matches!(callee(before), "text" | "t" | "message" | "toast"))) {
+                if word
+                    && (is_camel(lit)
+                        || (single && matches!(callee(before), "text" | "t" | "message" | "toast")))
+                {
                     out.push((n + 1, lit.to_owned()));
                 }
                 // Si no era un literal de una palabra, este `"` cerraba otro.
@@ -358,7 +450,11 @@ mod tests {
         // Literales con forma de clave que no lo son.
         const NO_SON_CLAVES: [&str; 5] = [
             // Paquetes del sistema en el aviso de bibliotecas (libs_linux.rs).
-            "libX11", "libXcursor", "libXcursor1", "libXi", "libXi6",
+            "libX11",
+            "libXcursor",
+            "libXcursor1",
+            "libXi",
+            "libXi6",
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
@@ -366,7 +462,11 @@ mod tests {
         let (mut errs, mut seen) = (Vec::new(), 0);
         for file in files {
             let src = std::fs::read_to_string(&file).unwrap();
-            let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            let shown = file
+                .strip_prefix(root.parent().unwrap())
+                .unwrap()
+                .display()
+                .to_string();
             for (line, key) in rust_keys(&src) {
                 if NO_SON_CLAVES.contains(&key.as_str()) {
                     continue;
@@ -377,7 +477,10 @@ mod tests {
                 }
             }
         }
-        assert!(seen > 100, "solo {seen} claves desde Rust: ¿cambió la ruta o la forma de llamar?");
+        assert!(
+            seen > 100,
+            "solo {seen} claves desde Rust: ¿cambió la ruta o la forma de llamar?"
+        );
         sin_errores("claves usadas desde Rust que faltan", errs);
     }
 
@@ -388,8 +491,19 @@ mod tests {
                    // \"comentarioIgnorado\"\n\
                    x.toast(\"saved\", false); let d = \"plain\"; let e = \"trashDaysLeft.zero\";\n\
                    #[cfg(test)]\nmod tests { \"claveDeMentira\" }";
-        let keys: Vec<_> = rust_keys(src).into_iter().map(|(l, k)| format!("{l}:{k}")).collect();
-        assert_eq!(keys, ["1:copied", "2:settingsJava", "4:saved", "4:trashDaysLeft.zero"]);
+        let keys: Vec<_> = rust_keys(src)
+            .into_iter()
+            .map(|(l, k)| format!("{l}:{k}"))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "1:copied",
+                "2:settingsJava",
+                "4:saved",
+                "4:trashDaysLeft.zero"
+            ]
+        );
     }
 
     // --- Argumentos que pasa Rust a cada texto -----------------------------------
@@ -406,8 +520,15 @@ mod tests {
                 ';' => end = i,
                 '"' => {
                     // Un literal: si es otra clave, aquí acaba el trozo.
-                    let lit: String = chars.by_ref().map(|(_, c)| c).take_while(|c| *c != '"').collect();
-                    if lit.starts_with(|c: char| c.is_ascii_lowercase()) && lit.chars().any(|c| c.is_ascii_uppercase()) && lit.chars().all(char::is_alphanumeric) {
+                    let lit: String = chars
+                        .by_ref()
+                        .map(|(_, c)| c)
+                        .take_while(|c| *c != '"')
+                        .collect();
+                    if lit.starts_with(|c: char| c.is_ascii_lowercase())
+                        && lit.chars().any(|c| c.is_ascii_uppercase())
+                        && lit.chars().all(char::is_alphanumeric)
+                    {
                         end = i;
                     }
                 }
@@ -432,7 +553,10 @@ mod tests {
         let lista = span.find("&[").unwrap_or(span.len());
         for (i, _) in span.match_indices("(\"").filter(|(i, _)| *i > lista) {
             let rest = &span[i + 2..];
-            if let Some(j) = rest.find("\",") && rest[..j].chars().all(|c| c.is_ascii_alphanumeric()) && j > 0 {
+            if let Some(j) = rest.find("\",")
+                && rest[..j].chars().all(|c| c.is_ascii_alphanumeric())
+                && j > 0
+            {
                 out.push(rest[..j].to_owned());
             }
         }
@@ -447,17 +571,33 @@ mod tests {
 
     #[test]
     fn args_pasados_reconoce_las_formas_de_uso() {
-        assert_eq!(args_pasados("), &[(\"code\", &c.to_string())]);\nlet x = 1;"), ["code"]);
-        assert_eq!(args_pasados(").replace(\"{a}\", x).replace(\"{b}\", y);\nz(\"{c}\")"), ["a", "b"]);
+        assert_eq!(
+            args_pasados("), &[(\"code\", &c.to_string())]);\nlet x = 1;"),
+            ["code"]
+        );
+        assert_eq!(
+            args_pasados(").replace(\"{a}\", x).replace(\"{b}\", y);\nz(\"{c}\")"),
+            ["a", "b"]
+        );
         assert_eq!(args_pasados("), &[(\"n\", &v)]), other: 1,"), ["n"]);
         // Las tuplas de un `match` de al lado no son argumentos.
-        assert_eq!(args_pasados(",\n(\"network\", \"dns\") => \"errNetDns\","), Vec::<String>::new());
-        assert_eq!(args_pasados("), x: text(l, \"otraClave\").replace(\"{ajeno}\", y)"), Vec::<String>::new());
+        assert_eq!(
+            args_pasados(",\n(\"network\", \"dns\") => \"errNetDns\","),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            args_pasados("), x: text(l, \"otraClave\").replace(\"{ajeno}\", y)"),
+            Vec::<String>::new()
+        );
     }
 
     /// Argumentos que `src` pasa a un texto y que ese texto no tiene, en
     /// `(líneas con argumentos, errores)`.
-    fn argumentos_de_mas(src: &str, shown: &str, tablas: &[(&str, HashMap<String, String>)]) -> (usize, Vec<String>) {
+    fn argumentos_de_mas(
+        src: &str,
+        shown: &str,
+        tablas: &[(&str, HashMap<String, String>)],
+    ) -> (usize, Vec<String>) {
         let src = src.replace("\r\n", "\n");
         let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
         let (mut errs, mut con_args, mut offset) = (Vec::new(), 0, 0);
@@ -475,7 +615,10 @@ mod tests {
                 let after = &code[start + i + 1..];
                 let Some(j) = after.find('"') else { continue };
                 let key = &after[..j];
-                if !(key.starts_with(|c: char| c.is_ascii_lowercase()) && key.chars().any(|c| c.is_ascii_uppercase()) && key.chars().all(char::is_alphanumeric)) {
+                if !(key.starts_with(|c: char| c.is_ascii_lowercase())
+                    && key.chars().any(|c| c.is_ascii_uppercase())
+                    && key.chars().all(char::is_alphanumeric))
+                {
                     continue;
                 }
                 let args = args_pasados(&after[j + 1..]);
@@ -483,7 +626,12 @@ mod tests {
                 for (lang, t) in tablas {
                     let Some(msg) = t.get(key) else { continue }; // lo cuenta otro test
                     let f = crate::arb::firma(msg).unwrap();
-                    let conoce = |a: &String| f.args.contains(a) || f.plurales.iter().any(|(v, casos)| v == a || casos.values().any(|s| s.contains(a)));
+                    let conoce = |a: &String| {
+                        f.args.contains(a)
+                            || f.plurales
+                                .iter()
+                                .any(|(v, casos)| v == a || casos.values().any(|s| s.contains(a)))
+                    };
                     for a in args.iter().filter(|a| !conoce(a)) {
                         errs.push(format!("{shown}:{}: «{key}» recibe «{a}» y app_{lang}.arb ({}) no lo tiene: {msg}", n + 1, donde(lang, key)));
                     }
@@ -494,7 +642,10 @@ mod tests {
     }
 
     fn tablas() -> Vec<(&'static str, HashMap<String, String>)> {
-        LANGS.iter().map(|l| (*l, arb(l).into_iter().collect())).collect()
+        LANGS
+            .iter()
+            .map(|l| (*l, arb(l).into_iter().collect()))
+            .collect()
     }
 
     #[test]
@@ -505,7 +656,11 @@ mod tests {
         let (usos, errs) = argumentos_de_mas(mal, "mal.rs", &tablas());
         assert_eq!(usos, 1);
         assert_eq!(errs.len(), 2, "uno por idioma: {errs:?}");
-        assert!(errs[0].starts_with("mal.rs:1: «createDone» recibe «nombre»"), "{}", errs[0]);
+        assert!(
+            errs[0].starts_with("mal.rs:1: «createDone» recibe «nombre»"),
+            "{}",
+            errs[0]
+        );
         assert_eq!(argumentos_de_mas(bien, "bien.rs", &tablas()), (1, vec![]));
     }
 
@@ -520,12 +675,19 @@ mod tests {
         let (mut errs, mut con_args) = (Vec::new(), 0);
         for file in files {
             let src = std::fs::read_to_string(&file).unwrap();
-            let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            let shown = file
+                .strip_prefix(root.parent().unwrap())
+                .unwrap()
+                .display()
+                .to_string();
             let (usos, e) = argumentos_de_mas(&src, &shown, &tablas);
             con_args += usos;
             errs.extend(e);
         }
-        assert!(con_args > 30, "solo {con_args} usos con argumentos: ¿cambió la forma de llamar?");
+        assert!(
+            con_args > 30,
+            "solo {con_args} usos con argumentos: ¿cambió la forma de llamar?"
+        );
         sin_errores("argumentos que el texto no tiene", errs);
     }
 
@@ -557,10 +719,37 @@ mod tests {
     /// pantalla? Las que traducen en algún .slint se suman en `slint_tr_props`.
     fn visible_prop(name: &str) -> bool {
         const PROPS: [&str; 18] = [
-            "text", "title", "label", "placeholder", "tip", "tooltip", "hint", "helper", "body", "subtitle", "message", "action", "caption",
-            "description", "primary", "eyebrow", "prefix", "detail",
+            "text",
+            "title",
+            "label",
+            "placeholder",
+            "tip",
+            "tooltip",
+            "hint",
+            "helper",
+            "body",
+            "subtitle",
+            "message",
+            "action",
+            "caption",
+            "description",
+            "primary",
+            "eyebrow",
+            "prefix",
+            "detail",
         ];
-        PROPS.contains(&name) || ["-text", "-label", "-title", "-description", "-hint", "-tooltip", "-message"].iter().any(|s| name.ends_with(s))
+        PROPS.contains(&name)
+            || [
+                "-text",
+                "-label",
+                "-title",
+                "-description",
+                "-hint",
+                "-tooltip",
+                "-message",
+            ]
+            .iter()
+            .any(|s| name.ends_with(s))
     }
 
     #[derive(Debug, PartialEq)]
@@ -603,7 +792,10 @@ mod tests {
                 }
                 c if c.is_alphanumeric() || c == '_' => {
                     let mut s = String::from(c);
-                    while let Some(&c) = it.peek().filter(|c| c.is_alphanumeric() || **c == '_' || **c == '-') {
+                    while let Some(&c) = it
+                        .peek()
+                        .filter(|c| c.is_alphanumeric() || **c == '_' || **c == '-')
+                    {
                         s.push(c);
                         it.next();
                     }
@@ -645,13 +837,23 @@ mod tests {
         }
         let mut out = Vec::new();
         for i in 0..toks.len() {
-            let (Ident(name), Some((_, Punct(':'))), next) = (&toks[i].1, toks.get(i + 1), toks.get(i + 2)) else { continue };
+            let (Ident(name), Some((_, Punct(':'))), next) =
+                (&toks[i].1, toks.get(i + 1), toks.get(i + 2))
+            else {
+                continue;
+            };
             // `x := Elem` no es un enlace, ni `c ? a : b` (tras `?`, `(`, `!`…)
             // ni `if n > 0: Elem`; `>` solo vale si cierra `property <tipo>`.
             let start = i == 0
                 || matches!(toks[i - 1].1, Punct(';' | '{' | '}' | ','))
-                || (toks[i - 1].1 == Punct('>') && toks[i.saturating_sub(8)..i].iter().any(|t| t.1 == Ident("property".into())));
-            if !start || !name.starts_with(char::is_alphabetic) || matches!(next, Some((_, Punct('=')))) {
+                || (toks[i - 1].1 == Punct('>')
+                    && toks[i.saturating_sub(8)..i]
+                        .iter()
+                        .any(|t| t.1 == Ident("property".into())));
+            if !start
+                || !name.starts_with(char::is_alphabetic)
+                || matches!(next, Some((_, Punct('='))))
+            {
                 continue;
             }
             // La expresión acaba en `;` o `,` de su nivel, o al cerrar el bloque.
@@ -686,7 +888,9 @@ mod tests {
                     Punct(']' | '}') => depth -= 1,
                     _ => {}
                 }
-                depth == 0 && expr[k].1 == Punct('@') && expr.get(k + 1).is_some_and(|t| t.1 == Ident("tr".into()))
+                depth == 0
+                    && expr[k].1 == Punct('@')
+                    && expr.get(k + 1).is_some_and(|t| t.1 == Ident("tr".into()))
             })
         };
         slint_bindings(&toks)
@@ -700,7 +904,10 @@ mod tests {
     /// `visible_prop` y las de `tr_props`) y fuera del msgid de `@tr`:
     /// `(línea, propiedad, literal)`. De `tr_props` no se miran los campos de
     /// struct literal (`{ value: "mod", label: … }`: `value` es un id).
-    fn slint_hardcoded(src: &str, tr_props: &std::collections::HashSet<String>) -> Vec<(usize, String, String)> {
+    fn slint_hardcoded(
+        src: &str,
+        tr_props: &std::collections::HashSet<String>,
+    ) -> Vec<(usize, String, String)> {
         use Tok::*;
         let toks = slint_tokens(src);
         let mut out = Vec::new();
@@ -715,7 +922,8 @@ mod tests {
                 let msgid = matches!((prev(3), prev(2), prev(1)), (Some(Punct('@')), Some(Ident(t)), Some(Punct('('))) if t == "tr")
                     || matches!(prev(1), Some(Punct('|')));
                 // Comparaciones: `kind == "mod" ? … : …`.
-                let cmp = matches!(prev(1), Some(Punct('='))) || matches!(toks.get(j + 1).map(|t| &t.1), Some(Punct('=' | '!')));
+                let cmp = matches!(prev(1), Some(Punct('=')))
+                    || matches!(toks.get(j + 1).map(|t| &t.1), Some(Punct('=' | '!')));
                 if !msgid && !cmp && has_letters(s) {
                     out.push((toks[j].0, name.to_string(), s.clone()));
                 }
@@ -735,8 +943,20 @@ mod tests {
             Row { accessible-label: @tr("x", "Shard"); in property <string> placeholder-text: "Buscar"; }
             Num { text: "1.21.4"; }
         "#;
-        let got: Vec<_> = slint_hardcoded(src, &slint_tr_props(src)).into_iter().map(|(l, p, s)| format!("{l}:{p}:{s}")).collect();
-        assert_eq!(got, ["2:text:Hola", "4:text:Otro", "6:label:Mods", "7:accessible-label:Shard", "7:placeholder-text:Buscar"]);
+        let got: Vec<_> = slint_hardcoded(src, &slint_tr_props(src))
+            .into_iter()
+            .map(|(l, p, s)| format!("{l}:{p}:{s}"))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "2:text:Hola",
+                "4:text:Otro",
+                "6:label:Mods",
+                "7:accessible-label:Shard",
+                "7:placeholder-text:Buscar"
+            ]
+        );
     }
 
     #[test]
@@ -753,8 +973,19 @@ mod tests {
             if n > 0: G { kind: c ? primary : "pill"; }
         "#;
         let props = slint_tr_props(src);
-        let got: Vec<_> = slint_hardcoded(src, &props).into_iter().map(|(l, p, s)| format!("{l}:{p}:{s}")).collect();
-        assert_eq!(got, ["3:primary:Empezar", "3:eyebrow:Bienvenida", "5:value:Versión", "5:label:Modrinth"]);
+        let got: Vec<_> = slint_hardcoded(src, &props)
+            .into_iter()
+            .map(|(l, p, s)| format!("{l}:{p}:{s}"))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "3:primary:Empezar",
+                "3:eyebrow:Bienvenida",
+                "5:value:Versión",
+                "5:label:Modrinth"
+            ]
+        );
     }
 
     fn slint_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -773,13 +1004,24 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
         slint_files(&root.join("slint"), &mut files);
-        assert!(files.len() > 10, "solo {} .slint: ¿cambió la ruta?", files.len());
-        let srcs: Vec<_> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+        assert!(
+            files.len() > 10,
+            "solo {} .slint: ¿cambió la ruta?",
+            files.len()
+        );
+        let srcs: Vec<_> = files
+            .iter()
+            .map(|f| std::fs::read_to_string(f).unwrap())
+            .collect();
         // Toda propiedad que traduce en algún .slint cuenta como visible en todos.
         let tr_props = srcs.iter().flat_map(|s| slint_tr_props(s)).collect();
         let mut errs = Vec::new();
         for (file, src) in files.iter().zip(&srcs) {
-            let shown = file.strip_prefix(root.parent().unwrap()).unwrap().display().to_string();
+            let shown = file
+                .strip_prefix(root.parent().unwrap())
+                .unwrap()
+                .display()
+                .to_string();
             for (line, prop, lit) in slint_hardcoded(src, &tr_props) {
                 if !SLINT_EN_DURO_OK.contains(&lit.as_str()) {
                     errs.push(format!("{shown}:{line}: {prop}: \"{lit}\" (usa @tr con una clave del ARB o añádelo a SLINT_EN_DURO_OK con su motivo)"));

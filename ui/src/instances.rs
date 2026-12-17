@@ -69,7 +69,10 @@ pub enum Phase {
     #[default]
     Idle,
     Preparing,
-    Downloading { done: u64, total: u64 },
+    Downloading {
+        done: u64,
+        total: u64,
+    },
     Starting,
     Running,
     Error,
@@ -81,7 +84,10 @@ pub enum Load {
     #[default]
     Loading,
     Ready,
-    Failed { message: String, detail: String },
+    Failed {
+        message: String,
+        detail: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -134,7 +140,10 @@ impl Model {
     }
 
     pub fn visible(&self, lang: &str) -> Vec<&Record> {
-        self.all.iter().filter(|r| matches(r, &self.query, &loader_label(lang, &r.loader))).collect()
+        self.all
+            .iter()
+            .filter(|r| matches(r, &self.query, &loader_label(lang, &r.loader)))
+            .collect()
     }
 
     pub fn phase(&self, id: &str) -> Phase {
@@ -148,7 +157,9 @@ impl Model {
     /// Lanzamiento más relevante para la píldora del título
     /// (`activeLaunchProvider`): el primero ocupado o, si no, uno en juego.
     pub fn active(&self) -> Option<(&Record, Phase)> {
-        let (id, p) = self.launches.active(self.all.iter().map(|r| r.id.as_str()))?;
+        let (id, p) = self
+            .launches
+            .active(self.all.iter().map(|r| r.id.as_str()))?;
         Some((self.by_id(id)?, p))
     }
 }
@@ -171,7 +182,12 @@ mod tests {
 
     #[test]
     fn recientes_primero_y_nunca_al_final() {
-        let mut v = vec![rec("a", "A", None, 5), rec("b", "B", Some(10), 1), rec("c", "C", Some(20), 1), rec("d", "D", None, 9)];
+        let mut v = vec![
+            rec("a", "A", None, 5),
+            rec("b", "B", Some(10), 1),
+            rec("c", "C", Some(20), 1),
+            rec("d", "D", None, 9),
+        ];
         sort_recent(&mut v);
         let ids: Vec<_> = v.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["c", "b", "d", "a"]);
@@ -194,8 +210,14 @@ mod tests {
         assert_eq!(m.active(), None);
         m.launches.force("b", Phase::Running, None);
         m.launches.force("a", Phase::Error, None);
-        assert_eq!(m.active().map(|(r, p)| (r.id.as_str(), p)), Some(("b", Phase::Running)));
+        assert_eq!(
+            m.active().map(|(r, p)| (r.id.as_str(), p)),
+            Some(("b", Phase::Running))
+        );
         m.launches.force("a", Phase::Preparing, None);
-        assert_eq!(m.active().map(|(r, p)| (r.id.as_str(), p)), Some(("a", Phase::Preparing)));
+        assert_eq!(
+            m.active().map(|(r, p)| (r.id.as_str(), p)),
+            Some(("a", Phase::Preparing))
+        );
     }
 }

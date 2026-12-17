@@ -20,7 +20,15 @@ fn carpeta_de_datos_sin_permiso() {
     let out = Command::new(env!("CARGO_BIN_EXE_shard"))
         .arg("--data-dir")
         .arg(&data)
-        .args(["--offline", "--json", "instance", "create", "Prueba", "--mc", "1.21.1"])
+        .args([
+            "--offline",
+            "--json",
+            "instance",
+            "create",
+            "Prueba",
+            "--mc",
+            "1.21.1",
+        ])
         .env_remove("SHARD_DATA_DIR")
         .env("RUST_LOG", "off")
         .output()
@@ -35,5 +43,8 @@ fn carpeta_de_datos_sin_permiso() {
     assert!(message.starts_with("no hay permiso"), "{message}");
     assert!(message.contains(&data.display().to_string()), "{message}");
     assert!(!message.contains("os error"), "{message}");
-    assert!(body["detail"].as_str().unwrap().contains("os error"), "{body}");
+    assert!(
+        body["detail"].as_str().unwrap().contains("os error"),
+        "{body}"
+    );
 }

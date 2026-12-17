@@ -24,22 +24,29 @@ use slint::ComponentHandle;
 use slint::platform::{Key, WindowEvent};
 
 fn one(ui: &MainWindow, id: &str) -> ElementHandle {
-    by_id(ui, id).into_iter().next().unwrap_or_else(|| panic!("no está «{id}»"))
+    by_id(ui, id)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no está «{id}»"))
 }
 
 fn key(ui: &MainWindow, k: Key, n: usize) {
     let t: slint::SharedString = k.into();
     for _ in 0..n {
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t.clone() });
     }
 }
 
 fn type_text(ui: &MainWindow, text: &str) {
     for ch in text.chars() {
         let t: slint::SharedString = ch.to_string().into();
-        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
-        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: t });
     }
 }
 
@@ -54,11 +61,16 @@ fn edit(ui: &MainWindow, id: &str, erase: usize, text: &str) {
 /// Interruptores «Usar el valor global» (0 = memoria, 1 = JVM).
 fn global_switch(ui: &MainWindow, i: usize) -> ElementHandle {
     let group = &by_id(ui, "global-switch")[i];
-    let (x, y) = (group.absolute_position().x + group.size().width - 30.0, group.absolute_position().y + 24.0);
+    let (x, y) = (
+        group.absolute_position().x + group.size().width - 30.0,
+        group.absolute_position().y + 24.0,
+    );
     ElementHandle::find_by_accessible_label(ui, "Usar el valor global")
         .find(|e| {
             let p = e.absolute_position();
-            (p.x..p.x + e.size().width).contains(&x) && (p.y..p.y + e.size().height).contains(&y) && e.accessible_checked().is_some()
+            (p.x..p.x + e.size().width).contains(&x)
+                && (p.y..p.y + e.size().height).contains(&y)
+                && e.accessible_checked().is_some()
         })
         .expect("interruptor")
 }
@@ -66,7 +78,11 @@ fn global_switch(ui: &MainWindow, i: usize) -> ElementHandle {
 #[test]
 fn ajustes_de_la_instancia() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     // La primera ventana sigue abierta: cerrar la última pide salir del bucle.
@@ -88,15 +104,27 @@ fn con_acciones_apuntadas() -> MainWindow {
     let st = ui.global::<InstSettingsState>();
 
     detail.open("survival-amigos", Some(InstanceTab::Settings));
-    assert_eq!(rec.take(), ["load-instance survival-amigos", "settings globals"]);
-    assert!(!st.get_ready(), "sin la instancia completa no hay formulario");
-    detail.loaded("survival-amigos", Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()));
+    assert_eq!(
+        rec.take(),
+        ["load-instance survival-amigos", "settings globals"]
+    );
+    assert!(
+        !st.get_ready(),
+        "sin la instancia completa no hay formulario"
+    );
+    detail.loaded(
+        "survival-amigos",
+        Ok(fixtures::detail::sample_detail("survival-amigos").unwrap()),
+    );
     settings.globals_loaded(fixtures::logs::sample_globals());
     assert!(st.get_ready());
     assert_eq!(st.get_name(), "Survival con amigos");
     assert_eq!((st.get_custom_memory(), st.get_memory_mb()), (true, 6144));
     assert_eq!(st.get_jvm(), "-XX:+UseG1GC -XX:MaxGCPauseMillis=50");
-    assert_eq!((st.get_width().as_str(), st.get_height().as_str()), ("1600", "900"));
+    assert_eq!(
+        (st.get_width().as_str(), st.get_height().as_str()),
+        ("1600", "900")
+    );
     assert!(!st.get_dirty());
     assert!(by_id(&ui, "unsaved").is_empty());
 
@@ -117,7 +145,10 @@ fn con_acciones_apuntadas() -> MainWindow {
     // Memoria global: el texto «Global: 4 GB» en lugar del deslizador.
     click(&global_switch(&ui, 0));
     assert!(!st.get_custom_memory());
-    assert_eq!(one(&ui, "memory-global").accessible_label().unwrap(), "Global: 4 GB");
+    assert_eq!(
+        one(&ui, "memory-global").accessible_label().unwrap(),
+        "Global: 4 GB"
+    );
     // JVM global y vuelta a propia con el campo vacío: se rellena con la global.
     click(&global_switch(&ui, 1));
     assert!(!st.get_custom_jvm());
@@ -133,25 +164,41 @@ fn con_acciones_apuntadas() -> MainWindow {
     click(&one(&ui, "save"));
     assert_eq!(
         rec.take(),
-        ["settings save survival-amigos name=Survival con amigos memory=None jvm=Some([\"-XX:+UseG1GC\"]) window=Some(1280)xSome(900) fullscreen=true"]
+        [
+            "settings save survival-amigos name=Survival con amigos memory=None jvm=Some([\"-XX:+UseG1GC\"]) window=Some(1280)xSome(900) fullscreen=true"
+        ]
     );
     assert!(st.get_saving());
     click(&one(&ui, "save"));
     assert!(rec.take().is_empty(), "no se guarda dos veces a la vez");
 
     // Error: nota con el motivo, el formulario sigue igual.
-    let err = Failure { kind: "io".into(), cause: None, message: "No se pudo guardar".into(), detail: "io: disco lleno".into() };
+    let err = Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "No se pudo guardar".into(),
+        detail: "io: disco lleno".into(),
+    };
     settings.saved("survival-amigos", Err(err));
     assert!(!st.get_saving());
     assert_eq!(st.get_error(), "No se pudo guardar");
-    assert_eq!(one(&ui, "error").accessible_label().unwrap(), "No se pudo guardar");
+    assert_eq!(
+        one(&ui, "error").accessible_label().unwrap(),
+        "No se pudo guardar"
+    );
     assert!(st.get_dirty());
 
     // Guardado: el formulario pasa a ser lo guardado, aviso y el detalle se relee.
     click(&one(&ui, "save"));
     rec.take();
-    let mut saved = fixtures::detail::sample_detail("survival-amigos").unwrap().instance;
-    settings.form().unwrap().values().apply(&mut saved, Fields::ALL);
+    let mut saved = fixtures::detail::sample_detail("survival-amigos")
+        .unwrap()
+        .instance;
+    settings
+        .form()
+        .unwrap()
+        .values()
+        .apply(&mut saved, Fields::ALL);
     settings.saved("survival-amigos", Ok(saved));
     assert_eq!(ui.get_toast_message(), "Cambios guardados");
     assert_eq!(rec.take(), ["load-instance survival-amigos"]);
@@ -165,8 +212,10 @@ fn con_acciones_apuntadas() -> MainWindow {
     assert!(rec.take().is_empty());
 
     // Al volver a la pestaña, lo que no se guardó se pierde (widget nuevo).
-    ui.global::<InstanceState>().invoke_select_tab(InstanceTab::Logs);
-    ui.global::<InstanceState>().invoke_select_tab(InstanceTab::Settings);
+    ui.global::<InstanceState>()
+        .invoke_select_tab(InstanceTab::Logs);
+    ui.global::<InstanceState>()
+        .invoke_select_tab(InstanceTab::Settings);
     assert_eq!(st.get_name(), "Survival con amigos");
     assert!(!st.get_dirty());
     ui
@@ -174,7 +223,11 @@ fn con_acciones_apuntadas() -> MainWindow {
 
 fn con_el_nucleo_real() {
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -197,17 +250,23 @@ fn con_el_nucleo_real() {
     ui.show().unwrap();
     backend.load();
     let c = ctl.clone();
-    wait("instancias", move || c.instance_item("survival-amigos").is_some());
+    wait("instancias", move || {
+        c.instance_item("survival-amigos").is_some()
+    });
 
     detail.open("survival-amigos", Some(InstanceTab::Settings));
     let w = ui.as_weak();
-    wait("formulario", move || w.unwrap().global::<InstSettingsState>().get_ready());
+    wait("formulario", move || {
+        w.unwrap().global::<InstSettingsState>().get_ready()
+    });
     let st = ui.global::<InstSettingsState>();
     // La instancia sembrada usa los valores globales (4 GB por defecto).
     assert_eq!(st.get_name(), "Survival con amigos");
     assert!(!st.get_custom_memory());
     let w = ui.as_weak();
-    wait("RAM del equipo", move || w.unwrap().global::<InstSettingsState>().get_total_mb() > 0);
+    wait("RAM del equipo", move || {
+        w.unwrap().global::<InstSettingsState>().get_total_mb() > 0
+    });
 
     edit(&ui, "name-field", 0, " II");
     click(&global_switch(&ui, 0));
@@ -216,7 +275,9 @@ fn con_el_nucleo_real() {
     edit(&ui, "height-field", 0, "720");
     click(&one(&ui, "save"));
     let w = ui.as_weak();
-    wait("guardado", move || w.unwrap().get_toast_message() == "Cambios guardados");
+    wait("guardado", move || {
+        w.unwrap().get_toast_message() == "Cambios guardados"
+    });
     assert!(!st.get_dirty());
 
     // En disco.
@@ -224,11 +285,20 @@ fn con_el_nucleo_real() {
     assert_eq!(i.name, "Survival con amigos II");
     assert_eq!(i.java.memory_mb, Some(4096));
     assert_eq!(i.java.jvm_args, None);
-    assert_eq!((i.window.width, i.window.height, i.window.fullscreen), (Some(1280), Some(720), false));
-    let json = std::fs::read_to_string(dir.path().join("instances/survival-amigos/instance.json")).unwrap();
-    assert!(json.contains("\"name\": \"Survival con amigos II\""), "{json}");
+    assert_eq!(
+        (i.window.width, i.window.height, i.window.fullscreen),
+        (Some(1280), Some(720), false)
+    );
+    let json = std::fs::read_to_string(dir.path().join("instances/survival-amigos/instance.json"))
+        .unwrap();
+    assert!(
+        json.contains("\"name\": \"Survival con amigos II\""),
+        "{json}"
+    );
     // La lista y la cabecera se recargan.
     let w = ui.as_weak();
-    wait("cabecera", move || w.unwrap().global::<InstanceState>().get_item().name == "Survival con amigos II");
+    wait("cabecera", move || {
+        w.unwrap().global::<InstanceState>().get_item().name == "Survival con amigos II"
+    });
     ui.hide().unwrap();
 }

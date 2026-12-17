@@ -98,8 +98,20 @@ fn app() -> App {
     let ui = MainWindow::new().unwrap();
     let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
     let nucleo = Nucleo::default();
-    let settings = Settings::new(&ui, ctl.clone(), Box::new(nucleo.clone()), fixtures::TOTAL_MB, fixtures::DATA_DIR, fixtures::CORE_VERSION);
-    let a = App { ui, settings, nucleo, _ctl: ctl };
+    let settings = Settings::new(
+        &ui,
+        ctl.clone(),
+        Box::new(nucleo.clone()),
+        fixtures::TOTAL_MB,
+        fixtures::DATA_DIR,
+        fixtures::CORE_VERSION,
+    );
+    let a = App {
+        ui,
+        settings,
+        nucleo,
+        _ctl: ctl,
+    };
     a.abrir();
     a.entregar();
     a
@@ -123,12 +135,19 @@ impl App {
     /// Entrega todo lo pendiente, en orden.
     fn entregar(&self) {
         loop {
-            let Some(e) = self.nucleo.cola.borrow_mut().pop_front() else { break };
+            let Some(e) = self.nucleo.cola.borrow_mut().pop_front() else {
+                break;
+            };
             match e {
                 Entrega::Cargado(req, v) => self.settings.loaded(req, Ok(v)),
                 Entrega::Guardado(seq, v) => self.settings.saved(seq, Ok(v)),
                 Entrega::Fallo(seq) => {
-                    let falla = Failure { kind: "io".into(), cause: Some("permission_denied".into()), message: "sin permiso".into(), detail: "io/permission_denied".into() };
+                    let falla = Failure {
+                        kind: "io".into(),
+                        cause: Some("permission_denied".into()),
+                        message: "sin permiso".into(),
+                        detail: "io/permission_denied".into(),
+                    };
                     self.settings.saved(seq, Err(falla));
                 }
             }
@@ -188,11 +207,24 @@ impl Campo {
 /// que tiene que quedar si lo edita la UI).
 fn escribe(s: &mut Disco, campo: Campo, n: u8) {
     match campo {
-        Campo::Idioma => s.language = [None, Some("es".to_owned()), Some("en".to_owned())][n as usize % 3].clone(),
-        Campo::Cierre => s.close_behavior = [CloseBehavior::Ask, CloseBehavior::Tray, CloseBehavior::Quit][n as usize % 3],
+        Campo::Idioma => {
+            s.language =
+                [None, Some("es".to_owned()), Some("en".to_owned())][n as usize % 3].clone()
+        }
+        Campo::Cierre => {
+            s.close_behavior =
+                [CloseBehavior::Ask, CloseBehavior::Tray, CloseBehavior::Quit][n as usize % 3]
+        }
         Campo::Varias => s.allow_multiple_games = n % 2 == 1,
         Campo::Memoria => s.default_memory_mb = 1024 + 512 * (n as u32 % 40),
-        Campo::Args => s.default_jvm_args = [vec![], vec!["-Xss1M".to_owned()], vec!["-Xss1M".to_owned(), "-XX:+UseG1GC".to_owned()]][n as usize % 3].clone(),
+        Campo::Args => {
+            s.default_jvm_args = [
+                vec![],
+                vec!["-Xss1M".to_owned()],
+                vec!["-Xss1M".to_owned(), "-XX:+UseG1GC".to_owned()],
+            ][n as usize % 3]
+                .clone()
+        }
         Campo::Concurrencia => s.max_concurrent_downloads = 1 + (n as usize % 32),
         Campo::Discord => s.discord_rpc = n % 2 == 1,
         Campo::Actualizaciones => s.check_updates = n % 2 == 1,
@@ -287,7 +319,12 @@ fn paso() -> impl Strategy<Value = Paso> {
 }
 
 fn config(cases: u32) -> Config {
-    Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 /// Lo que la persona editó y todavía no está en el disco.
@@ -308,7 +345,11 @@ struct Modelo {
 impl Modelo {
     /// Un campo editado de nuevo sustituye a lo anterior que tuviera pendiente.
     fn edita(&mut self, c: Campo, n: u8) {
-        for l in [&mut self.nuevo, &mut self.fallo_en_camino, &mut self.fallado] {
+        for l in [
+            &mut self.nuevo,
+            &mut self.fallo_en_camino,
+            &mut self.fallado,
+        ] {
             l.retain(|(k, _)| *k != c);
         }
         self.nuevo.push((c, n));
@@ -353,7 +394,11 @@ fn comprobar(pasos: &[Paso]) -> Result<(), TestCaseError> {
                 a.edita(c, n);
                 m.edita(c, n);
                 // Sin espera se intenta guardar al momento.
-                prop_assert!(c.con_espera() || !a.nucleo.guardados.borrow().is_empty(), "no se guardó {:?}", p);
+                prop_assert!(
+                    c.con_espera() || !a.nucleo.guardados.borrow().is_empty(),
+                    "no se guardó {:?}",
+                    p
+                );
             }
             Paso::Externo(c, n) => {
                 a.externo(c, n);
@@ -406,12 +451,32 @@ fn secuencias_fijas() {
     use Paso::*;
     let casos: [&[Paso]; 4] = [
         &[Edita(Idioma, 1), Externo(Idioma, 2), Edita(Discord, 0)],
-        &[Edita(Memoria, 3), Espera, Externo(Memoria, 7), Edita(Discord, 0)],
-        &[Edita(Cierre, 1), Externo(Cierre, 2), Abre, Edita(Discord, 0)],
+        &[
+            Edita(Memoria, 3),
+            Espera,
+            Externo(Memoria, 7),
+            Edita(Discord, 0),
+        ],
+        &[
+            Edita(Cierre, 1),
+            Externo(Cierre, 2),
+            Abre,
+            Edita(Discord, 0),
+        ],
         // Un fallo viejo no reenvía lo que otro guardado ya escribió.
-        &[Falla, Edita(Idioma, 1), Edita(Idioma, 2), Externo(Idioma, 0), Entrega, Edita(Discord, 0)],
+        &[
+            Falla,
+            Edita(Idioma, 1),
+            Edita(Idioma, 2),
+            Externo(Idioma, 0),
+            Entrega,
+            Edita(Discord, 0),
+        ],
     ];
-    let fallos: Vec<_> = casos.iter().filter_map(|pasos| comprobar(pasos).err().map(|e| format!("{pasos:?}: {e}"))).collect();
+    let fallos: Vec<_> = casos
+        .iter()
+        .filter_map(|pasos| comprobar(pasos).err().map(|e| format!("{pasos:?}: {e}")))
+        .collect();
     assert!(fallos.is_empty(), "{}", fallos.join("\n"));
 }
 
@@ -420,7 +485,10 @@ fn secuencias_fijas() {
 fn guardados_juntados() {
     let dir = tempfile::tempdir().unwrap();
     // Con un solo hilo las tareas no corren hasta que se avanza el runtime.
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().join("datos")),
@@ -441,7 +509,10 @@ fn guardados_juntados() {
         rt.block_on(async { tokio::time::sleep(Duration::from_millis(10)).await });
         let s = rt.block_on(core.settings());
         if s.discord_rpc != discord {
-            assert_eq!(s.default_memory_mb, 8192, "el guardado juntado pierde la memoria");
+            assert_eq!(
+                s.default_memory_mb, 8192,
+                "el guardado juntado pierde la memoria"
+            );
             break;
         }
         assert!(Instant::now() < limite, "no se guardó");
@@ -458,8 +529,16 @@ fn cierre_recordado_y_memoria() {
     a.entregar();
     let disco = a.nucleo.disco.borrow().clone();
     assert_eq!(disco.default_memory_mb, 8192);
-    assert_eq!(disco.close_behavior, CloseBehavior::Tray, "la elección recordada se pierde");
-    assert_eq!(a.st().get_close_behavior(), 1, "el selector sigue en «Preguntar»");
+    assert_eq!(
+        disco.close_behavior,
+        CloseBehavior::Tray,
+        "la elección recordada se pierde"
+    );
+    assert_eq!(
+        a.st().get_close_behavior(),
+        1,
+        "el selector sigue en «Preguntar»"
+    );
 }
 
 /// Lo mismo, pero la ventana pasa la elección por Ajustes: el selector cambia
@@ -492,7 +571,11 @@ fn cierre_recordado_desde_el_dialogo() {
     assert!(a.ui.get_close_dialog_open());
     click(&by_label(&a.ui, "Recordar mi elección"));
     click(&by_label(&a.ui, "Dejar en segundo plano"));
-    assert_eq!(a.st().get_close_behavior(), 1, "Ajustes sigue enseñando «Preguntar»");
+    assert_eq!(
+        a.st().get_close_behavior(),
+        1,
+        "Ajustes sigue enseñando «Preguntar»"
+    );
     drop(shell);
 }
 
@@ -506,19 +589,35 @@ fn cierre_recordado_con_guardado_en_vuelo() {
     let a = app();
     let avisos = Rc::new(RefCell::new(Vec::new()));
     let visto = avisos.clone();
-    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    a.settings
+        .on_close_changed(move |c| visto.borrow_mut().push(c));
     let _shell = Shell::new(&a.ui, CloseBehavior::Ask, None);
     a.mostrar();
     a.edita(Campo::Discord, 0);
-    assert!(!a.nucleo.disco.borrow().discord_rpc, "el primer guardado se escribió");
+    assert!(
+        !a.nucleo.disco.borrow().discord_rpc,
+        "el primer guardado se escribió"
+    );
     // Aún sin entregar su resultado (con `close: Ask`), se elige y se recuerda.
     click(&by_label(&a.ui, "Cerrar"));
     click(&by_label(&a.ui, "Recordar mi elección"));
     click(&by_label(&a.ui, "Dejar en segundo plano"));
     a.entregar();
-    assert_eq!(a.nucleo.disco.borrow().close_behavior, CloseBehavior::Tray, "el disco pierde la elección");
-    assert_eq!(a.st().get_close_behavior(), 1, "el selector vuelve a «Preguntar»");
-    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Tray), "la ventana vuelve a preguntar al cerrar");
+    assert_eq!(
+        a.nucleo.disco.borrow().close_behavior,
+        CloseBehavior::Tray,
+        "el disco pierde la elección"
+    );
+    assert_eq!(
+        a.st().get_close_behavior(),
+        1,
+        "el selector vuelve a «Preguntar»"
+    );
+    assert_eq!(
+        avisos.borrow().last(),
+        Some(&CloseBehavior::Tray),
+        "la ventana vuelve a preguntar al cerrar"
+    );
     assert!(!a.nucleo.disco.borrow().discord_rpc);
 }
 
@@ -528,13 +627,22 @@ fn abrir_aplica_lo_de_la_cli() {
     let a = app();
     let avisos = Rc::new(RefCell::new(Vec::new()));
     let visto = avisos.clone();
-    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    a.settings
+        .on_close_changed(move |c| visto.borrow_mut().push(c));
     a.externo(Campo::Cierre, 2);
     a.externo(Campo::Idioma, 2);
     a.abrir();
     a.entregar();
-    assert_eq!(a.st().get_close_behavior(), 2, "el selector no enseña lo de la CLI");
-    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Quit), "la ventana sigue con el cierre viejo");
+    assert_eq!(
+        a.st().get_close_behavior(),
+        2,
+        "el selector no enseña lo de la CLI"
+    );
+    assert_eq!(
+        avisos.borrow().last(),
+        Some(&CloseBehavior::Quit),
+        "la ventana sigue con el cierre viejo"
+    );
     assert_eq!(a._ctl.lang(), "en", "la ventana sigue con el idioma viejo");
 }
 
@@ -544,17 +652,25 @@ fn abrir_con_guardado_en_curso_no_pisa() {
     let a = app();
     let avisos = Rc::new(RefCell::new(Vec::new()));
     let visto = avisos.clone();
-    a.settings.on_close_changed(move |c| visto.borrow_mut().push(c));
+    a.settings
+        .on_close_changed(move |c| visto.borrow_mut().push(c));
     a.abrir();
     a.edita(Campo::Cierre, 1);
     a.edita(Campo::Idioma, 2);
     a.entregar();
     assert_eq!(a.st().get_close_behavior(), 1);
     assert_eq!(a.st().get_language(), 2);
-    assert_eq!(avisos.borrow().last(), Some(&CloseBehavior::Tray), "la lectura vieja deshace el cierre");
+    assert_eq!(
+        avisos.borrow().last(),
+        Some(&CloseBehavior::Tray),
+        "la lectura vieja deshace el cierre"
+    );
     assert_eq!(a._ctl.lang(), "en", "la lectura vieja deshace el idioma");
     let disco = a.nucleo.disco.borrow().clone();
-    assert_eq!((disco.close_behavior, disco.language.as_deref()), (CloseBehavior::Tray, Some("en")));
+    assert_eq!(
+        (disco.close_behavior, disco.language.as_deref()),
+        (CloseBehavior::Tray, Some("en"))
+    );
 }
 
 /// Si el guardado falla y se reabre Ajustes, la pantalla enseña lo que hay en
@@ -564,20 +680,36 @@ fn fallo_y_reabrir() {
     a.nucleo.fallar.set(true);
     a.edita(Campo::Idioma, 1);
     a.entregar();
-    assert_eq!(a.nucleo.disco.borrow().language, None, "el guardado fallido no escribe");
+    assert_eq!(
+        a.nucleo.disco.borrow().language,
+        None,
+        "el guardado fallido no escribe"
+    );
     a.abrir();
     a.entregar();
-    assert_eq!(a.visto().language, None, "la pantalla no enseña lo que no se guardó");
+    assert_eq!(
+        a.visto().language,
+        None,
+        "la pantalla no enseña lo que no se guardó"
+    );
     a.edita(Campo::Discord, 0);
     a.entregar();
-    assert_eq!(a.nucleo.disco.borrow().language, None, "no se reenvía la edición descartada");
+    assert_eq!(
+        a.nucleo.disco.borrow().language,
+        None,
+        "no se reenvía la edición descartada"
+    );
     assert!(!a.nucleo.disco.borrow().discord_rpc);
 }
 
 #[test]
 fn ajustes_externos() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
     )))
     .expect("plataforma");
     // La ventana del fixture arranca en «es» y el disco dice «automático»;
@@ -591,7 +723,9 @@ fn ajustes_externos() {
     // caminos largos van como secuencias fijas. Con 256 pasaba de los 5 s.
     let mut runner = TestRunner::new(config(96));
     runner
-        .run(&prop::collection::vec(paso(), 1..16), |pasos| comprobar(&pasos))
+        .run(&prop::collection::vec(paso(), 1..16), |pasos| {
+            comprobar(&pasos)
+        })
         .unwrap_or_else(|e| panic!("{e}"));
     secuencias_fijas();
     cierre_recordado_y_memoria();

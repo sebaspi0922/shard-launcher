@@ -13,9 +13,13 @@ pub fn copy_text(text: &str) -> bool {
     CLIPBOARD.with(|c| {
         let mut c = c.borrow_mut();
         if c.is_none() {
-            *c = arboard::Clipboard::new().map_err(|e| tracing::warn!(error = %e, "no hay portapapeles")).ok();
+            *c = arboard::Clipboard::new()
+                .map_err(|e| tracing::warn!(error = %e, "no hay portapapeles"))
+                .ok();
         }
         let Some(cb) = c.as_mut() else { return false };
-        cb.set_text(text.to_owned()).map_err(|e| tracing::warn!(error = %e, "no se pudo copiar al portapapeles")).is_ok()
+        cb.set_text(text.to_owned())
+            .map_err(|e| tracing::warn!(error = %e, "no se pudo copiar al portapapeles"))
+            .is_ok()
     })
 }

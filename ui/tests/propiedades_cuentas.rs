@@ -28,7 +28,12 @@ use shard_ui::accounts;
 use shard_ui::backend::launch_account;
 
 fn config(cases: u32) -> Config {
-    Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 /// Nombres de la reserva: se repiten entre cuentas y solo cambian de
@@ -41,7 +46,11 @@ const NOMBRES: [&str; 5] = ["Steve", "steve", "Alex_01", "Notch", "abc"];
 type Renombre = Option<Result<String, (usize, bool)>>;
 
 fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
-    let kind = prop::sample::select(vec![AccountKind::Msa, AccountKind::Offline, AccountKind::Shard]);
+    let kind = prop::sample::select(vec![
+        AccountKind::Msa,
+        AccountKind::Offline,
+        AccountKind::Shard,
+    ]);
     let renombre = prop_oneof![
         2 => Just(None),
         1 => "[ -~]{1,40}".prop_map(|t| Some(Ok(t))),
@@ -49,19 +58,47 @@ fn cuenta_sembrada() -> impl Strategy<Value = (Account, Renombre)> {
     ];
     // Los ids de Microsoft escritos a mano pueden venir en mayúsculas o con guiones.
     let forma = prop_oneof![4 => Just(0u8), 1 => Just(1u8), 1 => Just(2u8)];
-    (kind, "[0-9a-f]{32}", prop::sample::select(NOMBRES.to_vec()), renombre, forma).prop_map(|(kind, hex, name, renombre, forma)| {
-        let id = match kind {
-            AccountKind::Shard => format!("shard{hex}{hex}"),
-            AccountKind::Offline => offline::offline_uuid(name).simple().to_string(),
-            AccountKind::Msa => match forma {
-                1 => hex.to_uppercase(),
-                2 => format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]),
-                _ => hex,
-            },
-        };
-        let cuenta = Account { id, name: name.to_owned(), kind, skin_url: None, added_at: 1, last_used: None };
-        (cuenta, if kind == AccountKind::Shard { renombre } else { None })
-    })
+    (
+        kind,
+        "[0-9a-f]{32}",
+        prop::sample::select(NOMBRES.to_vec()),
+        renombre,
+        forma,
+    )
+        .prop_map(|(kind, hex, name, renombre, forma)| {
+            let id = match kind {
+                AccountKind::Shard => format!("shard{hex}{hex}"),
+                AccountKind::Offline => offline::offline_uuid(name).simple().to_string(),
+                AccountKind::Msa => match forma {
+                    1 => hex.to_uppercase(),
+                    2 => format!(
+                        "{}-{}-{}-{}-{}",
+                        &hex[..8],
+                        &hex[8..12],
+                        &hex[12..16],
+                        &hex[16..20],
+                        &hex[20..]
+                    ),
+                    _ => hex,
+                },
+            };
+            let cuenta = Account {
+                id,
+                name: name.to_owned(),
+                kind,
+                skin_url: None,
+                added_at: 1,
+                last_used: None,
+            };
+            (
+                cuenta,
+                if kind == AccountKind::Shard {
+                    renombre
+                } else {
+                    None
+                },
+            )
+        })
 }
 
 /// Aplica los renombres de Shard sobre la lista ya sin ids repetidos.
@@ -103,19 +140,30 @@ fn op() -> impl Strategy<Value = Op> {
 /// Lo que la UI y el lanzamiento dicen de la cuenta activa.
 fn comprueba_activa(rt: &tokio::runtime::Runtime, core: &Core) -> Result<(), TestCaseError> {
     let file = rt.block_on(core.accounts()).unwrap();
-    let vista: Vec<accounts::Account> =
-        file.accounts.iter().map(|a| accounts::Account::from_core(a, file.active.as_deref())).collect();
+    let vista: Vec<accounts::Account> = file
+        .accounts
+        .iter()
+        .map(|a| accounts::Account::from_core(a, file.active.as_deref()))
+        .collect();
     let ui = accounts::active(&vista).map(|a| a.id.clone());
     let lanzamiento = rt.block_on(launch_account(core, None));
     match (ui, lanzamiento) {
-        (Some(ui), Ok(l)) => prop_assert_eq!(ui, l.id, "la UI y el lanzamiento eligen cuentas distintas"),
+        (Some(ui), Ok(l)) => {
+            prop_assert_eq!(ui, l.id, "la UI y el lanzamiento eligen cuentas distintas")
+        }
         (None, Err(lcore::Error::AccountNotFound(_))) => {}
         (ui, l) => prop_assert!(false, "UI {:?} y lanzamiento {:?}", ui, l.map(|a| a.id)),
     }
     // Buscar por id exacto da siempre esa cuenta, sea cual sea el nombre de las demás.
     for a in &file.accounts {
         let hallada = rt.block_on(core.find_account(&a.id));
-        prop_assert_eq!(hallada.as_ref().map(|h| &h.id).ok(), Some(&a.id), "find_account({}) con nombres {:?}", a.id, file.accounts.iter().map(|a| &a.name).collect::<Vec<_>>());
+        prop_assert_eq!(
+            hallada.as_ref().map(|h| &h.id).ok(),
+            Some(&a.id),
+            "find_account({}) con nombres {:?}",
+            a.id,
+            file.accounts.iter().map(|a| &a.name).collect::<Vec<_>>()
+        );
     }
     Ok(())
 }
@@ -123,7 +171,11 @@ fn comprueba_activa(rt: &tokio::runtime::Runtime, core: &Core) -> Result<(), Tes
 #[test]
 fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuentas() {
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -168,7 +220,10 @@ fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuenta
                             prop_assert!(r.is_err(), "dos cuentas con el mismo id");
                         } else {
                             let nueva = r.expect("alta offline");
-                            prop_assert_eq!((&nueva.id, &nueva.name, nueva.kind), (&id, &nombre.to_owned(), AccountKind::Offline));
+                            prop_assert_eq!(
+                                (&nueva.id, &nueva.name, nueva.kind),
+                                (&id, &nombre.to_owned(), AccountKind::Offline)
+                            );
                             if activa.is_none() {
                                 activa = Some(id);
                             }
@@ -176,7 +231,9 @@ fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuenta
                         }
                     }
                     Op::Activar(i) => {
-                        let id = modelo.get(i).map_or_else(|| "fantasma".to_owned(), |a| a.id.clone());
+                        let id = modelo
+                            .get(i)
+                            .map_or_else(|| "fantasma".to_owned(), |a| a.id.clone());
                         let r = rt.block_on(core.set_active_account(&id));
                         prop_assert_eq!(r.is_ok(), modelo.iter().any(|a| a.id == id));
                         if r.is_ok() {
@@ -184,7 +241,9 @@ fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuenta
                         }
                     }
                     Op::Quitar(i) => {
-                        let id = modelo.get(i).map_or_else(|| "fantasma".to_owned(), |a| a.id.clone());
+                        let id = modelo
+                            .get(i)
+                            .map_or_else(|| "fantasma".to_owned(), |a| a.id.clone());
                         let r = rt.block_on(core.remove_account(&id));
                         prop_assert_eq!(r.is_ok(), modelo.iter().any(|a| a.id == id));
                         if r.is_ok() {
@@ -196,8 +255,18 @@ fn la_cuenta_activa_de_la_ui_es_la_del_lanzamiento_y_el_archivo_no_pierde_cuenta
                     }
                 }
                 let file = rt.block_on(core.accounts()).unwrap();
-                prop_assert_eq!(&file.accounts, &modelo, "el archivo no es la lista esperada tras {:?}", op);
-                prop_assert_eq!(&file.active, &activa, "cuenta activa del archivo tras {:?}", op);
+                prop_assert_eq!(
+                    &file.accounts,
+                    &modelo,
+                    "el archivo no es la lista esperada tras {:?}",
+                    op
+                );
+                prop_assert_eq!(
+                    &file.active,
+                    &activa,
+                    "cuenta activa del archivo tras {:?}",
+                    op
+                );
                 comprueba_activa(&rt, &core)?;
             }
             Ok(())

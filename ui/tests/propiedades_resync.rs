@@ -18,7 +18,12 @@ use shard_ui::instances::{Load, Model, Phase, Record};
 use shard_ui::launch::{Failure, Launches, Timer};
 
 fn config(cases: u32) -> Config {
-    Config { cases, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() }
+    Config {
+        cases,
+        rng_seed: RngSeed::Fixed(0x53_4841_5244),
+        failure_persistence: None,
+        ..Config::default()
+    }
 }
 
 const IDS: [&str; 3] = ["a", "b", "c"];
@@ -72,29 +77,65 @@ fn apply(l: &mut Launches, op: &Op) {
         }
         Op::Progress(i, t) => {
             let _ = i;
-            l.on_event(&Event::Progress { task_id: *t, owner: None, stage: "assets".into(), done: 1, total: 9, unit: ProgressUnit::Files });
+            l.on_event(&Event::Progress {
+                task_id: *t,
+                owner: None,
+                stage: "assets".into(),
+                done: 1,
+                total: 9,
+                unit: ProgressUnit::Files,
+            });
         }
         Op::TaskFinished(t) => {
-            l.on_event(&Event::TaskFinished { task_id: *t, ok: true, message: None });
+            l.on_event(&Event::TaskFinished {
+                task_id: *t,
+                ok: true,
+                message: None,
+            });
         }
         Op::Launched(i, k) => {
             l.launched(IDS[*i], game(*i, *k));
         }
-        Op::Failed(i) => l.failed(IDS[*i], Failure::Crash { code: None, crash_report: None, signal: None }),
+        Op::Failed(i) => l.failed(
+            IDS[*i],
+            Failure::Crash {
+                code: None,
+                crash_report: None,
+                signal: None,
+            },
+        ),
         Op::Dismiss(i) => l.dismiss(IDS[*i]),
         Op::Started(i, k) => {
-            l.on_event(&Event::GameStarted { game_id: game(*i, *k), instance_id: id(i), pid: None });
+            l.on_event(&Event::GameStarted {
+                game_id: game(*i, *k),
+                instance_id: id(i),
+                pid: None,
+            });
         }
         Op::Ready(i, k) => {
             let line = "[Render thread/INFO]: OpenAL initialized".to_owned();
-            l.on_event(&Event::GameLog { game_id: game(*i, *k), stream: LogStream::Stdout, line });
+            l.on_event(&Event::GameLog {
+                game_id: game(*i, *k),
+                stream: LogStream::Stdout,
+                line,
+            });
         }
         Op::Exited(i, k, ok) => {
             let code = Some(if *ok { 0 } else { 1 });
-            l.on_event(&Event::GameExited { game_id: game(*i, *k), instance_id: id(i), code, seconds_played: 1 });
+            l.on_event(&Event::GameExited {
+                game_id: game(*i, *k),
+                instance_id: id(i),
+                code,
+                seconds_played: 1,
+            });
         }
         Op::Crashed(i, k) => {
-            l.on_event(&Event::GameCrashed { game_id: game(*i, *k), instance_id: id(i), crash_report: None, signal: None });
+            l.on_event(&Event::GameCrashed {
+                game_id: game(*i, *k),
+                instance_id: id(i),
+                crash_report: None,
+                signal: None,
+            });
         }
         Op::Restore(i, k) => l.restore(IDS[*i], game(*i, *k)),
         Op::External(v) => {
@@ -111,7 +152,10 @@ fn en_partida(p: Phase) -> bool {
 #[test]
 fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
     // Por instancia: la partida viva (una de 1 a 3) o ninguna.
-    let strategy = (prop::collection::vec(op(), 0..30), prop::collection::vec(prop::option::of(1..=3u64), IDS.len()));
+    let strategy = (
+        prop::collection::vec(op(), 0..30),
+        prop::collection::vec(prop::option::of(1..=3u64), IDS.len()),
+    );
     TestRunner::new(config(500))
         .run(&strategy, |(ops, vivas)| {
             let mut l = Launches::default();
@@ -119,8 +163,11 @@ fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
                 apply(&mut l, o);
             }
             let antes: Vec<_> = IDS.iter().map(|id| l.state(id)).collect();
-            let live: Vec<(String, u64)> =
-                vivas.iter().enumerate().filter_map(|(i, k)| k.map(|k| (IDS[i].to_owned(), game(i, k)))).collect();
+            let live: Vec<(String, u64)> = vivas
+                .iter()
+                .enumerate()
+                .filter_map(|(i, k)| k.map(|k| (IDS[i].to_owned(), game(i, k))))
+                .collect();
 
             let timers = l.resync(&live);
 
@@ -128,7 +175,11 @@ fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
                 let s = l.state(id);
                 match vivas[i] {
                     Some(k) => {
-                        prop_assert!(en_partida(s.phase), "{id} con partida viva está {:?}", s.phase);
+                        prop_assert!(
+                            en_partida(s.phase),
+                            "{id} con partida viva está {:?}",
+                            s.phase
+                        );
                         prop_assert_eq!(s.game_id, Some(game(i, k)));
                     }
                     None => {
@@ -150,10 +201,16 @@ fn tras_el_resync_las_fases_coinciden_con_las_partidas_vivas() {
                 let ahora = s.phase == Phase::Starting;
                 let antes_starting = antes[i].phase == Phase::Starting;
                 if antes_starting && !ahora {
-                    prop_assert!(timers.contains(&Timer::Cancel((*id).to_owned())), "{id} dejó «Iniciando» sin cancelar su temporizador");
+                    prop_assert!(
+                        timers.contains(&Timer::Cancel((*id).to_owned())),
+                        "{id} dejó «Iniciando» sin cancelar su temporizador"
+                    );
                 }
                 if ahora && !(antes_starting && antes[i].game_id == s.game_id) {
-                    prop_assert!(timers.contains(&Timer::Start((*id).to_owned())), "{id} pasó a «Iniciando» sin temporizador");
+                    prop_assert!(
+                        timers.contains(&Timer::Start((*id).to_owned())),
+                        "{id} pasó a «Iniciando» sin temporizador"
+                    );
                 }
             }
             // Repetirlo no cambia nada.
@@ -198,35 +255,48 @@ fn la_lista_es_la_de_la_lectura_iniciada_mas_tarde() {
         (Just(l), Just((0..n).collect::<Vec<_>>()).prop_shuffle())
     });
     TestRunner::new(config(500))
-        .run(&strategy, |(lecturas, llegada): (Vec<Lectura>, Vec<usize>)| {
-            let mut m = Model::default();
-            let mut mas_reciente: Option<usize> = None;
-            for &k in &llegada {
-                let seq = k as u64 + 1;
-                match &lecturas[k] {
-                    Ok(ids) => {
-                        m.set_all_read(seq, ids.iter().map(|i| rec(&format!("i{i}"))).collect());
+        .run(
+            &strategy,
+            |(lecturas, llegada): (Vec<Lectura>, Vec<usize>)| {
+                let mut m = Model::default();
+                let mut mas_reciente: Option<usize> = None;
+                for &k in &llegada {
+                    let seq = k as u64 + 1;
+                    match &lecturas[k] {
+                        Ok(ids) => {
+                            m.set_all_read(
+                                seq,
+                                ids.iter().map(|i| rec(&format!("i{i}"))).collect(),
+                            );
+                        }
+                        Err(msg) => {
+                            m.fail_read(seq, msg.clone(), String::new());
+                        }
                     }
-                    Err(msg) => {
-                        m.fail_read(seq, msg.clone(), String::new());
+                    mas_reciente = Some(mas_reciente.map_or(k, |p| p.max(k)));
+                    // Tras cada respuesta, la UI muestra la lectura más tardía de las llegadas.
+                    match &lecturas[mas_reciente.unwrap()] {
+                        Ok(ids) => {
+                            let mut esperada: Vec<String> =
+                                ids.iter().map(|i| format!("i{i}")).collect();
+                            esperada.sort();
+                            prop_assert_eq!(ids_de(&m), esperada);
+                            prop_assert!(matches!(m.load, Load::Ready), "{:?}", m.load);
+                        }
+                        Err(msg) => {
+                            let fallo =
+                                matches!(&m.load, Load::Failed { message, .. } if message == msg);
+                            prop_assert!(
+                                fallo,
+                                "la lista muestra {:?} y la última lectura falló con {:?}",
+                                m.load,
+                                msg
+                            );
+                        }
                     }
                 }
-                mas_reciente = Some(mas_reciente.map_or(k, |p| p.max(k)));
-                // Tras cada respuesta, la UI muestra la lectura más tardía de las llegadas.
-                match &lecturas[mas_reciente.unwrap()] {
-                    Ok(ids) => {
-                        let mut esperada: Vec<String> = ids.iter().map(|i| format!("i{i}")).collect();
-                        esperada.sort();
-                        prop_assert_eq!(ids_de(&m), esperada);
-                        prop_assert!(matches!(m.load, Load::Ready), "{:?}", m.load);
-                    }
-                    Err(msg) => {
-                        let fallo = matches!(&m.load, Load::Failed { message, .. } if message == msg);
-                        prop_assert!(fallo, "la lista muestra {:?} y la última lectura falló con {:?}", m.load, msg);
-                    }
-                }
-            }
-            Ok(())
-        })
+                Ok(())
+            },
+        )
         .unwrap();
 }

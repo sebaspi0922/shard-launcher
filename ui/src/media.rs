@@ -21,7 +21,11 @@ pub const MAX_DECODED: usize = 16 * 1024 * 1024;
 /// imagen o decodificada pasaría de [`MAX_DECODED`]. Mira las dimensiones
 /// antes de reservar nada.
 pub fn decode_rgba(bytes: &[u8]) -> Option<RgbaImage> {
-    let mut dec = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let mut dec = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
     let (w, h) = dec.dimensions();
     if u64::from(w) * u64::from(h) * 4 > MAX_DECODED as u64 {
         return None;
@@ -58,8 +62,16 @@ pub async fn cached_image(core: &Core, url: &str) -> Option<Vec<u8>> {
     if core.http().is_offline() {
         return None;
     }
-    let resp = core.http().send(|c| c.get(url)).await.ok().filter(|r| r.status().is_success())?;
-    if resp.content_length().is_some_and(|n| n as usize > MAX_BYTES) {
+    let resp = core
+        .http()
+        .send(|c| c.get(url))
+        .await
+        .ok()
+        .filter(|r| r.status().is_success())?;
+    if resp
+        .content_length()
+        .is_some_and(|n| n as usize > MAX_BYTES)
+    {
         return None;
     }
     let bytes = resp.bytes().await.ok()?;
@@ -86,7 +98,9 @@ mod tests {
     /// PNG liso de `w`×`h`.
     fn png(w: u32, h: u32) -> Vec<u8> {
         let mut out = Vec::new();
-        image::RgbaImage::new(w, h).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        image::RgbaImage::new(w, h)
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
         out
     }
 

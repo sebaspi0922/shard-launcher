@@ -42,7 +42,12 @@ fn app(lang: &str) -> App {
     let rec = Recorder::default();
     let clock = Rc::new(std::cell::Cell::new(0));
     let c = clock.clone();
-    let acc = Accounts::new(&ui, ctl.clone(), Box::new(rec.clone()), Box::new(move || c.get()));
+    let acc = Accounts::new(
+        &ui,
+        ctl.clone(),
+        Box::new(rec.clone()),
+        Box::new(move || c.get()),
+    );
     let skins = Skins::new(&ui, ctl, acc.clone(), Box::new(rec.clone()));
     assert_eq!(rec.take(), ["load"]);
     acc.set_accounts(Ok(fixtures::sample_accounts()));
@@ -50,7 +55,13 @@ fn app(lang: &str) -> App {
     assert_eq!(rec.take(), ["profile a1"]);
     ui.show().unwrap();
     settle();
-    App { ui, acc, skins, rec, clock }
+    App {
+        ui,
+        acc,
+        skins,
+        rec,
+        clock,
+    }
 }
 
 fn by_label(ui: &MainWindow, label: &str) -> Vec<ElementHandle> {
@@ -66,7 +77,8 @@ fn stage_pixels(ui: &MainWindow) -> Vec<u8> {
     let mut out = Vec::new();
     // Sin la etiqueta del modelo (arriba) ni la ayuda (abajo).
     for y in (p.y + 60.0) as usize..(p.y + sz.height - 40.0) as usize {
-        let row = &snap.as_bytes()[(y * w + p.x as usize) * 4..(y * w + (p.x + sz.width) as usize) * 4];
+        let row =
+            &snap.as_bytes()[(y * w + p.x as usize) * 4..(y * w + (p.x + sz.width) as usize) * 4];
         out.extend_from_slice(row);
     }
     out
@@ -112,7 +124,12 @@ fn panel_cambia_de_cuenta_y_quita_con_confirmacion() {
     assert_eq!(a.rec.take(), ["load"]);
 
     // Un error al cambiar de cuenta avisa.
-    a.acc.activated(Err(Failure { kind: "io".into(), cause: None, message: "x".into(), detail: "y".into() }));
+    a.acc.activated(Err(Failure {
+        kind: "io".into(),
+        cause: None,
+        message: "x".into(),
+        detail: "y".into(),
+    }));
     assert!(a.ui.get_toast_error());
 }
 
@@ -129,14 +146,24 @@ fn alta_offline_valida_el_nombre() {
     assert!(!by_label(&a.ui, "Use 3–16 characters: letters, digits or underscore.").is_empty());
     type_text(&a.ui, "c_9");
     // Intro también envía.
-    a.ui.window().dispatch_event(WindowEvent::KeyPressed { text: "\n".into() });
-    a.ui.window().dispatch_event(WindowEvent::KeyReleased { text: "\n".into() });
+    a.ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: "\n".into() });
+    a.ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: "\n".into() });
     settle();
     assert_eq!(a.rec.take(), ["offline abc_9"]);
     assert!(a.ui.global::<AccountsState>().get_offline_busy());
 
     // Error del núcleo: se queda abierto y lo muestra.
-    a.acc.offline_added(a.acc.credentials_attempt(), Err(Failure { kind: "io".into(), cause: None, message: "Disk error".into(), detail: "io: denied".into() }));
+    a.acc.offline_added(
+        a.acc.credentials_attempt(),
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "Disk error".into(),
+            detail: "io: denied".into(),
+        }),
+    );
     settle();
     assert!(a.ui.global::<AccountsState>().get_offline_open());
     assert!(!by_label(&a.ui, "Disk error").is_empty());
@@ -150,20 +177,43 @@ fn alta_offline_valida_el_nombre() {
     a.ui.global::<AccountsState>().invoke_add_offline();
     settle();
     // Abierto sin enviar: tampoco lo toca.
-    a.acc.offline_added(first, Err(Failure { kind: "io".into(), cause: None, message: "Viejo".into(), detail: String::new() }));
+    a.acc.offline_added(
+        first,
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "Viejo".into(),
+            detail: String::new(),
+        }),
+    );
     settle();
-    assert!(a.ui.global::<AccountsState>().get_offline_open() && !a.ui.global::<AccountsState>().get_offline_busy());
+    assert!(
+        a.ui.global::<AccountsState>().get_offline_open()
+            && !a.ui.global::<AccountsState>().get_offline_busy()
+    );
     assert!(by_label(&a.ui, "Viejo").is_empty());
     type_text(&a.ui, "abc_9");
     click(&by_label(&a.ui, "Add")[0]);
     assert_eq!(a.rec.take(), ["offline abc_9"]);
-    a.acc.offline_added(first, Err(Failure { kind: "io".into(), cause: None, message: "Viejo".into(), detail: String::new() }));
+    a.acc.offline_added(
+        first,
+        Err(Failure {
+            kind: "io".into(),
+            cause: None,
+            message: "Viejo".into(),
+            detail: String::new(),
+        }),
+    );
     a.acc.offline_added(first, Ok("abc_9".into()));
     settle();
-    assert!(a.ui.global::<AccountsState>().get_offline_open() && a.ui.global::<AccountsState>().get_offline_busy());
+    assert!(
+        a.ui.global::<AccountsState>().get_offline_open()
+            && a.ui.global::<AccountsState>().get_offline_busy()
+    );
     assert!(by_label(&a.ui, "Viejo").is_empty());
     assert_eq!(a.rec.take(), ["load"]);
-    a.acc.offline_added(a.acc.credentials_attempt(), Ok("abc_9".into()));
+    a.acc
+        .offline_added(a.acc.credentials_attempt(), Ok("abc_9".into()));
     settle();
     assert!(!a.ui.global::<AccountsState>().get_offline_open());
     assert_eq!(toast(&a.ui), "Account “abc_9” added");
@@ -198,7 +248,10 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     a.clock.set(900_000);
     i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
     assert_eq!(st.get_login_phase(), LoginPhase::Expired);
-    assert!(a.rec.take().is_empty(), "caducar no aborta: el núcleo puede estar terminando");
+    assert!(
+        a.rec.take().is_empty(),
+        "caducar no aborta: el núcleo puede estar terminando"
+    );
 
     // «Pedir otro código» empieza otro intento; un resultado del viejo no cuenta.
     click(&by_label(&a.ui, "Pedir otro código")[0]);
@@ -223,8 +276,19 @@ fn login_de_microsoft_con_codigo_y_caducidad() {
     // Error del núcleo: nota de error y «Reintentar».
     st.invoke_add_microsoft();
     settle();
-    let attempt: u64 = a.rec.take()[0].trim_start_matches("login ").parse().unwrap();
-    a.acc.login_failed(attempt, Failure { kind: "network".into(), cause: None, message: "Sin red".into(), detail: "network: x".into() });
+    let attempt: u64 = a.rec.take()[0]
+        .trim_start_matches("login ")
+        .parse()
+        .unwrap();
+    a.acc.login_failed(
+        attempt,
+        Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "Sin red".into(),
+            detail: "network: x".into(),
+        },
+    );
     settle();
     assert_eq!(st.get_login_phase(), LoginPhase::Failed);
     assert!(!by_label(&a.ui, "Sin red").is_empty());
@@ -236,12 +300,25 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     a.ui.set_route(Route::Skins);
     settle();
     let st = a.ui.global::<SkinsState>();
-    a.skins.set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
     let mut asked = a.rec.take();
     asked.sort();
-    assert_eq!(asked, [format!("texture {}", fixtures::CAPE_1_URL), format!("texture {}", fixtures::CAPE_2_URL), format!("texture {}", fixtures::SKIN_URL)]);
-    for url in [fixtures::SKIN_URL, fixtures::CAPE_1_URL, fixtures::CAPE_2_URL] {
-        a.skins.texture_loaded(url, Some(fixtures::sample_texture(url)));
+    assert_eq!(
+        asked,
+        [
+            format!("texture {}", fixtures::CAPE_1_URL),
+            format!("texture {}", fixtures::CAPE_2_URL),
+            format!("texture {}", fixtures::SKIN_URL)
+        ]
+    );
+    for url in [
+        fixtures::SKIN_URL,
+        fixtures::CAPE_1_URL,
+        fixtures::CAPE_2_URL,
+    ] {
+        a.skins
+            .texture_loaded(url, Some(fixtures::sample_texture(url)));
     }
     settle();
     assert!(st.get_has_texture());
@@ -258,7 +335,16 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     click(&by_label(&a.ui, "Clásica")[0]);
     assert!(!st.get_slim() && st.get_can_apply());
     click(&by_id(&a.ui, "apply")[0]);
-    assert_eq!(a.rec.take(), [format!("apply a1 {:?}", Apply::Model { url: fixtures::SKIN_URL.into(), slim: false })]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "apply a1 {:?}",
+            Apply::Model {
+                url: fixtures::SKIN_URL.into(),
+                slim: false
+            }
+        )]
+    );
     assert!(st.get_busy());
     a.skins.changed("a1", false, Ok(fixtures::sample_profile()));
     settle();
@@ -273,15 +359,35 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     type_text(&a.ui, "https://x.y/s.png");
     assert!(st.get_can_apply());
     click(&by_id(&a.ui, "apply")[0]);
-    assert_eq!(a.rec.take(), [format!("apply a1 {:?}", Apply::Url { url: "https://x.y/s.png".into(), slim: true })]);
-    a.skins.changed("a1", false, Err(Failure { kind: "network".into(), cause: None, message: "Sin red".into(), detail: String::new() }));
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "apply a1 {:?}",
+            Apply::Url {
+                url: "https://x.y/s.png".into(),
+                slim: true
+            }
+        )]
+    );
+    a.skins.changed(
+        "a1",
+        false,
+        Err(Failure {
+            kind: "network".into(),
+            cause: None,
+            message: "Sin red".into(),
+            detail: String::new(),
+        }),
+    );
     settle();
     assert_eq!(toast(&a.ui), "Sin red");
     assert!(a.ui.get_toast_error());
 
     // Capas: «Aniversario» y luego «Sin capa».
     let capes = st.get_capes();
-    let labels: Vec<String> = (0..capes.row_count()).map(|i| capes.row_data(i).unwrap().label.to_string()).collect();
+    let labels: Vec<String> = (0..capes.row_count())
+        .map(|i| capes.row_data(i).unwrap().label.to_string())
+        .collect();
     assert_eq!(labels, ["Sin capa", "Pionera", "Aniversario"]);
     click(&by_label(&a.ui, "Pionera")[0]);
     assert!(a.rec.take().is_empty(), "la puesta no se vuelve a pedir");
@@ -312,18 +418,31 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     let before = stage_pixels(&a.ui);
     let st0 = &by_id(&a.ui, "stage")[0];
     let (p, sz) = (st0.absolute_position(), st0.size());
-    let at = |dx: f32| slint::LogicalPosition::new(p.x + sz.width / 2.0 + dx, p.y + sz.height / 2.0);
+    let at =
+        |dx: f32| slint::LogicalPosition::new(p.x + sz.width / 2.0 + dx, p.y + sz.height / 2.0);
     let w = a.ui.window();
-    w.dispatch_event(WindowEvent::PointerPressed { position: at(0.0), button: PointerEventButton::Left });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(0.0),
+        button: PointerEventButton::Left,
+    });
     for dx in [10.0, 30.0, 60.0] {
         w.dispatch_event(WindowEvent::PointerMoved { position: at(dx) });
     }
-    w.dispatch_event(WindowEvent::PointerReleased { position: at(60.0), button: PointerEventButton::Left });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(60.0),
+        button: PointerEventButton::Left,
+    });
     settle();
     assert_ne!(before, stage_pixels(&a.ui), "arrastrar no giró el modelo");
     for _ in 0..2 {
-        w.dispatch_event(WindowEvent::PointerPressed { position: at(0.0), button: PointerEventButton::Left });
-        w.dispatch_event(WindowEvent::PointerReleased { position: at(0.0), button: PointerEventButton::Left });
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position: at(0.0),
+            button: PointerEventButton::Left,
+        });
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position: at(0.0),
+            button: PointerEventButton::Left,
+        });
     }
     settle();
     assert!(before == stage_pixels(&a.ui), "doble clic no lo centró");
@@ -340,11 +459,21 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     assert_eq!(st.get_file_name(), "mala.png");
     a.skins.file_picked(Some("/tmp/buena.png".into()));
     a.rec.take();
-    a.skins.local_loaded("/tmp/buena.png", Some(shard_ui::skin::sample_skin()));
+    a.skins
+        .local_loaded("/tmp/buena.png", Some(shard_ui::skin::sample_skin()));
     settle();
     assert!(st.get_preview() && st.get_can_apply());
     click(&by_id(&a.ui, "apply")[0]);
-    assert_eq!(a.rec.take(), [format!("apply a1 {:?}", Apply::Upload { path: "/tmp/buena.png".into(), slim: true })]);
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "apply a1 {:?}",
+            Apply::Upload {
+                path: "/tmp/buena.png".into(),
+                slim: true
+            }
+        )]
+    );
 }
 
 fn skins_resultados_viejos_y_reintentos() {
@@ -352,19 +481,31 @@ fn skins_resultados_viejos_y_reintentos() {
     a.ui.set_route(Route::Skins);
     let st = a.ui.global::<SkinsState>();
     // Una textura que no se pudo bajar se vuelve a pedir con el perfil.
-    a.skins.set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
     a.rec.take();
     a.skins.texture_loaded(fixtures::SKIN_URL, None);
-    a.skins.set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
     assert_eq!(a.rec.take(), [format!("texture {}", fixtures::SKIN_URL)]);
-    a.skins.texture_loaded(fixtures::SKIN_URL, Some(fixtures::sample_texture(fixtures::SKIN_URL)));
+    a.skins.texture_loaded(
+        fixtures::SKIN_URL,
+        Some(fixtures::sample_texture(fixtures::SKIN_URL)),
+    );
     settle();
 
     // Aplicar en a1 y cambiar de cuenta antes de que conteste.
     click(&by_label(&a.ui, "Clásica")[0]);
     click(&by_id(&a.ui, "apply")[0]);
     a.rec.take();
-    let other = shard_ui::accounts::Account { id: "a3".into(), name: "Otra".into(), microsoft: true, unavailable: false, skin_url: None, active: true };
+    let other = shard_ui::accounts::Account {
+        id: "a3".into(),
+        name: "Otra".into(),
+        microsoft: true,
+        unavailable: false,
+        skin_url: None,
+        active: true,
+    };
     let mut list = fixtures::sample_accounts();
     list[0].active = false;
     list.push(other);
@@ -389,10 +530,14 @@ fn skins_resultados_viejos_y_reintentos() {
     newer.capes[0].active = false;
     newer.capes[1].active = true;
     a.skins.cape_done("a1", Ok(newer));
-    a.skins.set_profile("a1", stale, Ok(fixtures::sample_profile()));
+    a.skins
+        .set_profile("a1", stale, Ok(fixtures::sample_profile()));
     settle();
     let capes = st.get_capes();
-    assert!(capes.row_data(2).unwrap().selected, "manda el resultado de la capa, no la lectura vieja");
+    assert!(
+        capes.row_data(2).unwrap().selected,
+        "manda el resultado de la capa, no la lectura vieja"
+    );
 }
 
 fn skins_sin_cuenta_y_offline() {
@@ -450,20 +595,33 @@ fn campo_con_etiqueta_se_desplaza_hasta_el_cursor() {
     click(&by_label(&a.ui, "NadiaK")[0]);
     click(&by_label(&a.ui, "Add offline account")[0]);
     let field = by_id(&a.ui, "field").into_iter().next().unwrap();
-    let input = field.query_descendants().match_id("LabeledField::input").find_first().unwrap();
+    let input = field
+        .query_descendants()
+        .match_id("LabeledField::input")
+        .find_first()
+        .unwrap();
     let x0 = input.absolute_position().x;
     // Borde derecho de la zona del texto (margen de 14 a la derecha).
     let right = field.absolute_position().x + field.size().width - 14.0;
     let name = "nombre_demasiado_largo_".repeat(4);
     type_text(&a.ui, &name);
-    assert!(input.size().width > field.size().width, "ancho {}", input.size().width);
+    assert!(
+        input.size().width > field.size().width,
+        "ancho {}",
+        input.size().width
+    );
     let end = input.absolute_position().x + input.size().width;
-    assert!(end <= right + 0.5 && end > right - 4.0, "final {end}, visible hasta {right}");
+    assert!(
+        end <= right + 0.5 && end > right - 4.0,
+        "final {end}, visible hasta {right}"
+    );
     // Al principio con flechas (Inicio no mueve el cursor en macOS).
     let left: slint::SharedString = slint::platform::Key::LeftArrow.into();
     for _ in 0..name.chars().count() {
-        a.ui.window().dispatch_event(WindowEvent::KeyPressed { text: left.clone() });
-        a.ui.window().dispatch_event(WindowEvent::KeyReleased { text: left.clone() });
+        a.ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: left.clone() });
+        a.ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: left.clone() });
     }
     settle();
     assert_eq!(input.absolute_position().x, x0);

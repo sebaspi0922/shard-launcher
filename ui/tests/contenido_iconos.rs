@@ -8,7 +8,9 @@
 
 use std::rc::Rc;
 
-use shard_ui::content::{CARD_ICON, Content, Filters, ICONS_CAP, PAGE, Page, Project, Rgba, SHEET_ICON, scale_icon_px};
+use shard_ui::content::{
+    CARD_ICON, Content, Filters, ICONS_CAP, PAGE, Page, Project, Rgba, SHEET_ICON, scale_icon_px,
+};
 use shard_ui::controller::Controller;
 use shard_ui::fixtures::{self, Recorder};
 use shard_ui::{ContentState, MainWindow, ProjectItem, Route};
@@ -44,9 +46,17 @@ fn url(n: u32, i: u32) -> String {
 fn pagina(n: u32) -> Page {
     let base = fixtures::sample_projects().remove(0);
     let items = (0..PAGE)
-        .map(|i| Project { id: format!("p{n}-{i}"), title: format!("Proyecto {n}-{i}"), icon_url: Some(url(n, i)), ..base.clone() })
+        .map(|i| Project {
+            id: format!("p{n}-{i}"),
+            title: format!("Proyecto {n}-{i}"),
+            icon_url: Some(url(n, i)),
+            ..base.clone()
+        })
         .collect();
-    Page { items, total: PAGE * 50 }
+    Page {
+        items,
+        total: PAGE * 50,
+    }
 }
 
 /// Icono cuadrado de un solo color, o de franjas si no es cuadrado.
@@ -57,20 +67,33 @@ fn icono(w: u32, h: u32, semilla: u8) -> Rgba {
             pixels.extend([(x * 255 / w) as u8, (y * 255 / h) as u8, semilla, 255]);
         }
     }
-    Rgba { width: w, height: h, pixels }
+    Rgba {
+        width: w,
+        height: h,
+        pixels,
+    }
 }
 
 /// Búsqueda nueva respondida con la página `n`.
 fn buscar(a: &App, n: u32) {
     if n > 0 {
-        a.content.set_filters(Filters { text: format!("q{n}"), ..a.content.filters() }, false);
+        a.content.set_filters(
+            Filters {
+                text: format!("q{n}"),
+                ..a.content.filters()
+            },
+            false,
+        );
     }
-    a.content.page(a.content.search_state().generation(), Ok(pagina(n)));
+    a.content
+        .page(a.content.search_state().generation(), Ok(pagina(n)));
 }
 
 fn filas(a: &App) -> Vec<ProjectItem> {
     let items = a.ui.global::<ContentState>().get_items();
-    (0..items.row_count()).map(|i| items.row_data(i).unwrap()).collect()
+    (0..items.row_count())
+        .map(|i| items.row_data(i).unwrap())
+        .collect()
 }
 
 fn pixeles(img: &slint::Image) -> Vec<u8> {
@@ -78,13 +101,20 @@ fn pixeles(img: &slint::Image) -> Vec<u8> {
 }
 
 fn pedidos(rec: &Recorder) -> Vec<String> {
-    rec.take().into_iter().filter_map(|x| x.strip_prefix("icon ").map(str::to_owned)).collect()
+    rec.take()
+        .into_iter()
+        .filter_map(|x| x.strip_prefix("icon ").map(str::to_owned))
+        .collect()
 }
 
 fn llega_a_su_fila() {
     let a = app();
     buscar(&a, 0);
-    assert_eq!(pedidos(&a.rec).len(), PAGE as usize, "se piden los iconos de la página");
+    assert_eq!(
+        pedidos(&a.rec).len(),
+        PAGE as usize,
+        "se piden los iconos de la página"
+    );
     let antes = filas(&a);
     assert!(antes.iter().all(|f| !f.has_icon));
 
@@ -92,9 +122,21 @@ fn llega_a_su_fila() {
     a.content.icon_loaded(&url(0, 3), Some(icono(128, 128, 9)));
     let despues = filas(&a);
     assert!(despues[3].has_icon);
-    assert_eq!((despues[3].icon.size().width, despues[3].icon.size().height), (64, 64));
-    for (i, (x, y)) in antes.iter().zip(&despues).enumerate().filter(|(i, _)| *i != 3) {
-        assert_eq!((&x.id, &x.title, x.has_icon), (&y.id, &y.title, y.has_icon), "fila {i}");
+    assert_eq!(
+        (despues[3].icon.size().width, despues[3].icon.size().height),
+        (64, 64)
+    );
+    for (i, (x, y)) in antes
+        .iter()
+        .zip(&despues)
+        .enumerate()
+        .filter(|(i, _)| *i != 3)
+    {
+        assert_eq!(
+            (&x.id, &x.title, x.has_icon),
+            (&y.id, &y.title, y.has_icon),
+            "fila {i}"
+        );
     }
     assert_eq!(despues[3].title, antes[3].title);
 
@@ -108,13 +150,22 @@ fn no_rehace_la_pantalla() {
     buscar(&a, 0);
     let refrescos = a.content.refresh_count();
     for i in 0..PAGE {
-        a.content.icon_loaded(&url(0, i), Some(icono(96, 96, i as u8)));
+        a.content
+            .icon_loaded(&url(0, i), Some(icono(96, 96, i as u8)));
     }
-    assert_eq!(a.content.refresh_count(), refrescos, "un icono no repinta toda la pantalla");
+    assert_eq!(
+        a.content.refresh_count(),
+        refrescos,
+        "un icono no repinta toda la pantalla"
+    );
     let f = filas(&a);
     assert!(f.iter().all(|f| f.has_icon));
     let ids: Vec<_> = f.iter().map(|f| f.id.to_string()).collect();
-    assert_eq!(ids, (0..PAGE).map(|i| format!("p0-{i}")).collect::<Vec<_>>(), "mismo orden");
+    assert_eq!(
+        ids,
+        (0..PAGE).map(|i| format!("p0-{i}")).collect::<Vec<_>>(),
+        "mismo orden"
+    );
 }
 
 fn mismo_icono_en_dos_filas() {
@@ -122,7 +173,11 @@ fn mismo_icono_en_dos_filas() {
     let mut p = pagina(0);
     p.items[5].icon_url = p.items[2].icon_url.clone();
     a.content.page(a.content.search_state().generation(), Ok(p));
-    assert_eq!(pedidos(&a.rec).len(), PAGE as usize - 1, "una sola petición por URL");
+    assert_eq!(
+        pedidos(&a.rec).len(),
+        PAGE as usize - 1,
+        "una sola petición por URL"
+    );
     a.content.icon_loaded(&url(0, 2), Some(icono(128, 128, 1)));
     let f = filas(&a);
     assert!(f[2].has_icon && f[5].has_icon);
@@ -169,7 +224,8 @@ fn memoria_con_tope() {
     for n in 0..15 {
         buscar(&a, n);
         for i in 0..PAGE {
-            a.content.icon_loaded(&url(n, i), Some(icono(96, 96, i as u8)));
+            a.content
+                .icon_loaded(&url(n, i), Some(icono(96, 96, i as u8)));
         }
         // Los de la página que se ve siguen ahí.
         assert!(filas(&a).iter().all(|f| f.has_icon), "página {n}");
@@ -179,8 +235,14 @@ fn memoria_con_tope() {
     // `tope x (tarjeta² + ficha²) x 4` bytes; se deja un 25 % de margen, que
     // aún falla si no hay tope (300 iconos serían un 50 % más).
     let lleno = ICONS_CAP * 4 * ((CARD_ICON * CARD_ICON + SHEET_ICON * SHEET_ICON) as usize);
-    assert!(max < lleno * 5 / 4, "caché de iconos: {max} bytes, con el tope lleno {lleno}");
-    assert!(max > lleno / 2, "la caché no guarda los iconos: {max} bytes");
+    assert!(
+        max < lleno * 5 / 4,
+        "caché de iconos: {max} bytes, con el tope lleno {lleno}"
+    );
+    assert!(
+        max > lleno / 2,
+        "la caché no guarda los iconos: {max} bytes"
+    );
 
     // Volver a una búsqueda vieja: lo soltado se vuelve a pedir y se ve igual.
     a.rec.take();
@@ -198,10 +260,12 @@ fn cambio_de_escala() {
     let a = app();
     buscar(&a, 0);
     for i in 0..PAGE {
-        a.content.icon_loaded(&url(0, i), Some(icono(128, 128, i as u8)));
+        a.content
+            .icon_loaded(&url(0, i), Some(icono(128, 128, i as u8)));
     }
     a.rec.take();
-    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+    a.ui.window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
     a.content.refresh();
     // Se siguen viendo mientras se vuelven a leer a 128 px, una vez cada uno.
     assert!(filas(&a).iter().all(|f| f.has_icon));
@@ -214,7 +278,10 @@ fn cambio_de_escala() {
     let f = filas(&a);
     assert!(f.iter().all(|f| f.has_icon && f.icon.size().width == 128));
     a.content.refresh();
-    assert!(a.rec.take().iter().all(|x| !x.starts_with("icon ")), "ya no hay nada que leer");
+    assert!(
+        a.rec.take().iter().all(|x| !x.starts_with("icon ")),
+        "ya no hay nada que leer"
+    );
 }
 
 fn relectura_fallida_conserva_el_icono() {
@@ -222,11 +289,13 @@ fn relectura_fallida_conserva_el_icono() {
     buscar(&a, 0);
     a.content.open_sheet("p0-1");
     for i in 0..PAGE {
-        a.content.icon_loaded(&url(0, i), Some(icono(128, 128, i as u8)));
+        a.content
+            .icon_loaded(&url(0, i), Some(icono(128, 128, i as u8)));
     }
     let antes = filas(&a);
     a.rec.take();
-    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+    a.ui.window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
     a.content.refresh();
     let pedidos = pedidos(&a.rec);
     assert_eq!(pedidos.len(), PAGE as usize);
@@ -240,7 +309,10 @@ fn relectura_fallida_conserva_el_icono() {
         assert_eq!(pixeles(&x.icon), pixeles(&y.icon));
     }
     let st = a.ui.global::<ContentState>();
-    assert!(st.get_sheet_has_icon() && st.get_sheet_project().has_icon, "y la ficha también");
+    assert!(
+        st.get_sheet_has_icon() && st.get_sheet_project().has_icon,
+        "y la ficha también"
+    );
     // No se insiste en cada refresco: se reintenta al cambiar la escala o la página.
     a.content.refresh();
     assert!(a.rec.take().iter().all(|x| !x.starts_with("icon ")));
@@ -251,20 +323,36 @@ fn llega_con_escala_vieja() {
     buscar(&a, 0);
     a.rec.take();
     // Pedido a escala 1; la ventana cambia antes de que llegue.
-    a.ui.window().dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
-    a.content.icon_scaled(&url(0, 0), scale_icon_px(icono(128, 128, 1), 1.0));
-    assert!(filas(&a)[0].has_icon, "mientras tanto se ve a la escala vieja");
-    assert_eq!(pedidos(&a.rec), vec![url(0, 0)], "y se vuelve a pedir a la nueva");
+    a.ui.window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
+    a.content
+        .icon_scaled(&url(0, 0), scale_icon_px(icono(128, 128, 1), 1.0));
+    assert!(
+        filas(&a)[0].has_icon,
+        "mientras tanto se ve a la escala vieja"
+    );
+    assert_eq!(
+        pedidos(&a.rec),
+        vec![url(0, 0)],
+        "y se vuelve a pedir a la nueva"
+    );
     a.content.icon_loaded(&url(0, 0), Some(icono(128, 128, 1)));
     assert_eq!(filas(&a)[0].icon.size().width, 128);
     a.content.refresh();
-    assert!(pedidos(&a.rec).iter().all(|u| *u != url(0, 0)), "ya está a la escala buena");
+    assert!(
+        pedidos(&a.rec).iter().all(|u| *u != url(0, 0)),
+        "ya está a la escala buena"
+    );
 }
 
 #[test]
 fn iconos_de_contenido() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: true, threading: false, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     // Cada comprobación por separado: si falla una, se ven todas las que fallan.
@@ -276,9 +364,16 @@ fn iconos_de_contenido() {
         ("la_ficha_recibe_su_icono", la_ficha_recibe_su_icono),
         ("memoria_con_tope", memoria_con_tope),
         ("cambio_de_escala", cambio_de_escala),
-        ("relectura_fallida_conserva_el_icono", relectura_fallida_conserva_el_icono),
+        (
+            "relectura_fallida_conserva_el_icono",
+            relectura_fallida_conserva_el_icono,
+        ),
         ("llega_con_escala_vieja", llega_con_escala_vieja),
     ];
-    let fallan: Vec<&str> = pruebas.iter().filter(|(_, f)| std::panic::catch_unwind(f).is_err()).map(|(n, _)| *n).collect();
+    let fallan: Vec<&str> = pruebas
+        .iter()
+        .filter(|(_, f)| std::panic::catch_unwind(f).is_err())
+        .map(|(n, _)| *n)
+        .collect();
     assert!(fallan.is_empty(), "fallan: {fallan:?}");
 }

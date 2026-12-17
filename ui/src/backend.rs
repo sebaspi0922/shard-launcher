@@ -118,7 +118,11 @@ pub struct Backend {
 
 impl Backend {
     pub fn new(core: Core, rt: Handle) -> Self {
-        Self { core, rt, pending_update: Arc::default() }
+        Self {
+            core,
+            rt,
+            pending_update: Arc::default(),
+        }
     }
 
     /// Instancias y servidores (la cuenta activa la lleva `accounts`).
@@ -251,7 +255,11 @@ impl Backend {
 
     pub async fn check_update(&self, manual: bool) {
         // Sin versión de paquete, la del núcleo (como `currentVersion` de Flutter).
-        let current = if PACKAGE_VERSION.is_empty() { env!("CARGO_PKG_VERSION") } else { PACKAGE_VERSION };
+        let current = if PACKAGE_VERSION.is_empty() {
+            env!("CARGO_PKG_VERSION")
+        } else {
+            PACKAGE_VERSION
+        };
         match self.core.check_update(current, &Package::detect()).await {
             Ok(info) => {
                 if let Some(i) = &info {
@@ -296,8 +304,14 @@ fn send_logs(batches: Vec<console::Batch>) {
 /// no abre ningún socket y devuelve `Offline`: todas salen como «No responde».
 pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(String, Status)> {
     match core.ping_servers(addresses).await {
-        Ok(list) => list.into_iter().map(|s| (s.address.clone(), Status::from(s))).collect(),
-        Err(_) => addresses.iter().map(|a| (a.clone(), Status::default())).collect(),
+        Ok(list) => list
+            .into_iter()
+            .map(|s| (s.address.clone(), Status::from(s)))
+            .collect(),
+        Err(_) => addresses
+            .iter()
+            .map(|a| (a.clone(), Status::default()))
+            .collect(),
     }
 }
 
@@ -310,8 +324,11 @@ pub async fn ping_statuses(core: &lcore::Core, addresses: &[String]) -> Vec<(Str
 /// ellos quizá un `GameStarted`, un `GameExited` o un `AccountsChanged`. Ante
 /// eso se vuelve a leer qué partidas siguen vivas, se ponen la consola y las
 /// fases al día (`resync`) y se recargan la lista de instancias y las cuentas.
-pub async fn relay<F, Fut>(mut rx: tokio::sync::broadcast::Receiver<Event>, running: F, reload: impl Fn())
-where
+pub async fn relay<F, Fut>(
+    mut rx: tokio::sync::broadcast::Receiver<Event>,
+    running: F,
+    reload: impl Fn(),
+) where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Vec<lcore::launch::GameInfo>>,
 {
@@ -335,10 +352,18 @@ where
             None => rx.recv().await,
         };
         match ev {
-            Ok(Event::GameLog { game_id, stream, line }) => {
+            Ok(Event::GameLog {
+                game_id,
+                stream,
+                line,
+            }) => {
                 if is_ready_line(&line) {
                     tandas.cerrar();
-                    let e = Event::GameLog { game_id, stream, line: line.clone() };
+                    let e = Event::GameLog {
+                        game_id,
+                        stream,
+                        line: line.clone(),
+                    };
                     post(move |c| c.on_event(&e));
                 }
                 if let Some(batch) = logs.push(game_id, stream, line, std::time::Instant::now()) {
@@ -348,11 +373,19 @@ where
             Ok(e) => {
                 // Antes de un fin de partida, sus líneas pendientes.
                 send_logs(logs.take());
-                if let Event::GameStarted { game_id, ref instance_id, .. } = e {
+                if let Event::GameStarted {
+                    game_id,
+                    ref instance_id,
+                    ..
+                } = e
+                {
                     let id = instance_id.clone();
                     console::post(move |k| k.started(game_id, &id));
                 }
-                let recargar = matches!(e, Event::GameExited { .. } | Event::GameCrashed { .. } | Event::AccountsChanged);
+                let recargar = matches!(
+                    e,
+                    Event::GameExited { .. } | Event::GameCrashed { .. } | Event::AccountsChanged
+                );
                 if matches!(e, Event::AccountsChanged) {
                     crate::accounts::post(|a| a.reload());
                 }
@@ -434,7 +467,10 @@ impl Tandas {
 /// pero sin fallo aunque hubiera acabado mal: el código de salida solo viaja
 /// en el evento y aquí no se conoce.
 fn resync(live: &[lcore::launch::GameInfo]) {
-    let games: Vec<(String, u64)> = live.iter().map(|g| (g.instance_id.clone(), g.game_id)).collect();
+    let games: Vec<(String, u64)> = live
+        .iter()
+        .map(|g| (g.instance_id.clone(), g.game_id))
+        .collect();
     for (id, game) in games.clone() {
         console::post(move |k| k.started(game, &id));
     }
@@ -453,11 +489,19 @@ async fn ping(core: &lcore::Core, addresses: Vec<String>) {
 /// Cuenta con la que se lanza: la pedida, si no la activa y si no la primera,
 /// sin contar las de Shard (el lanzador aún no las usa). Es la que la UI
 /// marca como activa (`accounts::active`).
-pub async fn launch_account(core: &Core, wanted: Option<&str>) -> lcore::Result<lcore::auth::Account> {
+pub async fn launch_account(
+    core: &Core,
+    wanted: Option<&str>,
+) -> lcore::Result<lcore::auth::Account> {
     let file = core.accounts().await?;
-    let supported = || file.accounts.iter().filter(|a| a.kind != lcore::auth::AccountKind::Shard);
+    let supported = || {
+        file.accounts
+            .iter()
+            .filter(|a| a.kind != lcore::auth::AccountKind::Shard)
+    };
     let find = |id: &str| supported().find(|a| a.id == id);
-    let account = wanted.and_then(find)
+    let account = wanted
+        .and_then(find)
         .or_else(|| file.active.as_deref().and_then(find))
         .or_else(|| supported().next())
         .ok_or_else(|| lcore::Error::AccountNotFound(String::new()))?;
@@ -481,7 +525,8 @@ impl CoreActions {
                 let account = launch_account(&core, opts.account.as_deref()).await?;
                 opts.account = Some(account.id.clone());
                 core.launch(&id, opts).await
-            }.await;
+            }
+            .await;
             match result {
                 Ok(game) => post(move |c| c.launch_done(&id, Ok(game.game_id))),
                 Err(e) => {
@@ -502,7 +547,11 @@ impl Actions for CoreActions {
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.launch(
             instance_id,
-            LaunchOptions { server: Some(address.to_owned()), account: account.map(str::to_owned), ..Default::default() },
+            LaunchOptions {
+                server: Some(address.to_owned()),
+                account: account.map(str::to_owned),
+                ..Default::default()
+            },
         );
     }
 
@@ -539,7 +588,9 @@ impl Actions for CoreActions {
         // Las partidas abiertas siguen: el juego no depende del launcher.
         match std::process::Command::new(path).spawn() {
             Ok(_) => crate::window::quit(),
-            Err(e) => tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir la versión nueva"),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "no se pudo abrir la versión nueva")
+            }
         }
     }
 

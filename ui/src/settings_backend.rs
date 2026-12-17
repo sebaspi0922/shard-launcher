@@ -4,8 +4,8 @@
 //! su resultado con `settings::post`.
 
 use std::fs;
-use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use crate::backend::Backend;
 use crate::errors::Failure;
@@ -29,7 +29,12 @@ pub struct CoreSettings {
 
 impl CoreSettings {
     pub fn new(backend: Backend, lang: &str) -> Self {
-        Self { backend, lang: lang.to_owned(), writer: Arc::default(), pending: Arc::default() }
+        Self {
+            backend,
+            lang: lang.to_owned(),
+            writer: Arc::default(),
+            pending: Arc::default(),
+        }
     }
 }
 
@@ -48,13 +53,21 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .filter(|e| BACKGROUND_EXTENSIONS.contains(&e.as_str()))
-        .ok_or_else(|| lcore::Error::InvalidInput(format!("formato de imagen no admitido: {}", src.display())))?;
+        .ok_or_else(|| {
+            lcore::Error::InvalidInput(format!("formato de imagen no admitido: {}", src.display()))
+        })?;
     let meta = fs::metadata(src).map_err(io(src))?;
     if !meta.is_file() || meta.len() > MAX_BACKGROUND_BYTES {
-        return Err(lcore::Error::InvalidInput(format!("imagen no válida o demasiado grande: {}", src.display())));
+        return Err(lcore::Error::InvalidInput(format!(
+            "imagen no válida o demasiado grande: {}",
+            src.display()
+        )));
     }
     fs::create_dir_all(dir).map_err(io(dir))?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     // Nombre nuevo aunque el reloj no haya avanzado (Windows va a saltos de
     // ~15 ms): así la ruta cambia y la UI vuelve a leer la imagen.
     let (mut n, mut dest) = (0u32, dir.join(format!("fondo-{stamp}.{ext}")));
@@ -83,7 +96,11 @@ pub fn copy_background(src: &Path, dir: &Path) -> lcore::Result<PathBuf> {
 /// Ejecutable como va en el valor del registro de Windows: una ruta con
 /// espacios (`C:\Program Files\…`) entre comillas; si no, partiría en dos.
 pub fn registry_exe(exe: &str) -> String {
-    if exe.contains(' ') { format!("\"{exe}\"") } else { exe.to_owned() }
+    if exe.contains(' ') {
+        format!("\"{exe}\"")
+    } else {
+        exe.to_owned()
+    }
 }
 
 /// Autoarranque con la sesión en Windows (registro) y macOS (LaunchAgent), con
@@ -91,7 +108,12 @@ pub fn registry_exe(exe: &str) -> String {
 /// `Exec` escapado e `Icon=`).
 #[cfg(not(target_os = "linux"))]
 fn autostart() -> Result<auto_launch::AutoLaunch, String> {
-    autostart_for(&std::env::current_exe().map_err(|e| e.to_string())?.display().to_string())
+    autostart_for(
+        &std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .display()
+            .to_string(),
+    )
 }
 
 /// El autoarranque de `exe` (`build()` no toca el registro ni el LaunchAgent).
@@ -99,7 +121,11 @@ fn autostart() -> Result<auto_launch::AutoLaunch, String> {
 #[cfg(not(target_os = "linux"))]
 pub fn autostart_for(exe: &str) -> Result<auto_launch::AutoLaunch, String> {
     // En macOS la ruta va tal cual (el LaunchAgent la guarda aparte).
-    let path = if cfg!(windows) { registry_exe(exe) } else { exe.to_owned() };
+    let path = if cfg!(windows) {
+        registry_exe(exe)
+    } else {
+        exe.to_owned()
+    };
     auto_launch::AutoLaunchBuilder::new()
         .set_app_name("Shard")
         .set_app_path(&path)
@@ -147,11 +173,22 @@ impl SettingsActions for CoreSettings {
             let fields = pending.as_ref().map_or(fields, |(_, _, f)| f.union(fields));
             *pending = Some((seq, values.clone(), fields));
         }
-        let (core, lang, writer, pending) = (self.backend.core.clone(), self.lang.clone(), self.writer.clone(), self.pending.clone());
+        let (core, lang, writer, pending) = (
+            self.backend.core.clone(),
+            self.lang.clone(),
+            self.writer.clone(),
+            self.pending.clone(),
+        );
         self.backend.rt.spawn(async move {
             let _turn = writer.lock().await;
-            let Some((seq, v, fields)) = pending.lock().expect("ajustes pendientes").take() else { return };
-            let r = core.update_settings(|s| v.apply(s, fields)).await.map(|s| Values::from_core(&s)).map_err(|e| Failure::new(&lang, &e));
+            let Some((seq, v, fields)) = pending.lock().expect("ajustes pendientes").take() else {
+                return;
+            };
+            let r = core
+                .update_settings(|s| v.apply(s, fields))
+                .await
+                .map(|s| Values::from_core(&s))
+                .map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.saved(seq, r));
         });
     }
@@ -159,7 +196,11 @@ impl SettingsActions for CoreSettings {
     fn list_java(&self) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let r = core.list_java().await.map(|l| l.into_iter().map(Java::from).collect()).map_err(|e| Failure::new(&lang, &e));
+            let r = core
+                .list_java()
+                .await
+                .map(|l| l.into_iter().map(Java::from).collect())
+                .map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.java_listed(r));
         });
     }
@@ -167,7 +208,11 @@ impl SettingsActions for CoreSettings {
     fn install_java(&self, major: u32, task_id: u64) {
         let (core, lang) = (self.backend.core.clone(), self.lang.clone());
         self.backend.rt.spawn(async move {
-            let r = core.install_java_task(major, task_id).await.map(Java::from).map_err(|e| Failure::new(&lang, &e));
+            let r = core
+                .install_java_task(major, task_id)
+                .await
+                .map(Java::from)
+                .map_err(|e| Failure::new(&lang, &e));
             settings::post(move |s| s.java_installed(major, r));
         });
     }
@@ -210,7 +255,10 @@ impl SettingsActions for CoreSettings {
         let lang = self.lang.clone();
         let label = crate::i18n::text(&lang, "appearanceImages");
         self.backend.rt.spawn(async move {
-            let picked = rfd::AsyncFileDialog::new().add_filter(label, &BACKGROUND_EXTENSIONS).pick_file().await;
+            let picked = rfd::AsyncFileDialog::new()
+                .add_filter(label, &BACKGROUND_EXTENSIONS)
+                .pick_file()
+                .await;
             let Some(file) = picked else {
                 settings::post(|s| s.background_imported(Ok(None)));
                 return;
@@ -258,9 +306,17 @@ mod tests {
         let first = copy_background(&src, &out).unwrap();
         let second = copy_background(&src, &out).unwrap();
         assert_ne!(first, second, "cada fondo tiene una ruta nueva");
-        assert!(second.exists() && !first.exists(), "solo queda el último fondo");
+        assert!(
+            second.exists() && !first.exists(),
+            "solo queda el último fondo"
+        );
         assert_eq!(second.extension().unwrap(), "png");
-        assert_eq!(copy_background(&dir.path().join("a.gif"), &out).unwrap_err().kind(), "invalid_input");
+        assert_eq!(
+            copy_background(&dir.path().join("a.gif"), &out)
+                .unwrap_err()
+                .kind(),
+            "invalid_input"
+        );
     }
 
     #[test]
@@ -296,17 +352,21 @@ mod tests {
         let (ok, hecho) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
         let (ok2, hecho2) = (ok.clone(), hecho.clone());
         let timer = slint::Timer::default();
-        timer.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {
-            // Un solo `quit` por espera (el timer puede saltar otra vez).
-            if hecho2.get() {
-                return;
-            }
-            ok2.set(cond());
-            if ok2.get() || Instant::now() > fin {
-                hecho2.set(true);
-                let _ = slint::quit_event_loop();
-            }
-        });
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(5),
+            move || {
+                // Un solo `quit` por espera (el timer puede saltar otra vez).
+                if hecho2.get() {
+                    return;
+                }
+                ok2.set(cond());
+                if ok2.get() || Instant::now() > fin {
+                    hecho2.set(true);
+                    let _ = slint::quit_event_loop();
+                }
+            },
+        );
         while !hecho.get() {
             slint::run_event_loop().unwrap();
         }
@@ -325,11 +385,20 @@ mod tests {
     /// red, en un runtime de un solo hilo: las tareas empiezan en el orden en
     /// que se lanzan.
     fn entorno() -> (tempfile::TempDir, tokio::runtime::Runtime, lcore::Core) {
-        let _ = slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-            i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
-        )));
+        let _ =
+            slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+                i_slint_backend_testing::TestingBackendOptions {
+                    mock_time: false,
+                    threading: true,
+                    renderer_name: Some("software".into()),
+                },
+            )));
         let dir = tempfile::tempdir().unwrap();
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
         let core = rt
             .block_on(lcore::Core::open(lcore::Options {
                 data_dir: Some(dir.path().join("datos")),
@@ -458,7 +527,14 @@ mod tests {
 
         let ui = MainWindow::new().unwrap();
         let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(SinAcciones));
-        let settings = Settings::new(&ui, ctl, Box::new(SoloDisco(acciones.clone())), 16384, "", "0.1.0");
+        let settings = Settings::new(
+            &ui,
+            ctl,
+            Box::new(SoloDisco(acciones.clone())),
+            16384,
+            "",
+            "0.1.0",
+        );
         let en_disco = |core: &lcore::Core| {
             let v = Values::from_core(&rt.block_on(core.settings()));
             (v.memory_mb, v.discord)
@@ -494,9 +570,16 @@ mod tests {
         // Con el turno tomado el guardado no se ha escrito: una lectura pedida
         // después de él no puede publicar nada (sería el valor anterior).
         let w = ui.as_weak();
-        let publicado = correr(40, move || w.unwrap().global::<SettingsState>().get_state() != LoadState::Loading);
+        let publicado = correr(40, move || {
+            w.unwrap().global::<SettingsState>().get_state() != LoadState::Loading
+        });
         if abierto_tras_guardar {
-            prop_assert!(!publicado, "lectura publicada con el turno tomado tras {:?} (el disco tenía {:?})", pasos, inicial);
+            prop_assert!(
+                !publicado,
+                "lectura publicada con el turno tomado tras {:?} (el disco tenía {:?})",
+                pasos,
+                inicial
+            );
         }
 
         drop(turno);
@@ -509,12 +592,20 @@ mod tests {
         let hecho = Arc::new(AtomicBool::new(false));
         let h = hecho.clone();
         settings::post(move |_| h.store(true, Ordering::SeqCst));
-        assert!(correr(10_000, move || hecho.load(Ordering::SeqCst)), "no se entregó lo publicado");
+        assert!(
+            correr(10_000, move || hecho.load(Ordering::SeqCst)),
+            "no se entregó lo publicado"
+        );
 
         prop_assert_eq!(en_disco(core), final_esperado, "disco tras {:?}", pasos);
         if abierto {
             let listo = ui.global::<SettingsState>().get_state() == LoadState::Ready;
-            prop_assert_eq!((listo, visto(&ui)), (true, final_esperado), "pantalla tras {:?}", pasos);
+            prop_assert_eq!(
+                (listo, visto(&ui)),
+                (true, final_esperado),
+                "pantalla tras {:?}",
+                pasos
+            );
         }
         Ok(())
     }
@@ -530,10 +621,18 @@ mod tests {
         let (_dir, rt, core) = entorno();
         let acciones = CoreSettings::new(Backend::new(core.clone(), rt.handle().clone()), "es");
         let reposo = rt.metrics().num_alive_tasks();
-        let paso = prop_oneof![3 => Just(Paso::Abrir), 2 => Just(Paso::Memoria), 2 => Just(Paso::Discord)];
+        let paso =
+            prop_oneof![3 => Just(Paso::Abrir), 2 => Just(Paso::Memoria), 2 => Just(Paso::Discord)];
         // Semilla fija y sin persistencia: CI determinista.
-        let config = Config { cases: 24, rng_seed: RngSeed::Fixed(0x53_4841_5244), failure_persistence: None, ..Config::default() };
-        let r = TestRunner::new(config).run(&prop::collection::vec(paso, 1..10), |pasos| caso(&rt, &core, &acciones, reposo, &pasos));
+        let config = Config {
+            cases: 24,
+            rng_seed: RngSeed::Fixed(0x53_4841_5244),
+            failure_persistence: None,
+            ..Config::default()
+        };
+        let r = TestRunner::new(config).run(&prop::collection::vec(paso, 1..10), |pasos| {
+            caso(&rt, &core, &acciones, reposo, &pasos)
+        });
         match r {
             Ok(()) => {}
             Err(TestError::Fail(why, entrada)) => panic!("{why}\nentrada mínima: {entrada:?}"),

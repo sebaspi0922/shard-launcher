@@ -14,7 +14,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use lcore::backup::{BackupEntry, BackupRequest, DEFAULT_INTERVAL_HOURS, DEFAULT_MAX_AUTOMATIC, RestoreMode};
+use lcore::backup::{
+    BackupEntry, BackupRequest, DEFAULT_INTERVAL_HOURS, DEFAULT_MAX_AUTOMATIC, RestoreMode,
+};
 use lcore::instance::BackupSettings;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -51,7 +53,11 @@ impl Auto {
 
     /// Lo que se guarda (al menos 1 hora y 1 copia, como el bridge).
     pub fn to_core(self) -> BackupSettings {
-        BackupSettings { auto: self.on, interval_hours: Some(self.interval_hours.max(1)), max_count: Some(self.max_count.max(1)) }
+        BackupSettings {
+            auto: self.on,
+            interval_hours: Some(self.interval_hours.max(1)),
+            max_count: Some(self.max_count.max(1)),
+        }
     }
 }
 
@@ -70,7 +76,14 @@ pub fn interval_options(current: u32) -> Vec<u32> {
 pub fn title(lang: &str, b: &BackupEntry) -> String {
     match &b.label {
         Some(l) => l.clone(),
-        None => i18n::text(lang, if b.automatic { "backupAutomatic" } else { "backupManual" }),
+        None => i18n::text(
+            lang,
+            if b.automatic {
+                "backupAutomatic"
+            } else {
+                "backupManual"
+            },
+        ),
     }
 }
 
@@ -98,7 +111,11 @@ pub fn format_date_time(lang: &str, unix: i64, utc_offset: i32) -> String {
 /// Desfase de la hora local con UTC en el instante `unix` (segundos).
 pub fn local_offset(unix: i64) -> i32 {
     use chrono::{Local, Offset, TimeZone};
-    Local.timestamp_opt(unix, 0).single().map(|d| d.offset().fix().local_minus_utc()).unwrap_or(0)
+    Local
+        .timestamp_opt(unix, 0)
+        .single()
+        .map(|d| d.offset().fix().local_minus_utc())
+        .unwrap_or(0)
 }
 
 /// Paso de una restauración en curso.
@@ -172,7 +189,11 @@ pub struct Backups {
 }
 
 impl Backups {
-    pub fn new(ui: &MainWindow, detail: Rc<InstanceDetail>, actions: Box<dyn BackupActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        detail: Rc<InstanceDetail>,
+        actions: Box<dyn BackupActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             detail: detail.clone(),
@@ -198,16 +219,21 @@ impl Backups {
         st.set_items(ModelRc::from(me.items.clone()));
         on!(me, st, on_open_create, |b| b.open_create());
         on!(me, st, on_close_create, |b| b.close_create());
-        on!(me, st, on_create, |b, label, pinned| b.create(&label, pinned));
-        on!(me, st, on_set_pinned, |b, id, pinned| b.set_pinned(&id, pinned));
+        on!(me, st, on_create, |b, label, pinned| b
+            .create(&label, pinned));
+        on!(me, st, on_set_pinned, |b, id, pinned| b
+            .set_pinned(&id, pinned));
         on!(me, st, on_open_restore, |b, item| b.open_restore(&item.id));
         on!(me, st, on_close_restore, |b| b.close_restore());
-        on!(me, st, on_restore, |b, id, worlds, safety| b.restore(&id, worlds, safety));
+        on!(me, st, on_restore, |b, id, worlds, safety| b
+            .restore(&id, worlds, safety));
         on!(me, st, on_rename, |b, id, label| b.rename(&id, &label));
         on!(me, st, on_delete, |b, id| b.delete(&id));
         on!(me, st, on_set_auto, |b, v| b.change(|a| a.on = v, false));
-        on!(me, st, on_set_interval, |b, h| b.change(|a| a.interval_hours = h.max(1) as u32, false));
-        on!(me, st, on_set_keep, |b, n| b.change(|a| a.max_count = n.clamp(1, 20) as u32, true));
+        on!(me, st, on_set_interval, |b, h| b
+            .change(|a| a.interval_hours = h.max(1) as u32, false));
+        on!(me, st, on_set_keep, |b, n| b
+            .change(|a| a.max_count = n.clamp(1, 20) as u32, true));
         let weak = Rc::downgrade(&me);
         detail.on(move |e| {
             if let Some(b) = weak.upgrade() {
@@ -253,8 +279,13 @@ impl Backups {
 
     fn on_detail(&self, e: &DetailEvent) {
         match *e {
-            DetailEvent::Shown { id, tab: InstanceTab::Backups } => self.show(id),
-            DetailEvent::Loaded(d) if self.is_current(&d.instance.id) => self.settings_loaded(&d.instance.backups),
+            DetailEvent::Shown {
+                id,
+                tab: InstanceTab::Backups,
+            } => self.show(id),
+            DetailEvent::Loaded(d) if self.is_current(&d.instance.id) => {
+                self.settings_loaded(&d.instance.backups)
+            }
             DetailEvent::Closed => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.global::<BackupsState>().set_menu_open(false);
@@ -347,7 +378,9 @@ impl Backups {
         match result {
             Ok(_) => {
                 st.set_create_open(false);
-                self.detail.controller().toast(&i18n::text(&self.lang(), "backupCreated"), false);
+                self.detail
+                    .controller()
+                    .toast(&i18n::text(&self.lang(), "backupCreated"), false);
                 if self.is_current(instance) {
                     self.reload();
                 }
@@ -400,7 +433,12 @@ impl Backups {
         match result {
             Ok(()) => {
                 st.set_restore_open(false);
-                let name = self.restoring.borrow_mut().take().map(|b| title(&self.lang(), &b)).unwrap_or_default();
+                let name = self
+                    .restoring
+                    .borrow_mut()
+                    .take()
+                    .map(|b| title(&self.lang(), &b))
+                    .unwrap_or_default();
                 let msg = i18n::text(&self.lang(), "backupRestored").replace("{name}", &name);
                 self.detail.controller().toast(&msg, false);
                 // Lo restaurado cambia mundos, contenido y quizá la instancia.
@@ -466,7 +504,11 @@ impl Backups {
         st.set_progress((done as f32 / total as f32).clamp(0.0, 1.0));
         let lang = self.lang();
         let text = if bytes {
-            format!("{} / {}", i18n::format_bytes(&lang, done), i18n::format_bytes(&lang, total))
+            format!(
+                "{} / {}",
+                i18n::format_bytes(&lang, done),
+                i18n::format_bytes(&lang, total)
+            )
         } else {
             format!("{done} / {total}")
         };
@@ -499,7 +541,9 @@ impl Backups {
     }
 
     fn create(&self, label: &str, pinned: bool) {
-        let (Some(id), Some(ui)) = (self.current(), self.ui.upgrade()) else { return };
+        let (Some(id), Some(ui)) = (self.current(), self.ui.upgrade()) else {
+            return;
+        };
         if self.create_busy.get() {
             return;
         }
@@ -531,7 +575,9 @@ impl Backups {
     }
 
     fn open_restore(&self, backup: &str) {
-        let Some(b) = self.list.borrow().iter().find(|b| b.id == backup).cloned() else { return };
+        let Some(b) = self.list.borrow().iter().find(|b| b.id == backup).cloned() else {
+            return;
+        };
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<BackupsState>();
         st.set_restore_item(self.item(&b));
@@ -556,11 +602,14 @@ impl Backups {
     }
 
     fn restore(&self, backup: &str, worlds_only: bool, safety: bool) {
-        let (Some(id), Some(ui)) = (self.current(), self.ui.upgrade()) else { return };
+        let (Some(id), Some(ui)) = (self.current(), self.ui.upgrade()) else {
+            return;
+        };
         if self.step.get().is_some() {
             return;
         }
-        self.step.set(Some(if safety { Step::Safety } else { Step::Restore }));
+        self.step
+            .set(Some(if safety { Step::Safety } else { Step::Restore }));
         let st = ui.global::<BackupsState>();
         st.set_restore_error("".into());
         st.set_restore_error_detail("".into());
@@ -572,18 +621,21 @@ impl Backups {
     /// Cambio en los ajustes: se ve enseguida y se guarda ya o, con
     /// `debounce`, tras [`KEEP_DEBOUNCE`] sin más cambios.
     fn change(self: &Rc<Self>, f: impl FnOnce(&mut Auto), debounce: bool) {
-        let (Some(id), Some(mut a)) = (self.current(), self.shown.get()) else { return };
+        let (Some(id), Some(mut a)) = (self.current(), self.shown.get()) else {
+            return;
+        };
         f(&mut a);
         self.shown.set(Some(a));
         *self.pending.borrow_mut() = Some((id, a));
         self.refresh();
         if debounce {
             let weak = Rc::downgrade(self);
-            self.save_timer.start(slint::TimerMode::SingleShot, KEEP_DEBOUNCE, move || {
-                if let Some(b) = weak.upgrade() {
-                    b.flush();
-                }
-            });
+            self.save_timer
+                .start(slint::TimerMode::SingleShot, KEEP_DEBOUNCE, move || {
+                    if let Some(b) = weak.upgrade() {
+                        b.flush();
+                    }
+                });
         } else {
             self.save_timer.stop();
             self.flush();
@@ -592,7 +644,9 @@ impl Backups {
 
     /// Guarda el cambio pendiente, si lo hay.
     pub fn flush(&self) {
-        let Some((id, a)) = self.pending.borrow_mut().take() else { return };
+        let Some((id, a)) = self.pending.borrow_mut().take() else {
+            return;
+        };
         self.saving_settings.set(self.saving_settings.get() + 1);
         self.actions.save_settings(&id, a.to_core());
     }
@@ -617,7 +671,9 @@ impl Backups {
 
     fn refresh_lock(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let running = self.current().is_some_and(|id| self.detail.controller().model.borrow().phase(&id) == Phase::Running);
+        let running = self
+            .current()
+            .is_some_and(|id| self.detail.controller().model.borrow().phase(&id) == Phase::Running);
         ui.global::<BackupsState>().set_locked(running);
     }
 
@@ -653,14 +709,22 @@ impl Backups {
         let total: u64 = list.iter().map(|b| b.size_bytes).sum();
         st.set_total(i18n::format_bytes(&self.lang(), total).into());
         st.set_loading(self.loading.get() && list.is_empty());
-        let (message, detail) = self.error.borrow().as_ref().map(|f| (f.message.clone(), f.detail.clone())).unwrap_or_default();
+        let (message, detail) = self
+            .error
+            .borrow()
+            .as_ref()
+            .map(|f| (f.message.clone(), f.detail.clone()))
+            .unwrap_or_default();
         st.set_error(message.into());
         st.set_error_detail(detail.into());
         match self.shown.get() {
             Some(a) => {
                 st.set_settings_ready(true);
                 st.set_auto(a.on);
-                let opts: Vec<i32> = interval_options(a.interval_hours).into_iter().map(|h| h as i32).collect();
+                let opts: Vec<i32> = interval_options(a.interval_hours)
+                    .into_iter()
+                    .map(|h| h as i32)
+                    .collect();
                 st.set_intervals(ModelRc::from(Rc::new(VecModel::from(opts))));
                 st.set_interval(a.interval_hours as i32);
                 st.set_keep(a.max_count as i32);
@@ -690,7 +754,10 @@ impl CoreBackups {
                 post(move |b| b.settings_saved(&id, r.map_err(|e| fail(b, &e))));
             }
         });
-        Self { backend, settings: tx }
+        Self {
+            backend,
+            settings: tx,
+        }
     }
 
     /// Reenvía a la pestaña el progreso de las etapas `backup` y `restore`
@@ -704,8 +771,16 @@ impl CoreBackups {
             .spawn(async move {
                 loop {
                     match rx.recv().await {
-                        Ok(Event::Progress { stage, done, total, unit, .. }) if stage == "backup" || stage == "restore" => {
-                            post(move |b| b.progress(&stage, done, total, unit == ProgressUnit::Bytes));
+                        Ok(Event::Progress {
+                            stage,
+                            done,
+                            total,
+                            unit,
+                            ..
+                        }) if stage == "backup" || stage == "restore" => {
+                            post(move |b| {
+                                b.progress(&stage, done, total, unit == ProgressUnit::Bytes)
+                            });
                         }
                         Ok(_) | Err(RecvError::Lagged(_)) => {}
                         Err(RecvError::Closed) => break,
@@ -734,14 +809,27 @@ impl BackupActions for CoreBackups {
         let (core, id) = (self.backend.core.clone(), instance.to_owned());
         let watch = self.watch_progress();
         self.backend.rt.spawn(async move {
-            let r = core.create_backup(&id, BackupRequest { label, pinned, automatic: false }).await;
+            let r = core
+                .create_backup(
+                    &id,
+                    BackupRequest {
+                        label,
+                        pinned,
+                        automatic: false,
+                    },
+                )
+                .await;
             watch.abort();
             post(move |b| b.created(&id, r.map_err(|e| fail(b, &e))));
         });
     }
 
     fn set_pinned(&self, instance: &str, backup: &str, pinned: bool) {
-        let (core, id, backup) = (self.backend.core.clone(), instance.to_owned(), backup.to_owned());
+        let (core, id, backup) = (
+            self.backend.core.clone(),
+            instance.to_owned(),
+            backup.to_owned(),
+        );
         self.backend.rt.spawn(async move {
             let r = core.set_backup_pinned(&id, &backup, pinned).await;
             post(move |b| b.updated(&id, r.map_err(|e| fail(b, &e))));
@@ -749,7 +837,11 @@ impl BackupActions for CoreBackups {
     }
 
     fn set_label(&self, instance: &str, backup: &str, label: Option<String>) {
-        let (core, id, backup) = (self.backend.core.clone(), instance.to_owned(), backup.to_owned());
+        let (core, id, backup) = (
+            self.backend.core.clone(),
+            instance.to_owned(),
+            backup.to_owned(),
+        );
         self.backend.rt.spawn(async move {
             let r = core.set_backup_label(&id, &backup, label).await;
             post(move |b| b.updated(&id, r.map_err(|e| fail(b, &e))));
@@ -757,7 +849,11 @@ impl BackupActions for CoreBackups {
     }
 
     fn delete(&self, instance: &str, backup: &str) {
-        let (core, id, backup) = (self.backend.core.clone(), instance.to_owned(), backup.to_owned());
+        let (core, id, backup) = (
+            self.backend.core.clone(),
+            instance.to_owned(),
+            backup.to_owned(),
+        );
         self.backend.rt.spawn(async move {
             let r = core.delete_backup(&id, &backup).await;
             post(move |b| b.deleted(&id, r.map_err(|e| fail(b, &e))));
@@ -765,18 +861,29 @@ impl BackupActions for CoreBackups {
     }
 
     fn restore(&self, instance: &str, backup: &str, worlds_only: bool, safety: Option<String>) {
-        let (core, id, backup) = (self.backend.core.clone(), instance.to_owned(), backup.to_owned());
+        let (core, id, backup) = (
+            self.backend.core.clone(),
+            instance.to_owned(),
+            backup.to_owned(),
+        );
         let watch = self.watch_progress();
-        let mode = if worlds_only { RestoreMode::WorldsOnly } else { RestoreMode::Full };
+        let mode = if worlds_only {
+            RestoreMode::WorldsOnly
+        } else {
+            RestoreMode::Full
+        };
         self.backend.rt.spawn(async move {
             let r = async {
                 if let Some(label) = safety {
-                    core.create_backup_before_restore(&id, &backup, label).await?;
+                    core.create_backup_before_restore(&id, &backup, label)
+                        .await?;
                     let id = id.clone();
                     post(move |b| b.restore_step(&id, Step::Restore));
                 }
                 // La copia previa es la de arriba (o el usuario renunció a ella).
-                core.restore_backup_without_safety_copy(&id, &backup, mode).await.map(|_| ())
+                core.restore_backup_without_safety_copy(&id, &backup, mode)
+                    .await
+                    .map(|_| ())
             }
             .await;
             watch.abort();
@@ -796,7 +903,9 @@ impl BackupActions for crate::fixtures::Recorder {
         self.push(format!("backups {instance}"));
     }
     fn create(&self, instance: &str, label: Option<String>, pinned: bool) {
-        self.push(format!("backup-create {instance} {label:?} pinned={pinned}"));
+        self.push(format!(
+            "backup-create {instance} {label:?} pinned={pinned}"
+        ));
     }
     fn set_pinned(&self, instance: &str, id: &str, pinned: bool) {
         self.push(format!("backup-pin {instance} {id} {pinned}"));
@@ -809,10 +918,15 @@ impl BackupActions for crate::fixtures::Recorder {
     }
     fn restore(&self, instance: &str, id: &str, worlds_only: bool, safety: Option<String>) {
         let mode = if worlds_only { "worlds" } else { "full" };
-        self.push(format!("backup-restore {instance} {id} {mode} safety={safety:?}"));
+        self.push(format!(
+            "backup-restore {instance} {id} {mode} safety={safety:?}"
+        ));
     }
     fn save_settings(&self, instance: &str, s: BackupSettings) {
-        self.push(format!("backup-settings {instance} auto={} h={:?} max={:?}", s.auto, s.interval_hours, s.max_count));
+        self.push(format!(
+            "backup-settings {instance} auto={} h={:?} max={:?}",
+            s.auto, s.interval_hours, s.max_count
+        ));
     }
 }
 
@@ -821,7 +935,14 @@ mod tests {
     use super::*;
 
     fn entry(label: Option<&str>, automatic: bool) -> BackupEntry {
-        BackupEntry { id: "b".into(), created_at: 0, size_bytes: 0, pinned: false, label: label.map(Into::into), automatic }
+        BackupEntry {
+            id: "b".into(),
+            created_at: 0,
+            size_bytes: 0,
+            pinned: false,
+            label: label.map(Into::into),
+            automatic,
+        }
     }
 
     #[test]
@@ -839,7 +960,10 @@ mod tests {
         assert_eq!(format_date_time("es", t, 0), "11 oct 2026 15:30");
         assert_eq!(format_date_time("en", t, 0), "Oct 11, 2026 15:30");
         assert_eq!(format_date_time("es", t, -5 * 3600), "11 oct 2026 10:30");
-        assert_eq!(format_date_time("es", t - 21 * 86_400, 0), "20 sept 2026 15:30");
+        assert_eq!(
+            format_date_time("es", t - 21 * 86_400, 0),
+            "20 sept 2026 15:30"
+        );
         assert_eq!(format_date_time("es", 0, 0), "1 ene 1970 00:00");
         assert_eq!(format_date_time("es", 951_782_400, 0), "29 feb 2000 00:00");
     }
@@ -853,14 +977,29 @@ mod tests {
     #[test]
     fn ajustes_con_los_valores_por_defecto() {
         let a = Auto::from_core(&BackupSettings::default());
-        assert_eq!(a, Auto { on: false, interval_hours: DEFAULT_INTERVAL_HOURS, max_count: DEFAULT_MAX_AUTOMATIC });
-        let s = Auto { on: true, interval_hours: 0, max_count: 0 }.to_core();
+        assert_eq!(
+            a,
+            Auto {
+                on: false,
+                interval_hours: DEFAULT_INTERVAL_HOURS,
+                max_count: DEFAULT_MAX_AUTOMATIC
+            }
+        );
+        let s = Auto {
+            on: true,
+            interval_hours: 0,
+            max_count: 0,
+        }
+        .to_core();
         assert_eq!((s.interval_hours, s.max_count), (Some(1), Some(1)));
     }
 
     #[test]
     fn etiqueta_vacia_es_ninguna() {
         assert_eq!(clean_label("  "), None);
-        assert_eq!(clean_label(" Antes de Create "), Some("Antes de Create".into()));
+        assert_eq!(
+            clean_label(" Antes de Create "),
+            Some("Antes de Create".into())
+        );
     }
 }

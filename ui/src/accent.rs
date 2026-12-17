@@ -26,7 +26,11 @@ pub fn from_pixels(pixels: &[u32]) -> Option<u32> {
     let result = celebi(pixels, 128);
     let best = *Score::score(&result.color_to_count, None, Some(Rgb::from_u32(0)), None).first()?;
     let argb = ((best.red as u32) << 16) | ((best.green as u32) << 8) | best.blue as u32;
-    if argb == 0 { None } else { Some(0xFF00_0000 | argb) }
+    if argb == 0 {
+        None
+    } else {
+        Some(0xFF00_0000 | argb)
+    }
 }
 
 /// `QuantizerCelebi` de material_color_utilities (Dart): Wu para los
@@ -51,7 +55,10 @@ fn wsmeans(input: &[u32], max_colors: usize, starting: &[Rgb]) -> QuantizerResul
     let counts: Vec<u32> = pixel_to_count.values().copied().collect();
     let point_count = points.len();
     let cluster_count = max_colors.min(point_count);
-    let mut clusters: Vec<Lab> = starting.iter().map(PointProviderLab::lab_from_int).collect();
+    let mut clusters: Vec<Lab> = starting
+        .iter()
+        .map(PointProviderLab::lab_from_int)
+        .collect();
     if cluster_count > clusters.len() {
         let mut random = DartRandom::new(0x42688);
         let mut indices: Vec<usize> = vec![];
@@ -64,7 +71,8 @@ fn wsmeans(input: &[u32], max_colors: usize, starting: &[Rgb]) -> QuantizerResul
         }
         clusters.extend(indices.into_iter().map(|i| points[i]));
     }
-    let mut cluster_indices: Vec<usize> = (0..point_count).map(|i| i % cluster_count.max(1)).collect();
+    let mut cluster_indices: Vec<usize> =
+        (0..point_count).map(|i| i % cluster_count.max(1)).collect();
     // Matriz de distancias entre centros que persiste entre iteraciones y
     // se ordena por filas en su sitio, como en Dart: después se compara con
     // la j-ésima menor (no con la del centro j) y la casilla propia arrastra
@@ -115,7 +123,11 @@ fn wsmeans(input: &[u32], max_colors: usize, starting: &[Rgb]) -> QuantizerResul
         }
         for i in 0..cluster_count {
             let n = sums[i] as f64;
-            clusters[i] = if sums[i] == 0 { Lab::new(0.0, 0.0, 0.0) } else { Lab::new(acc[i][0] / n, acc[i][1] / n, acc[i][2] / n) };
+            clusters[i] = if sums[i] == 0 {
+                Lab::new(0.0, 0.0, 0.0)
+            } else {
+                Lab::new(acc[i][0] / n, acc[i][1] / n, acc[i][2] / n)
+            };
         }
     }
     let mut color_to_count: IndexMap<Rgb, u32> = IndexMap::default();
@@ -126,7 +138,10 @@ fn wsmeans(input: &[u32], max_colors: usize, starting: &[Rgb]) -> QuantizerResul
         let rgb = PointProviderLab::lab_to_int(&clusters[i]);
         color_to_count.entry(rgb).or_insert(sums[i]);
     }
-    QuantizerResult { color_to_count, input_pixel_to_cluster_pixel: IndexMap::default() }
+    QuantizerResult {
+        color_to_count,
+        input_pixel_to_cluster_pixel: IndexMap::default(),
+    }
 }
 
 /// `accentFromImageBytes`: la imagen a 96 px de ancho (alto proporcional),
@@ -143,7 +158,10 @@ pub fn from_image(img: &image::DynamicImage) -> Option<u32> {
             p[k] = ((p[k] as u32 * a + 127) / 255) as u8;
         }
     }
-    let pixels: Vec<u32> = resize_skia(&premul, w, h).into_iter().filter(|p| p >> 24 >= 128).collect();
+    let pixels: Vec<u32> = resize_skia(&premul, w, h)
+        .into_iter()
+        .filter(|p| p >> 24 >= 128)
+        .collect();
     from_pixels(&pixels)
 }
 
@@ -164,8 +182,12 @@ fn resize_skia(src: &image::RgbaImage, w: u32, h: u32) -> Vec<u32> {
             let mut acc = [0f32; 4];
             for py in [-0.5f32, 0.5] {
                 for px in [-0.5f32, 0.5] {
-                    let p = src.get_pixel((cx + px).clamp(0.0, sw - 1.0) as u32, (cy + py).clamp(0.0, sh - 1.0) as u32);
-                    let area = if px > 0.0 { fx } else { 1.0 - fx } * if py > 0.0 { fy } else { 1.0 - fy };
+                    let p = src.get_pixel(
+                        (cx + px).clamp(0.0, sw - 1.0) as u32,
+                        (cy + py).clamp(0.0, sh - 1.0) as u32,
+                    );
+                    let area =
+                        if px > 0.0 { fx } else { 1.0 - fx } * if py > 0.0 { fy } else { 1.0 - fy };
                     for k in 0..4 {
                         acc[k] += p[k] as f32 * (1.0 / 255.0) * area;
                     }
@@ -179,7 +201,12 @@ fn resize_skia(src: &image::RgbaImage, w: u32, h: u32) -> Vec<u32> {
 }
 
 pub fn from_path(path: &Path) -> Option<u32> {
-    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let img = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
     from_image(&img)
 }
 

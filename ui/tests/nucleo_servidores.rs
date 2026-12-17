@@ -33,17 +33,25 @@ fn click_id(ui: &MainWindow, id: &str, i: usize) {
 
 fn names(ui: &MainWindow) -> Vec<String> {
     let items = ui.global::<ServersState>().get_items();
-    (0..items.row_count()).map(|i| items.row_data(i).unwrap().name.to_string()).collect()
+    (0..items.row_count())
+        .map(|i| items.row_data(i).unwrap().name.to_string())
+        .collect()
 }
 
 /// Abre el diálogo de añadir, escribe la dirección y pulsa Intro.
 fn add(ui: &MainWindow, address: &str) {
     click_id(ui, "add", 0);
     let w = ui.as_weak();
-    wait("diálogo", move || w.unwrap().global::<ServersState>().get_dialog_open());
+    wait("diálogo", move || {
+        w.unwrap().global::<ServersState>().get_dialog_open()
+    });
     // Que el campo exista y tome el foco antes de teclear.
     let w = ui.as_weak();
-    wait("campo", move || by_id(&w.unwrap(), "field").first().is_some_and(|f| f.accessible_value().is_some()));
+    wait("campo", move || {
+        by_id(&w.unwrap(), "field")
+            .first()
+            .is_some_and(|f| f.accessible_value().is_some())
+    });
     type_line(ui, address);
     let (w, a) = (ui.as_weak(), address.to_owned());
     wait("dirección escrita", move || {
@@ -52,17 +60,27 @@ fn add(ui: &MainWindow, address: &str) {
         !st.get_dialog_open() || st.get_dialog_address() == a.as_str()
     });
     let w = ui.as_weak();
-    wait("guardado", move || !w.unwrap().global::<ServersState>().get_dialog_open());
+    wait("guardado", move || {
+        !w.unwrap().global::<ServersState>().get_dialog_open()
+    });
 }
 
 #[test]
 fn servidores_con_el_nucleo_real() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions { mock_time: false, threading: true, renderer_name: Some("software".into()) },
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: false,
+            threading: true,
+            renderer_name: Some("software".into()),
+        },
     )))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let core = rt
         .block_on(Core::open(Options {
             data_dir: Some(dir.path().to_path_buf()),
@@ -78,9 +96,29 @@ fn servidores_con_el_nucleo_real() {
     ui.set_animate_background(false);
     let ctl = Controller::new(&ui, "es", Box::new(|| 0), Box::new(NoActions));
     backend::install(ctl.clone());
-    let acc = Accounts::new(&ui, ctl.clone(), Box::new(CoreAccounts::new(backend.clone(), "es")), Box::new(|| 0));
-    let servers = Servers::new(&ui, ctl.clone(), acc, Box::new(CoreServers { backend: backend.clone(), lang: "es".into() }));
-    let content = Content::new(&ui, ctl.clone(), Box::new(CoreContent { backend: backend.clone(), lang: "es".into() }));
+    let acc = Accounts::new(
+        &ui,
+        ctl.clone(),
+        Box::new(CoreAccounts::new(backend.clone(), "es")),
+        Box::new(|| 0),
+    );
+    let servers = Servers::new(
+        &ui,
+        ctl.clone(),
+        acc,
+        Box::new(CoreServers {
+            backend: backend.clone(),
+            lang: "es".into(),
+        }),
+    );
+    let content = Content::new(
+        &ui,
+        ctl.clone(),
+        Box::new(CoreContent {
+            backend: backend.clone(),
+            lang: "es".into(),
+        }),
+    );
     {
         let (s, c) = (servers.clone(), content.clone());
         ctl.on_refresh(move |_| {
@@ -94,19 +132,32 @@ fn servidores_con_el_nucleo_real() {
 
     // Sin servidores: estado vacío.
     let w = ui.as_weak();
-    wait("lista vacía", move || w.unwrap().global::<ServersState>().get_loaded());
+    wait("lista vacía", move || {
+        w.unwrap().global::<ServersState>().get_loaded()
+    });
     assert_eq!(by_id(&ui, "empty").len(), 1);
 
     // Dos altas con teclado; el nombre sale de la dirección.
     add(&ui, "127.0.0.1:1");
     add(&ui, "localhost:2");
     let w = ui.as_weak();
-    wait("dos servidores", move || w.unwrap().global::<ServersState>().get_items().row_count() == 2);
+    wait("dos servidores", move || {
+        w.unwrap().global::<ServersState>().get_items().row_count() == 2
+    });
     let saved = rt.block_on(core.list_servers()).unwrap();
-    assert_eq!(saved.iter().map(|s| s.address.as_str()).collect::<Vec<_>>(), ["127.0.0.1:1", "localhost:2"]);
+    assert_eq!(
+        saved.iter().map(|s| s.address.as_str()).collect::<Vec<_>>(),
+        ["127.0.0.1:1", "localhost:2"]
+    );
     // El ping sin servidor al otro lado acaba en «No responde».
     let w = ui.as_weak();
-    wait("estado", move || w.unwrap().global::<ServersState>().get_items().row_data(0).is_some_and(|c| c.known && !c.online));
+    wait("estado", move || {
+        w.unwrap()
+            .global::<ServersState>()
+            .get_items()
+            .row_data(0)
+            .is_some_and(|c| c.known && !c.online)
+    });
 
     // Reordenar guarda el orden nuevo.
     let second = saved[1].id.clone();
@@ -116,7 +167,9 @@ fn servidores_con_el_nucleo_real() {
     assert_eq!(names(&ui)[1], first);
     let c = core.clone();
     let h = rt.handle().clone();
-    wait("orden guardado", move || h.block_on(c.list_servers()).unwrap()[0].address == "localhost:2");
+    wait("orden guardado", move || {
+        h.block_on(c.list_servers()).unwrap()[0].address == "localhost:2"
+    });
 
     // Editar el nombre.
     click_id(&ui, "server-more", 0);
@@ -124,24 +177,37 @@ fn servidores_con_el_nucleo_real() {
     wait("menú", move || !by_id(&w.unwrap(), "menu-edit").is_empty());
     click_id(&ui, "menu-edit", 0);
     let w = ui.as_weak();
-    wait("diálogo de editar", move || w.unwrap().global::<ServersState>().get_dialog_editing());
-    ui.global::<ServersState>().set_dialog_name("Pruebas".into());
+    wait("diálogo de editar", move || {
+        w.unwrap().global::<ServersState>().get_dialog_editing()
+    });
+    ui.global::<ServersState>()
+        .set_dialog_name("Pruebas".into());
     click_id(&ui, "filled", by_id(&ui, "filled").len() - 1);
     let w = ui.as_weak();
-    wait("editado", move || names(&w.unwrap())[0] == "Pruebas" && !w.unwrap().global::<ServersState>().get_dialog_open());
+    wait("editado", move || {
+        names(&w.unwrap())[0] == "Pruebas" && !w.unwrap().global::<ServersState>().get_dialog_open()
+    });
     assert_eq!(rt.block_on(core.list_servers()).unwrap()[0].name, "Pruebas");
 
     // Quitar con confirmación.
     click_id(&ui, "server-more", 0);
     let w = ui.as_weak();
-    wait("menú", move || !by_id(&w.unwrap(), "menu-remove").is_empty());
+    wait("menú", move || {
+        !by_id(&w.unwrap(), "menu-remove").is_empty()
+    });
     click_id(&ui, "menu-remove", 0);
     let w = ui.as_weak();
-    wait("confirmación", move || !by_id(&w.unwrap(), "confirm").is_empty());
-    let quitar = ElementHandle::find_by_accessible_label(&ui, "Quitar").last().unwrap();
+    wait("confirmación", move || {
+        !by_id(&w.unwrap(), "confirm").is_empty()
+    });
+    let quitar = ElementHandle::find_by_accessible_label(&ui, "Quitar")
+        .last()
+        .unwrap();
     quitar.mock_single_click(PointerEventButton::Left);
     let w = ui.as_weak();
-    wait("quitado", move || w.unwrap().global::<ServersState>().get_items().row_count() == 1);
+    wait("quitado", move || {
+        w.unwrap().global::<ServersState>().get_items().row_count() == 1
+    });
     assert_eq!(rt.block_on(core.list_servers()).unwrap().len(), 1);
 
     // Contenido: la primera búsqueda contesta (resultados o, sin red, el

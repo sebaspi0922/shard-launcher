@@ -117,13 +117,26 @@ pub struct Trash {
 
 impl Trash {
     /// Crea el controlador y lo registra para [`post`]. `now`: segundos Unix.
-    pub fn new(ui: &MainWindow, shell: Rc<Controller>, actions: Box<dyn TrashActions>, now: Box<dyn Fn() -> i64>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        shell: Rc<Controller>,
+        actions: Box<dyn TrashActions>,
+        now: Box<dyn Fn() -> i64>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             shell,
             actions,
             now,
-            state: RefCell::new(State { open: false, list: List::Loading, busy: None, confirm: None, session: 0, busy_session: 0, list_seq: 0 }),
+            state: RefCell::new(State {
+                open: false,
+                list: List::Loading,
+                busy: None,
+                confirm: None,
+                session: 0,
+                busy_session: 0,
+                list_seq: 0,
+            }),
         });
         TRASH.with(|c| *c.borrow_mut() = Some(me.clone()));
         let st = ui.global::<TrashState>();
@@ -226,7 +239,10 @@ impl Trash {
         };
         match r {
             Ok((id, name)) => {
-                self.shell.toast(&fill(&i18n::text(&self.lang(), "trashRestored"), &name), false);
+                self.shell.toast(
+                    &fill(&i18n::text(&self.lang(), "trashRestored"), &name),
+                    false,
+                );
                 if same_session {
                     self.close();
                     self.shell.open_instance(&id, None);
@@ -259,10 +275,16 @@ impl Trash {
     }
 
     fn confirm(&self) {
-        let Some(ids) = self.state.borrow_mut().confirm.take() else { return };
+        let Some(ids) = self.state.borrow_mut().confirm.take() else {
+            return;
+        };
         {
             let mut s = self.state.borrow_mut();
-            s.busy = Some(if ids.len() == 1 { Busy::One(ids[0].clone()) } else { Busy::All });
+            s.busy = Some(if ids.len() == 1 {
+                Busy::One(ids[0].clone())
+            } else {
+                Busy::All
+            });
             s.busy_session = s.session;
         }
         self.actions.purge(&ids);
@@ -302,7 +324,14 @@ impl Trash {
         st.set_busy(s.busy.is_some());
         match &s.confirm {
             Some(ids) => {
-                let single = (ids.len() == 1).then(|| self.items().into_iter().find(|t| t.trash_id == ids[0]).map(|t| t.name)).flatten();
+                let single = (ids.len() == 1)
+                    .then(|| {
+                        self.items()
+                            .into_iter()
+                            .find(|t| t.trash_id == ids[0])
+                            .map(|t| t.name)
+                    })
+                    .flatten();
                 // Una sola fila: «¿Borrar «x» para siempre?»; vaciar: el plural.
                 st.set_confirm_name(single.unwrap_or_default().into());
                 st.set_confirm_count(ids.len() as i32);
@@ -337,7 +366,10 @@ impl TrashActions for CoreTrash {
     fn list(&self, seq: u64) {
         let core = self.0.core.clone();
         self.0.rt.spawn(async move {
-            let r = core.list_trash().await.map(|l| l.into_iter().map(Trashed::from).collect());
+            let r = core
+                .list_trash()
+                .await
+                .map(|l| l.into_iter().map(Trashed::from).collect());
             post(move |t| t.listed_seq(seq, r.map_err(|e| Failure::new(&t.lang(), &e))));
         });
     }
@@ -410,6 +442,9 @@ mod tests {
         assert!(item(t, NOW, Some(&Busy::One(t.trash_id.clone()))).busy);
         assert!(!item(t, NOW, Some(&Busy::One("otra".into()))).busy);
         let i = item(t, NOW, None);
-        assert_eq!((i.days_left, i.ago, i.initials.as_str()), (28, 2 * D as i32, "PV"));
+        assert_eq!(
+            (i.days_left, i.ago, i.initials.as_str()),
+            (28, 2 * D as i32, "PV")
+        );
     }
 }

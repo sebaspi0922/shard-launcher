@@ -33,7 +33,11 @@ pub struct Globals {
 impl Default for Globals {
     /// Lo que Flutter usa mientras no llegan (`?? 4096`).
     fn default() -> Self {
-        Self { memory_mb: 4096, jvm_args: Vec::new(), total_mb: 0 }
+        Self {
+            memory_mb: 4096,
+            jvm_args: Vec::new(),
+            total_mb: 0,
+        }
     }
 }
 
@@ -224,7 +228,11 @@ pub struct InstSettings {
 }
 
 impl InstSettings {
-    pub fn new(ui: &MainWindow, detail: &InstanceDetail, actions: Box<dyn InstSettingsActions>) -> Rc<Self> {
+    pub fn new(
+        ui: &MainWindow,
+        detail: &InstanceDetail,
+        actions: Box<dyn InstSettingsActions>,
+    ) -> Rc<Self> {
         let me = Rc::new(Self {
             ui: ui.as_weak(),
             ctl: detail.controller().clone(),
@@ -263,7 +271,10 @@ impl InstSettings {
             match e {
                 // La pestaña se crea de nuevo cada vez que se abre: carga la
                 // instancia tal como está (sin cambios a medias).
-                DetailEvent::Shown { tab: InstanceTab::Settings, .. } => {
+                DetailEvent::Shown {
+                    tab: InstanceTab::Settings,
+                    ..
+                } => {
                     s.actions.load_globals();
                     match current_detail() {
                         Some(d) => s.load(&d.instance),
@@ -382,7 +393,9 @@ impl InstSettings {
         let form = self.form.borrow().clone();
         let base = self.base.borrow().clone();
         let id = current_detail().map(|d| d.instance.id);
-        let (Some(form), Some(base), Some(id)) = (form, base, id) else { return };
+        let (Some(form), Some(base), Some(id)) = (form, base, id) else {
+            return;
+        };
         if !form.can_save() || self.saving.get() {
             return;
         }
@@ -408,7 +421,8 @@ impl InstSettings {
         match result {
             Ok(i) => {
                 self.load(&i);
-                self.ctl.toast(&i18n::text(&self.ctl.lang(), "saved"), false);
+                self.ctl
+                    .toast(&i18n::text(&self.ctl.lang(), "saved"), false);
                 crate::instance::with(|d| d.reload());
             }
             Err(f) => {
@@ -443,7 +457,11 @@ impl InstSettingsActions for CoreInstSettings {
                 sys.refresh_memory();
                 sys.total_memory() / (1024 * 1024)
             };
-            let g = Globals { memory_mb: s.default_memory_mb, jvm_args: s.default_jvm_args, total_mb };
+            let g = Globals {
+                memory_mb: s.default_memory_mb,
+                jvm_args: s.default_jvm_args,
+                total_mb,
+            };
             post(move |x| x.globals_loaded(g));
         });
     }
@@ -452,7 +470,10 @@ impl InstSettingsActions for CoreInstSettings {
         let b = self.0.clone();
         let (id, values) = (id.to_owned(), values.clone());
         self.0.rt.spawn(async move {
-            let r = b.core.update_instance(&id, |i| values.apply(i, fields)).await;
+            let r = b
+                .core
+                .update_instance(&id, |i| values.apply(i, fields))
+                .await;
             if r.is_ok() {
                 // Nombre y ajustes nuevos en la lista y en la cabecera.
                 b.load();
@@ -482,7 +503,9 @@ mod tests {
     use super::*;
 
     fn amigos() -> Instance {
-        crate::fixtures::detail::sample_detail("survival-amigos").unwrap().instance
+        crate::fixtures::detail::sample_detail("survival-amigos")
+            .unwrap()
+            .instance
     }
 
     #[test]
@@ -509,7 +532,10 @@ mod tests {
         j.window = Default::default();
         let f = Form::load(&j, 8192);
         assert_eq!((f.custom_memory, f.memory_mb), (false, 8192));
-        assert_eq!((f.custom_jvm, f.jvm.as_str(), f.width.as_str()), (false, "", ""));
+        assert_eq!(
+            (f.custom_jvm, f.jvm.as_str(), f.width.as_str()),
+            (false, "", "")
+        );
         assert!(!f.dirty(&j));
     }
 
@@ -522,14 +548,23 @@ mod tests {
             m(&mut f);
             f.dirty(&i)
         };
-        assert!(!changed(|f| f.name = "  Survival con amigos ".into()), "el nombre se compara sin espacios");
+        assert!(
+            !changed(|f| f.name = "  Survival con amigos ".into()),
+            "el nombre se compara sin espacios"
+        );
         assert!(changed(|f| f.name = "Otro".into()));
         assert!(changed(|f| f.memory_mb = 4096));
         assert!(changed(|f| f.custom_memory = false));
-        assert!(!changed(|f| f.jvm = " -XX:+UseG1GC   -XX:MaxGCPauseMillis=50 ".into()), "mismos argumentos");
+        assert!(
+            !changed(|f| f.jvm = " -XX:+UseG1GC   -XX:MaxGCPauseMillis=50 ".into()),
+            "mismos argumentos"
+        );
         assert!(changed(|f| f.custom_jvm = false));
         assert!(changed(|f| f.width = "".into()));
-        assert!(!changed(|f| f.height = "0900".into()), "int.tryParse(\"0900\") = 900");
+        assert!(
+            !changed(|f| f.height = "0900".into()),
+            "int.tryParse(\"0900\") = 900"
+        );
         assert!(changed(|f| f.fullscreen = true));
         // Memoria global: el valor del deslizador no cuenta.
         let mut f = base.clone();
@@ -553,7 +588,10 @@ mod tests {
         assert_eq!(i.name, "Nuevo");
         assert_eq!(i.java.memory_mb, None);
         assert_eq!(i.java.jvm_args, Some(vec!["-Xmx1G".to_owned()]));
-        assert_eq!((i.window.width, i.window.height, i.window.fullscreen), (None, Some(900), true));
+        assert_eq!(
+            (i.window.width, i.window.height, i.window.fullscreen),
+            (None, Some(900), true)
+        );
         assert!(!f.dirty(&i));
         f.name = "   ".into();
         assert!(!f.can_save());
