@@ -543,11 +543,45 @@ fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Lo que queda por extraer de un zip que no es de fiar: entradas y bytes descomprimidos.
+/// Se comparte entre los zips anidados de un mismo archivo.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ZipBudget {
+    pub entries: usize,
+    pub bytes: u64,
+}
+
 /// Extrae un zip en `dest` saltando las rutas que empiezan por `exclude` y las inseguras.
 pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()> {
+    extract_zip_with(archive, dest, exclude, None)
+}
+
+/// Como [`extract_zip`], para un zip que no es de fiar: con topes ([`ZipBudget`], se descuenta
+/// lo extraído) y sin perdonar nada. Una ruta insegura, un enlace simbólico o pasarse de los
+/// topes es un error: no se queda a medias en silencio.
+pub(crate) fn extract_zip_capped(
+    archive: &Path,
+    dest: &Path,
+    budget: &mut ZipBudget,
+) -> Result<()> {
+    extract_zip_with(archive, dest, &[], Some(budget))
+}
+
+fn extract_zip_with(
+    archive: &Path,
+    dest: &Path,
+    exclude: &[String],
+    mut budget: Option<&mut ZipBudget>,
+) -> Result<()> {
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
+    let too_big = || {
+        Error::InvalidInput(format!(
+            "{} es demasiado grande para importarlo",
+            archive.display()
+        ))
+    };
     for i in 0..zip.len() {
         let mut entry = zip
             .by_index(i)
@@ -560,9 +594,24 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
             continue;
         }
         let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
+            if budget.is_some() {
+                return Err(Error::InvalidInput(format!(
+                    "{} trae una ruta insegura ({name:?}): no se importa",
+                    archive.display()
+                )));
+            }
             tracing::warn!(%name, "entrada insegura ignorada");
             continue;
         };
+        if let Some(b) = budget.as_deref_mut() {
+            if entry.is_symlink() {
+                return Err(Error::InvalidInput(format!(
+                    "{} trae un enlace simbólico ({name:?}): no se importa",
+                    archive.display()
+                )));
+            }
+            b.entries = b.entries.checked_sub(1).ok_or_else(too_big)?;
+        }
         let out = dest.join(rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&out).map_err(|e| Error::io(&out, e))?;
@@ -572,7 +621,20 @@ pub fn extract_zip(archive: &Path, dest: &Path, exclude: &[String]) -> Result<()
             std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
         }
         let mut f = std::fs::File::create(&out).map_err(|e| Error::io(&out, e))?;
-        std::io::copy(&mut entry, &mut f).map_err(|e| Error::io(&out, e))?;
+        match budget.as_deref_mut() {
+            None => {
+                std::io::copy(&mut entry, &mut f).map_err(|e| Error::io(&out, e))?;
+            }
+            Some(b) => {
+                // El tamaño que declara el zip puede mentir: se cuenta lo que se escribe.
+                if entry.size() > b.bytes {
+                    return Err(too_big());
+                }
+                let mut limited = std::io::Read::take(&mut entry, b.bytes.saturating_add(1));
+                let n = std::io::copy(&mut limited, &mut f).map_err(|e| Error::io(&out, e))?;
+                b.bytes = b.bytes.checked_sub(n).ok_or_else(too_big)?;
+            }
+        }
     }
     Ok(())
 }

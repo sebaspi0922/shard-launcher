@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::content::ContentDirs;
 use super::{
     Channel, Detected, EngineId, GameBuild, Handoff, InstallHint, LATEST, Launch, PREVIEW,
     blockintosh, bol, mcpelauncher, windows_store,
@@ -198,6 +199,46 @@ pub(crate) fn worlds_dir(
         EngineId::BedrockOnLinux => bol::worlds_dir(host, detected),
         EngineId::Mcpelauncher => mcpelauncher::worlds_dir(host, detected),
         EngineId::Blockintosh => None,
+    }
+}
+
+/// Dónde guarda el motor el contenido (`behavior_packs/`, `minecraftWorlds/`…), o por qué
+/// Shard no puede escribir ahí.
+pub(crate) fn content_dirs(
+    engine: EngineId,
+    host: &Host,
+    detected: Option<&Detected>,
+    instance: &Instance,
+) -> Result<ContentDirs> {
+    let no_root = || {
+        Error::InvalidInput(format!(
+            "No encuentro la carpeta de datos de {engine}. Abre el juego una vez y vuelve a intentarlo."
+        ))
+    };
+    match engine {
+        EngineId::WindowsStore => windows_store::worlds_dir(host, instance)
+            .map(|root| ContentDirs::gdk(engine, root))
+            .ok_or_else(no_root),
+        EngineId::BedrockOnLinux => bol::worlds_dir(host, detected)
+            .map(|root| ContentDirs::gdk(engine, root))
+            .ok_or_else(no_root),
+        EngineId::Mcpelauncher => {
+            if host.os == Os::Mac {
+                return Err(Error::InvalidInput(
+                    "Impórtalo desde la app de mcpelauncher.".into(),
+                ));
+            }
+            let data = mcpelauncher::data_dir(host, detected)
+                .filter(|d| d.is_dir())
+                .ok_or_else(no_root)?;
+            Ok(ContentDirs::flat(engine, data.join("games/com.mojang")))
+        }
+        // Blockintosh tiene varios perfiles, cada uno con su prefijo de Wine y su `Users/`;
+        // Shard no sabe cuál usa la instancia (scripts/launcher_profiles.py de
+        // multision/BedrockOnMacOS: `DATA/profiles/<id>/prefixes/<motor>`).
+        EngineId::Blockintosh => Err(Error::InvalidInput(
+            "Blockintosh guarda el contenido por perfil: impórtalo desde su app.".into(),
+        )),
     }
 }
 

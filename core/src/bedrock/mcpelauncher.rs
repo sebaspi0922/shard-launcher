@@ -98,21 +98,28 @@ pub fn launch(host: &Host, d: &Detected) -> Launch {
     })
 }
 
+/// Carpeta de datos de mcpelauncher en Linux (la del Flatpak, si es el que se usa). En macOS
+/// no se sabe.
+pub fn data_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
+    let home = host.home.as_deref()?;
+    match (host.os, d.map(|d| d.via)) {
+        (super::host::Os::Mac, _) => None,
+        (_, Some(Via::Flatpak)) => Some(
+            home.join(".var/app")
+                .join(FLATPAK_ID)
+                .join("data/mcpelauncher"),
+        ),
+        _ => Some(
+            host.xdg_data_home
+                .clone()
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("mcpelauncher"),
+        ),
+    }
+}
+
 /// Mundos en Linux: `<datos>/games/com.mojang/minecraftWorlds` (según la wiki del proyecto;
 /// no verificado con el juego instalado). En macOS no se sabe.
 pub fn worlds_dir(host: &Host, d: Option<&Detected>) -> Option<PathBuf> {
-    let home = host.home.as_deref()?;
-    let data = match (host.os, d.map(|d| d.via)) {
-        (super::host::Os::Mac, _) => return None,
-        (_, Some(Via::Flatpak)) => home
-            .join(".var/app")
-            .join(FLATPAK_ID)
-            .join("data/mcpelauncher"),
-        _ => host
-            .xdg_data_home
-            .clone()
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("mcpelauncher"),
-    };
-    Some(data.join("games/com.mojang/minecraftWorlds"))
+    Some(data_dir(host, d)?.join("games/com.mojang/minecraftWorlds"))
 }
