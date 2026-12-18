@@ -1,5 +1,7 @@
-// Crear instancia (create_instance_dialog.dart): nombre, versión de
-// Minecraft, loader y versión del loader. El selector de versión y loader
+// Crear instancia (create_instance_dialog.dart). Con otras ediciones además de
+// Java empieza por elegir la edición en tres tarjetas; después, el formulario de
+// esa edición: Java (nombre, versión de Minecraft, loader y su versión), Bedrock
+// (motor y versión) u Horizon (build). El selector de versión y loader
 // (VersionPicker, LoaderColumn) lo usa también change_version.slint.
 // Rust (create_instance.rs) filtra, elige y valida; aquí solo se pinta.
 
@@ -7,6 +9,8 @@ import { Palette, Theme, Type } from "../../theme.slint";
 import { Icons } from "../../icons.slint";
 import { Fmt } from "../../fmt.slint";
 import { Txt, Icon, Spinner, Para } from "../../components/base.slint";
+import { ListCell } from "../../components/list.slint";
+import { InstancesState } from "../instances.slint";
 import { FilledButton, TextButton } from "../../components/buttons.slint";
 import { FormDialog, DialogActions, ErrorNote } from "../../components/feedback.slint";
 import { TextField, LabeledField } from "../../components/inputs.slint";
@@ -61,6 +65,22 @@ export struct PickerData {
     engine: string,
     engines-error: string,
     engines-error-detail: string,
+    // Hay otros motores de este sistema además del elegido.
+    more-engines: bool,
+    // La vía Android no sirve en este sistema (Windows): se explica al cambiar de motor.
+    android-blocked: bool,
+}
+
+// Una tarjeta del primer paso (Rust la prepara en `CreateInstance::edition_infos`).
+export struct EditionInfo {
+    // java, bedrock o horizon.
+    id: string,
+    name: string,
+    line: string,
+    // Cómo se abriría; "" = nada que decir.
+    status: string,
+    // Semilla del paisaje de la portada.
+    art: string,
 }
 
 export global CreateInstanceState {
@@ -69,6 +89,11 @@ export global CreateInstanceState {
     in property <bool> horizon;
     // Se ofrece Bedrock (tampoco en las escenas de paridad).
     in property <bool> bedrock;
+    // Primer paso: elegir la edición. Si no, el formulario de `edition`.
+    in property <bool> picking;
+    in property <string> edition;
+    in property <string> edition-name;
+    in property <[EditionInfo]> editions;
     in property <PickerData> picker;
     in-out property <string> name;
     in-out property <string> search;
@@ -85,6 +110,8 @@ export global CreateInstanceState {
     callback snapshots(bool);
     callback select-version(string);
     callback select-loader(string);
+    callback select-edition(string);
+    callback back();
     callback select-loader-version(string);
     callback select-engine(string);
     callback engine-action(string);
@@ -435,72 +462,11 @@ component EngineItem inherits Rectangle {
     }
 }
 
-// Selector de motor de Bedrock (en lugar de la lista de versiones de Java).
-component EnginePanel inherits Rectangle {
+// Campo de versión del loader (Java), de la build (Horizon) o de la versión del
+// motor (Bedrock), según `data.lv-state`.
+component LoaderVersionBox inherits VerticalLayout {
     in property <PickerData> data;
-    callback select(string);
-    callback action(string);
-    border-radius: Theme.radius-control;
-    background: Palette.surface1;
-    border-width: 1px;
-    border-color: Palette.border;
-    accessible-role: groupbox;
-    accessible-id: "engines";
-    Flickable {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
-        content-height: max(self.height, col.preferred-height);
-        col := VerticalLayout {
-            padding: 14px;
-            spacing: 8px;
-            alignment: start;
-            Txt { text: @tr("createBedrockEngine"); style: Type.title-small; }
-            if root.data.engines-state == 0: Rectangle { height: 80px; Spinner { } }
-            if root.data.engines-state == 2: ErrorNote {
-                message: root.data.engines-error;
-                detail: root.data.engines-error-detail;
-                details-label: @tr("details");
-            }
-            for e in root.data.engines: EngineItem {
-                engine: e;
-                selected: e.id == root.data.engine;
-                clicked => { root.select(e.id); }
-                action => { root.action(e.id); }
-            }
-            Para { text: @tr("createBedrockInfo"); style: Type.body-small; }
-        }
-    }
-}
-
-// Columna del loader: título, las cinco opciones y, abajo, su versión.
-export component LoaderColumn inherits VerticalLayout {
-    in property <PickerData> data;
-    // Añade Horizon (solo al crear).
-    in property <bool> horizon;
-    // Añade Bedrock (solo al crear).
-    in property <bool> bedrock;
-    callback select(string);
     callback select-version(string);
-    Txt { text: @tr("createLoader"); style: Type.title-small; }
-    Rectangle { height: 8px; }
-    for l in ["vanilla", "fabric", "quilt", "forge", "neoforge"]: LoaderOption {
-        loader: l;
-        selected: l == root.data.loader;
-        clicked => { root.select(l); }
-    }
-    if root.horizon: LoaderOption {
-        loader: "horizon";
-        selected: root.data.loader == "horizon";
-        clicked => { root.select("horizon"); }
-    }
-    if root.bedrock: LoaderOption {
-        loader: "bedrock";
-        selected: root.data.loader == "bedrock";
-        clicked => { root.select("bedrock"); }
-    }
-    Rectangle { vertical-stretch: 1; }
     if root.data.lv-state == 1: Rectangle {
         height: 2px;
         background: Palette.surface3;
@@ -515,67 +481,288 @@ export component LoaderColumn inherits VerticalLayout {
     if root.data.lv-state == 4: ErrorNote { message: root.data.lv-error; detail: root.data.lv-error-detail; details-label: @tr("details"); }
 }
 
-// El diálogo (720 de ancho, 330 para la lista y el loader).
+// Columna del loader: título, las cinco opciones de Java y, abajo, su versión.
+export component LoaderColumn inherits VerticalLayout {
+    in property <PickerData> data;
+    callback select(string);
+    callback select-version(string);
+    Txt { text: @tr("createLoader"); style: Type.title-small; }
+    Rectangle { height: 8px; }
+    for l in ["vanilla", "fabric", "quilt", "forge", "neoforge"]: LoaderOption {
+        loader: l;
+        selected: l == root.data.loader;
+        clicked => { root.select(l); }
+    }
+    Rectangle { vertical-stretch: 1; }
+    LoaderVersionBox {
+        data: root.data;
+        select-version(v) => { root.select-version(v); }
+    }
+}
+
+// Tarjeta de una edición (primer paso): portada de paisaje como la de la
+// Biblioteca, el nombre, su línea y, más tenue, cómo se abriría.
+component EditionTile inherits ListCell {
+    in property <EditionInfo> info;
+    callback picked;
+    activate => { root.picked(); }
+    height: 232px;
+    border-radius: Theme.radius-card + 2px;
+    background: Palette.card(ta.has-hover ? Palette.surface2 : Palette.surface1);
+    border-width: 1px;
+    border-color: ta.has-hover ? Palette.border-strong : Palette.border;
+    animate background, border-color { duration: Theme.fast; }
+    clip: true;
+    accessible-role: button;
+    accessible-label: root.info.name;
+    accessible-description: root.info.line;
+    accessible-id: "edition";
+    accessible-action-default => { root.picked(); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
+    // La portada queda detrás del anillo sin cambiar el orden de Tab.
+    Image {
+        z: -1;
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: 104px;
+        source: InstancesState.art(root.info.art, self.width / 1px);
+        image-fit: fill;
+        accessible-role: none;
+    }
+    VerticalLayout {
+        x: 1px;
+        y: 105px;
+        width: parent.width - 2px;
+        height: parent.height - 106px;
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 4px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 2px;
+                background: Fmt.loader-color(root.info.id == "java" ? "vanilla" : root.info.id);
+            }
+            Txt { text: root.info.name; style: Type.title-medium; }
+        }
+        Para { text: root.info.line; style: Type.body-small; }
+        Rectangle { vertical-stretch: 1; }
+        if root.info.status != "": Para {
+            text: root.info.status;
+            style: Type.body-small;
+            color: Palette.text-muted;
+            accessible-id: "edition-status";
+        }
+    }
+}
+
+// Primer paso: la pregunta y las tarjetas en fila (flechas entre ellas).
+component EditionStep inherits VerticalLayout {
+    in-out property <int> destination: -1;
+    callback pick(string);
+    Txt { text: @tr("createPickEdition"); style: Type.title-small; }
+    Rectangle { height: 12px; }
+    HorizontalLayout {
+        spacing: 12px;
+        for e[i] in CreateInstanceState.editions: EditionTile {
+            index: i;
+            total: CreateInstanceState.editions.length;
+            columns: CreateInstanceState.editions.length;
+            destination <=> root.destination;
+            info: e;
+            picked => { root.pick(e.id); }
+        }
+    }
+    // Al abrir el diálogo o al volver del formulario, el foco pasa a la primera tarjeta.
+    // Las tarjetas aún no tienen su seguimiento de `destination` al crearse: se les
+    // pasa un instante después.
+    Timer {
+        interval: 10ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.destination = 0;
+        }
+    }
+}
+
+// Bedrock: a la izquierda el motor (el que se elige solo; los demás, al pedirlo) y
+// a la derecha la versión del juego.
+component BedrockForm inherits HorizontalLayout {
+    in property <PickerData> data;
+    callback select(string);
+    callback action(string);
+    callback select-version(string);
+    // Los demás motores a la vista.
+    property <bool> more;
+    // Hay algo que desplegar: otros motores de este sistema o el aviso de Android (sin motor
+    // elegido ya se ven todos).
+    property <bool> can-change: root.data.engine != "" && (root.data.android-blocked || root.data.more-engines);
+    VerticalLayout {
+        width: (parent.width - 20px) * 5 / 9;
+        alignment: start;
+        spacing: 8px;
+        Txt { text: @tr("createBedrockEngine"); style: Type.title-small; }
+        if root.data.engines-state == 0: Rectangle { height: 80px; Spinner { } }
+        if root.data.engines-state == 2: ErrorNote {
+            message: root.data.engines-error;
+            detail: root.data.engines-error-detail;
+            details-label: @tr("details");
+        }
+        // Sin motor de este sistema se ven todos, para saber por qué.
+        if root.data.engines-state == 1 && root.data.engine == "": Para {
+            text: @tr("editionBedrockNone");
+            style: Type.body-small;
+            color: Palette.warning;
+        }
+        // Una fila vacía de `for` también cuenta para el espaciado: el espacio va dentro de cada fila.
+        VerticalLayout {
+            for e in root.data.engines: HorizontalLayout {
+                if root.data.engine == "" || e.id == root.data.engine: VerticalLayout {
+                    EngineItem {
+                        engine: e;
+                        selected: e.id == root.data.engine;
+                        clicked => { root.select(e.id); }
+                        action => { root.action(e.id); }
+                    }
+                    Rectangle { height: 8px; }
+                }
+            }
+        }
+        if root.more: VerticalLayout {
+            for e in root.data.engines: HorizontalLayout {
+                if root.data.engine != "" && e.id != root.data.engine && e.available: VerticalLayout {
+                    EngineItem {
+                        engine: e;
+                        selected: false;
+                        clicked => { root.select(e.id); }
+                        action => { root.action(e.id); }
+                    }
+                    Rectangle { height: 8px; }
+                }
+            }
+            if root.data.android-blocked: Para {
+                text: @tr("bedrockAndroidOnWindows");
+                style: Type.body-small;
+            }
+        }
+        if root.can-change: HorizontalLayout {
+            TextButton {
+                text: @tr("createChangeEngine");
+                icon: Icons.expand-more;
+                icon-size: 16px;
+                tint: Palette.text-muted;
+                accessible-id: "change-engine";
+                clicked => { root.more = !root.more; }
+            }
+        }
+    }
+    Rectangle { width: 20px; }
+    VerticalLayout {
+        width: (parent.width - 20px) * 4 / 9;
+        alignment: start;
+        spacing: 16px;
+        Rectangle { height: 4px; }
+        LoaderVersionBox {
+            data: root.data;
+            select-version(v) => { root.select-version(v); }
+        }
+        Para { text: @tr("createBedrockInfo"); style: Type.body-small; }
+    }
+}
+
+// Horizon: qué es (trae su versión de Minecraft) y la build.
+component HorizonForm inherits HorizontalLayout {
+    in property <PickerData> data;
+    callback select-version(string);
+    Rectangle {
+        width: (parent.width - 20px) * 5 / 9;
+        border-radius: Theme.radius-control;
+        background: Palette.surface1;
+        border-width: 1px;
+        border-color: Palette.border;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                Icon { glyph: Icons.info; size: 20px; color: Fmt.loader-color("horizon"); }
+                Txt { text: "Horizon · Minecraft 26.3"; style: Type.title-small; }
+            }
+            Para { text: @tr("createHorizonInfo"); }
+        }
+    }
+    Rectangle { width: 20px; }
+    VerticalLayout {
+        width: (parent.width - 20px) * 4 / 9;
+        alignment: start;
+        Rectangle { height: 4px; }
+        LoaderVersionBox {
+            data: root.data;
+            select-version(v) => { root.select-version(v); }
+        }
+    }
+}
+
+// El diálogo (720 de ancho; en Java, 330 para la lista y el loader).
 component CreateInstanceDialog inherits FormDialog {
-    title: @tr("createTitle");
+    // Sin otras ediciones el diálogo es el de siempre, con su título de siempre.
+    property <bool> has-editions: CreateInstanceState.horizon || CreateInstanceState.bedrock;
+    title: CreateInstanceState.picking || !root.has-editions ? @tr("createTitle") : @tr("createTitleEdition", CreateInstanceState.edition-name);
     icon: Icons.add-box;
     panel-width: 720px;
     dismissed => { CreateInstanceState.cancel(); }
-    opened => { name.focus-input(); }
-    name := LabeledField {
-        text <=> CreateInstanceState.name;
-        label: @tr("createName");
-        text-size: Type.body-large.size;
-        placeholder: @tr("createNameHint");
-        error: CreateInstanceState.name-error;
-        accessible-id: "field";
-        edited(t) => { CreateInstanceState.name-edited(t); }
+    if CreateInstanceState.picking: EditionStep {
+        pick(e) => { CreateInstanceState.select-edition(e); }
     }
-    Rectangle { height: 20px; }
-    HorizontalLayout {
-        // Con Horizon y Bedrock hay una opción más de loader cada uno (44 px).
-        height: 330px + (CreateInstanceState.horizon ? 44px : 0) + (CreateInstanceState.bedrock ? 44px : 0);
-        if CreateInstanceState.picker.loader != "horizon" && CreateInstanceState.picker.loader != "bedrock": VersionPicker {
-            width: (parent.width - 20px) * 5 / 9;
-            data: CreateInstanceState.picker;
-            search <=> CreateInstanceState.search;
-            search-id: "field-2";
-            search-edited(t) => { CreateInstanceState.search-edited(t); }
-            snapshots(v) => { CreateInstanceState.snapshots(v); }
-            select(id) => { CreateInstanceState.select-version(id); }
+    if !CreateInstanceState.picking: VerticalLayout {
+        LabeledField {
+            text <=> CreateInstanceState.name;
+            label: @tr("createName");
+            text-size: Type.body-large.size;
+            placeholder: @tr("createNameHint");
+            error: CreateInstanceState.name-error;
+            accessible-id: "field";
+            edited(t) => { CreateInstanceState.name-edited(t); }
+            // Al abrir ya en el formulario o al llegar desde las tarjetas.
+            init => { self.focus-input(); }
         }
-        // Horizon trae su versión de Minecraft: en lugar de la lista, qué es.
-        if CreateInstanceState.picker.loader == "horizon": Rectangle {
-            width: (parent.width - 20px) * 5 / 9;
-            border-radius: Theme.radius-control;
-            background: Palette.surface1;
-            border-width: 1px;
-            border-color: Palette.border;
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                alignment: start;
-                HorizontalLayout {
-                    spacing: 10px;
-                    Icon { glyph: Icons.info; size: 20px; color: Fmt.loader-color("horizon"); }
-                    Txt { text: "Horizon · Minecraft 26.3"; style: Type.title-small; }
-                }
-                Para { text: @tr("createHorizonInfo"); }
+        Rectangle { height: 20px; }
+        if CreateInstanceState.edition == "java": HorizontalLayout {
+            height: 330px;
+            VersionPicker {
+                width: (parent.width - 20px) * 5 / 9;
+                data: CreateInstanceState.picker;
+                search <=> CreateInstanceState.search;
+                search-id: "field-2";
+                search-edited(t) => { CreateInstanceState.search-edited(t); }
+                snapshots(v) => { CreateInstanceState.snapshots(v); }
+                select(id) => { CreateInstanceState.select-version(id); }
+            }
+            Rectangle { width: 20px; }
+            LoaderColumn {
+                width: (parent.width - 20px) * 4 / 9;
+                data: CreateInstanceState.picker;
+                select(l) => { CreateInstanceState.select-loader(l); }
+                select-version(v) => { CreateInstanceState.select-loader-version(v); }
             }
         }
-        if CreateInstanceState.picker.loader == "bedrock": EnginePanel {
-            width: (parent.width - 20px) * 5 / 9;
+        if CreateInstanceState.edition == "bedrock": BedrockForm {
             data: CreateInstanceState.picker;
             select(id) => { CreateInstanceState.select-engine(id); }
             action(id) => { CreateInstanceState.engine-action(id); }
+            select-version(v) => { CreateInstanceState.select-loader-version(v); }
         }
-        Rectangle { width: 20px; }
-        LoaderColumn {
-            width: (parent.width - 20px) * 4 / 9;
-            horizon: CreateInstanceState.horizon;
-            bedrock: CreateInstanceState.bedrock;
+        if CreateInstanceState.edition == "horizon": HorizonForm {
             data: CreateInstanceState.picker;
-            select(l) => { CreateInstanceState.select-loader(l); }
             select-version(v) => { CreateInstanceState.select-loader-version(v); }
         }
     }
@@ -583,18 +770,28 @@ component CreateInstanceDialog inherits FormDialog {
         Rectangle { height: 16px; }
         ErrorNote { message: CreateInstanceState.error; detail: CreateInstanceState.error-detail; details-label: @tr("details"); }
     }
-    if CreateInstanceState.picker.error != "": VerticalLayout {
+    if CreateInstanceState.picker.error != "" && !CreateInstanceState.picking && CreateInstanceState.edition == "java": VerticalLayout {
         Rectangle { height: 16px; }
         ErrorNote { message: CreateInstanceState.picker.error; detail: CreateInstanceState.picker.error-detail; details-label: @tr("details"); }
     }
     DialogActions {
+        // «Atrás» a la izquierda, el resto a la derecha.
+        alignment: !CreateInstanceState.picking && root.has-editions ? stretch : end;
+        if !CreateInstanceState.picking && root.has-editions: TextButton {
+            height: 48px;
+            text: @tr("createBack");
+            icon: Icons.arrow-back;
+            accessible-id: "back";
+            clicked => { CreateInstanceState.back(); }
+        }
+        if !CreateInstanceState.picking && root.has-editions: Rectangle { horizontal-stretch: 1; }
         TextButton {
             height: 48px;
             text: @tr("cancel");
             accessible-id: "cancel";
             clicked => { CreateInstanceState.cancel(); }
         }
-        FilledButton {
+        if !CreateInstanceState.picking: FilledButton {
             text: @tr("create");
             icon: Icons.add;
             icon-size: 18px;
