@@ -136,6 +136,8 @@ atrasado respecto al juego (Realms y servidores nuevos pueden no entrar).
 shard bedrock engines [--json]
 shard bedrock versions <motor> [--json]
 shard bedrock install <motor> [--json]
+shard engines status --edition bedrock [--json]
+shard engines install <motor> [--json]
 shard instance create <nombre> --edition bedrock [--engine <motor>] [--build <build>]
 shard instance list --edition bedrock
 shard launch <instancia>
@@ -148,7 +150,9 @@ Microsoft Store; Linux, BedrockOnLinux; macOS, Blockintosh. La vía Android
 `--edition bedrock --engine <motor>`. `launch --edition bedrock` abre la instancia
 Bedrock jugada más recientemente.
 
-El MCP tiene `bedrock_engines` (con `engine`, las versiones), `create_instance`
+`engines status` e `install` dan lo mismo que `bedrock engines|install`, con los
+motores de Horizon en la misma lista. El MCP tiene `bedrock_engines` (con `engine`, las versiones),
+`engines_status`, `install_engine`, `create_instance`
 (`edition: "bedrock"`, `engine`, `build`; `bedrock` sigue valiendo),
 `list_instances` con `edition` y `launch_instance`. Contrato JSON en [cli-json.md](cli-json.md#bedrock).
 

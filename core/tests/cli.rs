@@ -1126,3 +1126,73 @@ fn ids_que_solo_cambian_en_mayusculas() {
     let buscar = stderr(&["--json", "instance", "show", "Mund"]);
     assert_eq!(buscar, Vec::<String>::new());
 }
+
+#[cfg(unix)]
+#[test]
+fn motores_unificados_y_filtro_por_edicion() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+
+    // Sin builds: Horizon aparece, sin motor detectado y con la lista de builds vacía.
+    let todos = shard(data, &["engines", "status"]);
+    assert_eq!(todos.code, 0, "{}", todos.stderr);
+    let lista = todos.json.as_array().unwrap();
+    let horizon = lista.iter().find(|e| e["id"] == "horizon").unwrap();
+    assert_eq!(horizon["edition"], "horizon");
+    assert_eq!(horizon["name"], "Horizon");
+    assert_eq!(horizon["available"], true);
+    assert_eq!(horizon["detected"], Value::Null);
+    assert_eq!(horizon["install"]["kind"], "verified");
+    assert_eq!(horizon["chooses_version"], true);
+    assert_eq!(horizon["launch"], "process");
+    assert_eq!(horizon["builds"], json!([]));
+    // Los de Bedrock traen los mismos campos que `bedrock engines`, más la edición.
+    let bedrock = shard(data, &["bedrock", "engines"]);
+    let ids = |v: &Value, e: &str| -> Vec<Value> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| e.is_empty() || m["edition"] == e)
+            .map(|m| m["id"].clone())
+            .collect()
+    };
+    assert_eq!(ids(&todos.json, "bedrock"), ids(&bedrock.json, ""));
+    assert!(lista.iter().all(|e| e["edition"] != "java"));
+
+    // Con una build instalada, Horizon la detecta.
+    instalar_build_falsa(data, "v0.2.0");
+    let solo = shard(data, &["engines", "status", "--edition", "horizon"]);
+    assert_eq!(solo.code, 0, "{}", solo.stderr);
+    let lista = solo.json.as_array().unwrap();
+    assert_eq!(lista.len(), 1);
+    assert_eq!(lista[0]["detected"]["version"], "v0.2.0");
+    assert_eq!(lista[0]["builds"], json!(["v0.2.0"]));
+    assert!(
+        lista[0]["detected"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("v0.2.0")
+    );
+
+    let solo = shard(data, &["engines", "status", "--edition", "bedrock"]);
+    assert!(ids(&solo.json, "horizon").is_empty());
+    assert_eq!(
+        shard(data, &["engines", "status", "--edition", "java"]).code,
+        2
+    );
+}
+
+#[test]
+fn instalar_motor_desconocido_o_que_no_se_instala() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    for motor in ["nadie", "windows_store", "mcpelauncher"] {
+        let r = shard(data, &["engines", "install", motor]);
+        assert_eq!(r.code, 2, "{motor}: {}", r.stderr);
+        assert_eq!(r.json["error"], "invalid_input", "{motor}");
+    }
+    // Horizon sin red: el mismo error que `horizon install`.
+    let r = shard(data, &["engines", "install", "horizon", "--dry-run"]);
+    assert_eq!(r.code, 5, "{}", r.stderr);
+    assert_eq!(r.json["error"], "offline");
+}

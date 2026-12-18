@@ -556,7 +556,7 @@ comprueba que el motor esté instalado: eso lo hace `launch`, que da
 
 ## Horizon
 
-Instancias del cliente [Horizon](https://github.com/rdbtCVS/horizon) (Rust,
+Instancias del cliente [Horizon](https://github.com/horizon-rust/horizon) (Rust,
 Minecraft 26.3) por su Launch API. Detalle en [horizon.md](horizon.md).
 `version_not_found` (3) si la build no está instalada o no hay release que
 encaje.
@@ -632,6 +632,36 @@ disco.
 `session_stdin: true`: la sesión va por la entrada estándar y nunca aparece en
 `args`.
 
+## Motores
+
+Una lista para los motores de Bedrock y las builds de Horizon. Es la orden que
+usa un agente para saber qué falta instalar antes de abrir una instancia.
+
+### `engines status [--edition bedrock|horizon]`
+
+Cada elemento trae `edition` y los mismos campos que `bedrock engines`. Horizon
+es un solo elemento: `id: "horizon"`, `available: true`, `detected` con la build
+instalada más nueva (`version` es su tag, `path` su carpeta; `null` si no hay
+ninguna), `install` `{"kind": "verified", "url": <releases>}`, `chooses_version:
+true`, `launch: "process"` y el campo extra `builds` con los tags instalados, del
+más nuevo al más viejo. `--edition java` da `invalid_input`: Java no usa motores.
+
+```json
+[{"edition": "horizon", "id": "horizon", "name": "Horizon", "available": true,
+  "detected": {"path": "/…/horizon/builds/v0.2.0", "version": "v0.2.0", "via": null},
+  "install": {"kind": "verified", "url": "https://github.com/…/releases"},
+  "chooses_version": true, "launch": "process", "warning": null,
+  "version_warning": null, "builds": ["v0.2.0"]}]
+```
+
+### `engines install <motor> [--build <tag>] [--dry-run]`
+
+`bedrock_on_linux` y `blockintosh` hacen lo de `bedrock install`; `horizon`, lo de
+`horizon install [latest|<tag>]` (`--build`, `--dry-run`). `--build` y
+`--dry-run` solo valen con `horizon`. Un motor desconocido, o uno que Shard no
+instala (Store, mcpelauncher), da `invalid_input` con dónde conseguirlo.
+`bedrock engines|install` y `horizon builds|install` siguen igual.
+
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas
@@ -652,6 +682,8 @@ resto del CLI. Configuración típica de un cliente:
 | `check_updates` | actualizaciones disponibles | solo lectura, red |
 | `create_instance` | crea una instancia vacía (valida la versión). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) y `build` (Bedrock, Horizon); `bedrock` es el alias de `edition: "bedrock"` con ese motor. Con `horizon` descarga la build si falta y añade `build` al resultado | escribe, no destructiva |
 | `launch_instance` | abre el juego (`instance` o `edition`: la jugada más recientemente); no espera a que se cierre y devuelve la ficha de `launch --detach` | escribe, no destructiva |
+| `engines_status` | motores de Bedrock y builds de Horizon, con su `edition`; con `edition`, solo los de esa edición | solo lectura |
+| `install_engine` | descarga y comprueba un motor (`engine`, `build`, `dry_run`) | escribe, no destructiva, red |
 | `bedrock_engines` | motores de Bedrock y su estado; con `engine`, sus versiones | solo lectura |
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |

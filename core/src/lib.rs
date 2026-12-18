@@ -8,6 +8,7 @@ pub mod bedrock;
 pub mod content;
 pub mod doctor;
 pub mod download;
+pub mod engines;
 pub mod error;
 pub mod events;
 pub mod fsutil;

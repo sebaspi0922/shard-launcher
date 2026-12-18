@@ -89,7 +89,7 @@ fn initialize_tools_list_y_llamadas() {
 
     let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert!((10..=14).contains(&tools.len()), "{}", tools.len());
+    assert!((10..=16).contains(&tools.len()), "{}", tools.len());
     let get = |name: &str| {
         tools
             .iter()
@@ -152,6 +152,25 @@ fn initialize_tools_list_y_llamadas() {
 
     // Ediciones: el campo `edition`, el filtro y la creación por edición.
     assert_eq!(inst["edition"], "bedrock");
+    let (err, todos) = c.tool(60, "engines_status", json!({}));
+    assert!(!err, "{todos}");
+    assert!(
+        todos
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["id"] == "horizon")
+    );
+    let (err, solo) = c.tool(61, "engines_status", json!({"edition": "bedrock"}));
+    assert!(!err, "{solo}");
+    assert!(
+        solo.as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["edition"] == "bedrock")
+    );
+    let (err, _) = c.tool(62, "install_engine", json!({"engine": "windows_store"}));
+    assert!(err);
     let (err, java) = c.tool(33, "list_instances", json!({"edition": "java"}));
     assert!(!err, "{java}");
     let ids: Vec<_> = java
