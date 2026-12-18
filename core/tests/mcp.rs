@@ -15,11 +15,17 @@ struct Client {
 
 impl Client {
     fn start(data: &std::path::Path) -> Self {
+        Self::start_with(data, &[])
+    }
+
+    /// Como `start`, con más variables de entorno.
+    fn start_with(data: &std::path::Path, env: &[(&str, &std::path::Path)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_shard"))
             .arg("--data-dir")
             .arg(data)
             .args(["--offline", "mcp"])
             .env_remove("SHARD_DATA_DIR")
+            .envs(env.iter().copied())
             .env("RUST_LOG", "off")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -89,7 +95,33 @@ fn initialize_tools_list_y_llamadas() {
 
     let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert!((10..=16).contains(&tools.len()), "{}", tools.len());
+    // La lista exacta: una herramienta nueva (o una que desaparece) tiene que verse aquí.
+    let mut nombres: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    nombres.sort_unstable();
+    assert_eq!(
+        nombres,
+        [
+            "apply_fix",
+            "bedrock_engines",
+            "check_updates",
+            "create_instance",
+            "diagnose",
+            "engines_status",
+            "import_content",
+            "install_content",
+            "install_engine",
+            "install_modpack",
+            "instance_details",
+            "launch_instance",
+            "list_content",
+            "list_instances",
+            "remove_content",
+            "restore_backup",
+            "search_content",
+            "set_content_enabled",
+            "update_content",
+        ]
+    );
     let get = |name: &str| {
         tools
             .iter()
@@ -102,6 +134,7 @@ fn initialize_tools_list_y_llamadas() {
         "instance_details",
         "search_content",
         "bedrock_engines",
+        "list_content",
     ] {
         assert_eq!(get(name)["annotations"]["readOnlyHint"], true, "{name}");
     }
@@ -109,6 +142,7 @@ fn initialize_tools_list_y_llamadas() {
         "install_content",
         "update_content",
         "set_content_enabled",
+        "remove_content",
         "apply_fix",
         "restore_backup",
         // Restaura una bisección a medias: reactiva mods y pisa config/.
@@ -628,7 +662,11 @@ struct Servidor {
 
 impl Servidor {
     fn nuevo(data: &std::path::Path) -> Self {
-        let mut c = Client::start(data);
+        Self::con_entorno(data, &[])
+    }
+
+    fn con_entorno(data: &std::path::Path, env: &[(&str, &std::path::Path)]) -> Self {
+        let mut c = Client::start_with(data, env);
         c.call(
             1,
             "initialize",
@@ -665,6 +703,18 @@ impl Servidor {
         let (err, d) = self.herramienta("instance_details", json!({"instance": "humo"}));
         assert!(!err, "{d}");
         d
+    }
+
+    /// Ids de los backups de una instancia (por su id, no solo `humo`).
+    fn c_backups(&mut self, instance: &str) -> Vec<String> {
+        let (err, d) = self.herramienta("instance_details", json!({"instance": instance}));
+        assert!(!err, "{d}");
+        d["backups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["id"].as_str().unwrap().to_owned())
+            .collect()
     }
 
     fn backups(&mut self) -> Vec<String> {
@@ -1410,4 +1460,139 @@ fn ids_que_solo_cambian_en_mayusculas() {
             .contains("Mundo, mundo"),
         "{avisos}"
     );
+}
+
+/// Contenido por MCP: `list_content` e `import_content` sirven en Java y en Bedrock, y
+/// `remove_content` hace copia antes en Java y no en Bedrock (que no tiene `game/`).
+#[test]
+fn contenido_por_mcp_en_java_y_en_bedrock() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("datos");
+    let home = dir.path().join("home");
+    let sin_programas = dir.path().join("sin-programas");
+    let mut s = Servidor::con_entorno(
+        &data,
+        &[
+            ("HOME", &home),
+            ("XDG_DATA_HOME", &home.join(".local/share")),
+            ("PATH", &sin_programas),
+        ],
+    );
+
+    // Java: una textura local, y quitarla hace un backup antes.
+    let (err, _) = s.herramienta("create_instance", json!({"name": "Java", "mc": "1.21.1"}));
+    assert!(!err);
+    let textura = dir.path().join("Textura.zip");
+    std::fs::write(&textura, b"zip").unwrap();
+    let (err, b) = s.herramienta(
+        "import_content",
+        json!({"instance": "java", "path": textura.to_str().unwrap()}),
+    );
+    assert!(!err, "{b}");
+    let (err, list) = s.herramienta("list_content", json!({"instance": "java"}));
+    assert!(!err, "{list}");
+    assert_eq!(list[0]["file"], "Textura.zip");
+    let (err, b) = s.herramienta(
+        "import_content",
+        json!({"instance": "java", "path": textura.to_str().unwrap(), "world": "x"}),
+    );
+    assert!(err);
+    assert_eq!(b["error"], "invalid_input");
+    let (err, b) = s.herramienta(
+        "remove_content",
+        json!({"instance": "java", "file": "noexiste.zip"}),
+    );
+    assert!(err, "{b}");
+    assert!(
+        s.c_backups("java").is_empty(),
+        "sin backup si no hay nada que borrar"
+    );
+    let (err, b) = s.herramienta(
+        "remove_content",
+        json!({"instance": "java", "file": "Textura.zip"}),
+    );
+    assert!(!err, "{b}");
+    assert!(b["backup"]["id"].is_string(), "{b}");
+    assert!(
+        !data
+            .join("instances/java/game/resourcepacks/Textura.zip")
+            .exists()
+    );
+
+    // Bedrock sobre BedrockOnLinux con un prefijo falso (solo en Linux).
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let (err, b) = s.herramienta(
+        "create_instance",
+        json!({"name": "Bedrock", "bedrock": "bedrock_on_linux"}),
+    );
+    assert!(!err, "{b}");
+    let account = home.join(
+        ".local/share/bedrock-on-linux/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/Minecraft Bedrock/Users/9/games/com.mojang",
+    );
+    std::fs::create_dir_all(account.join("minecraftpe")).unwrap();
+    std::fs::write(account.join("minecraftpe/options.txt"), "x").unwrap();
+    let mundo = account.join("minecraftWorlds/Mundo0000001");
+    std::fs::create_dir_all(mundo.join("db")).unwrap();
+    std::fs::write(mundo.join("levelname.txt"), "Mi mundo").unwrap();
+    let uuid = "55555555-5555-4555-8555-555555555555";
+    let pack = dir.path().join("Texturas.mcpack");
+    {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+        zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(
+            json!({
+                "format_version": 2,
+                "header": {"name": "Texturas", "uuid": uuid, "version": [1, 0, 0]},
+                "modules": [{"type": "resources", "uuid": uuid, "version": [1, 0, 0]}],
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        zip.finish().unwrap();
+    }
+    let (err, b) = s.herramienta(
+        "import_content",
+        json!({"instance": "bedrock", "path": pack.to_str().unwrap(), "world": "Mi mundo"}),
+    );
+    assert!(!err, "{b}");
+    assert_eq!(
+        b["installed"][0]["file"],
+        "resource_packs/Texturas_55555555"
+    );
+    let (_, list) = s.herramienta("list_content", json!({"instance": "bedrock"}));
+    let pack_item = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "resource_pack")
+        .unwrap()
+        .clone();
+    assert_eq!(pack_item["worlds"], json!(["minecraftWorlds/Mundo0000001"]));
+    // En Bedrock `world` es obligatorio y no hay backup.
+    let (err, b) = s.herramienta(
+        "set_content_enabled",
+        json!({"instance": "bedrock", "file": "resource_packs/Texturas_55555555", "enabled": false}),
+    );
+    assert!(err);
+    assert_eq!(b["error"], "invalid_input");
+    let (err, b) = s.herramienta(
+        "set_content_enabled",
+        json!({"instance": "bedrock", "file": "resource_packs/Texturas_55555555",
+               "enabled": false, "world": "Mi mundo"}),
+    );
+    assert!(!err, "{b}");
+    assert_eq!(b["backup"], Value::Null);
+    assert_eq!(b["worlds"], json!([]));
+    let (err, b) = s.herramienta(
+        "remove_content",
+        json!({"instance": "bedrock", "file": "resource_packs/Texturas_55555555"}),
+    );
+    assert!(!err, "{b}");
+    assert_eq!(b["backup"], Value::Null);
+    assert!(s.c_backups("bedrock").is_empty());
 }

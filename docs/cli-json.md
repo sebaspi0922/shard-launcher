@@ -554,6 +554,52 @@ comprueba que el motor esté instalado: eso lo hace `launch`, que da
 `GameStarted` y `GameExited` (código 0, 0 s) seguidos y `launch --print` da
 `invalid_input` (no hay comando).
 
+### `content import|list|enable|disable|remove` en Bedrock
+
+Con una instancia Bedrock (`game.loader: "bedrock"`), `content` usa la instalación de
+Bedrock ([bedrock.md](bedrock.md#contenido)); con Java y Horizon no cambia nada, salvo
+que ahora `content import <inst> <archivo>` copia un `.zip` o `.hshader` (la
+orden de «Añadir archivo»). `--world` con una instancia que no es Bedrock da
+`invalid_input`. Con el juego abierto, `import`, `enable`, `disable` y `remove` dan
+`instance_running` (código 7) si Shard puede saberlo.
+
+`content list <inst>`: una lista con packs, mundos y plantillas.
+
+```json
+[{"type": "behavior_pack", "file": "behavior_packs/Lógica_11111111", "name": "Lógica",
+  "version": "1.0.0", "uuid": "11111111-1111-4111-8111-111111111111",
+  "marketplace": false, "worlds": ["minecraftWorlds/Ab12Cd34Ef56"]},
+ {"type": "world", "file": "minecraftWorlds/Ab12Cd34Ef56", "name": "Survival",
+  "version": null, "uuid": null, "marketplace": false,
+  "packs": ["11111111-1111-4111-8111-111111111111"]}]
+```
+
+`type` es `behavior_pack`, `resource_pack`, `skin_pack`, `world` o `world_template`.
+`file` es el id estable para `enable`, `disable` y `remove`. Los packs llevan
+`worlds` (ids de los mundos donde están activos) y los mundos `packs` (uuids
+activos). `marketplace: true` es un pack cifrado, o sin manifiesto legible: Shard no lo
+toca. Sin ninguna cuenta en el motor, salen los packs y no los mundos.
+
+`content import <inst> <archivo> [--world <mundo>]`:
+
+```json
+{"installed": [{"kind": "behavior_pack", "uuid": "11111111-1111-4111-8111-111111111111",
+                "name": "Lógica", "version": "1.0.0", "folder": "Lógica_11111111",
+                "file": "behavior_packs/Lógica_11111111"}],
+ "skipped": [{"name": "Texturas", "reason": "Ya está instalado (versión 1.2.3)."}],
+ "activated": ["behavior_packs/Lógica_11111111"],
+ "world": "minecraftWorlds/Ab12Cd34Ef56"}
+```
+
+`skipped` dice lo que no se instaló y por qué (ya instalado, Marketplace, manifiesto
+roto). Si no se instaló nada y todo falló, o el archivo no trae nada reconocible, da
+`invalid_input`. Sin `--world`, `activated` va vacío y `world` es `null`.
+
+`content enable|disable <inst> <id> --world <mundo>` devuelve el elemento de la lista
+ya actualizado; sin `--world`, `invalid_input`. Activar activa también las
+dependencias instaladas; desactivar quita solo ese pack. `content remove <inst> <id>`
+devuelve lo borrado; con un mundo o un pack de Marketplace da `invalid_input`.
+
 ## Horizon
 
 Instancias del cliente [Horizon](https://github.com/horizon-rust/horizon) (Rust,
@@ -688,7 +734,10 @@ resto del CLI. Configuración típica de un cliente:
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
-| `set_content_enabled` | activa o desactiva un archivo | backup antes si cambia algo, destructiva |
+| `list_content` | contenido de una instancia (Java, Horizon o Bedrock: packs, mundos, plantillas) | solo lectura |
+| `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock) | escribe, no destructiva |
+| `set_content_enabled` | activa o desactiva un archivo (Bedrock: un pack en el mundo `world`) | backup antes si cambia algo (no en Bedrock), destructiva |
+| `remove_content` | borra un archivo de contenido (en Bedrock, packs y plantillas) | backup antes (no en Bedrock), destructiva |
 | `apply_fix` | aplica el arreglo de un diagnóstico | backup antes si toca archivos, destructiva |
 | `restore_backup` | vuelve a un backup | guarda el estado actual antes, destructiva |
 

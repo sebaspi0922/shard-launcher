@@ -106,7 +106,7 @@ iniciar sesión ni abrir el juego).
 - **Lanzar** (entrega): `open -b dev.bedrockonmacos.launcher`. Blockintosh elige la
   versión y la cuenta; no tiene CLI ni URL scheme, y su `launcher_service.py` es
   interno, así que no se usa.
-- **Mundos**: los guarda Blockintosh por perfil; Shard no sabe dónde.
+- **Mundos y contenido**: los guarda Blockintosh por perfil; Shard no sabe dónde.
 
 ## Android: mcpelauncher (Linux) y mcpelauncher-swift (macOS)
 
@@ -125,10 +125,60 @@ atrasado respecto al juego (Realms y servidores nuevos pueden no entrar).
 - **Lanzar** (entrega): `flatpak run io.mrarm.mcpelauncher`, el programa o el
   AppImage sin esperar a que cierre; en macOS, `open -a`.
 - **Mundos** (Linux): `~/.local/share/mcpelauncher/games/com.mojang/minecraftWorlds`
-  (Flatpak: bajo `~/.var/app/io.mrarm.mcpelauncher/data/`). No verificado con el
-  juego instalado.
+  (Flatpak: `~/.var/app/io.mrarm.mcpelauncher/data/mcpelauncher/games/com.mojang/…`).
+  No verificado con el juego instalado.
 - **Instalar**: «Cómo instalar» abre la guía de mcpelauncher (en macOS, la de
   mcpelauncher-swift).
+
+## Contenido
+
+Shard instala en la instancia lo que ya está en disco: `.mcpack`, `.mcaddon`,
+`.mcworld`, `.mctemplate`, o un `.zip` que traiga eso dentro. No lo descarga (eso
+llegará con CurseForge, que reutilizará la misma instalación). Con el juego abierto
+falla: Shard lo sabe en BedrockOnLinux (proceso propio); con los motores de entrega no
+puede saberlo, así que **cierra el juego antes**.
+
+Cada motor guarda el contenido en dos carpetas `com.mojang`:
+
+| Motor | Packs (`behavior_packs/`, `resource_packs/`, `skin_packs/`) | Mundos y plantillas (`minecraftWorlds/`, `world_templates/`) |
+| --- | --- | --- |
+| Microsoft Store | `%APPDATA%\Minecraft Bedrock\Users\Shared\games\com.mojang` | `…\Users\<id>\games\com.mojang` |
+| BedrockOnLinux | lo mismo, dentro del prefijo de Wine (ver arriba) | lo mismo |
+| mcpelauncher (Linux) | `<datos>/mcpelauncher/games/com.mojang` | la misma |
+| Blockintosh, mcpelauncher en macOS | no soportado | no soportado |
+
+- `<id>` es la cuenta cuyo `minecraftpe/options.txt` se tocó más recientemente. Si
+  no hay ninguna, o no existe la carpeta de datos del motor, Shard pide abrir el
+  juego una vez e iniciar sesión.
+- Blockintosh guarda el contenido por perfil, cada uno con su prefijo de Wine, y Shard
+  no sabe cuál usa la instancia (`scripts/launcher_profiles.py` de
+  `multision/BedrockOnMacOS`). En macOS tampoco se escribe en mcpelauncher. En los dos casos
+  la orden da `invalid_input` y dice que se importe desde la app del motor.
+- Un archivo con `level.dat` y `db/` (en la raíz o dentro de una sola carpeta) es un
+  mundo, y una plantilla si es `.mctemplate` o su manifiesto es `world_template`. Si
+  no, cada `manifest.json` es un pack: `resources` va a `resource_packs`;
+  `data`, `script` y `client_data` a `behavior_packs`; `skin_pack` a `skin_packs`. Un
+  `.mcaddon` puede traer `.mcpack` dentro (hasta dos niveles).
+- Un pack se instala en `<nombre>_<8 primeros del uuid>`. Si ya hay uno con el mismo
+  uuid, una versión mayor lo reemplaza y la misma o menor no toca nada («ya
+  instalado»). Un mundo recibe un id nuevo de 12 caracteres.
+- El zip se extrae a una carpeta temporal junto al destino y se renombra al final.
+  Se rechazan las rutas con `..`, los enlaces simbólicos y los archivos de más de
+  50 000 entradas o 4 GiB descomprimidos (contando los anidados).
+- Los packs de Marketplace (con un `contents.json` cifrado, o sin manifiesto legible) no
+  se instalan ni se borran: se listan como `marketplace`. Un `contents.json` en JSON
+  normal, como el de los packs de Mojang, no cuenta. Una plantilla sin `manifest.json`
+  se rechaza.
+- Al reemplazar un pack por una versión mayor, los mundos donde ya estaba activo pasan a
+  la versión nueva.
+- `--world <mundo>` (carpeta o nombre exacto de `levelname.txt`) deja los packs
+  activos en ese mundo, con sus dependencias instaladas: añade o actualiza su
+  entrada en `world_behavior_packs.json` o `world_resource_packs.json` y conserva las
+  demás. Si ese archivo existe y no es una lista, da error y no lo toca.
+  Shard no toca los experimentos de `level.dat`: si el pack pide uno, se activa desde el
+  juego.
+- Quitar borra el pack (o la plantilla) y su entrada en los mundos. Los mundos no se
+  borran desde Shard: el juego ya tiene su botón.
 
 ## CLI y MCP
 
@@ -142,6 +192,10 @@ shard instance create <nombre> --edition bedrock [--engine <motor>] [--build <bu
 shard instance list --edition bedrock
 shard launch <instancia>
 shard launch --edition bedrock
+shard content import <instancia> <archivo> [--world <mundo>]
+shard content list <instancia>
+shard content enable|disable <instancia> <id> --world <mundo>
+shard content remove <instancia> <id>
 ```
 
 Sin `--engine` se usa el motor del sistema (`bedrock::default_engine`): Windows,
@@ -154,7 +208,9 @@ Bedrock jugada más recientemente.
 motores de Horizon en la misma lista. El MCP tiene `bedrock_engines` (con `engine`, las versiones),
 `engines_status`, `install_engine`, `create_instance`
 (`edition: "bedrock"`, `engine`, `build`; `bedrock` sigue valiendo),
-`list_instances` con `edition` y `launch_instance`. Contrato JSON en [cli-json.md](cli-json.md#bedrock).
+`list_instances` con `edition` y `launch_instance`. Para el contenido, `list_content`, `import_content`,
+`remove_content` y `set_content_enabled` (con `world`) sirven también en Java y Horizon.
+Contrato JSON en [cli-json.md](cli-json.md#bedrock).
 
 ## Capturas
 
