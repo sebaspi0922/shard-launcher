@@ -429,7 +429,7 @@ async fn bol_como_flatpak() {
 }
 
 /// Release de GitHub servida por wiremock, con `appimage` como AppImage.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 async fn release_falsa(appimage: &[u8], sums_ok: bool) -> wiremock::MockServer {
     use sha2::Digest;
     use wiremock::matchers::{method, path};
@@ -467,7 +467,8 @@ async fn release_falsa(appimage: &[u8], sums_ok: bool) -> wiremock::MockServer {
 }
 
 /// Instala un AppImage falso con la suma buena, y lo lanza: `play` como proceso propio.
-#[cfg(unix)]
+/// Solo en Linux: en macOS BedrockOnLinux no se instala (`invalid_input`).
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn bol_se_instala_comprobado_y_se_lanza() {
     let dir = tempfile::tempdir().unwrap();
