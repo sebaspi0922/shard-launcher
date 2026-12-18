@@ -47,6 +47,12 @@ Sin `shard` en el PATH, pon la ruta completa en `command` (con el AppImage:
 El `Dockerfile` de la raíz empaqueta el mismo servidor con el binario de la
 release (`docker build -t shard-mcp .` y `docker run -i --rm -v shard-data:/data shard-mcp`).
 
+### Ficha en Glama
+
+[![Shard MCP server](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher/badges/card.svg)](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher)
+
+En [Glama](https://glama.ai/mcp/servers/sebaspi0922/shard-launcher) se ven las herramientas del servidor y su puntaje, y se puede probar en línea con el [MCP Inspector](https://glama.ai/mcp/inspector) antes de instalar Shard.
+
 ## Compilar
 
 ```sh
