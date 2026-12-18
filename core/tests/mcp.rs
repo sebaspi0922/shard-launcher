@@ -89,7 +89,7 @@ fn initialize_tools_list_y_llamadas() {
 
     let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
     let tools = tools.as_array().unwrap();
-    assert!((10..=13).contains(&tools.len()), "{}", tools.len());
+    assert!((10..=14).contains(&tools.len()), "{}", tools.len());
     let get = |name: &str| {
         tools
             .iter()
@@ -149,6 +149,54 @@ fn initialize_tools_list_y_llamadas() {
     assert_eq!(inst["game"]["loader"], "bedrock");
     let (err, _) = c.tool(32, "create_instance", json!({"name": "Sin mc"}));
     assert!(err);
+
+    // Ediciones: el campo `edition`, el filtro y la creación por edición.
+    assert_eq!(inst["edition"], "bedrock");
+    let (err, java) = c.tool(33, "list_instances", json!({"edition": "java"}));
+    assert!(!err, "{java}");
+    let ids: Vec<_> = java
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("humo")]);
+    assert_eq!(java[0]["edition"], "java");
+    let (err, horizon) = c.tool(34, "list_instances", json!({"edition": "horizon"}));
+    assert!(!err);
+    assert_eq!(horizon, json!([]));
+    let (err, _) = c.tool(35, "list_instances", json!({"edition": "pocket"}));
+    assert!(err);
+    let (err, motor) = c.tool(
+        36,
+        "create_instance",
+        json!({"name": "Cantera", "edition": "bedrock", "engine": "windows_store"}),
+    );
+    assert!(!err, "{motor}");
+    assert_eq!(motor["edition"], "bedrock");
+    assert_eq!(motor["game"]["loader_version"], "windows_store");
+    let (err, por_defecto) = c.tool(
+        37,
+        "create_instance",
+        json!({"name": "Mina", "edition": "bedrock"}),
+    );
+    // En un sistema sin motor propio no hay uno por defecto: ese error es válido.
+    assert_eq!(
+        err,
+        por_defecto["error"] == "invalid_input",
+        "{por_defecto}"
+    );
+    let (err, choque) = c.tool(
+        38,
+        "create_instance",
+        json!({"name": "Roto", "edition": "bedrock", "mc": "1.21.1"}),
+    );
+    assert!(err);
+    assert_eq!(choque["error"], "invalid_input");
+    // Lanzar sin instancia de esa edición: error claro, sin abrir nada.
+    let (err, nada) = c.tool(39, "launch_instance", json!({"edition": "horizon"}));
+    assert!(err);
+    assert_eq!(nada["error"], "instance_not_found");
 
     // Escritura sobre una instancia existente: backup antes, y se puede deshacer.
     let mods = dir.path().join("instances/humo/game/mods");

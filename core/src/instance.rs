@@ -75,6 +75,47 @@ impl LoaderKind {
     }
 }
 
+/// Edición del juego que abre una instancia. Se deriva del loader: no se guarda en `instance.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edition {
+    Java,
+    Bedrock,
+    Horizon,
+}
+
+impl Edition {
+    pub const ALL: [Edition; 3] = [Edition::Java, Edition::Bedrock, Edition::Horizon];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Edition::Java => "java",
+            Edition::Bedrock => "bedrock",
+            Edition::Horizon => "horizon",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Edition> {
+        match s {
+            "java" => Some(Edition::Java),
+            "bedrock" => Some(Edition::Bedrock),
+            "horizon" => Some(Edition::Horizon),
+            _ => None,
+        }
+    }
+}
+
+impl LoaderKind {
+    /// La edición que abre este loader: Bedrock y Horizon son las suyas; el resto es Java.
+    pub fn edition(&self) -> Edition {
+        match self {
+            LoaderKind::Bedrock => Edition::Bedrock,
+            LoaderKind::Horizon => Edition::Horizon,
+            _ => Edition::Java,
+        }
+    }
+}
+
 /// Como `parse`: un `instance.json` editado a mano con «Fabric» sigue siendo la instancia de
 /// siempre y no desaparece de la lista. Al guardar se escribe en minúsculas. El error es el de
 /// `parse_or_err`, así que no repite la lista de variantes.
@@ -304,6 +345,17 @@ impl Core {
     /// Directorio del juego (`--gameDir`).
     pub fn instance_game_dir(&self, id: &str) -> Result<PathBuf> {
         Ok(self.instance_dir(id)?.join("game"))
+    }
+
+    /// La instancia de una edición que se jugó más recientemente; si ninguna se jugó, la creada
+    /// más recientemente. `NoInstanceOfEdition` si no hay ninguna.
+    pub async fn latest_instance_of(&self, edition: Edition) -> Result<Instance> {
+        self.list_instances()
+            .await?
+            .into_iter()
+            .filter(|i| i.game.loader.edition() == edition)
+            .max_by_key(|i| (i.last_played, i.created_at))
+            .ok_or(Error::NoInstanceOfEdition(edition.as_str()))
     }
 
     /// Instancias de `instances/`, con el id de su carpeta. Si hay ids que solo se diferencian
@@ -1072,6 +1124,22 @@ mod tests {
     }
 
     #[test]
+    fn edicion_de_cada_loader() {
+        for l in LOADERS {
+            let esperada = match l {
+                LoaderKind::Bedrock => Edition::Bedrock,
+                LoaderKind::Horizon => Edition::Horizon,
+                _ => Edition::Java,
+            };
+            assert_eq!(l.edition(), esperada, "{l:?}");
+        }
+        for e in Edition::ALL {
+            assert_eq!(Edition::parse(e.as_str()), Some(e));
+        }
+        assert_eq!(Edition::parse("Java"), None);
+    }
+
+    #[test]
     fn loader_serde_acepta_cada_variante_en_cualquier_caja() {
         let pos: Vec<usize> = LOADERS.iter().map(|l| posicion(*l)).collect();
         assert_eq!(
@@ -1155,6 +1223,41 @@ mod tests {
         i.last_played = jugada;
         core.save_instance(&i).await.unwrap();
         i
+    }
+
+    #[tokio::test]
+    async fn la_mas_reciente_de_una_edicion() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let err = core.latest_instance_of(Edition::Java).await.unwrap_err();
+        assert_eq!(err.kind(), "instance_not_found");
+        assert!(err.to_string().starts_with("No hay instancias de java."));
+
+        let vieja = instancia(&core, "Vieja", Some(100)).await;
+        let _ = instancia(&core, "Sin jugar", None).await;
+        let nueva = instancia(&core, "Nueva", Some(200)).await;
+        let id = |e| core.latest_instance_of(e);
+        assert_eq!(id(Edition::Java).await.unwrap().id, nueva.id);
+        // La jugada gana a las que no se jugaron; sin jugar, la creada después.
+        let mut v = core.get_instance(&vieja.id).await.unwrap();
+        v.last_played = None;
+        core.save_instance(&v).await.unwrap();
+        let mut n = core.get_instance(&nueva.id).await.unwrap();
+        n.last_played = None;
+        core.save_instance(&n).await.unwrap();
+        let elegida = id(Edition::Java).await.unwrap();
+        let mas_nueva = core
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .max_by_key(|i| i.created_at)
+            .unwrap();
+        assert_eq!(elegida.created_at, mas_nueva.created_at);
+        assert_eq!(
+            id(Edition::Horizon).await.unwrap_err().kind(),
+            "instance_not_found"
+        );
     }
 
     #[tokio::test]

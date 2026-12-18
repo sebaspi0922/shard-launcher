@@ -44,6 +44,21 @@ muda; la firma se sigue comprobando con la clave de Horizon. Las releases
 eligen. Probado el 17-dic-2026 con la nightly del 13-dic (`7ec3f5b`): instala,
 crea la instancia y `prepare`/`launch` piden la cuenta Microsoft.
 
+## CLI y MCP
+
+```
+shard horizon install [latest|<tag>] [--dry-run]
+shard instance create <nombre> --edition horizon [--build latest|<tag>] [--dry-run]
+shard instance list --edition horizon
+shard launch --edition horizon
+```
+
+`instance create --edition horizon` hace lo mismo que `shard horizon create` (que
+sigue existiendo) y da la misma salida. `launch --edition horizon` abre la
+instancia Horizon jugada más recientemente. En el MCP, `create_instance` con
+`edition: "horizon"` (y `build`) descarga la build si falta y crea la instancia;
+`launch_instance` la abre. El resto de órdenes, en [cli-json.md](cli-json.md#horizon).
+
 ## UI (Slint)
 
 - **Nueva instancia**: «Horizon» es la sexta opción de loader. En lugar de la

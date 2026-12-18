@@ -14,6 +14,9 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
   stdout no sale hasta que termina el inicio de sesión. La otra son los
   avisos de tarea (`notice`, ver «Avisos de tarea»).
 - El resultado es un objeto o una lista, según la orden.
+- Cada instancia que sale de `instance list|show|create` y `horizon create` lleva
+  `"edition": "java" | "bedrock" | "horizon"` (se deriva de `game.loader`; no está en
+  `instance.json`). `instance list --edition <e>` filtra por ella.
 
 ### `launch`
 
@@ -21,6 +24,12 @@ núcleo y puede ganar campos nuevos; no se quitan ni renombran sin avisar.
 `{"code", "seconds_played"}`. Si con Ctrl+C la CLI deja de esperar, da la
 ficha del juego (la misma que `--detach`: `game_id`, `instance_id`, `pid`,
 `started_at`) y sale con 0; el juego sigue abierto.
+
+`launch [<inst>] --edition java|bedrock|horizon`: sin instancia abre la de esa
+edición jugada más recientemente (`last_played`; si ninguna se jugó, la creada
+más recientemente). Sin ninguna, `instance_not_found` (3) con «No hay instancias
+de <edición>. Crea una con `shard instance create <nombre> --edition <edición>`.».
+Con instancia y una edición que no es la suya, `invalid_input`.
 
 ## Errores
 
@@ -322,9 +331,20 @@ error: `path` es `null` y hay un aviso.
 }
 ```
 
-### `instance create <nombre> --mc <v>`
+### `instance create <nombre> [--edition java|bedrock|horizon] ...`
 
-Comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
+`--edition` es `java` si no se pone. Cada edición toma sus flags y rechaza los de
+las otras con `invalid_input`:
+
+- `java`: `--mc` (obligatorio), `--loader`, `--loader-version`. `--loader bedrock` o
+  `--loader horizon` junto a `--edition java` da `invalid_input` y apunta a `--edition`.
+- `bedrock`: `--engine <motor>` y `--build`. Sin `--engine`, el motor del sistema:
+  Windows `windows_store`, Linux `bedrock_on_linux`, macOS `blockintosh`.
+  `--bedrock <motor>` es el alias de `--edition bedrock --engine <motor>`.
+- `horizon`: `--build latest` (o un tag; por defecto `latest`) y `--dry-run`. Igual
+  que `horizon create`, con la misma salida.
+
+Para Java, comprueba la versión contra el manifiesto de Mojang (con caché): si no existe,
 `version_not_found` (3). Sin red ni caché crea la instancia igualmente con un
 aviso. Con `--offline` y el manifiesto de la caché, una versión posterior a la
 última que conoce también se crea con un aviso (el manifiesto puede ser viejo).
@@ -524,9 +544,9 @@ la versión detectada es de otra serie mayor que la probada; se puede lanzar igu
 motor no deja elegir (Store, Blockintosh, mcpelauncher). Motor desconocido:
 `invalid_input`.
 
-### `instance create <nombre> --bedrock <motor> [--build B]`
+### `instance create <nombre> --edition bedrock [--engine <motor>] [--build B]`
 
-Sin `--mc` ni `--loader`. Guarda `game.loader: "bedrock"`, `game.loader_version`
+(`--bedrock <motor>` sigue valiendo.) Sin `--mc` ni `--loader`. Guarda `game.loader: "bedrock"`, `game.loader_version`
 = el motor y `game.mc` = `latest` (la que tenga el motor), `preview` o la build.
 Solo un motor que deja elegir acepta una build (`invalid_input` si no). No
 comprueba que el motor esté instalado: eso lo hace `launch`, que da
@@ -574,7 +594,8 @@ copia `.local/`. Sale con el aviso de que no tiene firma comprobada y
 ### `horizon create <nombre> [--build latest|<tag>] [--dry-run]`
 
 Instala la build si falta y crea la instancia (`loader: "horizon"`,
-`loader_version` = tag, `mc` = el de la build). `instance create --loader
+`loader_version` = tag, `mc` = el de la build). `instance create --edition horizon [--build B]
+[--dry-run]` hace lo mismo y da la misma salida; `instance create --loader
 horizon` sin una build instalada da `version_not_found`.
 
 ```json
@@ -624,12 +645,13 @@ resto del CLI. Configuración típica de un cliente:
 
 | Herramienta | Qué hace | Anotaciones |
 |---|---|---|
-| `list_instances` | instancias | solo lectura |
+| `list_instances` | instancias, cada una con su `edition`; con `edition`, solo las de esa edición | solo lectura |
 | `instance_details` | ajustes, contenido y backups de una instancia | solo lectura |
 | `diagnose` | doctor + último crash report + final de `latest.log` | solo lectura |
 | `search_content` | busca en Modrinth por versión y loader (o los de una instancia) | solo lectura, red |
 | `check_updates` | actualizaciones disponibles | solo lectura, red |
-| `create_instance` | crea una instancia vacía (valida la versión); con `bedrock`, una de Bedrock | escribe, no destructiva |
+| `create_instance` | crea una instancia vacía (valida la versión). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) y `build` (Bedrock, Horizon); `bedrock` es el alias de `edition: "bedrock"` con ese motor. Con `horizon` descarga la build si falta y añade `build` al resultado | escribe, no destructiva |
+| `launch_instance` | abre el juego (`instance` o `edition`: la jugada más recientemente); no espera a que se cierre y devuelve la ficha de `launch --detach` | escribe, no destructiva |
 | `bedrock_engines` | motores de Bedrock y su estado; con `engine`, sus versiones | solo lectura |
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |

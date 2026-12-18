@@ -786,3 +786,11 @@ async fn mcpelauncher_en_mac_es_la_app_swift() {
     );
     assert_eq!(mcpelauncher::worlds_dir(&h, Some(&d)), None);
 }
+
+#[test]
+fn motor_por_defecto_de_cada_sistema() {
+    assert_eq!(default_engine(Os::Windows), Some(EngineId::WindowsStore));
+    assert_eq!(default_engine(Os::Linux), Some(EngineId::BedrockOnLinux));
+    assert_eq!(default_engine(Os::Mac), Some(EngineId::Blockintosh));
+    assert_eq!(default_engine(Os::Other), None);
+}

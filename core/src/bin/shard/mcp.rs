@@ -5,7 +5,8 @@
 
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
 use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
-use lcore::instance::{GameVersion, LoaderKind, NewInstance};
+use lcore::instance::{Edition, GameVersion, LoaderKind, NewInstance};
+use lcore::launch::LaunchOptions;
 use lcore::logs::LogSource;
 use lcore::{Core, Error};
 use std::sync::Arc;
@@ -159,13 +160,19 @@ pub struct SearchArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {
     pub name: String,
-    /// Versión de Minecraft, p. ej. "1.21.1". Obligatoria salvo con `bedrock`.
+    /// java (por defecto), bedrock o horizon.
+    #[serde(default)]
+    pub edition: Option<String>,
+    /// Versión de Minecraft, p. ej. "1.21.1". Obligatoria en Java.
     #[serde(default)]
     pub mc: Option<String>,
-    /// Minecraft Bedrock con este motor (`bedrock_engines`); entonces no van `mc` ni `loader`.
+    /// Bedrock: motor (`engines_status`); por defecto, el del sistema.
+    #[serde(default)]
+    pub engine: Option<String>,
+    /// Alias de `edition: "bedrock"` con este motor; entonces no van `mc` ni `loader`.
     #[serde(default)]
     pub bedrock: Option<String>,
-    /// Con `bedrock`, la build del juego (por defecto, la que tenga el motor).
+    /// Bedrock: la build del juego (por defecto, la que tenga el motor). Horizon: `latest` o un tag.
     #[serde(default)]
     pub build: Option<String>,
     /// vanilla (por defecto), fabric, quilt, forge o neoforge.
@@ -174,6 +181,23 @@ pub struct CreateArgs {
     /// Versión del loader (por defecto, la estable más nueva).
     #[serde(default)]
     pub loader_version: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ListArgs {
+    /// Solo las de esta edición: java, bedrock o horizon.
+    #[serde(default)]
+    pub edition: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct LaunchArgs {
+    /// Id de la instancia (o nombre / prefijo de id si es único).
+    #[serde(default)]
+    pub instance: Option<String>,
+    /// Sin `instance`: abre la de esta edición jugada más recientemente.
+    #[serde(default)]
+    pub edition: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -275,13 +299,18 @@ impl Shard {
 #[tool_router]
 impl Shard {
     #[tool(
-        description = "Lista las instancias de Minecraft (id, nombre, versión, loader, tiempo jugado). \
+        description = "Lista las instancias de Minecraft (id, nombre, edición, versión, loader, tiempo \
+                       jugado). Con `edition` (java, bedrock o horizon), solo las de esa edición. \
                        Si hay ids que solo difieren en mayúsculas, un segundo bloque trae \
                        {\"warnings\": [...]}.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn list_instances(&self) -> ToolResult {
-        let list = match self.core.list_instances().await {
+    async fn list_instances(&self, Parameters(a): Parameters<ListArgs>) -> ToolResult {
+        let edition = match a.edition.as_deref().map(crate::parse_edition).transpose() {
+            Ok(e) => e,
+            Err(e) => return fail(e.into()),
+        };
+        let mut list = match self.core.list_instances().await {
             Ok(l) => l,
             Err(e) => return fail(e.into()),
         };
@@ -291,7 +320,18 @@ impl Shard {
             .iter()
             .map(|ids| lcore::instance::case_conflict_warning(ids))
             .collect();
-        let mut r = ok(&list)?;
+        if let Some(e) = edition {
+            list.retain(|i| i.game.loader.edition() == e);
+        }
+        let json = match list
+            .iter()
+            .map(crate::instance_json)
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(j) => j,
+            Err(e) => return fail(e.into()),
+        };
+        let mut r = ok(&json)?;
         if !warnings.is_empty() {
             r.content.push(ContentBlock::text(
                 serde_json::json!({ "warnings": warnings }).to_string(),
@@ -310,7 +350,7 @@ impl Shard {
             let content = self.core.list_content(&instance.id).await?;
             let backups = self.core.list_backups(&instance.id).await?;
             Ok(serde_json::json!({
-                "instance": instance,
+                "instance": crate::instance_json(&instance)?,
                 "content": content,
                 "backups": backups,
             }))
@@ -422,7 +462,9 @@ impl Shard {
     }
 
     #[tool(
-        description = "Crea una instancia vacía (o de Bedrock, con `bedrock`). Valida la versión de Minecraft. No toca \
+        description = "Crea una instancia vacía de Java (por defecto), de Bedrock (`edition: \"bedrock\"`, con \
+                       `engine` opcional) o de Horizon (`edition: \"horizon\"`, con `build` opcional; \
+                       descarga la build si falta). Valida la versión de Minecraft. No toca \
                        instancias existentes.",
         annotations(
             read_only_hint = false,
@@ -432,42 +474,144 @@ impl Shard {
     )]
     async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let r = async {
-            if let Some(engine) = &a.bedrock {
-                if a.mc.is_some() || a.loader.is_some() || a.loader_version.is_some() {
-                    return Err(Error::InvalidInput(
-                        "una instancia Bedrock no lleva mc, loader ni loader_version".into(),
-                    ));
-                }
-                let engine = lcore::bedrock::EngineId::parse_or_err(engine)?;
-                let instance = self
-                    .core
-                    .create_bedrock_instance(&a.name, engine, a.build.as_deref())
-                    .await?;
-                return serde_json::to_value(&instance).map_err(|e| Error::Json {
-                    context: "instancia".into(),
-                    source: e,
-                });
+            let explicit = a.edition.as_deref().map(crate::parse_edition).transpose()?;
+            // `bedrock` es el alias de `edition: "bedrock"` con ese motor.
+            let edition = match (explicit, &a.bedrock) {
+                (Some(e), _) => e,
+                (None, Some(_)) => Edition::Bedrock,
+                (None, None) => Edition::Java,
+            };
+            if a.bedrock.is_some() && edition != Edition::Bedrock {
+                return Err(Error::InvalidInput(
+                    "`bedrock` solo va con edition \"bedrock\"".into(),
+                ));
             }
-            let mc = a.mc.ok_or_else(|| Error::InvalidInput("falta mc".into()))?;
-            let loader = LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
-            let warning = crate::mc_version_warning(&self.core, &mc).await?;
-            let instance = self
-                .core
-                .create_instance(NewInstance {
-                    name: a.name,
-                    game: GameVersion {
-                        mc,
-                        loader,
-                        loader_version: a.loader_version,
-                    },
-                })
-                .await?;
-            let mut v = serde_json::to_value(&instance).map_err(|e| Error::Json {
-                context: "instancia".into(),
-                source: e,
-            })?;
-            v["warnings"] = serde_json::json!(warning.into_iter().collect::<Vec<_>>());
+            let sin_java = a.mc.is_some() || a.loader.is_some() || a.loader_version.is_some();
+            let mut extra = serde_json::Map::new();
+            let instance = match edition {
+                Edition::Bedrock => {
+                    if sin_java {
+                        return Err(Error::InvalidInput(
+                            "una instancia Bedrock no lleva mc, loader ni loader_version".into(),
+                        ));
+                    }
+                    let engine = match a.bedrock.as_deref().or(a.engine.as_deref()) {
+                        Some(e) => lcore::bedrock::EngineId::parse_or_err(e)?,
+                        None => lcore::bedrock::default_engine(lcore::bedrock::Os::current())
+                            .ok_or_else(|| {
+                                Error::InvalidInput(
+                                    "Bedrock no tiene un motor para este sistema: elige uno con `engine`".into(),
+                                )
+                            })?,
+                    };
+                    self.core
+                        .create_bedrock_instance(&a.name, engine, a.build.as_deref())
+                        .await?
+                }
+                Edition::Horizon => {
+                    if sin_java || a.engine.is_some() {
+                        return Err(Error::InvalidInput(
+                            "una instancia Horizon no lleva mc, loader ni engine".into(),
+                        ));
+                    }
+                    let build = a.build.as_deref().unwrap_or("latest");
+                    let (instance, install) =
+                        self.core.create_horizon_instance(&a.name, build, false).await?;
+                    extra.insert(
+                        "build".into(),
+                        serde_json::to_value(&install).map_err(|e| Error::Json {
+                            context: "build".into(),
+                            source: e,
+                        })?,
+                    );
+                    instance.ok_or_else(|| {
+                        Error::InvalidInput("Horizon no devolvió la instancia".into())
+                    })?
+                }
+                Edition::Java => {
+                    if a.engine.is_some() || a.build.is_some() {
+                        return Err(Error::InvalidInput(
+                            "`engine` y `build` son de Bedrock y Horizon".into(),
+                        ));
+                    }
+                    let mc = a.mc.ok_or_else(|| Error::InvalidInput("falta mc".into()))?;
+                    let loader = LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
+                    if explicit.is_some() && loader.edition() != Edition::Java {
+                        return Err(Error::InvalidInput(format!(
+                            "{} no es un loader de Java: usa `edition`",
+                            loader.as_str()
+                        )));
+                    }
+                    let warning = crate::mc_version_warning(&self.core, &mc).await?;
+                    extra.insert(
+                        "warnings".into(),
+                        serde_json::json!(warning.into_iter().collect::<Vec<_>>()),
+                    );
+                    self.core
+                        .create_instance(NewInstance {
+                            name: a.name,
+                            game: GameVersion {
+                                mc,
+                                loader,
+                                loader_version: a.loader_version,
+                            },
+                        })
+                        .await?
+                }
+            };
+            let mut v = crate::instance_json(&instance)?;
+            for (k, x) in extra {
+                v[k] = x;
+            }
             Ok(v)
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Abre el juego. Úsala solo cuando el usuario pida jugar o abrir una instancia.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn launch_instance(&self, Parameters(a): Parameters<LaunchArgs>) -> ToolResult {
+        let r = async {
+            let edition = a.edition.as_deref().map(crate::parse_edition).transpose()?;
+            let instance = match (&a.instance, edition) {
+                (Some(name), edition) => {
+                    let i = self.core.find_instance(name).await?;
+                    if let Some(e) = edition
+                        && i.game.loader.edition() != e
+                    {
+                        return Err(Error::InvalidInput(format!(
+                            "{} es una instancia de {}, no de {}",
+                            i.id,
+                            i.game.loader.edition().as_str(),
+                            e.as_str()
+                        )));
+                    }
+                    i
+                }
+                (None, Some(e)) => self.core.latest_instance_of(e).await?,
+                (None, None) => {
+                    return Err(Error::InvalidInput("falta `instance` o `edition`".into()));
+                }
+            };
+            // Como `shard launch --detach`: no espera a que se cierre.
+            self.core
+                .launch(
+                    &instance.id,
+                    LaunchOptions {
+                        account: None,
+                        server: None,
+                        verify_files: false,
+                        detached: true,
+                    },
+                )
+                .await
         }
         .await;
         done(r)

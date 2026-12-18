@@ -18,7 +18,7 @@ use lcore::import::{
     DotMinecraftImport, DotMinecraftReport, ImportReport, PrismImport, PrismReport,
     RoxyImportOptions, Section,
 };
-use lcore::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use lcore::instance::{Edition, GameVersion, Instance, LoaderKind, NewInstance};
 use lcore::java::JavaInstall;
 use lcore::launch::LaunchOptions;
 use lcore::logs::{LogSource, texto_seguro};
@@ -643,21 +643,36 @@ enum LoaderCmd {
 
 #[derive(Subcommand)]
 enum InstanceCmd {
-    List,
+    List {
+        /// Solo las instancias de esta edición: java, bedrock o horizon.
+        #[arg(long)]
+        edition: Option<String>,
+    },
     Create {
         name: String,
-        #[arg(long, required_unless_present = "bedrock")]
+        /// java (por defecto), bedrock o horizon.
+        #[arg(long)]
+        edition: Option<String>,
+        /// Versión de Minecraft (Java).
+        #[arg(long)]
         mc: Option<String>,
-        #[arg(long, default_value = "vanilla")]
-        loader: String,
+        /// Loader de Java (por defecto vanilla).
+        #[arg(long)]
+        loader: Option<String>,
         #[arg(long)]
         loader_version: Option<String>,
-        /// Instancia de Minecraft Bedrock con este motor (`shard bedrock engines`).
-        #[arg(long, conflicts_with_all = ["mc", "loader", "loader_version"])]
+        /// Motor de Bedrock (`shard engines status`); por defecto, el del sistema.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Alias de `--edition bedrock --engine <motor>`.
+        #[arg(long, conflicts_with_all = ["mc", "loader", "loader_version", "engine"])]
         bedrock: Option<String>,
-        /// Con --bedrock, la build del juego (por defecto, la que tenga el motor).
-        #[arg(long, requires = "bedrock")]
+        /// Bedrock: la build del juego (por defecto, la que tenga el motor). Horizon: `latest` o un tag.
+        #[arg(long)]
         build: Option<String>,
+        /// Horizon: muestra qué se descargaría, sin crear nada.
+        #[arg(long)]
+        dry_run: bool,
     },
     Show {
         instance: String,
@@ -708,7 +723,12 @@ enum InstanceKey {
 
 #[derive(clap::Args)]
 struct LaunchArgs {
-    instance: String,
+    /// Sin instancia, `--edition` abre la de esa edición jugada más recientemente.
+    #[arg(required_unless_present = "edition")]
+    instance: Option<String>,
+    /// java, bedrock o horizon.
+    #[arg(long)]
+    edition: Option<String>,
     #[arg(long)]
     account: Option<String>,
     /// Entra directamente a un servidor (host[:puerto]).
@@ -907,7 +927,10 @@ fn exit_code(e: &Error) -> u8 {
     match e {
         Error::Io { .. } | Error::Json { .. } | Error::UpdateRejected(_) => 1,
         Error::InvalidInput(_) | Error::InvalidPath(_) => 2,
-        Error::InstanceNotFound(_) | Error::AccountNotFound(_) | Error::VersionNotFound(_) => 3,
+        Error::InstanceNotFound(_)
+        | Error::NoInstanceOfEdition(_)
+        | Error::AccountNotFound(_)
+        | Error::VersionNotFound(_) => 3,
         Error::AmbiguousInstance { .. } => 4,
         Error::HorizonPrepareFailed(_) => 1,
         Error::Network(_)
@@ -1636,18 +1659,43 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
     Ok(())
 }
 
+/// La edición de `--edition`; `invalid_input` si no es una de las tres.
+fn parse_edition(s: &str) -> Result<Edition> {
+    Edition::parse(s).ok_or_else(|| {
+        Error::InvalidInput(format!(
+            "edición desconocida: «{s}» (son java, bedrock y horizon)"
+        ))
+    })
+}
+
+/// La instancia como la imprimen la CLI y el MCP: su JSON más la edición, que se deriva del
+/// loader y no se guarda en `instance.json`.
+fn instance_json(i: &Instance) -> Result<serde_json::Value> {
+    let mut v = serde_json::to_value(i).map_err(|e| Error::Json {
+        context: "instancia".into(),
+        source: e,
+    })?;
+    v["edition"] = i.game.loader.edition().as_str().into();
+    Ok(v)
+}
+
 async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
     match cmd {
-        InstanceCmd::List => {
+        InstanceCmd::List { edition } => {
+            let edition = edition.as_deref().map(parse_edition).transpose()?;
             // Suma el tiempo de partidas que terminaron con el launcher cerrado.
             if let Err(e) = core.reconcile_sessions().await {
                 out.warn(format!("no se pudieron revisar las partidas: {e}"));
             }
-            let list = core.list_instances().await?;
+            let mut list = core.list_instances().await?;
             for ids in lcore::instance::case_conflicts(&list) {
                 out.warn(lcore::instance::case_conflict_warning(&ids));
             }
-            out.value(&list, || {
+            if let Some(e) = edition {
+                list.retain(|i| i.game.loader.edition() == e);
+            }
+            let json = list.iter().map(instance_json).collect::<Result<Vec<_>>>()?;
+            out.value(&json, || {
                 if list.is_empty() {
                     println!("No hay instancias. Crea una con `shard instance create`.");
                 }
@@ -1665,39 +1713,112 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
         }
         InstanceCmd::Create {
             name,
-            bedrock: Some(engine),
-            build,
-            ..
-        } => {
-            let engine = lcore::bedrock::EngineId::parse_or_err(&engine)?;
-            let i = core
-                .create_bedrock_instance(&name, engine, build.as_deref())
-                .await?;
-            out.value(&i, || {
-                println!("Instancia {} creada (Bedrock con {engine}).", i.id)
-            });
-        }
-        InstanceCmd::Create {
-            name,
+            edition,
             mc,
             loader,
             loader_version,
-            ..
+            engine,
+            bedrock,
+            build,
+            dry_run,
         } => {
-            let mc = mc.ok_or_else(|| Error::InvalidInput("falta --mc".into()))?;
-            let loader = LoaderKind::parse_or_err(&loader)?;
-            check_mc_version(core, out, &mc).await?;
-            let game = GameVersion {
-                mc,
-                loader,
-                loader_version,
+            let explicit = edition.as_deref().map(parse_edition).transpose()?;
+            let loader_edition = loader
+                .as_deref()
+                .map(LoaderKind::parse_or_err)
+                .transpose()?
+                .map(|l| l.edition());
+            // `--bedrock <motor>` es `--edition bedrock --engine <motor>`.
+            let edition = match (explicit, &bedrock) {
+                (None, Some(_)) => Edition::Bedrock,
+                (Some(e), _) => e,
+                // Sin `--edition`, `--loader horizon|bedrock` sigue como siempre (camino de Java).
+                (None, None) => Edition::Java,
             };
-            let i = core.create_instance(NewInstance { name, game }).await?;
-            out.value(&i, || println!("Instancia {} creada.", i.id));
+            if bedrock.is_some() && edition != Edition::Bedrock {
+                return Err(Error::InvalidInput(
+                    "--bedrock solo va con --edition bedrock".into(),
+                ));
+            }
+            let engine = bedrock.or(engine);
+            let other = |what: &str| {
+                Error::InvalidInput(format!("{what} no va con --edition {}", edition.as_str()))
+            };
+            match edition {
+                Edition::Java => {
+                    if explicit.is_some() && loader_edition.is_some_and(|e| e != Edition::Java) {
+                        return Err(Error::InvalidInput(format!(
+                            "--loader {} no es un loader de Java: usa --edition {}",
+                            loader.as_deref().unwrap_or_default(),
+                            loader_edition.map_or("java", Edition::as_str)
+                        )));
+                    }
+                    if engine.is_some() {
+                        return Err(other("--engine"));
+                    }
+                    if build.is_some() {
+                        return Err(other("--build"));
+                    }
+                    if dry_run {
+                        return Err(other("--dry-run"));
+                    }
+                    let mc = mc.ok_or_else(|| Error::InvalidInput("falta --mc".into()))?;
+                    let loader = LoaderKind::parse_or_err(loader.as_deref().unwrap_or("vanilla"))?;
+                    check_mc_version(core, out, &mc).await?;
+                    let game = GameVersion {
+                        mc,
+                        loader,
+                        loader_version,
+                    };
+                    let i = core.create_instance(NewInstance { name, game }).await?;
+                    out.value(&instance_json(&i)?, || {
+                        println!("Instancia {} creada.", i.id)
+                    });
+                }
+                Edition::Bedrock => {
+                    if mc.is_some() {
+                        return Err(other("--mc"));
+                    }
+                    if loader.is_some() || loader_version.is_some() {
+                        return Err(other("--loader"));
+                    }
+                    if dry_run {
+                        return Err(other("--dry-run"));
+                    }
+                    let engine = match engine {
+                        Some(e) => lcore::bedrock::EngineId::parse_or_err(&e)?,
+                        None => lcore::bedrock::default_engine(lcore::bedrock::Os::current())
+                            .ok_or_else(|| {
+                                Error::InvalidInput(
+                                    "Bedrock no tiene un motor para este sistema: elige uno con --engine (`shard engines status`)".into(),
+                                )
+                            })?,
+                    };
+                    let i = core
+                        .create_bedrock_instance(&name, engine, build.as_deref())
+                        .await?;
+                    out.value(&instance_json(&i)?, || {
+                        println!("Instancia {} creada (Bedrock con {engine}).", i.id)
+                    });
+                }
+                Edition::Horizon => {
+                    if mc.is_some() {
+                        return Err(other("--mc"));
+                    }
+                    if loader.is_some() || loader_version.is_some() {
+                        return Err(other("--loader"));
+                    }
+                    if engine.is_some() {
+                        return Err(other("--engine"));
+                    }
+                    let build = build.as_deref().unwrap_or("latest");
+                    horizon_create(core, out, &name, build, dry_run).await?;
+                }
+            }
         }
         InstanceCmd::Show { instance } => {
             let i = core.find_instance(&instance).await?;
-            out.value(&i, || {
+            out.value(&instance_json(&i)?, || {
                 println!("{} ({})", i.name, i.id);
                 println!(
                     "  versión:   {} {} {}",
@@ -1780,6 +1901,32 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
     Ok(())
 }
 
+/// `shard horizon create` y `shard instance create --edition horizon`.
+async fn horizon_create(
+    core: &Core,
+    out: &Out,
+    name: &str,
+    build: &str,
+    dry_run: bool,
+) -> Result<()> {
+    let progress = spawn_progress(core, out.json);
+    let result = core.create_horizon_instance(name, build, dry_run).await;
+    progress.abort();
+    let (instance, install) = result?;
+    let instance_value = instance.as_ref().map(instance_json).transpose()?;
+    out.value(
+        &serde_json::json!({ "dry_run": dry_run, "instance": instance_value, "build": install }),
+        || {
+            eprintln!();
+            match &instance {
+                Some(i) => println!("Instancia {} creada con Horizon {}.", i.id, install.tag),
+                None => println!("Se crearía «{name}» con Horizon {}.", install.tag),
+            }
+        },
+    );
+    Ok(())
+}
+
 async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
     match cmd {
         HorizonCmd::Builds => {
@@ -1847,24 +1994,7 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
             name,
             build,
             dry_run,
-        } => {
-            let progress = spawn_progress(core, out.json);
-            let result = core.create_horizon_instance(&name, &build, dry_run).await;
-            progress.abort();
-            let (instance, install) = result?;
-            out.value(
-                &serde_json::json!({ "dry_run": dry_run, "instance": instance, "build": install }),
-                || {
-                    eprintln!();
-                    match &instance {
-                        Some(i) => {
-                            println!("Instancia {} creada con Horizon {}.", i.id, install.tag)
-                        }
-                        None => println!("Se crearía «{name}» con Horizon {}.", install.tag),
-                    }
-                },
-            );
-        }
+        } => horizon_create(core, out, &name, &build, dry_run).await?,
         HorizonCmd::Prepare {
             instance,
             account,
@@ -2015,7 +2145,26 @@ fn horizon_tag(i: &Instance) -> Result<String> {
 }
 
 async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
-    let instance = core.find_instance(&args.instance).await?;
+    let edition = args.edition.as_deref().map(parse_edition).transpose()?;
+    let instance = match (&args.instance, edition) {
+        (Some(name), edition) => {
+            let i = core.find_instance(name).await?;
+            if let Some(e) = edition
+                && i.game.loader.edition() != e
+            {
+                return Err(Error::InvalidInput(format!(
+                    "{} es una instancia de {}, no de {}",
+                    i.id,
+                    i.game.loader.edition().as_str(),
+                    e.as_str()
+                )));
+            }
+            i
+        }
+        (None, Some(e)) => core.latest_instance_of(e).await?,
+        // clap exige una de las dos.
+        (None, None) => return Err(Error::InvalidInput("falta la instancia".into())),
+    };
     let opts = LaunchOptions {
         account: args.account,
         server: args.server,
@@ -3795,6 +3944,7 @@ mod tests {
             Error::GameAlreadyRunning,
             Error::InstanceRunning("i".into()),
             Error::InstanceNotFound("i".into()),
+            Error::NoInstanceOfEdition("java"),
             Error::AmbiguousInstance {
                 query: "q".into(),
                 candidates: vec!["a".into()],
@@ -4256,6 +4406,7 @@ mod codigos_de_salida {
             Error::GameAlreadyRunning,
             Error::InstanceRunning("x".into()),
             Error::InstanceNotFound("x".into()),
+            Error::NoInstanceOfEdition("java"),
             Error::AmbiguousInstance {
                 query: "x".into(),
                 candidates: vec!["a".into(), "b".into()],
@@ -4277,7 +4428,7 @@ mod codigos_de_salida {
     /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
     /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
     /// `errores()` (o en el test de `auth`).
-    const VARIANTES: usize = 23;
+    const VARIANTES: usize = 24;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -4304,6 +4455,7 @@ mod codigos_de_salida {
             Error::HorizonIncompatible(_) => 20,
             Error::HorizonPrepareFailed(_) => 21,
             Error::InstanceIdCaseConflict { .. } => 22,
+            Error::NoInstanceOfEdition(_) => 23,
         }
     }
 
