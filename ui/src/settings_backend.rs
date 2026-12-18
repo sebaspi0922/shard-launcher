@@ -243,11 +243,7 @@ impl SettingsActions for CoreSettings {
     }
 
     fn save_prefs(&self, prefs: &crate::prefs::UiPrefs) {
-        // En el hilo de la UI: es un archivo pequeño y así las escrituras no
-        // se cruzan ni llegan en desorden.
-        if let Err(e) = crate::prefs::save(self.backend.core.paths().root(), prefs) {
-            tracing::warn!(error = %e, "no se pudo guardar ui.json");
-        }
+        self.backend.save_ui_prefs(prefs);
     }
 
     fn pick_background(&self) {

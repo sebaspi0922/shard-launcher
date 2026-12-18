@@ -316,6 +316,9 @@ mod tests {
         "settingsJava",
         "doctorTitle",
         "firstRunFeatureDoctor",
+        "editionJava",
+        "editionBedrock",
+        "editionHorizon",
         // Términos de Minecraft que en español se usan tal cual.
         "navSkins",
         "skinsTitle",

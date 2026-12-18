@@ -228,6 +228,8 @@ fn rec(id: &str) -> Record {
         name: id.to_uppercase(),
         mc: "1.21.5".into(),
         loader: "vanilla".into(),
+        edition: "java".into(),
+        meta: "1.21.5 · Vanilla".into(),
         created_at: 1,
         last_played: None,
         playtime_seconds: 0,

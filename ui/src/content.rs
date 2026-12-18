@@ -649,6 +649,8 @@ pub fn instance_badge(r: &Record) -> InstanceItem {
         name: r.name.as_str().into(),
         mc: r.mc.as_str().into(),
         loader: r.loader.as_str().into(),
+        edition: r.edition.as_str().into(),
+        meta: r.meta.as_str().into(),
         initials: art::initials(&r.name).into(),
         icon_from: from.into(),
         icon_to: to.into(),

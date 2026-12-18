@@ -125,6 +125,14 @@ impl Backend {
         }
     }
 
+    /// Guarda `ui.json`. Se hace en el hilo de la UI: es un archivo pequeño y así las
+    /// escrituras no se cruzan ni llegan en desorden.
+    pub fn save_ui_prefs(&self, prefs: &crate::prefs::UiPrefs) {
+        if let Err(e) = crate::prefs::save(self.core.paths().root(), prefs) {
+            tracing::warn!(error = %e, "no se pudo guardar ui.json");
+        }
+    }
+
     /// Instancias y servidores (la cuenta activa la lleva `accounts`).
     pub fn load(&self) {
         let core = self.core.clone();
@@ -540,6 +548,10 @@ impl CoreActions {
 }
 
 impl Actions for CoreActions {
+    fn save_prefs(&self, prefs: &crate::prefs::UiPrefs) {
+        self.0.save_ui_prefs(prefs);
+    }
+
     fn play(&self, id: &str) {
         self.launch(id, LaunchOptions::default());
     }

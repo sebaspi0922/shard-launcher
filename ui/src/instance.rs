@@ -307,10 +307,13 @@ impl InstanceDetail {
                 crate::stamp!("instancia_cargada", "id={id}");
                 if let Some(ui) = self.ui.upgrade() {
                     let st = ui.global::<InstanceState>();
-                    // En Bedrock `loader_version` es el motor: ya sale en la versión.
-                    let v = match d.instance.game.loader {
-                        lcore::instance::LoaderKind::Bedrock => String::new(),
-                        _ => d.instance.game.loader_version.clone().unwrap_or_default(),
+                    // En Bedrock `loader_version` es el motor y en Horizon el tag de la build: los
+                    // dos ya salen en la versión (`Record::meta`).
+                    let v = match d.instance.game.loader.edition() {
+                        lcore::instance::Edition::Java => {
+                            d.instance.game.loader_version.clone().unwrap_or_default()
+                        }
+                        _ => String::new(),
                     };
                     st.set_loader_version(v.into());
                     let worlds = d

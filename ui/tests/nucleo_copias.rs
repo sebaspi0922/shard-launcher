@@ -109,6 +109,8 @@ fn copias_con_el_nucleo_real() {
         name: "Prueba".into(),
         mc: "1.21.4".into(),
         loader: "vanilla".into(),
+        edition: "java".into(),
+        meta: "1.21.4 · Vanilla".into(),
         created_at: 0,
         last_played: None,
         playtime_seconds: 0,

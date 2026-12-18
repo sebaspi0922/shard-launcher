@@ -74,6 +74,13 @@ export global Fmt {
         return @tr("loaderCustom");
     }
 
+    // Nombre de la edición (java, bedrock, horizon); es el mismo en los dos idiomas.
+    public pure function edition(id: string) -> string {
+        if id == "bedrock" { return @tr("editionBedrock"); }
+        if id == "horizon" { return @tr("editionHorizon"); }
+        return @tr("editionJava");
+    }
+
     // versionLine: «1.21.1 · Fabric».
     public pure function version-line(mc: string, loader-id: string) -> string {
         return mc + " · " + loader(loader-id);

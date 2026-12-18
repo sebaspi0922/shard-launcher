@@ -9,7 +9,8 @@ import { Txt, Icon, Spinner } from "../components/base.slint";
 import { FilledButton, OutlinedIconButton, SegmentedIcons, PlayButton, LaunchState, LaunchPhase } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { EmptyState, ErrorNote } from "../components/feedback.slint";
-import { TipArea } from "../components/common.slint";
+import { TipArea, Tag } from "../components/common.slint";
+import { PillTabs, PillItem } from "../components/pills.slint";
 
 // Una instancia lista para pintar (Rust la prepara en `state::instances`).
 export struct InstanceItem {
@@ -17,6 +18,10 @@ export struct InstanceItem {
     name: string,
     mc: string,
     loader: string,
+    // «java», «bedrock» o «horizon» (Rust: `LoaderKind::edition`).
+    edition: string,
+    // Versión sin la edición: «1.21.4 · Fabric», «BedrockOnLinux», «26.3 · nightly 2026-12-13».
+    meta: string,
     playtime: int,
     // Segundos desde la última partida; < 0 = nunca.
     last-ago: int,
@@ -39,7 +44,13 @@ export global InstancesState {
     in property <int> total;
     in-out property <bool> grid: true;
     in-out property <string> query;
+    // Chips de edición (Todas + las que tienen instancias); solo se ven con dos o más ediciones.
+    in property <bool> show-editions;
+    in property <[PillItem]> edition-items;
+    // «all» o una edición: la que filtra de verdad.
+    in-out property <string> edition: "all";
     callback search(string);
+    callback edition-changed(string);
     callback grid-changed(bool);
     callback open(string);
     callback play(string);
@@ -111,6 +122,13 @@ component InstanceCard inherits ListCell {
         y: 1px;
         width: parent.width - 2px;
         height: parent.height - 2px;
+        Tag {
+            x: 12px;
+            y: 12px;
+            text: Fmt.edition(root.item.edition);
+            strong: true;
+            accessible-id: "card-edition";
+        }
         PlayButton {
             x: parent.width - self.width - 12px;
             y: 12px;
@@ -150,7 +168,7 @@ component InstanceCard inherits ListCell {
             Txt {
                 x: 13px;
                 width: parent.width - 13px;
-                text: Fmt.version-line(root.item.mc, root.item.loader);
+                text: root.item.meta;
                 style: Type.body-small;
                 color: Palette.text-secondary;
             }
@@ -215,7 +233,7 @@ component InstanceRow inherits ListCell {
             name := Txt { text: root.item.name; style: Type.title-small; }
             Rectangle { height: 2px; }
             Txt {
-                text: Fmt.version-line(root.item.mc, root.item.loader);
+                text: Fmt.edition(root.item.edition) + " · " + root.item.meta;
                 style: Type.body-small;
                 color: Palette.text-secondary;
             }
@@ -262,7 +280,10 @@ export component InstancesPage inherits Rectangle {
     property <length> header-h: 31px + 4px + 20px;
     property <length> pad: 32px;
     property <length> top: 4px;
-    property <length> body-y: top + header-h + 24px;
+    // Fila de chips de edición: 36 de alto y 12 de aire; el cuerpo baja solo si se ve.
+    property <length> chips-y: top + header-h + 24px;
+    property <length> chips-h: InstancesState.show-editions ? 36px + 12px : 0px;
+    property <length> body-y: chips-y + chips-h;
     property <length> avail: root.width - 2 * pad;
     // SliverGridDelegateWithMaxCrossAxisExtent(300, 232, 16, 16).
     property <int> cols: max(1, ceil(avail / (300px + 16px)));
@@ -329,6 +350,16 @@ export component InstancesPage inherits Rectangle {
                 clicked => { InstancesState.new-instance(); }
             }
         }
+    }
+
+    if InstancesState.show-editions: PillTabs {
+        x: root.pad;
+        y: root.chips-y;
+        height: 36px;
+        pill-id: "edition-pill";
+        items: InstancesState.edition-items;
+        selected <=> InstancesState.edition;
+        changed(v) => { InstancesState.edition-changed(v); }
     }
 
     // Cuerpo.

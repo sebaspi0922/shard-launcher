@@ -69,6 +69,8 @@ export component PillTabs inherits HorizontalLayout {
     property <int> destination: -1;
     in property <[PillItem]> items;
     in-out property <string> selected;
+    // `accessible-id` de cada píldora (cambia si dos pantallas usan estas píldoras).
+    in property <string> pill-id: "kind-pill";
     callback changed(string);
     spacing: 8px;
     alignment: start;
@@ -79,7 +81,7 @@ export component PillTabs inherits HorizontalLayout {
         target <=> root.destination;
         item: it;
         selected: it.value == root.selected;
-        accessible-id: "kind-pill";
+        accessible-id: root.pill-id;
         clicked => {
             if root.selected != it.value {
                 root.selected = it.value;

@@ -122,6 +122,8 @@ fn registros(n: usize) -> Vec<Record> {
             name: format!("Instancia {i:03}"),
             mc: "1.21.4".into(),
             loader: "fabric".into(),
+            edition: "java".into(),
+            meta: "1.21.4 · Fabric".into(),
             created_at: fixtures::NOW - 1000 - i as i64,
             last_played: Some(fixtures::NOW - 60 * i as i64),
             playtime_seconds: 60 * i as u64,
