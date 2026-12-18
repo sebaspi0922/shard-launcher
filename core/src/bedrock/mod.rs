@@ -55,6 +55,14 @@ pub const ENGINES: [EngineId; 4] = [
     EngineId::Mcpelauncher,
 ];
 
+/// El motor con el que se crea una instancia Bedrock si no se elige: el primero de `ENGINES`
+/// que sirve en este sistema y no es la vía Android. `None` en un sistema sin ninguno.
+pub fn default_engine(os: Os) -> Option<EngineId> {
+    ENGINES
+        .into_iter()
+        .find(|e| e.available_on(os) && !e.android())
+}
+
 impl EngineId {
     pub fn as_str(self) -> &'static str {
         match self {

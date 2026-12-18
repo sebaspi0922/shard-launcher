@@ -67,6 +67,13 @@ pub enum Error {
     #[error("no existe la instancia {0}")]
     InstanceNotFound(String),
 
+    /// `launch --edition` sin ninguna instancia de esa edición. Mismo `kind` que
+    /// `InstanceNotFound`.
+    #[error(
+        "No hay instancias de {0}. Crea una con `shard instance create <nombre> --edition {0}`."
+    )]
+    NoInstanceOfEdition(&'static str),
+
     #[error("«{query}» es ambiguo: puede ser {}; usa el id", candidates.join(", "))]
     AmbiguousInstance {
         query: String,
@@ -129,7 +136,7 @@ impl Error {
             Error::JavaRequired { .. } => "java_required",
             Error::GameAlreadyRunning => "game_already_running",
             Error::InstanceRunning(_) => "instance_running",
-            Error::InstanceNotFound(_) => "instance_not_found",
+            Error::InstanceNotFound(_) | Error::NoInstanceOfEdition(_) => "instance_not_found",
             Error::AmbiguousInstance { .. } => "ambiguous_instance",
             Error::InstanceIdCaseConflict { .. } => "instance_id_case_conflict",
             Error::AccountNotFound(_) => "account_not_found",

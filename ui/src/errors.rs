@@ -235,6 +235,7 @@ mod tests {
             Error::GameAlreadyRunning,
             Error::InstanceRunning("a".into()),
             Error::InstanceNotFound("a".into()),
+            Error::NoInstanceOfEdition("java"),
             Error::AmbiguousInstance {
                 query: "q".into(),
                 candidates: vec!["a".into(), "b".into()],
@@ -273,6 +274,7 @@ mod tests {
             | Error::GameAlreadyRunning
             | Error::InstanceRunning(_) => {}
             Error::InstanceNotFound(_)
+            | Error::NoInstanceOfEdition(_)
             | Error::AmbiguousInstance { .. }
             | Error::AccountNotFound(_) => {}
             Error::InstanceIdCaseConflict { .. } => {}

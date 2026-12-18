@@ -127,9 +127,27 @@ defecto para mods de cliente). Comprueba la versión con
 5. `shard --json launch <id> --print` para dejar el juego y el loader
    descargados, y `shard --json doctor <id>` como última revisión.
 
+## Ediciones: Java, Bedrock y Horizon
+
+Cada instancia tiene una edición (`edition` en el JSON): `java` (la de siempre),
+`bedrock` (Minecraft Bedrock, con un motor externo) o `horizon` (cliente
+Horizon, Minecraft 26.3).
+
+- `shard --json instance list [--edition java|bedrock|horizon]`.
+- Crear: `instance create <nombre> --mc <v> [--loader L]` (Java),
+  `instance create <nombre> --edition bedrock [--engine <motor>]` o
+  `instance create <nombre> --edition horizon [--build latest|<tag>]`. Los
+  flags de una edición no van con otra (`invalid_input`).
+- Abrir: `launch <id>` o `launch --edition <e>` (la jugada más recientemente).
+  Es lanzar el juego: solo si el usuario lo pide.
+- En el MCP: `list_instances` y `create_instance` aceptan `edition`, y
+  `launch_instance` abre el juego.
+
 ## Referencia rápida
 
-- `instance list | show <id> | create <nombre> --mc <v> [--loader L]`
+- `instance list [--edition E] | show <id> | create <nombre> --mc <v> [--loader L]`
+- `instance create <nombre> --edition bedrock [--engine M] | --edition horizon [--build B]`
+- `launch <id> | launch --edition <e>`
 - `content search <texto> [--type mod|resourcepack|shader|datapack|modpack] [--instance <id>]`
 - `content list <id> | enable <id> <archivo> | disable <id> <archivo>`
 - `content install <id> <proyecto>... [--version <id>] [--world W] [--dry-run]`

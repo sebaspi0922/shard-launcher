@@ -27,15 +27,26 @@ struct Run {
 }
 
 fn shard(data: &Path, args: &[&str]) -> Run {
-    let out = Command::new(env!("CARGO_BIN_EXE_shard"))
-        .arg("--data-dir")
+    run(data, args, None)
+}
+
+/// `bin` se antepone al PATH (programas falsos).
+fn run(data: &Path, args: &[&str], bin: Option<&Path>) -> Run {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_shard"));
+    cmd.arg("--data-dir")
         .arg(data)
         .args(["--offline", "--json"])
         .args(args)
         .env_remove("SHARD_DATA_DIR")
-        .env("RUST_LOG", "off")
-        .output()
-        .expect("arranca shard");
+        .env("RUST_LOG", "off");
+    if let Some(bin) = bin {
+        let mut paths = vec![bin.to_path_buf()];
+        paths.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        cmd.env("PATH", std::env::join_paths(paths).unwrap());
+    }
+    let out = cmd.output().expect("arranca shard");
     let stdout = String::from_utf8_lossy(&out.stdout);
     Run {
         code: out.status.code().expect("código de salida"),
@@ -503,6 +514,302 @@ fn bedrock_motores_e_instancia() {
     assert_eq!(build.json["error"], "invalid_input");
 }
 
+/// Pone `last_played` en el `instance.json` de una instancia (la CLI no tiene cómo).
+fn jugada(data: &Path, id: &str, cuando: i64) {
+    let file = data.join("instances").join(id).join("instance.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    v["last_played"] = json!(cuando);
+    std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+#[test]
+fn edicion_en_crear_listar_y_mostrar() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+
+    let java = shard(data, &["instance", "create", "Jota", "--mc", "1.21.1"]);
+    assert_eq!(java.code, 0, "{}", java.stderr);
+    assert_eq!(java.json["edition"], "java");
+    let java = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Jota2",
+            "--edition",
+            "java",
+            "--mc",
+            "1.21.1",
+        ],
+    );
+    assert_eq!(java.code, 0, "{}", java.stderr);
+
+    // Sin `--engine` se usa el motor por defecto del sistema, que no depende de este test.
+    let bedrock = shard(
+        data,
+        &["instance", "create", "Roca", "--edition", "bedrock"],
+    );
+    let bedrock = if bedrock.code == 0 {
+        bedrock
+    } else {
+        // Un sistema sin motor propio (ni Windows, ni Linux, ni macOS).
+        assert_eq!(bedrock.json["error"], "invalid_input");
+        shard(
+            data,
+            &[
+                "instance",
+                "create",
+                "Roca",
+                "--edition",
+                "bedrock",
+                "--engine",
+                "windows_store",
+            ],
+        )
+    };
+    assert_eq!(bedrock.code, 0, "{}", bedrock.stderr);
+    assert_eq!(bedrock.json["edition"], "bedrock");
+    assert_eq!(bedrock.json["game"]["loader"], "bedrock");
+
+    // `--bedrock` sigue siendo `--edition bedrock --engine`.
+    let alias = shard(
+        data,
+        &["instance", "create", "Vieja", "--bedrock", "mcpelauncher"],
+    );
+    assert_eq!(alias.code, 0, "{}", alias.stderr);
+    assert_eq!(alias.json["game"]["loader_version"], "mcpelauncher");
+    let motor = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Otra",
+            "--edition",
+            "bedrock",
+            "--engine",
+            "blockintosh",
+        ],
+    );
+    assert_eq!(motor.json["game"]["loader_version"], "blockintosh");
+
+    let all = shard(data, &["instance", "list"]);
+    assert_eq!(all.code, 0, "{}", all.stderr);
+    let edition = |l: &Value| -> Vec<String> {
+        l.as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["edition"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(all.json.as_array().unwrap().len(), 5);
+    assert!(
+        edition(&all.json)
+            .iter()
+            .all(|e| e == "java" || e == "bedrock")
+    );
+
+    let only = shard(data, &["instance", "list", "--edition", "bedrock"]);
+    assert_eq!(only.json.as_array().unwrap().len(), 3);
+    assert!(edition(&only.json).iter().all(|e| e == "bedrock"));
+    let only = shard(data, &["instance", "list", "--edition", "java"]);
+    assert_eq!(only.json.as_array().unwrap().len(), 2);
+    let none = shard(data, &["instance", "list", "--edition", "horizon"]);
+    assert_eq!(none.json, json!([]));
+    let bad = shard(data, &["instance", "list", "--edition", "pocket"]);
+    assert_eq!(bad.code, 2);
+    assert_eq!(bad.json["error"], "invalid_input");
+
+    let show = shard(data, &["instance", "show", "roca"]);
+    assert_eq!(show.json["edition"], "bedrock");
+    // La edición no se guarda en disco.
+    let raw = std::fs::read_to_string(data.join("instances/roca/instance.json")).unwrap();
+    assert!(!raw.contains("edition"), "{raw}");
+}
+
+#[test]
+fn edicion_choca_con_los_flags_de_otra() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    seed_manifest(data);
+    let casos: [&[&str]; 7] = [
+        &["--edition", "bedrock", "--mc", "1.21.1"],
+        &["--edition", "bedrock", "--loader", "fabric"],
+        &["--edition", "horizon", "--mc", "1.21.1"],
+        &["--edition", "horizon", "--engine", "windows_store"],
+        &["--edition", "java", "--mc", "1.21.1", "--loader", "horizon"],
+        &["--edition", "java", "--mc", "1.21.1", "--loader", "bedrock"],
+        &[
+            "--edition",
+            "java",
+            "--mc",
+            "1.21.1",
+            "--engine",
+            "windows_store",
+        ],
+    ];
+    for flags in casos {
+        let mut args = vec!["instance", "create", "X"];
+        args.extend_from_slice(flags);
+        let r = shard(data, &args);
+        assert_eq!(r.code, 2, "{flags:?}: {}", r.stderr);
+        assert_eq!(r.json["error"], "invalid_input", "{flags:?}");
+    }
+    let sin_mc = shard(data, &["instance", "create", "X", "--edition", "java"]);
+    assert_eq!(sin_mc.json["error"], "invalid_input");
+    let rara = shard(data, &["instance", "create", "X", "--edition", "pocket"]);
+    assert_eq!(rara.json["error"], "invalid_input");
+    assert_eq!(shard(data, &["instance", "list"]).json, json!([]));
+}
+
+/// Con una build falsa en `horizon/builds` y sin red, `--edition horizon` crea la instancia.
+#[cfg(unix)]
+#[test]
+fn crear_horizon_por_edicion() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    instalar_build_falsa(data, "v0.1.0");
+
+    let dry = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Cielo",
+            "--edition",
+            "horizon",
+            "--build",
+            "v0.1.0",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(dry.code, 0, "{}", dry.stderr);
+    assert_eq!(dry.json["dry_run"], true);
+    assert_eq!(dry.json["instance"], Value::Null);
+    assert_eq!(shard(data, &["instance", "list"]).json, json!([]));
+
+    let r = shard(
+        data,
+        &[
+            "instance",
+            "create",
+            "Cielo",
+            "--edition",
+            "horizon",
+            "--build",
+            "v0.1.0",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.json["instance"]["edition"], "horizon");
+    assert_eq!(r.json["instance"]["game"]["loader_version"], "v0.1.0");
+    assert_eq!(r.json["build"]["tag"], "v0.1.0");
+
+    let list = shard(data, &["instance", "list", "--edition", "horizon"]);
+    assert_eq!(list.json.as_array().unwrap().len(), 1);
+    assert_eq!(list.json[0]["edition"], "horizon");
+}
+
+/// Una build como la que deja `horizon install`, sin pasar por la red ni la firma.
+#[cfg(unix)]
+fn instalar_build_falsa(data: &Path, tag: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let builds = data.join("horizon/builds");
+    let dir = builds.join(tag);
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("horizon-client");
+    std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let meta = json!({
+        "tag": tag, "source": "import", "sha256": null, "installed_at": 1,
+        "info": {
+            "launch_api": "0.1.1", "horizon": tag, "minecraft": "26.3", "java_major": 25,
+            "client_options": [], "prepare_options": [],
+        },
+    });
+    std::fs::write(builds.join(format!("{tag}.json")), meta.to_string()).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn lanzar_por_edicion() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+
+    // Sin ninguna de la edición: not_found con la orden para crearla.
+    let vacio = shard(data, &["launch", "--edition", "horizon"]);
+    assert_eq!(vacio.code, 3, "{}", vacio.stderr);
+    assert_eq!(vacio.json["error"], "instance_not_found");
+    assert_eq!(
+        vacio.json["message"],
+        "No hay instancias de horizon. Crea una con `shard instance create <nombre> --edition horizon`."
+    );
+    // Sin instancia ni edición, clap pide la instancia.
+    let nada = shard(data, &["launch"]);
+    assert_eq!(nada.code, 2);
+
+    // Dos Bedrock: gana la jugada más recientemente; si ninguna se jugó, la más nueva.
+    for n in ["Vieja", "Nueva"] {
+        let r = shard(
+            data,
+            &[
+                "instance",
+                "create",
+                n,
+                "--edition",
+                "bedrock",
+                "--engine",
+                "bedrock_on_linux",
+            ],
+        );
+        assert_eq!(r.code, 0, "{}", r.stderr);
+    }
+    jugada(data, "vieja", 100);
+    jugada(data, "nueva", 50);
+    assert_eq!(elegida(data, &["--edition", "bedrock"]), "vieja");
+    jugada(data, "nueva", 200);
+    assert_eq!(elegida(data, &["--edition", "bedrock"]), "nueva");
+
+    // Con instancia y otra edición: choque.
+    let choque = shard(data, &["launch", "vieja", "--edition", "java", "--print"]);
+    assert_eq!(choque.code, 2, "{}", choque.stderr);
+    assert_eq!(choque.json["error"], "invalid_input");
+    // La instancia nombrada con su misma edición se abre sin más.
+    let igual = shard_con_motor(
+        data,
+        &["launch", "vieja", "--edition", "bedrock", "--print"],
+    );
+    assert_eq!(igual.code, 0, "{}", igual.stderr);
+}
+
+/// `launch --print` con un `bedrock-on-linux` falso en el PATH: la carpeta (`cwd`) de la
+/// instancia que abriría.
+fn elegida(data: &Path, flags: &[&str]) -> String {
+    let mut args = vec!["launch"];
+    args.extend_from_slice(flags);
+    args.push("--print");
+    let r = shard_con_motor(data, &args);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    Path::new(r.json["cwd"].as_str().expect("cwd"))
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Como `shard`, con un `bedrock-on-linux` en el PATH para que el motor esté "instalado".
+fn shard_con_motor(data: &Path, args: &[&str]) -> Run {
+    let bin = data.join("bin-falso");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("bedrock-on-linux");
+    std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    run(data, args, Some(&bin))
+}
 // --- Propiedades ---------------------------------------------------------------------------
 
 const SKILL_MD: &str = include_str!("../../skills/shard/SKILL.md");
