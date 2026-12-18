@@ -44,6 +44,8 @@ recurso:
 
 Sin `shard` en el PATH, pon la ruta completa en `command` (con el AppImage:
 `"command": "/ruta/a/Shard.AppImage", "args": ["--cli", "mcp"]`).
+El `Dockerfile` de la raíz empaqueta el mismo servidor con el binario de la
+release (`docker build -t shard-mcp .` y `docker run -i --rm -v shard-data:/data shard-mcp`).
 
 ## Compilar
 
