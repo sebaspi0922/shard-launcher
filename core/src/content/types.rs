@@ -25,6 +25,15 @@ impl Source {
         }
     }
 
+    /// Fuente por defecto para una instancia: el registro de Horizon en las de
+    /// Horizon (Modrinth no tiene sus mods), Modrinth en el resto.
+    pub fn default_for(loader: LoaderKind) -> Self {
+        match loader {
+            LoaderKind::Horizon => Source::Horizon,
+            _ => Source::Modrinth,
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "modrinth" => Some(Source::Modrinth),

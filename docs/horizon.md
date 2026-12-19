@@ -29,7 +29,7 @@ horizon/builds/<tag>/        la build entera (horizon-client, horizon-prepare, r
 horizon/builds/<tag>.json    origen (release o import), sha256 y la respuesta de --launch-api
 horizon/prepared/<tag>/      recursos que escribe horizon-prepare (~1 GB con los sonidos)
 horizon/server/<mc>.jar      jar del servidor para la primera preparación
-instances/<id>/game/         saves, options.txt, resourcepacks/, shaderpacks/, horizon-mods/, logs/
+instances/<id>/game/         saves, options.txt, resourcepacks/, shaderpacks/, horizon-mods/, horizon-mods.txt, logs/
 ```
 
 `horizon update` no borra la build anterior: GitHub solo tiene la nightly de
@@ -62,6 +62,92 @@ instancia Horizon jugada más recientemente. En el MCP, `create_instance` con
 `launch_instance` la abre. `engines status` y `engines install horizon` repiten
 `horizon builds` e `install` junto a los motores de Bedrock (MCP: `engines_status`,
 `install_engine`). El resto de órdenes, en [cli-json.md](cli-json.md#horizon).
+
+## Mods
+
+Shard instala mods, shaders, paquetes de recursos y datapacks del registro
+oficial de Horizon ([horizon-rust/horizon-mods](https://github.com/horizon-rust/horizon-mods)),
+sin el launcher de Horizon. Lee su `index.json`
+(`https://horizon-rust.github.io/horizon-mods/index.json`, schema 1; el ajuste
+`horizon_mods_index_url` de `settings.json` lo cambia) y lo guarda unos minutos
+en memoria, no en disco. Un schema mayor que 1 es un error: Shard no lo lee a
+medias. Código en `core/src/content/horizon.rs`.
+
+| `kind` del registro | Se instala en `instances/<id>/game/` |
+| --- | --- |
+| `mod` (`.hmod` de contenido o wasm) | `horizon-mods/<id>.hmod`, activo con `mod.<id>:true` en `horizon-mods.txt` |
+| `shader` (`.hshader`) y `shaderpack` (zip con `shaders/`) | `shaderpacks/` (se activa eligiéndolo, como los locales) |
+| `resourcepack` | `resourcepacks/` |
+| `datapack` | `saves/<mundo>/datapacks/` (con `--world`) |
+
+No se ofrecen: `native-mod` (se compila contra la build y corre con los permisos
+del jugador, sin sandbox), `modpack` (`.hpack`), los tipos que Shard no conoce, lo
+que el índice marca en `revoked` (el proyecto entero o un archivo) ni las
+versiones con `capabilities` distintas de `registries`, como el launcher oficial.
+
+**Compatibilidad.** La versión tiene que ser del Minecraft de la instancia
+(`game`, hoy `26.3`) y, en mods y `.hshader`, de una línea de la API de contenido
+que la build cargue: Shard guarda `content` de `horizon-client --launch-api` en
+`horizon/builds/<tag>.json`. Una build instalada antes de guardarlo, o que no lo
+declara, se toma como que carga solo la `0.2`: es la única que publica el
+registro hoy y lo prudente es no ofrecer otra a ciegas. Sin instancia
+(`content search --source horizon`) se usa esa misma línea.
+
+**Al instalar**, cada archivo:
+
+1. Solo se baja por https de un asset de una release de GitHub
+   (`https://github.com/<dueño>/<repo>/releases/download/<tag>/<archivo>`, lo
+   único que publica el registro; las redirecciones a `*.githubusercontent.com`
+   ya las permite la red del núcleo). Con un índice propio, también de su
+   mismo servidor. Un índice propio y sus archivos van por https; por http
+   solo en loopback (`localhost`, `127.0.0.1`, `::1`): sin TLS, el SHA-256 del
+   índice no protege nada.
+2. Se baja a un temporal oculto junto al destino, con el tamaño y el SHA-256 del
+   índice (el registro no pasa de 64 MiB por archivo).
+3. Si el proyecto tiene `key`, la firma minisign (`signature`) tiene que valer con
+   esa clave y ser con prehash (la de `minisign` desde la 0.8; la antigua se
+   rechaza, como en el launcher oficial). Si no tiene `key`, una versión firmada
+   no se ofrece (no hay con qué comprobarla) y una sin firmar se instala avisando
+   de que solo se comprobó el hash.
+4. Un `.hmod` tiene que traer un `horizon-mod.toml` con el mismo `id`, `version`
+   y `api` que el índice.
+5. Solo entonces se mueve a su sitio y se registra en `content.json` con
+   `"source": "horizon"`. Si algo falla no queda nada: ni el archivo, ni la
+   línea, ni la entrada.
+
+**Activar y desactivar.** Un `.hmod` no se renombra: activarlo escribe
+`mod.<id>:true` en `horizon-mods.txt` y desactivarlo quita esa línea (Horizon
+deja apagado todo mod sin ella). El `<id>` es, como en Horizon, el de su
+`horizon-mod.toml` (si no se puede leer, el nombre sin `.hmod`, si es un id
+válido). Las demás líneas (otros mods, teclas, límites) quedan tal cual.
+Quitarlo borra el archivo y su línea. `content list` muestra los `.hmod` de
+`horizon-mods/` como mods, también los que no instaló Shard (con
+`source: "unknown"`); la extensión distingue mayúsculas, como en Horizon.
+
+**Actualizar.** `content updates` ofrece, de lo instalado del registro, la
+versión más nueva que la instancia puede cargar (nunca una anterior a la
+instalada) y `--apply` la instala con las mismas comprobaciones, tras el backup
+de siempre. El nombre de un shader del registro lleva la versión: si el que se
+actualiza era el elegido, la elección pasa al archivo nuevo.
+
+**Pendiente.** No se aplican revocaciones a lo ya instalado (el launcher
+oficial apaga el mod y explica el motivo), no se rechaza una versión firmada con
+otra clave que la anterior, y no se verifica el sobre firmado `dist/registry.json`
+del launcher oficial: la confianza es https desde GitHub más el SHA-256 y la
+firma del autor.
+
+```
+shard content search <texto> --source horizon [--type mod|shader|resourcepack|datapack]
+shard content search <texto> --instance <inst Horizon>     # el registro por defecto
+shard content versions <proyecto> --source horizon [--instance <inst>]
+shard content install <inst Horizon> <proyecto>... [--version V] [--world W] [--dry-run]
+shard content list|enable|disable|remove|updates <inst Horizon> ...
+```
+
+En el MCP, `search_content` acepta `source: "modrinth" | "horizon"` y con una
+instancia Horizon busca en el registro por defecto; `install_content` con una
+instancia Horizon instala del registro. Formato JSON en
+[cli-json.md](cli-json.md#registro-de-mods-de-horizon).
 
 ## UI (Slint)
 

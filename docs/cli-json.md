@@ -150,7 +150,8 @@ por URL o con archivos que descargar, una build de Horizon sin instalar (o
 está en disco, una instancia sin mods, un `.mrpack` local sin archivos, una
 build ya instalada con su tag) salen bien. `version list`, `loader versions` y
 `content search|versions` leen una caché en disco y sin red usan la copia
-aunque esté vieja: dan `offline` solo si no hay copia. `content search --source
+aunque esté vieja: dan `offline` solo si no hay copia (con `--source horizon`
+no hay copia en disco: sin red, `offline`). `content search --source
 curseforge` (o `--edition bedrock`) sin clave guardada no llega a la red: falla antes con
 `curseforge_key_missing` o `secrets` (6). `servers ping` con `--offline` es
 `invalid_input` (2).
@@ -697,6 +698,41 @@ disco.
  "to": "nightly-2026-12-13-7ec3f5b", "updated": true}
 ```
 
+### Registro de mods de Horizon
+
+`content search|versions|install` aceptan `--source horizon` (además de
+`modrinth` y `curseforge`); con `--instance` de una instancia Horizon (o, en
+`install`, con una instancia Horizon) es la fuente por defecto. Qué se ofrece,
+dónde va cada tipo y qué se comprueba, en [horizon.md](horizon.md#mods).
+`content list|enable|disable|remove|updates` funcionan igual con los `.hmod`.
+
+- `content search`: la misma página que con Modrinth; `source: "horizon"`, `id` y
+  `slug` son el id del registro, `follows` son sus estrellas en GitHub. Con una
+  instancia Horizon solo sale lo que su build carga.
+- `content versions`: `id` y `version_number` son el número de versión, `loaders`
+  es `["horizon"]` y cada archivo trae `sha256` (y `sha1: null`).
+- `content install`: el mismo `InstallOutcome`; `file` de un mod es `<id>.hmod`
+  (en `horizon-mods/`), sin dependencias. `warnings` dice qué proyectos no firma
+  su autor.
+- `content list`: los `.hmod` son `kind: "mod"`, `source: "horizon"` si los
+  instaló Shard, y `enabled` es lo que dice `horizon-mods.txt`.
+
+Errores: `invalid_input` (2) para un proyecto que no está en el registro, que no
+se ofrece (mod nativo, modpack, revocado, otra API o capacidades de más), una
+instancia que no es Horizon, un `horizon-mod.toml` que no coincide con el índice o
+un índice de schema mayor que 1; `version_not_found` (3) para una `--version` que
+el registro no tiene; `hash_mismatch` si el archivo no es el del índice y
+`signature_invalid` si su firma no vale. En ningún caso queda nada instalado.
+
+```json
+{"instance_id": "rust-ms", "dry_run": false,
+ "installed": [{"kind": "mod", "project_id": "additional_lights",
+   "project_name": "Additional Lights", "version_id": "3.1.4", "version_number": "3.1.4",
+   "file": "additional_lights.hmod", "dependency": false, "already_present": false}],
+ "skipped": [],
+ "warnings": ["additional_lights: its author does not sign it; only the registry's SHA-256 was checked"]}
+```
+
 ### `launch <inst> --print` con Horizon
 
 `program` es `horizon-client` (`java` lleva lo mismo por compatibilidad) y
@@ -800,14 +836,14 @@ resto del CLI. Configuración típica de un cliente:
 | `list_instances` | instancias, cada una con su `edition`; con `edition`, solo las de esa edición | solo lectura |
 | `instance_details` | ajustes, contenido y backups de una instancia. En Bedrock, `content` son los packs, mundos y plantillas del motor (lo que da `content list`); si no se pueden leer, `content` vacío y el error en `content_error` | solo lectura |
 | `diagnose` | doctor + último crash report + final de `latest.log`; si una bisección quedó a medias, primero la deshace | destructiva |
-| `search_content` | busca en Modrinth por versión y loader (o los de una instancia); con `edition: "bedrock"` o una instancia Bedrock, add-ons, texturas o mundos en CurseForge | solo lectura, red |
+| `search_content` | busca en Modrinth por versión y loader (o los de una instancia); `source: "horizon"` busca en el registro de mods de Horizon, la fuente por defecto con una instancia Horizon; con `edition: "bedrock"` o una instancia Bedrock, add-ons, texturas o mundos en CurseForge | solo lectura, red |
 | `check_updates` | actualizaciones disponibles | solo lectura, red |
 | `create_instance` | crea una instancia vacía (valida la versión). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) y `build` (Bedrock, Horizon); `bedrock` sigue valiendo como alias de `edition: "bedrock"` con ese motor, pero ya no sale en el esquema. Con `horizon` descarga la build si falta y añade `build` al resultado | escribe, no destructiva |
 | `launch_instance` | abre el juego (`instance` o `edition`: la jugada más recientemente); no espera a que se cierre y devuelve la ficha de `launch --detach`; si una bisección quedó a medias, primero la deshace | destructiva |
 | `engines_status` | motores de Bedrock y builds de Horizon, con su `edition`; con `edition`, solo los de esa edición; con `engine` (un motor de Bedrock), las versiones que deja elegir (lo que daba `bedrock_engines`) | solo lectura, red con `engine` |
 | `install_engine` | descarga y comprueba un motor (`engine`, `build`, `dry_run`) | escribe, no destructiva, red |
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
-| `install_content` | instala proyectos y dependencias (`dry_run`); con una instancia Bedrock, proyectos de CurseForge (`world` los activa en ese mundo) | backup antes (no en Bedrock), destructiva |
+| `install_content` | instala proyectos y dependencias (`dry_run`); en una instancia Horizon, del registro de Horizon; con una instancia Bedrock, proyectos de CurseForge (`world` los activa en ese mundo) | backup antes (no en Bedrock), destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
 | `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock) | escribe; destructiva porque en Bedrock reemplaza un pack con el mismo uuid |
 | `set_content_enabled` | activa o desactiva un archivo (Bedrock: un pack en el mundo `world`) | backup antes si cambia algo (no en Bedrock), destructiva |
