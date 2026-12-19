@@ -4,7 +4,7 @@
 //!
 //! `InstanceDetail` corre en el hilo de la UI y copia el estado a
 //! `InstanceState`. Cada pestaña tiene su propio controlador (módulos
-//! `inst_content`, `worlds`, `screenshots`, `backups`, `console`,
+//! `inst_content`, `worlds`, `friends`, `screenshots`, `backups`, `console`,
 //! `inst_settings`) que se entera de qué se muestra con [`InstanceDetail::on`].
 //! El trabajo con el núcleo lo hace un [`InstanceActions`] ([`CoreInstance`]
 //! en la app, `fixtures::Recorder` en los tests) que entrega los resultados
@@ -238,16 +238,18 @@ impl InstanceDetail {
                 ui.global::<InstanceState>().set_bedrock_worlds("".into());
             }
         }
-        // Bedrock solo tiene Registros y Ajustes.
-        let bedrock = self
+        // Bedrock solo tiene Registros y Ajustes; Amigos, solo donde e4mc puede ir.
+        let loader = self
             .ctl
             .model
             .borrow()
             .by_id(id)
-            .is_some_and(|r| r.loader == "bedrock");
+            .map(|r| r.loader.clone())
+            .unwrap_or_default();
         let tab = match tab {
             Some(InstanceTab::Logs) => Some(InstanceTab::Logs),
-            _ if bedrock => None,
+            _ if loader == "bedrock" => None,
+            Some(InstanceTab::Friends) if !crate::friends::available(&loader) => None,
             t => t,
         };
         self.tab.set(tab.unwrap_or(InstanceTab::Settings));
@@ -398,6 +400,7 @@ impl InstanceDetail {
         match self.ctl.instance_item(&id) {
             Some(item) => {
                 st.set_found(true);
+                st.set_friends(crate::friends::available(&item.loader));
                 st.set_item(item);
                 st.set_failure(self.ctl.launch_failure(&id));
             }
@@ -423,6 +426,7 @@ pub fn tab_name(tab: InstanceTab) -> &'static str {
     match tab {
         InstanceTab::Content => "contenido",
         InstanceTab::Worlds => "mundos",
+        InstanceTab::Friends => "amigos",
         InstanceTab::Screenshots => "capturas",
         InstanceTab::Backups => "copias",
         InstanceTab::Logs => "registros",

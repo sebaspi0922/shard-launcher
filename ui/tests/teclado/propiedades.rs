@@ -18,10 +18,12 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
 use shard_ui::backups::Backups;
+use shard_ui::friends::{Check, Friends};
 use shard_ui::inst_content::InstContent;
 use shard_ui::worlds::Worlds;
 use shard_ui::{
-    BackupsState, InstContentState, ModpackPhase, Notices, ScreenshotsState, WorldsState,
+    BackupsState, FriendsState, InstContentState, ModpackPhase, Notices, ScreenshotsState,
+    WorldsState,
 };
 use slint::platform::{Key, WindowEvent};
 
@@ -397,13 +399,14 @@ enum Vista {
     Papelera,
     PestanaContenido,
     PestanaMundos,
+    PestanaAmigos,
     PestanaCapturas,
     PestanaCopias,
     PestanaRegistros,
     PestanaAjustes,
 }
 
-const VISTAS: [Vista; 15] = [
+const VISTAS: [Vista; 16] = [
     Vista::Inicio,
     Vista::Instancias,
     Vista::InstanciasFilas,
@@ -415,6 +418,7 @@ const VISTAS: [Vista; 15] = [
     Vista::Papelera,
     Vista::PestanaContenido,
     Vista::PestanaMundos,
+    Vista::PestanaAmigos,
     Vista::PestanaCapturas,
     Vista::PestanaCopias,
     Vista::PestanaRegistros,
@@ -510,6 +514,14 @@ fn montar_con_alto(vista: Vista, datos: bool, alto: f32) -> Escena {
                 w.listed(id, Ok(fixtures::worlds::sample_worlds()));
             }
             vivos.push(w);
+        }
+        Vista::PestanaAmigos => {
+            let f = Friends::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+            abrir(InstanceTab::Friends);
+            if datos {
+                f.checked(id, Ok(Check::Missing));
+            }
+            vivos.push(f);
         }
         Vista::PestanaCapturas => abrir(InstanceTab::Screenshots),
         Vista::PestanaCopias => {
@@ -829,6 +841,19 @@ fn capas() -> Vec<Capa> {
             },
             |a| a.ui.global::<WorldsState>().get_remove_pack() != "",
         ),
+        c(
+            "menú «Más» de Amigos",
+            |a| a.ui.global::<FriendsState>().set_menu_open(true),
+            |a| a.ui.global::<FriendsState>().get_menu_open(),
+        ),
+        Capa {
+            tipo: Tipo::Acepta,
+            ..c(
+                "aviso antes de instalar e4mc",
+                |a| a.ui.global::<FriendsState>().set_confirm_open(true),
+                |a| a.ui.global::<FriendsState>().get_confirm_open(),
+            )
+        },
         borrar(
             "borrar captura",
             |a| a.ui.global::<ScreenshotsState>().set_confirm_delete(true),

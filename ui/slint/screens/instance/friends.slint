@@ -1,0 +1,229 @@
+// Pestaña Amigos del detalle de instancia (docs/jugar-con-amigos.md, «Java
+// con e4mc»): preparar la instancia con e4mc y, con el juego abierto, el link
+// que da e4mc al abrir el mundo a LAN con «Copiar invitación». Un solo botón
+// relleno por estado. El servidor propio llega en otro PR: aquí no sale.
+//
+// Rust (`friends::Friends`) rellena `FriendsState` y atiende sus callbacks.
+// El menú «Más» y la confirmación van en `FriendsLayer`, encima de la ventana.
+
+import { Palette, Type } from "../../theme.slint";
+import { Icons } from "../../icons.slint";
+import { Txt, Para, Spinner } from "../../components/base.slint";
+import { FilledButton, OutlinedIconButton, TextButton } from "../../components/buttons.slint";
+import { FormDialog, DialogActions } from "../../components/feedback.slint";
+import { MenuPanel, MenuEntry } from "../../components/menu.slint";
+import { ModalScope } from "../../components/modal.slint";
+
+// Estados de la tabla «Java con e4mc».
+export enum FriendsView {
+    // Todavía no se sabe si e4mc está.
+    loading,
+    // Loader con mods sin e4mc (o desactivado).
+    setup,
+    // Vanilla: preparar pasa la instancia a Fabric.
+    vanilla,
+    // e4mc no tiene build para este loader y esta versión.
+    unsupported,
+    // e4mc listo y el juego cerrado.
+    ready,
+    // Juego abierto, todavía sin link.
+    waiting,
+    // e4mc dio el link.
+    link,
+}
+
+export global FriendsState {
+    in property <FriendsView> view;
+    // e4mc instalado y activo: el menú ofrece quitarlo.
+    in property <bool> enabled;
+    // Instalando o quitando e4mc.
+    in property <bool> busy;
+    // El juego está abierto o abriéndose: no se prepara la instancia.
+    in property <bool> game-open;
+    // «Jugar» en curso (preparando o descargando).
+    in property <bool> launching;
+    // Loader y versión sin build de e4mc («Forge 1.21.1»).
+    in property <string> version;
+    // Dominio que se comparte (`palabra-palabra.cl.e4mc.link`).
+    in property <string> domain;
+    in-out property <bool> confirm-open;
+    in-out property <bool> menu-open;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    // Confirmado «Preparar para amigos».
+    callback setup;
+    callback play;
+    callback copy;
+    // «Desactivar e4mc»: no lo borra.
+    callback turn-off;
+    // «Qué es e4mc»: abre https://e4mc.link.
+    callback about;
+}
+
+export component FriendsTab inherits Rectangle {
+    in property <string> instance-id;
+    property <FriendsView> view: FriendsState.view;
+    property <bool> prepare: view == FriendsView.setup || view == FriendsView.vanilla;
+    property <string> lead: view == FriendsView.link ? FriendsState.domain
+        : view == FriendsView.unsupported ? @tr("friendsUnsupported", FriendsState.version)
+        : view == FriendsView.ready ? @tr("friendsReadyTitle")
+        : view == FriendsView.waiting ? @tr("friendsWaitingTitle")
+        : @tr("friendsIntroTitle");
+    property <string> body: root.prepare ? @tr("friendsIntroBody")
+        : view == FriendsView.ready ? @tr("friendsReadyBody")
+        : view == FriendsView.waiting ? @tr("friendsWaitingBody")
+        : view == FriendsView.link ? @tr("friendsLinkBody")
+        : view == FriendsView.unsupported ? @tr("friendsUnsupportedBody")
+        : "";
+    accessible-role: groupbox;
+    accessible-label: @tr("tabFriends");
+    accessible-id: "friends";
+    if root.view == FriendsView.loading: Spinner { accessible-id: "friends-loading"; }
+    if root.view != FriendsView.loading: VerticalLayout {
+        x: 0;
+        y: 0;
+        width: min(600px, root.width);
+        height: self.preferred-height;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 12px;
+            padding-top: 4px;
+            padding-bottom: 8px;
+            if root.view == FriendsView.waiting: Spinner {
+                size: 18px;
+                stroke: 2px;
+                y: (parent.height - self.height) / 2;
+            }
+            // El link en monoespaciada y grande: es lo que se dicta o se pega.
+            if root.view == FriendsView.link: Txt {
+                text: root.lead;
+                style: { size: 22px, weight: 500, line-height: 1.3, letter-spacing: 0 };
+                family: "JetBrains Mono";
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+                accessible-id: "friends-domain";
+            }
+            if root.view != FriendsView.link: Txt {
+                text: root.lead;
+                style: Type.title-large;
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+                accessible-id: "friends-lead";
+            }
+        }
+        if root.body != "": Para {
+            text: root.body;
+            style: Type.body-large;
+            accessible-id: "friends-body";
+        }
+        if root.prepare && FriendsState.game-open: VerticalLayout {
+            padding-top: 8px;
+            Txt {
+                text: @tr("closeGameFirst");
+                style: Type.body-small;
+                color: Palette.text-muted;
+                accessible-id: "friends-close-game";
+            }
+        }
+        // La acción del estado y, a su lado, «Más».
+        HorizontalLayout {
+            alignment: start;
+            padding-top: 20px;
+            spacing: 8px;
+            if root.prepare: FilledButton {
+                text: @tr("friendsSetup");
+                icon: Icons.group;
+                enabled: !FriendsState.game-open && !FriendsState.busy;
+                busy: FriendsState.busy;
+                accessible-id: "friends-action";
+                clicked => { FriendsState.confirm-open = true; }
+            }
+            if root.view == FriendsView.ready: FilledButton {
+                text: @tr("play");
+                icon: Icons.play-arrow;
+                enabled: !FriendsState.launching;
+                busy: FriendsState.launching;
+                accessible-id: "friends-action";
+                clicked => { FriendsState.play(); }
+            }
+            if root.view == FriendsView.link: FilledButton {
+                text: @tr("friendsCopy");
+                icon: Icons.content-copy;
+                accessible-id: "friends-action";
+                clicked => { FriendsState.copy(); }
+            }
+            OutlinedIconButton {
+                icon: Icons.more-horiz;
+                tooltip: @tr("friendsMore");
+                accessible-id: "friends-more";
+                clicked => {
+                    FriendsState.menu-x = self.absolute-position.x + 4px;
+                    FriendsState.menu-y = self.absolute-position.y + self.height;
+                    FriendsState.menu-open = true;
+                }
+            }
+        }
+    }
+}
+
+// Menú «Más» y confirmación antes de instalar, por encima de toda la ventana.
+export component FriendsLayer inherits Rectangle {
+    property <bool> vanilla: FriendsState.view == FriendsView.vanilla;
+    if FriendsState.menu-open: ModalScope {
+        dismissed => { FriendsState.menu-open = false; }
+        TouchArea { clicked => { FriendsState.menu-open = false; } }
+        // Menús aparte: el orden de ↑/↓ sale del orden de creación y una entrada
+        // condicional lo rompe (ver `InstanceLayer`).
+        if FriendsState.enabled: MenuPanel {
+            x: FriendsState.menu-x;
+            y: FriendsState.menu-y + 4px;
+            accessible-id: "friends-menu";
+            MenuEntry {
+                icon: Icons.link-off;
+                text: @tr("friendsTurnOff");
+                activated => { FriendsState.menu-open = false; FriendsState.turn-off(); }
+            }
+            MenuEntry {
+                icon: Icons.open-in-new;
+                text: @tr("friendsAbout");
+                activated => { FriendsState.menu-open = false; FriendsState.about(); }
+            }
+        }
+        if !FriendsState.enabled: MenuPanel {
+            x: FriendsState.menu-x;
+            y: FriendsState.menu-y + 4px;
+            accessible-id: "friends-menu";
+            MenuEntry {
+                icon: Icons.open-in-new;
+                text: @tr("friendsAbout");
+                activated => { FriendsState.menu-open = false; FriendsState.about(); }
+            }
+        }
+    }
+    // El aviso de privacidad va una vez, antes de instalar; en Vanilla, con el
+    // cambio a Fabric delante. Intro acepta, como en `ConfirmDialog`.
+    if FriendsState.confirm-open: FormDialog {
+        title: @tr("friendsConfirmTitle");
+        panel-width: 420px;
+        enter-accepts: true;
+        accessible-id: "friends-confirm";
+        dismissed => { FriendsState.confirm-open = false; }
+        enter => { root.accept(); }
+        VerticalLayout {
+            spacing: 12px;
+            if root.vanilla: Para { text: @tr("friendsVanillaBody"); color: Palette.text; }
+            Para { text: @tr("friendsPrivacy"); color: Palette.text; }
+        }
+        DialogActions {
+            TextButton { text: @tr("cancel"); height: 48px; clicked => { FriendsState.confirm-open = false; } }
+            FilledButton {
+                text: root.vanilla ? @tr("friendsSwitchInstall") : @tr("friendsInstall");
+                clicked => { root.accept(); }
+            }
+        }
+    }
+    function accept() {
+        FriendsState.confirm-open = false;
+        FriendsState.setup();
+    }
+}

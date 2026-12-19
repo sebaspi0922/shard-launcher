@@ -162,6 +162,8 @@ fn rail_y_pestanas() {
     settle();
     tab_hasta(ui, 40, |f| f.id == "tab").expect("pestaña del detalle");
     assert_eq!(nombre_foco(ui), "Mundos");
+    mover(Key::RightArrow, "Amigos");
+    assert_eq!(ui.global::<InstanceState>().get_tab(), InstanceTab::Friends);
     mover(Key::RightArrow, "Capturas");
     assert_eq!(
         ui.global::<InstanceState>().get_tab(),
@@ -428,6 +430,72 @@ fn aspecto_con_teclado() {
         "Intro elige la muestra"
     );
     assert_eq!(anillos(&a.ui), 1);
+}
+
+/// Pestaña Amigos solo con teclado: Tab llega a «Preparar para amigos» y a
+/// «Más opciones de e4mc», Intro abre el aviso y lo acepta, Espacio abre el
+/// menú, ↓ recorre sus entradas y Esc lo cierra; con el link, Intro copia.
+fn amigos_con_teclado() {
+    use shard_ui::friends::{Check, Friends};
+    use shard_ui::{FriendsState, FriendsView};
+
+    let a = app(Route::Instances);
+    let ui = &a.ui;
+    let id = "survival-amigos";
+    let friends = Friends::new(ui, &a.detail, Box::new(a.rec.clone()));
+    a.detail.open(id, Some(InstanceTab::Friends));
+    a.detail
+        .loaded(id, Ok(fixtures::detail::sample_detail(id).unwrap()));
+    friends.checked(id, Ok(Check::Missing));
+    settle();
+    let st = ui.global::<FriendsState>();
+    assert_eq!(st.get_view(), FriendsView::Setup);
+    assert_tab_sin_paradas_invisibles(ui, "Amigos");
+    tab_hasta(ui, 40, |f| f.etiqueta == "Preparar para amigos").expect("Preparar para amigos");
+    assert_eq!(anillos(ui), 1);
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Más opciones de e4mc");
+    teclado::shift_tab(ui);
+    assert_eq!(nombre_foco(ui), "Preparar para amigos");
+    a.rec.take();
+    teclado::enter(ui);
+    settle();
+    assert!(st.get_confirm_open(), "Intro abre el aviso");
+    teclado::enter(ui);
+    settle();
+    assert!(!st.get_confirm_open(), "Intro lo acepta");
+    assert!(
+        a.rec
+            .take()
+            .iter()
+            .any(|p| p.starts_with(&format!("lan-setup {id} "))),
+        "instala"
+    );
+    friends.set_up(id, Ok(Check::Enabled));
+    settle();
+    tab_hasta(ui, 40, |f| f.etiqueta == "Más opciones de e4mc").expect("Más");
+    teclado::espacio(ui);
+    settle();
+    assert!(st.get_menu_open(), "Espacio abre el menú");
+    teclado::tab(ui);
+    assert_eq!(nombre_foco(ui), "Desactivar e4mc");
+    teclado::abajo(ui, &[]);
+    assert_eq!(nombre_foco(ui), "Qué es e4mc");
+    teclado::esc(ui);
+    settle();
+    assert!(!st.get_menu_open(), "Esc cierra el menú");
+    a.ctl.set_phase(id, shard_ui::instances::Phase::Running);
+    a.ctl.on_event(&lcore::events::Event::LanLink {
+        game_id: 1,
+        instance_id: id.into(),
+        domain: "tierra-roja.sa.e4mc.link".into(),
+    });
+    settle();
+    tab_hasta(ui, 40, |f| f.etiqueta == "Copiar invitación").expect("Copiar invitación");
+    a.rec.take();
+    teclado::enter(ui);
+    settle();
+    assert_eq!(a.rec.take(), ["copy tierra-roja.sa.e4mc.link"]);
 }
 
 /// Pulsa Tab hasta que el foco cumpla `pred` (o `max` veces).
@@ -1313,6 +1381,7 @@ fn recorridos_con_tab() {
     registros_sin_paradas_invisibles();
     acciones_de_avisos_skins_registros_y_aspecto();
     aspecto_con_teclado();
+    amigos_con_teclado();
     cerrar_shard();
     ajustes_interruptor();
     deshabilitado_con_foco();
