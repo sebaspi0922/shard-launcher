@@ -645,9 +645,9 @@ impl shard_ui::skins::SkinActions for NoCore {
     fn load_texture(&self, _: &str) {}
     fn pick_file(&self, _: &str) {}
     fn load_local(&self, _: &str) {}
-    fn apply(&self, _: &str, _: &shard_ui::skins::Apply) {}
-    fn reset(&self, _: &str) {}
-    fn cape(&self, _: &str, _: Option<&str>) {}
+    fn apply(&self, _: &str, _: &shard_ui::skins::Apply, _: u64) {}
+    fn reset(&self, _: &str, _: u64) {}
+    fn cape(&self, _: &str, _: Option<&str>, _: u64) {}
 }
 
 impl shard_ui::content::ContentActions for NoCore {

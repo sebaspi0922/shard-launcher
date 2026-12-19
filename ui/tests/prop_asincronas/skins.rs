@@ -83,6 +83,7 @@ enum Pending {
     /// Aplicar o restablecer (`cape == false`) o poner capa, de una visita a la cuenta.
     Write {
         account: String,
+        turn: u64,
         visit: u64,
         cape: bool,
         reset: bool,
@@ -128,27 +129,30 @@ pub fn respuestas_viejas() {
                             seq,
                         });
                     }
-                    Req::Apply { account } => {
+                    Req::Apply { account, turn } => {
                         pending.push(Pending::Write {
                             account,
+                            turn,
                             visit,
                             cape: false,
                             reset: false,
                         });
                         writes.push((false, false));
                     }
-                    Req::Reset { account } => {
+                    Req::Reset { account, turn } => {
                         pending.push(Pending::Write {
                             account,
+                            turn,
                             visit,
                             cape: false,
                             reset: true,
                         });
                         writes.push((false, true));
                     }
-                    Req::Cape { account, .. } => {
+                    Req::Cape { account, turn, .. } => {
                         pending.push(Pending::Write {
                             account,
+                            turn,
                             visit,
                             cape: true,
                             reset: false,
@@ -235,23 +239,19 @@ pub fn respuestas_viejas() {
                         }
                         Pending::Write {
                             account,
+                            turn,
                             visit: v,
                             cape,
                             reset,
                         } => {
-                            // Un resultado de una visita anterior a la misma cuenta
-                            // no se entrega: hoy `changed`/`cape_done` lo tomarían por
-                            // el de la visita actual y apagarían «ocupado» con otra
-                            // aplicación en vuelo (fallo aparte, anotado en #235).
-                            if account == ids[active] && v != visit {
-                                continue;
-                            }
                             if cape {
-                                a.skins.cape_done(&account, result);
+                                a.skins.cape_done(&account, turn, result);
                             } else {
-                                a.skins.changed(&account, reset, result);
+                                a.skins.changed(&account, turn, reset, result);
                             }
-                            if account == ids[active] {
+                            // Solo vale el de la visita actual a la cuenta: el de una
+                            // visita anterior no apaga «ocupado» ni pisa el perfil (#235).
+                            if account == ids[active] && v == visit {
                                 if cape {
                                     cape_busy = false;
                                 } else {
@@ -317,8 +317,23 @@ pub fn respuestas_viejas() {
         Op::Deliver(0, true),
         Op::Retry,
     ];
-    if let Err(e) = caso(b007.clone()) {
-        panic!("{e}\nentrada: {b007:#?}");
+    // #235: A → B → A con una escritura en vuelo de la primera visita y otra
+    // de la segunda; la primera llega después.
+    let visita_vieja = |escribir: Op| {
+        vec![
+            Op::Deliver(0, true),
+            escribir.clone(),
+            Op::Switch(1),
+            Op::Switch(0),
+            Op::Deliver(2, true),
+            escribir,
+            Op::Deliver(0, true),
+        ]
+    };
+    for fijo in [b007, visita_vieja(Op::Apply), visita_vieja(Op::Cape(1))] {
+        if let Err(e) = caso(fijo.clone()) {
+            panic!("{e}\nentrada: {fijo:#?}");
+        }
     }
     comun::run(300, ops(), caso);
 }
@@ -534,7 +549,10 @@ pub fn huella_del_visor() {
                     Some(solid(20 + v as u32, 64, 32)),
                 ),
                 ViewOp::Slim(b) => st.invoke_slim_changed(b),
-                ViewOp::ActiveCape(sel) => a.skins.cape_done("a1", Ok(with_active(sel))),
+                ViewOp::ActiveCape(sel) => {
+                    a.skins
+                        .cape_done("a1", a.skins.cape_turn(), Ok(with_active(sel)))
+                }
                 ViewOp::Preview(v) => {
                     st.invoke_source_changed(false);
                     a.skins.file_picked(Some("/tmp/skin.png".into()));

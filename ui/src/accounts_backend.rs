@@ -230,7 +230,7 @@ impl SkinActions for CoreSkins {
         });
     }
 
-    fn apply(&self, account: &str, what: &Apply) {
+    fn apply(&self, account: &str, what: &Apply, turn: u64) {
         let (core, lang, account, what) = (
             self.backend.core.clone(),
             self.lang.clone(),
@@ -251,11 +251,11 @@ impl SkinActions for CoreSkins {
             let r = r
                 .map(|p| Profile::from_core(&p))
                 .map_err(|e| fail(&lang, &e));
-            skins::post(move |s| s.changed(&account, false, r));
+            skins::post(move |s| s.changed(&account, turn, false, r));
         });
     }
 
-    fn reset(&self, account: &str) {
+    fn reset(&self, account: &str, turn: u64) {
         let (core, lang, account) = (
             self.backend.core.clone(),
             self.lang.clone(),
@@ -267,11 +267,11 @@ impl SkinActions for CoreSkins {
                 .await
                 .map(|p| Profile::from_core(&p))
                 .map_err(|e| fail(&lang, &e));
-            skins::post(move |s| s.changed(&account, true, r));
+            skins::post(move |s| s.changed(&account, turn, true, r));
         });
     }
 
-    fn cape(&self, account: &str, id: Option<&str>) {
+    fn cape(&self, account: &str, id: Option<&str>, turn: u64) {
         let (core, lang, account, id) = (
             self.backend.core.clone(),
             self.lang.clone(),
@@ -286,7 +286,7 @@ impl SkinActions for CoreSkins {
             let r = r
                 .map(|p| Profile::from_core(&p))
                 .map_err(|e| fail(&lang, &e));
-            skins::post(move |s| s.cape_done(&account, r));
+            skins::post(move |s| s.cape_done(&account, turn, r));
         });
     }
 }

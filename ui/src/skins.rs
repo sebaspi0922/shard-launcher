@@ -138,6 +138,14 @@ pub struct Model {
     pub busy: bool,
     /// Capa que se está aplicando (`""` = quitar capa).
     pub cape_busy: Option<String>,
+    /// Último turno repartido a una escritura (skin o capa).
+    pub write_seq: u64,
+    /// Turno de la aplicación o restablecimiento en vuelo (0 = ninguno). Solo
+    /// su resultado apaga `busy` y cambia el perfil: el de otra visita a la
+    /// cuenta o el de una escritura que ya no está en vuelo se descarta.
+    pub apply_turn: u64,
+    /// Lo mismo para la capa en vuelo (`cape_busy`).
+    pub cape_turn: u64,
     /// Sube con cada textura que llega (para la huella del visor).
     pub tex_seq: u64,
     /// Turno de la última lectura del perfil pedida. Un resultado de
@@ -146,6 +154,22 @@ pub struct Model {
 }
 
 impl Model {
+    /// Marca una aplicación o restablecimiento en vuelo y devuelve su turno.
+    fn start_apply(&mut self) -> u64 {
+        self.busy = true;
+        self.write_seq += 1;
+        self.apply_turn = self.write_seq;
+        self.apply_turn
+    }
+
+    /// Marca la capa `id` en vuelo y devuelve su turno.
+    fn start_cape(&mut self, id: &str) -> u64 {
+        self.cape_busy = Some(id.to_owned());
+        self.write_seq += 1;
+        self.cape_turn = self.write_seq;
+        self.cape_turn
+    }
+
     pub fn profile(&self) -> Option<&Profile> {
         match &self.profile {
             ProfileLoad::Ready(p) => Some(p),
@@ -248,11 +272,12 @@ pub trait SkinActions {
     fn pick_file(&self, filter_label: &str);
     /// → [`Skins::local_loaded`].
     fn load_local(&self, path: &str);
-    /// Subir, URL, restablecer o capa → [`Skins::changed`].
-    fn apply(&self, account: &str, what: &Apply);
-    fn reset(&self, account: &str);
-    /// `None` = sin capa → [`Skins::cape_done`].
-    fn cape(&self, account: &str, id: Option<&str>);
+    /// Subir, URL o cambiar el modelo → [`Skins::changed`] con el mismo `turn`.
+    fn apply(&self, account: &str, what: &Apply, turn: u64);
+    /// Restablecer → [`Skins::changed`] con el mismo `turn`.
+    fn reset(&self, account: &str, turn: u64);
+    /// `None` = sin capa → [`Skins::cape_done`] con el mismo `turn`.
+    fn cape(&self, account: &str, id: Option<&str>, turn: u64);
 }
 
 thread_local! {
@@ -411,9 +436,9 @@ impl Skins {
             if let Some(s) = weak.upgrade()
                 && let Some(id) = s.account_id()
             {
-                s.model.borrow_mut().busy = true;
+                let turn = s.model.borrow_mut().start_apply();
                 s.refresh();
-                s.actions.reset(&id);
+                s.actions.reset(&id, turn);
             }
         });
         let weak = Rc::downgrade(&me);
@@ -463,9 +488,12 @@ impl Skins {
                 m.url.clear();
                 m.slim = None;
                 m.from_url = false;
-                // Lo que estaba en marcha era de la otra cuenta.
+                // Lo que estaba en marcha era de la otra cuenta: su resultado
+                // ya no vale ni al volver a esta (otra visita).
                 m.busy = false;
                 m.cape_busy = None;
+                m.apply_turn = 0;
+                m.cape_turn = 0;
             }
             changed
         };
@@ -572,24 +600,41 @@ impl Skins {
                 .shell
                 .toast(&i18n::text(&self.lang(), "skinsInvalidPng"), true),
             what => {
-                self.model.borrow_mut().busy = true;
+                let turn = self.model.borrow_mut().start_apply();
                 self.refresh();
-                self.actions.apply(&id, &what);
+                self.actions.apply(&id, &what, turn);
             }
         }
     }
 
+    /// Turno de la aplicación o restablecimiento en vuelo (tests y escenas).
+    pub fn apply_turn(&self) -> u64 {
+        self.model.borrow().apply_turn
+    }
+
+    /// Turno de la capa en vuelo (tests y escenas).
+    pub fn cape_turn(&self) -> u64 {
+        self.model.borrow().cape_turn
+    }
+
     /// Resultado de aplicar o restablecer la skin en `account`. Si entretanto
-    /// se cambió de cuenta, no es de esta pantalla: se descarta.
-    pub fn changed(&self, account: &str, reset: bool, r: Result<Profile, Failure>) {
-        if self.account_id().as_deref() != Some(account) {
+    /// se cambió de cuenta (también si se volvió a ella), no es de esta
+    /// pantalla: `turn` ya no es el de la escritura en vuelo y se descarta.
+    /// Efecto aceptado: la escritura de esa visita sí llegó al servidor, pero su
+    /// perfil (o su error) no se muestra; la siguiente lectura del perfil lo trae.
+    pub fn changed(&self, account: &str, turn: u64, reset: bool, r: Result<Profile, Failure>) {
+        if self.account_id().as_deref() != Some(account) || turn != self.apply_turn() {
             return;
         }
         if r.is_ok() {
             // Este perfil es más nuevo que cualquier lectura en curso.
             self.model.borrow_mut().profile_seq += 1;
         }
-        self.model.borrow_mut().busy = false;
+        {
+            let mut m = self.model.borrow_mut();
+            m.busy = false;
+            m.apply_turn = 0;
+        }
         match r {
             Ok(p) => {
                 if !reset {
@@ -625,26 +670,33 @@ impl Skins {
         let Some(account) = self.account_id() else {
             return;
         };
-        {
+        let turn = {
             let mut m = self.model.borrow_mut();
             if m.cape_busy.is_some() {
                 return;
             }
-            m.cape_busy = Some(id.to_owned());
-        }
+            m.start_cape(id)
+        };
         self.refresh();
-        self.actions.cape(&account, (!id.is_empty()).then_some(id));
+        self.actions
+            .cape(&account, (!id.is_empty()).then_some(id), turn);
     }
 
-    pub fn cape_done(&self, account: &str, r: Result<Profile, Failure>) {
-        if self.account_id().as_deref() != Some(account) {
+    /// Resultado de poner o quitar la capa en `account`; como [`Self::changed`],
+    /// solo vale el de la capa en vuelo (`turn`).
+    pub fn cape_done(&self, account: &str, turn: u64, r: Result<Profile, Failure>) {
+        if self.account_id().as_deref() != Some(account) || turn != self.cape_turn() {
             return;
         }
         if r.is_ok() {
             // Este perfil es más nuevo que cualquier lectura en curso.
             self.model.borrow_mut().profile_seq += 1;
         }
-        self.model.borrow_mut().cape_busy = None;
+        {
+            let mut m = self.model.borrow_mut();
+            m.cape_busy = None;
+            m.cape_turn = 0;
+        }
         match r {
             Ok(p) => self.use_profile(p),
             Err(f) => {
