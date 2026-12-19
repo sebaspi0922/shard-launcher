@@ -23,7 +23,7 @@ use crate::doctor::{ModFile, list_mods, read_jars};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::install::next_task_id;
-use crate::instance::{Instance, LoaderKind};
+use crate::instance::Instance;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -1095,14 +1095,6 @@ impl Content {
             new_disk,
             renamed,
         } = check_update(self, &game_dir, update).await?;
-        // Horizon elige su shader por nombre de archivo en horizon-graphics.txt:
-        // si se renombra el elegido, la elección pasa al archivo nuevo (si no,
-        // apuntaría a uno borrado y la instancia quedaría sin shader).
-        let picked_renamed = renamed
-            && update.kind == ContentKind::Shader
-            && inst.game.loader == LoaderKind::Horizon
-            && self.core.horizon_shader(&inst).await?.as_deref() == Some(update.file.as_str());
-
         // Se descarga junto al destino y se renombra: nunca queda a medias.
         let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
         let downloaded = if update.latest.source == Source::Horizon {
@@ -1153,9 +1145,10 @@ impl Content {
             Ok(())
         })
         .await?;
-        if picked_renamed {
-            self.core
-                .set_horizon_shader(&inst, Some(&new_entry_file))
+        // Horizon elige su shader por nombre de archivo: si el elegido cambia de
+        // nombre, la elección lo sigue.
+        if update.file != new_entry_file {
+            self.follow_horizon_shader(&inst, update.kind, &update.file, Some(&new_entry_file))
                 .await?;
         }
         Ok(UpdatedContent {
