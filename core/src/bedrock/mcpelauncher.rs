@@ -34,6 +34,7 @@ async fn detect_linux(host: &Host) -> Option<Detected> {
             path: PathBuf::from(FLATPAK_ID),
             version: bol::parse_flatpak_version(&info),
             via: Via::Flatpak,
+            preview_version: None,
         });
     }
     if let Some(path) = host.which(EXE) {
@@ -41,6 +42,7 @@ async fn detect_linux(host: &Host) -> Option<Detected> {
             path,
             version: None,
             via: Via::Path,
+            preview_version: None,
         });
     }
     let home = host.home.as_deref()?;
@@ -51,6 +53,7 @@ async fn detect_linux(host: &Host) -> Option<Detected> {
             path,
             version: None,
             via: Via::AppImage,
+            preview_version: None,
         })
 }
 
@@ -83,6 +86,7 @@ async fn detect_mac(host: &Host) -> Option<Detected> {
         path,
         version,
         via: Via::App,
+        preview_version: None,
     })
 }
 

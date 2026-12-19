@@ -87,6 +87,7 @@ pub async fn detect(host: &Host) -> Option<Detected> {
             path,
             version,
             via: Via::Path,
+            preview_version: None,
         });
     }
     if let Some(flatpak) = host.which("flatpak")
@@ -96,6 +97,7 @@ pub async fn detect(host: &Host) -> Option<Detected> {
             path: PathBuf::from(FLATPAK_ID),
             version: parse_flatpak_version(&info),
             via: Via::Flatpak,
+            preview_version: None,
         });
     }
     let appimage = host.data.join(APPIMAGE);
@@ -108,6 +110,7 @@ pub async fn detect(host: &Host) -> Option<Detected> {
             path: appimage,
             version,
             via: Via::AppImage,
+            preview_version: None,
         });
     }
     None

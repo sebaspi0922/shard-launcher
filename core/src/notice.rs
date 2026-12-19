@@ -170,6 +170,11 @@ notices! {
     // --- Motores de Bedrock --------------------------------------------------
     bedrock_version_untested(engine, tested, found) =>
         "Shard was tested with {engine} {tested} and you have {found}: if something does not open, report it.";
+    store_package_broken(name) =>
+        "{name} is registered in Windows but its files are missing. Reinstall it from the Microsoft Store.";
+    store_packages_broken() =>
+        "Minecraft and Minecraft Preview are registered in Windows but their files are missing. \
+         Reinstall them from the Microsoft Store.";
 
     // --- Mundos --------------------------------------------------------------
     level_dat_unreadable(detail) => "{detail}";
