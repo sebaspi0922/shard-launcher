@@ -259,9 +259,31 @@ pub struct ModpackArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ToggleArgs {
     pub instance: String,
-    /// Archivo tal como sale en `instance_details` (`content[].file`).
+    /// Archivo tal como sale en `list_content` (`file`).
     pub file: String,
     pub enabled: bool,
+    /// Bedrock: mundo (carpeta o nombre) donde activar o desactivar el pack. Obligatorio en
+    /// Bedrock; no vale en Java ni Horizon.
+    #[serde(default)]
+    pub world: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ImportArgs {
+    pub instance: String,
+    /// Ruta de un archivo local: `.zip` o `.hshader` en Java y Horizon; `.mcpack`, `.mcaddon`,
+    /// `.mcworld`, `.mctemplate` o `.zip` en Bedrock.
+    pub path: String,
+    /// Bedrock: mundo (carpeta o nombre) donde dejar activos los packs importados.
+    #[serde(default)]
+    pub world: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RemoveArgs {
+    pub instance: String,
+    /// Archivo tal como sale en `list_content` (`file`).
+    pub file: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -754,8 +776,112 @@ impl Shard {
     }
 
     #[tool(
+        description = "Contenido de una instancia (mods, packs, mundos…) de Java, Horizon o \
+                       Bedrock. En Bedrock salen los packs, mundos y plantillas, con el mundo \
+                       donde está activo cada pack.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_content(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
+        let r = async {
+            let instance = self.core.find_instance(&a.instance).await?;
+            if instance.game.loader == LoaderKind::Bedrock {
+                Ok(serde_json::json!(
+                    self.core.bedrock_list_content(&instance).await?
+                ))
+            } else {
+                Ok(serde_json::json!(
+                    self.core.list_content(&instance.id).await?
+                ))
+            }
+        }
+        .await;
+        done::<serde_json::Value>(r)
+    }
+
+    #[tool(
+        description = "Instala un archivo local. Bedrock: .mcpack, .mcaddon, .mcworld, \
+                       .mctemplate o .zip (con `world`, deja los packs activos en ese mundo). \
+                       Java y Horizon: .zip o .hshader. Cierra el juego antes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn import_content(&self, Parameters(a): Parameters<ImportArgs>) -> ToolResult {
+        let r = async {
+            let instance = self.core.find_instance(&a.instance).await?;
+            let path = std::path::Path::new(&a.path);
+            if instance.game.loader == LoaderKind::Bedrock {
+                return Ok(serde_json::json!(
+                    self.core
+                        .bedrock_import_content(&instance, path, a.world.as_deref())
+                        .await?
+                ));
+            }
+            if a.world.is_some() {
+                return Err(Error::InvalidInput(
+                    "`world` solo vale con una instancia de Bedrock".into(),
+                ));
+            }
+            Ok(serde_json::json!(
+                self.core
+                    .content()
+                    .add_file(&instance.id, path, None)
+                    .await?
+            ))
+        }
+        .await;
+        done::<serde_json::Value>(r)
+    }
+
+    #[tool(
+        description = "Borra un archivo de contenido por su `file` de `list_content`. Java y \
+                       Horizon: hace un backup antes. Bedrock: solo packs y plantillas (los \
+                       mundos y lo de Marketplace se quitan desde el juego); también lo quita \
+                       de los mundos donde estaba activo. Cierra el juego antes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn remove_content(&self, Parameters(a): Parameters<RemoveArgs>) -> ToolResult {
+        let r = async {
+            let instance = self.core.find_instance(&a.instance).await?;
+            if instance.game.loader == LoaderKind::Bedrock {
+                return Ok(WithBackup {
+                    backup: None,
+                    result: serde_json::json!(
+                        self.core.bedrock_remove_content(&instance, &a.file).await?
+                    ),
+                });
+            }
+            // Antes del backup: un archivo que no existe no cambia nada.
+            self.core.find_content(&instance.id, &a.file).await?;
+            let backup = self
+                .backup(&instance.id, &format!("antes de borrar {}", a.file))
+                .await?;
+            let result = self
+                .core
+                .remove_content(&instance.id, &a.file)
+                .await
+                .map_err(Failed::after(&backup))?;
+            Ok(WithBackup {
+                backup: Some(backup),
+                result: serde_json::json!(result),
+            })
+        }
+        .await;
+        done_after(r)
+    }
+
+    #[tool(
         description = "Activa o desactiva un archivo de contenido (un mod que estorba se \
-                       desactiva, no se borra). Si cambia algo, hace un backup antes.",
+                       desactiva, no se borra). Si cambia algo, hace un backup antes. En \
+                       Bedrock activa o desactiva un pack en el mundo `world` (obligatorio), \
+                       con sus dependencias, sin backup; cierra el juego antes.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -765,7 +891,29 @@ impl Shard {
     )]
     async fn set_content_enabled(&self, Parameters(a): Parameters<ToggleArgs>) -> ToolResult {
         let r = async {
-            let id = self.id(&a.instance).await?;
+            let instance = self.core.find_instance(&a.instance).await?;
+            let id = instance.id.clone();
+            if instance.game.loader == LoaderKind::Bedrock {
+                let world = a.world.as_deref().ok_or_else(|| {
+                    Error::InvalidInput(
+                        "En Bedrock los packs se activan por mundo: indica `world`.".into(),
+                    )
+                })?;
+                let result = self
+                    .core
+                    .bedrock_set_content_enabled(&instance, &a.file, world, a.enabled)
+                    .await?;
+                return Ok(WithBackup {
+                    backup: None,
+                    result: serde_json::json!(result),
+                });
+            }
+            if a.world.is_some() {
+                return Err(Error::InvalidInput(
+                    "`world` solo vale con una instancia de Bedrock".into(),
+                )
+                .into());
+            }
             // El núcleo no hace backup al activar o desactivar (la UI y la CLI
             // lo hacen a cada clic); aquí sí, porque lo pide un agente. Antes
             // del backup: un archivo que no existe o que ya está así no cambia
@@ -774,7 +922,7 @@ impl Shard {
             if current.enabled == a.enabled {
                 return Ok(WithBackup {
                     backup: None,
-                    result: current,
+                    result: serde_json::json!(current),
                 });
             }
             let what = if a.enabled { "activar" } else { "desactivar" };
@@ -788,7 +936,7 @@ impl Shard {
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
                 backup: Some(backup),
-                result,
+                result: serde_json::json!(result),
             })
         }
         .await;

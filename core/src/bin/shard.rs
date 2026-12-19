@@ -241,13 +241,36 @@ enum ContentCmd {
         #[arg(long, value_enum, default_value = "modrinth")]
         source: SourceArg,
     },
-    /// Contenido de la instancia (disco + procedencia).
+    /// Instala un archivo local. En Java y Horizon, un `.zip` o `.hshader`; en Bedrock, un
+    /// `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` o `.zip` (cierra el juego antes).
+    Import {
+        instance: String,
+        file: PathBuf,
+        /// Bedrock: mundo (carpeta o nombre) donde dejar activos los packs.
+        #[arg(long)]
+        world: Option<String>,
+    },
+    /// Contenido de la instancia (disco + procedencia). En Bedrock, packs, mundos y plantillas.
     List { instance: String },
-    /// Activa un archivo.
-    Enable { instance: String, file: String },
-    /// Desactiva un archivo (`.disabled`).
-    Disable { instance: String, file: String },
-    /// Borra un archivo.
+    /// Activa un archivo. En Bedrock, un pack en un mundo (`--world`; cierra el juego antes).
+    Enable {
+        instance: String,
+        file: String,
+        /// Bedrock: mundo (carpeta o nombre).
+        #[arg(long)]
+        world: Option<String>,
+    },
+    /// Desactiva un archivo (`.disabled`). En Bedrock, un pack en un mundo (`--world`; cierra el
+    /// juego antes).
+    Disable {
+        instance: String,
+        file: String,
+        /// Bedrock: mundo (carpeta o nombre).
+        #[arg(long)]
+        world: Option<String>,
+    },
+    /// Borra un archivo. En Bedrock, un pack o una plantilla (los mundos se borran desde el
+    /// juego; cierra el juego antes).
     Remove { instance: String, file: String },
     /// Busca actualizaciones en Modrinth. Con --apply hace antes un backup de
     /// la instancia y luego las instala.
@@ -1464,7 +1487,39 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let outcome = result?;
             out.value(&outcome, || print_outcome(&outcome));
         }
+        ContentCmd::Import {
+            instance,
+            file,
+            world,
+        } => {
+            if let Some(inst) = bedrock_instance(core, &instance).await? {
+                let report = core
+                    .bedrock_import_content(&inst, &file, world.as_deref())
+                    .await?;
+                out.value(&report, || print_bedrock_import(&report));
+            } else {
+                if world.is_some() {
+                    return Err(Error::InvalidInput(
+                        "--world solo vale con una instancia de Bedrock".into(),
+                    ));
+                }
+                let item = core.content().add_file(&instance, &file, None).await?;
+                out.value(&item, || println!("Importado: {}", item.file));
+            }
+        }
         ContentCmd::List { instance } => {
+            if let Some(inst) = bedrock_instance(core, &instance).await? {
+                let list = core.bedrock_list_content(&inst).await?;
+                out.value(&list, || {
+                    if list.is_empty() {
+                        println!("La instancia no tiene contenido.");
+                    }
+                    for c in &list {
+                        print_bedrock_content(c, &list);
+                    }
+                });
+                return Ok(());
+            }
             let list = core.list_content(&instance).await?;
             out.value(&list, || {
                 if list.is_empty() {
@@ -1475,15 +1530,40 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 }
             });
         }
-        ContentCmd::Enable { instance, file } => {
-            let item = core.set_content_enabled(&instance, &file, true).await?;
-            out.value(&item, || println!("Activado: {}", item.file));
+        ContentCmd::Enable {
+            instance,
+            file,
+            world,
+        } => {
+            if let Some(item) =
+                bedrock_set_enabled(core, &instance, &file, world.as_deref(), true).await?
+            {
+                out.value(&item, || println!("Activado: {}", item.file));
+            } else {
+                let item = core.set_content_enabled(&instance, &file, true).await?;
+                out.value(&item, || println!("Activado: {}", item.file));
+            }
         }
-        ContentCmd::Disable { instance, file } => {
-            let item = core.set_content_enabled(&instance, &file, false).await?;
-            out.value(&item, || println!("Desactivado: {}", item.file));
+        ContentCmd::Disable {
+            instance,
+            file,
+            world,
+        } => {
+            if let Some(item) =
+                bedrock_set_enabled(core, &instance, &file, world.as_deref(), false).await?
+            {
+                out.value(&item, || println!("Desactivado: {}", item.file));
+            } else {
+                let item = core.set_content_enabled(&instance, &file, false).await?;
+                out.value(&item, || println!("Desactivado: {}", item.file));
+            }
         }
         ContentCmd::Remove { instance, file } => {
+            if let Some(inst) = bedrock_instance(core, &instance).await? {
+                let item = core.bedrock_remove_content(&inst, &file).await?;
+                out.value(&item, || println!("Borrado: {}", item.file));
+                return Ok(());
+            }
             let item = core.remove_content(&instance, &file).await?;
             out.value(&item, || println!("Borrado: {}", item.file));
         }
@@ -1555,6 +1635,100 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// La instancia, si es de Bedrock: su contenido va por otro camino que el de Java.
+async fn bedrock_instance(core: &Core, query: &str) -> Result<Option<Instance>> {
+    let inst = core.find_instance(query).await?;
+    Ok((inst.game.loader == LoaderKind::Bedrock).then_some(inst))
+}
+
+/// `content enable|disable` de una instancia de Bedrock (`None` si no lo es).
+async fn bedrock_set_enabled(
+    core: &Core,
+    instance: &str,
+    file: &str,
+    world: Option<&str>,
+    enabled: bool,
+) -> Result<Option<lcore::bedrock::content::BedrockContent>> {
+    let Some(inst) = bedrock_instance(core, instance).await? else {
+        if world.is_some() {
+            return Err(Error::InvalidInput(
+                "--world solo vale con una instancia de Bedrock".into(),
+            ));
+        }
+        return Ok(None);
+    };
+    let Some(world) = world else {
+        return Err(Error::InvalidInput(
+            "En Bedrock los packs se activan por mundo: indica uno con --world.".into(),
+        ));
+    };
+    core.bedrock_set_content_enabled(&inst, file, world, enabled)
+        .await
+        .map(Some)
+}
+
+fn print_bedrock_import(r: &lcore::bedrock::content::ImportReport) {
+    for i in &r.installed {
+        let version = i
+            .version
+            .as_deref()
+            .map(|v| format!(" {}", texto_seguro(v)))
+            .unwrap_or_default();
+        println!(
+            "Instalado: {}{version} -> {}",
+            texto_seguro(&i.name),
+            texto_seguro(&i.file)
+        );
+    }
+    for s in &r.skipped {
+        println!(
+            "Omitido: {} ({})",
+            texto_seguro(&s.name),
+            texto_seguro(&s.reason)
+        );
+    }
+    if let Some(w) = &r.world {
+        for a in &r.activated {
+            println!("Activado en {}: {}", texto_seguro(w), texto_seguro(a));
+        }
+    }
+}
+
+fn print_bedrock_content(
+    c: &lcore::bedrock::content::BedrockContent,
+    all: &[lcore::bedrock::content::BedrockContent],
+) {
+    let kind = serde_json::to_value(c.kind)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let mut extra = String::new();
+    if c.marketplace {
+        extra.push_str("  (Marketplace)");
+    }
+    if let Some(worlds) = c.worlds.as_ref().filter(|w| !w.is_empty()) {
+        let names: Vec<&str> = worlds
+            .iter()
+            .map(|id| {
+                all.iter()
+                    .find(|w| &w.file == id)
+                    .map_or(id.as_str(), |w| w.name.as_str())
+            })
+            .collect();
+        extra.push_str(&format!("  activo en: {}", texto_seguro(&names.join(", "))));
+    }
+    let version = c
+        .version
+        .as_deref()
+        .map(|v| format!(" {}", texto_seguro(v)))
+        .unwrap_or_default();
+    println!(
+        "{kind:<14} {}  {}{version}{extra}",
+        texto_seguro(&c.file),
+        texto_seguro(&c.name)
+    );
 }
 
 fn truncate(s: &str, max: usize) -> String {
