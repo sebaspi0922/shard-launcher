@@ -158,7 +158,7 @@ pub struct DiagnoseArgs {
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ContentEdition {
-    /// Minecraft Java (also for Horizon instances): Modrinth.
+    /// Minecraft Java, also for Horizon instances: Modrinth or the Horizon registry.
     Java,
     /// Minecraft Bedrock: CurseForge, with the user's CurseForge key.
     Bedrock,
@@ -166,10 +166,12 @@ pub enum ContentEdition {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
-    /// Search text, e.g. "minimap" or "sodium".
+    /// Words to search for in names, summaries and tags, e.g. "minimap" or "sodium"; ""
+    /// lists everything.
     pub query: String,
-    /// Content type. Java: `mod` (default), `resourcepack`, `shader`, `datapack` or `modpack`.
-    /// Bedrock: `addon` (default), `texture` or `world`. Example: "texture".
+    /// Content type. Java and Horizon: `mod` (default), `resourcepack`, `shader`, `datapack`
+    /// or `modpack` (modpacks only on Modrinth). Bedrock: `addon` (default), `texture` or
+    /// `world`. Example: "texture".
     #[serde(default)]
     #[schemars(extend(
         "enum" = [
@@ -185,22 +187,32 @@ pub struct SearchArgs {
         ]
     ))]
     pub kind: Option<String>,
-    /// Which game's content to search: `java` (Modrinth) or `bedrock` (CurseForge add-ons,
-    /// textures and worlds; needs the user's CurseForge key). Default: the edition of
-    /// `instance`, or `java` without one. Example: "bedrock".
+    /// Which game's content to search: `java` (Modrinth or the Horizon registry, see
+    /// `source`) or `bedrock` (CurseForge add-ons, textures and worlds; needs the user's
+    /// CurseForge key). Default: the edition of `instance`, or `java` without one. Example:
+    /// "bedrock".
     #[serde(default)]
     pub edition: Option<ContentEdition>,
     /// Take the Minecraft version and loader from this instance (id from list_instances).
-    /// `mc` and `loader` override them. A Bedrock instance searches Bedrock content.
+    /// `mc` and `loader` override them. A Bedrock instance searches Bedrock content; a
+    /// Horizon instance picks source "horizon" and only lists what its Horizon build loads.
     #[serde(default)]
     pub instance: Option<String>,
     /// Minecraft version to filter by, e.g. "1.21.1". Overrides the instance's.
     #[serde(default)]
     pub mc: Option<String>,
-    /// Mod loader to filter by; overrides the instance's. Only applies to mods and modpacks.
+    /// Mod loader to filter by; overrides the instance's. Only applies to mods and modpacks,
+    /// and source "horizon" ignores it.
     #[serde(default)]
     #[schemars(extend("enum" = ["fabric", "quilt", "forge", "neoforge", null]))]
     pub loader: Option<String>,
+    /// Where to search Java and Horizon content: "modrinth" or "horizon" (the official
+    /// Horizon mod registry: Horizon mods, shaders, resource packs and data packs). Default:
+    /// "horizon" when `instance` is a Horizon instance, else "modrinth". Not for Bedrock,
+    /// which always uses CurseForge.
+    #[serde(default)]
+    #[schemars(extend("enum" = ["modrinth", "horizon", null]))]
+    pub source: Option<String>,
     /// Maximum number of results; values outside 1-50 are clamped.
     #[serde(default)]
     #[schemars(extend("default" = 10))]
@@ -301,9 +313,10 @@ pub struct InstallEngineArgs {
 pub struct InstallArgs {
     #[doc = instance_doc!()]
     pub instance: String,
-    /// Java and Horizon: Modrinth project slugs or ids, e.g. ["sodium", "fabric-api"];
-    /// dependencies are added on their own and projects already installed are skipped.
-    /// Bedrock: CurseForge project ids or slugs from search_content, e.g. ["123456"].
+    /// Java: Modrinth project slugs or ids, e.g. ["sodium", "fabric-api"]; dependencies are
+    /// added on their own. Horizon: ids from the Horizon registry, e.g. ["additional_lights"].
+    /// Projects already installed are skipped. Bedrock: CurseForge project ids or slugs from
+    /// search_content, e.g. ["123456"].
     pub projects: Vec<String>,
     /// Only return the plan (`installed`, `skipped`, `warnings`): no backup, no changes.
     #[serde(default)]
@@ -596,16 +609,18 @@ impl Shard {
         description = "Searches for content to install. Java (the default): mods, resource \
                        packs, shaders, datapacks or modpacks on Modrinth, filtered by \
                        Minecraft version and loader, given directly or taken from an \
-                       instance. Bedrock (`edition: \"bedrock\"` or a Bedrock `instance`): \
-                       add-ons, textures or worlds on CurseForge with the user's key; without \
-                       a key it fails with curseforge_key_missing. Use it to choose projects \
-                       for install_content; for a file already on disk use import_content. \
-                       Returns {items: [{id, slug, title, description, downloads, \
-                       date_modified}], offset, limit, total}, and Bedrock items also carry \
-                       `type` and `website_url`; pass `slug` or `id` to install_content. A \
-                       modpack result cannot be installed by slug: install_modpack needs the \
-                       .mrpack file or its download URL, which the user has to provide. \
-                       Read-only; needs network.",
+                       instance. Horizon (`source: \"horizon\"` or a Horizon `instance`): the \
+                       official Horizon mod registry, listing only what that instance's build \
+                       loads (no native mods, modpacks or revoked files). Bedrock (`edition: \
+                       \"bedrock\"` or a Bedrock `instance`): add-ons, textures or worlds on \
+                       CurseForge with the user's key; without a key it fails with \
+                       curseforge_key_missing. Use it to choose projects for install_content; \
+                       for a file already on disk use import_content. Returns {items: [{id, \
+                       slug, title, description, downloads, date_modified}], offset, limit, \
+                       total}, and Bedrock items also carry `type` and `website_url`; pass \
+                       `slug` or `id` to install_content. A modpack result cannot be \
+                       installed by slug: install_modpack needs the .mrpack file or its \
+                       download URL, which the user has to provide. Read-only; needs network.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -634,6 +649,11 @@ impl Shard {
                 if a.mc.is_some() || a.loader.is_some() {
                     return Err(Error::InvalidInput(
                         "`mc` and `loader` do not apply to Bedrock content.".into(),
+                    ));
+                }
+                if a.source.is_some() {
+                    return Err(Error::InvalidInput(
+                        "Bedrock content comes only from CurseForge: drop `source`.".into(),
                     ));
                 }
                 let class = match a.kind.as_deref() {
@@ -675,24 +695,43 @@ impl Shard {
                 .as_deref()
                 .map(LoaderKind::parse_or_err)
                 .transpose()?;
+            // Un texto y no un enum de serde: un valor desconocido es un error
+            // JSON de la herramienta, como los demás.
+            let mut source = match a.source.as_deref() {
+                None => None,
+                Some("modrinth") => Some(Source::Modrinth),
+                Some("horizon") => Some(Source::Horizon),
+                Some(other) => {
+                    return Err(Error::InvalidInput(format!(
+                        "unknown source {other:?}: use \"modrinth\" or \"horizon\""
+                    )));
+                }
+            };
             if let Some(inst) = inst {
+                source = source.or(Some(Source::default_for(inst.game.loader)));
                 mc = mc.or(Some(inst.game.mc));
                 loader = loader.or(Some(inst.game.loader));
             }
-            Ok(serde_json::json!(
+            let source = source.unwrap_or(Source::Modrinth);
+            let query = ContentQuery {
+                source,
+                kind,
+                text: a.query,
+                mc,
+                loader: loader.filter(|_| kind.uses_loader()),
+                offset: 0,
+                limit,
+                sort: SortOrder::Relevance,
+            };
+            let page = if source == Source::Horizon {
                 self.core
-                    .search_content(&ContentQuery {
-                        source: Source::Modrinth,
-                        kind,
-                        text: a.query,
-                        mc,
-                        loader: loader.filter(|_| kind.uses_loader()),
-                        offset: 0,
-                        limit,
-                        sort: SortOrder::Relevance,
-                    })
+                    .content()
+                    .search_horizon(&query, a.instance.as_deref())
                     .await?
-            ))
+            } else {
+                self.core.search_content(&query).await?
+            };
+            Ok(serde_json::json!(page))
         }
         .await;
         done::<serde_json::Value>(r)
@@ -700,10 +739,11 @@ impl Shard {
 
     #[tool(
         title = "Check content updates",
-        description = "Lists the Modrinth updates available for an instance's mods, resource \
-                       packs, shaders and datapacks, without applying anything. Only files \
-                       Shard knows come from Modrinth are checked: not CurseForge files, \
-                       local imports or Bedrock content. Use it to review updates before \
+        description = "Lists the updates available for an instance's mods, resource packs, \
+                       shaders and datapacks, without applying anything. Only files Shard \
+                       knows come from Modrinth or, in a Horizon instance, from the Horizon \
+                       registry are checked: not CurseForge files, local imports or Bedrock \
+                       content. Use it to review updates before \
                        update_content, which applies all of them. Returns an array of {file, \
                        kind, project_id, project_name, current_version, latest: \
                        {version_number, release}}; a `latest.release` of beta or alpha can \
@@ -969,20 +1009,23 @@ impl Shard {
 
     #[tool(
         title = "Install catalog content",
-        description = "Installs catalog content into an existing instance. Java and Horizon: \
-                       Modrinth projects (mods, resource packs, shaders, datapacks) with their \
-                       dependencies, all or nothing. Bedrock: CurseForge projects (ids from \
-                       search_content with edition bedrock) with the user's key, into the \
-                       engine's folders; `world` turns the packs on in that world. If a \
-                       Bedrock author does not allow downloads from other apps, it fails \
-                       with the project page: download the file there and use \
-                       import_content. Use import_content for a local file and \
-                       install_modpack for a whole modpack. Call it with `dry_run: true` \
-                       first and review the returned plan (Java and Horizon: `installed`, \
-                       `skipped`, `warnings`; Bedrock: `projects`, `warnings`). On Java and \
-                       Horizon it backs up the instance first (returned as `backup`; undo \
-                       with restore_backup), unless everything is already on disk; Bedrock \
-                       makes no backup. Needs network. The game must be closed.",
+        description = "Installs catalog content into an existing instance. Java: Modrinth \
+                       projects (mods, resource packs, shaders, datapacks) with their \
+                       dependencies. Horizon: projects from the official Horizon mod \
+                       registry, each file checked against the registry's SHA-256 and the \
+                       author's signature; mods are turned on in horizon-mods.txt. Both are \
+                       all or nothing. Bedrock: CurseForge projects (ids from search_content \
+                       with edition bedrock) with the user's key, into the engine's folders; \
+                       `world` turns the packs on in that world. If a Bedrock author does not \
+                       allow downloads from other apps, it fails with the project page: \
+                       download the file there and use import_content. Use import_content \
+                       for a local file and install_modpack for a whole modpack. Call it \
+                       with `dry_run: true` first and review the returned plan (Java and \
+                       Horizon: `installed`, `skipped`, `warnings`; Bedrock: `projects`, \
+                       `warnings`). On Java and Horizon it backs up the instance first \
+                       (returned as `backup`; undo with restore_backup), unless everything is \
+                       already on disk; Bedrock makes no backup. Needs network. The game must \
+                       be closed.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1010,11 +1053,12 @@ impl Shard {
                     "`world` only works with a Bedrock instance.".into(),
                 )));
             }
-            let id = self.id(&a.instance).await?;
+            let inst = self.core.find_instance(&a.instance).await?;
+            let (id, source) = (inst.id, Source::default_for(inst.game.loader));
             let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
             let content = self.core.content();
             let plan = content
-                .install_many(&id, Source::Modrinth, &projects, None, None, true)
+                .install_many(&id, source, &projects, None, None, true)
                 .await?;
             if a.dry_run {
                 return Ok(WithBackup {
@@ -1025,7 +1069,7 @@ impl Shard {
             // Todo está ya en disco: solo se registra en content.json, sin backup.
             if plan.installed.iter().all(|i| i.already_present) {
                 let result = content
-                    .install_many(&id, Source::Modrinth, &projects, None, None, false)
+                    .install_many(&id, source, &projects, None, None, false)
                     .await?;
                 return Ok(WithBackup {
                     backup: None,
@@ -1034,7 +1078,7 @@ impl Shard {
             }
             let backup = self.backup(&id, "before installing content").await?;
             let result = content
-                .install_many(&id, Source::Modrinth, &projects, None, None, false)
+                .install_many(&id, source, &projects, None, None, false)
                 .await
                 .map_err(Failed::after(&backup))?;
             Ok(WithBackup {
@@ -1048,8 +1092,8 @@ impl Shard {
 
     #[tool(
         title = "Apply content updates",
-        description = "Applies every available Modrinth update to an instance's content in \
-                       one go; it cannot pick files or skip betas. Review them first with \
+        description = "Applies every update check_updates finds (Modrinth or the Horizon \
+                       registry) to an instance's content in one go; it cannot pick files or skip betas. Review them first with \
                        check_updates or `dry_run: true` and warn the user if any is a beta or \
                        alpha; to update only some projects, use remove_content and then \
                        install_content for those. Returns {updates (as check_updates lists \

@@ -207,7 +207,8 @@ enum ContentCmd {
         /// Bedrock --instance, bedrock is the default.
         #[arg(long)]
         edition: Option<String>,
-        /// Java: modrinth (default) or curseforge. Bedrock: curseforge only.
+        /// Where to look: modrinth, curseforge or horizon (the Horizon mod registry).
+        /// Default: horizon with a Horizon --instance, else modrinth. Bedrock: curseforge only.
         #[arg(long, value_enum)]
         source: Option<SourceArg>,
         #[arg(long, value_enum, default_value = "relevance")]
@@ -230,7 +231,8 @@ enum ContentCmd {
         /// With a Bedrock --instance, bedrock is the default.
         #[arg(long)]
         edition: Option<String>,
-        /// Java: modrinth (default) or curseforge. Bedrock: curseforge only.
+        /// Where to look: modrinth, curseforge or horizon (the Horizon mod registry).
+        /// Default: horizon with a Horizon --instance, else modrinth. Bedrock: curseforge only.
         #[arg(long, value_enum)]
         source: Option<SourceArg>,
     },
@@ -251,7 +253,9 @@ enum ContentCmd {
         /// installed packs are turned on.
         #[arg(long)]
         world: Option<String>,
-        /// Java: modrinth (default) or curseforge. Bedrock: curseforge only.
+        /// Where to install from: modrinth, curseforge or horizon (the Horizon mod
+        /// registry). Default: horizon in a Horizon instance, else modrinth. Bedrock:
+        /// curseforge only.
         #[arg(long, value_enum)]
         source: Option<SourceArg>,
     },
@@ -317,6 +321,7 @@ enum ModpackCmd {
 enum SourceArg {
     Modrinth,
     Curseforge,
+    Horizon,
 }
 
 impl From<SourceArg> for Source {
@@ -324,6 +329,7 @@ impl From<SourceArg> for Source {
         match s {
             SourceArg::Modrinth => Source::Modrinth,
             SourceArg::Curseforge => Source::CurseForge,
+            SourceArg::Horizon => Source::Horizon,
         }
     }
 }
@@ -1432,6 +1438,19 @@ async fn mc_and_loader(
     Ok((mc_out, loader_out))
 }
 
+/// `--source`, o la de la instancia (`Source::default_for`), o Modrinth.
+async fn content_source(
+    core: &Core,
+    source: Option<SourceArg>,
+    instance: Option<&str>,
+) -> Result<Source> {
+    Ok(match (source, instance) {
+        (Some(s), _) => s.into(),
+        (None, Some(q)) => Source::default_for(core.find_instance(q).await?.game.loader),
+        (None, None) => Source::Modrinth,
+    })
+}
+
 async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
     match cmd {
         ContentCmd::Search {
@@ -1466,20 +1485,27 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 return Ok(());
             }
             let kind = TypeArg::java(kind)?;
+            let source = content_source(core, source, instance.as_deref()).await?;
             let (mc, loader) =
                 mc_and_loader(core, instance.as_deref(), mc, loader.as_deref()).await?;
-            let page = core
-                .search_content(&ContentQuery {
-                    source: source.unwrap_or(SourceArg::Modrinth).into(),
-                    kind,
-                    text,
-                    mc,
-                    loader: loader.filter(|_| kind.uses_loader()),
-                    offset,
-                    limit,
-                    sort: sort.into(),
-                })
-                .await?;
+            let query = ContentQuery {
+                source,
+                kind,
+                text,
+                mc,
+                loader: loader.filter(|_| kind.uses_loader()),
+                offset,
+                limit,
+                sort: sort.into(),
+            };
+            // El registro de Horizon filtra por la build de la instancia.
+            let page = if source == Source::Horizon {
+                core.content()
+                    .search_horizon(&query, instance.as_deref())
+                    .await?
+            } else {
+                core.search_content(&query).await?
+            };
             out.value(&page, || {
                 let hits: Vec<&ProjectHit> = page.items.iter().collect();
                 print_hits(&hits, page.total, page.offset);
@@ -1499,19 +1525,25 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 bedrock_only_curseforge(mc.is_some() || loader.is_some(), source)?;
                 core.bedrock_content_versions(&project).await?
             } else {
-                let source: Source = source.unwrap_or(SourceArg::Modrinth).into();
-                let (mc, loader) =
-                    mc_and_loader(core, instance.as_deref(), mc, loader.as_deref()).await?;
-                // El loader solo filtra mods y modpacks.
-                let loader = match loader {
-                    Some(l) => {
-                        let p = core.content().project(source, &project).await?;
-                        p.kind.is_none_or(|k| k.uses_loader()).then_some(l)
-                    }
-                    None => None,
-                };
-                core.content_versions(source, &project, mc.as_deref(), loader)
-                    .await?
+                let source = content_source(core, source, instance.as_deref()).await?;
+                if source == Source::Horizon {
+                    core.content()
+                        .versions_horizon(&project, instance.as_deref(), mc.as_deref())
+                        .await?
+                } else {
+                    let (mc, loader) =
+                        mc_and_loader(core, instance.as_deref(), mc, loader.as_deref()).await?;
+                    // El loader solo filtra mods y modpacks.
+                    let loader = match loader {
+                        Some(l) => {
+                            let p = core.content().project(source, &project).await?;
+                            p.kind.is_none_or(|k| k.uses_loader()).then_some(l)
+                        }
+                        None => None,
+                    };
+                    core.content_versions(source, &project, mc.as_deref(), loader)
+                        .await?
+                }
             };
             out.value(&versions, || {
                 if versions.is_empty() {
@@ -1545,12 +1577,13 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 out.value(&r, || print_bedrock_install(&r));
                 return Ok(());
             }
+            let source = content_source(core, source, Some(&instance)).await?;
             let progress = spawn_progress(core, out.json || dry_run);
             let result = core
                 .content()
                 .install_many(
                     &instance,
-                    source.unwrap_or(SourceArg::Modrinth).into(),
+                    source,
                     &projects,
                     version.as_deref(),
                     world.as_deref(),
@@ -1743,12 +1776,14 @@ fn bedrock_only_curseforge(mc_or_loader: bool, source: Option<SourceArg>) -> Res
             "--mc and --loader do not apply to Bedrock content.".into(),
         ));
     }
-    if matches!(source, Some(SourceArg::Modrinth)) {
-        return Err(Error::InvalidInput(
-            "Bedrock content comes only from CurseForge: drop --source modrinth.".into(),
-        ));
-    }
-    Ok(())
+    let otra = match source {
+        Some(SourceArg::Modrinth) => "modrinth",
+        Some(SourceArg::Horizon) => "horizon",
+        Some(SourceArg::Curseforge) | None => return Ok(()),
+    };
+    Err(Error::InvalidInput(format!(
+        "Bedrock content comes only from CurseForge: drop --source {otra}."
+    )))
 }
 
 fn print_hits(hits: &[&ProjectHit], total: u32, offset: u32) {
