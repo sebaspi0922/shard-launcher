@@ -1,8 +1,8 @@
 # Decisiones
 
-## D1 – Stack (2026-10-11)
+## D1 – Stack (2026-10-11, revisada 2026-12-19)
 
-**Elegido: núcleo en Rust + interfaz en Flutter, unidos con flutter_rust_bridge v2.**
+**Elegido: núcleo en Rust + interfaz en Slint.** La decisión original era Flutter con flutter_rust_bridge v2; la UI pasó a Slint y la tabla de abajo conserva el análisis de entonces.
 
 Criterios, por orden: rendimiento, que funcione igual en cualquier distro, Windows y macOS, y facilidad de desarrollo.
 
@@ -11,8 +11,8 @@ Criterios, por orden: rendimiento, que funcione igual en cualquier distro, Windo
 | Tauri 2 (WebView del sistema) | Backend excelente; UI limitada por el WebView | No: WebKitGTK en Linux (lag NVIDIA/Wayland, varía por distro), WebView2 en Windows, WKWebView en macOS | Alta | Descartado; es la causa del problema actual |
 | Tauri 3 + CEF | Bueno | Sí | Alta | Revisar cuando sea estable (en oct 2026 sigue en alpha) |
 | Electron + núcleo Rust (napi-rs) | UI fluida, pero 250–400 MB de RAM y arranque más lento | Sí (Chromium empaquetado) | La más alta | Plan B si Flutter frena el desarrollo |
-| **Flutter + núcleo Rust** | Motor de render propio (Impeller/Skia) compilado AOT, ~100 MB, arranque rápido | Sí: no depende del WebView ni del toolkit del sistema | Media-alta | **Elegido** |
-| Slint / Iced (Rust puro) | La mejor, ~30–60 MB | Sí | Baja para una UI con blur, animaciones y tema adaptativo | Demasiado coste para replicar la UI |
+| **Flutter + núcleo Rust** | Motor de render propio (Impeller/Skia) compilado AOT, ~100 MB, arranque rápido | Sí: no depende del WebView ni del toolkit del sistema | Media-alta | Elegido en octubre; sustituido por Slint (ver arriba) |
+| Slint / Iced (Rust puro) | La mejor, ~30–60 MB | Sí | Baja para una UI con blur, animaciones y tema adaptativo | Descartado entonces; Slint se adoptó después |
 | Qt/QML (como Prism) | Muy buena | Sí | Media-baja (C++) | No compensa |
 
 Consecuencias:
@@ -28,7 +28,7 @@ Consecuencias:
   - Rich Presence.
 
   Debe funcionar también desde CLI.
-- `app/` (Flutter): solo UI y estado. Le habla al núcleo por flutter_rust_bridge.
+- `ui/` (Slint): solo UI y estado. Le habla al núcleo con la misma fachada que usa la CLI.
 - `server/` (opcional, más adelante): servicios propios en home-server para sincronización de instancias, amigos y relay de LAN por internet.
 - Referencias legales de solo lectura: el código de Modrinth App (`theseus`, GPL-3) y de Prism Launcher (GPL-3) para auth y loaders. Si se copia código, el proyecto pasa a ser GPL-3 (aceptable mientras sea privado/personal).
 - Empaquetado:
@@ -103,3 +103,12 @@ Consecuencias:
 - Medido en la GPU real (RTX 4070, 144 Hz, Wayland) con un criterio fijado antes: los tres renderers hacen scroll sin perder frames; al cambiar de página, software tarda 8,3 ms (p50, clic → fin del render), Skia 8,7 ms y femtovg 50,5 ms. Software usa ~93 MB de RAM frente a 260–300 MB con OpenGL.
 - Descartado: femtovg por defecto (6–8 frames perdidos en cada cambio de página) y Skia (empata con software, pero triplica la RAM y agrega una dependencia nativa al build).
 - Tabla, método y criterio en `docs/renderers.md`; herramientas en `tools/medir-renderers/`.
+
+## D10 – Jugar con amigos: servicios de terceros, EULA y secretos (2026-12-19)
+
+**Elegido: e4mc y playit son servicios de terceros y Shard no tiene relay propio. El EULA lo acepta siempre el usuario y se guarda como consentimiento. Los secretos de playit viven en el keyring y no pasan por el MCP.**
+
+- e4mc (Java, sin servidor) y playit (túnel del servidor propio) los llevan terceros. Shard los instala o los baja de la fuente oficial, comprobando el hash de la fuente (e4mc) o uno fijado en Shard (playit), avisa de lo que implican y no los empaqueta ni los espeja. Sin relay propio, en línea con D3; el relay de `docs/hosting.md` sigue siendo otra etapa.
+- El EULA de Mojang lo lee y lo acepta el usuario con una casilla. Shard guarda esa aceptación (qué EULA, versión y fecha) y nunca escribe `eula=true` por su cuenta. El MCP no puede aceptarlo; la CLI solo desde una terminal interactiva (`shard host eula`). Sin consentimiento previo, `start` devuelve `consent_required`.
+- La clave de playit se guarda en el keyring del sistema, como los tokens de cuenta. No va en JSON, logs, CLI ni MCP, y el MCP solo devuelve si hay o no vinculación. Lo que llega de un log o de una web es dato, nunca una orden ni una URL que se abra sola.
+- Detalle, plan por PR y riesgos en `docs/jugar-con-amigos.md`.
