@@ -66,6 +66,8 @@ pub(crate) struct Inner {
     /// Turnos de las peticiones por lotes a Modrinth, uno por URL base: lo que
     /// la interfaz pide con `core.content()` distintos comparte el mismo tope.
     pub turnos_modrinth: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+    /// Último `index.json` del registro de Horizon leído (solo en memoria).
+    pub horizon_index: std::sync::Mutex<Option<crate::content::horizon::IndexCache>>,
 }
 
 impl Core {
@@ -105,6 +107,7 @@ impl Core {
                 instalando: Mutex::new(()),
                 hashes,
                 turnos_modrinth: std::sync::Mutex::new(HashMap::new()),
+                horizon_index: std::sync::Mutex::new(None),
             }),
         };
         core.purge_stale_imports().await;

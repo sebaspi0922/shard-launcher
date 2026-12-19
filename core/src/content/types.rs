@@ -1,4 +1,4 @@
-//! Tipos comunes a Modrinth y CurseForge.
+//! Tipos comunes a Modrinth, CurseForge y el registro de Horizon.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,8 @@ pub enum Source {
     #[default]
     Modrinth,
     CurseForge,
+    /// Registro oficial de mods de Horizon (`content::horizon`).
+    Horizon,
 }
 
 impl Source {
@@ -19,6 +21,7 @@ impl Source {
         match self {
             Source::Modrinth => "modrinth",
             Source::CurseForge => "curseforge",
+            Source::Horizon => "horizon",
         }
     }
 
@@ -26,6 +29,7 @@ impl Source {
         match s.to_ascii_lowercase().as_str() {
             "modrinth" => Some(Source::Modrinth),
             "curseforge" => Some(Source::CurseForge),
+            "horizon" => Some(Source::Horizon),
             _ => None,
         }
     }
@@ -220,6 +224,9 @@ pub struct VersionFile {
     pub filename: String,
     pub url: String,
     pub sha1: Option<String>,
+    /// Solo el registro de Horizon (que no da SHA-1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
     pub size: u64,
     pub primary: bool,
     /// La URL no la dio la API (CurseForge sin `downloadUrl`): puede fallar.

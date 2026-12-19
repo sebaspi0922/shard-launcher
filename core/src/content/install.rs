@@ -23,7 +23,7 @@ use crate::doctor::{ModFile, list_mods, read_jars};
 use crate::download::{DownloadTask, Verify, download_all, download_one, sha1_file};
 use crate::events::{Event, ProgressUnit};
 use crate::install::next_task_id;
-use crate::instance::Instance;
+use crate::instance::{Instance, LoaderKind};
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -261,25 +261,35 @@ async fn check_update(
     game_dir: &Path,
     update: &UpdateAvailable,
 ) -> Result<UpdatePlan> {
-    let new_file = update
+    let mut new_file = update
         .latest
         .primary_file()
         .cloned()
         .ok_or_else(|| Error::InvalidInput("the new version has no files".into()))?;
-    validate_filename(&new_file.filename)?;
-    // Sin hash no hay con qué comprobar lo que se baje, y el informe no tiene
-    // dónde avisar: se rechaza (Modrinth siempre lo da).
-    if new_file.sha1.is_none() {
-        return Err(Error::InvalidInput(format!(
-            "cannot update {}: the new version has no hash; could not verify",
-            update.file
-        )));
+    if update.latest.source == Source::Horizon {
+        // El registro de Horizon da SHA-256 (y firma); el nombre en disco de
+        // un mod es `<id>.hmod`.
+        new_file.filename =
+            super::horizon::dest_name(update.kind, &update.project_id, &new_file.filename)?;
+        content
+            .check_horizon_origin(&new_file.filename, &new_file.url)
+            .await?;
+    } else {
+        validate_filename(&new_file.filename)?;
+        // Sin hash no hay con qué comprobar lo que se baje, y el informe no tiene
+        // dónde avisar: se rechaza (Modrinth siempre lo da).
+        if new_file.sha1.is_none() {
+            return Err(Error::InvalidInput(format!(
+                "cannot update {}: the new version has no hash; could not verify",
+                update.file
+            )));
+        }
+        content
+            .check_origin(update.latest.source, &new_file.url)
+            .map_err(|motivo| {
+                Error::InvalidInput(format!("cannot update {}: {motivo}", update.file))
+            })?;
     }
-    content
-        .check_origin(update.latest.source, &new_file.url)
-        .map_err(|motivo| {
-            Error::InvalidInput(format!("cannot update {}: {motivo}", update.file))
-        })?;
 
     let old_disk = disk_path(game_dir, update.kind, &update.file, update.enabled)?;
     let new_entry_file = match update.file.split_once('/') {
@@ -337,7 +347,7 @@ async fn entry_on_disk(game_dir: &Path, entry: &ContentFile) -> bool {
 /// ¿Está el proyecto instalado de verdad? No basta la entrada de `content.json`:
 /// su archivo (activo o `.disabled`) tiene que estar en disco. Una entrada
 /// huérfana (archivo borrado a mano) se ignora y la instalación la sustituye.
-async fn installed_on_disk(
+pub(super) async fn installed_on_disk(
     game_dir: &Path,
     index: &super::ContentIndex,
     source: &str,
@@ -353,7 +363,7 @@ async fn installed_on_disk(
 
 /// Entradas (tipo, archivo) del proyecto cuyo archivo no está en disco: al
 /// instalarlo se quitan para que no queden dos entradas del mismo proyecto.
-async fn orphan_entries(
+pub(super) async fn orphan_entries(
     game_dir: &Path,
     index: &super::ContentIndex,
     source: &str,
@@ -483,6 +493,11 @@ impl Content {
             ));
         }
         let inst = self.core.find_instance(instance).await?;
+        if source == Source::Horizon {
+            return self
+                .install_horizon(&inst, projects, version, world, dry_run)
+                .await;
+        }
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index_path = self.index_path(&inst.id)?;
         let index = load_index(&index_path).await?;
@@ -836,7 +851,8 @@ impl Content {
     }
 
     /// Busca actualizaciones de los archivos de Modrinth de la instancia
-    /// (`POST /version_files/update` con el SHA-1 de cada archivo).
+    /// (`POST /version_files/update` con el SHA-1 de cada archivo) y, en una
+    /// instancia Horizon, de los que vienen de su registro.
     pub async fn check_updates(&self, instance: &str) -> Result<Vec<UpdateAvailable>> {
         let inst = self.core.find_instance(instance).await?;
         let list = self.list_disk(&inst.id).await?;
@@ -864,6 +880,7 @@ impl Content {
         items: Vec<InstalledContent>,
     ) -> Result<Vec<UpdateAvailable>> {
         let game_dir = self.core.instance_game_dir(&inst.id)?;
+        let de_horizon = self.horizon_updates(inst, &items).await?;
         // La búsqueda es por hash: no hace falta el id de proyecto (los
         // archivos de modpacks importados de Roxy no lo tienen).
         let archivos: Vec<InstalledContent> = items
@@ -930,7 +947,7 @@ impl Content {
             }
         }
 
-        let mut out = Vec::new();
+        let mut out = de_horizon;
         for (item, hash, latest) in found {
             if latest.files.iter().any(|f| {
                 f.sha1
@@ -953,7 +970,8 @@ impl Content {
         Ok(out)
     }
 
-    /// Actualiza un archivo; `None` si ya está al día o no es de Modrinth.
+    /// Actualiza un archivo; `None` si ya está al día o no es de Modrinth ni
+    /// del registro de Horizon.
     /// Hace antes un backup (solo si hay algo que actualizar) y falla sin tocar
     /// nada si no se puede, p. ej. con el juego abierto.
     pub async fn update(&self, instance: &str, file: &str) -> Result<Option<UpdatedContent>> {
@@ -1077,16 +1095,30 @@ impl Content {
             new_disk,
             renamed,
         } = check_update(self, &game_dir, update).await?;
+        // Horizon elige su shader por nombre de archivo en horizon-graphics.txt:
+        // si se renombra el elegido, la elección pasa al archivo nuevo (si no,
+        // apuntaría a uno borrado y la instancia quedaría sin shader).
+        let picked_renamed = renamed
+            && update.kind == ContentKind::Shader
+            && inst.game.loader == LoaderKind::Horizon
+            && self.core.horizon_shader(&inst).await?.as_deref() == Some(update.file.as_str());
 
         // Se descarga junto al destino y se renombra: nunca queda a medias.
         let tmp = new_active.with_file_name(format!(".{}.update", new_file.filename));
-        let task = DownloadTask {
-            url: new_file.url.clone(),
-            dest: tmp.clone(),
-            sha1: new_file.sha1.clone(),
-            size: (new_file.size > 0).then_some(new_file.size),
+        let downloaded = if update.latest.source == Source::Horizon {
+            // SHA-256, tamaño, firma y manifiesto del registro.
+            self.horizon_download(&update.project_id, &update.latest.id, &tmp)
+                .await
+        } else {
+            let task = DownloadTask {
+                url: new_file.url.clone(),
+                dest: tmp.clone(),
+                sha1: new_file.sha1.clone(),
+                size: (new_file.size > 0).then_some(new_file.size),
+            };
+            download_one(self.core.http(), &task).await
         };
-        if let Err(e) = download_one(self.core.http(), &task).await {
+        if let Err(e) = downloaded {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(e);
         }
@@ -1109,7 +1141,7 @@ impl Content {
                 kind: kind.into(),
                 file: entry_file,
                 enabled,
-                source: Source::Modrinth.as_str().into(),
+                source: latest.source.as_str().into(),
                 project_id: Some(latest.project_id.clone()),
                 project_name: previous.as_ref().and_then(|p| p.project_name.clone()),
                 version_id: Some(latest.id.clone()),
@@ -1121,6 +1153,11 @@ impl Content {
             Ok(())
         })
         .await?;
+        if picked_renamed {
+            self.core
+                .set_horizon_shader(&inst, Some(&new_entry_file))
+                .await?;
+        }
         Ok(UpdatedContent {
             kind: update.kind,
             file: new_entry_file,

@@ -3700,6 +3700,7 @@ mod disabled_ida_y_vuelta;
 mod doctor_dependencia_desactivada;
 mod en_paralelo;
 mod hash_instalado;
+mod horizon_registro;
 mod indice_huerfano;
 mod lista_grande;
 mod no_bajar_canal;

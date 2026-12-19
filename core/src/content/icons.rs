@@ -1,9 +1,9 @@
 //! Iconos de lo instalado en una instancia.
 //!
 //! Los jars no traen el icono del proyecto, así que se resuelve en línea: por
-//! `project_id` si `content.json` lo conoce (Modrinth y CurseForge) y, si no,
-//! por el SHA-1 del archivo contra Modrinth (`POST /version_files` →
-//! `GET /projects`). El resultado por SHA-1 se guarda en
+//! `project_id` si `content.json` lo conoce (Modrinth, CurseForge y el
+//! registro de Horizon) y, si no, por el SHA-1 del archivo contra Modrinth
+//! (`POST /version_files` → `GET /projects`). El resultado por SHA-1 se guarda en
 //! `<datos>/cache/content-icons.json` para no repetir la consulta en cada
 //! apertura. Todo es «mejor esfuerzo»: sin red o sin clave de CurseForge
 //! simplemente no hay icono y la interfaz usa el de su tipo.
@@ -98,6 +98,9 @@ impl Content {
                     curseforge_ids.insert(id.to_owned());
                     by_project.push((item, Source::CurseForge, id.to_owned()));
                 }
+                ("horizon", Some(id)) => {
+                    by_project.push((item, Source::Horizon, id.to_owned()));
+                }
                 _ => match &item.sha1 {
                     Some(h) => candidatos.push((item, Some(h.to_ascii_lowercase()))),
                     None if item.size > MAX_HASHED_BYTES => {}
@@ -177,6 +180,20 @@ impl Content {
             }
         }
 
+        let mut horizon_icons: HashMap<String, String> = HashMap::new();
+        if by_project.iter().any(|(_, s, _)| *s == Source::Horizon) {
+            match self.horizon_index().await {
+                Ok(index) => {
+                    for p in &index.projects {
+                        if let Some(url) = &p.icon {
+                            horizon_icons.insert(p.id.clone(), url.clone());
+                        }
+                    }
+                }
+                Err(e) => tracing::debug!(error = %e, "no icons from the Horizon registry"),
+            }
+        }
+
         // Guarda en la caché lo que se pudo averiguar de verdad (no los fallos
         // de red, que se reintentarán la próxima vez).
         let mut dirty = false;
@@ -205,6 +222,7 @@ impl Content {
             let icons = match source {
                 Source::Modrinth => &modrinth_icons,
                 Source::CurseForge => &curseforge_icons,
+                Source::Horizon => &horizon_icons,
             };
             if let Some(url) = icons.get(&pid) {
                 out.push(ContentIcon {

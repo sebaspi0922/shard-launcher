@@ -31,7 +31,7 @@ use crate::launcher::Core;
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
-pub use api::BuildInfo;
+pub use api::{BuildContent, BuildInfo};
 
 /// Lo que puede tardar `--launch-api` (no arranca nada).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -301,7 +301,7 @@ impl Core {
         Ok(plan)
     }
 
-    async fn get_text(&self, url: &str) -> Result<String> {
+    pub(crate) async fn get_text(&self, url: &str) -> Result<String> {
         if self.http().is_offline() {
             return Err(Error::Offline { url: url.into() });
         }
@@ -349,6 +349,7 @@ impl Core {
                     java_major: 0,
                     client_options: Vec::new(),
                     prepare_options: Vec::new(),
+                    content: None,
                 }),
                 dir: path.to_path_buf(),
             });

@@ -398,6 +398,7 @@ impl RawVersion {
                     sha1: f.hashes.get("sha1").map(|h| h.to_ascii_lowercase()),
                     filename: f.filename,
                     url: f.url,
+                    sha256: None,
                     size: f.size,
                     primary: f.primary,
                     fallback_url: false,

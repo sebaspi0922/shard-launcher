@@ -1,0 +1,866 @@
+//! Registro de mods de Horizon contra un `index.json` servido por wiremock
+//! (recortado del real del 18-dic-2026): qué se ofrece, qué se instala y cómo
+//! quedan `horizon-mods/`, `horizon-mods.txt` y `content.json`.
+
+use base64::Engine;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use sha2::Digest;
+
+use super::*;
+use crate::content::horizon::{Index, github_release_asset, verify_signature, with_mod};
+use crate::testutil::zip_bytes;
+
+const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+const KEY_ID: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+
+fn keypair() -> Ed25519KeyPair {
+    Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap()
+}
+
+/// Clave pública minisign (`Ed` + id + clave) de [`keypair`].
+fn public_key() -> String {
+    let mut bin = b"Ed".to_vec();
+    bin.extend_from_slice(&KEY_ID);
+    bin.extend_from_slice(keypair().public_key().as_ref());
+    B64.encode(bin)
+}
+
+/// `.hmod` de `signed` 1.0.0 (API 0.2), fijo para poder firmarlo con prehash.
+const SIGNED_HMOD: &[u8] = include_bytes!("../../../tests/fixtures/horizon/signed.hmod");
+/// BLAKE2b-512 de [`SIGNED_HMOD`] (`hashlib.blake2b(datos).hexdigest()`): lo
+/// que firma minisign con prehash. Sin `blake2` en las dependencias, va fijo.
+const SIGNED_BLAKE2B: &str = "9ce775ac1fd22f1efd93121aa232578105891e8e46870785e9b5635c8ccb9a3cced882ef3a3795115064437bfaf60634b6fc528103b02d0b19e1f4c545289f2c";
+
+/// `.minisig` con prehash (`ED`) del archivo cuyo BLAKE2b-512 es `prehash`:
+/// la que acepta Horizon.
+fn minisig(prehash: &[u8]) -> String {
+    signature_file(b"ED", prehash)
+}
+
+/// `.minisig` antigua (`Ed`, firma `data` entera): Horizon no la acepta.
+fn minisig_legacy(data: &[u8]) -> String {
+    signature_file(b"Ed", data)
+}
+
+fn signature_file(alg: &[u8], signed: &[u8]) -> String {
+    let kp = keypair();
+    let sig = kp.sign(signed);
+    let mut bin = alg.to_vec();
+    bin.extend_from_slice(&KEY_ID);
+    bin.extend_from_slice(sig.as_ref());
+    let trusted = "timestamp:0\tfile:x.hmod";
+    let mut global = sig.as_ref().to_vec();
+    global.extend_from_slice(trusted.as_bytes());
+    let global = kp.sign(&global);
+    format!(
+        "untrusted comment: prueba\n{}\ntrusted comment: {trusted}\n{}\n",
+        B64.encode(bin),
+        B64.encode(global.as_ref())
+    )
+}
+
+fn sha256(data: &[u8]) -> String {
+    hex::encode(sha2::Sha256::digest(data))
+}
+
+fn hmod(id: &str, version: &str, api: &str) -> Vec<u8> {
+    let toml = format!(
+        "id = \"{id}\"\nname = \"{id}\"\nversion = \"{version}\"\napi = \"{api}\"\ncapabilities = [\"registries\"]\nside = \"both\"\n"
+    );
+    zip_bytes(&[
+        ("horizon-mod.toml", toml.as_bytes()),
+        (&format!("assets/{id}/lang/en_us.json"), b"{}"),
+    ])
+}
+
+/// Un archivo que sirve wiremock y su entrada `file` del índice.
+struct Archivo {
+    name: String,
+    data: Vec<u8>,
+    /// SHA-256 que dice el índice (otro, para probar un hash malo).
+    sha256: Option<String>,
+    signature: Option<String>,
+}
+
+impl Archivo {
+    fn new(name: &str, data: Vec<u8>) -> Self {
+        Self {
+            name: name.into(),
+            data,
+            sha256: None,
+            signature: None,
+        }
+    }
+
+    fn json(&self, server: &MockServer) -> Value {
+        let mut file = json!({
+            "name": self.name,
+            "url": format!("{}/files/{}", server.uri(), self.name),
+            "size": self.data.len(),
+            "sha256": self.sha256.clone().unwrap_or_else(|| sha256(&self.data)),
+        });
+        if let Some(s) = &self.signature {
+            file["signature"] = json!(s);
+        }
+        file
+    }
+}
+
+fn version(v: &str, api: &str, archivo: &Archivo, server: &MockServer) -> Value {
+    json!({
+        "version": v, "published": "2026-11-09", "changelog": "", "api": api,
+        "side": "both", "capabilities": ["registries"], "game": "26.3",
+        "file": archivo.json(server),
+    })
+}
+
+fn project(id: &str, kind: &str, versions: Vec<Value>) -> Value {
+    json!({
+        "id": id, "kind": kind, "name": format!("Proyecto {id}"),
+        "summary": format!("Resumen de {id}"), "description": "x".repeat(60),
+        "authors": ["Autor"], "owners": ["autor"], "license": "MIT",
+        "source": "https://github.com/autor/x", "icon": format!("https://horizon-rust.github.io/horizon-mods/icons/{id}.png"),
+        "downloads": 100, "categories": ["utility"], "tags": ["hud"],
+        "campo_nuevo": {"que": "se ignora"},
+        "versions": versions,
+    })
+}
+
+struct Registro {
+    env: Env,
+    inst: Instance,
+    /// Archivos servidos, por nombre.
+    archivos: Vec<Archivo>,
+}
+
+impl Registro {
+    fn game(&self) -> std::path::PathBuf {
+        game_dir(&self.env, &self.inst)
+    }
+
+    async fn install(&self, ids: &[&str]) -> Result<InstallOutcome> {
+        self.install_con(ids, None, None).await
+    }
+
+    async fn install_con(
+        &self,
+        ids: &[&str],
+        version: Option<&str>,
+        world: Option<&str>,
+    ) -> Result<InstallOutcome> {
+        self.env
+            .content
+            .install_many(&self.inst.id, Source::Horizon, ids, version, world, false)
+            .await
+    }
+
+    fn mod_list(&self) -> String {
+        std::fs::read_to_string(self.game().join("horizon-mods.txt")).unwrap_or_default()
+    }
+
+    /// Lo que hay en `horizon-mods/` (también lo oculto: no deben quedar restos).
+    fn en_horizon_mods(&self) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(self.game().join("horizon-mods"))
+            .map(|rd| {
+                rd.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+}
+
+/// Instancia Horizon de 26.3 sin build guardada: líneas de reserva (API 0.2).
+async fn instancia_horizon(env: &Env) -> Instance {
+    let mut inst = instance(env, "26.3", LoaderKind::Fabric).await;
+    inst.game.loader = LoaderKind::Horizon;
+    inst.game.loader_version = None;
+    env.core.save_instance(&inst).await.unwrap();
+    inst
+}
+
+async fn registro() -> Registro {
+    let env = env().await;
+    let inst = instancia_horizon(&env).await;
+    let server = &env.server;
+
+    let lights = Archivo::new("lights.hmod", hmod("lights", "1.1.0", "0.2"));
+    let lights_viejo = Archivo::new("lights-1.0.0.hmod", hmod("lights", "1.0.0", "0.2"));
+    let future = Archivo::new("future.hmod", hmod("future", "1.0.0", "0.3"));
+    let native = Archivo::new("native_thing.hmod", hmod("native_thing", "1.0.0", "0.2"));
+    let gone = Archivo::new("gone.hmod", hmod("gone", "1.0.0", "0.2"));
+    let half_nuevo = Archivo::new("half-2.hmod", hmod("half", "2.0.0", "0.2"));
+    let half_viejo = Archivo::new("half-1.hmod", hmod("half", "1.0.0", "0.2"));
+    let mut signed = Archivo::new("signed.hmod", SIGNED_HMOD.to_vec());
+    signed.signature = Some(minisig(&hex::decode(SIGNED_BLAKE2B).unwrap()));
+    let mut badsig = Archivo::new("badsig.hmod", hmod("badsig", "1.0.0", "0.2"));
+    badsig.signature = Some(minisig(&[0u8; 64]));
+    // Firmada, pero el proyecto no tiene clave con la que comprobarlo.
+    let mut nokey = Archivo::new("nokey.hmod", hmod("nokey", "1.0.0", "0.2"));
+    nokey.signature = Some(minisig(&[0u8; 64]));
+    let liar = Archivo::new("liar.hmod", hmod("liar", "9.9.9", "0.2"));
+    let mut badhash = Archivo::new("badhash.hmod", hmod("badhash", "1.0.0", "0.2"));
+    badhash.sha256 = Some("0".repeat(64));
+    let caps = Archivo::new("caps.hmod", hmod("caps", "1.0.0", "0.2"));
+    let shady = Archivo::new("shady-1.1.hshader", b"shader 1.1".to_vec());
+    let shady_viejo = Archivo::new("shady-1.0.hshader", b"shader".to_vec());
+    let packy = Archivo::new("packy.zip", b"pack".to_vec());
+    let dp = Archivo::new("dp.zip", b"datapack".to_vec());
+
+    let mut caps_v = version("1.0.0", "0.2", &caps, server);
+    caps_v["capabilities"] = json!(["registries", "world_control"]);
+    let mut signed_p = project(
+        "signed",
+        "mod",
+        vec![version("1.0.0", "0.2", &signed, server)],
+    );
+    signed_p["key"] = json!(public_key());
+    let mut badsig_p = project(
+        "badsig",
+        "mod",
+        vec![version("1.0.0", "0.2", &badsig, server)],
+    );
+    badsig_p["key"] = json!(public_key());
+    let mut native_v = version("1.0.0", "native-1/aaaa/bbbb", &native, server);
+    native_v["native_binaries"] = json!([]);
+
+    let index = json!({
+        "schema": 1,
+        "generated": "2026-12-18T19:42:00Z",
+        "projects": [
+            project("lights", "mod", vec![
+                version("1.1.0", "0.2", &lights, server),
+                version("1.0.0", "0.2", &lights_viejo, server),
+            ]),
+            project("future", "mod", vec![version("1.0.0", "0.3", &future, server)]),
+            project("native_thing", "native-mod", vec![native_v]),
+            project("gone", "mod", vec![version("1.0.0", "0.2", &gone, server)]),
+            project("half", "mod", vec![
+                version("2.0.0", "0.2", &half_nuevo, server),
+                version("1.0.0", "0.2", &half_viejo, server),
+            ]),
+            signed_p,
+            badsig_p,
+            project("liar", "mod", vec![version("1.0.0", "0.2", &liar, server)]),
+            project("badhash", "mod", vec![version("1.0.0", "0.2", &badhash, server)]),
+            project("caps", "mod", vec![caps_v]),
+            project("shady", "shader", vec![
+                version("1.1", "0.2", &shady, server),
+                version("1.0", "0.2", &shady_viejo, server),
+            ]),
+            project("nokey", "mod", vec![version("1.0.0", "0.2", &nokey, server)]),
+            project("packy", "resourcepack", vec![version("1", "97", &packy, server)]),
+            project("dp", "datapack", vec![version("1", "121", &dp, server)]),
+            project("cozy", "modpack", vec![]),
+            project("worldy", "world", vec![version("1", "0.2", &packy, server)]),
+            // Mal formado: sin `kind`. Se salta sin tumbar el índice.
+            {"id": "roto", "versions": []},
+        ],
+        "revoked": [
+            {"id": "gone", "reason": "malware", "date": "2026-12-01"},
+            {"id": "half", "sha256": sha256(&half_nuevo.data), "reason": "rompe mundos", "date": "2026-12-01"},
+        ],
+    });
+    Mock::given(method("GET"))
+        .and(path("/index.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(index))
+        .mount(server)
+        .await;
+    let archivos = vec![
+        lights,
+        lights_viejo,
+        future,
+        native,
+        gone,
+        half_nuevo,
+        half_viejo,
+        signed,
+        badsig,
+        liar,
+        badhash,
+        caps,
+        shady,
+        shady_viejo,
+        nokey,
+        packy,
+        dp,
+    ];
+    for a in &archivos {
+        Mock::given(method("GET"))
+            .and(path(format!("/files/{}", a.name)))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(a.data.clone()))
+            .mount(server)
+            .await;
+    }
+    let url = format!("{}/index.json", server.uri());
+    env.core
+        .update_settings(|s| s.horizon_mods_index_url = Some(url))
+        .await
+        .unwrap();
+    Registro {
+        env,
+        inst,
+        archivos,
+    }
+}
+
+fn ids(page: &Page<ProjectHit>) -> Vec<&str> {
+    let mut out: Vec<&str> = page.items.iter().map(|p| p.id.as_str()).collect();
+    out.sort();
+    out
+}
+
+fn query(kind: ContentKind, text: &str) -> ContentQuery {
+    ContentQuery {
+        source: Source::Horizon,
+        kind,
+        text: text.into(),
+        ..ContentQuery::default()
+    }
+}
+
+#[tokio::test]
+async fn busca_solo_lo_que_se_ofrece() {
+    let r = registro().await;
+    let c = &r.env.content;
+    let mods = c
+        .search_horizon(&query(ContentKind::Mod, ""), Some(&r.inst.id))
+        .await
+        .unwrap();
+    // Ni otra API, ni nativos, ni revocados, ni capacidades de más, ni modpacks.
+    assert_eq!(
+        ids(&mods),
+        ["badhash", "badsig", "half", "liar", "lights", "signed"]
+    );
+    assert_eq!(mods.total, 6);
+    let lights = mods.items.iter().find(|p| p.id == "lights").unwrap();
+    assert_eq!(lights.source, Source::Horizon);
+    assert_eq!(lights.kind, Some(ContentKind::Mod));
+    assert_eq!(lights.title, "Proyecto lights");
+    // Las palabras buscan en id, nombre, resumen y etiquetas.
+    let solo = c
+        .search(&query(ContentKind::Mod, "resumen LIGHTS"))
+        .await
+        .unwrap();
+    assert_eq!(ids(&solo), ["lights"]);
+    let shaders = c.search(&query(ContentKind::Shader, "")).await.unwrap();
+    assert_eq!(ids(&shaders), ["shady"]);
+    let packs = c
+        .search(&query(ContentKind::ResourcePack, ""))
+        .await
+        .unwrap();
+    assert_eq!(ids(&packs), ["packy"]);
+    // Una versión revocada no se ofrece, pero la anterior sí.
+    let half = c
+        .versions_horizon("half", Some(&r.inst.id), None)
+        .await
+        .unwrap();
+    let nums: Vec<&str> = half.iter().map(|v| v.version_number.as_str()).collect();
+    assert_eq!(nums, ["1.0.0"]);
+    assert_eq!(half[0].files[0].sha256.as_deref().map(str::len), Some(64));
+    // Otra versión de Minecraft: nada.
+    let mut q = query(ContentKind::Mod, "");
+    q.mc = Some("1.21.1".into());
+    assert!(c.search(&q).await.unwrap().items.is_empty());
+}
+
+#[test]
+fn schema_mayor_que_1_es_un_error_claro() {
+    let err = Index::parse(
+        r#"{"schema": 2, "projects": "otro formato"}"#,
+        "https://x/index.json",
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(err.to_string().contains("schema 2"), "{err}");
+    let ok = Index::parse(
+        r#"{"schema": 1, "projects": [{"id": "a", "kind": "mod", "versions": [{"version": "1"}]}]}"#,
+        "u",
+    )
+    .unwrap();
+    // La versión sin `game` ni `file` se salta; el proyecto queda sin versiones.
+    assert!(ok.project("a").unwrap().versions.is_empty());
+}
+
+#[tokio::test]
+async fn instala_un_mod_y_lo_deja_activo() {
+    let r = registro().await;
+    let out = r.install(&["lights"]).await.unwrap();
+    assert_eq!(out.installed.len(), 1);
+    assert_eq!(out.installed[0].file, "lights.hmod");
+    assert_eq!(out.installed[0].version_number, "1.1.0");
+    assert!(out.warnings.iter().any(|w| w.contains("does not sign")));
+    assert_eq!(r.en_horizon_mods(), ["lights.hmod"]);
+    assert_eq!(
+        std::fs::read(r.game().join("horizon-mods/lights.hmod")).unwrap(),
+        r.archivos[0].data
+    );
+    assert_eq!(r.mod_list(), "mod.lights:true\n");
+    let index = index_of(&r.env, &r.inst).await;
+    let e = index.find("mod", "lights.hmod").unwrap();
+    assert_eq!(e.source, "horizon");
+    assert_eq!(e.project_id.as_deref(), Some("lights"));
+    assert_eq!(e.version_number.as_deref(), Some("1.1.0"));
+    let list = r.env.content.list(&r.inst.id).await.unwrap();
+    let item = list.iter().find(|c| c.file == "lights.hmod").unwrap();
+    assert_eq!(item.kind, ContentKind::Mod);
+    assert!(item.enabled && item.tracked);
+    assert_eq!(item.source, "horizon");
+    // Repetir no cambia nada.
+    let again = r.install(&["lights"]).await.unwrap();
+    assert!(again.installed.is_empty());
+    assert_eq!(again.skipped.len(), 1);
+}
+
+#[tokio::test]
+async fn firma_valida_se_instala() {
+    let r = registro().await;
+    let out = r.install(&["signed"]).await.unwrap();
+    assert_eq!(out.installed[0].file, "signed.hmod");
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert_eq!(r.en_horizon_mods(), ["signed.hmod"]);
+}
+
+/// Lo que falla al comprobar el archivo no deja nada: ni el `.hmod`, ni
+/// restos, ni la línea, ni la entrada.
+async fn falla_sin_dejar_nada(r: &Registro, id: &str, kind: &str) {
+    let err = r.install(&[id]).await.unwrap_err();
+    assert_eq!(err.kind(), kind, "{id}: {err}");
+    assert!(
+        r.en_horizon_mods().is_empty(),
+        "{id}: {:?}",
+        r.en_horizon_mods()
+    );
+    assert_eq!(r.mod_list(), "");
+    assert!(index_of(&r.env, &r.inst).await.files.is_empty());
+}
+
+#[tokio::test]
+async fn hash_malo_firma_mala_o_manifiesto_distinto_no_instalan() {
+    let r = registro().await;
+    falla_sin_dejar_nada(&r, "badhash", "hash_mismatch").await;
+    falla_sin_dejar_nada(&r, "badsig", "signature_invalid").await;
+    falla_sin_dejar_nada(&r, "liar", "invalid_input").await;
+    // Todo o nada: con uno malo tampoco queda el bueno.
+    let err = r.install(&["lights", "liar"]).await.unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(r.en_horizon_mods().is_empty());
+    assert!(index_of(&r.env, &r.inst).await.files.is_empty());
+}
+
+#[tokio::test]
+async fn lo_que_no_se_ofrece_no_se_instala() {
+    let r = registro().await;
+    for (id, texto) in [
+        ("native_thing", "native mod"),
+        ("future", "content API 0.3"),
+        ("gone", "revoked"),
+        ("caps", "world_control"),
+        ("nokey", "no key"),
+        ("cozy", "modpack"),
+        ("worldy", "\"world\""),
+        ("no_existe", "not in the Horizon mod registry"),
+    ] {
+        let err = r.install(&[id]).await.unwrap_err();
+        assert_eq!(err.kind(), "invalid_input", "{id}");
+        assert!(err.to_string().contains(texto), "{id}: {err}");
+    }
+    // La versión revocada tampoco a mano; la anterior sí.
+    let err = r
+        .install_con(&["half"], Some("2.0.0"), None)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("revoked"), "{err}");
+    let ok = r.install(&["half"]).await.unwrap();
+    assert_eq!(ok.installed[0].version_number, "1.0.0");
+    assert!(r.en_horizon_mods().iter().all(|f| f == "half.hmod"));
+    // En una instancia que no es de Horizon, nada.
+    let java = instance(&r.env, "26.3", LoaderKind::Fabric).await;
+    let err = r
+        .env
+        .content
+        .install(&java.id, Source::Horizon, "lights", None, None)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not a Horizon instance"), "{err}");
+}
+
+#[tokio::test]
+async fn shaders_paquetes_y_datapacks_van_a_su_carpeta() {
+    let r = registro().await;
+    r.install(&["shady", "packy"]).await.unwrap();
+    assert!(r.game().join("shaderpacks/shady-1.1.hshader").is_file());
+    assert!(r.game().join("resourcepacks/packy.zip").is_file());
+    // Un shader instalado no se elige solo (Horizon carga uno).
+    let list = r.env.content.list(&r.inst.id).await.unwrap();
+    let shady = list.iter().find(|c| c.kind == ContentKind::Shader).unwrap();
+    assert!(!shady.enabled);
+    assert_eq!(r.mod_list(), "");
+
+    let err = r.install(&["dp"]).await.unwrap_err();
+    assert!(err.to_string().contains("--world"), "{err}");
+    std::fs::create_dir_all(r.game().join("saves/Mundo")).unwrap();
+    let out = r.install_con(&["dp"], None, Some("Mundo")).await.unwrap();
+    assert_eq!(out.installed[0].file, "Mundo/dp.zip");
+    assert!(r.game().join("saves/Mundo/datapacks/dp.zip").is_file());
+}
+
+#[tokio::test]
+async fn activar_desactivar_y_quitar_conservan_las_lineas_ajenas() {
+    let r = registro().await;
+    let ajenas =
+        "mod.other:true\nkey.zoom.zoom.in:key.mouse.4\nwasm.memory_cap_mib:512\nmod.native_x:false";
+    std::fs::create_dir_all(r.game()).unwrap();
+    std::fs::write(r.game().join("horizon-mods.txt"), ajenas).unwrap();
+    r.install(&["lights"]).await.unwrap();
+    assert_eq!(r.mod_list(), format!("{ajenas}\nmod.lights:true\n"));
+
+    let c = &r.env.content;
+    let off = c
+        .set_enabled(&r.inst.id, "lights.hmod", false)
+        .await
+        .unwrap();
+    assert!(!off.enabled);
+    assert_eq!(r.mod_list(), format!("{ajenas}\n"));
+    // El archivo no se mueve.
+    assert!(r.game().join("horizon-mods/lights.hmod").is_file());
+    let list = c.list(&r.inst.id).await.unwrap();
+    assert!(
+        !list
+            .iter()
+            .find(|i| i.file == "lights.hmod")
+            .unwrap()
+            .enabled
+    );
+    assert!(
+        !index_of(&r.env, &r.inst)
+            .await
+            .find("mod", "lights.hmod")
+            .unwrap()
+            .enabled
+    );
+
+    let on = c
+        .set_enabled(&r.inst.id, "mod/lights.hmod", true)
+        .await
+        .unwrap();
+    assert!(on.enabled);
+    assert_eq!(r.mod_list(), format!("{ajenas}\nmod.lights:true\n"));
+
+    let quitado = c.remove(&r.inst.id, "lights.hmod").await.unwrap();
+    assert_eq!(quitado.file, "lights.hmod");
+    assert!(r.en_horizon_mods().is_empty());
+    assert_eq!(r.mod_list(), format!("{ajenas}\n"));
+    assert!(index_of(&r.env, &r.inst).await.files.is_empty());
+}
+
+#[tokio::test]
+async fn hmod_puesto_a_mano_se_lista_con_su_estado() {
+    let r = registro().await;
+    let dir = r.game().join("horizon-mods");
+    std::fs::create_dir_all(dir.join(".horizon-mod-data/a")).unwrap();
+    std::fs::create_dir_all(dir.join("portado")).unwrap();
+    std::fs::write(dir.join("a.hmod"), "a").unwrap();
+    std::fs::write(dir.join("b.hmod"), "b").unwrap();
+    std::fs::write(dir.join(".c.hmod.1234.part"), "c").unwrap();
+    std::fs::write(r.game().join("horizon-mods.txt"), "mod.b:true\n").unwrap();
+    let list = r.env.content.list(&r.inst.id).await.unwrap();
+    let mods: Vec<(&str, bool, &str)> = list
+        .iter()
+        .map(|c| (c.file.as_str(), c.enabled, c.source.as_str()))
+        .collect();
+    assert_eq!(
+        mods,
+        [("a.hmod", false, "unknown"), ("b.hmod", true, "unknown")]
+    );
+    // En una instancia Java, `horizon-mods/` no es nada.
+    let java = instance(&r.env, "26.3", LoaderKind::Fabric).await;
+    let jdir = game_dir(&r.env, &java).join("horizon-mods");
+    std::fs::create_dir_all(&jdir).unwrap();
+    std::fs::write(jdir.join("a.hmod"), "a").unwrap();
+    assert!(r.env.content.list(&java.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn actualiza_a_la_version_mas_nueva_que_se_ofrece() {
+    let r = registro().await;
+    r.install_con(&["lights"], Some("1.0.0"), None)
+        .await
+        .unwrap();
+    r.install(&["half"]).await.unwrap();
+    let c = &r.env.content;
+    let hay = c.check_updates(&r.inst.id).await.unwrap();
+    // `half` ya está en la más nueva que se ofrece (la 2.0.0 está revocada).
+    assert_eq!(hay.len(), 1, "{hay:?}");
+    assert_eq!(hay[0].file, "lights.hmod");
+    assert_eq!(hay[0].current_version.as_deref(), Some("1.0.0"));
+    assert_eq!(hay[0].latest.version_number, "1.1.0");
+    assert_eq!(hay[0].latest.source, Source::Horizon);
+
+    let hecho = c.update(&r.inst.id, "lights.hmod").await.unwrap().unwrap();
+    assert_eq!(hecho.file, "lights.hmod");
+    assert_eq!(hecho.to_version, "1.1.0");
+    assert_eq!(
+        std::fs::read(r.game().join("horizon-mods/lights.hmod")).unwrap(),
+        r.archivos[0].data
+    );
+    let e = index_of(&r.env, &r.inst).await;
+    let e = e.find("mod", "lights.hmod").unwrap();
+    assert_eq!(e.source, "horizon");
+    assert_eq!(e.version_number.as_deref(), Some("1.1.0"));
+    assert_eq!(r.mod_list(), "mod.lights:true\nmod.half:true\n");
+    assert!(c.check_updates(&r.inst.id).await.unwrap().is_empty());
+    assert_eq!(r.en_horizon_mods(), ["half.hmod", "lights.hmod"]);
+}
+
+/// El nombre de un shader del registro lleva la versión: al actualizar el
+/// elegido, la elección de `horizon-graphics.txt` pasa al archivo nuevo.
+#[tokio::test]
+async fn actualizar_el_shader_elegido_lo_deja_elegido() {
+    let r = registro().await;
+    r.install_con(&["shady"], Some("1.0"), None).await.unwrap();
+    let c = &r.env.content;
+    c.set_enabled(&r.inst.id, "shady-1.0.hshader", true)
+        .await
+        .unwrap();
+    let hecho = c
+        .update(&r.inst.id, "shady-1.0.hshader")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hecho.file, "shady-1.1.hshader");
+    assert!(!r.game().join("shaderpacks/shady-1.0.hshader").exists());
+    assert_eq!(
+        r.env.core.horizon_shader(&r.inst).await.unwrap().as_deref(),
+        Some("shady-1.1.hshader")
+    );
+    let list = c.list(&r.inst.id).await.unwrap();
+    let shady = list.iter().find(|i| i.kind == ContentKind::Shader).unwrap();
+    assert_eq!(shady.file, "shady-1.1.hshader");
+    assert!(shady.enabled);
+
+    // Si el elegido es otro, se queda como estaba.
+    let r = registro().await;
+    r.install_con(&["shady"], Some("1.0"), None).await.unwrap();
+    r.env
+        .core
+        .set_horizon_shader(&r.inst, Some("otro.hshader"))
+        .await
+        .unwrap();
+    r.env
+        .content
+        .update(&r.inst.id, "shady-1.0.hshader")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        r.env.core.horizon_shader(&r.inst).await.unwrap().as_deref(),
+        Some("otro.hshader")
+    );
+}
+
+/// Horizon enciende un `.hmod` por el id de su `horizon-mod.toml`, no por el
+/// nombre del archivo; y su extensión distingue mayúsculas.
+#[tokio::test]
+async fn hmod_puesto_a_mano_se_enciende_con_el_id_de_su_manifiesto() {
+    let r = registro().await;
+    let dir = r.game().join("horizon-mods");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("foo-1.2.hmod"), hmod("foo", "1.2", "0.2")).unwrap();
+    std::fs::write(dir.join("Bar.HMOD"), hmod("bar", "1", "0.2")).unwrap();
+    std::fs::write(dir.join("raro-1.0.hmod"), "no es un zip").unwrap();
+    std::fs::write(
+        r.game().join("horizon-mods.txt"),
+        "mod.foo:true
+",
+    )
+    .unwrap();
+    let c = &r.env.content;
+    let list = c.list(&r.inst.id).await.unwrap();
+    let mods: Vec<(&str, bool)> = list.iter().map(|i| (i.file.as_str(), i.enabled)).collect();
+    assert_eq!(mods, [("foo-1.2.hmod", true), ("raro-1.0.hmod", false)]);
+
+    c.set_enabled(&r.inst.id, "foo-1.2.hmod", false)
+        .await
+        .unwrap();
+    assert_eq!(r.mod_list(), "");
+    c.set_enabled(&r.inst.id, "foo-1.2.hmod", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        r.mod_list(),
+        "mod.foo:true
+"
+    );
+    // Sin manifiesto ni un nombre que sea un id, no hay línea que escribir.
+    let err = c
+        .set_enabled(&r.inst.id, "raro-1.0.hmod", true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(r.game().join("horizon-mods/raro-1.0.hmod").is_file());
+
+    c.remove(&r.inst.id, "foo-1.2.hmod").await.unwrap();
+    assert_eq!(r.mod_list(), "");
+    assert_eq!(r.en_horizon_mods(), ["Bar.HMOD", "raro-1.0.hmod"]);
+}
+
+#[test]
+fn solo_vale_la_firma_con_prehash() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("signed.hmod");
+    std::fs::write(&path, SIGNED_HMOD).unwrap();
+    let key = public_key();
+    let prehash = hex::decode(SIGNED_BLAKE2B).unwrap();
+    verify_signature(&path, &key, &minisig(&prehash)).unwrap();
+    // La antigua, sin prehash, aunque sea de este archivo y esta clave: no.
+    assert!(verify_signature(&path, &key, &minisig_legacy(SIGNED_HMOD)).is_err());
+    assert!(verify_signature(&path, &key, &minisig(&[0u8; 64])).is_err());
+}
+
+/// Una build guardada que declara `content` manda sobre la línea de reserva.
+#[tokio::test]
+async fn la_api_de_contenido_sale_de_la_build_de_la_instancia() {
+    let r = registro().await;
+    let builds = r.env.dir.path().join("horizon/builds");
+    std::fs::create_dir_all(builds.join("t1")).unwrap();
+    std::fs::write(
+        builds
+            .join("t1")
+            .join(crate::horizon::exe("horizon-client")),
+        "",
+    )
+    .unwrap();
+    let meta = json!({
+        "tag": "t1", "source": "import", "sha256": null, "installed_at": 1,
+        "info": {
+            "launch_api": "0.1.1", "horizon": null, "minecraft": "26.3", "java_major": 25,
+            "client_options": [], "prepare_options": [],
+            "content": {"mod": {"api": ["0.3"]}, "shader": {"api": ["0.2"]}},
+        },
+    });
+    std::fs::write(builds.join("t1.json"), meta.to_string()).unwrap();
+    let mut inst = r.inst.clone();
+    inst.game.loader_version = Some("t1".into());
+    r.env.core.save_instance(&inst).await.unwrap();
+
+    let mods = r
+        .env
+        .content
+        .search_horizon(&query(ContentKind::Mod, ""), Some(&inst.id))
+        .await
+        .unwrap();
+    assert_eq!(ids(&mods), ["future"]);
+    let err = r.install(&["lights"]).await.unwrap_err();
+    assert!(err.to_string().contains("content API 0.2"), "{err}");
+    r.install(&["future"]).await.unwrap();
+    assert_eq!(r.en_horizon_mods(), ["future.hmod"]);
+}
+
+#[test]
+fn solo_assets_de_releases_de_github() {
+    for ok in [
+        "https://github.com/horizon-rust/horizon-mods/releases/download/additional_lights-3.1.4/additional_lights.hmod",
+        "https://github.com/AdLf0208/additional_lights/releases/download/v3.1.4/a+b%20c.hmod",
+    ] {
+        assert!(github_release_asset(ok), "{ok}");
+    }
+    for bad in [
+        "http://github.com/a/b/releases/download/t/x.hmod",
+        "https://github.com.evil.example/a/b/releases/download/t/x.hmod",
+        "https://evil.example/a/b/releases/download/t/x.hmod",
+        "https://github.com/a/b/releases/download/t/x.hmod?x=1",
+        "https://github.com:8443/a/b/releases/download/t/x.hmod",
+        "https://github.com/a/b/raw/main/x.hmod",
+        "https://github.com/a/b/releases/download/t/../x.hmod",
+        "https://github.com/a/b/releases/download/t/sub/x.hmod",
+        "https://user@github.com/a/b/releases/download/t/x.hmod",
+        "no es una url",
+    ] {
+        assert!(!github_release_asset(bad), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn con_el_indice_oficial_solo_se_baja_de_github() {
+    let env = env().await;
+    let c = env.core.content();
+    let gh = "https://github.com/horizon-rust/horizon-mods/releases/download/a-1/a.hmod";
+    c.check_horizon_origin("a.hmod", gh).await.unwrap();
+    let err = c
+        .check_horizon_origin("a.hmod", "https://evil.example/a.hmod")
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    // Con un índice propio, también de su mismo servidor (y solo de ese).
+    env.core
+        .update_settings(|s| {
+            s.horizon_mods_index_url = Some("http://127.0.0.1:9/index.json".into())
+        })
+        .await
+        .unwrap();
+    c.check_horizon_origin("a.hmod", "http://127.0.0.1:9/f/a.hmod")
+        .await
+        .unwrap();
+    assert!(
+        c.check_horizon_origin("a.hmod", "http://127.0.0.1:10/f/a.hmod")
+            .await
+            .is_err()
+    );
+    // Sin TLS, solo en loopback: un espejo remoto por http no vale ni para
+    // leer el índice ni para bajar de él.
+    env.core
+        .update_settings(|s| {
+            s.horizon_mods_index_url = Some("http://mirror.example/index.json".into())
+        })
+        .await
+        .unwrap();
+    assert!(
+        c.check_horizon_origin("a.hmod", "http://mirror.example/f/a.hmod")
+            .await
+            .is_err()
+    );
+    let err = c
+        .search_horizon(&query(ContentKind::Mod, ""), None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_input");
+    assert!(err.to_string().contains("must use https"), "{err}");
+    env.core
+        .update_settings(|s| {
+            s.horizon_mods_index_url = Some("https://mirror.example/index.json".into())
+        })
+        .await
+        .unwrap();
+    c.check_horizon_origin("a.hmod", "https://mirror.example/f/a.hmod")
+        .await
+        .unwrap();
+}
+
+#[test]
+fn horizon_mods_txt_se_edita_sin_tocar_lo_ajeno() {
+    // Activar añade una línea; si ya estaba (o en `false`), la sustituye en su sitio.
+    assert_eq!(with_mod("", "a", true), "mod.a:true\n");
+    assert_eq!(with_mod("x:1", "a", true), "x:1\nmod.a:true\n");
+    assert_eq!(
+        with_mod("x:1\nmod.a:false\r\ny:2\n", "a", true),
+        "x:1\nmod.a:true\ny:2\n"
+    );
+    // Repetidas: queda una.
+    assert_eq!(
+        with_mod("mod.a:true\nmod.a:true\n", "a", true),
+        "mod.a:true\n"
+    );
+    // Apagar quita todas sus líneas y nada más.
+    assert_eq!(
+        with_mod(" mod.a : true\nmod.ab:true\nkey.a.x:k\n", "a", false),
+        "mod.ab:true\nkey.a.x:k\n"
+    );
+    assert_eq!(with_mod("y:2", "a", false), "y:2");
+    assert!(crate::content::horizon::mod_on(" mod.a : true \n", "a"));
+    assert!(!crate::content::horizon::mod_on(
+        "mod.a:false\nmod.ab:true\n",
+        "a"
+    ));
+}
