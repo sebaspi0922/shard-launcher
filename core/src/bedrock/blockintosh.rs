@@ -39,6 +39,7 @@ pub async fn detect(host: &Host) -> Option<Detected> {
         path,
         version,
         via: Via::App,
+        preview_version: None,
     })
 }
 

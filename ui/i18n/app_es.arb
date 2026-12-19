@@ -1814,5 +1814,12 @@
       "tested": {},
       "found": {}
     }
-  }
+  },
+  "noticeStorePackageBroken": "{name} está registrado en Windows, pero faltan sus archivos. Reinstálalo desde la Microsoft Store.",
+  "@noticeStorePackageBroken": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "noticeStorePackagesBroken": "Minecraft y Minecraft Preview están registrados en Windows, pero faltan sus archivos. Reinstálalos desde la Microsoft Store."
 }

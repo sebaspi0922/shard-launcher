@@ -209,45 +209,153 @@ fn instancia(engine: EngineId, mc: &str) -> Instance {
     serde_json::from_value(json).unwrap()
 }
 
-/// `Get-AppxPackage` simulado: contesta la versión de los paquetes de `instalados`.
+/// Una línea de `Get-AppxPackage` simulado: paquete, versión y carpeta (vacía = rota).
 #[cfg(unix)]
-fn powershell(dir: &std::path::Path, instalados: &[(&str, &str)]) {
-    let casos: String = instalados
+type Paquete<'a> = (&'a str, &'a str, &'a str);
+
+/// `Get-AppxPackage` simulado: imprime `nombre|versión|carpeta` de cada paquete de `instalados`.
+#[cfg(unix)]
+fn powershell(dir: &std::path::Path, instalados: &[Paquete]) {
+    let lineas: String = instalados
         .iter()
-        .map(|(p, v)| format!("  *\"-Name {p} \"*) echo {v};;\n"))
+        .map(|(p, v, l)| format!("echo '{p}|{v}|{l}'\n"))
         .collect();
-    fake(dir, "powershell", &format!("case \"$*\" in\n{casos}esac"));
+    fake(dir, "powershell", &lineas);
+}
+
+/// Una carpeta de instalación que existe.
+#[cfg(unix)]
+fn contenido(dir: &std::path::Path, nombre: &str) -> String {
+    let c = dir.join("XboxGames").join(nombre).join("Content");
+    std::fs::create_dir_all(&c).unwrap();
+    c.to_string_lossy().into_owned()
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn store_detecta_el_paquete_y_su_version() {
+async fn store_detecta_cada_canal_con_su_version() {
     let dir = tempfile::tempdir().unwrap();
     let h = host(Os::Windows, dir.path());
-    // Sin PowerShell, o sin el paquete, no está.
+    let mc = contenido(dir.path(), "Minecraft for Windows");
+    let preview = contenido(dir.path(), "Minecraft Preview for Windows");
+    // Sin PowerShell, o sin paquetes, no está.
     assert_eq!(windows_store::detect(&h).await, None);
     powershell(dir.path(), &[]);
     assert_eq!(windows_store::detect(&h).await, None);
-    powershell(dir.path(), &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0")]);
+
+    // Solo Preview: la versión de Minecraft queda vacía y la de Preview, no.
+    powershell(
+        dir.path(),
+        &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0", &preview)],
+    );
     let d = windows_store::detect(&h).await.unwrap();
     assert_eq!(
         d.path,
         std::path::PathBuf::from(windows_store::PREVIEW_FAMILY)
     );
+    assert_eq!(
+        (d.version.as_deref(), d.preview_version.as_deref()),
+        (None, Some("1.27.2.0"))
+    );
+
+    // Los dos: cada uno con su versión, tal cual la da el paquete.
     powershell(
         dir.path(),
         &[
-            (windows_store::PACKAGE, "1.21.13004.0"),
-            (windows_store::PREVIEW_PACKAGE, "1.27.2.0"),
+            (windows_store::PACKAGE, "1.21.13004.0", &mc),
+            (windows_store::PREVIEW_PACKAGE, "1.27.2.0", &preview),
         ],
     );
     let d = windows_store::detect(&h).await.unwrap();
     assert_eq!(
-        (d.version.as_deref(), d.via),
-        (Some("1.21.13004.0"), Via::Store)
+        (d.version.as_deref(), d.preview_version.as_deref(), d.via),
+        (Some("1.21.13004.0"), Some("1.27.2.0"), Via::Store)
     );
     let s = engines_with(&h).await;
     assert!(s[0].available && s[0].detected.is_some());
+    assert_eq!(s[0].version_warning, None);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn store_una_instalacion_rota_cuenta_como_no_instalada() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Windows, dir.path());
+    let preview = contenido(dir.path(), "Minecraft Preview for Windows");
+    let quitada = dir.path().join("unidad-quitada/Content");
+    // Sin carpeta, o con una que no existe, el paquete no está instalado.
+    powershell(dir.path(), &[(windows_store::PACKAGE, "1.21.13004.0", "")]);
+    assert_eq!(windows_store::detect(&h).await, None);
+    powershell(
+        dir.path(),
+        &[(
+            windows_store::PACKAGE,
+            "1.21.13004.0",
+            &quitada.to_string_lossy(),
+        )],
+    );
+    assert_eq!(windows_store::detect(&h).await, None);
+    let s = engines_with(&h).await;
+    assert!(s[0].detected.is_none());
+    let aviso = s[0].version_warning.as_deref().unwrap();
+    assert!(
+        aviso.contains("Reinstall it from the Microsoft Store"),
+        "{aviso}"
+    );
+
+    // Un canal roto no tapa al sano: Preview sigue listo.
+    powershell(
+        dir.path(),
+        &[
+            (windows_store::PACKAGE, "1.21.13004.0", ""),
+            (windows_store::PREVIEW_PACKAGE, "1.27.2.0", &preview),
+        ],
+    );
+    let d = windows_store::detect(&h).await.unwrap();
+    assert_eq!(
+        (d.version, d.preview_version.as_deref()),
+        (None, Some("1.27.2.0"))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn store_cada_instancia_pide_su_canal() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = host(Os::Windows, dir.path());
+    let mc = contenido(dir.path(), "Minecraft for Windows");
+    let preview = contenido(dir.path(), "Minecraft Preview for Windows");
+    let normal = instancia(EngineId::WindowsStore, LATEST);
+    let beta = instancia(EngineId::WindowsStore, PREVIEW);
+
+    // Solo Minecraft: la normal sirve y la preview manda a la ficha de Preview.
+    powershell(dir.path(), &[(windows_store::PACKAGE, "1.21.13004.0", &mc)]);
+    assert!(windows_store::detect_for(&h, &normal).await.is_ok());
+    let Err(Error::InvalidInput(msg)) = windows_store::detect_for(&h, &beta).await else {
+        panic!("Preview no está instalado");
+    };
+    assert!(msg.contains("productid=9P5X4QVLC2XR"), "{msg}");
+
+    // Solo Preview: al revés, con la ficha de Minecraft.
+    powershell(
+        dir.path(),
+        &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0", &preview)],
+    );
+    assert!(windows_store::detect_for(&h, &beta).await.is_ok());
+    let Err(Error::InvalidInput(msg)) = windows_store::detect_for(&h, &normal).await else {
+        panic!("Minecraft no está instalado");
+    };
+    assert!(msg.contains("productid=9NBLGGH2JHXJ"), "{msg}");
+
+    // Ninguno: cada instancia con su ficha. Una preview con el paquete roto, igual.
+    powershell(
+        dir.path(),
+        &[(windows_store::PREVIEW_PACKAGE, "1.27.2.0", "")],
+    );
+    let Err(Error::InvalidInput(msg)) = windows_store::detect_for(&h, &beta).await else {
+        panic!("Preview está roto");
+    };
+    assert!(msg.contains("productid=9P5X4QVLC2XR"), "{msg}");
 }
 
 #[test]
@@ -800,4 +908,55 @@ fn motor_por_defecto_de_cada_sistema() {
     assert_eq!(default_engine(Os::Linux), Some(EngineId::BedrockOnLinux));
     assert_eq!(default_engine(Os::Mac), Some(EngineId::Blockintosh));
     assert_eq!(default_engine(Os::Other), None);
+}
+
+/// PowerShell puede empezar su salida con un BOM UTF-8: no debe tapar el primer paquete.
+#[test]
+fn store_ignora_el_bom_de_powershell() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = format!(
+        "\u{feff}{}|1.21.13004.0|{}",
+        windows_store::PACKAGE,
+        dir.path().display()
+    );
+    assert!(windows_store::parse(&out).release.is_installed());
+}
+
+/// Un paquete de la Store registrado sin sus archivos da un aviso con tipo
+/// (la UI lo traduce); los dos rotos, uno solo que los nombra a ambos.
+#[test]
+fn store_roto_avisa_con_tipo() {
+    let dir = tempfile::tempdir().unwrap();
+    let falta = dir.path().join("no-esta");
+    let roto = |p: &str| format!("{p}|1.21.13004.0|{}", falta.display());
+    let bien = |p: &str| format!("{p}|1.21.13004.0|{}", dir.path().display());
+
+    let w = windows_store::parse(&roto(windows_store::PACKAGE))
+        .warning()
+        .unwrap();
+    assert_eq!(w.kind, "store_package_broken");
+    assert_eq!(w.params["name"], "Minecraft");
+
+    let out = format!(
+        "{}\n{}",
+        bien(windows_store::PACKAGE),
+        roto(windows_store::PREVIEW_PACKAGE)
+    );
+    let w = windows_store::parse(&out).warning().unwrap();
+    assert_eq!(w.params["name"], "Minecraft Preview");
+
+    let out = format!(
+        "{}\n{}",
+        roto(windows_store::PACKAGE),
+        roto(windows_store::PREVIEW_PACKAGE)
+    );
+    assert_eq!(
+        windows_store::parse(&out).warning().unwrap().kind,
+        "store_packages_broken"
+    );
+    assert!(
+        windows_store::parse(&bien(windows_store::PACKAGE))
+            .warning()
+            .is_none()
+    );
 }

@@ -1093,5 +1093,12 @@
       "tested": {},
       "found": {}
     }
-  }
+  },
+  "noticeStorePackageBroken": "{name} is registered in Windows but its files are missing. Reinstall it from the Microsoft Store.",
+  "@noticeStorePackageBroken": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "noticeStorePackagesBroken": "Minecraft and Minecraft Preview are registered in Windows but their files are missing. Reinstall them from the Microsoft Store."
 }

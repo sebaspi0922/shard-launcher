@@ -51,10 +51,26 @@ avisa (`version_warning`) y deja intentar igual.
 
 ## Windows: Microsoft Store
 
-- **Detectar**: `Get-AppxPackage -Name Microsoft.MinecraftUWP` (Preview:
-  `Microsoft.MinecraftWindowsBeta`) con PowerShell, que da también la versión del
-  paquete. Sin el paquete, el selector ofrece «Instalar», que abre la ficha de la
-  Store (`ms-windows-store://pdp/?productid=9NBLGGH2JHXJ`).
+- **Detectar**: una sola llamada a PowerShell, `Get-AppxPackage -Name
+  Microsoft.MinecraftUWP,Microsoft.MinecraftWindowsBeta`, que da el nombre, la versión
+  y la `InstallLocation` de cada paquete. Minecraft y Preview son dos paquetes y dos
+  fichas de la Store, y una instancia usa el suyo: `preview` abre Preview y las demás,
+  Minecraft. Si falta su canal, abrir falla con `invalid_input` y la ficha de ese canal:
+
+  | Canal | Paquete | Ficha |
+  |---|---|---|
+  | Minecraft | `Microsoft.MinecraftUWP` | `ms-windows-store://pdp/?productid=9NBLGGH2JHXJ` |
+  | Preview | `Microsoft.MinecraftWindowsBeta` | `ms-windows-store://pdp/?productid=9P5X4QVLC2XR` |
+
+  Un paquete registrado con `InstallLocation` vacía o que no existe (instalación
+  rota, o en una unidad quitada) cuenta como no instalado: `engines status` avisa
+  que hay que reinstalarlo desde la Store (campo `version_warning`).
+- **Dónde vive el juego**: en `C:\XboxGames\<juego>\Content` (la carpeta se puede
+  mover a otra unidad), no en `WindowsApps`. El exe va cifrado: Shard no lo toca.
+- **Versión**: la del paquete, tal cual la da Windows, sin interpretarla (el formato
+  del GDK no está verificado). En `detected`, `version` es la de Minecraft y
+  `preview_version` (solo si Preview está instalado) la de Preview; si solo está
+  Preview, `version` es `null`.
 - **Abrir** (entrega): `ShellExecuteW("minecraft:")` (`minecraft-preview:` en una
   instancia `preview`). Si Windows no lo acepta, prueba
   `shell:AppsFolder\Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game`.
@@ -62,7 +78,9 @@ avisa (`version_warning`) y deja intentar igual.
   con una carpeta por cuenta en `Users\`.
 - **Versión**: la de la Store. Elegir otra pide sideload y modo desarrollador: no se hace.
 - **Sin verificar en un Windows real** (falta probarlo): el AppId `Game`, que
-  `minecraft-preview:` abra Preview y el id de producto de la Store.
+  `minecraft-preview:` abra Preview (con los dos instalados la asociación del
+  protocolo puede ser ambigua), el formato de `Version`, que `InstallLocation` salga
+  vacía en una instalación rota y los dos ids de producto de la Store.
 
 ## Linux: BedrockOnLinux
 

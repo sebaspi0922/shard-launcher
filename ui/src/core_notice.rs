@@ -41,6 +41,8 @@ pub fn key(kind: &str) -> Option<&'static str> {
         "pack_file_fallback_url" => "noticePackFileFallbackUrl",
         "pack_file_no_hash" => "noticePackFileNoHash",
         "bedrock_version_untested" => "noticeBedrockVersionUntested",
+        "store_package_broken" => "noticeStorePackageBroken",
+        "store_packages_broken" => "noticeStorePackagesBroken",
         "level_dat_unreadable" => "noticeLevelDatUnreadable",
         "level_dat_invalid" => "noticeLevelDatInvalid",
         "level_dat_no_data" => "noticeLevelDatNoData",

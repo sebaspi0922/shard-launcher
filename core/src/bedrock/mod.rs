@@ -147,7 +147,7 @@ impl EngineId {
     pub fn install_hint(self) -> InstallHint {
         match self {
             EngineId::WindowsStore => InstallHint::Store {
-                uri: format!("ms-windows-store://pdp/?productid={STORE_PRODUCT_ID}"),
+                uri: windows_store::store_uri(false),
             },
             EngineId::BedrockOnLinux => InstallHint::Verified {
                 url: "https://github.com/Wyze3306/BedrockOnLinux/releases/latest".into(),
@@ -171,6 +171,8 @@ impl std::fmt::Display for EngineId {
 
 /// Id de producto de Minecraft for Windows en la Microsoft Store.
 pub const STORE_PRODUCT_ID: &str = "9NBLGGH2JHXJ";
+/// Id de producto de Minecraft Preview for Windows (otra ficha, otro paquete).
+pub const PREVIEW_STORE_PRODUCT_ID: &str = "9P5X4QVLC2XR";
 
 /// Aviso fijo de la vía Android.
 pub const ANDROID_WARNING: &str = "This build lags behind the current version: you may not be able to join \
@@ -204,9 +206,13 @@ pub enum Via {
 pub struct Detected {
     /// Ejecutable, AppImage o `.app`; en un Flatpak, el id de la app.
     pub path: PathBuf,
-    /// Versión del motor (o del paquete en la Store), si se pudo leer.
+    /// Versión del motor (o del paquete de Minecraft en la Store), si se pudo leer.
     pub version: Option<String>,
     pub via: Via,
+    /// Solo la Store: versión del paquete de Preview, que se instala aparte. `version` es
+    /// siempre la de Minecraft; si solo está Preview, `version` es `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_version: Option<String>,
 }
 
 /// Cómo se instala un motor que falta.
@@ -234,7 +240,8 @@ pub struct EngineStatus {
     pub launch: LaunchKind,
     /// Aviso fijo del motor (vía Android).
     pub warning: Option<&'static str>,
-    /// La versión detectada es de otra serie mayor que la probada.
+    /// Aviso sobre lo detectado: la versión es de otra serie mayor que la probada, o (Store)
+    /// un paquete registrado cuyos archivos no están.
     pub version_warning: Option<String>,
     /// El mismo aviso con su tipo estable (para que la UI lo traduzca).
     pub version_warning_notice: Option<Notice>,
@@ -404,7 +411,13 @@ impl Core {
     pub async fn bedrock_launch(&self, instance: &Instance) -> Result<Launch> {
         let host = self.bedrock_host();
         let engine = engine_of(&instance.game)?;
-        let detected = installed(engine, &host).await?;
+        let detected = match engine {
+            // Minecraft y Preview son paquetes distintos: cada instancia pide el suyo.
+            EngineId::WindowsStore if engine.available_on(host.os) => {
+                windows_store::detect_for(&host, instance).await?
+            }
+            _ => installed(engine, &host).await?,
+        };
         host::launch(engine, &host, &detected, instance).await
     }
 
@@ -580,16 +593,22 @@ pub async fn engines_with(host: &Host) -> Vec<EngineStatus> {
 
 async fn status(engine: EngineId, host: &Host) -> EngineStatus {
     let available = engine.available_on(host.os);
-    let detected = if available {
-        host::detect(engine, host).await
-    } else {
-        None
+    let (detected, store_warning) = match engine {
+        // Una sola consulta a PowerShell da el estado de los dos paquetes.
+        EngineId::WindowsStore if available => {
+            let p = windows_store::probe(host).await;
+            (p.detected(), p.warning())
+        }
+        _ if available => (host::detect(engine, host).await, None),
+        _ => (None, None),
     };
     // La app de Mac de mcpelauncher (mcpelauncher-swift) numera aparte: no se compara.
-    let version_notice = detected
-        .as_ref()
-        .filter(|d| !(engine == EngineId::Mcpelauncher && d.via == Via::App))
-        .and_then(|d| version_warning(engine, d.version.as_deref()));
+    let version_notice = store_warning.or_else(|| {
+        detected
+            .as_ref()
+            .filter(|d| !(engine == EngineId::Mcpelauncher && d.via == Via::App))
+            .and_then(|d| version_warning(engine, d.version.as_deref()))
+    });
     EngineStatus {
         id: engine,
         name: engine.name(),

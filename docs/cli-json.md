@@ -560,9 +560,11 @@ o `handoff` (Shard lo abre y deja de seguirlo).
 ```
 
 `via` es `path`, `flatpak`, `app_image`, `app` o `store`. `version_warning` sale si
-la versión detectada es de otra serie mayor que la probada; se puede lanzar igual.
-`version_warning_notice` (en `bedrock engines` y `engines status`) es ese mismo
-aviso como `{kind, params, message}`, para mostrarlo en otro idioma.
+la versión detectada es de otra serie mayor que la probada (se puede lanzar igual) o,
+en la Store, si un paquete está registrado pero sus archivos faltan. En la Store,
+`detected.version` es la de Minecraft y `detected.preview_version` (solo si está
+instalado) la de Preview. `version_warning_notice` (en `bedrock engines` y `engines
+status`) es ese mismo aviso como `{kind, params, message}`, para mostrarlo en otro idioma.
 
 ### `bedrock versions <motor>`
 

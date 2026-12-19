@@ -27,6 +27,9 @@ pub struct EngineDetected {
     pub version: Option<String>,
     /// Cómo está instalado; `null` en Horizon.
     pub via: Option<Via>,
+    /// Solo la Store: versión del paquete de Preview (`version` es la de Minecraft).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_version: Option<String>,
 }
 
 /// Una fila de `engines status`: lo mismo que `bedrock engines`, más la edición.
@@ -77,6 +80,7 @@ impl Core {
                         path: d.path,
                         version: d.version,
                         via: Some(d.via),
+                        preview_version: d.preview_version,
                     }),
                     install: s.install,
                     chooses_version: s.chooses_version,
@@ -99,6 +103,7 @@ impl Core {
                     path: b.dir.clone(),
                     version: Some(b.tag.clone()),
                     via: None,
+                    preview_version: None,
                 }),
                 install: InstallHint::Verified {
                     url: HORIZON_RELEASES_PAGE.into(),
