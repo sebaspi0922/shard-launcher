@@ -1412,7 +1412,7 @@ impl Content {
             .map(|d| d.instance.id.clone());
         self.modpack_close();
         if let Some(id) = id {
-            self.shell.actions().open_instance(&id);
+            self.shell.open_instance(&id, None);
         }
     }
 
