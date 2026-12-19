@@ -75,13 +75,30 @@ pub fn shell() -> (MainWindow, Rc<Controller>) {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Req {
     LoadAccounts,
-    Profile { account: String, seq: u64 },
+    Profile {
+        account: String,
+        seq: u64,
+    },
     Texture(String),
-    Apply { account: String },
-    Reset { account: String },
-    Cape { account: String, id: Option<String> },
-    AddOffline { attempt: u64 },
-    BeginLogin { attempt: u64 },
+    Apply {
+        account: String,
+        turn: u64,
+    },
+    Reset {
+        account: String,
+        turn: u64,
+    },
+    Cape {
+        account: String,
+        id: Option<String>,
+        turn: u64,
+    },
+    AddOffline {
+        attempt: u64,
+    },
+    BeginLogin {
+        attempt: u64,
+    },
     CancelLogin,
 }
 
@@ -130,20 +147,23 @@ impl SkinActions for Rec {
     }
     fn pick_file(&self, _: &str) {}
     fn load_local(&self, _: &str) {}
-    fn apply(&self, account: &str, _: &Apply) {
+    fn apply(&self, account: &str, _: &Apply, turn: u64) {
         self.push(Req::Apply {
             account: account.into(),
+            turn,
         });
     }
-    fn reset(&self, account: &str) {
+    fn reset(&self, account: &str, turn: u64) {
         self.push(Req::Reset {
             account: account.into(),
+            turn,
         });
     }
-    fn cape(&self, account: &str, id: Option<&str>) {
+    fn cape(&self, account: &str, id: Option<&str>, turn: u64) {
         self.push(Req::Cape {
             account: account.into(),
             id: id.map(str::to_owned),
+            turn,
         });
     }
 }

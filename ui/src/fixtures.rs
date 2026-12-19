@@ -383,13 +383,13 @@ impl SkinActions for Recorder {
     fn load_local(&self, path: &str) {
         self.push(format!("local {path}"));
     }
-    fn apply(&self, account: &str, what: &Apply) {
+    fn apply(&self, account: &str, what: &Apply, _: u64) {
         self.push(format!("apply {account} {what:?}"));
     }
-    fn reset(&self, account: &str) {
+    fn reset(&self, account: &str, _: u64) {
         self.push(format!("reset {account}"));
     }
-    fn cape(&self, account: &str, id: Option<&str>) {
+    fn cape(&self, account: &str, id: Option<&str>, _: u64) {
         self.push(format!("cape {account} {}", id.unwrap_or("-")));
     }
 }

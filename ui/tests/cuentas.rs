@@ -346,7 +346,12 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
         )]
     );
     assert!(st.get_busy());
-    a.skins.changed("a1", false, Ok(fixtures::sample_profile()));
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        false,
+        Ok(fixtures::sample_profile()),
+    );
     settle();
     assert_eq!(toast(&a.ui), "Skin actualizada");
     assert!(st.get_slim(), "vuelve al modelo de la skin actual");
@@ -371,6 +376,7 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     );
     a.skins.changed(
         "a1",
+        a.skins.apply_turn(),
         false,
         Err(Failure {
             kind: "network".into(),
@@ -398,18 +404,24 @@ fn skins_cambiar_modelo_capa_y_restablecer() {
     let mut p = fixtures::sample_profile();
     p.capes[0].active = false;
     p.capes[1].active = true;
-    a.skins.cape_done("a1", Ok(p));
+    a.skins.cape_done("a1", a.skins.cape_turn(), Ok(p));
     settle();
     click(&by_label(&a.ui, "Sin capa")[0]);
     assert_eq!(a.rec.take(), ["cape a1 -"]);
-    a.skins.cape_done("a1", Ok(fixtures::sample_profile()));
+    a.skins
+        .cape_done("a1", a.skins.cape_turn(), Ok(fixtures::sample_profile()));
 
     // Restablecer pide confirmación.
     click(&by_id(&a.ui, "reset")[0]);
     assert_eq!(by_id(&a.ui, "confirm-reset").len(), 1);
     click(&by_label(&a.ui, "Restablecer").last().unwrap().clone());
     assert_eq!(a.rec.take(), ["reset a1"]);
-    a.skins.changed("a1", true, Ok(fixtures::sample_profile()));
+    a.skins.changed(
+        "a1",
+        a.skins.apply_turn(),
+        true,
+        Ok(fixtures::sample_profile()),
+    );
     settle();
     assert_eq!(toast(&a.ui), "Skin restablecida");
     assert_eq!(a.rec.take(), ["load"]);
@@ -513,23 +525,31 @@ fn skins_resultados_viejos_y_reintentos() {
     assert_eq!(a.rec.take(), ["profile a3"]);
     assert!(!st.get_busy());
     a.ui.set_toast_message("".into());
-    a.skins.changed("a1", false, Ok(fixtures::sample_profile()));
-    a.skins.cape_done("a1", Ok(fixtures::sample_profile()));
+    a.skins
+        .changed("a1", 1, false, Ok(fixtures::sample_profile()));
+    a.skins.cape_done("a1", 1, Ok(fixtures::sample_profile()));
     settle();
     // Lo de a1 no pisa a a3 (sigue cargando su perfil) ni avisa.
     assert_eq!(st.get_state(), shard_ui::LoadState::Loading);
     assert_eq!(toast(&a.ui), "");
     assert!(a.rec.take().is_empty());
 
-    // A → B → A con una capa en camino: la lectura de A pedida al volver
+    // A → B → A con una capa en camino: la lectura de A pedida después
     // llega después del resultado de la capa y no lo pisa.
     a.acc.set_accounts(Ok(fixtures::sample_accounts()));
+    assert_eq!(a.rec.take(), ["profile a1"]);
+    a.skins
+        .set_profile("a1", a.skins.profile_seq(), Ok(fixtures::sample_profile()));
+    settle();
+    click(&by_label(&a.ui, "Aniversario")[0]);
+    assert_eq!(a.rec.take(), ["cape a1 c2"]);
+    st.invoke_retry();
     assert_eq!(a.rec.take(), ["profile a1"]);
     let stale = a.skins.profile_seq();
     let mut newer = fixtures::sample_profile();
     newer.capes[0].active = false;
     newer.capes[1].active = true;
-    a.skins.cape_done("a1", Ok(newer));
+    a.skins.cape_done("a1", a.skins.cape_turn(), Ok(newer));
     a.skins
         .set_profile("a1", stale, Ok(fixtures::sample_profile()));
     settle();
