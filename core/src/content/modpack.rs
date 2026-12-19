@@ -81,7 +81,7 @@ async fn detect_format(pack: &Path) -> Result<PackFormat> {
     let (is_mr, is_cf) = blocking(move || {
         let file = std::fs::File::open(&pack).map_err(|e| Error::io(&pack, e))?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| {
-            Error::InvalidInput(format!("{}: no es un zip válido ({e})", pack.display()))
+            Error::InvalidInput(format!("{}: not a valid zip ({e})", pack.display()))
         })?;
         let is_mr = zip.by_name("modrinth.index.json").is_ok();
         let is_cf = zip.by_name("manifest.json").is_ok();
@@ -92,7 +92,7 @@ async fn detect_format(pack: &Path) -> Result<PackFormat> {
         (true, _) => Ok(PackFormat::Modrinth),
         (false, true) => Ok(PackFormat::CurseForge),
         _ => Err(Error::InvalidInput(
-            "el archivo no es un modpack (falta modrinth.index.json o manifest.json)".into(),
+            "the file is not a modpack (modrinth.index.json or manifest.json is missing)".into(),
         )),
     }
 }
@@ -172,7 +172,9 @@ fn default_true() -> bool {
 fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
     let mc = deps
         .get("minecraft")
-        .ok_or_else(|| Error::InvalidInput("el modpack no indica la versión de Minecraft".into()))?
+        .ok_or_else(|| {
+            Error::InvalidInput("the modpack does not state the Minecraft version".into())
+        })?
         .clone();
     let mut found = Vec::new();
     for (key, kind) in [
@@ -187,7 +189,7 @@ fn mrpack_game(deps: &HashMap<String, String>) -> Result<GameVersion> {
     }
     if found.len() > 1 {
         return Err(Error::InvalidInput(
-            "el modpack declara varios loaders a la vez".into(),
+            "the modpack declares several loaders at once".into(),
         ));
     }
     Ok(match found.pop() {
@@ -267,18 +269,18 @@ fn modrinth_ids(url: &str) -> Option<(String, String)> {
 fn read_zip_entry(archive: &Path, name: &str) -> Result<Vec<u8>> {
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| {
-        Error::InvalidInput(format!("{}: no es un zip válido ({e})", archive.display()))
+        Error::InvalidInput(format!("{}: not a valid zip ({e})", archive.display()))
     })?;
     let entry = zip
         .by_name(name)
-        .map_err(|_| Error::InvalidInput(format!("el modpack no contiene {name}")))?;
+        .map_err(|_| Error::InvalidInput(format!("the modpack does not contain {name}")))?;
     let mut buf = Vec::new();
     entry
         .take(MAX_INDEX_BYTES + 1)
         .read_to_end(&mut buf)
         .map_err(|e| Error::io(archive, e))?;
     if buf.len() as u64 > MAX_INDEX_BYTES {
-        return Err(Error::InvalidInput(format!("{name} es demasiado grande")));
+        return Err(Error::InvalidInput(format!("{name} is too large")));
     }
     Ok(buf)
 }
@@ -302,7 +304,7 @@ pub(crate) fn extract_overrides(
                 .by_index(i)
                 .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
             let Some(enclosed) = entry.enclosed_name() else {
-                tracing::warn!("entrada insegura del modpack ignorada");
+                tracing::warn!("unsafe modpack entry ignored");
                 continue;
             };
             let Ok(rel) = enclosed.strip_prefix(prefix_path) else {
@@ -321,7 +323,7 @@ pub(crate) fn extract_overrides(
             total = total.saturating_add(entry.size());
             if total > MAX_OVERRIDES_BYTES {
                 return Err(Error::InvalidInput(
-                    "los overrides del modpack son demasiado grandes".into(),
+                    "the modpack overrides are too large".into(),
                 ));
             }
             if let Some(parent) = out.parent() {
@@ -352,12 +354,8 @@ struct FetchedPack {
 impl FetchedPack {
     /// Una URL sin SHA-1 conocido se baja sin comprobarla y se avisa.
     fn aviso_sin_hash(&self) -> Option<String> {
-        (self.cached && !self.verified).then(|| {
-            format!(
-                "{}: el modpack no trae hash; no se pudo verificar",
-                self.name
-            )
-        })
+        (self.cached && !self.verified)
+            .then(|| format!("{}: the modpack has no hash; could not verify", self.name))
     }
 
     /// Tras instalarlo (bien o mal), la copia de la caché sobra.
@@ -432,10 +430,10 @@ impl Content {
                 Some(h) => format!("{}://{}", u.scheme(), h.to_ascii_lowercase()),
                 None => format!("{}:", u.scheme()),
             },
-            Err(_) => "URL no válida".into(),
+            Err(_) => "invalid URL".into(),
         };
         Err(format!(
-            "la descarga no es por https de un servidor de {fuente} ({donde})"
+            "the download is not over https from a {fuente} server ({donde})"
         ))
     }
 
@@ -448,7 +446,7 @@ impl Content {
     async fn fetch_pack(&self, source: &str, sha1: Option<&str>) -> Result<FetchedPack> {
         if source.starts_with("http://") || source.starts_with("https://") {
             let url = url::Url::parse(source)
-                .map_err(|e| Error::InvalidInput(format!("URL no válida: {e}")))?;
+                .map_err(|e| Error::InvalidInput(format!("invalid URL: {e}")))?;
             let raw = url
                 .path_segments()
                 .and_then(|mut s| s.next_back())
@@ -507,7 +505,7 @@ impl Content {
             let path = PathBuf::from(source);
             if !tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
                 return Err(Error::InvalidInput(format!(
-                    "no existe el archivo {}",
+                    "file {} does not exist",
                     path.display()
                 )));
             }
@@ -688,7 +686,7 @@ impl Content {
             let mut tasks = Vec::new();
             let mut entries = Vec::new();
             for (rel, version, project) in planned {
-                let file = version.primary_file().expect("comprobado antes");
+                let file = version.primary_file().expect("checked before");
                 tasks.push(DownloadTask {
                     url: file.url.clone(),
                     dest: safe_join(game_dir, rel)?,
@@ -733,13 +731,13 @@ impl Content {
             serde_json::from_slice(&raw).map_err(|e| Error::json("modrinth.index.json", e))?;
         if index.format_version != 1 {
             return Err(Error::InvalidInput(format!(
-                "formatVersion {} no soportado (solo 1)",
+                "formatVersion {} not supported (only 1)",
                 index.format_version
             )));
         }
         if index.game != "minecraft" {
             return Err(Error::InvalidInput(format!(
-                "el modpack es para «{}», no para Minecraft",
+                "the modpack is for '{}', not for Minecraft",
                 index.game
             )));
         }
@@ -751,17 +749,17 @@ impl Content {
         let mut seen_paths = HashSet::new();
         for f in index.files {
             safe_join(Path::new("/"), &f.path).map_err(|_| {
-                Error::InvalidPath(format!("el modpack trae una ruta insegura: {:?}", f.path))
+                Error::InvalidPath(format!("the modpack has an unsafe path: {:?}", f.path))
             })?;
             if !nombra_un_archivo(&f.path) {
                 return Err(Error::InvalidPath(format!(
-                    "el modpack trae una ruta que no es un archivo: {:?}",
+                    "the modpack has a path that is not a file: {:?}",
                     f.path
                 )));
             }
             if !seen_paths.insert(f.path.clone()) {
                 return Err(Error::InvalidInput(format!(
-                    "el modpack repite la ruta {:?}",
+                    "the modpack repeats the path {:?}",
                     f.path
                 )));
             }
@@ -774,7 +772,7 @@ impl Content {
             }
             if !f.hashes.contains_key("sha1") {
                 return Err(Error::InvalidInput(format!(
-                    "{}: el modpack no trae SHA-1",
+                    "{}: the modpack has no SHA-1",
                     f.path
                 )));
             }
@@ -785,7 +783,7 @@ impl Content {
                 .cloned()
             else {
                 warnings.push(format!(
-                    "{}: se omite, ninguna URL de descarga es de un servidor permitido",
+                    "{}: skipped, no download URL is from an allowed server",
                     f.path
                 ));
                 continue;
@@ -839,7 +837,7 @@ impl Content {
             .clone()
             .unwrap_or_else(|| "overrides".into());
         single_segment(&overrides_dir).map_err(|_| {
-            Error::InvalidPath(format!("carpeta de overrides no válida: {overrides_dir:?}"))
+            Error::InvalidPath(format!("invalid overrides folder: {overrides_dir:?}"))
         })?;
 
         // Resolver archivos y proyectos antes de crear la instancia.
@@ -874,7 +872,7 @@ impl Content {
             for f in &manifest.files {
                 let Some(version) = versions.get(&f.file_id.to_string()) else {
                     let msg = format!(
-                        "el archivo {} del proyecto {} ya no existe en CurseForge",
+                        "file {} of project {} no longer exists on CurseForge",
                         f.file_id, f.project_id
                     );
                     if f.required {
@@ -901,35 +899,35 @@ impl Content {
                         date_modified: None,
                     });
                 let Some(file) = version.primary_file() else {
-                    warnings.push(format!("{}: sin archivo", project.title));
+                    warnings.push(format!("{}: no file", project.title));
                     continue;
                 };
                 if single_segment(&file.filename).is_err() {
                     return Err(Error::InvalidPath(format!(
-                        "nombre de archivo no válido: {:?}",
+                        "invalid file name: {:?}",
                         file.filename
                     )));
                 }
                 let Some(folder) = project.kind.and_then(ContentKind::folder) else {
                     warnings.push(format!(
-                        "{}: tipo de contenido sin carpeta propia; se omite",
+                        "{}: content type without its own folder; skipped",
                         project.title
                     ));
                     continue;
                 };
                 if let Err(motivo) = self.check_origin(Source::CurseForge, &file.url) {
-                    warnings.push(format!("{}: se omite, {motivo}", file.filename));
+                    warnings.push(format!("{}: skipped, {motivo}", file.filename));
                     continue;
                 }
                 if file.fallback_url {
                     warnings.push(format!(
-                        "{}: sin URL oficial; se usa la del CDN, que puede fallar",
+                        "{}: no official URL; using the CDN one, which may fail",
                         file.filename
                     ));
                 }
                 if file.sha1.is_none() {
                     warnings.push(format!(
-                        "{}: la API no da el hash; no se pudo verificar",
+                        "{}: the API gives no hash; could not verify",
                         file.filename
                     ));
                 }
@@ -1026,7 +1024,7 @@ impl Content {
         if let Ok(dir) = self.core.instance_dir(id)
             && let Err(e) = tokio::fs::remove_dir_all(&dir).await
         {
-            tracing::warn!(error = %e, "no se pudo limpiar la instancia a medias");
+            tracing::warn!(error = %e, "could not clean up the half-created instance");
         }
     }
 }
@@ -1075,7 +1073,7 @@ pub(crate) fn curseforge_para_fuzz(bytes: &[u8]) {
     };
     for l in &m.minecraft.mod_loaders {
         if let Some((_, version)) = parse_cf_loader(&l.id) {
-            assert!(l.id.ends_with(&version), "versión de loader inventada");
+            assert!(l.id.ends_with(&version), "made-up loader version");
         }
         let _ = l.primary;
     }

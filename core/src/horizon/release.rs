@@ -136,7 +136,7 @@ pub fn parse_sums(text: &str) -> Result<Vec<(String, String)>> {
     text.lines()
         .filter(|l| !l.trim().is_empty())
         .map(|line| {
-            let bad = || Error::InvalidInput(format!("{SUMS}: línea no válida: {line:?}"));
+            let bad = || Error::InvalidInput(format!("{SUMS}: invalid line: {line:?}"));
             let (hex, name) = line.split_once(' ').ok_or_else(bad)?;
             let name = name.strip_prefix([' ', '*']).unwrap_or(name);
             if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) || name.is_empty() {
@@ -174,11 +174,11 @@ pub fn verify_sums(
         });
     if !signed {
         return Err(Error::SignatureInvalid {
-            what: format!("{SUMS} de Horizon {tag}"),
+            what: format!("{SUMS} of Horizon {tag}"),
         });
     }
     let text = std::str::from_utf8(sums)
-        .map_err(|_| Error::InvalidInput(format!("{SUMS} no es texto")))?;
+        .map_err(|_| Error::InvalidInput(format!("{SUMS} is not text")))?;
     parse_sums(text)
 }
 

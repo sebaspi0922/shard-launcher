@@ -597,11 +597,15 @@ async fn enlaces_relativos_quedan_dentro_tras_colocar_la_instancia() {
             .plan
             .warnings
             .iter()
-            .any(|w| w.contains("roto") && w.contains("zip"))
+            .any(|w| w.contains("broken") && w.contains("zip"))
     );
     // La verificación de la copia no avisa de diferencias.
     assert!(
-        !report.plan.warnings.iter().any(|w| w.contains("coincide")),
+        !report
+            .plan
+            .warnings
+            .iter()
+            .any(|w| w.contains("does not match")),
         "{:?}",
         report.plan.warnings
     );
@@ -688,13 +692,7 @@ async fn papelera_solo_con_include_trash() {
         .iter()
         .find(|i| i.original_id == "vieja-1600000000")
         .unwrap();
-    assert!(
-        vieja
-            .skipped_reason
-            .as_deref()
-            .unwrap()
-            .contains("papelera")
-    );
+    assert!(vieja.skipped_reason.as_deref().unwrap().contains("trash"));
 
     let mut o = opts(&env);
     o.include_trash = true;

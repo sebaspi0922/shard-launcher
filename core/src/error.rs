@@ -19,7 +19,7 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    #[error("JSON inválido en {context}: {source}")]
+    #[error("invalid JSON in {context}: {source}")]
     Json {
         context: String,
         #[source]
@@ -32,49 +32,49 @@ pub enum Error {
     #[error("{}", http_message(*.status, .url))]
     HttpStatus { status: u16, url: String },
 
-    #[error("sin conexión y sin copia en caché de {url}")]
+    #[error("offline and no cached copy of {url}")]
     Offline { url: String },
 
-    #[error("ruta no válida: {0}")]
+    #[error("invalid path: {0}")]
     InvalidPath(String),
 
-    #[error("almacén de secretos: {0}")]
+    #[error("secret store: {0}")]
     Secrets(String),
 
     #[error(transparent)]
     Auth(#[from] AuthError),
 
-    #[error("el archivo descargado de {url} no coincide (esperado {expected}, obtenido {actual})")]
+    #[error("the file downloaded from {url} does not match (expected {expected}, got {actual})")]
     HashMismatch {
         url: String,
         expected: String,
         actual: String,
     },
 
-    #[error("la versión {0} no existe")]
+    #[error("version {0} does not exist")]
     VersionNotFound(String),
 
-    #[error("hace falta Java {major}: instálala con `shard java install {major}`")]
+    #[error("Java {major} is required: install it with `shard java install {major}`")]
     JavaRequired { major: u32 },
 
-    #[error("ya hay una partida en marcha (activa «permitir varias partidas» para lanzar otra)")]
+    #[error(
+        "a game is already running (run `shard settings set allow-multiple-games true` to launch another)"
+    )]
     GameAlreadyRunning,
 
     /// Copias, mundos o borrar: hace falta el juego cerrado.
-    #[error("la instancia {0} tiene el juego en marcha: ciérralo antes de continuar")]
+    #[error("instance {0} has the game running: close it before continuing")]
     InstanceRunning(String),
 
-    #[error("no existe la instancia {0}")]
+    #[error("instance {0} does not exist")]
     InstanceNotFound(String),
 
     /// `launch --edition` sin ninguna instancia de esa edición. Mismo `kind` que
     /// `InstanceNotFound`.
-    #[error(
-        "No hay instancias de {0}. Crea una con `shard instance create <nombre> --edition {0}`."
-    )]
+    #[error("No {0} instances. Create one with `shard instance create <name> --edition {0}`.")]
     NoInstanceOfEdition(&'static str),
 
-    #[error("«{query}» es ambiguo: puede ser {}; usa el id", candidates.join(", "))]
+    #[error("'{query}' is ambiguous: it could be {}; use the id", candidates.join(", "))]
     AmbiguousInstance {
         query: String,
         /// Ids de las instancias que encajan.
@@ -85,8 +85,8 @@ pub enum Error {
     /// de una carpeta de `instances` (con instancia o sin ella): en Windows y macOS serían
     /// la misma carpeta.
     #[error(
-        "ya hay {existing} en instances, que solo se diferencia de {id} en las mayúsculas: en \
-         Windows y macOS serían el mismo nombre; usa otro nombre o cambia el de {existing}"
+        "{existing} already exists in instances and differs from {id} only in letter case: on \
+         Windows and macOS they would be the same name; use another name or rename {existing}"
     )]
     InstanceIdCaseConflict {
         /// El id que se iba a usar.
@@ -95,27 +95,25 @@ pub enum Error {
         existing: String,
     },
 
-    #[error("no existe la cuenta {0}")]
+    #[error("account {0} does not exist")]
     AccountNotFound(String),
 
-    #[error(
-        "falta la clave de API de CurseForge: guárdala con `shard settings set-curseforge-key`"
-    )]
+    #[error("the CurseForge API key is missing: save it with `shard settings set-curseforge-key`")]
     CurseForgeKeyMissing,
 
-    #[error("actualización rechazada: {0}")]
+    #[error("update rejected: {0}")]
     UpdateRejected(String),
 
     #[error("{0}")]
     InvalidInput(String),
 
-    #[error("la firma de {what} no es válida: no se instaló")]
+    #[error("the signature of {what} is not valid: not installed")]
     SignatureInvalid { what: String },
 
-    #[error("build de Horizon no compatible: {0}")]
+    #[error("incompatible Horizon build: {0}")]
     HorizonIncompatible(String),
 
-    #[error("horizon-prepare falló: {0}")]
+    #[error("horizon-prepare failed: {0}")]
     HorizonPrepareFailed(String),
 }
 
@@ -166,7 +164,7 @@ impl Error {
     pub fn detail(&self) -> String {
         match self {
             Error::Network(e) => chain_detail(e),
-            Error::HttpStatus { status, url } => format!("HTTP {status} en {url}"),
+            Error::HttpStatus { status, url } => format!("HTTP {status} at {url}"),
             _ => chain_detail(self),
         }
     }
@@ -319,47 +317,47 @@ fn chain_detail(e: &(dyn StdError + 'static)) -> String {
 }
 
 fn net_message(e: &reqwest::Error) -> String {
-    let host = e.url().and_then(|u| u.host_str()).unwrap_or("el servidor");
+    let host = e.url().and_then(|u| u.host_str()).unwrap_or("the server");
     let Some(cause) = classify_net(e) else {
         if e.is_redirect() {
             // El motivo lo pone la política de `net::build_client`.
             let motivo = e.source().map(ToString::to_string).unwrap_or_default();
-            return format!("no se siguió la redirección: {motivo}");
+            return format!("redirect not followed: {motivo}");
         }
         if e.is_builder() {
-            return format!("error al preparar el cliente HTTP: {}", chain_detail(e));
+            return format!("could not set up the HTTP client: {}", chain_detail(e));
         }
-        return format!("error de red: {e}");
+        return format!("network error: {e}");
     };
     match cause {
         NetCause::NoCaCerts => format!(
-            "no se pudieron cargar los certificados del sistema, así que no se puede usar HTTPS: {}",
+            "could not load the system certificates, so HTTPS is unavailable: {}",
             if cfg!(target_os = "linux") {
-                "instala el paquete ca-certificates (o indica un archivo con SSL_CERT_FILE)"
+                "install the ca-certificates package (or point SSL_CERT_FILE at a certificate file)"
             } else {
-                "revisa los certificados raíz del sistema"
+                "check the system root certificates"
             }
         ),
         NetCause::TlsCertTime => format!(
-            "el certificado de {host} no es válido para la fecha actual: revisa la fecha y hora del sistema"
+            "the certificate of {host} is not valid for the current date: check the system date and time"
         ),
         NetCause::TlsCertUntrusted => format!(
-            "el certificado de {host} no es de confianza: si usas un proxy o antivirus que inspecciona HTTPS, añade su certificado al sistema; si no, actualiza los certificados del sistema"
+            "the certificate of {host} is not trusted: if a proxy or antivirus inspects HTTPS, add its certificate to the system; otherwise update the system certificates"
         ),
         NetCause::Tls => format!(
-            "falló la conexión segura (TLS) con {host}: comprueba que no haya un proxy o cortafuegos interceptando HTTPS"
+            "the secure connection (TLS) to {host} failed: check that no proxy or firewall is intercepting HTTPS"
         ),
         NetCause::Dns => format!(
-            "no se pudo encontrar {host} (DNS): comprueba que tienes conexión a internet y que el DNS funciona, o usa --offline para trabajar con lo que hay en caché"
+            "could not resolve {host} (DNS): check your internet connection and DNS, or use --offline to work from the cache"
         ),
-        NetCause::Timeout => format!(
-            "{host} tardó demasiado en responder: vuelve a intentarlo en un rato (o usa --offline)"
-        ),
+        NetCause::Timeout => {
+            format!("{host} took too long to respond: try again in a while (or use --offline)")
+        }
         NetCause::Connect => format!(
-            "no se pudo conectar con {host}: comprueba tu conexión a internet, el cortafuegos o el proxy (o usa --offline)"
+            "could not connect to {host}: check your internet connection, firewall or proxy (or use --offline)"
         ),
         NetCause::Interrupted => {
-            format!("la descarga desde {host} se cortó a medias: vuelve a intentarlo")
+            format!("the download from {host} was cut off: try again")
         }
     }
 }
@@ -379,19 +377,19 @@ fn http_message(status: u16, url: &str) -> String {
     let host = parsed
         .as_ref()
         .and_then(|u| u.host_str())
-        .unwrap_or("el servidor");
+        .unwrap_or("the server");
     match http_cause(status) {
         Some("server_error") => {
-            format!("el servidor {host} falla ahora (HTTP {status}): vuelve a intentarlo más tarde")
+            format!("server {host} is failing right now (HTTP {status}): try again later")
         }
         Some("rate_limited") => format!(
-            "{host} pide esperar (demasiadas peticiones, HTTP {status}): vuelve a intentarlo en un minuto"
+            "{host} asks you to wait (too many requests, HTTP {status}): try again in a minute"
         ),
         Some("forbidden") => format!(
-            "{host} rechazó el acceso (HTTP {status}) a {url}: si usa tu cuenta, cierra sesión y vuelve a entrar; si no, el recurso puede haber dejado de estar disponible"
+            "{host} denied access (HTTP {status}) to {url}: if it uses your account, sign out and back in; otherwise the resource may no longer be available"
         ),
-        Some("not_found") => format!("no existe {url} en el servidor (HTTP {status})"),
-        _ => format!("HTTP {status} en {url}"),
+        Some("not_found") => format!("{url} does not exist on the server (HTTP {status})"),
+        _ => format!("HTTP {status} at {url}"),
     }
 }
 
@@ -482,28 +480,28 @@ fn os_cause(_code: i32) -> Option<IoCause> {
 /// en la carpeta de datos; el texto del sistema va en `detail()`.
 fn io_message(path: &std::path::Path, source: &std::io::Error) -> String {
     let path = if path.as_os_str().is_empty() {
-        "(ruta desconocida)".to_string()
+        "(unknown path)".to_string()
     } else {
         path.display().to_string()
     };
     match classify_io(source) {
         Some(IoCause::DiskFull) => {
-            format!("no queda espacio en el disco ({path}): libera espacio y vuelve a intentarlo")
+            format!("no space left on the disk ({path}): free some space and try again")
         }
         Some(IoCause::Quota) => format!(
-            "se acabó tu cuota de disco ({path}): libera espacio o pide más cuota y vuelve a intentarlo"
+            "disk quota exceeded ({path}): free space or ask for more quota, then try again"
         ),
         Some(IoCause::FileTooLarge) => format!(
-            "un archivo es demasiado grande para el disco de {path} (FAT32, por ejemplo, no admite archivos de más de 4 GiB): usa otro disco"
+            "a file is too large for the disk at {path} (FAT32, for example, does not allow files over 4 GiB): use another disk"
         ),
         Some(IoCause::PermissionDenied) => {
-            format!("no hay permiso para leer o escribir en {path}: revisa sus permisos")
+            format!("no permission to read or write {path}: check its permissions")
         }
         Some(IoCause::ReadOnly) => format!(
-            "{path} está en un disco de solo lectura: vuelve a montarlo con permiso de escritura o usa otro disco"
+            "{path} is on a read-only disk: remount it with write access or use another disk"
         ),
-        Some(IoCause::NotFound) => format!("no existe {path}: comprueba la ruta"),
-        None => format!("error de E/S en {path}: {source}"),
+        Some(IoCause::NotFound) => format!("{path} does not exist: check the path"),
+        None => format!("I/O error at {path}: {source}"),
     }
 }
 
@@ -585,7 +583,7 @@ mod tests {
             assert!(e(status).to_string().contains(&status.to_string()));
             assert_eq!(
                 e(status).detail(),
-                format!("HTTP {status} en https://api.modrinth.com/v2/x")
+                format!("HTTP {status} at https://api.modrinth.com/v2/x")
             );
         }
         assert!(
@@ -593,7 +591,7 @@ mod tests {
             "{}",
             e(503)
         );
-        assert!(e(503).to_string().contains("más tarde"), "{}", e(503));
+        assert!(e(503).to_string().contains("try again later"), "{}", e(503));
         assert!(
             e(404).to_string().contains("https://api.modrinth.com/v2/x"),
             "{}",
@@ -602,7 +600,7 @@ mod tests {
         // Sin causa conocida, el texto de siempre.
         assert_eq!(
             e(418).to_string(),
-            "HTTP 418 en https://api.modrinth.com/v2/x"
+            "HTTP 418 at https://api.modrinth.com/v2/x"
         );
     }
 
@@ -615,12 +613,12 @@ mod tests {
     #[test]
     fn e_s_por_codigo_del_sistema() {
         let casos: &[(i32, &str, &str)] = &[
-            (28, "disk_full", "libera espacio"),
-            (122, "quota", "cuota"),
-            (27, "file_too_large", "demasiado grande"),
-            (13, "permission_denied", "permiso"),
-            (30, "read_only", "solo lectura"),
-            (2, "not_found", "no existe"),
+            (28, "disk_full", "free some space"),
+            (122, "quota", "quota"),
+            (27, "file_too_large", "too large"),
+            (13, "permission_denied", "permission"),
+            (30, "read_only", "read-only"),
+            (2, "not_found", "does not exist"),
         ];
         for &(code, cause, texto) in casos {
             let e = io_err(io::Error::from_raw_os_error(code));
@@ -666,28 +664,28 @@ mod tests {
         let msg = |k| io_err(io::Error::from(k)).to_string();
         assert_eq!(
             msg(K::StorageFull),
-            "no queda espacio en el disco (/datos/shard/instances): libera espacio y vuelve a intentarlo"
+            "no space left on the disk (/datos/shard/instances): free some space and try again"
         );
         // No se sabe si se leía o se escribía.
         let permiso = msg(K::PermissionDenied);
-        assert!(permiso.contains("leer o escribir"), "{permiso}");
+        assert!(permiso.contains("read or write"), "{permiso}");
         // Sin consejos del CLI: la ruta puede no ser de la carpeta de datos
         // y la UI muestra el mismo texto.
         assert!(!permiso.contains("--data-dir"), "{permiso}");
         let ro = msg(K::ReadOnlyFilesystem);
         assert!(
-            ro.contains("solo lectura") && ro.contains("escritura"),
+            ro.contains("read-only") && ro.contains("write access"),
             "{ro}"
         );
     }
 
     #[test]
     fn e_s_sin_causa_conocida_conserva_el_texto() {
-        let e = io_err(io::Error::other("tarea interrumpida"));
+        let e = io_err(io::Error::other("task interrupted"));
         assert_eq!(e.cause(), None);
         assert_eq!(
             e.to_string(),
-            "error de E/S en /datos/shard/instances: tarea interrumpida"
+            "I/O error at /datos/shard/instances: task interrupted"
         );
     }
 
@@ -695,8 +693,8 @@ mod tests {
     fn e_s_sin_ruta() {
         let e = Error::io("", io::Error::from(io::ErrorKind::StorageFull));
         let msg = e.to_string();
-        assert!(!msg.contains("escribir :"), "{msg}");
-        assert!(msg.contains("libera espacio"), "{msg}");
+        assert!(!msg.contains("write :"), "{msg}");
+        assert!(msg.contains("free some space"), "{msg}");
     }
 
     /// Permiso de verdad: una carpeta en 500 no deja crear nada dentro.
@@ -716,7 +714,7 @@ mod tests {
             .unwrap_err();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(e.cause(), Some("permission_denied"));
-        assert!(e.to_string().starts_with("no hay permiso"), "{e}");
+        assert!(e.to_string().starts_with("no permission"), "{e}");
         assert!(e.to_string().contains(&dest.display().to_string()), "{e}");
     }
 

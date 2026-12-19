@@ -216,7 +216,7 @@ impl ContentDirs {
     fn worlds(&self) -> Result<PathBuf> {
         self.account()?.ok_or_else(|| {
             Error::InvalidInput(format!(
-                "{} no se ha abierto nunca con una cuenta. Ábrelo una vez, inicia sesión y vuelve a intentarlo.",
+                "{} has never been opened with an account. Open it once, sign in and try again.",
                 self.engine
             ))
         })
@@ -287,16 +287,16 @@ fn parse_version(v: Option<&Value>) -> Option<Version> {
 }
 
 fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "no es UTF-8".to_owned())?;
+    let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())?;
     let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("no es JSON ({e})"))?;
-    let header = v.get("header").ok_or("falta header")?;
+        .map_err(|e| format!("not JSON ({e})"))?;
+    let header = v.get("header").ok_or("missing header")?;
     let uuid = header
         .get("uuid")
         .and_then(Value::as_str)
         .filter(|u| is_uuid(u))
-        .ok_or("falta header.uuid, o no es un uuid")?;
-    let version = parse_version(header.get("version")).ok_or("falta header.version")?;
+        .ok_or("missing header.uuid, or it is not a uuid")?;
+    let version = parse_version(header.get("version")).ok_or("missing header.version")?;
     let name = header
         .get("name")
         .and_then(Value::as_str)
@@ -322,7 +322,7 @@ fn parse_manifest(bytes: &[u8]) -> std::result::Result<Manifest, String> {
                 _ => None,
             }
         })
-        .ok_or("no tiene ningún módulo que reconozca (resources, data, script, skin_pack)")?;
+        .ok_or("has no module Shard recognises (resources, data, script, skin_pack)")?;
     let deps = v
         .get("dependencies")
         .and_then(Value::as_array)
@@ -499,7 +499,7 @@ fn read_world_json(path: &Path) -> Result<Vec<Value>> {
     match serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
         Ok(Value::Array(a)) => Ok(a),
         _ => Err(Error::InvalidInput(format!(
-            "{} no es una lista de packs, así que no lo toco. Arréglalo o bórralo y vuelve a intentarlo.",
+            "{} is not a list of packs, so Shard leaves it alone. Fix or delete it and try again.",
             path.display()
         ))),
     }
@@ -591,11 +591,11 @@ fn resolve_world(worlds_root: &Path, query: &str) -> Result<WorldEntry> {
     let mut named: Vec<WorldEntry> = all.into_iter().filter(|w| w.name == q).collect();
     match named.len() {
         0 => Err(Error::InvalidInput(format!(
-            "No hay ningún mundo «{q}». Los que hay salen al listar el contenido de la instancia."
+            "No world '{q}'. List the instance content to see the existing ones."
         ))),
         1 => Ok(named.remove(0)),
         n => Err(Error::InvalidInput(format!(
-            "Hay {n} mundos que se llaman «{q}». Usa su carpeta: {}.",
+            "There are {n} worlds named '{q}'. Use their folder: {}.",
             named
                 .iter()
                 .map(WorldEntry::id)
@@ -680,7 +680,7 @@ fn activate(packs: &Path, world: &Path, uuids: &[String]) -> Result<Vec<String>>
         let Some(entry) = find(&uuid) else {
             continue;
         };
-        let m = entry.manifest.as_ref().expect("find exige manifiesto");
+        let m = entry.manifest.as_ref().expect("find requires a manifest");
         set_pack_active(world, entry.kind, &m.uuid, m.version, true)?;
         done.push(entry.id());
         pending.extend(m.deps.iter().rev().cloned());
@@ -754,11 +754,11 @@ fn has_ext(path: &Path, ext: &str) -> bool {
 fn zip_names(path: &Path) -> Result<Vec<String>> {
     let file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
     let zip = zip::ZipArchive::new(file)
-        .map_err(|e| Error::InvalidInput(format!("{} no es un zip válido: {e}", path.display())))?;
+        .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))?;
     zip.file_names()
         .map(|n| n.map(|n| n.into_owned()))
         .collect::<std::result::Result<_, _>>()
-        .map_err(|e| Error::InvalidInput(format!("{} no es un zip válido: {e}", path.display())))
+        .map_err(|e| Error::InvalidInput(format!("{} is not a valid zip: {e}", path.display())))
 }
 
 /// Si el zip es un mundo: `Some("")` con `level.dat` y `db/` en la raíz, o `Some("<carpeta>/")`
@@ -787,7 +787,7 @@ fn world_prefix(names: &[String]) -> Option<String> {
 fn file_stem(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "contenido".into())
+        .unwrap_or_else(|| "content".into())
 }
 
 fn import_archive(ctx: &mut Ctx, path: &Path, depth: usize) -> Result<()> {
@@ -835,7 +835,7 @@ fn import_world(ctx: &mut Ctx, path: &Path, prefix: &str, stem: &str) -> Result<
             .unwrap_or_else(|| stem.to_owned());
         let Some(m) = manifest else {
             return Err(Error::InvalidInput(
-                "Una plantilla de mundo necesita su manifest.json y esta no lo trae.".into(),
+                "A world template needs its manifest.json and this one has none.".into(),
             ));
         };
         let sub = root.join(TEMPLATES);
@@ -906,7 +906,7 @@ fn import_packs(ctx: &mut Ctx, path: &Path, stem: &str, depth: usize) -> Result<
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         if depth + 1 > MAX_NESTING {
-            ctx.skip(&name, "Está dentro de demasiados archivos anidados.", false);
+            ctx.skip(&name, "It is nested inside too many archives.", false);
             continue;
         }
         match import_archive(ctx, &archive, depth + 1) {
@@ -922,29 +922,29 @@ fn install_pack(ctx: &mut Ctx, dir: &Path, fallback: &str) -> Result<()> {
     if is_encrypted_contents(dir) {
         ctx.skip(
             fallback,
-            "Es de Marketplace: va cifrado y no se puede instalar desde un archivo.",
+            "It is from Marketplace: it is encrypted and cannot be installed from a file.",
             false,
         );
         return Ok(());
     }
     let Ok(bytes) = std::fs::read(dir.join("manifest.json")) else {
-        ctx.skip(fallback, "No tiene manifest.json.", false);
+        ctx.skip(fallback, "It has no manifest.json.", false);
         return Ok(());
     };
     let m = match parse_manifest(&bytes) {
         Ok(m) => m,
         Err(why) => {
-            ctx.skip(fallback, format!("manifest.json no sirve: {why}."), false);
+            ctx.skip(
+                fallback,
+                format!("manifest.json is unusable: {why}."),
+                false,
+            );
             return Ok(());
         }
     };
     let name = m.name.clone().unwrap_or_else(|| fallback.to_owned());
     if m.kind == ContentType::WorldTemplate {
-        ctx.skip(
-            &name,
-            "Es una plantilla de mundo sin el mundo dentro.",
-            false,
-        );
+        ctx.skip(&name, "It is a world template with no world inside.", false);
         return Ok(());
     }
     let sub = ctx.dirs.packs().join(m.kind.folder());
@@ -969,7 +969,7 @@ fn place(
     if existing.as_ref().is_some_and(|e| e.marketplace) {
         ctx.skip(
             name,
-            "Ya hay uno de Marketplace con ese uuid: se cambia desde el juego.",
+            "A Marketplace pack with that uuid already exists: change it from the game.",
             false,
         );
         return Ok(());
@@ -977,7 +977,7 @@ fn place(
     if let Some(old) = existing.as_ref().and_then(|e| e.manifest.as_ref())
         && m.version <= old.version
     {
-        let reason = format!("Ya está instalado (versión {}).", fmt_version(old.version));
+        let reason = format!("Already installed (version {}).", fmt_version(old.version));
         ctx.skip(name, reason, true);
         ctx.keep(kind, m);
         return Ok(());
@@ -987,7 +987,7 @@ fn place(
     let dest = sub.join(&folder);
     match existing {
         None if dest.exists() => {
-            ctx.skip(name, format!("Ya hay una carpeta {folder}."), false);
+            ctx.skip(name, format!("A folder {folder} already exists."), false);
             return Ok(());
         }
         None => std::fs::rename(staged, &dest).map_err(|e| Error::io(staged, e))?,
@@ -1037,7 +1037,7 @@ fn replace_dir(staged: &Path, dest: &Path, old: &Path) -> Result<()> {
     std::fs::rename(old, &parked).map_err(|e| Error::io(old, e))?;
     let moved = if dest.exists() {
         Err(Error::InvalidInput(format!(
-            "Ya hay una carpeta {}.",
+            "A folder {} already exists.",
             dest.display()
         )))
     } else {
@@ -1062,7 +1062,7 @@ fn import_sync(dirs: &ContentDirs, path: &Path, world: Option<&str>) -> Result<I
         .unwrap_or_default();
     if !is_archive(&file) {
         return Err(Error::InvalidInput(format!(
-            "{file} no es un archivo de Bedrock (.mcpack, .mcaddon, .mcworld, .mctemplate o .zip)."
+            "{file} is not a Bedrock file (.mcpack, .mcaddon, .mcworld, .mctemplate or .zip)."
         )));
     }
     // El mundo se resuelve antes de instalar: si no existe, no se toca nada.
@@ -1089,7 +1089,7 @@ fn import_sync(dirs: &ContentDirs, path: &Path, world: Option<&str>) -> Result<I
     import_archive(&mut ctx, path, 0)?;
     if ctx.found() == 0 {
         return Err(Error::InvalidInput(format!(
-            "No encuentro ningún pack ni mundo en {file}."
+            "No pack or world found in {file}."
         )));
     }
     if ctx.report.installed.is_empty() && ctx.report.skipped.iter().all(|s| !s.already) {
@@ -1100,7 +1100,7 @@ fn import_sync(dirs: &ContentDirs, path: &Path, world: Option<&str>) -> Result<I
             .map(|s| format!("{}: {}", s.name, s.reason))
             .collect();
         return Err(Error::InvalidInput(format!(
-            "No se instaló nada de {file}. {}",
+            "Nothing was installed from {file}. {}",
             why.join(" ")
         )));
     }
@@ -1121,7 +1121,7 @@ fn find_item(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
         .find(|c| c.file == file)
         .ok_or_else(|| {
             Error::InvalidInput(format!(
-                "No existe «{file}». Los ids salen al listar el contenido de la instancia."
+                "No '{file}'. List the instance content to see the ids."
             ))
         })
 }
@@ -1130,7 +1130,7 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
     let (folder, name) = file.split_once('/').unwrap_or((file, ""));
     if folder == WORLDS {
         return Err(Error::InvalidInput(
-            "Los mundos se borran desde el juego.".into(),
+            "Worlds are deleted from the game.".into(),
         ));
     }
     let base = match folder {
@@ -1138,7 +1138,7 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
         "behavior_packs" | "resource_packs" | "skin_packs" => dirs.packs(),
         _ => {
             return Err(Error::InvalidInput(format!(
-                "«{file}» no es un id de contenido. Los ids salen al listar el contenido de la instancia."
+                "'{file}' is not a content id. List the instance content to see the ids."
             )));
         }
     };
@@ -1146,7 +1146,7 @@ fn remove_sync(dirs: &ContentDirs, file: &str) -> Result<BedrockContent> {
     let item = find_item(dirs, file)?;
     if item.marketplace {
         return Err(Error::InvalidInput(format!(
-            "{} es de Marketplace: quítalo desde el juego.",
+            "{} is from Marketplace: remove it from the game.",
             item.name
         )));
     }
@@ -1185,15 +1185,15 @@ fn set_active_sync(
     let item = find_item(dirs, file)?;
     if !item.kind.activable() {
         return Err(Error::InvalidInput(match item.kind {
-            ContentType::SkinPack => "Los packs de skins no se activan por mundo.".to_owned(),
-            _ => format!("{} no es un pack: solo se activan los packs.", item.name),
+            ContentType::SkinPack => "Skin packs are not activated per world.".to_owned(),
+            _ => format!("{} is not a pack: only packs can be activated.", item.name),
         }));
     }
     let uuid = match (&item.uuid, item.marketplace) {
         (Some(u), false) => u.clone(),
         _ => {
             return Err(Error::InvalidInput(format!(
-                "{} es de Marketplace: se activa desde el juego.",
+                "{} is from Marketplace: activate it from the game.",
                 item.name
             )));
         }
@@ -1218,7 +1218,7 @@ impl Core {
         let engine = engine_of(&instance.game)?;
         if !engine.available_on(host.os) {
             return Err(Error::InvalidInput(format!(
-                "{engine} no funciona en este sistema"
+                "{engine} does not work on this system"
             )));
         }
         let detected = host::detect(engine, host).await;

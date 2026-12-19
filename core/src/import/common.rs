@@ -63,7 +63,7 @@ impl Tree {
         };
         let ft = meta.file_type();
         if ft.is_symlink() {
-            warnings.push(format!("enlace simbólico, se omite: {}", rel.display()));
+            warnings.push(format!("symbolic link, skipped: {}", rel.display()));
             return Ok(false);
         }
         if ft.is_file() {
@@ -98,7 +98,7 @@ impl Tree {
             };
             let ft = meta.file_type();
             if ft.is_symlink() {
-                warnings.push(format!("enlace simbólico, se omite: {}", rel.display()));
+                warnings.push(format!("symbolic link, skipped: {}", rel.display()));
             } else if ft.is_dir() {
                 self.push_dir(rel.clone());
                 self.add_dir(root, &rel, warnings)?;
@@ -170,10 +170,7 @@ pub(crate) fn read_capped(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     fs::File::open(path)?.take(max + 1).read_to_end(&mut out)?;
     if out.len() as u64 > max {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "archivo demasiado grande",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }
     Ok(out)
 }
@@ -186,7 +183,7 @@ pub(crate) fn guard_overlap(source: &Path, dest: &Path) -> Result<()> {
     };
     if s.starts_with(&d) || d.starts_with(&s) {
         return Err(Error::InvalidInput(format!(
-            "el origen ({}) y el directorio de datos ({}) no pueden contenerse",
+            "the source ({}) and the data directory ({}) cannot contain each other",
             source.display(),
             dest.display()
         )));

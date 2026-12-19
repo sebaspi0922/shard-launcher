@@ -200,7 +200,7 @@ fn inspect(root: &Path) -> Result<(DotMinecraftInfo, Scanned)> {
     let meta = fs::metadata(root).map_err(|e| Error::io(root, e))?;
     if !meta.is_dir() {
         return Err(Error::InvalidPath(format!(
-            "{} no es una carpeta",
+            "{} is not a folder",
             root.display()
         )));
     }
@@ -228,7 +228,7 @@ fn inspect(root: &Path) -> Result<(DotMinecraftInfo, Scanned)> {
 
     if versions.is_empty() && profiles.is_empty() && scanned.is_empty() {
         return Err(Error::InvalidInput(format!(
-            "{} no parece un directorio .minecraft (sin versions/, launcher_profiles.json ni contenido)",
+            "{} does not look like a .minecraft directory (no versions/, launcher_profiles.json or content)",
             root.display()
         )));
     }
@@ -250,14 +250,14 @@ fn read_profiles(root: &Path, warnings: &mut Vec<String>) -> Vec<LauncherProfile
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            warnings.push(format!("launcher_profiles.json ilegible: {e}"));
+            warnings.push(format!("unreadable launcher_profiles.json: {e}"));
             return Vec::new();
         }
     };
     let file: ProfilesFile = match serde_json::from_slice(&bytes) {
         Ok(f) => f,
         Err(e) => {
-            warnings.push(format!("launcher_profiles.json no es válido: {e}"));
+            warnings.push(format!("invalid launcher_profiles.json: {e}"));
             return Vec::new();
         }
     };
@@ -284,7 +284,7 @@ fn read_versions(root: &Path, warnings: &mut Vec<String>) -> Vec<InstalledVersio
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            warnings.push(format!("no se pudo leer versions/: {e}"));
+            warnings.push(format!("could not read versions/: {e}"));
             return Vec::new();
         }
     };
@@ -311,7 +311,7 @@ fn read_versions(root: &Path, warnings: &mut Vec<String>) -> Vec<InstalledVersio
         {
             Ok(v) => v.inherits_from.filter(|s| !s.is_empty()),
             Err(e) => {
-                warnings.push(format!("versions/{id}/{id}.json no es válido: {e}"));
+                warnings.push(format!("invalid versions/{id}/{id}.json: {e}"));
                 continue;
             }
         };
@@ -622,7 +622,7 @@ fn plan(
             }
             None => {
                 if !opts.sections.is_empty() {
-                    warnings.push(format!("no existe {}; se omite", section.rel_path()));
+                    warnings.push(format!("{} does not exist; skipped", section.rel_path()));
                 }
                 sections.push(SectionInfo {
                     section,
@@ -724,7 +724,7 @@ fn resolve_game(info: &DotMinecraftInfo, opts: &DotMinecraftImport) -> Result<Ga
                 })
                 .ok_or_else(|| {
                     Error::InvalidInput(
-                        "no se pudo deducir la versión de Minecraft: indícala con --version".into(),
+                        "could not infer the Minecraft version: pass it with --version".into(),
                     )
                 })?
         }
@@ -757,7 +757,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
             }
         }
     }
-    if let Some(v) = leer::<RawVersion>(bytes, "JSON de versión") {
+    if let Some(v) = leer::<RawVersion>(bytes, "version JSON") {
         let hereda = v.inherits_from.filter(|s| !s.is_empty());
         let id = String::from_utf8_lossy(&bytes[..bytes.len().min(64)]).into_owned();
         let g = infer_game(&id, hereda.as_deref());

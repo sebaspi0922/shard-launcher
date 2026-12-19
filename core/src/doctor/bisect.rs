@@ -54,12 +54,12 @@ pub(crate) fn warn_restored(instance_id: &str, r: PendingBisect) {
     match r {
         PendingBisect::None => {}
         PendingBisect::Restored => {
-            tracing::warn!(instance = instance_id, "bisección a medias restaurada");
+            tracing::warn!(instance = instance_id, "half-finished bisection restored");
         }
         PendingBisect::ModsOnly => tracing::warn!(
             instance = instance_id,
-            "bisección a medias de hace más de una hora: se reactivaron los mods; \
-             config/ y options*.txt se dejan como están"
+            "half-finished bisection from over an hour ago: the mods were re-enabled; \
+             config/ and options*.txt are left as they are"
         ),
     }
 }
@@ -291,7 +291,7 @@ impl Activa {
             .insert(instance_id.to_owned());
         if !nueva {
             return Err(Error::InvalidInput(
-                "hay una bisección en curso en esta instancia; espera a que termine o cancélala"
+                "a bisection is already running on this instance; wait for it to finish or cancel it"
                     .into(),
             ));
         }
@@ -434,7 +434,7 @@ impl Core {
         };
         if en_curso {
             return Err(Error::InvalidInput(format!(
-                "hay una bisección en curso en esta instancia (proceso {}); espera a que termine o cancélala",
+                "a bisection is already running on this instance (process {}); wait for it to finish or cancel it",
                 snap.pid.unwrap_or_default()
             )));
         }
@@ -547,7 +547,7 @@ impl Core {
             .collect();
         if enabled.is_empty() {
             return Err(Error::InvalidInput(
-                "la instancia no tiene mods activos que probar".into(),
+                "the instance has no enabled mods to test".into(),
             ));
         }
         // Si ya existe `x.jar.disabled`, `x.jar` no se podría desactivar.
@@ -557,7 +557,7 @@ impl Core {
             .collect();
         if !clashes.is_empty() {
             return Err(Error::InvalidInput(format!(
-                "estos mods tienen también una copia .disabled y no se podrían desactivar; borra una de las dos: {}",
+                "these mods also have a .disabled copy and could not be disabled; delete one of the two: {}",
                 clashes
                     .iter()
                     .map(|f| f.as_str())
@@ -663,7 +663,7 @@ async fn watch_probe(
             // Tardar no es fallar: un pack lento no debe culpar a ningún mod.
             Err(_) => {
                 return Err(Error::InvalidInput(format!(
-                    "el juego no llegó al menú en {} s; prueba con un --timeout mayor",
+                    "the game did not reach the menu in {} s; try a larger --timeout",
                     timeout.as_secs()
                 )));
             }
@@ -695,15 +695,17 @@ fn outcome_diagnosis(outcome: &BisectOutcome) -> Option<Diagnosis> {
             let first = files.first()?;
             let (title, expl) = if files.len() == 1 {
                 (
-                    "La bisección encontró el mod que impide arrancar",
-                    format!("Con {first} desactivado el juego llega al menú; con él, no."),
+                    "The bisection found the mod that prevents startup",
+                    format!(
+                        "With {first} disabled the game reaches the menu; with it, it does not."
+                    ),
                 )
             } else {
                 (
-                    "La bisección encontró dos mods que chocan",
+                    "The bisection found two mods that clash",
                     format!(
-                        "Cada uno arranca por separado, pero juntos no: {}.",
-                        files.join(" y ")
+                        "Each starts on its own, but not together: {}.",
+                        files.join(" and ")
                     ),
                 )
             };
@@ -728,8 +730,8 @@ fn outcome_diagnosis(outcome: &BisectOutcome) -> Option<Diagnosis> {
             Category::System,
             Severity::Critical,
             90,
-            "Falla también sin mods",
-            "El juego no llega al menú ni con todos los mods desactivados: el problema es de Java, del driver gráfico o del entorno, no de un mod.",
+            "It also fails without mods",
+            "The game does not reach the menu even with all mods disabled: the problem is Java, the graphics driver or the environment, not a mod.",
         )),
         BisectOutcome::Inconclusive { suspects } => Some(
             Diagnosis::new(
@@ -737,9 +739,9 @@ fn outcome_diagnosis(outcome: &BisectOutcome) -> Option<Diagnosis> {
                 Category::ModConflict,
                 Severity::Warning,
                 50,
-                "La bisección no pudo acotar más",
+                "The bisection could not narrow it down further",
                 format!(
-                    "El fallo está entre estos mods, que dependen unos de otros: {}.",
+                    "The failure is among these mods, which depend on each other: {}.",
                     suspects.join(", ")
                 ),
             )

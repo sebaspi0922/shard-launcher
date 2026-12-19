@@ -40,7 +40,7 @@ fn carpeta_de_datos_sin_permiso() {
     assert_eq!(body["error"], "io", "{body}");
     assert_eq!(body["cause"], "permission_denied", "{body}");
     let message = body["message"].as_str().unwrap();
-    assert!(message.starts_with("no hay permiso"), "{message}");
+    assert!(message.starts_with("no permission"), "{message}");
     assert!(message.contains(&data.display().to_string()), "{message}");
     assert!(!message.contains("os error"), "{message}");
     assert!(

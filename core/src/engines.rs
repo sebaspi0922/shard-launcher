@@ -59,7 +59,7 @@ impl Core {
     pub async fn engines_status(&self, edition: Option<Edition>) -> Result<Vec<EngineEntry>> {
         if edition == Some(Edition::Java) {
             return Err(Error::InvalidInput(
-                "Java no usa motores: elige bedrock u horizon.".into(),
+                "Java has no engines: choose bedrock or horizon.".into(),
             ));
         }
         let mut out = Vec::new();
@@ -130,7 +130,7 @@ impl Core {
                 .chain([HORIZON_ID])
                 .collect();
             Error::InvalidInput(format!(
-                "motor desconocido: «{engine}» (son {})",
+                "unknown engine: '{engine}' (valid: {})",
                 ids.join(", ")
             ))
         })?;
@@ -139,18 +139,18 @@ impl Core {
             InstallHint::Verified { .. } => {}
             InstallHint::Store { uri: donde } | InstallHint::Page { url: donde } => {
                 return Err(Error::InvalidInput(format!(
-                    "Shard no instala {id}: se instala desde {donde}"
+                    "Shard does not install {id}: install it from {donde}"
                 )));
             }
         }
         if build.is_some() {
             return Err(Error::InvalidInput(format!(
-                "{id} no deja elegir la build al instalarlo: quita --build"
+                "{id} does not let you pick the build when installing: drop --build"
             )));
         }
         if dry_run {
             return Err(Error::InvalidInput(format!(
-                "la instalación de {id} no tiene --dry-run"
+                "installing {id} has no --dry-run"
             )));
         }
         Ok(EngineInstall::Bedrock(

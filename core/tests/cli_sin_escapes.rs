@@ -113,7 +113,7 @@ fn el_ping_no_imprime_escapes_del_servidor() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8(out.stdout).expect("UTF-8");
-    assert!(stdout.contains("en línea"), "{stdout}");
+    assert!(stdout.contains("online"), "{stdout}");
     assert!(stdout.contains("Bienvenido"), "{stdout}");
     assert!(stdout.contains("segunda línea"), "{stdout}");
     assert!(stdout.contains("Alex"), "{stdout}");

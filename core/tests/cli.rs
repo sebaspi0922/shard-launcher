@@ -742,7 +742,7 @@ fn lanzar_por_edicion() {
     assert_eq!(vacio.json["error"], "instance_not_found");
     assert_eq!(
         vacio.json["message"],
-        "No hay instancias de horizon. Crea una con `shard instance create <nombre> --edition horizon`."
+        "No horizon instances. Create one with `shard instance create <name> --edition horizon`."
     );
     // Sin instancia ni edición, clap pide la instancia.
     let nada = shard(data, &["launch"]);
@@ -1120,7 +1120,7 @@ fn ids_que_solo_cambian_en_mayusculas() {
     let texto = stderr(&["instance", "list"]);
     assert_eq!(texto.len(), 1, "{texto:?}");
     assert!(
-        texto[0].starts_with("aviso: ") && texto[0].contains("Mundo, mundo"),
+        texto[0].starts_with("warning: ") && texto[0].contains("Mundo, mundo"),
         "{texto:?}"
     );
     let buscar = stderr(&["--json", "instance", "show", "Mund"]);

@@ -155,7 +155,7 @@ impl Library {
             return Vec::new();
         }
         let Some(coord) = Coordinate::parse(&self.name) else {
-            tracing::warn!(name = %self.name, "coordenada Maven no válida");
+            tracing::warn!(name = %self.name, "invalid Maven coordinate");
             return Vec::new();
         };
         let mut out = Vec::new();

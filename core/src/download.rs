@@ -92,7 +92,7 @@ pub async fn maven_sha1(http: &Http, url: &str) -> Result<Option<String>> {
         .next()
         .filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
         .map(|h| Some(h.to_owned()))
-        .ok_or_else(|| Error::InvalidInput(format!("{sha_url}: la respuesta no es un SHA-1")))
+        .ok_or_else(|| Error::InvalidInput(format!("{sha_url}: the response is not a SHA-1")))
 }
 
 /// Descarga un archivo verificando el hash al vuelo.
@@ -128,7 +128,7 @@ where
             Ok(()) => return Ok(()),
             Err(e) => {
                 let retry = is_retryable(&e);
-                tracing::debug!(url = %url, attempt = n, error = %e, "descarga fallida");
+                tracing::debug!(url = %url, attempt = n, error = %e, "download failed");
                 last_err = Some(e);
                 if !retry {
                     break;
@@ -137,7 +137,7 @@ where
             }
         }
     }
-    Err(last_err.expect("al menos un intento"))
+    Err(last_err.expect("at least one attempt"))
 }
 
 /// Baja `url` a un `.part` junto a `dest`, comprueba el hash (`expected`, en
@@ -366,7 +366,7 @@ async fn pendientes_por_stat(
         al_avanzar(n);
     }
     while let Some(hilo) = hilos.join_next().await {
-        hilo.map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?;
+        hilo.map_err(|e| Error::InvalidInput(format!("task interrupted: {e}")))?;
     }
     Ok(Arc::unwrap_or_clone(tasks)
         .into_iter()
@@ -446,7 +446,7 @@ fn ordenar_por_clave(tasks: &mut Vec<DownloadTask>) -> bool {
     tasks.extend(
         claves
             .iter()
-            .map(|&(_, i)| viejas[i].take().expect("cada una una vez")),
+            .map(|&(_, i)| viejas[i].take().expect("each one once")),
     );
     true
 }
@@ -493,7 +493,7 @@ pub async fn download_all(
         let done = done.clone();
         let progress = progress.clone();
         set.spawn(async move {
-            let _permit = semaphore.acquire_owned().await.expect("semáforo abierto");
+            let _permit = semaphore.acquire_owned().await.expect("semaphore open");
             let downloaded = if is_valid(&task, verify).await {
                 false
             } else {
@@ -520,7 +520,7 @@ pub async fn download_all(
             }
             Err(e) if e.is_cancelled() => {}
             Err(e) => {
-                first_err.get_or_insert(Error::InvalidInput(format!("tarea de descarga: {e}")));
+                first_err.get_or_insert(Error::InvalidInput(format!("download task: {e}")));
             }
         }
     }

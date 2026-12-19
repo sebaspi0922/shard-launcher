@@ -53,16 +53,19 @@ impl PendingLogin {
     }
 
     async fn complete(&self) -> Result<JavaAuthManager> {
-        let task = self.task.lock().await.take().ok_or_else(|| {
-            Error::InvalidInput("este código de inicio de sesión ya se utilizó".into())
-        })?;
+        let task = self
+            .task
+            .lock()
+            .await
+            .take()
+            .ok_or_else(|| Error::InvalidInput("this sign-in code was already used".into()))?;
         match task.await {
             Ok(Ok(manager)) => Ok(manager),
             Ok(Err(error)) => Err(map_error(error)),
             Err(error) if error.is_cancelled() => Err(AuthError::DeviceCodeDeclined.into()),
             Err(error) => Err(AuthError::Unexpected {
                 service: "Microsoft",
-                detail: format!("la tarea de inicio de sesión falló: {error}"),
+                detail: format!("the sign-in task failed: {error}"),
             }
             .into()),
         }
@@ -120,7 +123,7 @@ pub async fn begin_login(client: reqwest::Client) -> Result<DeviceCode> {
         Err(_) => match pending.complete().await {
             Ok(_) => Err(AuthError::Unexpected {
                 service: "Microsoft",
-                detail: "el login terminó sin entregar un código".into(),
+                detail: "the sign-in ended without returning a code".into(),
             }
             .into()),
             Err(error) => Err(error),
@@ -160,7 +163,7 @@ pub fn from_saved_json(client: reqwest::Client, raw: &str) -> Result<JavaAuthMan
 /// Serializa tokens y claves del dispositivo para guardarlos en el keyring.
 pub async fn to_saved_json(manager: &JavaAuthManager) -> Result<String> {
     let json = manager.to_json().await.map_err(map_error)?;
-    serde_json::to_string(&json).map_err(|e| Error::json("sesión SISU", e))
+    serde_json::to_string(&json).map_err(|e| Error::json("SISU session", e))
 }
 
 pub(crate) fn map_error(error: SisuError) -> Error {

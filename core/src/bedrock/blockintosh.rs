@@ -127,13 +127,13 @@ pub fn verify(data: &[u8], signature_b64: &str, public_key_b64: &str) -> Result<
     };
     let sig = b64
         .decode(signature_b64.trim())
-        .map_err(|_| bad("firma ilegible"))?;
+        .map_err(|_| bad("unreadable signature"))?;
     let key = b64
         .decode(public_key_b64.trim())
-        .map_err(|_| bad("clave ilegible"))?;
+        .map_err(|_| bad("unreadable key"))?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(data, &sig)
-        .map_err(|_| bad("no coincide con la clave de sparkle-public-key.txt"))
+        .map_err(|_| bad("does not match the key in sparkle-public-key.txt"))
 }
 
 /// Abre el zip con `ditto` (conserva la firma de Apple de la app) en `/Applications` o, si
@@ -141,14 +141,14 @@ pub fn verify(data: &[u8], signature_b64: &str, public_key_b64: &str) -> Result<
 pub async fn unpack(host: &Host, zip: &Path) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err(Error::InvalidInput(
-            "Blockintosh solo se instala en macOS".into(),
+            "Blockintosh can only be installed on macOS".into(),
         ));
     }
     let mut last = None;
     for dir in &host.applications {
         if dir.join(APP).exists() {
             return Err(Error::InvalidInput(format!(
-                "ya hay un {APP} en {}: Sparkle lo actualiza",
+                "{APP} already exists in {}: Sparkle updates it",
                 dir.display()
             )));
         }
@@ -167,7 +167,7 @@ pub async fn unpack(host: &Host, zip: &Path) -> Result<()> {
         last = Some(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
     Err(Error::InvalidInput(format!(
-        "no se pudo abrir el zip de Blockintosh: {}",
+        "could not open the Blockintosh zip: {}",
         last.unwrap_or_default()
     )))
 }

@@ -130,7 +130,7 @@ proptest! {
         });
         prop_assert_eq!(err.kind(), "network");
         prop_assert_eq!(err.cause(), None, "{}", err.detail());
-        prop_assert!(!err.to_string().contains("se cortó"), "{err}");
+        prop_assert!(!err.to_string().contains("was cut off"), "{err}");
         prop_assert!(matches!(json, Error::Json { .. }), "{json:?}");
         prop_assert_eq!(peticiones, 2);
     }
@@ -159,7 +159,7 @@ proptest! {
         });
         for e in [a, b] {
             prop_assert_eq!(e.cause(), Some("interrupted"), "{}", e.detail());
-            prop_assert!(e.to_string().contains("se cortó a medias"), "{e}");
+            prop_assert!(e.to_string().contains("was cut off"), "{e}");
         }
     }
 

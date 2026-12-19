@@ -144,7 +144,7 @@ pub(crate) async fn versions(
     match engine {
         EngineId::BedrockOnLinux => bol::versions(host, detected).await,
         _ => Err(Error::InvalidInput(format!(
-            "{engine} no deja elegir la versión desde Shard"
+            "{engine} does not let Shard pick the version"
         ))),
     }
 }
@@ -212,7 +212,7 @@ pub(crate) fn content_dirs(
 ) -> Result<ContentDirs> {
     let no_root = || {
         Error::InvalidInput(format!(
-            "No encuentro la carpeta de datos de {engine}. Abre el juego una vez y vuelve a intentarlo."
+            "Could not find the data folder of {engine}. Open the game once and try again."
         ))
     };
     match engine {
@@ -225,7 +225,7 @@ pub(crate) fn content_dirs(
         EngineId::Mcpelauncher => {
             if host.os == Os::Mac {
                 return Err(Error::InvalidInput(
-                    "Impórtalo desde la app de mcpelauncher.".into(),
+                    "Import it from the mcpelauncher app.".into(),
                 ));
             }
             let data = mcpelauncher::data_dir(host, detected)
@@ -237,7 +237,7 @@ pub(crate) fn content_dirs(
         // Shard no sabe cuál usa la instancia (scripts/launcher_profiles.py de
         // multision/BedrockOnMacOS: `DATA/profiles/<id>/prefixes/<motor>`).
         EngineId::Blockintosh => Err(Error::InvalidInput(
-            "Blockintosh guarda el contenido por perfil: impórtalo desde su app.".into(),
+            "Blockintosh keeps content per profile: import it from its app.".into(),
         )),
     }
 }
@@ -254,20 +254,20 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
                     match shell_open(u) {
                         Ok(()) => return Ok(()),
                         Err(e) => {
-                            tracing::warn!(uri = %u, error = %e, "Windows no abrió el URI");
+                            tracing::warn!(uri = %u, error = %e, "Windows did not open the URI");
                             first.get_or_insert(e);
                         }
                     }
                 }
-                Err(first.unwrap_or_else(|| Error::InvalidInput("no hay nada que abrir".into())))
+                Err(first.unwrap_or_else(|| Error::InvalidInput("nothing to open".into())))
             }
             Handoff::App(p) => shell_open(&p.to_string_lossy()),
             Handoff::Program(p, _) => Err(Error::InvalidInput(format!(
-                "{} no se abre así en Windows",
+                "{} cannot be opened this way on Windows",
                 p.display()
             ))),
             Handoff::Bundle(b) => Err(Error::InvalidInput(format!(
-                "{b} es un bundle de macOS: no se abre en Windows"
+                "{b} is a macOS bundle: it cannot be opened on Windows"
             ))),
         }
     }
@@ -299,7 +299,7 @@ pub(crate) async fn open(handoff: &Handoff) -> Result<()> {
             Ok(())
         } else {
             Err(Error::InvalidInput(format!(
-                "no se pudo abrir {handoff}: {}",
+                "could not open {handoff}: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             )))
         }
@@ -342,7 +342,7 @@ fn shell_open(target: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::InvalidInput(format!(
-            "Windows no pudo abrir {target} (código {})",
+            "Windows could not open {target} (code {})",
             r as isize
         )))
     }

@@ -138,9 +138,9 @@ impl Rule {
 
     pub fn describe(&self) -> String {
         if self.versions.is_empty() {
-            "cualquier versión".into()
+            "any version".into()
         } else {
-            self.versions.join(" o ")
+            self.versions.join(" or ")
         }
     }
 }
@@ -201,7 +201,7 @@ pub fn read_archive<R: Read + Seek>(reader: R, file: &str, enabled: bool) -> Jar
             if budget.recortado {
                 tracing::warn!(
                     file,
-                    "metadatos recortados: el jar da más de {} MiB de mods",
+                    "metadata truncated: the jar yields more than {} MiB of mods",
                     MAX_OUTPUT_BYTES >> 20
                 );
             }
@@ -755,7 +755,7 @@ fn loader_label(l: LoaderKind) -> &'static str {
         LoaderKind::Quilt => "Quilt",
         LoaderKind::Forge => "Forge",
         LoaderKind::NeoForge => "NeoForge",
-        _ => "este loader",
+        _ => "this loader",
     }
 }
 
@@ -799,8 +799,8 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                     Category::CorruptedFile,
                     Severity::Critical,
                     95,
-                    "Archivo de mod dañado",
-                    format!("{file} no es un jar válido (descarga cortada o archivo dañado). Vuelve a descargarlo o desactívalo."),
+                    "Damaged mod file",
+                    format!("{file} is not a valid jar (cut-off download or damaged file). Download it again or disable it."),
                 )
                 .culprit(file.clone())
                 .param("mod_file", file)
@@ -839,9 +839,9 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                     Category::Loader,
                     Severity::Warning,
                     90,
-                    "Mod de otro loader",
+                    "Mod for another loader",
                     format!(
-                        "{file} es para otro loader y esta instancia usa {}: el juego arranca sin él. Descarga la versión para {} o desactívalo.",
+                        "{file} is for another loader and this instance uses {}: the game starts without it. Download the version for {} or disable it.",
                         loader_label(t.loader),
                         loader_label(t.loader)
                     ),
@@ -892,9 +892,9 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                 Category::ModConflict,
                 if forge { Severity::Critical } else { Severity::Warning },
                 95,
-                "Mods duplicados",
+                "Duplicate mods",
                 format!(
-                    "Hay {} copias de «{}»: {}. Deja solo una; se propone quitar la más vieja ({}).",
+                    "There are {} copies of '{}': {}. Keep only one; removing the oldest ({}) is proposed.",
                     files.len(),
                     mod_name(files[0]),
                     names.join(", "),
@@ -957,15 +957,15 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                             Category::MissingDependency,
                             Severity::Critical,
                             90,
-                            "Mod para otra versión",
+                            "Mod for another version",
                             format!(
-                                "«{}» ({}) pide {what} y la instancia tiene {have}.{}",
+                                "'{}' ({}) asks for {what} and the instance has {have}.{}",
                                 mod_name(m),
                                 m.file,
                                 if known(&m.file) {
-                                    " Se propone cambiarlo por la versión para esta instancia."
+                                    " Replacing it with the version for this instance is proposed."
                                 } else {
-                                    " Descarga la versión correcta o desactívalo."
+                                    " Download the right version or disable it."
                                 }
                             ),
                         )
@@ -989,9 +989,9 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                         Category::MissingDependency,
                         Severity::Critical,
                         95,
-                        "Falta una dependencia de un mod",
+                        "A mod dependency is missing",
                         format!(
-                            "«{}» necesita «{}» ({}) y no está instalado.",
+                            "'{}' needs '{}' ({}) and it is not installed.",
                             mod_name(m),
                             dep.id,
                             dep.describe()
@@ -1018,9 +1018,9 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                             Category::MissingDependency,
                             Severity::Critical,
                             90,
-                            "Versión incorrecta de una dependencia",
+                            "Wrong dependency version",
                             format!(
-                                "«{}» necesita «{}» {} y está la {have} ({}).",
+                                "'{}' needs '{}' {} and {have} is installed ({}).",
                                 mod_name(m),
                                 dep.id,
                                 dep.describe(),
@@ -1069,20 +1069,20 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                             Severity::Warning
                         },
                         if severe { 95 } else { 60 },
-                        "Mods incompatibles entre sí",
+                        "Mods incompatible with each other",
                         format!(
-                            "«{}» {} declara que {} con «{}» {} y está la {have}.{}",
+                            "'{}' {} declares that it {} with '{}' {} and {have} is installed.{}",
                             mod_name(m),
                             m.version,
                             if severe {
-                                "no funciona"
+                                "does not work"
                             } else {
-                                "da problemas"
+                                "has problems"
                             },
                             rule.id,
                             rule.describe(),
                             if severe {
-                                " Hay que cambiar uno de los dos de versión."
+                                " One of the two must change version."
                             } else {
                                 ""
                             }

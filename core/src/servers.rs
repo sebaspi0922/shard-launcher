@@ -108,7 +108,7 @@ pub struct ServerPatch {
 static SERVERS_LOCK: Mutex<()> = Mutex::const_new(());
 
 fn not_found(id: &str) -> Error {
-    Error::InvalidInput(format!("no existe el servidor {id}"))
+    Error::InvalidInput(format!("server {id} does not exist"))
 }
 
 impl Core {
@@ -285,7 +285,7 @@ async fn read_servers_dat(path: &std::path::Path) -> Result<Vec<(String, String)
     let bytes = match tokio::fs::metadata(path).await {
         Ok(m) if m.len() > MAX_SERVERS_DAT => {
             return Err(Error::InvalidInput(format!(
-                "{} es demasiado grande",
+                "{} is too large",
                 path.display()
             )));
         }
@@ -297,7 +297,7 @@ async fn read_servers_dat(path: &std::path::Path) -> Result<Vec<(String, String)
     };
     parse_servers_dat(&bytes).map_err(|e| {
         Error::InvalidInput(format!(
-            "{} no es un servers.dat válido: {e}",
+            "{} is not a valid servers.dat: {e}",
             path.display()
         ))
     })
@@ -348,7 +348,7 @@ pub(crate) fn parse_servers_dat(
 /// IPv6 va entre corchetes cuando lleva puerto (`[::1]:25565`).
 pub fn split_address(address: &str) -> Result<(String, Option<u16>)> {
     let s = address.trim();
-    let bad = || Error::InvalidInput(format!("dirección de servidor no válida: {s:?}"));
+    let bad = || Error::InvalidInput(format!("invalid server address: {s:?}"));
     if s.is_empty() || s.contains(char::is_whitespace) || s.contains('/') {
         return Err(bad());
     }
@@ -432,7 +432,7 @@ async fn read_varint<R: AsyncRead + Unpin>(r: &mut R) -> std::io::Result<i32> {
 }
 
 fn invalid_varint() -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidData, "VarInt no válido")
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid VarInt")
 }
 
 /// Antepone la longitud al contenido (id + datos).
@@ -457,20 +457,18 @@ async fn read_packet<R: AsyncRead + Unpin>(
     r: &mut R,
     max: usize,
 ) -> std::result::Result<(i32, Vec<u8>), String> {
-    let len = read_varint(r).await.map_err(|e| format!("lectura: {e}"))?;
+    let len = read_varint(r).await.map_err(|e| format!("read: {e}"))?;
     if len <= 0 {
-        return Err("longitud de paquete no válida".into());
+        return Err("invalid packet length".into());
     }
     if len as usize > max {
-        return Err(format!(
-            "respuesta demasiado grande ({len} bytes; máximo {max})"
-        ));
+        return Err(format!("response too large ({len} bytes; max {max})"));
     }
     let mut buf = vec![0u8; len as usize];
     r.read_exact(&mut buf)
         .await
-        .map_err(|e| format!("lectura: {e}"))?;
-    let (id, used) = decode_varint(&buf).ok_or("id de paquete no válido")?;
+        .map_err(|e| format!("read: {e}"))?;
+    let (id, used) = decode_varint(&buf).ok_or("invalid packet id")?;
     buf.drain(..used);
     Ok((id, buf))
 }
@@ -589,7 +587,7 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
             return Ok(ServerStatus::failed(
                 address,
                 resolved,
-                format!("no se pudo conectar: {e}"),
+                format!("could not connect: {e}"),
             ));
         }
         Err(_) => {
@@ -597,7 +595,7 @@ pub async fn ping_server_with(address: &str, opts: &PingOptions) -> Result<Serve
                 address,
                 resolved,
                 format!(
-                    "tiempo de conexión agotado ({} s)",
+                    "connection timed out ({} s)",
                     opts.connect_timeout.as_secs_f32()
                 ),
             ));
@@ -626,20 +624,20 @@ async fn exchange(
     opts: &PingOptions,
 ) -> std::result::Result<(Value, Option<Duration>), String> {
     let deadline = tokio::time::Instant::now() + opts.io_timeout;
-    let timed_out = || format!("sin respuesta en {} s", opts.io_timeout.as_secs_f32());
+    let timed_out = || format!("no response in {} s", opts.io_timeout.as_secs_f32());
 
     let mut request = handshake_packet(opts.protocol, host, port);
     request.extend(frame(&[0x00])); // status request
     stream
         .write_all(&request)
         .await
-        .map_err(|e| format!("escritura: {e}"))?;
+        .map_err(|e| format!("write: {e}"))?;
 
     let (id, data) = timeout_at(deadline, read_packet(stream, opts.max_response))
         .await
         .map_err(|_| timed_out())??;
     if id != 0x00 {
-        return Err(format!("paquete inesperado 0x{id:02x}"));
+        return Err(format!("unexpected packet 0x{id:02x}"));
     }
     let json = parse_status_payload(&data)?;
 
@@ -660,15 +658,15 @@ async fn exchange(
 
 /// Datos de la respuesta de estado: un string con longitud VarInt.
 fn parse_status_payload(data: &[u8]) -> std::result::Result<Value, String> {
-    let (len, used) = decode_varint(data).ok_or("respuesta de estado no válida")?;
+    let (len, used) = decode_varint(data).ok_or("invalid status response")?;
     let body = data
         .get(used..)
         .filter(|b| len >= 0 && b.len() >= len as usize)
-        .ok_or("respuesta de estado truncada")?;
-    let text = std::str::from_utf8(&body[..len as usize]).map_err(|_| "respuesta no es UTF-8")?;
-    let json: Value = serde_json::from_str(text).map_err(|e| format!("JSON no válido: {e}"))?;
+        .ok_or("truncated status response")?;
+    let text = std::str::from_utf8(&body[..len as usize]).map_err(|_| "response is not UTF-8")?;
+    let json: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
     if !json.is_object() {
-        return Err("la respuesta de estado no es un objeto".into());
+        return Err("the status response is not an object".into());
     }
     Ok(json)
 }
@@ -890,7 +888,7 @@ pub async fn ping_servers(addresses: &[String]) -> Vec<ServerStatus> {
         .zip(addresses)
         .map(|(status, address)| {
             status.unwrap_or_else(|| {
-                ServerStatus::failed(address, String::new(), "tarea interrumpida".into())
+                ServerStatus::failed(address, String::new(), "task interrupted".into())
             })
         })
         .collect()
@@ -1277,11 +1275,7 @@ mod tests {
         let status = ping_server_with(&fake.address, &fast()).await.unwrap();
         assert!(!status.online);
         assert!(
-            status
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("demasiado grande"),
+            status.error.as_deref().unwrap().contains("too large"),
             "{:?}",
             status.error
         );
@@ -1293,7 +1287,7 @@ mod tests {
         let started = Instant::now();
         let status = ping_server_with(&fake.address, &fast()).await.unwrap();
         assert!(!status.online);
-        assert!(status.error.as_deref().unwrap().contains("sin respuesta"));
+        assert!(status.error.as_deref().unwrap().contains("no response"));
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
@@ -1317,7 +1311,7 @@ mod tests {
         };
         let status = ping_server_with(&address, &patient).await.unwrap();
         assert!(!status.online);
-        assert!(status.error.unwrap().contains("no se pudo conectar"));
+        assert!(status.error.unwrap().contains("could not connect"));
 
         // JSON que no es un objeto.
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1335,7 +1329,7 @@ mod tests {
         });
         let status = ping_server_with(&address, &fast()).await.unwrap();
         assert!(!status.online);
-        assert!(status.error.unwrap().contains("no es un objeto"));
+        assert!(status.error.unwrap().contains("is not an object"));
 
         assert!(
             ping_server_with("host con espacios", &fast())

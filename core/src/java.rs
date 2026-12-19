@@ -98,7 +98,7 @@ pub async fn probe(java: &Path) -> Result<JavaInstall> {
         .await
         .map_err(|_| {
             Error::InvalidInput(format!(
-                "{} no respondió en {} s",
+                "{} did not answer in {} s",
                 java.display(),
                 PROBE_TIMEOUT.as_secs()
             ))
@@ -111,10 +111,10 @@ pub async fn probe(java: &Path) -> Result<JavaInstall> {
     text.push_str(&String::from_utf8_lossy(&output.stdout));
 
     let (version, vendor) = parse_probe_output(&text)
-        .ok_or_else(|| Error::InvalidInput(format!("{} no es una Java válida", java.display())))?;
+        .ok_or_else(|| Error::InvalidInput(format!("{} is not a valid Java", java.display())))?;
     let major = parse_major(&version).ok_or_else(|| {
         Error::InvalidInput(format!(
-            "versión de Java no reconocida en {}: {version:?}",
+            "Java version not recognised in {}: {version:?}",
             java.display()
         ))
     })?;
@@ -292,7 +292,7 @@ async fn probe_candidates(cache: &Arc<ProbeCache>, candidates: Vec<Candidate>) -
                     Some(install)
                 }
                 Err(e) => {
-                    tracing::debug!(java = %cand.path.display(), error = %e, "candidato descartado");
+                    tracing::debug!(java = %cand.path.display(), error = %e, "candidate discarded");
                     None
                 }
             };
@@ -399,10 +399,10 @@ impl Core {
                 Ok(install) => tracing::warn!(
                     java = %path.display(),
                     found = install.major,
-                    "se ignora la Java elegida: esta versión necesita Java {major}"
+                    "ignoring the chosen Java: this version needs Java {major}"
                 ),
                 Err(e) => {
-                    tracing::warn!(java = %path.display(), error = %e, "se ignora la Java elegida")
+                    tracing::warn!(java = %path.display(), error = %e, "ignoring the chosen Java")
                 }
             }
         }
@@ -521,9 +521,7 @@ impl Core {
             });
         }
         if major == 0 {
-            return Err(Error::InvalidInput(
-                "la versión de Java no puede ser 0".into(),
-            ));
+            return Err(Error::InvalidInput("the Java version cannot be 0".into()));
         }
         let (os, arch) = adoptium_target(&Platform::current());
         let package = fetch_package(http, api_base, major, os, arch).await?;
@@ -576,10 +574,7 @@ impl Core {
                 let target = target.clone();
                 blocking(move || {
                     let bin = find_java_bin(&target, BIN_SEARCH_DEPTH).ok_or_else(|| {
-                        Error::InvalidInput(format!(
-                            "el archivo de Java no contiene bin/{}",
-                            exe_name()
-                        ))
+                        Error::InvalidInput(format!("the Java archive has no bin/{}", exe_name()))
                     })?;
                     set_executable(&bin)?;
                     Ok(bin)
@@ -589,7 +584,7 @@ impl Core {
             let mut install = probe(&bin).await?;
             if install.major != major {
                 return Err(Error::InvalidInput(format!(
-                    "se pidió Java {major} pero {} es Java {}",
+                    "Java {major} was requested but {} is Java {}",
                     bin.display(),
                     install.major
                 )));
@@ -658,7 +653,7 @@ async fn fetch_package(
     arch: &str,
 ) -> Result<Package> {
     let base = format!("{api_base}/v3/assets/latest/{major}/hotspot");
-    let mut last = String::from("sin resultados");
+    let mut last = String::from("no results");
     for image_type in ["jre", "jdk"] {
         let url = url::Url::parse_with_params(
             &base,
@@ -669,7 +664,7 @@ async fn fetch_package(
                 ("vendor", "eclipse"),
             ],
         )
-        .map_err(|e| Error::InvalidInput(format!("URL de Adoptium no válida: {e}")))?;
+        .map_err(|e| Error::InvalidInput(format!("invalid Adoptium URL: {e}")))?;
         let resp = http.send(|c| c.get(url.clone())).await?;
         let status = resp.status();
         if matches!(status.as_u16(), 400 | 404) {
@@ -683,10 +678,10 @@ async fn fetch_package(
         if let Some(asset) = assets.into_iter().next() {
             return Ok(asset.binary.package);
         }
-        last = "sin resultados".into();
+        last = "no results".into();
     }
     Err(Error::InvalidInput(format!(
-        "Java {major} no está disponible para esta plataforma ({last})"
+        "Java {major} is not available for this platform ({last})"
     )))
 }
 
@@ -708,7 +703,7 @@ pub(crate) fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
         extract_tar_gz(archive, &root)
     } else {
         Err(Error::InvalidInput(format!(
-            "formato de archivo no soportado: {name}"
+            "unsupported archive format: {name}"
         )))
     }
 }
@@ -737,7 +732,7 @@ fn ensure_inside(root: &Path, path: &Path) -> Result<()> {
         Ok(())
     } else {
         Err(Error::InvalidPath(format!(
-            "la entrada sale del directorio de destino: {}",
+            "the entry escapes the destination directory: {}",
             path.display()
         )))
     }
@@ -755,7 +750,7 @@ fn make_dir(root: &Path, out: &Path) -> Result<()> {
 fn make_symlink(root: &Path, link: &Path, target: &str) -> Result<()> {
     let unsafe_link = || {
         Error::InvalidPath(format!(
-            "enlace simbólico inseguro: {} -> {target:?}",
+            "unsafe symbolic link: {} -> {target:?}",
             link.display()
         ))
     };
@@ -793,7 +788,7 @@ fn make_symlink(root: &Path, link: &Path, target: &str) -> Result<()> {
 
 #[cfg(not(unix))]
 fn make_symlink(_root: &Path, link: &Path, _target: &str) -> Result<()> {
-    tracing::debug!(link = %link.display(), "se omite un enlace simbólico");
+    tracing::debug!(link = %link.display(), "skipping a symbolic link");
     Ok(())
 }
 
@@ -810,7 +805,7 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
             .path()
             .map_err(bad)?
             .to_str()
-            .ok_or_else(|| Error::InvalidPath("nombre de entrada no es UTF-8".into()))?
+            .ok_or_else(|| Error::InvalidPath("entry name is not UTF-8".into()))?
             .to_owned();
         let Some(out) = entry_target(root, &rel)? else {
             continue;
@@ -823,14 +818,14 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
                 .link_name()
                 .map_err(bad)?
                 .and_then(|t| t.to_str().map(str::to_owned))
-                .ok_or_else(|| Error::InvalidPath(format!("enlace sin destino: {rel:?}")))?;
+                .ok_or_else(|| Error::InvalidPath(format!("link without a target: {rel:?}")))?;
             make_symlink(root, &out, &target)?;
         } else if kind.is_hard_link() {
             let target = entry
                 .link_name()
                 .map_err(bad)?
                 .and_then(|t| t.to_str().map(str::to_owned))
-                .ok_or_else(|| Error::InvalidPath(format!("enlace sin destino: {rel:?}")))?;
+                .ok_or_else(|| Error::InvalidPath(format!("link without a target: {rel:?}")))?;
             let src = safe_join(root, &target)?;
             if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_symlink()) {
                 // Un enlace duro a un enlace simbólico sería el mismo enlace
@@ -840,7 +835,7 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
                 let link = std::fs::read_link(&src).map_err(|e| Error::io(&src, e))?;
                 let link = link
                     .to_str()
-                    .ok_or_else(|| Error::InvalidPath(format!("enlace sin destino: {rel:?}")))?;
+                    .ok_or_else(|| Error::InvalidPath(format!("link without a target: {rel:?}")))?;
                 make_symlink(root, &out, link)?;
             } else {
                 let _ = std::fs::remove_file(&out);
@@ -857,7 +852,7 @@ fn extract_tar_gz(archive: &Path, root: &Path) -> Result<()> {
 fn extract_zip(archive: &Path, root: &Path) -> Result<()> {
     let file = File::open(archive).map_err(|e| Error::io(archive, e))?;
     let zip_err = |e: zip::result::ZipError| {
-        Error::InvalidInput(format!("zip no válido ({}): {e}", archive.display()))
+        Error::InvalidInput(format!("invalid zip ({}): {e}", archive.display()))
     };
     let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(zip_err)?;
 

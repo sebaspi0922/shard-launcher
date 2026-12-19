@@ -205,7 +205,7 @@ fn leer_archivo(ruta: &Path) -> Vec<(Sello, String)> {
         Ok(b) => b,
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::debug!(error = %e, "no se pudo leer la caché de SHA-1");
+                tracing::debug!(error = %e, "could not read the SHA-1 cache");
             }
             return Vec::new();
         }
@@ -218,11 +218,11 @@ fn leer_archivo(ruta: &Path) -> Vec<(Sello, String)> {
             .filter_map(Entrada::a_sello)
             .collect(),
         Ok(a) => {
-            tracing::debug!(version = a.version, "caché de SHA-1 de otra versión");
+            tracing::debug!(version = a.version, "SHA-1 cache from another version");
             Vec::new()
         }
         Err(e) => {
-            tracing::debug!(error = %e, "caché de SHA-1 ilegible");
+            tracing::debug!(error = %e, "unreadable SHA-1 cache");
             Vec::new()
         }
     }
@@ -437,7 +437,7 @@ impl HashCache {
             })
             .await;
             if let Err(e) = hecho {
-                tracing::warn!(error = %e, "no se pudo guardar la caché de SHA-1");
+                tracing::warn!(error = %e, "could not save the SHA-1 cache");
             }
         }
     }
@@ -599,7 +599,7 @@ impl Core {
             match res {
                 Ok((i, hash)) => out[i] = Some(hash),
                 // Un pánico en una tarea: su hueco se rellena abajo.
-                Err(e) => tracing::warn!(error = %e, "tarea de SHA-1 interrumpida"),
+                Err(e) => tracing::warn!(error = %e, "SHA-1 task interrupted"),
             }
         }
         drop(tareas);

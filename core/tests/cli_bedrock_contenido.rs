@@ -110,7 +110,7 @@ fn importar_listar_activar_y_quitar_en_bedrock_on_linux() {
         sin_juego.json["message"]
             .as_str()
             .unwrap()
-            .contains("Abre el juego una vez"),
+            .contains("Open the game once"),
         "{}",
         sin_juego.json
     );
@@ -161,7 +161,7 @@ fn importar_listar_activar_y_quitar_en_bedrock_on_linux() {
         otra.json["skipped"][0]["reason"]
             .as_str()
             .unwrap()
-            .contains("Ya está instalado")
+            .contains("Already installed")
     );
 
     // Listar.

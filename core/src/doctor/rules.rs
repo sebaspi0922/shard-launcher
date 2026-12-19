@@ -13,7 +13,7 @@ use super::{Category, Diagnosis, DoctorInput, FixAction, JarMeta, ModFile, Sever
 macro_rules! re {
     ($name:ident, $pat:expr) => {
         static $name: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new($pat).expect("expresión regular válida"));
+            LazyLock::new(|| Regex::new($pat).expect("valid regular expression"));
     };
 }
 
@@ -282,7 +282,7 @@ pub(crate) fn mod_compiled_for_newer_java(input: &DoctorInput, found: &mut [Diag
     }
     d.culprit = Some(owner.file_name.clone());
     d.explanation = format!(
-        "El mod {} está compilado para Java {needed}, más nueva que la que usa esta versión de Minecraft. Cambia el mod por una versión compatible.",
+        "The mod {} is compiled for Java {needed}, newer than the one this Minecraft version uses. Replace the mod with a compatible version.",
         owner.file_name
     );
     d.params.insert("mod_file".into(), owner.file_name.clone());
@@ -323,9 +323,9 @@ pub(crate) fn missing_class_of_installed_mod(input: &DoctorInput) -> Option<Diag
                 Category::MissingDependency,
                 Severity::Critical,
                 65,
-                "Versión incorrecta de una dependencia",
+                "Wrong dependency version",
                 format!(
-                    "Otro mod busca {class} en {} y no está: ese mod está en una versión distinta de la que esperan. Cámbialo por una versión compatible.",
+                    "Another mod looks for {class} in {} and it is missing: that mod is at a different version than expected. Replace it with a compatible version.",
                     owner.file_name
                 ),
             )
@@ -416,9 +416,9 @@ pub(crate) fn mod_code_crash(input: &DoctorInput) -> Option<Diagnosis> {
             Category::ModConflict,
             Severity::Critical,
             60,
-            "Error dentro de un mod",
+            "Error inside a mod",
             format!(
-                "El juego se cerró dentro del código de {}. Lo habitual es que una versión nueva del mod lo arregle; si no, desactívalo.",
+                "The game closed inside the code of {}. A newer version of the mod usually fixes it; if not, disable it.",
                 m.file_name
             ),
         )
@@ -492,16 +492,16 @@ pub(crate) fn resource_packs(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
                 Category::CorruptedFile,
                 Severity::Warning,
                 90,
-                "Resource pack quitado de la selección",
+                "Resource pack removed from the selection",
                 format!(
-                    "El juego quitó {file} de los packs activos porque el archivo ya no existe."
+                    "The game removed {file} from the enabled packs because the file no longer exists."
                 ),
             )
             .culprit(file.clone())
             .param("pack", &file);
             if let Some(new) = renamed_to(&file, &input.resource_packs) {
                 d.explanation.push_str(&format!(
-                    " Parece que se renombró a {new}: se propone activarlo."
+                    " It seems to have been renamed to {new}: enabling it is proposed."
                 ));
                 d = d
                     .param("renamed_to", new)
@@ -515,9 +515,9 @@ pub(crate) fn resource_packs(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
                     Category::CorruptedFile,
                     Severity::Warning,
                     85,
-                    "Resource pack de otra versión",
+                    "Resource pack for another version",
                     format!(
-                        "El juego desactivó {file} porque su formato es de otra versión de Minecraft. Busca una versión del pack para esta versión del juego."
+                        "The game disabled {file} because its format is for another Minecraft version. Look for a version of the pack for this game version."
                     ),
                 )
                 .culprit(file.clone())
@@ -542,16 +542,14 @@ pub(crate) fn shaders(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
             Category::CorruptedFile,
             Severity::Warning,
             90,
-            "El shader elegido ya no existe",
-            format!(
-                "La configuración de shaders apunta a {selected}, que no está en shaderpacks/."
-            ),
+            "The selected shader no longer exists",
+            format!("The shader configuration points to {selected}, which is not in shaderpacks/."),
         )
         .culprit(selected.to_owned())
         .param("pack", selected);
         if let Some(new) = renamed_to(selected, &input.shader_packs) {
             d.explanation.push_str(&format!(
-                " Parece que se renombró a {new}: se propone elegirlo."
+                " It seems to have been renamed to {new}: selecting it is proposed."
             ));
             d = d
                 .param("renamed_to", new)
@@ -571,9 +569,9 @@ pub(crate) fn shaders(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
                 Category::ModConflict,
                 Severity::Warning,
                 85,
-                "Shader para una versión más nueva del juego",
+                "Shader for a newer game version",
                 format!(
-                    "El shader {selected} usa el bioma {} que no existe en esta versión de Minecraft, así que no carga. Instala una versión anterior del shader.",
+                    "The shader {selected} uses the biome {} which does not exist in this Minecraft version, so it does not load. Install an older version of the shader.",
                     var.to_uppercase()
                 ),
             )
@@ -598,11 +596,11 @@ pub(crate) fn opengl_hint(input: &DoctorInput, found: &mut [Diagnosis]) {
         .iter()
         .any(|m| m.enabled && m.file_name.to_lowercase().starts_with("iris"));
     d.explanation.push_str(
-        " Antes de culpar a un mod, prueba la versión sin mods en el mismo equipo: si también falla, es el driver o el entorno (por ejemplo, lanzar fuera del Flatpak).",
+        " Before blaming a mod, try the mod-free version on the same machine: if it also fails, it is the driver or the environment (for example, launching outside the Flatpak).",
     );
     if iris {
         d.explanation.push_str(
-            " Iris no funciona con el renderizador Vulkan, así que sin OpenGL se cerrará seguro.",
+            " Iris does not work with the Vulkan renderer, so without OpenGL it will certainly close.",
         );
     }
 }

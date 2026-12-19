@@ -183,7 +183,7 @@ impl Core {
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| Error::Secrets(format!("tarea interrumpida: {e}")))?
+        .map_err(|e| Error::Secrets(format!("task interrupted: {e}")))?
 }
 
 #[cfg(test)]

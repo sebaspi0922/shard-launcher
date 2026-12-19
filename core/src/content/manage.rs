@@ -46,7 +46,7 @@ pub(crate) fn content_path(game_dir: &Path, kind: ContentKind, file: &str) -> Re
         ContentKind::Datapack => {
             let (world, name) = file
                 .split_once('/')
-                .ok_or_else(|| Error::InvalidPath(format!("datapack sin mundo: {file:?}")))?;
+                .ok_or_else(|| Error::InvalidPath(format!("datapack without a world: {file:?}")))?;
             Ok(game_dir
                 .join("saves")
                 .join(single_segment(world)?)
@@ -54,10 +54,10 @@ pub(crate) fn content_path(game_dir: &Path, kind: ContentKind, file: &str) -> Re
                 .join(single_segment(name)?))
         }
         ContentKind::Modpack => Err(Error::InvalidInput(
-            "un modpack no es un archivo de contenido".into(),
+            "a modpack is not a content file".into(),
         )),
         other => {
-            let folder = other.folder().expect("tiene carpeta");
+            let folder = other.folder().expect("has a folder");
             safe_join(&game_dir.join(folder), file)
         }
     }
@@ -237,7 +237,7 @@ fn scan_disk_sync(game_dir: &Path) -> Result<Vec<DiskEntry>> {
         ContentKind::ResourcePack,
         ContentKind::Shader,
     ] {
-        let dir = game_dir.join(kind.folder().expect("tiene carpeta"));
+        let dir = game_dir.join(kind.folder().expect("has a folder"));
         scan_dir(&dir, kind, None, false, &mut scan)?;
     }
     let saves = game_dir.join("saves");
@@ -278,10 +278,10 @@ pub(crate) fn resolve_one<'a>(
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(Error::InvalidInput(format!(
-            "no hay contenido llamado «{query}» en la instancia"
+            "no content named '{query}' in the instance"
         ))),
         _ => Err(Error::InvalidInput(format!(
-            "«{query}» es ambiguo: indica el tipo (p. ej. mod/{q})"
+            "'{query}' is ambiguous: give the type (e.g. mod/{q})"
         ))),
     }
 }
@@ -369,7 +369,7 @@ impl Content {
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| Error::InvalidPath(format!("nombre no válido: {}", source.display())))?;
+            .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
         let name = single_segment(name)?.to_owned();
         let kind = match kind {
             Some(k) => k,
@@ -382,7 +382,7 @@ impl Content {
         ) || classify(kind, &name, false, false).is_none_or(|(_, enabled)| !enabled)
         {
             return Err(Error::InvalidInput(format!(
-                "{name} no es un archivo de {}",
+                "{name} is not a {} file",
                 kind.as_str()
             )));
         }
@@ -390,7 +390,7 @@ impl Content {
         let dest = content_path(&game_dir, kind, &name)?;
         for p in [&dest, &disabled_path(&dest)] {
             if tokio::fs::try_exists(p).await.unwrap_or(false) {
-                return Err(Error::InvalidInput(format!("ya existe {name}")));
+                return Err(Error::InvalidInput(format!("{name} already exists")));
             }
         }
         if let Some(dir) = dest.parent() {
@@ -443,7 +443,7 @@ impl Content {
         };
         if let Some(p) = taken {
             return Err(Error::InvalidInput(format!(
-                "no se puede renombrar: ya existe {}",
+                "cannot rename: {} already exists",
                 p.display()
             )));
         }

@@ -63,10 +63,10 @@ fn sin_certificados_una_orden_de_red_explica_que_hacer() {
     assert_eq!(out.status.code(), Some(5));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("error: no se pudieron cargar los certificados"),
+        stderr.contains("error: could not load the system certificates"),
         "{stderr}"
     );
-    assert!(stderr.contains("detalle: "), "{stderr}");
+    assert!(stderr.contains("detail: "), "{stderr}");
 }
 
 /// De dónde salen (o no) los certificados: ninguno de los tres carga uno.
@@ -157,9 +157,9 @@ fn sin_certificados_solo_falla_la_peticion_real() {
                     if error == "network" {
                         // El mensaje explica qué hacer, no solo la causa.
                         let msg = body["message"].as_str().unwrap_or_default();
-                        assert!(msg.contains("certificados"), "{caso}: {body}");
+                        assert!(msg.contains("certificates"), "{caso}: {body}");
                         assert!(
-                            msg.contains("ca-certificates") || msg.contains("certificados raíz"),
+                            msg.contains("ca-certificates") || msg.contains("root certificates"),
                             "{caso}: {body}"
                         );
                     }

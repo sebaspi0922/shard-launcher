@@ -284,7 +284,7 @@ fn demasiado_anidado_se_salta_con_su_motivo() {
     ]);
     let r = import(&e, &e.input("x.mcaddon", &l0), None).unwrap();
     assert_eq!(kinds(&r), [(ContentType::BehaviorPack, "Ok".into())]);
-    assert!(r.skipped[0].reason.contains("anidados"), "{:?}", r.skipped);
+    assert!(r.skipped[0].reason.contains("nested"), "{:?}", r.skipped);
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn zip_slip_se_rechaza_y_no_escribe_fuera() {
     let f = e.input("Malo.mcpack", &evil);
     let err = import(&e, &f, None).unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("insegura"), "{err}");
+    assert!(err.to_string().contains("unsafe"), "{err}");
     assert!(!e.packs.parent().unwrap().join("escapado.txt").exists());
     assert!(!e.packs.join("resource_packs").exists());
     assert!(names_in(&e.packs).is_empty(), "queda la carpeta temporal");
@@ -355,7 +355,7 @@ fn lo_que_no_es_de_bedrock_se_rechaza() {
     assert_eq!(err.kind(), "invalid_input");
     let vacio = e.input("vacio.mcpack", &zip_bytes(&[("x.txt", b"x")]));
     let err = import(&e, &vacio, None).unwrap_err();
-    assert!(err.to_string().contains("ningún pack"), "{err}");
+    assert!(err.to_string().contains("No pack or world"), "{err}");
     let err = import(&e, &e.input("raro.mcpack", b"no soy un zip"), None).unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
 }
@@ -370,7 +370,7 @@ fn reinstalar_la_misma_version_no_toca_nada_y_una_mayor_reemplaza() {
 
     let r = import(&e, &v1, None).unwrap();
     assert!(r.installed.is_empty());
-    assert!(r.skipped[0].reason.contains("Ya está instalado"));
+    assert!(r.skipped[0].reason.contains("Already installed"));
     assert!(dest.join("mio.txt").is_file(), "no se debía tocar");
 
     // Una menor tampoco.
@@ -472,7 +472,7 @@ fn un_enlace_simbolico_en_el_zip_se_rechaza() {
     }
     let err = import(&e, &e.input("e.mcpack", buf.get_ref()), None).unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("enlace"), "{err}");
+    assert!(err.to_string().contains("symbolic link"), "{err}");
     assert!(names_in(&e.packs).is_empty());
 }
 
@@ -890,7 +890,7 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
     // Sin la carpeta del juego: error claro.
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("Abre el juego una vez"), "{err}");
+    assert!(err.to_string().contains("Open the game once"), "{err}");
 
     // Con la raíz pero sin cuentas: los packs se instalan en Shared, los mundos no.
     std::fs::create_dir_all(root.join("Users/Shared")).unwrap();
@@ -912,7 +912,7 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("cuenta"), "{err}");
+    assert!(err.to_string().contains("account"), "{err}");
 
     // Dos cuentas: gana la de options.txt más nuevo.
     touch_options(&root.join("Users/viejo"), 500);
@@ -942,7 +942,7 @@ async fn preview_usa_su_propia_carpeta() {
     let appdata = h.appdata.clone().unwrap();
     std::fs::create_dir_all(appdata.join("Minecraft Bedrock")).unwrap();
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
-    assert!(err.to_string().contains("Abre el juego una vez"), "{err}");
+    assert!(err.to_string().contains("Open the game once"), "{err}");
     std::fs::create_dir_all(appdata.join("Minecraft Bedrock Preview")).unwrap();
     assert!(
         core.bedrock_list_content_with(&h, &inst)
@@ -985,7 +985,7 @@ async fn mcpelauncher_usa_una_sola_com_mojang_y_en_mac_no_se_soporta() {
     let core = core(&tmp.path().join("datos")).await;
     let inst = instance(&core, EngineId::Mcpelauncher, "latest").await;
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
-    assert!(err.to_string().contains("Abre el juego una vez"), "{err}");
+    assert!(err.to_string().contains("Open the game once"), "{err}");
 
     let data = tmp.path().join("home/.local/share/mcpelauncher");
     std::fs::create_dir_all(&data).unwrap();
@@ -1016,7 +1016,7 @@ async fn mcpelauncher_usa_una_sola_com_mojang_y_en_mac_no_se_soporta() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("app de mcpelauncher"), "{err}");
+    assert!(err.to_string().contains("mcpelauncher app"), "{err}");
 }
 
 #[tokio::test]
@@ -1035,7 +1035,7 @@ async fn blockintosh_no_se_soporta() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("impórtalo desde su app"), "{err}");
+    assert!(err.to_string().contains("import it from its app"), "{err}");
 }
 
 #[tokio::test]

@@ -159,11 +159,11 @@ pub(crate) fn build_url(
     params: &[(&str, String)],
 ) -> Result<String> {
     let mut url = url::Url::parse(base)
-        .map_err(|e| Error::InvalidInput(format!("URL base no válida {base:?}: {e}")))?;
+        .map_err(|e| Error::InvalidInput(format!("invalid base URL {base:?}: {e}")))?;
     {
         let mut segs = url
             .path_segments_mut()
-            .map_err(|_| Error::InvalidInput(format!("URL base no válida: {base:?}")))?;
+            .map_err(|_| Error::InvalidInput(format!("invalid base URL: {base:?}")))?;
         segs.pop_if_empty();
         segs.extend(segments);
     }

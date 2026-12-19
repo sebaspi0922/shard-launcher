@@ -167,7 +167,7 @@ impl ProbeCache {
             entries,
         };
         if let Err(e) = write_json(&self.file, &disk).await {
-            tracing::debug!(error = %e, "no se pudo guardar la caché del sondeo de Java");
+            tracing::debug!(error = %e, "could not save the Java probe cache");
         }
     }
 }

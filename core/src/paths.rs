@@ -62,7 +62,7 @@ impl Paths {
         }
         host_data_dir()
             .map(|d| d.join(APP_ID))
-            .ok_or_else(|| Error::InvalidPath("no se encontró el directorio de usuario".into()))
+            .ok_or_else(|| Error::InvalidPath("user directory not found".into()))
     }
 
     pub fn root(&self) -> &Path {
@@ -146,7 +146,7 @@ pub fn single_segment(name: &str) -> Result<&str> {
     let mut comps = Path::new(name).components();
     match (comps.next(), comps.next()) {
         (Some(Component::Normal(_)), None) if !name.contains(['/', '\\']) => Ok(name),
-        _ => Err(Error::InvalidPath(format!("nombre no válido: {name:?}"))),
+        _ => Err(Error::InvalidPath(format!("invalid name: {name:?}"))),
     }
 }
 
@@ -164,11 +164,11 @@ pub fn safe_join(base: &Path, rel: &str) -> Result<PathBuf> {
                 any = true;
             }
             Component::CurDir => {}
-            _ => return Err(Error::InvalidPath(format!("ruta insegura: {rel:?}"))),
+            _ => return Err(Error::InvalidPath(format!("unsafe path: {rel:?}"))),
         }
     }
     if !any || rel.contains('\\') {
-        return Err(Error::InvalidPath(format!("ruta insegura: {rel:?}")));
+        return Err(Error::InvalidPath(format!("unsafe path: {rel:?}")));
     }
     Ok(out)
 }

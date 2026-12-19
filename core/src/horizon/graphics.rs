@@ -54,7 +54,7 @@ impl Core {
     pub async fn set_horizon_shader(&self, instance: &Instance, file: Option<&str>) -> Result<()> {
         if instance.game.loader != LoaderKind::Horizon {
             return Err(Error::InvalidInput(format!(
-                "{} no es una instancia Horizon",
+                "{} is not a Horizon instance",
                 instance.id
             )));
         }

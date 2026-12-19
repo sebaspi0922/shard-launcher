@@ -11,7 +11,7 @@ use crate::instance::LoaderKind;
 macro_rules! re {
     ($name:ident, $pat:expr) => {
         static $name: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new($pat).expect("expresión regular válida"));
+            LazyLock::new(|| Regex::new($pat).expect("valid regular expression"));
     };
 }
 
@@ -244,8 +244,8 @@ pub(crate) fn unknown_crash(input: &DoctorInput) -> Diagnosis {
         Category::Unknown,
         Severity::Warning,
         30,
-        "El juego se cerró de forma inesperada",
-        "No se reconoce la causa. Revisa el extracto del error y el crash report.",
+        "The game closed unexpectedly",
+        "The cause is not recognised. Check the error excerpt and the crash report.",
     );
     if let Some(e) = excerpt {
         d = d.param("excerpt", e);
@@ -284,15 +284,12 @@ fn java_version(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::Java,
             Severity::Critical,
             ctx.conf(90, &err),
-            "Versión de Java incompatible",
+            "Incompatible Java version",
             match required {
                 Some(r) => format!(
-                    "El juego o un mod necesita Java {r} o superior, y se está usando una más antigua."
+                    "The game or a mod needs Java {r} or newer, and an older one is in use."
                 ),
-                None => {
-                    "El juego o un mod necesita una Java más reciente que la que se está usando."
-                        .to_owned()
-                }
+                None => "The game or a mod needs a newer Java than the one in use.".to_owned(),
             },
         );
         if let Some(r) = required {
@@ -314,8 +311,8 @@ fn java_version(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::Java,
             Severity::Warning,
             ctx.conf(60, &["unsupported class file major version"]),
-            "Versión de Java incompatible",
-            "Una herramienta del juego no entiende las clases de la Java en uso. Prueba con la Java recomendada para esta versión de Minecraft.",
+            "Incompatible Java version",
+            "A game tool does not understand the classes of the Java in use. Try the Java recommended for this Minecraft version.",
         )
         .param("class_file_major", v);
         if let Some(r) = ctx.input.required_java {
@@ -341,9 +338,9 @@ fn reserve_space(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::Memory,
         Severity::Critical,
         ctx.conf(90, &key),
-        "No se pudo reservar la memoria pedida",
+        "The requested memory could not be reserved",
         format!(
-            "La JVM no consiguió reservar {current} MB. Asigna menos memoria, cierra otras aplicaciones o usa una Java de 64 bits."
+            "The JVM could not reserve {current} MB. Allocate less memory, close other applications or use a 64-bit Java."
         ),
     )
     .param("current", current);
@@ -379,8 +376,8 @@ fn out_of_memory(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::Memory,
             Severity::Critical,
             ctx.conf(85, &native),
-            "El sistema se quedó sin memoria nativa",
-            "La JVM no pudo pedir más memoria al sistema. Cierra otras aplicaciones o reduce la memoria asignada al juego.",
+            "The system ran out of native memory",
+            "The JVM could not get more memory from the system. Close other applications or reduce the memory allocated to the game.",
         )
         .param("current", current)
         .param("scope", "native");
@@ -398,8 +395,8 @@ fn out_of_memory(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::Memory,
             Severity::Critical,
             ctx.conf(85, &generic),
-            "El juego se quedó sin memoria",
-            format!("El juego agotó los {current} MB asignados. Prueba con más memoria."),
+            "The game ran out of memory",
+            format!("The game used up the {current} MB allocated. Try more memory."),
         )
         .param("current", current)
         .param("scope", "heap");
@@ -429,8 +426,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::JvmArgs,
             Severity::Critical,
             ctx.conf(85, &["initial heap size"]),
-            "Memoria máxima menor que la inicial",
-            "El -Xmx de los argumentos de la instancia es menor que la memoria inicial. Quítalo y fija la memoria en los ajustes de la instancia.",
+            "Maximum memory lower than initial",
+            "The -Xmx in the instance arguments is lower than the initial memory. Remove it and set the memory in the instance settings.",
         );
         if let Some(arg) = xmx {
             d = d
@@ -480,8 +477,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::Java,
             Severity::Critical,
             ctx.conf(70, &needles),
-            "Versión de Java incompatible",
-            format!("La Java en uso no reconoce la opción {t}, que no está en los argumentos de la instancia: la añade el launcher o el loader, así que la Java es más antigua de lo que pide el juego (o viene de JAVA_TOOL_OPTIONS)."),
+            "Incompatible Java version",
+            format!("The Java in use does not recognise the option {t}, which is not in the instance arguments: the launcher or the loader adds it, so the Java is older than the game requires (or it comes from JAVA_TOOL_OPTIONS)."),
         )
         .param("flag", t);
         if let Some(r) = ctx.input.required_java {
@@ -498,8 +495,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::JvmArgs,
             Severity::Critical,
             ctx.conf(base + 5, &needles),
-            "Argumento de JVM no válido",
-            format!("La JVM no reconoce el argumento {arg}. Quítalo de los argumentos de la instancia."),
+            "Invalid JVM argument",
+            format!("The JVM does not recognise the argument {arg}. Remove it from the instance arguments."),
         )
         .culprit(arg.clone())
         .fix(FixAction::RemoveJvmArg { arg: arg.clone() }),
@@ -508,8 +505,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::JvmArgs,
             Severity::Critical,
             ctx.conf(base - 20, &needles),
-            "Los argumentos de JVM impiden arrancar",
-            "La JVM no pudo iniciarse y la instancia tiene argumentos personalizados. Vaciarlos suele resolverlo.",
+            "The JVM arguments prevent startup",
+            "The JVM could not start and the instance has custom arguments. Clearing them usually fixes it.",
         )
         .fix(FixAction::ClearJvmArgs),
         (None, true) => Diagnosis::new(
@@ -517,8 +514,8 @@ fn bad_jvm_flag(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::JvmArgs,
             Severity::Critical,
             ctx.conf(base - 25, &needles),
-            "La JVM no pudo iniciarse",
-            "La instancia no tiene argumentos personalizados; revisa la variable JAVA_TOOL_OPTIONS y la Java elegida.",
+            "The JVM could not start",
+            "The instance has no custom arguments; check the JAVA_TOOL_OPTIONS variable and the chosen Java.",
         ),
     };
     out.push(match token {
@@ -573,8 +570,8 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Category::ModConflict,
                 Severity::Critical,
                 if files.len() > 1 { conf.saturating_sub(10) } else { conf },
-                "Un mod falló al aplicarse (Mixin)",
-                format!("El mod «{id}» ({}) provoca un error de Mixin; suele ser una incompatibilidad con otro mod o con la versión del juego.", first.file_name),
+                "A mod failed to apply (Mixin)",
+                format!("The mod '{id}' ({}) causes a Mixin error; it is usually an incompatibility with another mod or with the game version.", first.file_name),
             )
             .culprit(first.file_name.clone())
             .param("mod_id", id)
@@ -591,8 +588,8 @@ fn mixin_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Category::ModConflict,
                 Severity::Critical,
                 conf.saturating_sub(25),
-                "Un mod falló al aplicarse (Mixin)",
-                "Hay un error de Mixin, pero no se pudo identificar el mod. Prueba a desactivar los mods añadidos más recientemente.",
+                "A mod failed to apply (Mixin)",
+                "There is a Mixin error, but the mod could not be identified. Try disabling the most recently added mods.",
             );
             if let Some(c) = candidates.first() {
                 d = d.culprit(c.clone());
@@ -765,10 +762,10 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::Java,
             Severity::Critical,
             ctx.conf(90, &["(java)"]),
-            "Versión de Java incompatible",
+            "Incompatible Java version",
             match required {
-                Some(r) => format!("Un mod o el juego necesita Java {r} o superior."),
-                None => "Un mod o el juego necesita otra versión de Java.".to_owned(),
+                Some(r) => format!("A mod or the game needs Java {r} or newer."),
+                None => "A mod or the game needs a different Java version.".to_owned(),
             },
         );
         if let Some(by) = &j.required_by {
@@ -825,12 +822,12 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 if ids.is_empty() { 60 } else { 90 },
                 &["requires", "dependencies"],
             ),
-            "Falta una dependencia de un mod",
+            "A mod dependency is missing",
             if ids.is_empty() {
-                "Un mod necesita otro mod o una versión distinta que no está instalada. Revisa el mensaje del loader.".to_owned()
+                "A mod needs another mod or a different version that is not installed. Check the loader message.".to_owned()
             } else {
                 format!(
-                    "Faltan mods necesarios: {}. Instálalos desde Modrinth o CurseForge.",
+                    "Required mods are missing: {}. Install them from Modrinth or CurseForge.",
                     ids.join(", ")
                 )
             },
@@ -868,14 +865,14 @@ fn dependencies(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::MissingDependency,
             Severity::Critical,
             ctx.conf(85, &["requires", "dependencies"]),
-            "Versión incorrecta de una dependencia",
+            "Wrong dependency version",
             match (platform, &first.required_by) {
                 (true, Some(by)) => format!(
-                    "El mod «{by}» es para otra versión de «{}». Instala la versión del mod que corresponde a esta instancia o desactívalo.",
+                    "The mod '{by}' is for another version of '{}'. Install the mod version that matches this instance or disable it.",
                     first.dependency
                 ),
                 _ => format!(
-                    "El mod «{}» no está en la versión que otros mods necesitan. Actualízalo o instala la versión adecuada.",
+                    "The mod '{}' is not at the version other mods need. Update it or install the right version.",
                     first.dependency
                 ),
             },
@@ -960,8 +957,8 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::ModConflict,
         Severity::Critical,
         ctx.conf(90, &key),
-        "Mods duplicados",
-        "Hay dos copias del mismo mod en la carpeta mods. Deja solo una (normalmente la más reciente).",
+        "Duplicate mods",
+        "There are two copies of the same mod in the mods folder. Keep only one (normally the newest).",
     );
     if let Some(id) = &id {
         d = d.culprit(id.clone()).param("mod_id", id);
@@ -980,7 +977,7 @@ fn duplicate_mods(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 file_name: files[0].file_name.clone(),
             });
         d.explanation
-            .push_str(&format!(" Se propone desactivar {}.", files[0].file_name));
+            .push_str(&format!(" Disabling {} is proposed.", files[0].file_name));
     }
     out.push(d);
 }
@@ -1007,8 +1004,8 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::ModConflict,
             Severity::Critical,
             ctx.conf(55, &["incompatible mod set", "incompatible mods found"]),
-            "Conjunto de mods incompatible",
-            "Fabric rechazó la combinación de mods. Lee el mensaje del loader: indica qué mod falta o sobra.",
+            "Incompatible set of mods",
+            "Fabric rejected the combination of mods. Read the loader message: it says which mod is missing or extra.",
         ));
     } else if ctx.has_any(&[
         "rejected by forge's mod resolution",
@@ -1020,8 +1017,8 @@ fn fallback_mod_loading(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::ModConflict,
             Severity::Critical,
             ctx.conf(55, &["mod loading", "modloadingexception"]),
-            "Forge rechazó algunos mods",
-            "Forge no pudo cargar la combinación de mods. Revisa el mensaje del loader para ver cuáles.",
+            "Forge rejected some mods",
+            "Forge could not load the combination of mods. Check the loader message to see which ones.",
         ));
     }
 }
@@ -1060,15 +1057,15 @@ fn corrupted_archive(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::CorruptedFile,
         Severity::Critical,
         ctx.conf(85, &key),
-        "Archivo comprimido dañado",
-        "Un archivo .jar o .zip está corrupto (descarga incompleta). Vuelve a descargarlo.",
+        "Damaged archive",
+        "A .jar or .zip file is corrupt (incomplete download). Download it again.",
     );
     if let Some(m) = in_list {
         d = d.culprit(m.file_name.clone()).fix(FixAction::DisableMod {
             file_name: m.file_name.clone(),
         });
         d.explanation = format!(
-            "El archivo {} está corrupto (descarga incompleta). Se propone desactivarlo; luego vuelve a descargarlo.",
+            "The file {} is corrupt (incomplete download). Disabling it is proposed; then download it again.",
             m.file_name
         );
     } else if let Some(n) = named {
@@ -1094,8 +1091,8 @@ fn corrupted_options(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Category::CorruptedFile,
                 Severity::Warning,
                 ctx.conf(75, &["options.txt"]),
-                "Archivo de opciones dañado",
-                "options.txt no se puede leer. Se puede borrar: el juego lo regenera con los valores por defecto (pierdes tus controles y ajustes de vídeo).",
+                "Damaged options file",
+                "options.txt cannot be read. It can be deleted: the game regenerates it with the defaults (you lose your controls and video settings).",
             )
             .culprit("options.txt")
             .fix(FixAction::DeleteInstanceFile { relative_path: "options.txt".into() }),
@@ -1120,8 +1117,8 @@ fn corrupted_servers_dat(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Category::CorruptedFile,
                 Severity::Warning,
                 ctx.conf(75, &["servers.dat"]),
-                "Lista de servidores dañada",
-                "servers.dat no se puede leer. Se puede borrar: el juego crea una lista vacía (pierdes los servidores guardados).",
+                "Damaged server list",
+                "servers.dat cannot be read. It can be deleted: the game creates an empty list (you lose the saved servers).",
             )
             .culprit("servers.dat")
             .fix(FixAction::DeleteInstanceFile { relative_path: "servers.dat".into() }),
@@ -1138,8 +1135,8 @@ fn session_lock(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Category::WorldCorruption,
                 Severity::Warning,
                 ctx.conf(85, &key),
-                "Bloqueo de mundo sobrante",
-                "Un mundo quedó bloqueado por un cierre anterior o por otra copia del juego. Con el juego cerrado, se pueden borrar los archivos session.lock.",
+                "Stale world lock",
+                "A world was left locked by a previous shutdown or by another copy of the game. With the game closed, the session.lock files can be deleted.",
             )
             .fix(FixAction::ClearWorldLocks),
         );
@@ -1174,8 +1171,8 @@ fn world_tick_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Category::WorldCorruption,
                 Severity::Critical,
                 ctx.conf(80, &key),
-                "Una entidad bloqueó el juego",
-                format!("«{e}» provocó el error al actualizarse. Puede ser un fallo del mod que la añade o un dato dañado del mundo; restaura una copia si persiste."),
+                "An entity froze the game",
+                format!("'{e}' caused the error while updating. It may be a bug in the mod that adds it or damaged world data; restore a backup if it persists."),
             )
             .culprit(e.clone())
             .param("namespace", ns);
@@ -1191,8 +1188,8 @@ fn world_tick_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::WorldCorruption,
             Severity::Critical,
             ctx.conf(60, &key),
-            "Error al actualizar el mundo",
-            "El juego falló mientras actualizaba el mundo; puede deberse a un mod o a datos dañados. Restaura una copia del mundo si persiste.",
+            "Error while ticking the world",
+            "The game failed while ticking the world; it may be caused by a mod or damaged data. Restore a backup of the world if it persists.",
         ),
     };
     out.push(d);
@@ -1208,8 +1205,8 @@ fn verify_error(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::ModConflict,
         Severity::Critical,
         ctx.conf(80, &key),
-        "Código de un mod no válido",
-        "Un mod (o una modificación de otro) tiene código que la JVM rechaza: suele ser una versión incompatible con el juego o con otro mod.",
+        "Invalid mod code",
+        "A mod (or a modification of another) has code the JVM rejects: it is usually a version incompatible with the game or with another mod.",
     );
     if let Some(m) = find_mod_in(ctx.mods(), window(&ctx.all, pos, 600, 1200)) {
         d = d.culprit(m.file_name.clone());
@@ -1268,10 +1265,10 @@ fn native_driver_crash(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::GraphicsDriver,
         Severity::Critical,
         if vendor.is_some() { 85 } else { 65 },
-        "Fallo del driver gráfico",
+        "Graphics driver failure",
         format!(
-            "El juego se cerró por un error en la biblioteca nativa {lib}. Actualiza el driver de la tarjeta gráfica{}.",
-            if vendor.is_some() { "" } else { " o prueba sin mods de rendimiento y shaders" }
+            "The game closed because of an error in the native library {lib}. Update the graphics card driver{}.",
+            if vendor.is_some() { "" } else { " or try without performance mods and shaders" }
         ),
     )
     .culprit(lib.clone())
@@ -1301,8 +1298,8 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::GraphicsDriver,
         Severity::Critical,
         85,
-        "OpenGL no compatible",
-        "La tarjeta gráfica o su driver no cumple la versión mínima de OpenGL. Actualiza el driver o usa la GPU dedicada.",
+        "Unsupported OpenGL",
+        "The graphics card or its driver does not meet the minimum OpenGL version. Update the driver or use the dedicated GPU.",
         &[
             "not compatible with minimum opengl version",
             "the driver does not appear to support opengl",
@@ -1316,8 +1313,8 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::GraphicsDriver,
         Severity::Critical,
         85,
-        "Formato de píxel sin aceleración",
-        "Se está usando el renderizador por software. Instala o actualiza el driver gráfico y elige la GPU correcta.",
+        "Unaccelerated pixel format",
+        "The software renderer is in use. Install or update the graphics driver and pick the right GPU.",
         &["pixel format not accelerated"],
     );
     add(
@@ -1325,8 +1322,8 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::Network,
         Severity::Warning,
         80,
-        "Puerto en uso",
-        "Otro programa (o otra copia del juego) está usando el puerto que el juego quiere abrir.",
+        "Port in use",
+        "Another program (or another copy of the game) is using the port the game wants to open.",
         &["address already in use"],
     );
     add(
@@ -1334,8 +1331,8 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::System,
         Severity::Warning,
         85,
-        "Demasiados archivos abiertos",
-        "El sistema alcanzó el límite de archivos abiertos. Sube el límite (ulimit -n) o reinicia la sesión.",
+        "Too many open files",
+        "The system reached the open files limit. Raise the limit (ulimit -n) or restart the session.",
         &["too many open files"],
     );
     add(
@@ -1343,8 +1340,8 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::System,
         Severity::Critical,
         90,
-        "Disco lleno",
-        "No queda espacio en el disco. Libera espacio y vuelve a intentarlo.",
+        "Disk full",
+        "No space left on the disk. Free some space and try again.",
         &["no space left on device"],
     );
     let denied = ctx.has("java.nio.file.accessdeniedexception")
@@ -1356,8 +1353,8 @@ fn simple_signatures(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
             Category::System,
             Severity::Warning,
             ctx.conf(75, &["accessdeniedexception", "permission denied", "access is denied", "access denied"]),
-            "Acceso denegado al escribir",
-            "El juego no tiene permiso para escribir en un archivo o carpeta. Revisa los permisos de la carpeta de la instancia.",
+            "Access denied when writing",
+            "The game has no permission to write to a file or folder. Check the permissions of the instance folder.",
         ));
     }
 }
@@ -1381,8 +1378,8 @@ fn optifine_incompatibility(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::ModConflict,
         Severity::Critical,
         ctx.conf(if file.is_some() { 75 } else { 55 }, &key),
-        "OptiFine es incompatible con algo del juego",
-        "OptiFine modifica el renderizado y rompe otros mods o versiones. Desactívalo, o usa Sodium e Iris como alternativa en Fabric.",
+        "OptiFine is incompatible with something in the game",
+        "OptiFine changes rendering and breaks other mods or versions. Disable it, or use Sodium and Iris as an alternative on Fabric.",
     );
     if let Some(f) = file {
         d = d.culprit(f.file_name.clone()).fix(FixAction::DisableMod {
@@ -1454,9 +1451,9 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                     Category::Loader,
                     Severity::Warning,
                     80,
-                    "Mod de otro loader",
+                    "Mod for another loader",
                     format!(
-                        "El loader no cargó {}: es para otro loader o para otra versión. Descarga la versión para {} o desactívalo.",
+                        "The loader did not load {}: it is for another loader or another version. Download the version for {} or disable it.",
                         m.file_name,
                         loader.as_str()
                     ),
@@ -1505,9 +1502,9 @@ fn wrong_loader_mod(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
                 Category::Loader,
                 Severity::Critical,
                 ctx.conf(70, &LOADER_EVIDENCE),
-                "Mod de otro loader",
+                "Mod for another loader",
                 format!(
-                    "El archivo {} parece hecho para otro loader y esta instancia usa {expected}. Descarga la versión correcta o desactívalo.",
+                    "The file {} looks made for another loader and this instance uses {expected}. Download the right version or disable it.",
                     m.file_name
                 ),
             )
@@ -1540,8 +1537,8 @@ fn loader_install_broken(ctx: &Ctx, out: &mut Vec<Diagnosis>) {
         Category::Loader,
         Severity::Critical,
         ctx.conf(if class_missing { 75 } else { 65 }, &["noclassdeffounderror", "main class", "jni error", "launcher profile"]),
-        "Instalación del loader dañada",
-        "Faltan archivos del loader o de la versión del juego. Reinstalar el loader no toca tus mods, mundos ni ajustes.",
+        "Damaged loader installation",
+        "Files of the loader or of the game version are missing. Reinstalling the loader does not touch your mods, worlds or settings.",
     )
     .param("loader", loader.as_str());
     if loader != LoaderKind::Vanilla {
@@ -1635,9 +1632,9 @@ fn incompatible_pairs(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
                 Category::ModConflict,
                 Severity::Warning,
                 85,
-                format!("{na} y {nb} no son compatibles"),
+                format!("{na} and {nb} are not compatible"),
                 format!(
-                    "{} y {} no pueden usarse a la vez. Se propone desactivar {}.",
+                    "{} and {} cannot be used together. Disabling {} is proposed.",
                     ma.file_name, mb.file_name, target.file_name
                 ),
             )
@@ -1661,8 +1658,8 @@ fn memory_checks(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
             Category::Memory,
             Severity::Warning,
             85,
-            "Memoria asignada casi igual a la RAM",
-            format!("Se asignan {current} MB de un total de {total} MB. El sistema se queda sin memoria y puede cerrar o ralentizar el juego."),
+            "Allocated memory almost equal to RAM",
+            format!("{current} MB are allocated out of {total} MB. The system runs out of memory and may close or slow down the game."),
         )
         .param("current", current)
         .param("total", total);
@@ -1681,8 +1678,8 @@ fn memory_checks(input: &DoctorInput, out: &mut Vec<Diagnosis>) {
             Category::Memory,
             Severity::Info,
             70,
-            "Poca memoria para tantos mods",
-            format!("Con {enabled_mods} mods y {current} MB es fácil quedarse sin memoria. Se recomiendan al menos 4096 MB."),
+            "Little memory for so many mods",
+            format!("With {enabled_mods} mods and {current} MB it is easy to run out of memory. At least 4096 MB is recommended."),
         )
         .param("current", current)
         .param("mods", enabled_mods);

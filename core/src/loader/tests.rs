@@ -397,7 +397,7 @@ fn neoforge_con_un_snapshot_no_se_rechaza() {
 fn el_mensaje_de_neoforge_nombra_el_prefijo_esperado() {
     let err = super::check_game(&neoforge("1.21.4", "21.1.77")).unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
-    assert!(err.to_string().contains("«21.4.»"), "{err}");
+    assert!(err.to_string().contains("'21.4.'"), "{err}");
 }
 
 #[tokio::test]

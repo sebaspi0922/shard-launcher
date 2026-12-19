@@ -82,7 +82,7 @@ async fn once_redirecciones_dan_error_sin_reintentar() {
     assert_eq!(err.kind(), "network");
     assert!(
         err.to_string()
-            .contains("no se siguió la redirección: más de 10 redirecciones"),
+            .contains("redirect not followed: more than 10 redirects"),
         "{err}"
     );
     assert!(!t.dest.exists());

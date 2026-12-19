@@ -272,7 +272,7 @@ fn is_stable(flavor: Flavor, version: &str, promos: &Promos) -> bool {
 async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
     if src.flavor == Flavor::NeoForge && !src.mc_prefixed && neoforge_prefix(&src.mc).is_none() {
         return Err(Error::VersionNotFound(format!(
-            "{} con NeoForge (solo hay compilaciones para versiones publicadas)",
+            "{} with NeoForge (builds exist only for released versions)",
             src.mc
         )));
     }
@@ -280,7 +280,7 @@ async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
     let list = filter_versions(src, &parse_maven_versions(&xml));
     if list.is_empty() {
         return Err(Error::VersionNotFound(format!(
-            "{} con {}",
+            "{} with {}",
             src.mc,
             src.flavor.name()
         )));
@@ -293,7 +293,7 @@ async fn load(core: &Core, src: &Source) -> Result<(Vec<String>, Promos)> {
         {
             Ok(file) => promos_for(&file, &src.mc),
             Err(e) => {
-                tracing::warn!(error = %e, "sin promociones de Forge; no se marca ninguna estable");
+                tracing::warn!(error = %e, "no Forge promotions; none is marked stable");
                 Promos::default()
             }
         }
@@ -335,7 +335,7 @@ fn pick_default(flavor: Flavor, list: &[String], promos: &Promos) -> String {
     chosen
         .or_else(|| list.iter().find(|v| is_stable(flavor, v, promos)))
         .or(list.first())
-        .expect("la lista no está vacía")
+        .expect("the list is not empty")
         .clone()
 }
 
@@ -404,7 +404,7 @@ async fn fetch_text_cached(core: &Core, url: &str) -> Result<String> {
         Ok(body) => Ok(body),
         Err(e) => match cached {
             Some(body) => {
-                tracing::warn!(%url, error = %e, "uso la copia en caché");
+                tracing::warn!(%url, error = %e, "using the cached copy");
                 Ok(body)
             }
             None => Err(e),
@@ -417,7 +417,7 @@ async fn descargar_y_guardar(core: &Core, url: &str, path: &Path) -> Result<Stri
     let resp = core.http().send(|c| c.get(url)).await?;
     let body = crate::net::leer_texto(check_status(resp)?).await?;
     if let Err(e) = write_atomic(path, body.as_bytes()).await {
-        tracing::warn!(%url, error = %e, "no se pudo guardar en caché");
+        tracing::warn!(%url, error = %e, "could not save to the cache");
     }
     Ok(body)
 }
@@ -508,13 +508,13 @@ async fn install_from_jar(
 
     match missing_generated(core, &info.id).await? {
         None => Err(Error::InvalidInput(format!(
-            "el instalador de {} terminó pero no creó la versión {} (revisa {})",
+            "the {} installer finished but did not create version {} (check {})",
             src.flavor.name(),
             info.id,
             log_path(core, src, full).display()
         ))),
         Some(missing) if !missing.is_empty() => Err(Error::InvalidInput(format!(
-            "el instalador de {} no generó estas librerías: {} (revisa {})",
+            "the {} installer did not generate these libraries: {} (check {})",
             src.flavor.name(),
             missing.join(", "),
             log_path(core, src, full).display()
@@ -553,13 +553,10 @@ async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathB
         // el `.sha1` el que falta y no se ejecuta sin comprobarlo.
         let jar = core.http().send(|c| c.head(&url)).await?;
         return Err(if jar.status() == reqwest::StatusCode::NOT_FOUND {
-            Error::VersionNotFound(format!(
-                "{} {full} (no tiene instalador)",
-                src.flavor.name()
-            ))
+            Error::VersionNotFound(format!("{} {full} (no installer)", src.flavor.name()))
         } else {
             Error::InvalidInput(format!(
-                "{url}.sha1: Maven no publica el SHA-1 del instalador de {}; no se ejecuta sin comprobarlo",
+                "{url}.sha1: Maven does not publish the SHA-1 of the {} installer; it is not run unverified",
                 src.flavor.name()
             ))
         });
@@ -571,7 +568,7 @@ async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathB
         if ok {
             return Ok(dest);
         }
-        tracing::warn!(path = %dest.display(), "el instalador no coincide con su SHA-1; se baja otra vez");
+        tracing::warn!(path = %dest.display(), "the installer does not match its SHA-1; downloading again");
         tokio::fs::remove_file(&dest)
             .await
             .map_err(|e| Error::io(&dest, e))?;
@@ -585,7 +582,7 @@ async fn ensure_installer(core: &Core, src: &Source, full: &str) -> Result<PathB
     match download_one(core.http(), &task).await {
         Ok(()) => Ok(dest),
         Err(Error::HttpStatus { status: 404, .. }) => Err(Error::VersionNotFound(format!(
-            "{} {full} (no tiene instalador)",
+            "{} {full} (no installer)",
             src.flavor.name()
         ))),
         Err(e) => Err(e),
@@ -633,7 +630,7 @@ fn read_zip_entry(
         .map_err(|e| Error::io(archive, e))?;
     if buf.len() as u64 > limit {
         return Err(Error::InvalidInput(format!(
-            "{}: {name} es demasiado grande; el instalador parece dañado: bórralo y vuelve a descargarlo",
+            "{}: {name} is too large; the installer looks damaged: delete it and download it again",
             archive.display()
         )));
     }
@@ -644,7 +641,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| {
         Error::InvalidInput(format!(
-            "el instalador {} no es un zip válido ({e}); bórralo para volver a descargarlo",
+            "installer {} is not a valid zip ({e}); delete it to download it again",
             archive.display()
         ))
     })?;
@@ -665,7 +662,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
         let install = profile.get("install").cloned().unwrap_or(Value::Null);
         let bad = |what: &str| {
             Error::InvalidInput(format!(
-                "instalador antiguo sin {what}: {}",
+                "old installer without {what}: {}",
                 archive.display()
             ))
         };
@@ -704,7 +701,7 @@ fn inspect_installer(archive: &Path) -> Result<InstallerInfo> {
         })
         .ok_or_else(|| {
             Error::InvalidInput(format!(
-                "no se encontró el id de versión en el instalador {}",
+                "version id not found in installer {}",
                 archive.display()
             ))
         })?;
@@ -751,7 +748,7 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
             let mut zip = zip::ZipArchive::new(file)
                 .map_err(|e| Error::InvalidInput(format!("{}: {e}", jar.display())))?;
             read_zip_entry(&mut zip, &entry, &jar, MAX_UNIVERSAL_BYTES)?.ok_or_else(|| {
-                Error::InvalidInput(format!("{} no contiene {entry}", jar.display()))
+                Error::InvalidInput(format!("{} does not contain {entry}", jar.display()))
             })
         })
         .await?;
@@ -768,8 +765,8 @@ async fn install_legacy(core: &Core, installer: &Path, id: &str, legacy: &Legacy
     {
         obj.insert("inheritsFrom".into(), Value::String(mc.clone()));
     }
-    let raw = serde_json::to_vec_pretty(&profile)
-        .map_err(|e| Error::json("perfil del instalador antiguo", e))?;
+    let raw =
+        serde_json::to_vec_pretty(&profile).map_err(|e| Error::json("old installer profile", e))?;
     core.save_version_json(&raw).await?;
     Ok(())
 }
@@ -798,7 +795,7 @@ async fn run_installer(
         .downloads
         .as_ref()
         .and_then(|d| d.client.as_ref())
-        .ok_or_else(|| Error::InvalidInput(format!("{mc} no tiene cliente descargable")))?;
+        .ok_or_else(|| Error::InvalidInput(format!("{mc} has no downloadable client")))?;
     let client_task = DownloadTask {
         url: client.url.clone(),
         dest: paths.versions_dir().join(mc).join(format!("{mc}.jar")),
@@ -826,7 +823,7 @@ async fn run_installer(
     tracing::info!(
         loader = src.flavor.name(),
         version = full,
-        "ejecutando el instalador"
+        "running the installer"
     );
     let mut child = tokio::process::Command::new(java)
         .arg("-jar")
@@ -846,7 +843,7 @@ async fn run_installer(
         Err(_) => {
             let _ = child.kill().await;
             return Err(Error::InvalidInput(format!(
-                "el instalador de {} no terminó en {} minutos (revisa {})",
+                "the {} installer did not finish in {} minutes (check {})",
                 src.flavor.name(),
                 INSTALL_TIMEOUT.as_secs() / 60,
                 log.display()
@@ -862,7 +859,7 @@ async fn run_installer(
             })
             .unwrap_or_default();
         return Err(Error::InvalidInput(format!(
-            "el instalador de {} falló ({status}): {tail} (registro en {})",
+            "the {} installer failed ({status}): {tail} (log at {})",
             src.flavor.name(),
             log.display()
         )));
@@ -876,7 +873,7 @@ async fn run_installer(
 pub(crate) fn promociones_para_fuzz(bytes: &[u8]) {
     use crate::json_red::leer;
 
-    let Some(file) = leer::<PromotionsFile>(bytes, "promociones de Forge") else {
+    let Some(file) = leer::<PromotionsFile>(bytes, "Forge promotions") else {
         return;
     };
     for key in file.promos.keys().take(8) {
@@ -1173,7 +1170,7 @@ mod tests {
         big.resize(MAX_JSON_BYTES as usize + 1, b' ');
         std::fs::write(&jar, zip_bytes(&[("install_profile.json", &big)])).unwrap();
         let err = inspect_installer(&jar).unwrap_err();
-        assert!(err.to_string().contains("demasiado grande"), "{err}");
+        assert!(err.to_string().contains("too large"), "{err}");
     }
 
     const LEGACY_PROFILE: &str = r#"{
@@ -1596,13 +1593,13 @@ mod props {
         if data.len() as u64 <= limit && crc_roto {
             // Cabe, se lee hasta el final y el CRC no cuadra.
             let err = got.unwrap_err().to_string();
-            prop_assert!(!err.contains("demasiado grande"), "{err}");
+            prop_assert!(!err.contains("too large"), "{err}");
         } else if data.len() as u64 <= limit {
             let read = got.unwrap();
             prop_assert_eq!(read.as_deref(), Some(data));
         } else {
             let err = got.unwrap_err().to_string();
-            prop_assert!(err.contains("demasiado grande"), "{err}");
+            prop_assert!(err.contains("too large"), "{err}");
         }
         prop_assert!(
             read_zip_entry(&mut zip, "otra", &path, limit)
@@ -1633,7 +1630,7 @@ mod props {
                     assert_eq!(got.unwrap().id, "x", "{entry} de {n} bytes");
                 } else {
                     let err = got.unwrap_err().to_string();
-                    assert!(err.contains("demasiado grande"), "{entry}: {err}");
+                    assert!(err.contains("too large"), "{entry}: {err}");
                 }
             }
         }

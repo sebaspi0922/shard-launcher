@@ -830,8 +830,9 @@ fn comprobar_plan(e: &Escenario, lang: &str) -> Result<(), TestCaseError> {
     if let Some((_, texto)) = &accion.result {
         prop_assert_ne!(texto, "Hecho, en español");
     }
-    // En inglés no sale la frase en español del núcleo.
-    if lang == "en" && e.cambios.is_empty() {
+    // En español no sale la frase del núcleo (en inglés coincide con el
+    // catálogo, y ya se comprobó arriba que sale el del catálogo).
+    if lang == "es" && e.cambios.is_empty() {
         prop_assert_ne!(&accion.description, &e.fix.describe());
     }
     // Y los dos idiomas dicen cosas distintas.

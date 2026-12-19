@@ -98,7 +98,7 @@ pub(crate) async fn blocking<T: Send + 'static>(
 ) -> Result<T> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| Error::InvalidInput(format!("tarea interrumpida: {e}")))?
+        .map_err(|e| Error::InvalidInput(format!("task interrupted: {e}")))?
 }
 
 /// Segundos desde la época Unix.
@@ -202,7 +202,7 @@ mod tests {
     #[tokio::test]
     async fn blocking_convierte_el_panico_en_tarea_interrumpida() {
         let e = blocking::<()>(|| panic!("fallo")).await.unwrap_err();
-        assert!(matches!(&e, Error::InvalidInput(m) if m.starts_with("tarea interrumpida")));
+        assert!(matches!(&e, Error::InvalidInput(m) if m.starts_with("task interrupted")));
     }
 
     #[test]

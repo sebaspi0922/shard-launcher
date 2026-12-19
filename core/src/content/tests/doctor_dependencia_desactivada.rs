@@ -142,7 +142,7 @@ async fn instalar_la_dependencia_desactivada_la_reactiva() {
 
     let msg = aplicar(&env, &inst).await.unwrap();
 
-    assert!(msg.starts_with("Hecho: instalar fabric-api.jar"), "{msg}");
+    assert!(msg.starts_with("Done: install fabric-api.jar"), "{msg}");
     assert!(mods.join("fabric-api.jar").is_file());
     assert!(!mods.join("fabric-api.jar.disabled").exists());
     assert!(!pide_la_dependencia(

@@ -50,7 +50,7 @@ impl BuildInfo {
         let parse = |who: &str, text: &str| -> Result<RawReply> {
             serde_json::from_str(text.trim()).map_err(|_| {
                 Error::HorizonIncompatible(format!(
-                    "{who} --launch-api no devolvió el JSON de la Launch API (¿build anterior a la API?)"
+                    "{who} --launch-api did not return the Launch API JSON (build older than the API?)"
                 ))
             })
         };
@@ -59,16 +59,16 @@ impl BuildInfo {
         for reply in [&client, &prepare] {
             if !line_supported(&reply.launch_api) {
                 return Err(Error::HorizonIncompatible(format!(
-                    "la build usa la Launch API {} y Shard entiende la {SUPPORTED_LINE}.x",
+                    "the build uses Launch API {} and Shard understands {SUPPORTED_LINE}.x",
                     reply.launch_api
                 )));
             }
         }
         let minecraft = prepare.minecraft.or(client.minecraft).ok_or_else(|| {
-            Error::HorizonIncompatible("la build no dice su versión de Minecraft".into())
+            Error::HorizonIncompatible("the build does not state its Minecraft version".into())
         })?;
         let java_major = prepare.java_major.ok_or_else(|| {
-            Error::HorizonIncompatible("horizon-prepare no dice qué Java necesita".into())
+            Error::HorizonIncompatible("horizon-prepare does not say which Java it needs".into())
         })?;
         let info = BuildInfo {
             launch_api: client.launch_api,
@@ -81,7 +81,7 @@ impl BuildInfo {
         for needed in ["--resources", "--game-dir", "--home", "--session-stdin"] {
             if !info.client_takes(needed) {
                 return Err(Error::HorizonIncompatible(format!(
-                    "horizon-client no acepta {needed}"
+                    "horizon-client does not accept {needed}"
                 )));
             }
         }
@@ -94,7 +94,7 @@ impl BuildInfo {
         ] {
             if !info.prepare_takes(needed) {
                 return Err(Error::HorizonIncompatible(format!(
-                    "horizon-prepare no acepta {needed}"
+                    "horizon-prepare does not accept {needed}"
                 )));
             }
         }

@@ -233,7 +233,7 @@ fn opengl_sin_soporte_sugiere_probar_vanilla() {
         .into_iter()
         .find(|d| d.kind == "vanilla_opengl_not_supported")
         .unwrap();
-    assert!(d.explanation.contains("sin mods"));
+    assert!(d.explanation.contains("mod-free"));
     assert!(d.explanation.contains("Vulkan"));
 }
 

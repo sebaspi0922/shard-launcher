@@ -397,7 +397,7 @@ async fn instala_cadena_de_dependencias_y_salta_las_ya_instaladas() {
     assert!(again.installed.is_empty());
     assert_eq!(again.skipped.len(), 1);
     assert_eq!(again.skipped[0].project_id, "A");
-    assert!(again.skipped[0].reason.contains("ya instalado"));
+    assert!(again.skipped[0].reason.contains("already installed"));
     assert_eq!(index_of(&env, &inst).await.files.len(), 3);
 }
 
@@ -513,7 +513,7 @@ async fn las_dependencias_se_cortan_a_tres_niveles() {
         .unwrap();
     assert_eq!(out.installed.len(), 4, "raíz + 3 niveles");
     assert!(
-        out.warnings.iter().any(|w| w.contains("3 niveles")),
+        out.warnings.iter().any(|w| w.contains("3 levels")),
         "{:?}",
         out.warnings
     );
@@ -566,7 +566,7 @@ async fn no_sobrescribe_archivos_ajenos_salvo_que_sean_identicos() {
         .install(&inst.id, Source::Modrinth, "A", None, None)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("ya existe"), "{err}");
+    assert!(err.to_string().contains("already exists"), "{err}");
     assert_eq!(
         std::fs::read(mods.join("a.jar")).unwrap(),
         b"otro contenido"
@@ -649,7 +649,10 @@ async fn datapacks_necesitan_mundo() {
         .install(&inst.id, Source::Modrinth, "DP", None, Some("Mundo"))
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("no existe el mundo"), "{err}");
+    assert!(
+        err.to_string().contains("does not exist in the instance"),
+        "{err}"
+    );
 
     let game = game_dir(&env, &inst);
     std::fs::create_dir_all(game.join("saves/Mundo")).unwrap();
@@ -1022,7 +1025,7 @@ async fn actualizacion_sin_hash_se_rechaza_antes_del_backup() {
         .apply_updates(&inst.id, false, &mut backup)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("no trae hash"), "{err}");
+    assert!(err.to_string().contains("has no hash"), "{err}");
     assert!(backup.is_none());
     assert!(env.core.list_backups(&inst.id).await.unwrap().is_empty());
     let mods = game_dir(&env, &inst).join("mods");
@@ -1482,7 +1485,7 @@ async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
     let esperado = |w: &[String]| {
         let sin: Vec<_> = w
             .iter()
-            .filter(|w| w.contains("no se pudo verificar"))
+            .filter(|w| w.contains("could not verify"))
             .collect();
         assert_eq!(sin.len(), 1, "{w:?}");
         // El nombre del archivo de la URL, no el interno de la caché.
@@ -1531,7 +1534,7 @@ async fn modpack_por_url_con_sha1_se_verifica() {
         .install_modpack_sha1(&url, None, Some(&hash))
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("no coincide"), "{err}");
+    assert!(err.to_string().contains("does not match"), "{err}");
     assert!(env.core.list_instances().await.unwrap().is_empty());
     assert_eq!(cached_packs(&env), Vec::<String>::new());
 
@@ -1543,7 +1546,7 @@ async fn modpack_por_url_con_sha1_se_verifica() {
         .await
         .unwrap();
     assert!(
-        out.warnings.iter().all(|w| !w.contains("no trae hash")),
+        out.warnings.iter().all(|w| !w.contains("has no hash")),
         "{:?}",
         out.warnings
     );
@@ -1571,7 +1574,7 @@ async fn la_copia_de_cache_se_comprueba_con_el_sha1() {
         .await
         .unwrap();
     assert!(
-        out.warnings.iter().all(|w| !w.contains("no trae hash")),
+        out.warnings.iter().all(|w| !w.contains("has no hash")),
         "{:?}",
         out.warnings
     );
@@ -1707,7 +1710,7 @@ async fn install_modpack_detecta_el_formato() {
         .install_modpack(path.to_str().unwrap(), None)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("no es un modpack"), "{err}");
+    assert!(err.to_string().contains("is not a modpack"), "{err}");
     assert_eq!(env.core.list_instances().await.unwrap().len(), 1);
 }
 
@@ -2061,7 +2064,7 @@ async fn curseforge_sin_hash_avisa_de_que_no_se_pudo_verificar() {
     let sin: Vec<_> = out
         .warnings
         .iter()
-        .filter(|w| w.contains("no se pudo verificar"))
+        .filter(|w| w.contains("could not verify"))
         .collect();
     assert_eq!(sin.len(), 1, "{:?}", out.warnings);
     assert!(sin[0].contains("sin.jar"), "{:?}", out.warnings);

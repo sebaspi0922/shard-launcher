@@ -215,9 +215,7 @@ impl Core {
     ) -> Result<WorldInfo> {
         let new_name = new_name.trim().to_owned();
         if new_name.is_empty() {
-            return Err(Error::InvalidInput(
-                "el nombre del mundo no puede estar vacío".into(),
-            ));
+            return Err(Error::InvalidInput("the world name cannot be empty".into()));
         }
         self.modify_level(instance_id, folder, move |data| {
             data.insert("LevelName".into(), Value::String(new_name));
@@ -305,7 +303,7 @@ impl Core {
                 // mayúsculas (macOS, Windows) son dos y no se puede activar sin pisar.
                 (true, true, Some(_)) if has_entry(&packs, &name) => Ok(()),
                 (true, true, Some(_)) => Err(Error::InvalidInput(format!(
-                    "ya existe un datapack llamado {name} en el destino"
+                    "a datapack named {name} already exists at the destination"
                 ))),
                 (true, false, Some(from)) => {
                     fs::rename(&from, &active).map_err(|e| Error::io(&from, e))
@@ -313,7 +311,7 @@ impl Core {
                 (false, false, Some(_)) => Ok(()),
                 (_, false, None) => Err(no_datapack(&name)),
                 (false, true, Some(_)) => Err(Error::InvalidInput(format!(
-                    "ya existe una copia desactivada del datapack {name}"
+                    "a disabled copy of datapack {name} already exists"
                 ))),
                 (false, true, None) => {
                     let [to, _] = datapack_disabled_paths(&packs, &name);
@@ -361,24 +359,24 @@ impl Core {
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| Error::InvalidPath(format!("nombre no válido: {}", source.display())))?;
+            .ok_or_else(|| Error::InvalidPath(format!("invalid name: {}", source.display())))?;
         let name = single_segment(name)?.to_owned();
         if name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".zip") {
             return Err(Error::InvalidInput(format!(
-                "{name} no es un datapack (.zip)"
+                "{name} is not a datapack (.zip)"
             )));
         }
         let source = source.to_path_buf();
         blocking(move || {
             if !source.is_file() {
                 return Err(Error::InvalidInput(format!(
-                    "no existe el archivo {}",
+                    "file {} does not exist",
                     source.display()
                 )));
             }
             if exists(&packs.join(&name)) || datapack_off(&packs, &name).is_some() {
                 return Err(Error::InvalidInput(format!(
-                    "ya existe un datapack llamado {name}"
+                    "a datapack named {name} already exists"
                 )));
             }
             fs::create_dir_all(&packs).map_err(|e| Error::io(&packs, e))?;
@@ -439,13 +437,13 @@ impl Core {
         let dir = self.screenshots_dir(instance_id).await?;
         let path = dir.join(single_segment(file)?);
         if !is_image(file) {
-            return Err(Error::InvalidInput(format!("{file} no es una captura")));
+            return Err(Error::InvalidInput(format!("{file} is not a screenshot")));
         }
         match tokio::fs::remove_file(&path).await {
             Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                Err(Error::InvalidInput(format!("no existe la captura {file}")))
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Error::InvalidInput(format!(
+                "screenshot {file} does not exist"
+            ))),
             Err(e) => Err(Error::io(&path, e)),
         }
     }
@@ -472,7 +470,9 @@ impl Core {
             .map(|m| m.is_dir())
             .unwrap_or(false)
         {
-            return Err(Error::InvalidInput(format!("no existe el mundo {folder}")));
+            return Err(Error::InvalidInput(format!(
+                "world {folder} does not exist"
+            )));
         }
         Ok(dir)
     }
@@ -491,7 +491,7 @@ impl Core {
             let path = dir.join(LEVEL_DAT);
             if !path.is_file() {
                 return Err(Error::InvalidInput(format!(
-                    "{folder} no es un mundo (falta level.dat)"
+                    "{folder} is not a world (level.dat is missing)"
                 )));
             }
             let mut root = read_level(&path)?;
@@ -535,7 +535,7 @@ pub fn read_level(path: &Path) -> Result<Value> {
 }
 
 fn demasiado_grande() -> String {
-    format!("pasa de {} MiB sin comprimir", MAX_LEVEL_BYTES >> 20)
+    format!("over {} MiB uncompressed", MAX_LEVEL_BYTES >> 20)
 }
 
 /// Lo más que cabe en un texto NBT: su longitud va en un `u16`.
@@ -580,7 +580,7 @@ pub fn write_level(path: &Path, value: &Value) -> Result<()> {
     if hay_texto_largo(value) {
         return Err(bad_level(
             path,
-            format!("un texto pasa de {MAX_TEXTO_NBT} bytes al escribirlo"),
+            format!("a text exceeds {MAX_TEXTO_NBT} bytes when written"),
         ));
     }
     let raw = fastnbt::to_bytes(value).map_err(|e| bad_level(path, e))?;
@@ -610,16 +610,16 @@ pub fn write_level(path: &Path, value: &Value) -> Result<()> {
 }
 
 fn bad_level(path: &Path, e: impl std::fmt::Display) -> Error {
-    Error::InvalidInput(format!("{}: level.dat no válido: {e}", path.display()))
+    Error::InvalidInput(format!("{}: invalid level.dat: {e}", path.display()))
 }
 
 fn data_mut<'a>(root: &'a mut Value, path: &Path) -> Result<&'a mut HashMap<String, Value>> {
     match root {
         Value::Compound(top) => match top.get_mut("Data") {
             Some(Value::Compound(data)) => Ok(data),
-            _ => Err(bad_level(path, "no hay compuesto Data")),
+            _ => Err(bad_level(path, "no Data compound")),
         },
-        _ => Err(bad_level(path, "la raíz no es un compuesto")),
+        _ => Err(bad_level(path, "the root is not a compound")),
     }
 }
 
@@ -794,7 +794,7 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
         }
     };
     let Some(data) = data_ref(&root) else {
-        info.error = Some("level.dat no tiene el compuesto Data".into());
+        info.error = Some("level.dat has no Data compound".into());
         return info;
     };
     if let Some(Value::String(name)) = data.get("LevelName") {
@@ -865,13 +865,13 @@ fn has_entry(dir: &Path, name: &str) -> bool {
 fn datapack_name(name: &str) -> Result<String> {
     let name = single_segment(name)?;
     if name.starts_with('.') {
-        return Err(Error::InvalidPath(format!("nombre no válido: {name:?}")));
+        return Err(Error::InvalidPath(format!("invalid name: {name:?}")));
     }
     Ok(name.to_owned())
 }
 
 fn no_datapack(name: &str) -> Error {
-    Error::InvalidInput(format!("no existe el datapack {name}"))
+    Error::InvalidInput(format!("datapack {name} does not exist"))
 }
 
 fn is_image(name: &str) -> bool {
@@ -1172,7 +1172,7 @@ mod tests {
         assert!(core.rename_world(&id, "m", "   ").await.is_err());
         fs::create_dir_all(dir.parent().unwrap().join("sin-level")).unwrap();
         let e = core.rename_world(&id, "sin-level", "x").await.unwrap_err();
-        assert!(e.to_string().contains("no es un mundo"), "{e}");
+        assert!(e.to_string().contains("is not a world"), "{e}");
         assert!(core.rename_world(&id, "../m", "x").await.is_err());
         assert!(core.rename_world(&id, "no-existe", "x").await.is_err());
     }
@@ -1599,7 +1599,7 @@ mod tests {
         let path = tmp.path().join("level.dat");
         fs::write(&path, gzip(&array_plano(17 * 1024 * 1024))).unwrap();
         let err = read_level(&path).unwrap_err().to_string();
-        assert!(err.contains("pasa de 16 MiB"), "{err}");
+        assert!(err.contains("over 16 MiB"), "{err}");
         fs::write(&path, gzip(&array_plano(1024 * 1024))).unwrap();
         assert!(read_level(&path).is_ok());
     }
@@ -1622,7 +1622,7 @@ mod tests {
         // Un byte de más: error de tamaño (no un `eof` de la lectura siguiente).
         fs::write(&path, array_plano(tope - 11)).unwrap();
         let err = read_level(&path).unwrap_err().to_string();
-        assert!(err.contains("pasa de 16 MiB"), "{err}");
+        assert!(err.contains("over 16 MiB"), "{err}");
         fs::write(&path, array_plano(17 * 1024 * 1024)).unwrap();
         assert!(read_level(&path).is_err());
     }
@@ -1679,7 +1679,7 @@ mod tests {
             let leido = read_level(&path).unwrap();
             let antes = fs::read(&path).unwrap();
             let err = write_level(&path, &leido).unwrap_err().to_string();
-            assert!(err.contains("pasa de 65535"), "{err}");
+            assert!(err.contains("exceeds 65535"), "{err}");
             assert_eq!(fs::read(&path).unwrap(), antes);
             assert_eq!(read_level(&path).unwrap(), leido);
             let nombres: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();

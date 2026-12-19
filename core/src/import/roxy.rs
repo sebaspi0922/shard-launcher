@@ -248,7 +248,7 @@ impl Core {
             Ok(bytes) => match convert_sources(&bytes) {
                 Ok(index) => write_json(&staged.join("content.json"), &index).await?,
                 Err(e) => done.warnings.push(format!(
-                    "{id}: .modrinth_sources.json no es válido ({e}); no se genera content.json"
+                    "{id}: invalid .modrinth_sources.json ({e}); content.json is not generated"
                 )),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -531,7 +531,7 @@ fn walk_dir(
     for name in names {
         let Some(name_str) = name.to_str().filter(|n| single_segment(n).is_ok()) else {
             warnings.push(format!(
-                "nombre no válido, se omite: {}",
+                "invalid name, skipped: {}",
                 dir.join(&name).display()
             ));
             continue;
@@ -586,7 +586,7 @@ fn symlink_entry(
     match fs::canonicalize(&abs) {
         Ok(canon) => match canon.strip_prefix(canon_root) {
             Ok(inside) if !se_copia(&canon, inside, include) => warnings.push(format!(
-                "enlace simbólico roto, se omite: {} -> {}",
+                "broken symbolic link, skipped: {} -> {}",
                 rel.display(),
                 target.display()
             )),
@@ -607,13 +607,13 @@ fn symlink_entry(
                 });
             }
             Err(_) => warnings.push(format!(
-                "enlace simbólico fuera de la instancia, se omite: {} -> {}",
+                "symbolic link outside the instance, skipped: {} -> {}",
                 rel.display(),
                 target.display()
             )),
         },
         Err(_) => warnings.push(format!(
-            "enlace simbólico roto, se omite: {} -> {}",
+            "broken symbolic link, skipped: {} -> {}",
             rel.display(),
             target.display()
         )),
@@ -731,7 +731,7 @@ fn scan(
     let game = root.join("game");
     if !game.is_dir() {
         return Err(Error::InvalidInput(format!(
-            "no hay una instalación de Roxy en {}",
+            "no Roxy installation in {}",
             root.display()
         )));
     }
@@ -780,10 +780,7 @@ fn list_dirs(dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<(String, Path
         let entry = entry.map_err(|e| Error::io(dir, e))?;
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|n| single_segment(n).is_ok()) else {
-            warnings.push(format!(
-                "nombre no válido, se omite: {}",
-                entry.path().display()
-            ));
+            warnings.push(format!("invalid name, skipped: {}", entry.path().display()));
             continue;
         };
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
@@ -823,12 +820,12 @@ fn scan_instance(
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             plan.warnings
-                .push(format!("{dir_name}: no tiene instance.json; se omite"));
+                .push(format!("{dir_name}: has no instance.json; skipped"));
             return Ok(());
         }
         Err(e) => {
             plan.instances
-                .push(skipped(dir_name, format!("instance.json ilegible: {e}")));
+                .push(skipped(dir_name, format!("unreadable instance.json: {e}")));
             return Ok(());
         }
     };
@@ -836,7 +833,7 @@ fn scan_instance(
         Ok(r) => r,
         Err(e) => {
             plan.instances
-                .push(skipped(dir_name, format!("instance.json inválido: {e}")));
+                .push(skipped(dir_name, format!("invalid instance.json: {e}")));
             return Ok(());
         }
     };
@@ -862,12 +859,12 @@ fn scan_instance(
     };
 
     if raw.deleted_at.is_some() && !opts.include_trash {
-        planned.skipped_reason = Some("en la papelera de Roxy (usa --include-trash)".into());
+        planned.skipped_reason = Some("in the Roxy trash (use --include-trash)".into());
     } else if loader.is_none() {
-        planned.skipped_reason = Some(format!("loader desconocido: {:?}", raw.loader_type));
+        planned.skipped_reason = Some(format!("unknown loader: {:?}", raw.loader_type));
     } else if let Some(id) = existing.get(&original_id).filter(|_| !opts.force) {
         planned.new_id = id.clone();
-        planned.skipped_reason = Some(format!("ya importada como {id} (usa --force)"));
+        planned.skipped_reason = Some(format!("already imported as {id} (use --force)"));
     }
     if planned.skipped_reason.is_some() {
         plan.instances.push(planned);
@@ -917,12 +914,12 @@ fn scan_backups(dir: &Path, warnings: &mut Vec<String>) -> Vec<BackupFile> {
         Ok(bytes) => match serde_json::from_slice::<Vec<RoxyBackup>>(&bytes) {
             Ok(list) => index.extend(list.into_iter().map(|b| (b.id.clone(), b))),
             Err(e) => warnings.push(format!(
-                "{}: .backups.json no es válido ({e}); se reconstruye desde los zip",
+                "{}: invalid .backups.json ({e}); rebuilding from the zips",
                 dir.display()
             )),
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => warnings.push(format!("{}: .backups.json ilegible ({e})", dir.display())),
+        Err(e) => warnings.push(format!("{}: unreadable .backups.json ({e})", dir.display())),
     }
 
     let mut out = Vec::new();
@@ -1149,7 +1146,7 @@ fn make_symlink(target: &Path, link: &Path) -> io::Result<()> {
 fn make_symlink(_target: &Path, _link: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "enlaces simbólicos no soportados",
+        "symbolic links not supported",
     ))
 }
 
@@ -1227,8 +1224,7 @@ fn relative_link(rel: &Path, inside: &Path) -> PathBuf {
 /// cayó en el mismo nombre, en un disco que no distingue mayúsculas o acentos.
 fn choque(src: &Path, path: &Path, e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::AlreadyExists {
-        let msg =
-            "dos entradas del origen chocan en el destino (¿el disco no distingue mayúsculas?)";
+        let msg = "two source entries clash at the destination (does the disk ignore letter case?)";
         Error::io(src, io::Error::new(io::ErrorKind::AlreadyExists, msg))
     } else {
         Error::io(path, e)
@@ -1288,7 +1284,7 @@ fn copy_instance(
         let (pf, pb) = stats(&iw.entries);
         let (cf, cb) = stats(&copied);
         done.warnings.push(format!(
-            "{id}: la copia no coincide con el origen ({cf} archivos/{cb} bytes frente a {pf}/{pb})"
+            "{id}: the copy does not match the source ({cf} files/{cb} bytes vs {pf}/{pb})"
         ));
     }
 
@@ -1296,7 +1292,7 @@ fn copy_instance(
         let dst = inst_dir.join("icon.png");
         if let Err(e) = fs::copy(icon, &dst) {
             done.warnings
-                .push(format!("{id}: no se pudo copiar el icono: {e}"));
+                .push(format!("{id}: could not copy the icon: {e}"));
         }
     }
 
@@ -1376,7 +1372,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
         Ok(indice) => {
             ida_y_vuelta(&indice);
             for f in &indice.files {
-                acotado(&f.file, bytes, "archivo de .modrinth_sources.json");
+                acotado(&f.file, bytes, "file of .modrinth_sources.json");
                 assert!(!f.file.ends_with(".disabled") || f.enabled, "{:?}", f.file);
             }
         }
@@ -1954,7 +1950,7 @@ mod enlaces {
             assert!(
                 warnings
                     .iter()
-                    .any(|w| w.contains("roto") && w.contains(enlace)),
+                    .any(|w| w.contains("broken") && w.contains(enlace)),
                 "{enlace}: {warnings:?}"
             );
         }
@@ -2260,7 +2256,7 @@ mod choques {
                 "escribió fuera a través de {nombre}"
             );
             let err = r.expect_err("la copia debe fallar al chocar").to_string();
-            assert!(err.contains("chocan"), "{err}");
+            assert!(err.contains("clash"), "{err}");
         }
     }
 
@@ -2302,6 +2298,6 @@ mod choques {
         assert!(fs::symlink_metadata(game.join("f.txt")).is_err());
         assert!(fs::symlink_metadata(game.join("l")).is_err());
         let err = r.expect_err("la copia debe fallar al chocar").to_string();
-        assert!(err.contains("chocan"), "{err}");
+        assert!(err.contains("clash"), "{err}");
     }
 }

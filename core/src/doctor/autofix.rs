@@ -79,7 +79,7 @@ impl Content {
         let offline = match self.identify_files(&inst.id, true).await {
             Ok(i) => i.offline,
             Err(e) => {
-                tracing::warn!(error = %e, "identificación por hash fallida");
+                tracing::warn!(error = %e, "identification by hash failed");
                 true
             }
         };
@@ -224,9 +224,9 @@ impl crate::launcher::Core {
     pub async fn undo_doctor_fix(&self, instance: &str) -> Result<RestoreReport> {
         let inst = self.find_instance(instance).await?;
         let path = self.instance_dir(&inst.id)?.join(UNDO_FILE);
-        let info: UndoInfo = read_json(&path).await?.ok_or_else(|| {
-            Error::InvalidInput("no hay ningún arreglo del doctor que deshacer".into())
-        })?;
+        let info: UndoInfo = read_json(&path)
+            .await?
+            .ok_or_else(|| Error::InvalidInput("there is no doctor fix to undo".into()))?;
         let report = match self
             .restore_backup(&inst.id, &info.backup_id, RestoreMode::Full)
             .await
