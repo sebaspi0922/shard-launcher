@@ -40,7 +40,8 @@ fn kind_key(kind: &str) -> &'static str {
         "auth_session_expired" | "auth_refresh_token_missing" => "errAuthSessionExpired",
         "auth_invalid_offline_name" => "offlineNameInvalid",
         "auth_invalid_credentials" => "errAuthShard",
-        "auth_msa" | "auth_unexpected" | "auth_offline_account" => "errAuthGeneric",
+        "auth_offline_account" => "errAuthOfflineAccount",
+        "auth_msa" | "auth_unexpected" => "errAuthGeneric",
         "network" | "http_status" => "errNetwork",
         "offline" => "errOffline",
         "java_required" => "errJavaRequired",
@@ -67,8 +68,18 @@ fn kind_key(kind: &str) -> &'static str {
 /// (texto, detalle) de un error del núcleo. El detalle lleva la cadena
 /// completa (`Error::detail`), con el texto del sistema («os error N»).
 pub fn describe(lang: &str, e: &lcore::Error) -> (String, String) {
+    // Un fallo inesperado de la cuenta Shard no es de Microsoft: el servicio
+    // solo viaja en la variante, no en el `kind`.
+    let key = match e {
+        lcore::Error::Auth(lcore::auth::AuthError::Unexpected { service, .. })
+            if *service == lcore::auth::SERVICIO_SHARD =>
+        {
+            "errAuthShardUnexpected"
+        }
+        _ => key(e.kind(), e.cause()),
+    };
     (
-        crate::i18n::text(lang, key(e.kind(), e.cause())),
+        crate::i18n::text(lang, key),
         tech(e.kind(), e.cause(), &e.detail()),
     )
 }
