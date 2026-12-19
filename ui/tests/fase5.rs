@@ -677,6 +677,22 @@ fn identificar_y_arreglar(a: &App) {
     // Deshacer.
     click(&by_id(&a.ui, "auto-undo")[0]);
     assert_eq!(a.rec.take(), ["undo survival-amigos"]);
+    // «Volver a analizar» con el deshacer en vuelo no lo suelta: cuando llega
+    // el informe no reaparecen «Deshacer» ni «Identificar y arreglar».
+    click(&by_label(&a.ui, "Volver a analizar"));
+    let asked = a.rec.take();
+    assert!(
+        asked[0].starts_with("diagnose survival-amigos "),
+        "{asked:?}"
+    );
+    let mut r = fixtures::sample_report();
+    r.can_undo = true;
+    a.doctor.report(last_seq(&asked), Ok(r));
+    settle();
+    assert_eq!(st.get_auto_stage(), 3, "el deshacer sigue en curso");
+    assert!(st.get_applying());
+    assert!(by_id(&a.ui, "undo").is_empty());
+    assert!(by_id(&a.ui, "auto-fix").is_empty());
     a.doctor.undone("survival-amigos", Ok(()));
     assert_eq!(
         a.ui.get_toast_message(),
