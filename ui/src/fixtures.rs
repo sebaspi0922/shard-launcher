@@ -733,6 +733,9 @@ impl crate::controller::Actions for Recorder {
     fn join_server(&self, instance_id: &str, address: &str, account: Option<&str>) {
         self.push(format!("join {instance_id} {address} {account:?}"));
     }
+    fn open_url(&self, url: &str) {
+        self.push(format!("open {url}"));
+    }
 }
 // --- Ajustes (fase 5) ------------------------------------------------------
 

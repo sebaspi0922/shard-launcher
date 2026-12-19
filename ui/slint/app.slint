@@ -26,6 +26,7 @@ import { ContentTabLayer, InstContentState, ContentRow } from "screens/instance/
 import { BackupsLayer, BackupsState, BackupItem } from "screens/instance/backups.slint"; // F3 copias
 import { WorldsLayer, WorldsState, WorldItem, DatapackItem } from "screens/instance/worlds.slint";
 import { ScreenshotsLayer, ScreenshotsState, ShotItem } from "screens/instance/screenshots.slint";
+import { FriendsLayer, FriendsState, FriendsView } from "screens/instance/friends.slint";
 import { CreateInstanceLayer, CreateInstanceState, PickerData, VersionRow } from "screens/instance/create_instance.slint";
 import { ChangeVersionLayer, ChangeVersionState } from "screens/instance/change_version.slint";
 import { TrashLayer, TrashState, TrashItem } from "screens/instance/trash.slint";
@@ -46,6 +47,7 @@ export { InstContentState, ContentRow }
 export { ConsoleState, LogRow, LogGroup } from "screens/instance/logs.slint"; export { InstSettingsState } from "screens/instance/settings.slint";
 export { BackupsState, BackupItem } // F3 copias
 export { WorldsState, WorldItem, DatapackItem, ScreenshotsState, ShotItem }
+export { FriendsState, FriendsView }
 export { CreateInstanceState, PickerData, VersionRow, ChangeVersionState, TrashState, TrashItem }
 export { ContentState, ProjectItem, SheetVersion, ModpackPhase, CurseforgeKey }
 export { ServersState, ServerCard, ServerMenu }
@@ -259,6 +261,7 @@ export component MainWindow inherits Window {
     ContentTabLayer { }
     WorldsLayer { }
     ScreenshotsLayer { }
+    FriendsLayer { }
     ContentLayer { }
     ServersLayer { }
     Snackbar {

@@ -534,6 +534,8 @@ impl Controller {
             self.refresh_notices();
         }
         self.refresh();
+        // El link de e4mc (`LanLink`, `LanLinkEnded`) es de la pestaña Amigos.
+        crate::friends::with(|f| f.on_event(e));
     }
 
     /// Una tanda de eventos `Progress` ya en el hilo de la UI: el estado de

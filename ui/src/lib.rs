@@ -66,6 +66,7 @@ pub mod backups;
 pub mod change_version;
 pub mod console;
 pub mod create_instance;
+pub mod friends;
 pub mod inst_content;
 pub mod inst_settings;
 pub mod instance;

@@ -22,8 +22,9 @@ import { ScreenshotsTab } from "instance/screenshots.slint";
 import { BackupsTab } from "instance/backups.slint";
 import { LogsTab } from "instance/logs.slint";
 import { SettingsTab } from "instance/settings.slint";
+import { FriendsTab } from "instance/friends.slint";
 
-export enum InstanceTab { content, worlds, screenshots, backups, logs, settings }
+export enum InstanceTab { content, worlds, friends, screenshots, backups, logs, settings }
 
 // Estado del detalle (Rust lo rellena: `instance::InstanceDetail`).
 export global InstanceState {
@@ -41,6 +42,8 @@ export global InstanceState {
     in property <string> loader-update;
     // Bedrock: carpeta de los mundos ("" = no se sabe: la guarda el motor).
     in property <string> bedrock-worlds;
+    // Sale la pestaña Amigos (`friends::available`).
+    in property <bool> friends;
     in property <LaunchFailure> failure;
     // Paisaje de la cabecera, pintado por Rust al tamaño de `art-size`.
     in property <image> art;
@@ -268,6 +271,7 @@ component TabItem inherits GroupItem {
 
 component TabBar inherits Rectangle {
     in property <bool> bedrock;
+    in property <bool> friends;
     property <int> destination: -1;
     height: 45px;
     accessible-role: tab-list;
@@ -277,7 +281,16 @@ component TabBar inherits Rectangle {
         height: 44px;
         y: 0;
         // Bedrock: sin contenido, mundos, capturas ni copias (son del motor).
+        // Amigos, solo donde e4mc puede ir.
         for t[i] in root.bedrock ? [
+            { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
+            { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
+        ] : root.friends ? [
+            { tab: InstanceTab.content, icon: Icons.extension, text: @tr("tabContent") },
+            { tab: InstanceTab.worlds, icon: Icons.public, text: @tr("tabWorlds") },
+            { tab: InstanceTab.friends, icon: Icons.group, text: @tr("tabFriends") },
+            { tab: InstanceTab.screenshots, icon: Icons.photo-library, text: @tr("tabScreenshots") },
+            { tab: InstanceTab.backups, icon: Icons.cloud-sync, text: @tr("tabBackups") },
             { tab: InstanceTab.logs, icon: Icons.terminal, text: @tr("tabLogs") },
             { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
         ] : [
@@ -289,7 +302,7 @@ component TabBar inherits Rectangle {
             { tab: InstanceTab.settings, icon: Icons.tune, text: @tr("tabSettings") },
         ]: TabItem {
             position: i;
-            total: root.bedrock ? 2 : 6;
+            total: root.bedrock ? 2 : root.friends ? 7 : 6;
             target <=> root.destination;
             inset: 4px;
             icon: t.icon;
@@ -355,12 +368,13 @@ export component InstancePage inherits Rectangle {
         }
         if InstanceState.item.loader == "bedrock": BedrockWorlds { }
         Rectangle { height: 8px; }
-        TabBar { bedrock: InstanceState.item.loader == "bedrock"; }
+        TabBar { bedrock: InstanceState.item.loader == "bedrock"; friends: InstanceState.friends; }
         Rectangle { height: 16px; }
         Rectangle {
             vertical-stretch: 1;
             if InstanceState.tab == InstanceTab.content: ContentTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.worlds: WorldsTab { instance-id: InstanceState.id; }
+            if InstanceState.tab == InstanceTab.friends: FriendsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.screenshots: ScreenshotsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.backups: BackupsTab { instance-id: InstanceState.id; }
             if InstanceState.tab == InstanceTab.logs: LogsTab { instance-id: InstanceState.id; }

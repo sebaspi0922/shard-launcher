@@ -282,6 +282,11 @@ fn main() {
         None => Box::new(NoCore),
     };
     let _worlds = shard_ui::worlds::Worlds::new(&ui, &detail, world_actions, Box::new(now));
+    let friend_actions: Box<dyn shard_ui::friends::FriendsActions> = match &backend {
+        Some(b) => Box::new(shard_ui::friends::CoreFriends(b.clone())),
+        None => Box::new(NoCore),
+    };
+    let _friends = shard_ui::friends::Friends::new(&ui, &detail, friend_actions);
     let shot_actions: Box<dyn shard_ui::screenshots::ScreenshotActions> = match &backend {
         Some(b) => Box::new(shard_ui::screenshots::CoreScreenshots(b.clone())),
         None => Box::new(NoCore),
@@ -583,6 +588,16 @@ impl shard_ui::worlds::WorldActions for NoCore {
     fn remove_datapack(&self, _: &str, _: &str, _: &str) {}
     fn add_datapacks(&self, _: &str, _: &str) {}
     fn open_folder(&self, _: &std::path::Path) {}
+}
+
+impl shard_ui::friends::FriendsActions for NoCore {
+    fn check(&self, _: &str) {}
+    fn setup(&self, _: &str, _: bool, _: &str) {}
+    fn turn_off(&self, _: &str) {}
+    fn read_link(&self, _: &str, _: u64) {}
+    fn copy(&self, _: &str) -> bool {
+        false
+    }
 }
 
 impl shard_ui::screenshots::ScreenshotActions for NoCore {
