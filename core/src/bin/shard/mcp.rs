@@ -1,7 +1,10 @@
 //! `shard mcp`: servidor MCP por stdio. Ofrece unas pocas herramientas
 //! gruesas sobre el núcleo (no un espejo de cada subcomando) y la skill
-//! `shard` como recurso. Las herramientas que cambian una instancia existente
-//! hacen un backup antes y se marcan con `destructiveHint`.
+//! `shard` como recurso. Las que cambian una instancia existente se marcan con
+//! `destructiveHint` y, en Java y Horizon, casi todas hacen un backup antes; cada
+//! descripción dice cuáles no. Todo lo que lee la IA (descripciones, parámetros,
+//! instrucciones, recursos, etiquetas de backup y los errores que arma este
+//! archivo) va en inglés; `core/tests/mcp.rs` lo comprueba.
 
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
 use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
@@ -15,9 +18,9 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListResourcesResult,
-    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-    Resource, ResourceContents, ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{
@@ -121,185 +124,266 @@ fn done_after<T: Serialize>(r: Result<T, Failed>) -> ToolResult {
     }
 }
 
+// Los comentarios `///` de los argumentos son la `description` de cada parámetro en
+// `tools/list` (schemars): van en inglés, como todo lo que lee la IA en el MCP. Los
+// conjuntos cerrados se anuncian con `enum` solo en el esquema; el servidor sigue
+// aceptando lo de antes (mayúsculas en loaders y motores, el alias `bedrock`…).
+
+/// Descripción del parámetro `instance`, igual en todas las herramientas.
+macro_rules! instance_doc {
+    () => {
+        "Instance id from list_instances, e.g. \"my-fabric-pack\". A unique name or id prefix \
+         also works."
+    };
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct InstanceArg {
-    /// Id de la instancia (o nombre / prefijo de id si es único).
+    #[doc = instance_doc!()]
     pub instance: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct DiagnoseArgs {
-    /// Id de la instancia.
+    #[doc = instance_doc!()]
     pub instance: String,
-    /// Líneas del final de `latest.log` que se incluyen (por defecto 150).
+    /// How many lines from the end of latest.log to include.
     #[serde(default)]
+    #[schemars(extend("default" = 150))]
     pub log_lines: Option<usize>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
-    /// Texto a buscar.
+    /// Search text, e.g. "minimap" or "sodium".
     pub query: String,
-    /// mod (por defecto), resourcepack, shader, datapack o modpack.
+    /// Type of project to search for.
     #[serde(default)]
+    #[schemars(extend(
+        "enum" = ["mod", "resourcepack", "shader", "datapack", "modpack", null],
+        "default" = "mod"
+    ))]
     pub kind: Option<String>,
-    /// Toma la versión de Minecraft y el loader de esta instancia.
+    /// Take the Minecraft version and loader from this instance (id from list_instances).
+    /// `mc` and `loader` override them.
     #[serde(default)]
     pub instance: Option<String>,
-    /// Versión de Minecraft (manda sobre la de la instancia).
+    /// Minecraft version to filter by, e.g. "1.21.1". Overrides the instance's.
     #[serde(default)]
     pub mc: Option<String>,
-    /// fabric, quilt, forge o neoforge (manda sobre el de la instancia).
+    /// Mod loader to filter by; overrides the instance's. Only applies to mods and modpacks.
     #[serde(default)]
+    #[schemars(extend("enum" = ["fabric", "quilt", "forge", "neoforge", null]))]
     pub loader: Option<String>,
-    /// Resultados (por defecto 10, máximo 50).
+    /// Maximum number of results; values outside 1-50 are clamped.
     #[serde(default)]
+    #[schemars(extend("default" = 10))]
     pub limit: Option<u32>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {
+    /// Display name of the new instance, e.g. "Survival 1.21". The `id` is derived from it.
     pub name: String,
-    /// java (por defecto), bedrock o horizon.
+    /// Which game the instance runs. It decides which other fields apply: Java takes `mc`,
+    /// `loader` and `loader_version`; Bedrock takes `engine` and `build`; Horizon takes `build`.
     #[serde(default)]
+    #[schemars(extend("enum" = ["java", "bedrock", "horizon", null], "default" = "java"))]
     pub edition: Option<String>,
-    /// Versión de Minecraft, p. ej. "1.21.1". Obligatoria en Java.
+    /// Minecraft version, e.g. "1.21.1". Required for Java; not allowed for Bedrock or Horizon.
     #[serde(default)]
     pub mc: Option<String>,
-    /// Bedrock: motor (`engines_status`); por defecto, el del sistema.
+    /// Bedrock only: engine that runs the game (see engines_status). Default: this system's
+    /// engine (Microsoft Store on Windows, BedrockOnLinux on Linux, Blockintosh on macOS).
     #[serde(default)]
+    #[schemars(extend(
+        "enum" = ["windows_store", "bedrock_on_linux", "blockintosh", "mcpelauncher", null]
+    ))]
     pub engine: Option<String>,
-    /// Alias de `edition: "bedrock"` con este motor; entonces no van `mc` ni `loader`.
+    // Alias antiguo de `edition: "bedrock"` con ese motor: se sigue aceptando, pero no sale
+    // en el esquema (`edition` + `engine` dicen lo mismo).
     #[serde(default)]
+    #[schemars(skip)]
     pub bedrock: Option<String>,
-    /// Bedrock: la build del juego (por defecto, la que tenga el motor). Horizon: `latest` o un tag.
+    /// Bedrock: game version to use, e.g. "preview" (default: whatever the engine has).
+    /// Horizon: "latest" (default) or a release tag. Not allowed for Java.
     #[serde(default)]
     pub build: Option<String>,
-    /// vanilla (por defecto), fabric, quilt, forge o neoforge.
+    /// Java only: mod loader. "vanilla" means no mods.
     #[serde(default)]
+    #[schemars(extend(
+        "enum" = ["vanilla", "fabric", "quilt", "forge", "neoforge", null],
+        "default" = "vanilla"
+    ))]
     pub loader: Option<String>,
-    /// Versión del loader (por defecto, la estable más nueva).
+    /// Java only: loader version, e.g. "0.16.9" for Fabric. Default: the newest stable one.
     #[serde(default)]
     pub loader_version: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ListArgs {
-    /// Solo las de esta edición: java, bedrock o horizon.
+    /// Only return instances of this exact edition (lowercase); omit it to list all editions.
     #[serde(default)]
+    #[schemars(extend("enum" = ["java", "bedrock", "horizon", null]))]
     pub edition: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct LaunchArgs {
-    /// Id de la instancia (o nombre / prefijo de id si es único).
+    /// Instance to open (id from list_instances). Required unless `edition` is given.
     #[serde(default)]
     pub instance: Option<String>,
-    /// Sin `instance`: abre la de esta edición jugada más recientemente.
+    /// Without `instance`: open the most recently played instance of this edition. With
+    /// `instance`: must be that instance's edition.
     #[serde(default)]
+    #[schemars(extend("enum" = ["java", "bedrock", "horizon", null]))]
     pub edition: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct BedrockArgs {
-    /// Con un motor, devuelve sus versiones elegibles en vez de la lista de motores.
-    #[serde(default)]
-    pub engine: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct EnginesArgs {
-    /// `bedrock` u `horizon`; sin ella, las dos.
+    /// Only engines of this edition; omit it for both. Java has no engines.
     #[serde(default)]
+    #[schemars(extend("enum" = ["bedrock", "horizon", null]))]
     pub edition: Option<String>,
+    /// A Bedrock engine id: return the game versions that engine lets you pick (for
+    /// create_instance `build`) instead of the engine list. Only bedrock_on_linux offers a
+    /// choice; the others return an empty list.
+    #[serde(default)]
+    #[schemars(extend(
+        "enum" = ["windows_store", "bedrock_on_linux", "blockintosh", "mcpelauncher", null]
+    ))]
+    pub engine: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct InstallEngineArgs {
-    /// `bedrock_on_linux`, `blockintosh` o `horizon`.
+    /// Engine to install; "horizon" installs a Horizon build (pick it with `build`).
+    #[schemars(extend("enum" = ["bedrock_on_linux", "blockintosh", "horizon"]))]
     pub engine: String,
-    /// Solo Horizon: `latest` (por defecto) o el tag de una build.
+    /// Horizon only: "latest" (default) or a release tag, as listed in engines_status `builds`.
     #[serde(default)]
     pub build: Option<String>,
-    /// Comprueba sin descargar ni instalar.
+    /// Horizon only: check what would be downloaded without installing anything.
     #[serde(default)]
+    #[schemars(extend("default" = false))]
     pub dry_run: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct InstallArgs {
+    #[doc = instance_doc!()]
     pub instance: String,
-    /// Slugs o ids de Modrinth. Lo ya instalado se omite.
+    /// Modrinth project slugs or ids, e.g. ["sodium", "fabric-api"]. Dependencies are added
+    /// on their own; projects already installed are skipped.
     pub projects: Vec<String>,
-    /// Solo devuelve el plan, sin backup ni cambios.
+    /// Only return the plan (`installed`, `skipped`, `warnings`): no backup, no changes.
     #[serde(default)]
+    #[schemars(extend("default" = false))]
     pub dry_run: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct DryRunArgs {
+    #[doc = instance_doc!()]
     pub instance: String,
-    /// Solo devuelve el plan, sin backup ni cambios.
+    /// Only list `updates`; `applied` stays empty and nothing is backed up or changed.
     #[serde(default)]
+    #[schemars(extend("default" = false))]
     pub dry_run: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ModpackArgs {
-    /// Ruta o URL de un .mrpack o de un zip de CurseForge.
+    /// Local path or https URL of a Modrinth .mrpack or a CurseForge modpack zip, e.g.
+    /// "/home/me/Downloads/pack.mrpack".
     pub source: String,
-    /// Nombre de la instancia (por defecto, el del pack).
+    /// Name for the new instance. Default: the pack's own name.
     #[serde(default)]
     pub name: Option<String>,
-    /// Solo lee el pack y devuelve qué instalaría.
+    /// Only read the pack and return what would be installed; creates nothing.
     #[serde(default)]
+    #[schemars(extend("default" = false))]
     pub dry_run: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ToggleArgs {
+    #[doc = instance_doc!()]
     pub instance: String,
-    /// Archivo tal como sale en `list_content` (`file`).
+    /// Content item as listed in instance_details `content[].file`, e.g. "sodium.jar"
+    /// (Java) or "resource_packs/Textures_55555555" (Bedrock).
     pub file: String,
+    /// true to enable the item, false to disable it.
     pub enabled: bool,
-    /// Bedrock: mundo (carpeta o nombre) donde activar o desactivar el pack. Obligatorio en
-    /// Bedrock; no vale en Java ni Horizon.
+    /// Bedrock only, and required there: the world where the pack is enabled or disabled,
+    /// by folder or display name, e.g. "My World". Not allowed for Java or Horizon.
     #[serde(default)]
     pub world: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ImportArgs {
+    #[doc = instance_doc!()]
     pub instance: String,
-    /// Ruta de un archivo local: `.zip` o `.hshader` en Java y Horizon; `.mcpack`, `.mcaddon`,
-    /// `.mcworld`, `.mctemplate` o `.zip` en Bedrock.
+    /// Path of a local file. Java and Horizon: a .zip resource pack or a .hshader shader.
+    /// Bedrock: .mcpack, .mcaddon, .mcworld, .mctemplate or .zip.
     pub path: String,
-    /// Bedrock: mundo (carpeta o nombre) donde dejar activos los packs importados.
+    /// Bedrock only: world (folder or display name) where the imported packs are left
+    /// active. Not allowed for Java or Horizon.
     #[serde(default)]
     pub world: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct RemoveArgs {
+    #[doc = instance_doc!()]
     pub instance: String,
-    /// Archivo tal como sale en `list_content` (`file`).
+    /// Content item to delete, as listed in instance_details `content[].file`, e.g.
+    /// "sodium.jar" (Java) or "resource_packs/Textures_55555555" (Bedrock).
     pub file: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct FixArgs {
+    #[doc = instance_doc!()]
     pub instance: String,
-    /// `id` de un diagnóstico de `diagnose` que tenga `fix`.
+    /// `id` of a diagnosis returned by diagnose whose `fix` is not null.
     pub diagnosis_id: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct RestoreArgs {
+    #[doc = instance_doc!()]
     pub instance: String,
+    /// Backup id, e.g. "backup-1734500000": from instance_details `backups[].id`, from
+    /// create_backup, or the `backup.id` another tool returned.
     pub backup_id: String,
-    /// Solo restaura los mundos (saves/).
+    /// Restore only the worlds (saves/) and keep the rest as it is now. By default the
+    /// whole game folder is restored.
     #[serde(default)]
+    #[schemars(extend("default" = false))]
     pub worlds_only: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct BackupArgs {
+    #[doc = instance_doc!()]
+    pub instance: String,
+    /// Short note stored with the backup, e.g. "before editing options.txt".
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// `edition` de los argumentos; el error va en inglés, como todo lo que arma el MCP (el
+/// `parse_edition` de la CLI habla a personas, en español).
+fn edition(s: &str) -> lcore::Result<Edition> {
+    Edition::parse(s).ok_or_else(|| {
+        Error::InvalidInput(format!(
+            "unknown edition \"{s}\": use java, bedrock or horizon"
+        ))
+    })
 }
 
 /// Un cambio hecho después de un backup.
@@ -337,17 +421,29 @@ impl Shard {
     }
 }
 
+// Cada descripción, en inglés y en este orden: qué hace; cuándo usarla y qué hermana
+// usar si no; qué devuelve (lo que la siguiente herramienta necesita); efectos (escribe,
+// backup, red, juego abierto). Las cuatro anotaciones van explícitas en todas.
 #[tool_router]
 impl Shard {
     #[tool(
-        description = "Lista las instancias de Minecraft (id, nombre, edición, versión, loader, tiempo \
-                       jugado). Con `edition` (java, bedrock o horizon), solo las de esa edición. \
-                       Si hay ids que solo difieren en mayúsculas, un segundo bloque trae \
-                       {\"warnings\": [...]}.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        title = "List instances",
+        description = "Lists the Minecraft instances Shard manages, of every edition unless \
+                       `edition` is given. Call it first to get the `id` every other tool \
+                       takes as `instance`; use instance_details for one instance's content \
+                       and backups. Returns an array of {id, name, edition, game: {mc, \
+                       loader, loader_version}, last_played, ...}. If two ids differ only in \
+                       letter case, a second text block {\"warnings\": [...]} names them. \
+                       Read-only, local.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn list_instances(&self, Parameters(a): Parameters<ListArgs>) -> ToolResult {
-        let edition = match a.edition.as_deref().map(crate::parse_edition).transpose() {
+        let edition = match a.edition.as_deref().map(edition).transpose() {
             Ok(e) => e,
             Err(e) => return fail(e.into()),
         };
@@ -382,32 +478,65 @@ impl Shard {
     }
 
     #[tool(
-        description = "Detalle de una instancia: ajustes, contenido instalado (mods, packs…) y backups.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        title = "Show instance details",
+        description = "Shows one instance in full: settings, installed content and backups. \
+                       Use it to get the `file` that remove_content and set_content_enabled \
+                       take and the backup `id` that restore_backup takes. Returns {instance, \
+                       content, backups: [{id, created_at, label, automatic}]}. Java and \
+                       Horizon `content` items: {kind, file, enabled, project_id, \
+                       version_number}. Bedrock `content` items: {type, file, name, uuid, \
+                       worlds (ids of the worlds where a pack is active), packs (uuids active \
+                       in a world)}; if the engine's folders cannot be read, `content` is \
+                       empty and `content_error` says why. Read-only, local.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn instance_details(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
         let r = async {
             let instance = self.core.find_instance(&a.instance).await?;
-            let content = self.core.list_content(&instance.id).await?;
             let backups = self.core.list_backups(&instance.id).await?;
-            Ok(serde_json::json!({
+            let mut details = serde_json::json!({
                 "instance": crate::instance_json(&instance)?,
-                "content": content,
+                "content": [],
                 "backups": backups,
-            }))
+            });
+            if instance.game.loader != LoaderKind::Bedrock {
+                details["content"] = serde_json::json!(self.core.list_content(&instance.id).await?);
+                return Ok(details);
+            }
+            // Bedrock guarda su contenido en la carpeta del motor, no en `game/`. Si no se
+            // puede leer (motor de otro sistema, sin instalar…), la ficha sale igual, con el
+            // porqué en `content_error`.
+            match self.core.bedrock_list_content(&instance).await {
+                Ok(c) => details["content"] = serde_json::json!(c),
+                Err(e) => details["content_error"] = super::error_body(&e),
+            }
+            Ok(details)
         }
         .await;
         done(r)
     }
 
     #[tool(
-        description = "Por qué crashea una instancia: diagnóstico del doctor (causas, culpable, \
-                       arreglo automático si lo hay), el crash report más reciente y el final de \
-                       latest.log. Se basa en la última partida. Si una bisección quedó a \
-                       medias, primero restaura sus mods y ajustes.",
+        title = "Diagnose a crash",
+        description = "Explains why an instance crashed or fails to start, from its last run: \
+                       the doctor's diagnoses (cause, culprit mod, automatic fix if any), the \
+                       latest crash report and the end of latest.log. It is not read-only for \
+                       one reason: a mod bisection left half-done is undone first, \
+                       re-enabling the mods and restoring the settings it changed. Use it \
+                       after a failed run and before apply_fix, which takes a diagnosis `id` \
+                       from here; if launch_instance itself failed, its error is the answer, \
+                       and until the game runs again this shows the old run. Returns \
+                       {instance_id, doctor: {healthy, diagnoses: [{id, title, explanation, \
+                       culprit, fix}]}, crash_report, latest_log}. Local, no network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
+            idempotent_hint = true,
             open_world_hint = false
         )
     )]
@@ -432,9 +561,22 @@ impl Shard {
     }
 
     #[tool(
-        description = "Busca mods, resource packs, shaders, datapacks o modpacks en Modrinth, \
-                       filtrando por versión de Minecraft y loader (o por los de una instancia).",
-        annotations(read_only_hint = true, open_world_hint = true)
+        title = "Search Modrinth",
+        description = "Searches Modrinth for mods, resource packs, shaders, datapacks or \
+                       modpacks, filtered by Minecraft version and loader, given directly or \
+                       taken from an instance. Use it to choose projects for install_content; \
+                       for a file already on disk use import_content. Returns {items: [{id, \
+                       slug, title, description, downloads, date_modified}], offset, limit, \
+                       total}; pass `slug` or `id` to install_content. A modpack result \
+                       cannot be installed by slug: install_modpack needs the .mrpack file or \
+                       its download URL, which the user has to provide. Read-only; needs \
+                       network.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn search_content(&self, Parameters(a): Parameters<SearchArgs>) -> ToolResult {
         let r = async {
@@ -444,7 +586,12 @@ impl Shard {
                 "shader" => ContentKind::Shader,
                 "datapack" => ContentKind::Datapack,
                 "modpack" => ContentKind::Modpack,
-                other => return Err(Error::InvalidInput(format!("tipo desconocido: {other}"))),
+                other => {
+                    return Err(Error::InvalidInput(format!(
+                        "unknown kind \"{other}\": use mod, resourcepack, shader, datapack or \
+                         modpack"
+                    )));
+                }
             };
             let mut mc = a.mc;
             let mut loader = a
@@ -475,53 +622,81 @@ impl Shard {
     }
 
     #[tool(
-        description = "Actualizaciones disponibles del contenido de una instancia (Modrinth). \
-                       Fíjate en latest.release: beta o alpha puede romper.",
-        annotations(read_only_hint = true, open_world_hint = true)
+        title = "Check content updates",
+        description = "Lists the Modrinth updates available for an instance's mods, resource \
+                       packs, shaders and datapacks, without applying anything. Only files \
+                       Shard knows come from Modrinth are checked: not CurseForge files, \
+                       local imports or Bedrock content. Use it to review updates before \
+                       update_content, which applies all of them. Returns an array of {file, \
+                       kind, project_id, project_name, current_version, latest: \
+                       {version_number, release}}; a `latest.release` of beta or alpha can \
+                       break the game. Read-only; needs network.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn check_updates(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
         done(self.core.check_content_updates(&a.instance).await)
     }
 
     #[tool(
-        description = "Minecraft Bedrock: motores que lo abren (Microsoft Store, BedrockOnLinux, \
-                       Blockintosh, mcpelauncher), si sirven en este sistema y si están \
-                       instalados. Con `engine`, las versiones que ese motor deja elegir.",
-        annotations(read_only_hint = true, open_world_hint = false)
-    )]
-    async fn bedrock_engines(&self, Parameters(a): Parameters<BedrockArgs>) -> ToolResult {
-        match a.engine {
-            None => ok(&self.core.bedrock_engines().await),
-            Some(e) => done(
-                async {
-                    let engine = lcore::bedrock::EngineId::parse_or_err(&e)?;
-                    self.core.bedrock_versions(engine).await
-                }
-                .await,
-            ),
-        }
-    }
-
-    #[tool(
-        description = "Motores de Bedrock y builds de Horizon, con la edición de cada uno, si sirven \
-                       en este sistema y si están instalados. Con `edition` (bedrock u horizon), \
-                       solo los de esa edición.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        title = "Show engine status",
+        description = "Lists the engines that run Bedrock (Microsoft Store, BedrockOnLinux, \
+                       Blockintosh, mcpelauncher) and the installed Horizon builds or, with \
+                       `engine`, the game versions that Bedrock engine can pick. Use it \
+                       before create_instance with edition bedrock or horizon, and to decide \
+                       whether install_engine is needed; Java needs no engine. Returns an \
+                       array of {edition, id, name, available (works on this system), \
+                       detected (installed path and version, or null), install (how to get \
+                       it: {kind: verified|store|page, url or uri}), chooses_version (takes a \
+                       create_instance `build`), builds (Horizon tags)}; with `engine`, an \
+                       array of {id, channel, installed}. Read-only; `engine` asks the engine \
+                       itself and needs network.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn engines_status(&self, Parameters(a): Parameters<EnginesArgs>) -> ToolResult {
         let r = async {
-            let edition = a.edition.as_deref().map(crate::parse_edition).transpose()?;
-            self.core.engines_status(edition).await
+            let edition = a.edition.as_deref().map(edition).transpose()?;
+            let Some(engine) = a.engine else {
+                return Ok(serde_json::json!(self.core.engines_status(edition).await?));
+            };
+            if edition.is_some_and(|e| e != Edition::Bedrock) {
+                return Err(Error::InvalidInput(
+                    "`engine` is a Bedrock engine: omit `edition` or use \"bedrock\"".into(),
+                ));
+            }
+            let engine = lcore::bedrock::EngineId::parse_or_err(&engine)?;
+            Ok(serde_json::json!(self.core.bedrock_versions(engine).await?))
         }
         .await;
-        done(r)
+        done::<serde_json::Value>(r)
     }
 
     #[tool(
-        description = "Descarga y comprueba un motor. Úsala solo cuando el usuario lo pida.",
+        title = "Install an engine",
+        description = "Downloads, verifies and installs BedrockOnLinux, Blockintosh or a \
+                       Horizon build. Use it only when the user asks for it, after \
+                       engines_status shows the engine missing; Microsoft Store and \
+                       mcpelauncher are not installed by Shard, and engines_status `install` \
+                       says where to get them. Running it again downloads the newest \
+                       BedrockOnLinux or Blockintosh release and replaces the installed one; \
+                       a Horizon build already present is not downloaded again \
+                       (`already_installed: true`). Returns the engine as detected ({path, \
+                       version, via}) or the Horizon build ({tag, already_installed, size, \
+                       ...}). A large download that can take minutes; writes only to Shard's \
+                       engine folders, never to an instance.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
+            idempotent_hint = false,
             open_world_hint = true
         )
     )]
@@ -534,19 +709,27 @@ impl Shard {
     }
 
     #[tool(
-        description = "Crea una instancia vacía de Java (por defecto), de Bedrock (`edition: \"bedrock\"`, con \
-                       `engine` opcional) o de Horizon (`edition: \"horizon\"`, con `build` opcional; \
-                       descarga la build si falta). Valida la versión de Minecraft. No toca \
-                       instancias existentes.",
+        title = "Create an instance",
+        description = "Creates a new, empty instance of one edition: Java (default), Bedrock \
+                       or Horizon; `edition` says which other fields apply. Use \
+                       install_modpack instead to build one from a modpack, and \
+                       install_content afterwards to add mods. The `id` comes from the name \
+                       (lowercase ASCII and hyphens: \"Survival 1.21\" gives \
+                       \"survival-1-21\"), with \"-2\", \"-3\"... added if taken, so existing \
+                       instances are never touched. Returns {id, name, edition, game}, plus \
+                       `warnings` (Java) or `build` (Horizon). Uses the network to check the \
+                       Java version and to download a missing Horizon build; Java game and \
+                       loader files are downloaded at the first launch_instance.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
+            idempotent_hint = false,
             open_world_hint = true
         )
     )]
     async fn create_instance(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let r = async {
-            let explicit = a.edition.as_deref().map(crate::parse_edition).transpose()?;
+            let explicit = a.edition.as_deref().map(edition).transpose()?;
             // `bedrock` es el alias de `edition: "bedrock"` con ese motor.
             let edition = match (explicit, &a.bedrock) {
                 (Some(e), _) => e,
@@ -555,7 +738,7 @@ impl Shard {
             };
             if a.bedrock.is_some() && edition != Edition::Bedrock {
                 return Err(Error::InvalidInput(
-                    "`bedrock` solo va con edition \"bedrock\"".into(),
+                    "`bedrock` only goes with edition \"bedrock\"".into(),
                 ));
             }
             let sin_java = a.mc.is_some() || a.loader.is_some() || a.loader_version.is_some();
@@ -564,7 +747,7 @@ impl Shard {
                 Edition::Bedrock => {
                     if sin_java {
                         return Err(Error::InvalidInput(
-                            "una instancia Bedrock no lleva mc, loader ni loader_version".into(),
+                            "a Bedrock instance takes no mc, loader or loader_version".into(),
                         ));
                     }
                     let engine = match a.bedrock.as_deref().or(a.engine.as_deref()) {
@@ -572,7 +755,9 @@ impl Shard {
                         None => lcore::bedrock::default_engine(lcore::bedrock::Os::current())
                             .ok_or_else(|| {
                                 Error::InvalidInput(
-                                    "Bedrock no tiene un motor para este sistema: elige uno con `engine`".into(),
+                                    "Bedrock has no engine for this system: choose one with \
+                                     `engine` (see engines_status)"
+                                        .into(),
                                 )
                             })?,
                     };
@@ -583,12 +768,14 @@ impl Shard {
                 Edition::Horizon => {
                     if sin_java || a.engine.is_some() {
                         return Err(Error::InvalidInput(
-                            "una instancia Horizon no lleva mc, loader ni engine".into(),
+                            "a Horizon instance takes no mc, loader or engine".into(),
                         ));
                     }
                     let build = a.build.as_deref().unwrap_or("latest");
-                    let (instance, install) =
-                        self.core.create_horizon_instance(&a.name, build, false).await?;
+                    let (instance, install) = self
+                        .core
+                        .create_horizon_instance(&a.name, build, false)
+                        .await?;
                     extra.insert(
                         "build".into(),
                         serde_json::to_value(&install).map_err(|e| Error::Json {
@@ -596,28 +783,30 @@ impl Shard {
                             source: e,
                         })?,
                     );
-                    instance.ok_or_else(|| {
-                        Error::InvalidInput("Horizon no devolvió la instancia".into())
-                    })?
+                    instance
+                        .ok_or_else(|| Error::InvalidInput("Horizon returned no instance".into()))?
                 }
                 Edition::Java => {
                     if a.engine.is_some() || a.build.is_some() {
                         return Err(Error::InvalidInput(
-                            "`engine` y `build` son de Bedrock y Horizon".into(),
+                            "`engine` and `build` are for Bedrock and Horizon".into(),
                         ));
                     }
-                    let mc = a.mc.ok_or_else(|| Error::InvalidInput("falta mc".into()))?;
-                    let loader = LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
+                    let mc = a
+                        .mc
+                        .ok_or_else(|| Error::InvalidInput("a Java instance needs `mc`".into()))?;
+                    let loader =
+                        LoaderKind::parse_or_err(a.loader.as_deref().unwrap_or("vanilla"))?;
                     if explicit.is_some() && loader.edition() != Edition::Java {
                         return Err(Error::InvalidInput(format!(
-                            "{} no es un loader de Java: usa `edition`",
+                            "{} is not a Java loader: use `edition`",
                             loader.as_str()
                         )));
                     }
-                    let warning = crate::mc_version_warning(&self.core, &mc).await?;
+                    let warning = crate::mc_version_unchecked(&self.core, &mc).await?;
                     extra.insert(
                         "warnings".into(),
-                        serde_json::json!(warning.into_iter().collect::<Vec<_>>()),
+                        serde_json::json!(warning.iter().map(|w| w.en(&mc)).collect::<Vec<_>>()),
                     );
                     self.core
                         .create_instance(NewInstance {
@@ -642,16 +831,27 @@ impl Shard {
     }
 
     #[tool(
-        description = "Abre el juego. Úsala solo cuando el usuario pida jugar o abrir una instancia.",
+        title = "Launch the game",
+        description = "Opens the game for an instance, or for the most recently played \
+                       instance of an `edition`; give one of the two. Use it only when the \
+                       user asks to play or to open an instance; to find out why one fails, \
+                       use diagnose. Returns at once with {game_id, instance_id, pid, \
+                       started_at}; no tool watches or stops the game, so ask the user when \
+                       it has closed. Java and Horizon play with the account selected in \
+                       Shard (account_not_found if there is none) and may first download \
+                       missing files; Bedrock needs its engine installed (see \
+                       engines_status). Fails with instance_running if that instance is \
+                       already open.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
+            idempotent_hint = false,
             open_world_hint = true
         )
     )]
     async fn launch_instance(&self, Parameters(a): Parameters<LaunchArgs>) -> ToolResult {
         let r = async {
-            let edition = a.edition.as_deref().map(crate::parse_edition).transpose()?;
+            let edition = a.edition.as_deref().map(edition).transpose()?;
             let instance = match (&a.instance, edition) {
                 (Some(name), edition) => {
                     let i = self.core.find_instance(name).await?;
@@ -659,7 +859,7 @@ impl Shard {
                         && i.game.loader.edition() != e
                     {
                         return Err(Error::InvalidInput(format!(
-                            "{} es una instancia de {}, no de {}",
+                            "{} is a {} instance, not {}",
                             i.id,
                             i.game.loader.edition().as_str(),
                             e.as_str()
@@ -669,7 +869,7 @@ impl Shard {
                 }
                 (None, Some(e)) => self.core.latest_instance_of(e).await?,
                 (None, None) => {
-                    return Err(Error::InvalidInput("falta `instance` o `edition`".into()));
+                    return Err(Error::InvalidInput("give `instance` or `edition`".into()));
                 }
             };
             // Como `shard launch --detach`: no espera a que se cierre.
@@ -690,9 +890,17 @@ impl Shard {
     }
 
     #[tool(
-        description = "Instala mods u otro contenido de Modrinth (con sus dependencias) en una \
-                       instancia. Todo o nada; lo ya instalado se omite. Hace un backup antes. \
-                       Usa dry_run primero para ver el plan.",
+        title = "Install catalog content",
+        description = "Installs Modrinth projects (mods, resource packs, shaders, datapacks) \
+                       with their dependencies into an existing Java or Horizon instance, all \
+                       or nothing. Use it for projects found with search_content; use \
+                       import_content for a local file and install_modpack for a whole \
+                       modpack. It does not install CurseForge projects or Bedrock content. \
+                       Call it with `dry_run: true` first and review the returned \
+                       `installed`, `skipped` and `warnings`. Without dry_run it backs up the \
+                       instance first (returned as `backup`; undo with restore_backup), \
+                       unless everything is already on disk. Needs network. The game must be \
+                       closed.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -724,7 +932,7 @@ impl Shard {
                     result,
                 });
             }
-            let backup = self.backup(&id, "antes de instalar contenido").await?;
+            let backup = self.backup(&id, "before installing content").await?;
             let result = content
                 .install_many(&id, Source::Modrinth, &projects, None, None, false)
                 .await
@@ -739,11 +947,20 @@ impl Shard {
     }
 
     #[tool(
-        description = "Aplica todas las actualizaciones de contenido de una instancia, con un \
-                       backup antes. Usa dry_run primero y avisa si hay betas.",
+        title = "Apply content updates",
+        description = "Applies every available Modrinth update to an instance's content in \
+                       one go; it cannot pick files or skip betas. Review them first with \
+                       check_updates or `dry_run: true` and warn the user if any is a beta or \
+                       alpha; to update only some projects, use remove_content and then \
+                       install_content for those. Returns {updates (as check_updates lists \
+                       them), applied: [{kind, file, from_version, to_version}], backup}. \
+                       Without dry_run it backs up the instance before changing anything \
+                       (undo with restore_backup) and stops at the first update that fails. \
+                       Needs network and a closed game.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
+            idempotent_hint = true,
             open_world_hint = true
         )
     )]
@@ -759,11 +976,22 @@ impl Shard {
     }
 
     #[tool(
-        description = "Instala un modpack (.mrpack o zip de CurseForge, ruta o URL) en una \
-                       instancia NUEVA. Con dry_run solo lee el pack. No toca instancias existentes.",
+        title = "Install a modpack",
+        description = "Creates a NEW instance from a modpack: a Modrinth .mrpack or a \
+                       CurseForge zip, by local path or https URL. Use install_content \
+                       instead to add projects to an existing instance. With `dry_run: true` \
+                       it only reads the pack and returns {name, game, files_total, files, \
+                       warnings}; otherwise {instance, files_total, files_downloaded, \
+                       overrides_extracted, warnings}, where `instance.id` is the new id for \
+                       the other tools. It downloads every file of the pack, which can take \
+                       minutes; if anything fails, the half-built instance is deleted. Never \
+                       touches existing instances. CurseForge packs need a CurseForge API key \
+                       that only the user can set in Shard: on curseforge_key_missing, ask \
+                       them.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
+            idempotent_hint = false,
             open_world_hint = true
         )
     )]
@@ -776,35 +1004,21 @@ impl Shard {
     }
 
     #[tool(
-        description = "Contenido de una instancia (mods, packs, mundos…) de Java, Horizon o \
-                       Bedrock. En Bedrock salen los packs, mundos y plantillas, con el mundo \
-                       donde está activo cada pack.",
-        annotations(read_only_hint = true, open_world_hint = false)
-    )]
-    async fn list_content(&self, Parameters(a): Parameters<InstanceArg>) -> ToolResult {
-        let r = async {
-            let instance = self.core.find_instance(&a.instance).await?;
-            if instance.game.loader == LoaderKind::Bedrock {
-                Ok(serde_json::json!(
-                    self.core.bedrock_list_content(&instance).await?
-                ))
-            } else {
-                Ok(serde_json::json!(
-                    self.core.list_content(&instance.id).await?
-                ))
-            }
-        }
-        .await;
-        done::<serde_json::Value>(r)
-    }
-
-    #[tool(
-        description = "Instala un archivo local. Bedrock: .mcpack, .mcaddon, .mcworld, \
-                       .mctemplate o .zip (con `world`, deja los packs activos en ese mundo). \
-                       Java y Horizon: .zip o .hshader. Cierra el juego antes.",
+        title = "Import a local file",
+        description = "Copies a file from disk into an instance. Use it for local files; use \
+                       install_content for Modrinth projects and install_modpack for \
+                       modpacks. Java and Horizon: a .zip resource pack or a .hshader shader; \
+                       fails if that file is already installed. Bedrock: .mcpack, .mcaddon, \
+                       .mcworld, .mctemplate or .zip; a pack with the same uuid is replaced \
+                       and, with `world`, the new packs are left active there. A wrong \
+                       extension or an unknown `world` fails before anything is copied. \
+                       Returns the new item {kind, file, enabled} or, in Bedrock, {installed, \
+                       skipped, activated, world}. Makes no backup, and none covers Bedrock \
+                       packs (they live in the engine's folder). Close the game first.",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
             open_world_hint = false
         )
     )]
@@ -821,7 +1035,7 @@ impl Shard {
             }
             if a.world.is_some() {
                 return Err(Error::InvalidInput(
-                    "`world` solo vale con una instancia de Bedrock".into(),
+                    "`world` only applies to Bedrock instances".into(),
                 ));
             }
             Ok(serde_json::json!(
@@ -836,10 +1050,17 @@ impl Shard {
     }
 
     #[tool(
-        description = "Borra un archivo de contenido por su `file` de `list_content`. Java y \
-                       Horizon: hace un backup antes. Bedrock: solo packs y plantillas (los \
-                       mundos y lo de Marketplace se quitan desde el juego); también lo quita \
-                       de los mundos donde estaba activo. Cierra el juego antes.",
+        title = "Remove content",
+        description = "Deletes one content item from an instance, by the `file` that \
+                       instance_details lists. Use set_content_enabled instead to switch \
+                       something off without deleting it. Java and Horizon: backs up the \
+                       instance first (returned as `backup`; undo with restore_backup) and \
+                       returns the removed item {kind, file, enabled, project_id, \
+                       version_number}. Bedrock: packs and templates only (worlds and \
+                       Marketplace content are removed in the game); the pack also leaves the \
+                       worlds that used it, and the item {type, file, name, uuid, worlds} is \
+                       returned. Bedrock removal cannot be undone: the engine's folder is in \
+                       no backup. Fails if the game is open.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -861,7 +1082,7 @@ impl Shard {
             // Antes del backup: un archivo que no existe no cambia nada.
             self.core.find_content(&instance.id, &a.file).await?;
             let backup = self
-                .backup(&instance.id, &format!("antes de borrar {}", a.file))
+                .backup(&instance.id, &format!("before removing {}", a.file))
                 .await?;
             let result = self
                 .core
@@ -878,10 +1099,17 @@ impl Shard {
     }
 
     #[tool(
-        description = "Activa o desactiva un archivo de contenido (un mod que estorba se \
-                       desactiva, no se borra). Si cambia algo, hace un backup antes. En \
-                       Bedrock activa o desactiva un pack en el mundo `world` (obligatorio), \
-                       con sus dependencias, sin backup; cierra el juego antes.",
+        title = "Enable or disable content",
+        description = "Switches one content item on or off without deleting it, by the `file` \
+                       that instance_details lists. Use it to disable a mod that causes \
+                       trouble; use remove_content to delete it for good. Java and Horizon: \
+                       renames the file (.disabled) and, only if the state changes, backs up \
+                       the instance first (returned as `backup`; undo with restore_backup); \
+                       returns the item {kind, file, enabled, ...}. Bedrock: turns a pack on \
+                       or off in the world `world` (required), enabling its installed \
+                       dependencies too; no backup; returns the pack {type, file, name, uuid, \
+                       worlds}. It never closes the game: when a change needs it closed, it \
+                       fails with instance_running.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -895,9 +1123,7 @@ impl Shard {
             let id = instance.id.clone();
             if instance.game.loader == LoaderKind::Bedrock {
                 let world = a.world.as_deref().ok_or_else(|| {
-                    Error::InvalidInput(
-                        "En Bedrock los packs se activan por mundo: indica `world`.".into(),
-                    )
+                    Error::InvalidInput("Bedrock enables packs per world: give `world`.".into())
                 })?;
                 let result = self
                     .core
@@ -910,7 +1136,7 @@ impl Shard {
             }
             if a.world.is_some() {
                 return Err(Error::InvalidInput(
-                    "`world` solo vale con una instancia de Bedrock".into(),
+                    "`world` only applies to Bedrock instances".into(),
                 )
                 .into());
             }
@@ -925,9 +1151,9 @@ impl Shard {
                     result: serde_json::json!(current),
                 });
             }
-            let what = if a.enabled { "activar" } else { "desactivar" };
+            let what = if a.enabled { "enabling" } else { "disabling" };
             let backup = self
-                .backup(&id, &format!("antes de {what} {}", a.file))
+                .backup(&id, &format!("before {what} {}", a.file))
                 .await?;
             let result = self
                 .core
@@ -944,11 +1170,25 @@ impl Shard {
     }
 
     #[tool(
-        description = "Aplica el arreglo automático de un diagnóstico de `diagnose` (campo fix). \
-                       Si toca archivos, hace un backup antes.",
+        title = "Apply a diagnosis fix",
+        description = "Applies the automatic fix of one diagnosis from diagnose. Use it only \
+                       with a diagnosis `id` whose `fix` is not null; when `fix` is null, act \
+                       on the `culprit` with set_content_enabled or remove_content, or \
+                       explain the cause to the user. It diagnoses again, so the id must \
+                       still be current. `fix` is {type, ...}: disable_mod, \
+                       delete_instance_file, select_resource_pack, set_shader_pack, \
+                       install_dependency and update_mod change the instance's files and back \
+                       it up first (returned as `backup`; undo with restore_backup); \
+                       set_memory, remove_jvm_arg and clear_jvm_args only change settings; \
+                       clear_world_locks, reinstall_loader and install_java delete lock \
+                       files, the shared loader install or add a Java runtime, with no \
+                       backup. Returns {applied, fix, message, backup}. Fixes that touch \
+                       files fail if the game is open; install_java, install_dependency and \
+                       update_mod need network.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
+            idempotent_hint = false,
             open_world_hint = true
         )
     )]
@@ -961,13 +1201,16 @@ impl Shard {
                 .iter()
                 .find(|d| d.id == a.diagnosis_id)
                 .ok_or_else(|| {
-                    Error::InvalidInput(format!("no hay ningún diagnóstico con id {:?}", a.diagnosis_id))
+                    Error::InvalidInput(format!(
+                        "no diagnosis with id {:?}: run diagnose again",
+                        a.diagnosis_id
+                    ))
                 })?
                 .fix
                 .clone()
                 .ok_or_else(|| {
                     Error::InvalidInput(format!(
-                        "el diagnóstico {:?} no tiene arreglo automático",
+                        "diagnosis {:?} has no automatic fix",
                         a.diagnosis_id
                     ))
                 })?;
@@ -990,11 +1233,58 @@ impl Shard {
     }
 
     #[tool(
-        description = "Vuelve una instancia al estado de un backup (con el juego cerrado). Antes \
-                       guarda el estado actual en otro backup.",
+        title = "Create a backup",
+        description = "Makes a manual backup of an instance: instance.json, content.json and \
+                       the game folder (worlds, mods, config), without logs or crash reports. \
+                       Use it before a risky change that no tool backs up, such as editing \
+                       files by hand; it does not cover Bedrock packs and worlds, which live \
+                       in the engine's folder. Returns {id, created_at, size_bytes, label}; \
+                       pass `id` to restore_backup to go back. The zip is about the size of \
+                       the game folder, so big worlds take a while; manual backups are never \
+                       deleted automatically. If the game is running it fails with \
+                       instance_running and writes nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_backup(&self, Parameters(a): Parameters<BackupArgs>) -> ToolResult {
+        // Lo mismo que `shard backup create` (BackupCmd::Create), sin fijarlo.
+        let r = async {
+            let id = self.id(&a.instance).await?;
+            self.core
+                .create_backup(
+                    &id,
+                    BackupRequest {
+                        label: a.label,
+                        pinned: false,
+                        automatic: false,
+                    },
+                )
+                .await
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        title = "Restore a backup",
+        description = "Returns an instance to the state of one of its backups: the whole game \
+                       folder, or only the worlds (`worlds_only`). Use it to undo a change: \
+                       the tools that change an instance return the `backup` they made, and \
+                       instance_details lists the rest. Do not use it to see what a backup \
+                       holds (it overwrites the instance), nor for Bedrock packs and worlds, \
+                       which no backup covers. Before restoring it saves the current state in \
+                       a new backup, returned as `backup`, so the restore can be undone too. \
+                       Returns {backup_id, mode, files (extracted), content_restored \
+                       (content.json was restored), notes, backup}. Fails if the game is \
+                       open.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
+            idempotent_hint = false,
             open_world_hint = false
         )
     )]
@@ -1008,16 +1298,18 @@ impl Shard {
             };
             let known = self.core.list_backups(&id).await?;
             if !known.iter().any(|b| b.id == a.backup_id) {
-                return Err(
-                    Error::InvalidInput(format!("no existe el backup {}", a.backup_id)).into(),
-                );
+                return Err(Error::InvalidInput(format!(
+                    "no backup {} in {id}: see instance_details `backups`",
+                    a.backup_id
+                ))
+                .into());
             }
             let backup = self
                 .core
                 .create_backup_before_restore(
                     &id,
                     &a.backup_id,
-                    format!("antes de restaurar {}", a.backup_id),
+                    format!("before restoring {}", a.backup_id),
                 )
                 .await?;
             let result = self
@@ -1054,10 +1346,19 @@ impl ServerHandler for Shard {
                 .enable_resources()
                 .build(),
         )
+        .with_server_info(
+            Implementation::new("shard", env!("CARGO_PKG_VERSION")).with_title("Shard"),
+        )
         .with_instructions(
-            "Shard: launcher de Minecraft. Lee el recurso shard://skill/SKILL.md antes de \
-             cambiar nada. Usa los ids de instancia de list_instances. Antes de cambiar, \
-             dry_run; las herramientas que cambian una instancia hacen backup solas.",
+            "Shard is a Minecraft launcher for Java, Bedrock and Horizon instances. Read the \
+             resource shard://skill/SKILL.md before changing anything. Take instance ids from \
+             list_instances. Preview changes with dry_run where a tool has it (install_content, \
+             update_content, install_modpack). Most tools that change a Java or Horizon \
+             instance back it up first and return that `backup`, which restore_backup undoes; \
+             import_content and the Bedrock side of remove_content and set_content_enabled make \
+             none, and no backup covers Bedrock packs and worlds. Before a risky change no tool \
+             backs up, call create_backup. Open the game (launch_instance) or install an engine \
+             (install_engine) only when the user asks.",
         )
     }
 
@@ -1066,7 +1367,14 @@ impl ServerHandler for Shard {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let skill = Resource::new(SKILL_URI, "skill shard").with_mime_type("text/markdown");
+        let skill = Resource::new(SKILL_URI, "shard-skill")
+            .with_title("Shard skill")
+            .with_description(
+                "How to drive Shard from an agent, by CLI or by these tools: safety rules, the \
+                 crash, update and new-pack workflows, and editions. Read it before changing \
+                 anything.",
+            )
+            .with_mime_type("text/markdown");
         Ok(ListResourcesResult::with_all_items(vec![skill]))
     }
 
@@ -1077,7 +1385,7 @@ impl ServerHandler for Shard {
     ) -> Result<ReadResourceResponse, ErrorData> {
         if request.uri != SKILL_URI {
             return Err(ErrorData::resource_not_found(
-                format!("no existe el recurso {}", request.uri),
+                format!("no resource {}: the only one is {SKILL_URI}", request.uri),
                 None,
             ));
         }

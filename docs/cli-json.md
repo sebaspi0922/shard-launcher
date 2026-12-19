@@ -722,24 +722,34 @@ resto del CLI. Configuración típica de un cliente:
 | Herramienta | Qué hace | Anotaciones |
 |---|---|---|
 | `list_instances` | instancias, cada una con su `edition`; con `edition`, solo las de esa edición | solo lectura |
-| `instance_details` | ajustes, contenido y backups de una instancia | solo lectura |
-| `diagnose` | doctor + último crash report + final de `latest.log` | solo lectura |
+| `instance_details` | ajustes, contenido y backups de una instancia. En Bedrock, `content` son los packs, mundos y plantillas del motor (lo que da `content list`); si no se pueden leer, `content` vacío y el error en `content_error` | solo lectura |
+| `diagnose` | doctor + último crash report + final de `latest.log`; si una bisección quedó a medias, primero la deshace | destructiva |
 | `search_content` | busca en Modrinth por versión y loader (o los de una instancia) | solo lectura, red |
 | `check_updates` | actualizaciones disponibles | solo lectura, red |
-| `create_instance` | crea una instancia vacía (valida la versión). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) y `build` (Bedrock, Horizon); `bedrock` es el alias de `edition: "bedrock"` con ese motor. Con `horizon` descarga la build si falta y añade `build` al resultado | escribe, no destructiva |
+| `create_instance` | crea una instancia vacía (valida la versión). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) y `build` (Bedrock, Horizon); `bedrock` sigue valiendo como alias de `edition: "bedrock"` con ese motor, pero ya no sale en el esquema. Con `horizon` descarga la build si falta y añade `build` al resultado | escribe, no destructiva |
 | `launch_instance` | abre el juego (`instance` o `edition`: la jugada más recientemente); no espera a que se cierre y devuelve la ficha de `launch --detach` | escribe, no destructiva |
-| `engines_status` | motores de Bedrock y builds de Horizon, con su `edition`; con `edition`, solo los de esa edición | solo lectura |
+| `engines_status` | motores de Bedrock y builds de Horizon, con su `edition`; con `edition`, solo los de esa edición; con `engine` (un motor de Bedrock), las versiones que deja elegir (lo que daba `bedrock_engines`) | solo lectura, red con `engine` |
 | `install_engine` | descarga y comprueba un motor (`engine`, `build`, `dry_run`) | escribe, no destructiva, red |
-| `bedrock_engines` | motores de Bedrock y su estado; con `engine`, sus versiones | solo lectura |
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
 | `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
-| `list_content` | contenido de una instancia (Java, Horizon o Bedrock: packs, mundos, plantillas) | solo lectura |
-| `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock) | escribe, no destructiva |
+| `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock) | escribe; destructiva porque en Bedrock reemplaza un pack con el mismo uuid |
 | `set_content_enabled` | activa o desactiva un archivo (Bedrock: un pack en el mundo `world`) | backup antes si cambia algo (no en Bedrock), destructiva |
 | `remove_content` | borra un archivo de contenido (en Bedrock, packs y plantillas) | backup antes (no en Bedrock), destructiva |
 | `apply_fix` | aplica el arreglo de un diagnóstico | backup antes si toca archivos, destructiva |
+| `create_backup` | backup manual de una instancia (`label` opcional), como `backup create` | escribe, no destructiva |
 | `restore_backup` | vuelve a un backup | guarda el estado actual antes, destructiva |
+
+Las descripciones de las herramientas y de sus parámetros, las `instructions` y
+los recursos van en inglés, con `title` y las cuatro anotaciones
+(`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) en cada
+herramienta; los conjuntos cerrados (`edition`, `loader`, `kind`, `engine`)
+salen como `enum` en el esquema, sin dejar de aceptar lo de antes. También van
+en inglés las etiquetas de los backups que hace el MCP (`before removing <file>`…),
+los `warnings` de `create_instance` y la skill (`skills/shard/SKILL.md`, que el
+MCP sirve como recurso). El servidor se presenta como `shard` con la versión de
+Shard. `bedrock_engines` y `list_content` ya no existen: sus datos están en
+`engines_status` (con `engine`) y en `instance_details`.
 
 Cada resultado es el mismo JSON que da la CLI con `--json`. Las herramientas
 que hacen backup devuelven también su `backup`; `set_content_enabled` lo hace

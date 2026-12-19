@@ -91,6 +91,9 @@ fn initialize_tools_list_y_llamadas() {
     assert!(init["capabilities"]["tools"].is_object(), "{init}");
     assert!(init["capabilities"]["resources"].is_object(), "{init}");
     assert!(init["instructions"].as_str().unwrap().contains("SKILL.md"));
+    // Se presenta como Shard, no con el nombre por defecto de rmcp.
+    assert_eq!(init["serverInfo"]["name"], "shard", "{init}");
+    assert_eq!(init["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
 
     let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
@@ -102,8 +105,8 @@ fn initialize_tools_list_y_llamadas() {
         nombres,
         [
             "apply_fix",
-            "bedrock_engines",
             "check_updates",
+            "create_backup",
             "create_instance",
             "diagnose",
             "engines_status",
@@ -113,7 +116,6 @@ fn initialize_tools_list_y_llamadas() {
             "install_modpack",
             "instance_details",
             "launch_instance",
-            "list_content",
             "list_instances",
             "remove_content",
             "restore_backup",
@@ -133,8 +135,8 @@ fn initialize_tools_list_y_llamadas() {
         "list_instances",
         "instance_details",
         "search_content",
-        "bedrock_engines",
-        "list_content",
+        "check_updates",
+        "engines_status",
     ] {
         assert_eq!(get(name)["annotations"]["readOnlyHint"], true, "{name}");
     }
@@ -147,6 +149,8 @@ fn initialize_tools_list_y_llamadas() {
         "restore_backup",
         // Restaura una bisección a medias: reactiva mods y pisa config/.
         "diagnose",
+        // En Bedrock reemplaza un pack con el mismo uuid.
+        "import_content",
     ] {
         assert_eq!(get(name)["annotations"]["destructiveHint"], true, "{name}");
         assert_eq!(get(name)["annotations"]["readOnlyHint"], false, "{name}");
@@ -166,14 +170,33 @@ fn initialize_tools_list_y_llamadas() {
     );
     assert!(!err, "{inst}");
     assert_eq!(inst["id"], "humo");
+    // Sin red no se puede comprobar la versión: el aviso, en inglés como todo el MCP.
+    for w in inst["warnings"].as_array().unwrap() {
+        let w = w.as_str().unwrap();
+        assert!(
+            w.starts_with("could not check") || w.starts_with("Minecraft 1.21.1 is not"),
+            "{w}"
+        );
+    }
     let (err, details) = c.tool(5, "instance_details", json!({"instance": "humo"}));
     assert!(!err);
     assert_eq!(details["content"], json!([]));
 
-    // Bedrock: los motores, y una instancia sin `mc`.
-    let (err, engines) = c.tool(30, "bedrock_engines", json!({}));
+    // Bedrock: los motores (lo que daba `bedrock_engines`), y una instancia sin `mc`.
+    let (err, engines) = c.tool(30, "engines_status", json!({"edition": "bedrock"}));
     assert!(!err, "{engines}");
     assert_eq!(engines.as_array().unwrap().len(), 4);
+    // Con `engine`, las versiones que deja elegir: la Store no deja elegir ninguna.
+    let (err, versiones) = c.tool(40, "engines_status", json!({"engine": "windows_store"}));
+    assert!(!err, "{versiones}");
+    assert_eq!(versiones, json!([]));
+    let (err, choque) = c.tool(
+        41,
+        "engines_status",
+        json!({"edition": "horizon", "engine": "windows_store"}),
+    );
+    assert!(err);
+    assert_eq!(choque["error"], "invalid_input");
     let (err, inst) = c.tool(
         31,
         "create_instance",
@@ -181,6 +204,15 @@ fn initialize_tools_list_y_llamadas() {
     );
     assert!(!err, "{inst}");
     assert_eq!(inst["game"]["loader"], "bedrock");
+    // La ficha de una instancia Bedrock sale aunque no se pueda leer su contenido (aquí,
+    // la Store en un sistema que no es Windows): vacío y con el porqué.
+    let (err, roca) = c.tool(42, "instance_details", json!({"instance": inst["id"]}));
+    assert!(!err, "{roca}");
+    assert!(roca["content"].is_array(), "{roca}");
+    if !cfg!(windows) {
+        assert_eq!(roca["content"], json!([]));
+        assert_eq!(roca["content_error"]["error"], "invalid_input", "{roca}");
+    }
     let (err, _) = c.tool(32, "create_instance", json!({"name": "Sin mc"}));
     assert!(err);
 
@@ -265,6 +297,7 @@ fn initialize_tools_list_y_llamadas() {
         .as_str()
         .expect("backup previo")
         .to_owned();
+    assert_eq!(off["backup"]["label"], "before disabling estorbo.jar");
     assert!(mods.join("estorbo.jar.disabled").is_file());
     assert!(!mods.join("estorbo.jar").exists());
 
@@ -278,6 +311,10 @@ fn initialize_tools_list_y_llamadas() {
         back["backup"]["id"],
         json!(first),
         "guarda el estado actual antes"
+    );
+    assert_eq!(
+        back["backup"]["label"],
+        json!(format!("before restoring {first}"))
     );
     assert!(mods.join("estorbo.jar").is_file());
     let (_, details) = c.tool(12, "instance_details", json!({"instance": "humo"}));
@@ -307,6 +344,33 @@ fn initialize_tools_list_y_llamadas() {
     let (_, details) = c.tool(16, "instance_details", json!({"instance": "humo"}));
     assert_eq!(details["backups"].as_array().unwrap().len(), 2);
 
+    // Un backup a mano: sale en el detalle y `restore_backup` vuelve a él.
+    let (err, manual) = c.tool(
+        17,
+        "create_backup",
+        json!({"instance": "humo", "label": "before editing options.txt"}),
+    );
+    assert!(!err, "{manual}");
+    assert_eq!(manual["label"], "before editing options.txt");
+    assert_eq!(manual["automatic"], false);
+    let (_, details) = c.tool(18, "instance_details", json!({"instance": "humo"}));
+    let ids: Vec<_> = details["backups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].clone())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert!(ids.contains(&manual["id"]), "{details}");
+    let (err, back) = c.tool(
+        19,
+        "restore_backup",
+        json!({"instance": "humo", "backup_id": manual["id"]}),
+    );
+    assert!(!err, "{back}");
+    let (err, _) = c.tool(20, "create_backup", json!({"instance": "nada"}));
+    assert!(err);
+
     // Un error del núcleo vuelve como resultado con isError y el mismo JSON que la CLI.
     let (err, body) = c.tool(6, "diagnose", json!({"instance": "nada"}));
     assert!(err);
@@ -334,10 +398,154 @@ fn initialize_tools_list_y_llamadas() {
     assert!(status.success(), "{status}");
 }
 
+/// Letras que delatan un texto en español: lo que lee la IA en el MCP va en inglés.
+const NO_INGLES: [char; 19] = [
+    'á', 'é', 'í', 'ó', 'ú', 'Á', 'É', 'Í', 'Ó', 'Ú', 'ñ', 'Ñ', 'ü', 'Ü', '¿', '¡', '«', '»', '…',
+];
+
+/// Recorre un esquema JSON entero: cada propiedad (también las anidadas y las de los
+/// `items` o `$defs`) tiene que tener `description`, y ningún texto lleva letras de
+/// `NO_INGLES`. Apunta cada fallo, con su ruta, en `fallos`.
+fn revisar_esquema(ruta: &str, v: &Value, fallos: &mut Vec<String>) {
+    match v {
+        Value::String(t) => {
+            if t.chars().any(|c| NO_INGLES.contains(&c)) {
+                fallos.push(format!("{ruta}: no está en inglés: {t:?}"));
+            }
+        }
+        Value::Array(xs) => {
+            for (i, x) in xs.iter().enumerate() {
+                revisar_esquema(&format!("{ruta}[{i}]"), x, fallos);
+            }
+        }
+        Value::Object(o) => {
+            if let Some(Value::Object(props)) = o.get("properties") {
+                for (nombre, p) in props {
+                    let ok = p["description"]
+                        .as_str()
+                        .is_some_and(|d| d.trim().len() >= 10);
+                    if !ok {
+                        fallos.push(format!("{ruta}.{nombre}: sin description"));
+                    }
+                }
+            }
+            for (k, x) in o {
+                revisar_esquema(&format!("{ruta}.{k}"), x, fallos);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Lo que un agente lee de cada herramienta basta para elegirla y llamarla bien (rúbrica
+/// TDQS de Glama): una descripción de verdad (no el nombre, al menos ~80 caracteres), cada
+/// parámetro descrito, las cuatro anotaciones explícitas y un título. Y todo en inglés: las
+/// descripciones, el esquema entero, las `instructions` de initialize y los recursos.
+#[test]
+fn cada_herramienta_se_describe_entera_y_en_ingles() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    let init = c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let mut fallos = Vec::new();
+    revisar_esquema("instructions", &init["instructions"], &mut fallos);
+
+    let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
+    for t in tools.as_array().unwrap() {
+        let nombre = t["name"].as_str().unwrap();
+        let descripcion = t["description"].as_str().unwrap_or("");
+        if descripcion.trim() == nombre || descripcion.trim().len() < 80 {
+            fallos.push(format!("{nombre}: descripción corta o igual al nombre"));
+        }
+        if t["title"].as_str().is_none_or(|x| x.trim().is_empty()) {
+            fallos.push(format!("{nombre}: sin title"));
+        }
+        for hint in [
+            "readOnlyHint",
+            "destructiveHint",
+            "idempotentHint",
+            "openWorldHint",
+        ] {
+            if !t["annotations"][hint].is_boolean() {
+                fallos.push(format!("{nombre}: falta annotations.{hint}"));
+            }
+        }
+        revisar_esquema(nombre, t, &mut fallos);
+    }
+
+    let recursos = c.call(3, "resources/list", json!({}))["resources"].clone();
+    for r in recursos.as_array().unwrap() {
+        let uri = r["uri"].as_str().unwrap();
+        for campo in ["name", "title", "description"] {
+            if r[campo].as_str().is_none_or(|x| x.trim().is_empty()) {
+                fallos.push(format!("{uri}: sin {campo}"));
+            }
+        }
+        let datos =
+            json!({"name": r["name"], "title": r["title"], "description": r["description"]});
+        revisar_esquema(uri, &datos, &mut fallos);
+        // Y su texto, que es lo primero que las `instructions` mandan leer.
+        let leido = c.call(4, "resources/read", json!({"uri": uri}));
+        revisar_esquema(uri, &leido["contents"][0]["text"], &mut fallos);
+    }
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
+}
+
 /// Si el cliente cierra con una herramienta en curso, el servidor la termina
 /// antes de salir. rmcp solo espera 5 s, así que hace falta una operación más
 /// larga: el backup de 60 MB aleatorios tarda ~9 s en debug. En una máquina
 /// más rápida no reproduce el fallo; por lento queda fuera de la tanda normal.
+/// Los `enum` del esquema son una guía para el agente, no un filtro: el servidor sigue
+/// aceptando lo que aceptaba antes (mayúsculas en loaders y motores, el alias `bedrock`,
+/// que ya no sale en el esquema).
+#[test]
+fn el_esquema_no_quita_valores_que_se_aceptaban() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Client::start(dir.path());
+    c.call(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "prueba", "version": "0"}}),
+    );
+    c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let tools = c.call(2, "tools/list", json!({}))["tools"].clone();
+    let crear = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "create_instance")
+        .unwrap();
+    assert!(
+        crear["inputSchema"]["properties"].get("bedrock").is_none(),
+        "{crear}"
+    );
+
+    let (err, java) = c.tool(
+        3,
+        "create_instance",
+        json!({"name": "Mayus", "mc": "1.21.1", "loader": "Fabric"}),
+    );
+    assert!(!err, "{java}");
+    assert_eq!(java["game"]["loader"], "fabric");
+    let (err, roca) = c.tool(
+        4,
+        "create_instance",
+        json!({"name": "Alias", "bedrock": "WINDOWS_STORE"}),
+    );
+    assert!(!err, "{roca}");
+    assert_eq!(roca["edition"], "bedrock");
+    assert_eq!(roca["game"]["loader_version"], "windows_store");
+    let (err, versiones) = c.tool(5, "engines_status", json!({"engine": "Windows_Store"}));
+    assert!(!err, "{versiones}");
+    assert_eq!(versiones, json!([]));
+}
+
 #[test]
 #[ignore = "lento (~10 s): cargo test -p lcore --test mcp -- --ignored"]
 fn cierre_del_cliente_no_corta_una_operacion_larga() {
@@ -1462,8 +1670,9 @@ fn ids_que_solo_cambian_en_mayusculas() {
     );
 }
 
-/// Contenido por MCP: `list_content` e `import_content` sirven en Java y en Bedrock, y
-/// `remove_content` hace copia antes en Java y no en Bedrock (que no tiene `game/`).
+/// Contenido por MCP: el `content` de `instance_details` e `import_content` sirven en Java y
+/// en Bedrock, y `remove_content` hace copia antes en Java y no en Bedrock (que no tiene
+/// `game/`).
 #[test]
 fn contenido_por_mcp_en_java_y_en_bedrock() {
     let dir = tempfile::tempdir().unwrap();
@@ -1489,9 +1698,9 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
         json!({"instance": "java", "path": textura.to_str().unwrap()}),
     );
     assert!(!err, "{b}");
-    let (err, list) = s.herramienta("list_content", json!({"instance": "java"}));
+    let (err, list) = s.herramienta("instance_details", json!({"instance": "java"}));
     assert!(!err, "{list}");
-    assert_eq!(list[0]["file"], "Textura.zip");
+    assert_eq!(list["content"][0]["file"], "Textura.zip");
     let (err, b) = s.herramienta(
         "import_content",
         json!({"instance": "java", "path": textura.to_str().unwrap(), "world": "x"}),
@@ -1564,8 +1773,8 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
         b["installed"][0]["file"],
         "resource_packs/Texturas_55555555"
     );
-    let (_, list) = s.herramienta("list_content", json!({"instance": "bedrock"}));
-    let pack_item = list
+    let (_, list) = s.herramienta("instance_details", json!({"instance": "bedrock"}));
+    let pack_item = list["content"]
         .as_array()
         .unwrap()
         .iter()
