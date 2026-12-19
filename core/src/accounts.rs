@@ -72,7 +72,10 @@ fn ensure_expected_account(launch: &JavaLaunchSession, expected_id: Option<&str>
     {
         return Err(AuthError::Unexpected {
             service: "Minecraft",
-            detail: format!("la sesión pertenece a otra cuenta ({})", launch.player_name),
+            detail: format!(
+                "the session belongs to another account ({})",
+                launch.player_name
+            ),
         }
         .into());
     }
@@ -265,7 +268,7 @@ impl Core {
         self.update_accounts(|file| {
             if file.find(&id).is_some() {
                 return Err(Error::InvalidInput(format!(
-                    "ya existe la cuenta offline {name}"
+                    "offline account {name} already exists"
                 )));
             }
             let account = Account {
@@ -300,7 +303,7 @@ impl Core {
         let id = format!("shard{}", hex::encode(digest));
         let name = profile.name.clone();
         let login = ShardLogin { base, credentials };
-        let json = serde_json::to_string(&login).map_err(|e| Error::json("sesión Shard", e))?;
+        let json = serde_json::to_string(&login).map_err(|e| Error::json("Shard session", e))?;
 
         let _guard = self.inner.accounts_lock.lock().await;
         let mut file = self.accounts().await?;
@@ -414,12 +417,12 @@ impl Core {
                     .await?
                     .ok_or(AuthError::RefreshTokenMissing)?;
                 let mut login: ShardLogin =
-                    serde_json::from_str(&json).map_err(|e| Error::json("sesión Shard", e))?;
+                    serde_json::from_str(&json).map_err(|e| Error::json("Shard session", e))?;
                 if !yggdrasil::validate(self.http(), &login.base, &login.credentials).await? {
                     login.credentials =
                         yggdrasil::refresh(self.http(), &login.base, &login.credentials).await?;
                     let json = serde_json::to_string(&login)
-                        .map_err(|e| Error::json("sesión Shard", e))?;
+                        .map_err(|e| Error::json("Shard session", e))?;
                     self.secret_set(shard_service(), account.id.clone(), json)
                         .await?;
                 }

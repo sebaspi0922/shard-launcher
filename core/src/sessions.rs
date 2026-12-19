@@ -62,7 +62,7 @@ impl Core {
         {
             Ok(s) => s,
             Err(e) => {
-                tracing::warn!(error = %e, "no se pudo cerrar el registro de la partida");
+                tracing::warn!(error = %e, "could not close the game record");
                 Some(seconds)
             }
         };
@@ -70,7 +70,7 @@ impl Core {
             return;
         };
         if let Err(e) = self.record_play_session(instance_id, seconds).await {
-            tracing::warn!(error = %e, "no se pudo guardar el tiempo de juego");
+            tracing::warn!(error = %e, "could not save the play time");
         }
     }
 

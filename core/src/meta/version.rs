@@ -125,7 +125,7 @@ impl VersionInfo {
         if let Some(a) = &self.asset_index {
             crate::paths::single_segment(&a.id).map_err(|_| {
                 crate::Error::InvalidPath(format!(
-                    "el JSON de versión {:?} trae un assetIndex.id no válido: {:?}",
+                    "the version JSON {:?} has an invalid assetIndex.id: {:?}",
                     self.id, a.id
                 ))
             })?;
@@ -187,7 +187,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
     use super::rules::{Arch, Os};
     use crate::json_red::{acotado, ida_y_vuelta, leer, unida_en_base};
 
-    let Some(info) = leer::<VersionInfo>(bytes, "JSON de versión") else {
+    let Some(info) = leer::<VersionInfo>(bytes, "version JSON") else {
         return;
     };
     ida_y_vuelta(&info);
@@ -234,12 +234,8 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
                 let _ = lib.dedup_key();
                 for r in lib.resolve(p, f) {
                     unida_en_base(base, &r.path);
-                    acotado(&r.path, bytes, "ruta de librería");
-                    acotado(
-                        r.url.as_deref().unwrap_or_default(),
-                        bytes,
-                        "URL de librería",
-                    );
+                    acotado(&r.path, bytes, "library path");
+                    acotado(r.url.as_deref().unwrap_or_default(), bytes, "library URL");
                 }
             }
             if let Some(args) = &info.arguments {

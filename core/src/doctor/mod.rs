@@ -455,7 +455,7 @@ impl Core {
         // Una bisección interrumpida deja mods desactivados: primero se deshace.
         match self.restore_pending_bisect(instance_id).await {
             Ok(r) => bisect::warn_restored(instance_id, r),
-            Err(e) => tracing::warn!(error = %e, "no se pudo restaurar la bisección pendiente"),
+            Err(e) => tracing::warn!(error = %e, "could not restore the pending bisection"),
         }
         let instance_dir = self.instance_dir(instance_id)?;
         let game_dir = self.instance_game_dir(instance_id)?;
@@ -508,7 +508,7 @@ impl Core {
                 .map(|f| f.file)
                 .collect(),
             Err(e) => {
-                tracing::debug!(error = %e, "sin identificación para el doctor");
+                tracing::debug!(error = %e, "no identification for the doctor");
                 Vec::new()
             }
         };

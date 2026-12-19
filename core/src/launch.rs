@@ -83,7 +83,7 @@ impl std::fmt::Debug for LaunchCommand {
 
 /// Paso previo de un motor de Bedrock (dejar elegida la build). Puede tardar: baja el juego.
 async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
-    tracing::info!(program = %program.display(), ?args, "preparando Bedrock");
+    tracing::info!(program = %program.display(), ?args, "preparing Bedrock");
     let out = Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -108,7 +108,7 @@ async fn run_setup(program: &Path, args: &[String], cwd: &Path) -> Result<()> {
         .take(3)
         .collect();
     Err(Error::InvalidInput(format!(
-        "el motor no pudo preparar la versión ({}): {}",
+        "the engine could not prepare the version ({}): {}",
         out.status,
         tail.into_iter().rev().collect::<Vec<_>>().join(" · ")
     )))
@@ -322,17 +322,17 @@ fn substitute(arg: &str, vars: &HashMap<&str, String>) -> String {
 pub fn parse_server(s: &str) -> Result<(String, u16)> {
     let s = s.trim();
     if s.is_empty() {
-        return Err(Error::InvalidInput("dirección de servidor vacía".into()));
+        return Err(Error::InvalidInput("empty server address".into()));
     }
     // IPv6 entre corchetes: [::1]:25565
     if let Some(rest) = s.strip_prefix('[') {
         let (host, tail) = rest
             .split_once(']')
-            .ok_or_else(|| Error::InvalidInput(format!("dirección no válida: {s}")))?;
+            .ok_or_else(|| Error::InvalidInput(format!("invalid address: {s}")))?;
         let port = match tail.strip_prefix(':') {
             Some(p) => p
                 .parse()
-                .map_err(|_| Error::InvalidInput(format!("puerto no válido: {p}")))?,
+                .map_err(|_| Error::InvalidInput(format!("invalid port: {p}")))?,
             None => 25565,
         };
         return Ok((host.to_owned(), port));
@@ -341,7 +341,7 @@ pub fn parse_server(s: &str) -> Result<(String, u16)> {
         Some((host, port)) if !host.contains(':') => {
             let port = port
                 .parse()
-                .map_err(|_| Error::InvalidInput(format!("puerto no válido: {port}")))?;
+                .map_err(|_| Error::InvalidInput(format!("invalid port: {port}")))?;
             Ok((host.to_owned(), port))
         }
         _ => Ok((s.to_owned(), 25565)),
@@ -360,7 +360,7 @@ impl Core {
         match self.prepare_launch_with_account(instance_id, opts).await? {
             Prepared::Command(instance, cmd, _) => Ok((instance, cmd)),
             Prepared::Handoff(instance, h) => Err(Error::InvalidInput(format!(
-                "{} se abre con «{h}» y Shard deja de seguirlo: no hay comando que mostrar",
+                "{} opens through '{h}' and Shard stops tracking it: there is no command to show",
                 instance.id
             ))),
         }
@@ -483,7 +483,7 @@ impl Core {
         instance: Instance,
         handoff: crate::bedrock::Handoff,
     ) -> Result<GameInfo> {
-        tracing::info!(%handoff, "abriendo Bedrock (entrega)");
+        tracing::info!(%handoff, "opening Bedrock (handoff)");
         crate::bedrock::host::open(&handoff).await?;
         let game_id = next_task_id();
         let info = GameInfo {
@@ -493,7 +493,7 @@ impl Core {
             started_at: crate::fsutil::now_secs(),
         };
         if let Err(e) = self.record_play_session(&instance.id, 0).await {
-            tracing::warn!(error = %e, "no se pudo anotar la partida");
+            tracing::warn!(error = %e, "could not record the game");
         }
         self.inner.events.emit(Event::GameStarted {
             game_id,
@@ -632,7 +632,7 @@ impl Core {
             .reconcile_instances(std::slice::from_ref(&instance.id))
             .await
         {
-            tracing::warn!(error = %e, "no se pudo cerrar la partida anterior de la instancia");
+            tracing::warn!(error = %e, "could not close the previous game of the instance");
         }
         if let Some(setup) = &cmd.setup {
             run_setup(&cmd.program, setup, &cmd.cwd).await?;
@@ -660,7 +660,7 @@ impl Core {
                     (Stdio::from(writer), Stdio::from(err))
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "no se pudo abrir el relé del log; la salida del juego se descarta");
+                    tracing::warn!(error = %e, "could not open the log relay; the game output is discarded");
                     (Stdio::null(), Stdio::null())
                 }
             };
@@ -675,7 +675,7 @@ impl Core {
         if let (Some(text), Some(mut stdin)) = (&cmd.stdin, child.stdin.take()) {
             // Escribir y cerrar: el juego lee la sesión hasta el fin de la entrada.
             if let Err(e) = stdin.write_all(text.as_bytes()).await {
-                tracing::warn!(error = %e, "no se pudo pasar la sesión al juego");
+                tracing::warn!(error = %e, "could not hand the session to the game");
             }
             drop(stdin);
         }
@@ -698,9 +698,7 @@ impl Core {
             },
         )
         .await
-        .unwrap_or_else(
-            |e| tracing::warn!(error = %e, "no se pudo guardar el registro de la partida"),
-        );
+        .unwrap_or_else(|e| tracing::warn!(error = %e, "could not save the game record"));
         self.inner.events.emit(Event::GameStarted {
             game_id,
             instance_id: instance.id.clone(),
@@ -772,7 +770,7 @@ impl Core {
         if let Some(account_id) = account_id
             && let Err(e) = self.mark_account_used(&account_id).await
         {
-            tracing::warn!(error = %e, "no se pudo marcar la cuenta como usada");
+            tracing::warn!(error = %e, "could not mark the account as used");
         }
         Ok(info)
     }

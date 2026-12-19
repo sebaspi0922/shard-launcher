@@ -49,7 +49,7 @@ fn unexpected(detail: &str) -> Error {
 }
 
 pub(crate) fn normalize_base(base: &str) -> Result<String> {
-    let url = Url::parse(base.trim()).map_err(|_| unexpected("URL base no válida"))?;
+    let url = Url::parse(base.trim()).map_err(|_| unexpected("invalid base URL"))?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
         || url.host().is_none()
@@ -59,7 +59,7 @@ pub(crate) fn normalize_base(base: &str) -> Result<String> {
         || url.fragment().is_some()
     {
         return Err(unexpected(
-            "la URL base debe usar HTTPS y no llevar credenciales, consulta ni fragmento",
+            "the base URL must use HTTPS and carry no credentials, query or fragment",
         ));
     }
     Ok(url.as_str().trim_end_matches('/').to_owned())
@@ -91,25 +91,24 @@ pub(crate) async fn authenticate(
         }) {
             return Err(AuthError::InvalidCredentials.into());
         }
-        return Err(unexpected("el servidor rechazó el inicio de sesión"));
+        return Err(unexpected("the server rejected the sign-in"));
     }
     if response.status().as_u16() == 401 {
-        return Err(unexpected("el servidor rechazó el inicio de sesión"));
+        return Err(unexpected("the server rejected the sign-in"));
     }
     let bytes = leer_cuerpo(check_status(response)?).await?;
     parse_credentials(&bytes)
 }
 
 fn parse_credentials(bytes: &[u8]) -> Result<Credentials> {
-    let credentials: Credentials = serde_json::from_slice(bytes).map_err(|_| {
-        unexpected("la respuesta no contiene tokens y un perfil seleccionado válidos")
-    })?;
+    let credentials: Credentials = serde_json::from_slice(bytes)
+        .map_err(|_| unexpected("the response has no valid tokens and selected profile"))?;
     if credentials.access_token.is_empty()
         || credentials.client_token.is_empty()
         || credentials.selected_profile.name.trim().is_empty()
         || credentials.selected_profile.id.is_nil()
     {
-        return Err(unexpected("el servidor devolvió una sesión incompleta"));
+        return Err(unexpected("the server returned an incomplete session"));
     }
     Ok(credentials)
 }
@@ -128,7 +127,7 @@ pub(crate) async fn validate(http: &Http, base: &str, credentials: &Credentials)
         204 => Ok(true),
         401 | 403 => Ok(false),
         status if (200..300).contains(&status) => Err(unexpected(
-            "validate respondió con éxito pero sin el estado 204 esperado",
+            "validate succeeded but not with the expected 204 status",
         )),
         _ => check_status(response).map(|_| true),
     }
@@ -157,9 +156,9 @@ pub(crate) async fn refresh(
 
 fn prefetched(bytes: &[u8]) -> Result<String> {
     let metadata: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|_| unexpected("metadatos JSON no válidos"))?;
+        serde_json::from_slice(bytes).map_err(|_| unexpected("invalid JSON metadata"))?;
     if !metadata.is_object() {
-        return Err(unexpected("los metadatos deben ser un objeto JSON"));
+        return Err(unexpected("the metadata must be a JSON object"));
     }
     Ok(STANDARD.encode(bytes))
 }
@@ -217,7 +216,7 @@ async fn ensure_injector(http: &Http, jar: &Path) -> Result<()> {
         artifact = http.get_json_cached(ARTIFACT_PINNED, ttl).await?;
     }
     if artifact.version != INJECTOR_VERSION || !artifact.download_url.starts_with("https://") {
-        return Err(unexpected("manifiesto de authlib-injector no válido"));
+        return Err(unexpected("invalid authlib-injector manifest"));
     }
     if let Ok(bytes) = tokio::fs::read(jar).await
         && artifact.checksums.matches(&bytes)
@@ -231,7 +230,7 @@ async fn ensure_injector(http: &Http, jar: &Path) -> Result<()> {
     let bytes = leer_cuerpo(response).await?;
     if !artifact.checksums.matches(&bytes) {
         return Err(unexpected(
-            "la suma de authlib-injector no coincide con el manifiesto",
+            "the authlib-injector checksum does not match the manifest",
         ));
     }
     write_atomic(jar, &bytes).await
@@ -252,11 +251,11 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
             assert!(!c.selected_profile.id.is_nil());
             ida_y_vuelta_bytes(&c);
         }
-        Err(e) => acotado(&e.to_string(), bytes, "sesión Yggdrasil"),
+        Err(e) => acotado(&e.to_string(), bytes, "Yggdrasil session"),
     }
     match prefetched(bytes) {
-        Ok(b64) => assert_eq!(STANDARD.decode(b64).expect("base64 propio"), bytes),
-        Err(e) => acotado(&e.to_string(), bytes, "metadatos Yggdrasil"),
+        Ok(b64) => assert_eq!(STANDARD.decode(b64).expect("own base64"), bytes),
+        Err(e) => acotado(&e.to_string(), bytes, "Yggdrasil metadata"),
     }
     let _ = serde_json::from_slice::<ErrorResponse>(bytes).map(|e| (e.error, e.error_message));
     let _ = serde_json::from_slice::<Artifact>(bytes)

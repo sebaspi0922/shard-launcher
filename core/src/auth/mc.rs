@@ -103,10 +103,10 @@ const MAX_SKIN_BYTES: u64 = 1024 * 1024;
 /// Firma PNG y tope de tamaño; las dimensiones las decide Mojang.
 fn validar_skin(bytes: &[u8]) -> std::result::Result<(), &'static str> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err("no es un PNG");
+        return Err("not a PNG");
     }
     if bytes.len() > MAX_SKIN_BYTES as usize {
-        return Err("demasiado grande para ser una skin");
+        return Err("too large to be a skin");
     }
     Ok(())
 }
@@ -125,7 +125,7 @@ pub async fn upload_skin(
         .map_err(|e| Error::io(file, e))?;
     if !meta.is_file() || meta.len() > MAX_SKIN_BYTES {
         return Err(Error::InvalidInput(format!(
-            "{} no puede ser una skin (máximo {} KiB)",
+            "{} cannot be a skin (max {} KiB)",
             file.display(),
             MAX_SKIN_BYTES / 1024
         )));
@@ -145,7 +145,7 @@ pub async fn upload_skin(
             let part = reqwest::multipart::Part::bytes(bytes.clone())
                 .file_name("skin.png")
                 .mime_str("image/png")
-                .expect("tipo MIME fijo");
+                .expect("fixed MIME type");
             let form = reqwest::multipart::Form::new()
                 .text("variant", variant.as_str())
                 .part("file", part);

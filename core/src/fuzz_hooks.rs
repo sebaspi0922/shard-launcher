@@ -39,7 +39,7 @@ pub fn leer_level(bytes: &[u8], dir: &Path) {
     };
     if let Err(e) = crate::world::write_level(&path, &v) {
         assert!(
-            e.to_string().contains("pasa de"),
+            e.to_string().contains("exceeds"),
             "lo leído no se puede escribir: {e}"
         );
         let intacto = crate::world::read_level(&path).expect("el rechazo tocó el archivo");

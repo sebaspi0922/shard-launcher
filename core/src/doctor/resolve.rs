@@ -56,7 +56,7 @@ impl PlannedChange {
     pub fn describe(&self) -> String {
         match &self.replaces {
             Some(old) => format!("{old} → {} ({})", self.file, self.version_number),
-            None => format!("instalar {} ({})", self.file, self.version_number),
+            None => format!("install {} ({})", self.file, self.version_number),
         }
     }
 }
@@ -227,7 +227,7 @@ impl Content {
                 .and_then(|t| SystemTime::now().duration_since(t).ok())
                 .is_some_and(|age| age > CANDIDATE_TTL);
             if old && let Err(err) = tokio::fs::remove_file(e.path()).await {
-                tracing::debug!(error = %err, path = %e.path().display(), "no se pudo borrar la candidata");
+                tracing::debug!(error = %err, path = %e.path().display(), "could not delete the candidate");
             }
         }
     }
@@ -241,7 +241,7 @@ impl Content {
             return Ok(None);
         };
         if let Err(motivo) = self.check_origin(v.source, &f.url) {
-            tracing::warn!(version = %v.id, "candidata omitida: {motivo}");
+            tracing::warn!(version = %v.id, "candidate skipped: {motivo}");
             return Ok(None);
         }
         let dest = self.candidates_dir().join(format!("{sha1}.jar"));
@@ -352,7 +352,7 @@ impl Content {
             }
         }
         Err(Error::InvalidInput(format!(
-            "no se encontró en Modrinth una versión de «{mod_id}» para Minecraft {} con {}",
+            "no version of '{mod_id}' for Minecraft {} with {} found on Modrinth",
             ctx.inst.game.mc,
             ctx.inst.game.loader.as_str()
         )))
@@ -376,7 +376,7 @@ impl Content {
                 })
                 .map(|j| jar_file(j).to_owned())
                 .ok_or_else(|| {
-                    Error::InvalidInput(format!("no hay ningún mod «{mod_id}» en la instancia"))
+                    Error::InvalidInput(format!("there is no mod '{mod_id}' in the instance"))
                 })?,
         };
         let others: Vec<JarMeta> = jars
@@ -387,7 +387,7 @@ impl Content {
         match self.find_replacement(ctx, &others, &file, 1).await? {
             Some(changes) => Ok(changes),
             None => Err(Error::InvalidInput(format!(
-                "ninguna versión de {file} en Modrinth para Minecraft {} encaja con el resto de mods",
+                "no version of {file} on Modrinth for Minecraft {} fits the rest of the mods",
                 ctx.inst.game.mc
             ))),
         }
@@ -406,12 +406,12 @@ impl Content {
         let ident = self.identify_files(&ctx.inst.id, true).await?;
         let current = ident
             .by_file(file)
-            .ok_or_else(|| Error::InvalidInput(format!("{file} no está en la carpeta de mods")))?;
+            .ok_or_else(|| Error::InvalidInput(format!("{file} is not in the mods folder")))?;
         let origin = match &current.origin {
             Some(o) if o.source == Source::Modrinth => o.clone(),
             _ => {
                 return Err(Error::InvalidInput(format!(
-                    "{file} no se encontró en Modrinth: no se puede buscar otra versión"
+                    "{file} was not found on Modrinth: cannot look for another version"
                 )));
             }
         };
@@ -562,7 +562,7 @@ impl Content {
             }
             done.push(c.describe());
         }
-        Ok(format!("Hecho: {}.", done.join("; ")))
+        Ok(format!("Done: {}.", done.join("; ")))
     }
 }
 
@@ -600,7 +600,7 @@ impl Content {
                 return Ok(());
             }
             return Err(Error::InvalidInput(format!(
-                "«{}» ya está instalado y activo: instalarlo no lo arregla",
+                "'{}' is already installed and enabled: installing it does not fix this",
                 change.file
             )));
         }
@@ -611,11 +611,11 @@ impl Content {
             return match (omitido, copies.is_empty()) {
                 (false, _) => Ok(()),
                 (true, true) => Err(Error::InvalidInput(format!(
-                    "«{}» se omitió al instalar y no hay ninguna copia que activar",
+                    "'{}' was skipped on install and there is no copy to enable",
                     change.file
                 ))),
                 (true, false) => Err(Error::InvalidInput(format!(
-                    "hay otra versión de «{}» desactivada: actívala o actualízala",
+                    "another version of '{}' is disabled: enable or update it",
                     change.file
                 ))),
             };

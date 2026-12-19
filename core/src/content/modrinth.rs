@@ -439,32 +439,32 @@ pub(crate) fn comprobar_version(v: &ContentVersion, archivos: usize, dependencia
 pub(crate) fn para_fuzz(bytes: &[u8]) {
     use crate::json_red::leer;
 
-    if let Some(r) = leer::<RawSearch>(bytes, "búsqueda de Modrinth") {
+    if let Some(r) = leer::<RawSearch>(bytes, "Modrinth search") {
         for h in r.hits {
             let hit = h.into_hit();
             assert!(hit.icon_url.as_deref() != Some(""));
         }
     }
-    if let Some(r) = leer::<RawProject>(bytes, "proyecto de Modrinth") {
+    if let Some(r) = leer::<RawProject>(bytes, "Modrinth project") {
         assert!(r.into_hit().icon_url.as_deref() != Some(""));
     }
-    if let Some(r) = leer::<Vec<RawProject>>(bytes, "proyectos de Modrinth") {
+    if let Some(r) = leer::<Vec<RawProject>>(bytes, "Modrinth projects") {
         assert!(
             r.into_iter()
                 .all(|p| p.into_hit().icon_url.as_deref() != Some(""))
         );
     }
-    if let Some(r) = leer::<RawVersion>(bytes, "versión de Modrinth") {
+    if let Some(r) = leer::<RawVersion>(bytes, "Modrinth version") {
         let (a, d) = (r.files.len(), r.dependencies.len());
         comprobar_version(&r.into_version(), a, d);
     }
-    if let Some(r) = leer::<Vec<RawVersion>>(bytes, "versiones de Modrinth") {
+    if let Some(r) = leer::<Vec<RawVersion>>(bytes, "Modrinth versions") {
         for v in r {
             let (a, d) = (v.files.len(), v.dependencies.len());
             comprobar_version(&v.into_version(), a, d);
         }
     }
-    if let Some(r) = leer::<HashMap<String, RawVersion>>(bytes, "versiones por hash de Modrinth") {
+    if let Some(r) = leer::<HashMap<String, RawVersion>>(bytes, "Modrinth versions by hash") {
         let n = r.len();
         let por_hash = into_versions(r);
         assert!(por_hash.len() <= n);

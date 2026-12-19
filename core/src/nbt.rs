@@ -101,7 +101,7 @@ impl Reader<'_> {
         self.coste = self.coste.saturating_add(bytes);
         if self.coste > MAX_COSTE {
             return Err(Stop::Unsafe(format!(
-                "NBT que ocuparía más de {} MiB en memoria",
+                "NBT that would take more than {} MiB of memory",
                 MAX_COSTE >> 20
             )));
         }
@@ -156,7 +156,7 @@ impl Reader<'_> {
                 // Negativa: fastnbt la trata como vacía al ignorarla.
                 let left = u32::try_from(self.i32()?).unwrap_or(0);
                 if elem == 0 && left > 0 {
-                    return Err(Stop::Unsafe("lista NBT de End no vacía".into()));
+                    return Err(Stop::Unsafe("non-empty NBT End list".into()));
                 }
                 stack.push(Frame::List {
                     tag: elem,
@@ -232,7 +232,7 @@ fn walk(bytes: &[u8]) -> Step<()> {
         r.value(tag, &mut stack)?;
         if stack.len() > MAX_DEPTH {
             return Err(Stop::Unsafe(format!(
-                "NBT anidado más de {MAX_DEPTH} niveles"
+                "NBT nested more than {MAX_DEPTH} levels"
             )));
         }
     }

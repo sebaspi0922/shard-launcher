@@ -257,7 +257,7 @@ fn dependencia_sin_restriccion_de_version() {
     let d = &report.diagnoses[0];
     assert_eq!(
         d.explanation,
-        "«mapa» necesita «base» (cualquier versión) y no está instalado."
+        "'mapa' needs 'base' (any version) and it is not installed."
     );
     assert_eq!(d.params["expected"], "*");
     assert!(
@@ -280,7 +280,7 @@ fn dependencia_con_versiones_alternativas() {
     let d = &report.diagnoses[0];
     assert_eq!(
         d.explanation,
-        "«mapa» (mapa.jar) pide Minecraft 1.20.1 o 1.20.2 y la instancia tiene 1.21.4. Descarga la versión correcta o desactívalo."
+        "'mapa' (mapa.jar) asks for Minecraft 1.20.1 or 1.20.2 and the instance has 1.21.4. Download the right version or disable it."
     );
     assert_eq!(d.params["expected"], "1.20.1 || 1.20.2");
     assert!(

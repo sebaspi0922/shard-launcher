@@ -143,12 +143,12 @@ fn devolver_apartada(carpeta: &Path, nombre: &str) {
     match fs::rename(&apartada, &destino) {
         Ok(()) => tracing::info!(
             desde = %apartada.display(),
-            "se devolvió a su sitio la carpeta que una restauración cortada dejó apartada"
+            "moved back the folder that an interrupted restore had set aside"
         ),
         Err(e) => tracing::warn!(
             error = %e,
             desde = %apartada.display(),
-            "no se pudo devolver la carpeta apartada por una restauración cortada"
+            "could not move back the folder set aside by an interrupted restore"
         ),
     }
 }

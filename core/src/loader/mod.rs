@@ -95,7 +95,7 @@ impl Core {
                 })
                 .await;
             if let Err(e) = r {
-                tracing::warn!(instance = %instance.id, error = %e, "no se pudo fijar la versión del loader");
+                tracing::warn!(instance = %instance.id, error = %e, "could not pin the loader version");
             }
         }
         Ok(id)
@@ -129,15 +129,15 @@ impl Core {
         if !con_lista(game.loader) {
             return Err(Error::InvalidInput(match game.loader {
                 LoaderKind::Horizon => format!(
-                    "{} es una instancia Horizon: usa `shard horizon update`",
+                    "{} is a Horizon instance: use `shard horizon update`",
                     instance.id
                 ),
                 LoaderKind::Bedrock => format!(
-                    "{} es una instancia Bedrock: la versión la maneja su motor",
+                    "{} is a Bedrock instance: its engine manages the version",
                     instance.id
                 ),
                 other => format!(
-                    "{} no tiene un loader que actualizar ({})",
+                    "{} has no loader to update ({})",
                     instance.id,
                     other.as_str()
                 ),
@@ -202,8 +202,8 @@ impl Core {
         let base = self.installed_version_json(id).await.ok()??.inherits_from?;
         (base != game.mc).then(|| {
             format!(
-                "la instancia dice Minecraft {} pero el perfil {id} del loader es de {base}: \
-                 se lanza {base}; cambia la versión de Minecraft o del loader para corregirla",
+                "the instance says Minecraft {} but loader profile {id} is for {base}: \
+                 {base} will be launched; change the Minecraft or loader version to fix it",
                 game.mc
             )
         })
@@ -243,7 +243,7 @@ impl Core {
             LoaderKind::Custom => game
                 .loader_version
                 .clone()
-                .ok_or_else(|| Error::InvalidInput("versión custom sin id".into())),
+                .ok_or_else(|| Error::InvalidInput("custom version without an id".into())),
             // Horizon no usa la cadena de versiones de Java (`Core::prepare_launch`).
             other => Err(unsupported(other)),
         }
@@ -270,7 +270,7 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
     let bad = |msg: String| Err(Error::InvalidInput(msg));
     match (game.loader, game.loader_version.as_deref()) {
         (LoaderKind::Vanilla, Some(v)) => bad(format!(
-            "una instancia vanilla no tiene versión de loader (se pidió «{v}»)"
+            "a vanilla instance has no loader version ('{v}' was requested)"
         )),
         (LoaderKind::NeoForge, Some(v)) => {
             // En 1.20.1 NeoForge era un fork de Forge: sus compilaciones son `47.x`.
@@ -282,7 +282,7 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
             match prefix {
                 Some(prefix) if v.starts_with(&prefix) => Ok(()),
                 Some(prefix) => bad(format!(
-                    "NeoForge {v} no es de Minecraft {}: sus versiones empiezan por «{prefix}»",
+                    "NeoForge {v} is not for Minecraft {}: its versions start with '{prefix}'",
                     game.mc
                 )),
                 // Snapshots y pre-releases: no hay prefijo contra el que comparar, y quien
@@ -291,7 +291,7 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
             }
         }
         (LoaderKind::Horizon, None) => {
-            bad("una instancia Horizon necesita la build: usa `shard horizon create`".into())
+            bad("a Horizon instance needs the build: use `shard horizon create`".into())
         }
         (LoaderKind::Bedrock, _) => crate::bedrock::check_game(game),
         _ => Ok(()),
@@ -309,8 +309,8 @@ impl Core {
             let build = self.horizon_build(tag).await?;
             if build.info.minecraft != game.mc {
                 return Err(Error::InvalidInput(format!(
-                    "la build de Horizon {tag} es de Minecraft {}, no de {}: la versión sale \
-                     de la build (`shard horizon update`)",
+                    "Horizon build {tag} is for Minecraft {}, not {}: the version comes \
+                     from the build (`shard horizon update`)",
                     build.info.minecraft, game.mc
                 )));
             }
@@ -329,7 +329,7 @@ impl Core {
             && !list.iter().any(|x| x == v)
         {
             return Err(Error::InvalidInput(format!(
-                "Forge {v} no es de Minecraft {}: no está entre sus versiones conocidas",
+                "Forge {v} is not for Minecraft {}: it is not among its known versions",
                 game.mc
             )));
         }
@@ -357,8 +357,5 @@ impl Core {
 }
 
 fn unsupported(loader: LoaderKind) -> Error {
-    Error::InvalidInput(format!(
-        "el loader {} aún no está soportado",
-        loader.as_str()
-    ))
+    Error::InvalidInput(format!("loader {} is not supported yet", loader.as_str()))
 }

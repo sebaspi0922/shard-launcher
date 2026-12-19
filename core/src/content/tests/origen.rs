@@ -210,7 +210,7 @@ fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
                     .as_deref()
                     .filter(|_| url::Url::parse(&url.texto).is_ok());
                 let pista = |msg: &str| {
-                    msg.contains(&format!("servidor de {}", nombre(source)))
+                    msg.contains(&format!("from a {} server", nombre(source)))
                         && host.is_none_or(|h| msg.contains(h))
                 };
 
@@ -229,7 +229,7 @@ fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
                         ids.sort();
                         if permitida {
                             prop_assert_eq!(ids, vec![raiz.as_str(), dep.as_str()]);
-                            prop_assert!(!o.warnings.iter().any(|w| w.contains("servidor de")));
+                            prop_assert!(!o.warnings.iter().any(|w| w.contains("server (")));
                         } else {
                             prop_assert!(!en_la_raiz, "la raíz se planificó: {:?}", o);
                             prop_assert_eq!(ids, vec![raiz.as_str()], "{:?}", o.warnings);

@@ -137,7 +137,7 @@ impl Content {
                         hash_project.insert(hash, v.project_id);
                     }
                 }
-                Err(e) => tracing::warn!(error = %e, "no se pudo resolver los iconos por SHA-1"),
+                Err(e) => tracing::warn!(error = %e, "could not resolve the icons by SHA-1"),
             }
         }
 
@@ -157,7 +157,7 @@ impl Content {
                 }
                 Err(e) => {
                     modrinth_ok = false;
-                    tracing::warn!(error = %e, "no se pudo leer los iconos de Modrinth");
+                    tracing::warn!(error = %e, "could not read the Modrinth icons");
                 }
             }
         }
@@ -173,7 +173,7 @@ impl Content {
                         }
                     }
                 }
-                Err(e) => tracing::debug!(error = %e, "sin iconos de CurseForge"),
+                Err(e) => tracing::debug!(error = %e, "no CurseForge icons"),
             }
         }
 
@@ -196,7 +196,7 @@ impl Content {
         if dirty {
             cache.hashes.retain(|_, c| c.fresh(now));
             if let Err(e) = write_json(&cache_path, &cache).await {
-                tracing::warn!(error = %e, "no se pudo guardar la caché de iconos");
+                tracing::warn!(error = %e, "could not save the icon cache");
             }
         }
 

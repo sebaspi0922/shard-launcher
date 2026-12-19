@@ -113,7 +113,7 @@ impl Core {
             .as_ref()
             .and_then(|d| d.client.clone())
             .ok_or_else(|| {
-                Error::InvalidInput(format!("{version_id} no tiene cliente descargable"))
+                Error::InvalidInput(format!("{version_id} has no downloadable client"))
             })?;
 
         let libs: Vec<ResolvedLibrary> = version
@@ -146,7 +146,7 @@ impl Core {
         }
         if !missing_generated.is_empty() {
             return Err(Error::InvalidInput(format!(
-                "faltan librerías que genera el instalador del loader: {}",
+                "missing libraries that the loader installer generates: {}",
                 missing_generated.join(", ")
             )));
         }
@@ -230,7 +230,7 @@ impl Core {
         for (i, task) in tasks.iter().enumerate().filter(|(_, t)| t.sha1.is_none()) {
             let (http, task, semaforo) = (self.http().clone(), task.clone(), semaforo.clone());
             set.spawn(async move {
-                let _permiso = semaforo.acquire_owned().await.expect("semáforo abierto");
+                let _permiso = semaforo.acquire_owned().await.expect("semaphore open");
                 if verify == Verify::Size && is_valid(&task, Verify::Size).await {
                     return Ok((i, None, false));
                 }
@@ -241,9 +241,9 @@ impl Core {
         // Al primer error se sale y `set` aborta lo que quede.
         while let Some(joined) = set.join_next().await {
             let (i, sha1, pedido) =
-                joined.map_err(|e| Error::InvalidInput(format!("tarea de SHA-1: {e}")))??;
+                joined.map_err(|e| Error::InvalidInput(format!("SHA-1 task: {e}")))??;
             if pedido && sha1.is_none() {
-                tracing::warn!(url = %tasks[i].url, "Maven no publica el SHA-1 de la librería; no se pudo verificar");
+                tracing::warn!(url = %tasks[i].url, "Maven does not publish the SHA-1 of the library; could not verify");
                 self.inner.events.emit(Event::Notice {
                     task_id,
                     stage: "libraries".into(),
@@ -324,9 +324,10 @@ impl Core {
         task_id: u64,
     ) -> Result<AssetsLayout> {
         let root = self.paths().assets_dir();
-        let index_ref = version.asset_index.clone().ok_or_else(|| {
-            Error::InvalidInput(format!("{} no tiene índice de assets", version.id))
-        })?;
+        let index_ref = version
+            .asset_index
+            .clone()
+            .ok_or_else(|| Error::InvalidInput(format!("{} has no asset index", version.id)))?;
         let index_path = root.join("indexes").join(format!("{}.json", index_ref.id));
         let concurrency = self.settings().await.max_concurrent_downloads;
         download_all(
@@ -344,7 +345,7 @@ impl Core {
         .await?;
         let index: AssetIndex = read_json(&index_path)
             .await?
-            .ok_or_else(|| Error::InvalidInput("índice de assets ausente".into()))?;
+            .ok_or_else(|| Error::InvalidInput("asset index missing".into()))?;
 
         let objects = root.join("objects");
         // Son ~4 000 en cada lanzamiento: la URL y la ruta se arman de una vez,
@@ -433,7 +434,7 @@ impl Core {
             .join(format!("{}.json", assets.index_name));
         let index: AssetIndex = read_json(&index_path)
             .await?
-            .ok_or_else(|| Error::InvalidInput("índice de assets ausente".into()))?;
+            .ok_or_else(|| Error::InvalidInput("asset index missing".into()))?;
         let objects = assets.root.join("objects");
         let resources = game_dir.join("resources");
         for (name, obj) in &index.objects {
@@ -497,9 +498,7 @@ fn is_object_hash(hash: &str) -> bool {
 
 async fn copy_object(objects: &Path, hash: &str, dest: &Path) -> Result<()> {
     if !is_object_hash(hash) {
-        return Err(Error::InvalidInput(format!(
-            "hash de asset no válido: {hash:?}"
-        )));
+        return Err(Error::InvalidInput(format!("invalid asset hash: {hash:?}")));
     }
     let src = objects.join(&hash[..2]).join(hash);
     if let Some(parent) = dest.parent() {
@@ -576,12 +575,7 @@ fn extract_zip_with(
     let file = std::fs::File::open(archive).map_err(|e| Error::io(archive, e))?;
     let mut zip = zip::ZipArchive::new(file)
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", archive.display())))?;
-    let too_big = || {
-        Error::InvalidInput(format!(
-            "{} es demasiado grande para importarlo",
-            archive.display()
-        ))
-    };
+    let too_big = || Error::InvalidInput(format!("{} is too large to import", archive.display()));
     for i in 0..zip.len() {
         let mut entry = zip
             .by_index(i)
@@ -596,17 +590,17 @@ fn extract_zip_with(
         let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
             if budget.is_some() {
                 return Err(Error::InvalidInput(format!(
-                    "{} trae una ruta insegura ({name:?}): no se importa",
+                    "{} has an unsafe path ({name:?}): not imported",
                     archive.display()
                 )));
             }
-            tracing::warn!(%name, "entrada insegura ignorada");
+            tracing::warn!(%name, "unsafe entry ignored");
             continue;
         };
         if let Some(b) = budget.as_deref_mut() {
             if entry.is_symlink() {
                 return Err(Error::InvalidInput(format!(
-                    "{} trae un enlace simbólico ({name:?}): no se importa",
+                    "{} has a symbolic link ({name:?}): not imported",
                     archive.display()
                 )));
             }
@@ -645,7 +639,7 @@ fn extract_zip_with(
 pub(crate) fn indice_de_assets_para_fuzz(bytes: &[u8]) {
     use crate::json_red::{leer, unida_en_base};
 
-    let Some(index) = leer::<AssetIndex>(bytes, "índice de assets") else {
+    let Some(index) = leer::<AssetIndex>(bytes, "asset index") else {
         return;
     };
     let objects = Path::new("objects");
@@ -655,7 +649,7 @@ pub(crate) fn indice_de_assets_para_fuzz(bytes: &[u8]) {
             assert_eq!(
                 dest.components().count(),
                 3,
-                "objeto fuera de objects/: {dest:?}"
+                "object outside objects/: {dest:?}"
             );
         }
         unida_en_base(Path::new("virtual/id"), name);

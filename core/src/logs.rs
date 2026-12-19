@@ -17,7 +17,7 @@ pub const DEFAULT_LOG_CAPACITY: usize = 5000;
 macro_rules! re {
     ($name:ident, $pat:expr) => {
         static $name: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new($pat).expect("expresión regular válida"));
+            LazyLock::new(|| Regex::new($pat).expect("valid regular expression"));
     };
 }
 

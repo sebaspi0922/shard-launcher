@@ -320,16 +320,16 @@ impl Core {
         propia: Version,
     ) -> Result<Option<UpdateInfo>> {
         let current_v = Version::parse(current)
-            .ok_or_else(|| Error::InvalidInput(format!("versión actual no válida: {current}")))?;
+            .ok_or_else(|| Error::InvalidInput(format!("invalid current version: {current}")))?;
         let manifest: Manifest = self.http().get_json(url).await?;
         if manifest.schema != MANIFEST_SCHEMA {
             return Err(Error::UpdateRejected(format!(
-                "formato de manifiesto desconocido ({})",
+                "unknown manifest format ({})",
                 manifest.schema
             )));
         }
         let latest = Version::parse(&manifest.version).ok_or_else(|| {
-            Error::UpdateRejected(format!("versión no válida: {}", manifest.version))
+            Error::UpdateRejected(format!("invalid version: {}", manifest.version))
         })?;
         if latest <= self.version_minima(package, current_v, propia).await {
             return Ok(None);
@@ -369,7 +369,7 @@ impl Core {
             .inner
             .instaladas
             .lock()
-            .expect("candado de instaladas")
+            .expect("installed lock")
             .get(&clave_ruta(path))
             .cloned();
         let guardada = self.version_guardada(path).await;
@@ -425,12 +425,12 @@ impl Core {
     ) -> Result<PathBuf> {
         let Package::AppImage { path } = &info.package else {
             return Err(Error::InvalidInput(
-                "solo el AppImage se actualiza desde la app".into(),
+                "only the AppImage updates from the app".into(),
             ));
         };
         let (Some(key), Some(artifact)) = (info.package.artifact_key(), &info.artifact) else {
             return Err(Error::UpdateRejected(
-                "el manifiesto no trae AppImage para esta plataforma".into(),
+                "the manifest has no AppImage for this platform".into(),
             ));
         };
         // Una instalación a la vez: comprobar que la versión sube y anotarla
@@ -444,7 +444,7 @@ impl Core {
         // la que este proceso ya instaló en esa ruta sin reiniciar.
         let Some(current) = Version::parse(&info.current) else {
             return Err(Error::UpdateRejected(format!(
-                "versión instalada no válida: {}",
+                "invalid installed version: {}",
                 info.current
             )));
         };
@@ -453,7 +453,7 @@ impl Core {
             Some(new) if new > minima => new,
             _ => {
                 return Err(Error::UpdateRejected(format!(
-                    "la versión {} no es mayor que la instalada ({minima})",
+                    "version {} is not newer than the installed one ({minima})",
                     info.version
                 )));
             }
@@ -522,7 +522,7 @@ impl Core {
             std::fs::rename(&tmp, &destino).map_err(|e| Error::io(&destino, e))?;
             borrar_tmp.desarmar();
             self.anotar_instalada(&destino, &new);
-            let mut instaladas = self.inner.instaladas.lock().expect("candado de instaladas");
+            let mut instaladas = self.inner.instaladas.lock().expect("installed lock");
             let v = instaladas
                 .entry(destino.clone())
                 .or_insert_with(|| new.clone());
@@ -564,7 +564,7 @@ impl<F: FnOnce()> Drop for AlSoltar<F> {
 fn version_propia() -> Result<Version> {
     Version::parse(env!("CARGO_PKG_VERSION")).ok_or_else(|| {
         Error::UpdateRejected(format!(
-            "versión propia no válida: {}",
+            "invalid own version: {}",
             env!("CARGO_PKG_VERSION")
         ))
     })
@@ -616,9 +616,9 @@ fn mtime_ns(path: &Path) -> Result<u64> {
         .and_then(|m| m.modified())
         .map_err(|e| Error::io(path, e))?
         .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| Error::InvalidInput(format!("fecha anterior a 1970: {e}")))?
+        .map_err(|e| Error::InvalidInput(format!("date before 1970: {e}")))?
         .as_nanos();
-    u64::try_from(ns).map_err(|_| Error::InvalidInput("fecha fuera de rango".into()))
+    u64::try_from(ns).map_err(|_| Error::InvalidInput("date out of range".into()))
 }
 
 /// Comprueba que `path` es el archivo que firma `signature` para la versión
@@ -640,11 +640,11 @@ pub fn expected_comment(version: &str, key: &str) -> String {
 
 fn parse_signature(text: &str, version: &str, key: &str) -> Result<minisign_verify::Signature> {
     let signature = minisign_verify::Signature::decode(text)
-        .map_err(|e| Error::UpdateRejected(format!("firma ilegible: {e}")))?;
+        .map_err(|e| Error::UpdateRejected(format!("unreadable signature: {e}")))?;
     let expected = expected_comment(version, key);
     if signature.trusted_comment() != expected {
         return Err(Error::UpdateRejected(format!(
-            "la firma es de «{}», no de «{expected}»",
+            "the signature is for '{}', not '{expected}'",
             signature.trusted_comment()
         )));
     }
@@ -658,10 +658,10 @@ fn verify_file(
 ) -> Result<()> {
     use std::io::Read;
     let pk = minisign_verify::PublicKey::from_base64(public_key)
-        .map_err(|e| Error::UpdateRejected(format!("clave pública no válida: {e}")))?;
+        .map_err(|e| Error::UpdateRejected(format!("invalid public key: {e}")))?;
     let mut verifier = pk
         .verify_stream(signature)
-        .map_err(|e| Error::UpdateRejected(format!("firma no válida: {e}")))?;
+        .map_err(|e| Error::UpdateRejected(format!("invalid signature: {e}")))?;
     let mut file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -673,7 +673,7 @@ fn verify_file(
     }
     verifier
         .finalize()
-        .map_err(|e| Error::UpdateRejected(format!("firma no válida: {e}")))
+        .map_err(|e| Error::UpdateRejected(format!("invalid signature: {e}")))
 }
 
 fn make_executable(path: &Path) -> Result<()> {
@@ -705,7 +705,7 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
     let _ = Version::parse(&m.version);
     for a in m.files.values() {
         if let Err(e) = parse_signature(&a.signature, &m.version, PUBLIC_KEY) {
-            acotado(&e.to_string(), bytes, "firma de la actualización");
+            acotado(&e.to_string(), bytes, "update signature");
         }
     }
 }
@@ -2024,7 +2024,7 @@ mod tests {
                     let r = rt.block_on(core.install_update_with_key(&info, &test_key(), propia));
                     let rechazo_por_version = matches!(
                         &r,
-                        Err(Error::UpdateRejected(m)) if m.contains("no es mayor que la instalada")
+                        Err(Error::UpdateRejected(m)) if m.contains("is not newer than the installed one")
                     );
                     prop_assert_eq!(rechazo_por_version, nueva <= esperada, "{:?}", r);
                     if nueva <= esperada {

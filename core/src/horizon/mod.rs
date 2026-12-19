@@ -148,13 +148,13 @@ impl Core {
         let dir = self.horizon_build_dir(tag)?;
         let mut build: InstalledBuild = read_json(&self.horizon_build_meta(tag)?)
             .await?
-            .ok_or_else(|| Error::VersionNotFound(format!("Horizon {tag} (no está instalada)")))?;
+            .ok_or_else(|| Error::VersionNotFound(format!("Horizon {tag} (not installed)")))?;
         if !tokio::fs::try_exists(dir.join(exe("horizon-client")))
             .await
             .unwrap_or(false)
         {
             return Err(Error::VersionNotFound(format!(
-                "Horizon {tag} (falta la carpeta de la build)"
+                "Horizon {tag} (the build folder is missing)"
             )));
         }
         build.dir = dir;
@@ -194,7 +194,7 @@ impl Core {
             });
         }
         let archive = release::platform_archive().ok_or_else(|| {
-            Error::HorizonIncompatible("Horizon no publica builds para esta plataforma".into())
+            Error::HorizonIncompatible("Horizon publishes no builds for this platform".into())
         })?;
         let url = self
             .settings()
@@ -209,7 +209,7 @@ impl Core {
             signature,
         } = release::pick(&releases, wanted, archive).ok_or_else(|| {
             Error::VersionNotFound(format!(
-                "Horizon {wanted} (ninguna release con {archive} firmado)"
+                "Horizon {wanted} (no release with a signed {archive})"
             ))
         })?;
         single_segment(&tag)?;
@@ -224,7 +224,7 @@ impl Core {
                 build: Some(build),
             });
         }
-        let asset = chosen.asset(archive).expect("pick comprueba el archivo");
+        let asset = chosen.asset(archive).expect("pick checked the archive");
         let sums = self
             .get_text(
                 &chosen
@@ -243,7 +243,7 @@ impl Core {
             .map(|(_, hex)| hex)
             .ok_or_else(|| Error::SignatureInvalid {
                 what: format!(
-                    "{archive}: no está en el {} firmado de {tag}",
+                    "{archive}: not listed in the signed {} of {tag}",
                     release::SUMS
                 ),
             })?;
@@ -327,7 +327,7 @@ impl Core {
         single_segment(&tag)?;
         if self.horizon_build(&tag).await.is_ok() {
             return Err(Error::InvalidInput(format!(
-                "ya hay una build Horizon {tag}; usa otra etiqueta con --tag"
+                "Horizon build {tag} already exists; pick another tag with --tag"
             )));
         }
         if dry_run {
@@ -466,7 +466,7 @@ impl Core {
         let instance = self.get_instance(instance_id).await?;
         if instance.game.loader != LoaderKind::Horizon {
             return Err(Error::InvalidInput(format!(
-                "{} no es una instancia Horizon",
+                "{} is not a Horizon instance",
                 instance.id
             )));
         }
@@ -474,7 +474,10 @@ impl Core {
         let from = instance.game.loader_version.clone();
         let updated = from.as_deref() != Some(install.tag.as_str());
         if updated && !dry_run {
-            let b = install.build.as_ref().expect("sin dry_run hay build");
+            let b = install
+                .build
+                .as_ref()
+                .expect("without dry_run there is a build");
             let (tag, mc) = (b.tag.clone(), b.info.minecraft.clone());
             self.update_instance(&instance.id, |i| {
                 i.game.loader_version = Some(tag);
@@ -550,7 +553,7 @@ impl Core {
             .as_ref()
             .and_then(|d| d.server.clone())
             .ok_or_else(|| {
-                Error::HorizonIncompatible(format!("el JSON de {mc} no trae el jar del servidor"))
+                Error::HorizonIncompatible(format!("the JSON of {mc} has no server jar"))
             })?;
         let server_jar = self.horizon_dir().join("server").join(format!("{mc}.jar"));
         let task = DownloadTask {
@@ -675,7 +678,7 @@ impl Core {
                         .find(|l| !l.trim().is_empty())
                         .map(str::to_owned)
                 })
-                .unwrap_or_else(|| format!("terminó con {status}"));
+                .unwrap_or_else(|| format!("exited with {status}"));
             return Err(Error::HorizonPrepareFailed(why));
         }
         Ok(messages.into())
@@ -689,7 +692,7 @@ impl Core {
     ) -> Result<InstalledBuild> {
         let tag = instance.game.loader_version.as_deref().ok_or_else(|| {
             Error::InvalidInput(format!(
-                "la instancia {} no dice qué build de Horizon usa",
+                "instance {} does not say which Horizon build it uses",
                 instance.id
             ))
         })?;
@@ -716,14 +719,14 @@ async fn run_launch_api(exe_path: &Path) -> Result<String> {
         .await
         .map_err(|_| {
             Error::HorizonIncompatible(format!(
-                "{} --launch-api no respondió (¿build sin Launch API?)",
+                "{} --launch-api did not answer (build without Launch API?)",
                 exe_path.display()
             ))
         })?
         .map_err(|e| Error::io(exe_path, e))?;
     if !out.status.success() {
         return Err(Error::HorizonIncompatible(format!(
-            "{} --launch-api terminó con {}",
+            "{} --launch-api exited with {}",
             exe_path.display(),
             out.status
         )));
@@ -744,7 +747,7 @@ fn default_import_tag(path: &Path) -> Result<String> {
         .to_owned();
     if tag.is_empty() {
         return Err(Error::InvalidInput(
-            "no se puede deducir la etiqueta: usa --tag".into(),
+            "cannot infer the tag: use --tag".into(),
         ));
     }
     Ok(tag)
@@ -781,7 +784,7 @@ async fn build_root(staging: &Path) -> Result<PathBuf> {
             Ok(only.clone())
         }
         _ => Err(Error::HorizonIncompatible(
-            "no es una build de Horizon: falta horizon-client".into(),
+            "not a Horizon build: horizon-client is missing".into(),
         )),
     }
 }
@@ -793,7 +796,7 @@ pub(crate) fn unpack(archive: &Path, dest: &Path) -> Result<()> {
     }
     if !name.ends_with(".tar.gz") && !name.ends_with(".tgz") {
         return Err(Error::InvalidInput(format!(
-            "{}: se espera una carpeta, .tar.gz o .zip",
+            "{}: expected a folder, .tar.gz or .zip",
             archive.display()
         )));
     }

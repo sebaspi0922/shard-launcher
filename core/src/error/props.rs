@@ -352,9 +352,9 @@ proptest! {
             prop_assert!(msg.contains(&host), "{msg}");
         }
         if esperada.is_none() {
-            prop_assert_eq!(&msg, &format!("HTTP {status} en {url}"));
+            prop_assert_eq!(&msg, &format!("HTTP {status} at {url}"));
         }
-        prop_assert_eq!(e.detail(), format!("HTTP {status} en {url}"));
+        prop_assert_eq!(e.detail(), format!("HTTP {status} at {url}"));
     }
 }
 
@@ -405,7 +405,7 @@ fn causa_por_codigo(_: i32) -> Option<&'static str> {
     None
 }
 
-/// Un error de E/S sin envolver: por tipo o por código del sistema.
+/// Un I/O error sin envolver: por tipo o por código del sistema.
 fn io_base() -> impl Strategy<Value = io::Error> {
     prop_oneof![
         prop::sample::select(KINDS).prop_map(io::Error::from),
@@ -428,7 +428,7 @@ fn envolver(base: io::Error, capas: &[bool]) -> io::Error {
 proptest! {
     #![proptest_config(config(256))]
 
-    /// Para todo tipo de error de E/S o código del sistema (0..2000), con 0 a
+    /// Para todo tipo de I/O error o código del sistema (0..2000), con 0 a
     /// 3 capas de `io::Error` alrededor: sin pánico; la causa es la que dice
     /// el tipo o, si no, el código, y envolver no la cambia; el mensaje lleva
     /// la ruta (o «(ruta desconocida)»), dice lo que corresponde a su causa
@@ -449,21 +449,24 @@ proptest! {
         prop_assert_eq!(e.cause(), esperada);
         let msg = e.to_string();
         if ruta.is_empty() {
-            prop_assert!(msg.contains("(ruta desconocida)"), "{msg}");
+            prop_assert!(msg.contains("(unknown path)"), "{msg}");
         } else {
             prop_assert!(msg.contains(&PathBuf::from(&ruta).display().to_string()), "{msg}");
         }
         if esperada.is_none() {
-            prop_assert!(msg.contains("error de E/S"), "{msg}");
+            prop_assert!(msg.contains("I/O error"), "{msg}");
             prop_assert!(msg.contains(&texto_origen), "{msg}");
         } else {
-            prop_assert!(!msg.contains("error de E/S"), "{msg}");
+            prop_assert!(!msg.contains("I/O error"), "{msg}");
             prop_assert!(!msg.contains("os error"), "{msg}");
         }
         // El texto corresponde a la causa: dice lo suyo y nada de lo de las otras.
+        // Solo cuenta lo que escribe Shard: el texto del sistema que se cita (en
+        // Windows, en inglés: «…the member does not exist. (os error 1387)») no.
+        let propio = msg.replace(&texto_origen, "");
         for (causa, palabra) in PALABRAS_DE_DISCO {
             prop_assert_eq!(
-                msg.contains(palabra),
+                propio.contains(palabra),
                 esperada == Some(*causa),
                 "{:?} en {:?}, causa {:?}",
                 palabra,
@@ -475,14 +478,30 @@ proptest! {
     }
 }
 
+/// El caso que falló en Windows: sin causa reconocida, el mensaje cita el texto
+/// del sistema, que puede traer palabras de otras causas; lo que agrega Shard no.
+#[test]
+fn citar_el_texto_del_sistema_no_cambia_la_causa() {
+    let texto = "A member could not be added because the member does not exist; \
+                 no space left, quota, too large, no permission, read-only";
+    let e = Error::io(PathBuf::from("x"), io::Error::other(texto));
+    assert_eq!(e.cause(), None);
+    let msg = e.to_string();
+    assert!(msg.contains(texto), "{msg}");
+    let propio = msg.replace(texto, "");
+    for (_, palabra) in PALABRAS_DE_DISCO {
+        assert!(!propio.contains(palabra), "{palabra:?} en {msg:?}");
+    }
+}
+
 /// Lo que dice el mensaje de cada causa de disco y no dicen los demás.
 const PALABRAS_DE_DISCO: &[(&str, &str)] = &[
-    ("disk_full", "no queda espacio"),
-    ("quota", "cuota"),
-    ("file_too_large", "demasiado grande"),
-    ("permission_denied", "no hay permiso"),
-    ("read_only", "solo lectura"),
-    ("not_found", "no existe"),
+    ("disk_full", "no space left"),
+    ("quota", "quota"),
+    ("file_too_large", "too large"),
+    ("permission_denied", "no permission"),
+    ("read_only", "read-only"),
+    ("not_found", "does not exist"),
 ];
 
 /// El respaldo por código del sistema, directo: con un `io::Error` real el
@@ -686,31 +705,31 @@ fn el_mensaje_de_red_corresponde_a_la_causa() {
             Fallo::Tls,
             "tls",
             "127.0.0.1",
-            &["conexión segura (TLS)", "proxy o cortafuegos"],
+            &["secure connection (TLS)", "proxy or firewall"],
         ),
         (
             Fallo::Rechazada,
             "connect",
             "127.0.0.1",
-            &["no se pudo conectar", "cortafuegos o el proxy", "--offline"],
+            &["could not connect", "firewall or proxy", "--offline"],
         ),
         (
             Fallo::Dns,
             "dns",
             HOST_INEXISTENTE,
-            &["(DNS)", "el DNS funciona", "--offline"],
+            &["(DNS)", "DNS", "--offline"],
         ),
         (
             Fallo::Timeout,
             "timeout",
             "127.0.0.1",
-            &["tardó demasiado", "vuelve a intentarlo", "--offline"],
+            &["took too long", "try again", "--offline"],
         ),
         (
             Fallo::Cortado,
             "interrupted",
             "127.0.0.1",
-            &["se cortó a medias", "vuelve a intentarlo"],
+            &["was cut off", "try again"],
         ),
     ];
     for (fallo, causa, host, palabras) in casos {

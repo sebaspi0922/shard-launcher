@@ -71,23 +71,23 @@ impl FixAction {
     /// Descripción corta para mostrar al usuario antes de aplicar el arreglo.
     pub fn describe(&self) -> String {
         match self {
-            FixAction::DisableMod { file_name } => format!("Desactivar el mod {file_name}"),
-            FixAction::SetMemory { mb } => format!("Asignar {mb} MB de memoria"),
-            FixAction::InstallJava { major } => format!("Instalar Java {major}"),
-            FixAction::RemoveJvmArg { arg } => format!("Quitar el argumento JVM {arg}"),
-            FixAction::ClearJvmArgs => "Vaciar los argumentos JVM personalizados".into(),
+            FixAction::DisableMod { file_name } => format!("Disable the mod {file_name}"),
+            FixAction::SetMemory { mb } => format!("Allocate {mb} MB of memory"),
+            FixAction::InstallJava { major } => format!("Install Java {major}"),
+            FixAction::RemoveJvmArg { arg } => format!("Remove the JVM argument {arg}"),
+            FixAction::ClearJvmArgs => "Clear the custom JVM arguments".into(),
             FixAction::DeleteInstanceFile { relative_path } => {
-                format!("Borrar {relative_path} (se regenera al iniciar)")
+                format!("Delete {relative_path} (regenerated on launch)")
             }
-            FixAction::ReinstallLoader => "Reinstalar el loader".into(),
-            FixAction::ClearWorldLocks => "Borrar los bloqueos de mundo (session.lock)".into(),
+            FixAction::ReinstallLoader => "Reinstall the loader".into(),
+            FixAction::ClearWorldLocks => "Delete the world locks (session.lock)".into(),
             FixAction::InstallDependency { mod_id } => {
-                format!("Instalar {mod_id} desde Modrinth")
+                format!("Install {mod_id} from Modrinth")
             }
-            FixAction::SelectResourcePack { file } => format!("Activar el resource pack {file}"),
-            FixAction::SetShaderPack { file } => format!("Elegir el shader {file}"),
+            FixAction::SelectResourcePack { file } => format!("Enable the resource pack {file}"),
+            FixAction::SetShaderPack { file } => format!("Select the shader {file}"),
             FixAction::UpdateMod { mod_id, file_name } => format!(
-                "Cambiar {} por una versión compatible de Modrinth",
+                "Replace {} with a compatible Modrinth version",
                 file_name.as_deref().unwrap_or(mod_id)
             ),
         }
@@ -118,7 +118,7 @@ fn allowed_instance_file(relative_path: &str) -> Result<Vec<String>> {
         Ok(comps)
     } else {
         Err(Error::InvalidPath(format!(
-            "Doctor no puede borrar {relative_path:?}: solo {} o rutas dentro de config/",
+            "Doctor cannot delete {relative_path:?}: only {} or paths inside config/",
             REGENERABLE_FILES.join(", ")
         )))
     }
@@ -136,15 +136,15 @@ async fn inside_game_dir(
 ) -> Result<std::path::PathBuf> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(Error::InvalidPath(format!(
-            "ruta insegura: {relative_path:?}"
+            "unsafe path: {relative_path:?}"
         )));
     };
     let canon = |p: std::path::PathBuf| async move {
         match tokio::fs::canonicalize(&p).await {
             Ok(c) => Ok(c),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err(Error::InvalidInput(format!("{relative_path} no existe")))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::InvalidInput(
+                format!("{relative_path} does not exist"),
+            )),
             Err(e) => Err(Error::io(&p, e)),
         }
     };
@@ -152,7 +152,7 @@ async fn inside_game_dir(
     let parent = canon(parent.to_path_buf()).await?;
     if !parent.starts_with(&root) {
         return Err(Error::InvalidPath(format!(
-            "Doctor no puede borrar {relative_path:?}: queda fuera de la instancia"
+            "Doctor cannot delete {relative_path:?}: it is outside the instance"
         )));
     }
     Ok(parent.join(name))
@@ -224,7 +224,7 @@ impl Core {
         };
         let msg = self.apply_fix_inner(&mut pre, instance_id, fix).await?;
         Ok(match (pre.created, pre.made.as_ref()) {
-            (true, Some(b)) => format!("{msg} Copia previa: {} (shard backup restore).", b.id),
+            (true, Some(b)) => format!("{msg} Previous backup: {} (shard backup restore).", b.id),
             _ => msg,
         })
     }
@@ -241,36 +241,38 @@ impl Core {
             FixAction::DisableMod { file_name } => {
                 let name = single_segment(file_name)?;
                 if name.to_ascii_lowercase().ends_with(".disabled") {
-                    return Err(Error::InvalidInput(format!("{name} ya está desactivado")));
+                    return Err(Error::InvalidInput(format!("{name} is already disabled")));
                 }
                 let from = game_dir.join("mods").join(name);
                 if !tokio::fs::try_exists(&from).await.unwrap_or(false) {
                     return Err(Error::InvalidInput(format!(
-                        "el mod {name} no existe en esta instancia"
+                        "mod {name} does not exist in this instance"
                     )));
                 }
                 let to = disabled_path(&from);
                 if tokio::fs::try_exists(&to).await.unwrap_or(false) {
-                    return Err(Error::InvalidInput(format!("ya existe {name}.disabled")));
+                    return Err(Error::InvalidInput(format!(
+                        "{name}.disabled already exists"
+                    )));
                 }
                 pre.before_touching().await?;
                 tokio::fs::rename(&from, &to)
                     .await
                     .map_err(|e| Error::io(&from, e))?;
                 Ok(format!(
-                    "Mod {name} desactivado; puedes reactivarlo quitando «.disabled»."
+                    "Mod {name} disabled; you can re-enable it by removing '.disabled'."
                 ))
             }
             FixAction::SetMemory { mb } => {
                 if *mb < MIN_MEMORY_MB {
                     return Err(Error::InvalidInput(format!(
-                        "la memoria mínima es {MIN_MEMORY_MB} MB"
+                        "the minimum memory is {MIN_MEMORY_MB} MB"
                     )));
                 }
                 let mb = *mb;
                 self.update_instance(instance_id, |i| i.java.memory_mb = Some(mb))
                     .await?;
-                Ok(format!("Memoria asignada a esta instancia: {mb} MB."))
+                Ok(format!("Memory allocated to this instance: {mb} MB."))
             }
             FixAction::RemoveJvmArg { arg } => {
                 let mut args = match &instance.java.jvm_args {
@@ -281,20 +283,20 @@ impl Core {
                 args.retain(|a| a != arg);
                 if args.len() == before {
                     return Err(Error::InvalidInput(format!(
-                        "el argumento {arg:?} no está en los argumentos JVM de esta instancia"
+                        "the argument {arg:?} is not in the JVM arguments of this instance"
                     )));
                 }
                 // Si venían de los ajustes globales, la instancia pasa a tener su propia lista.
                 self.update_instance(instance_id, |i| i.java.jvm_args = Some(args))
                     .await?;
                 Ok(format!(
-                    "Se quitó {arg:?} de los argumentos JVM de esta instancia."
+                    "Removed {arg:?} from the JVM arguments of this instance."
                 ))
             }
             FixAction::ClearJvmArgs => {
                 self.update_instance(instance_id, |i| i.java.jvm_args = Some(Vec::new()))
                     .await?;
-                Ok("Se vaciaron los argumentos JVM personalizados de esta instancia.".into())
+                Ok("Cleared the custom JVM arguments of this instance.".into())
             }
             FixAction::DeleteInstanceFile { relative_path } => {
                 let comps = allowed_instance_file(relative_path)?;
@@ -303,7 +305,9 @@ impl Core {
                 let meta = match tokio::fs::symlink_metadata(&path).await {
                     Ok(m) => m,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        return Err(Error::InvalidInput(format!("{relative_path} no existe")));
+                        return Err(Error::InvalidInput(format!(
+                            "{relative_path} does not exist"
+                        )));
                     }
                     Err(e) => return Err(Error::io(&path, e)),
                 };
@@ -315,7 +319,7 @@ impl Core {
                 }
                 .map_err(|e| Error::io(&path, e))?;
                 Ok(format!(
-                    "Se borró {relative_path}; el juego lo regenerará al iniciar."
+                    "Deleted {relative_path}; the game will regenerate it on launch."
                 ))
             }
             FixAction::ClearWorldLocks => {
@@ -325,7 +329,7 @@ impl Core {
                 let mut entries = match tokio::fs::read_dir(&saves).await {
                     Ok(e) => e,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        return Ok("No hay mundos; no había bloqueos que borrar.".into());
+                        return Ok("There are no worlds; no locks to delete.".into());
                     }
                     Err(e) => return Err(Error::io(&saves, e)),
                 };
@@ -348,14 +352,12 @@ impl Core {
                         Err(e) => return Err(Error::io(&lock, e)),
                     }
                 }
-                Ok(format!(
-                    "Se borraron {removed} archivo(s) de bloqueo de mundo."
-                ))
+                Ok(format!("Deleted {removed} world lock file(s)."))
             }
             FixAction::InstallJava { major } => {
                 let java = self.ensure_java(*major).await?;
                 Ok(format!(
-                    "Java {} lista en {}.",
+                    "Java {} ready at {}.",
                     java.major,
                     java.path.display()
                 ))
@@ -367,7 +369,7 @@ impl Core {
                     .unwrap_or(false)
                 {
                     return Err(Error::InvalidInput(format!(
-                        "no existe resourcepacks/{name}"
+                        "resourcepacks/{name} does not exist"
                     )));
                 }
                 let path = game_dir.join("options.txt");
@@ -406,7 +408,7 @@ impl Core {
                     crate::fsutil::write_atomic(&path, (lines.join("\n") + "\n").as_bytes())
                         .await?;
                 }
-                Ok(format!("Resource pack {name} activado en options.txt."))
+                Ok(format!("Resource pack {name} enabled in options.txt."))
             }
             FixAction::SetShaderPack { file } => {
                 let name = single_segment(file)?;
@@ -414,7 +416,9 @@ impl Core {
                     .await
                     .unwrap_or(false)
                 {
-                    return Err(Error::InvalidInput(format!("no existe shaderpacks/{name}")));
+                    return Err(Error::InvalidInput(format!(
+                        "shaderpacks/{name} does not exist"
+                    )));
                 }
                 let mut changed = Vec::new();
                 for rel in ["config/iris.properties", "optionsshaders.txt"] {
@@ -454,10 +458,13 @@ impl Core {
                 }
                 if changed.is_empty() {
                     return Err(Error::InvalidInput(
-                        "no hay configuración de shaders (config/iris.properties ni optionsshaders.txt)".into(),
+                        "there is no shader configuration (config/iris.properties or optionsshaders.txt)".into(),
                     ));
                 }
-                Ok(format!("Shader {name} elegido en {}.", changed.join(" y ")))
+                Ok(format!(
+                    "Shader {name} selected in {}.",
+                    changed.join(" and ")
+                ))
             }
             FixAction::InstallDependency { .. } | FixAction::UpdateMod { .. } => {
                 // Con el juego abierto no vale la pena ni consultar la red.
@@ -489,12 +496,12 @@ impl Core {
                 };
                 Ok(if removed {
                     format!(
-                        "Se borró la instalación del loader de «{}»; se reinstalará al lanzar. Mods, mundos y ajustes no se tocan.",
+                        "Deleted the loader installation of '{}'; it will be reinstalled on launch. Mods, worlds and settings are untouched.",
                         instance.name
                     )
                 } else {
                     format!(
-                        "No había instalación del loader que borrar para «{}»; se comprobará al lanzar.",
+                        "There was no loader installation to delete for '{}'; it will be checked on launch.",
                         instance.name
                     )
                 })

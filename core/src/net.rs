@@ -251,7 +251,7 @@ impl Http {
                 Ok(resp) => return Ok(resp),
                 Err(e) if !last && is_retryable_error(&e) => {
                     let wait = self.retry.delay(attempt);
-                    tracing::debug!(error = %e, ?wait, "reintento por error de red");
+                    tracing::debug!(error = %e, ?wait, "retrying after a network error");
                     tokio::time::sleep(wait).await;
                 }
                 Err(e) => return Err(e.into()),
@@ -316,7 +316,7 @@ impl Http {
             Err(e) => {
                 // Sin red: la copia vieja es mejor que nada.
                 if let Some((_, valor)) = cached {
-                    tracing::warn!(%url, error = %e, "uso la copia en caché");
+                    tracing::warn!(%url, error = %e, "using the cached copy");
                     return Ok(valor);
                 }
                 return Err(e);
@@ -339,7 +339,7 @@ impl Http {
                     && (status == 408 || status == 429 || status >= 500)
                     && let Some((_, valor)) = cached
                 {
-                    tracing::warn!(%url, error = %e, "uso la copia en caché");
+                    tracing::warn!(%url, error = %e, "using the cached copy");
                     return Ok(valor);
                 }
                 return Err(e);
@@ -374,7 +374,7 @@ impl Http {
             }
             .and_then(|()| write_json_std(&path, &entry));
             if let Err(e) = guardada {
-                tracing::warn!(url = %entry.url, error = %e, "no se pudo guardar en caché");
+                tracing::warn!(url = %entry.url, error = %e, "could not save to the cache");
             }
             escrituras.en_curso.fetch_sub(1, Ordering::SeqCst);
             escrituras.acabada.notify_waiters();
@@ -501,10 +501,12 @@ pub(crate) fn rechazo_de_redireccion(
     credenciales: bool,
 ) -> Option<String> {
     if previas.len().saturating_sub(1) >= MAX_REDIRECCIONES {
-        return Some(format!("más de {MAX_REDIRECCIONES} redirecciones seguidas"));
+        return Some(format!("more than {MAX_REDIRECCIONES} redirects in a row"));
     }
     if siguiente.scheme() != "https" && previas.iter().any(|u| u.scheme() == "https") {
-        return Some(format!("redirige de https a {siguiente}, que no es https"));
+        return Some(format!(
+            "redirects from https to {siguiente}, which is not https"
+        ));
     }
     let origen = previas.first()?;
     let host = siguiente
@@ -516,14 +518,14 @@ pub(crate) fn rechazo_de_redireccion(
             && origen.host_str() == siguiente.host_str()
             && origen.port_or_known_default() == siguiente.port_or_known_default();
         return (!mismo_origen)
-            .then(|| format!("redirige a {host}, y la petición lleva credenciales que no deben salir de su servidor"));
+            .then(|| format!("redirects to {host}, and the request carries credentials that must not leave their server"));
     }
     let conocido = origen
         .host_str()
         .is_some_and(|h| h.eq_ignore_ascii_case(&host))
         || es_host_de(&host, HOSTS_REDIRECCION)
         || extra.iter().any(|h| h.eq_ignore_ascii_case(&host));
-    (!conocido).then(|| format!("redirige a {host}, que no es un servidor conocido"))
+    (!conocido).then(|| format!("redirects to {host}, which is not a known server"))
 }
 
 /// Sigue las redirecciones que permite `rechazo_de_redireccion`; las demás
@@ -555,7 +557,7 @@ struct SinRed;
 
 impl reqwest::dns::Resolve for SinRed {
     fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        Box::pin(async { Err("sin red (--offline)".into()) })
+        Box::pin(async { Err("no network (--offline)".into()) })
     }
 }
 
@@ -601,7 +603,7 @@ fn header_string(resp: &Response, name: header::HeaderName) -> Option<String> {
 pub(crate) async fn leer_cuerpo(mut resp: Response) -> Result<Vec<u8>> {
     let demasiado = |resp: &Response| {
         Error::InvalidInput(format!(
-            "la respuesta de {} pasa de {} MiB; se descarta",
+            "the response from {} exceeds {} MiB; discarded",
             resp.url(),
             TOPE_CUERPO >> 20
         ))
@@ -730,7 +732,7 @@ mod tests {
         assert_eq!(err.cause(), Some("connect"), "{}", err.detail());
         assert!(
             err.to_string()
-                .starts_with("no se pudo conectar con 127.0.0.1"),
+                .starts_with("could not connect to 127.0.0.1"),
             "{err}"
         );
         // Linux: «Connection refused»; Windows: «…actively refused it».
@@ -756,7 +758,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.cause(), Some("timeout"), "{}", err.detail());
-        assert!(err.to_string().contains("tardó demasiado"), "{err}");
+        assert!(err.to_string().contains("took too long"), "{err}");
     }
 
     #[tokio::test]
@@ -780,8 +782,8 @@ mod tests {
             .into();
         assert_eq!(err.kind(), "network");
         assert_eq!(err.cause(), None, "{}", err.detail());
-        assert!(err.to_string().starts_with("error de red: "), "{err}");
-        assert!(!err.to_string().contains("se cortó"), "{err}");
+        assert!(err.to_string().starts_with("network error: "), "{err}");
+        assert!(!err.to_string().contains("was cut off"), "{err}");
     }
 
     #[tokio::test]
@@ -805,7 +807,7 @@ mod tests {
         let resp = http(dir.path()).send(|c| c.get(&url)).await.unwrap();
         let err: Error = resp.bytes().await.unwrap_err().into();
         assert_eq!(err.cause(), Some("interrupted"), "{}", err.detail());
-        assert!(err.to_string().contains("se cortó a medias"), "{err}");
+        assert!(err.to_string().contains("was cut off"), "{err}");
     }
 
     /// Resolver que nunca encuentra nada, como un DNS caído.
@@ -833,7 +835,7 @@ mod tests {
         assert_eq!(err.cause(), Some("dns"), "{}", err.detail());
         assert!(
             err.to_string()
-                .starts_with("no se pudo encontrar no-existe.test"),
+                .starts_with("could not resolve no-existe.test"),
             "{err}"
         );
         assert!(

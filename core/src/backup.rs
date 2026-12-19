@@ -297,12 +297,12 @@ impl Core {
     ) -> Result<BackupSettings> {
         if settings.interval_hours == Some(0) {
             return Err(Error::InvalidInput(
-                "el intervalo debe ser de al menos 1 hora".into(),
+                "the interval must be at least 1 hour".into(),
             ));
         }
         if settings.max_count == Some(0) {
             return Err(Error::InvalidInput(
-                "hay que conservar al menos 1 copia automática".into(),
+                "at least 1 automatic backup must be kept".into(),
             ));
         }
         let instance = self
@@ -342,7 +342,7 @@ impl Core {
             .restore_backup_without_safety_copy(&instance.id, backup_id, mode)
             .await?;
         report.notes.push(format!(
-            "el estado anterior quedó guardado en el backup {}",
+            "the previous state was saved in backup {}",
             safety.id
         ));
         Ok(report)
@@ -377,7 +377,7 @@ impl Core {
                 // valen sobre otro Minecraft. `backup_game` ya los comprobó antes de extraer.
                 if let Some(g) = &game {
                     report.notes.push(format!(
-                        "se restauran la versión de Minecraft y el loader del backup: {} {:?}",
+                        "restoring the Minecraft version and loader from the backup: {} {:?}",
                         g.mc, g.loader
                     ));
                 }
@@ -426,7 +426,7 @@ impl Core {
         match self.validate_game(&game).await {
             Ok(()) => Ok(Some(game)),
             Err(Error::InvalidInput(e)) => Err(Error::InvalidInput(format!(
-                "la versión guardada en el backup ({} {:?}) ya no es válida: {e}; no se restaura nada",
+                "the version saved in the backup ({} {:?}) is no longer valid: {e}; nothing was restored",
                 game.mc, game.loader
             ))),
             Err(e) => Err(e),
@@ -451,7 +451,7 @@ impl Core {
         let instances = match self.list_instances().await {
             Ok(list) => list,
             Err(e) => {
-                tracing::warn!(error = %e, "planificador de backups: no se pudo listar");
+                tracing::warn!(error = %e, "backup scheduler: could not list");
                 return out;
             }
         };
@@ -509,10 +509,10 @@ impl Core {
                 for (id, result) in core.run_backup_scheduler_once().await {
                     match result {
                         Ok(entry) => {
-                            tracing::info!(instance = %id, backup = %entry.id, "backup automático")
+                            tracing::info!(instance = %id, backup = %entry.id, "automatic backup")
                         }
                         Err(e) => {
-                            tracing::warn!(instance = %id, error = %e, "backup automático fallido")
+                            tracing::warn!(instance = %id, error = %e, "automatic backup failed")
                         }
                     }
                 }
@@ -532,7 +532,7 @@ impl Core {
             Err(Error::Json { .. }) => {
                 // Índice corrupto: se aparta y se reconstruye desde los zip.
                 let aside = dir.join(format!("backups.json.corrupto-{}", now_secs()));
-                tracing::warn!(path = %index_path.display(), "backups.json ilegible; se aparta");
+                tracing::warn!(path = %index_path.display(), "unreadable backups.json; set aside");
                 let _ = tokio::fs::rename(&index_path, &aside).await;
                 Vec::new()
             }
@@ -617,7 +617,7 @@ impl Core {
 }
 
 fn no_backup(id: &str) -> Error {
-    Error::InvalidInput(format!("no existe el backup {id}"))
+    Error::InvalidInput(format!("backup {id} does not exist"))
 }
 
 fn backup_zip(dir: &Path, backup_id: &str) -> Result<PathBuf> {
@@ -696,7 +696,7 @@ async fn apply_retention(
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => {
-                tracing::warn!(error = %e, path = %path.display(), "no se pudo borrar un backup antiguo");
+                tracing::warn!(error = %e, path = %path.display(), "could not delete an old backup");
             }
         }
     }
@@ -709,7 +709,7 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T> {
     tokio::task::spawn_blocking(f)
         .await
-        .map_err(|e| Error::io(path, io::Error::other(format!("tarea interrumpida: {e}"))))?
+        .map_err(|e| Error::io(path, io::Error::other(format!("task interrupted: {e}"))))?
 }
 
 fn zip_error(path: &Path, e: zip::result::ZipError) -> Error {
@@ -891,7 +891,7 @@ fn omitted_by_backup(
     visited: &mut HashSet<PathBuf>,
 ) -> bool {
     let Some(name) = name.to_str() else {
-        tracing::warn!(path = %path.display(), "nombre no UTF-8: se omite del backup");
+        tracing::warn!(path = %path.display(), "non-UTF-8 name: left out of the backup");
         return true;
     };
     if (top_level && EXCLUDED_TOP_LEVEL.contains(&name)) || name.ends_with(".tmp") {
@@ -911,13 +911,13 @@ fn omitted_by_backup(
             return true;
         }
         if root.starts_with(&target) || !visited.insert(target) {
-            tracing::warn!(path = %path.display(), "enlace repetido o en bucle: se omite del backup");
+            tracing::warn!(path = %path.display(), "repeated or looping link: left out of the backup");
             return true;
         }
         false
     } else if tmeta.is_file() {
         if !target.starts_with(root) {
-            tracing::warn!(path = %path.display(), "enlace a un archivo fuera de game/: se omite del backup");
+            tracing::warn!(path = %path.display(), "link to a file outside game/: left out of the backup");
             return true;
         }
         false
@@ -1043,7 +1043,7 @@ impl RestoreJob {
                 .map_err(|e| zip_error(&self.archive, e))?;
             let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
                 return Err(Error::InvalidInput(format!(
-                    "el backup contiene una ruta insegura ({:?}); no se restaura",
+                    "the backup contains an unsafe path ({:?}); not restored",
                     String::from_utf8_lossy(entry.name_raw())
                 )));
             };
@@ -1133,7 +1133,7 @@ impl RestoreJob {
         if self.mode == RestoreMode::WorldsOnly && !extracted.matched {
             let _ = fs::remove_dir_all(&staging);
             return Err(Error::InvalidInput(
-                "el backup no contiene mundos (saves/)".into(),
+                "the backup contains no worlds (saves/)".into(),
             ));
         }
 
@@ -1168,10 +1168,10 @@ impl RestoreJob {
             let failed = bring_back_omitted(old, &target, &self.game_dir, &omitted);
             if !failed.is_empty() {
                 notes.extend(failed);
-                notes.push(format!("la copia previa se conserva en {}", old.display()));
+                notes.push(format!("the previous copy is kept at {}", old.display()));
             } else if let Err(e) = fs::remove_dir_all(old) {
                 notes.push(format!(
-                    "no se pudo borrar la copia previa {}: {e}",
+                    "could not delete the previous copy {}: {e}",
                     old.display()
                 ));
             }
@@ -1184,7 +1184,7 @@ impl RestoreJob {
             Some(Ok(java)) => Some(java),
             Some(Err(e)) => {
                 notes.push(format!(
-                    "no se pudieron leer los ajustes de Java del backup: {e}; se conservan los actuales"
+                    "could not read the Java settings from the backup: {e}; keeping the current ones"
                 ));
                 None
             }
@@ -1194,20 +1194,20 @@ impl RestoreJob {
             (BackupLayout::Current, RestoreMode::Full) => {
                 if java.is_some() {
                     notes.push(
-                        "se restauran los ajustes de Java del backup; el resto de ajustes de la instancia se conserva"
+                        "restoring the Java settings from the backup; the rest of the instance settings are kept"
                             .into(),
                     );
                 }
                 if !content_restored {
-                    notes.push("el backup no incluye content.json: se conserva el actual".into());
+                    notes.push("the backup has no content.json: keeping the current one".into());
                 }
             }
             (BackupLayout::LegacyRoxy, RestoreMode::Full) => notes.push(
-                "backup heredado de Roxy: no se aplican instance.json, .modrinth_sources.json ni registros de lanzamiento"
+                "legacy Roxy backup: instance.json, .modrinth_sources.json and launch records are not applied"
                     .into(),
             ),
             (_, RestoreMode::WorldsOnly) => {
-                notes.push("solo se restauró saves/; el resto de la instancia no cambia".into());
+                notes.push("only saves/ was restored; the rest of the instance is unchanged".into());
             }
         }
         Ok((
@@ -1265,7 +1265,7 @@ fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
             }),
         Ok(_) => {
             failed.push(format!(
-                "{} ya venía en el backup: se queda el del backup",
+                "{} was already in the backup: keeping the backup's",
                 dst.display()
             ));
             Ok(())
@@ -1273,7 +1273,7 @@ fn bring_back(src: &Path, dst: &Path, failed: &mut Vec<String>) {
     };
     if let Err(e) = moved {
         failed.push(format!(
-            "no se pudo devolver {} a su sitio: {e}",
+            "could not move {} back into place: {e}",
             dst.display()
         ));
     }
@@ -1364,7 +1364,7 @@ fn extract_filtered(
         let mut entry = zip.by_index(i).map_err(|e| zip_error(archive, e))?;
         let Some(rel) = entry.enclosed_name().filter(|r| is_plain_relative(r)) else {
             return Err(Error::InvalidInput(
-                "el backup contiene una ruta insegura; no se restaura".into(),
+                "the backup contains an unsafe path; not restored".into(),
             ));
         };
         let rel = path_to_slash(&rel);
@@ -1384,7 +1384,7 @@ fn extract_filtered(
             continue;
         }
         if entry.is_symlink() {
-            tracing::warn!(entry = %rel, "enlace simbólico del backup omitido");
+            tracing::warn!(entry = %rel, "symbolic link in the backup skipped");
             continue;
         }
         let target = dest.join(rest);
@@ -1820,7 +1820,7 @@ mod tests {
         assert_eq!(inst.game, vieja);
         assert!(gamedir.join("mods/viejo.jar").exists());
         assert!(
-            rep.notes.iter().any(|n| n.contains("versión de Minecraft")),
+            rep.notes.iter().any(|n| n.contains("Minecraft version")),
             "el informe debe decir que volvió la versión: {:?}",
             rep.notes
         );
@@ -1886,7 +1886,7 @@ mod tests {
         assert!(
             !rep.notes
                 .iter()
-                .any(|n| n.contains("versión") || n.contains("loader")),
+                .any(|n| n.contains("version") || n.contains("loader")),
             "notas: {:?}",
             rep.notes
         );
@@ -1973,7 +1973,7 @@ mod tests {
             assert!(
                 !r.notes
                     .iter()
-                    .any(|n| n.contains("se restauran la versión")),
+                    .any(|n| n.contains("restoring the Minecraft version")),
                 "{:?}",
                 r.notes
             );
@@ -2063,7 +2063,7 @@ mod tests {
                 .restore_backup(&id, "backup-5", mode)
                 .await
                 .unwrap_err();
-            assert!(err.to_string().contains("insegura"), "{err}");
+            assert!(err.to_string().contains("unsafe"), "{err}");
         }
         assert_eq!(
             fs::read_to_string(game.join("intacto.txt")).unwrap(),

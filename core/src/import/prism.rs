@@ -75,7 +75,7 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
     let meta = fs::metadata(path).map_err(|e| Error::io(path, e))?;
     if !meta.is_dir() {
         return Err(Error::InvalidPath(format!(
-            "{} no es una carpeta",
+            "{} is not a folder",
             path.display()
         )));
     }
@@ -110,12 +110,12 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
         if dir.join("instance.cfg").is_file() {
             instances.push(read_instance(&dir, &name));
         } else {
-            warnings.push(format!("{name}: sin instance.cfg; se omite"));
+            warnings.push(format!("{name}: no instance.cfg; skipped"));
         }
     }
     if instances.is_empty() {
         return Err(Error::InvalidInput(format!(
-            "{} no es una instancia ni una raíz de Prism/MultiMC (sin instance.cfg ni instances/)",
+            "{} is neither an instance nor a Prism/MultiMC root (no instance.cfg or instances/)",
             path.display()
         )));
     }
@@ -166,7 +166,7 @@ fn read_instance(dir: &Path, folder: &str) -> PrismInstanceInfo {
 
     match read_capped(&dir.join("instance.cfg"), MAX_META_BYTES) {
         Ok(bytes) => apply_cfg(&mut info, &parse_ini(&String::from_utf8_lossy(&bytes))),
-        Err(e) => info.unusable_reason = Some(format!("instance.cfg ilegible: {e}")),
+        Err(e) => info.unusable_reason = Some(format!("unreadable instance.cfg: {e}")),
     }
 
     match read_capped(&dir.join("mmc-pack.json"), MAX_META_BYTES) {
@@ -174,22 +174,23 @@ fn read_instance(dir: &Path, folder: &str) -> PrismInstanceInfo {
             Ok(pack) => match game_from_components(&pack.components) {
                 Some(game) => info.game = Some(game),
                 None => {
-                    info.unusable_reason
-                        .get_or_insert_with(|| "mmc-pack.json sin componente net.minecraft".into());
+                    info.unusable_reason.get_or_insert_with(|| {
+                        "mmc-pack.json has no net.minecraft component".into()
+                    });
                 }
             },
             Err(e) => {
                 info.unusable_reason
-                    .get_or_insert_with(|| format!("mmc-pack.json no es válido: {e}"));
+                    .get_or_insert_with(|| format!("invalid mmc-pack.json: {e}"));
             }
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             info.unusable_reason
-                .get_or_insert_with(|| "falta mmc-pack.json".into());
+                .get_or_insert_with(|| "mmc-pack.json is missing".into());
         }
         Err(e) => {
             info.unusable_reason
-                .get_or_insert_with(|| format!("mmc-pack.json ilegible: {e}"));
+                .get_or_insert_with(|| format!("unreadable mmc-pack.json: {e}"));
         }
     }
 
@@ -422,7 +423,7 @@ impl Core {
             id: String::new(),
             name: info.name.clone(),
             game: info.game.clone().ok_or_else(|| {
-                Error::InvalidInput(format!("{}: sin versión de Minecraft", info.folder))
+                Error::InvalidInput(format!("{}: no Minecraft version", info.folder))
             })?,
             created_at: now_secs(),
             last_played: info.last_played,
@@ -482,7 +483,7 @@ fn plan(
     {
         let available: Vec<_> = info.instances.iter().map(|i| i.name.as_str()).collect();
         return Err(Error::InvalidInput(format!(
-            "no hay una instancia {missing:?} en {} (disponibles: {})",
+            "no instance {missing:?} in {} (available: {})",
             source.display(),
             available.join(", ")
         )));
@@ -520,7 +521,7 @@ fn plan(
             && let Some(id) = existing.get(&original_id)
         {
             planned.new_id = id.clone();
-            planned.skipped_reason = Some(format!("ya importada como {id} (usa --force)"));
+            planned.skipped_reason = Some(format!("already imported as {id} (use --force)"));
         }
         if planned.skipped_reason.is_some() {
             report.instances.push(planned);
@@ -533,7 +534,7 @@ fn plan(
                 .add_dir(dir, Path::new(""), &mut report.warnings)
                 .map_err(|e| Error::io(dir, e))?,
             None => report.warnings.push(format!(
-                "{}: no tiene carpeta .minecraft; se crea vacía",
+                "{}: has no .minecraft folder; created empty",
                 inst.folder
             )),
         }

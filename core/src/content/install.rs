@@ -223,7 +223,7 @@ async fn quitar_puestas_a_mano(game_dir: &Path, plan: &mut Plan) {
         plan.skipped.push(SkippedItem {
             project_id: p.project.id,
             project_name: Some(p.project.title),
-            reason: format!("ya está en mods/ como {copia}"),
+            reason: format!("already in mods/ as {copia}"),
         });
     }
 }
@@ -236,7 +236,7 @@ fn validate_filename(name: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::InvalidPath(format!(
-            "tipo de archivo no admitido: {name:?}"
+            "unsupported file type: {name:?}"
         )))
     }
 }
@@ -265,20 +265,20 @@ async fn check_update(
         .latest
         .primary_file()
         .cloned()
-        .ok_or_else(|| Error::InvalidInput("la versión nueva no tiene archivos".into()))?;
+        .ok_or_else(|| Error::InvalidInput("the new version has no files".into()))?;
     validate_filename(&new_file.filename)?;
     // Sin hash no hay con qué comprobar lo que se baje, y el informe no tiene
     // dónde avisar: se rechaza (Modrinth siempre lo da).
     if new_file.sha1.is_none() {
         return Err(Error::InvalidInput(format!(
-            "no se puede actualizar {}: la versión nueva no trae hash; no se pudo verificar",
+            "cannot update {}: the new version has no hash; could not verify",
             update.file
         )));
     }
     content
         .check_origin(update.latest.source, &new_file.url)
         .map_err(|motivo| {
-            Error::InvalidInput(format!("no se puede actualizar {}: {motivo}", update.file))
+            Error::InvalidInput(format!("cannot update {}: {motivo}", update.file))
         })?;
 
     let old_disk = disk_path(game_dir, update.kind, &update.file, update.enabled)?;
@@ -308,7 +308,7 @@ async fn check_update(
             || existing_off(update.kind, &new_active).is_some())
     {
         return Err(Error::InvalidInput(format!(
-            "no se puede actualizar: ya existe {}",
+            "cannot update: {} already exists",
             new_active.display()
         )));
     }
@@ -388,7 +388,7 @@ async fn check_dest(
             return Ok(DestState::Identical { disabled });
         }
         return Err(Error::InvalidInput(format!(
-            "ya existe {} y no es el mismo archivo; quítalo o muévelo antes (`shard content remove`)",
+            "{} already exists and is a different file; remove or move it first (`shard content remove`)",
             path.display()
         )));
     }
@@ -475,11 +475,11 @@ impl Content {
         dry_run: bool,
     ) -> Result<InstallOutcome> {
         if projects.is_empty() {
-            return Err(Error::InvalidInput("indica al menos un proyecto".into()));
+            return Err(Error::InvalidInput("give at least one project".into()));
         }
         if version.is_some() && projects.len() > 1 {
             return Err(Error::InvalidInput(
-                "--version solo vale con un proyecto".into(),
+                "--version only works with a single project".into(),
             ));
         }
         let inst = self.core.find_instance(instance).await?;
@@ -508,7 +508,7 @@ impl Content {
         for p in &plan.planned {
             if !dests.insert(p.dest.clone()) {
                 return Err(Error::InvalidInput(format!(
-                    "dos proyectos instalarían el mismo archivo: {}",
+                    "two projects would install the same file: {}",
                     p.entry_file
                 )));
             }
@@ -528,7 +528,7 @@ impl Content {
         for p in &plan.planned {
             if p.file.sha1.is_none() {
                 plan.warnings.push(format!(
-                    "{}: la API no da el hash; no se pudo verificar",
+                    "{}: the API gives no hash; could not verify",
                     p.file.filename
                 ));
             }
@@ -646,15 +646,15 @@ impl Content {
             plan.skipped.push(SkippedItem {
                 project_id: project.id,
                 project_name: Some(project.title),
-                reason: "ya se instala en esta operación".into(),
+                reason: "already being installed in this operation".into(),
             });
             return Ok(());
         }
         if installed_on_disk(game_dir, index, source.as_str(), &project.id).await {
             let reason = if root {
-                "ya instalado; para cambiar de versión usa las actualizaciones"
+                "already installed; to change version use the updates"
             } else {
-                "ya instalado"
+                "already installed"
             };
             plan.skipped.push(SkippedItem {
                 project_id: project.id,
@@ -667,14 +667,14 @@ impl Content {
         let Some(kind) = project.kind else {
             return plan.soft(
                 root,
-                format!("«{}» es de un tipo que no se gestiona", project.title),
+                format!("'{}' is of a type Shard does not manage", project.title),
             );
         };
         if kind == ContentKind::Modpack {
             return plan.soft(
                 root,
                 format!(
-                    "«{}» es un modpack: instálalo con `shard modpack install`",
+                    "'{}' is a modpack: install it with `shard modpack install`",
                     project.title
                 ),
             );
@@ -687,7 +687,7 @@ impl Content {
                     return plan.soft(
                         root,
                         format!(
-                            "«{}» es un datapack: indica el mundo (--world)",
+                            "'{}' is a datapack: give the world (--world)",
                             project.title
                         ),
                     );
@@ -696,7 +696,7 @@ impl Content {
                     single_segment(w)?;
                     if !game_dir.join("saves").join(w).is_dir() {
                         return plan
-                            .soft(root, format!("no existe el mundo «{w}» en la instancia"));
+                            .soft(root, format!("world '{w}' does not exist in the instance"));
                     }
                     Some(w)
                 }
@@ -713,7 +713,7 @@ impl Content {
             return plan.soft(
                 root,
                 format!(
-                    "la instancia usa el loader «{}», que no admite mods de {}",
+                    "the instance uses loader '{}', which does not accept {} mods",
                     l.as_str(),
                     source.as_str()
                 ),
@@ -734,7 +734,7 @@ impl Content {
             Some(v) => {
                 if v.project_id != project.id {
                     return Err(Error::InvalidInput(format!(
-                        "la versión {} no es de «{}»",
+                        "version {} does not belong to '{}'",
                         v.id, project.title
                     )));
                 }
@@ -742,7 +742,7 @@ impl Content {
                     Some(v)
                 } else if root {
                     plan.warnings.push(format!(
-                        "la versión {} de «{}» no declara compatibilidad con Minecraft {mc}",
+                        "version {} of '{}' does not declare compatibility with Minecraft {mc}",
                         v.version_number, project.title
                     ));
                     Some(v)
@@ -760,12 +760,12 @@ impl Content {
                     Some(v) => v,
                     None => {
                         let loader_txt = loader
-                            .map(|l| format!(" y {}", l.as_str()))
+                            .map(|l| format!(" and {}", l.as_str()))
                             .unwrap_or_default();
                         return plan.soft(
                             root,
                             format!(
-                                "«{}» no tiene versión para Minecraft {mc}{loader_txt}",
+                                "'{}' has no version for Minecraft {mc}{loader_txt}",
                                 project.title
                             ),
                         );
@@ -775,15 +775,15 @@ impl Content {
         };
 
         let Some(file) = version.primary_file().cloned() else {
-            return plan.soft(root, format!("«{}» no tiene archivos", project.title));
+            return plan.soft(root, format!("'{}' has no files", project.title));
         };
         if let Err(e) = validate_filename(&file.filename) {
-            return plan.soft(root, format!("«{}»: {e}", project.title));
+            return plan.soft(root, format!("'{}': {e}", project.title));
         }
         if let Err(motivo) = self.check_origin(source, &file.url) {
             return plan.soft(
                 root,
-                format!("«{}»: no se descarga, {motivo}", project.title),
+                format!("'{}': not downloaded, {motivo}", project.title),
             );
         }
         let entry_file = match target_world {
@@ -794,7 +794,7 @@ impl Content {
         let state = check_dest(kind, &dest, file.sha1.as_deref()).await?;
         if file.fallback_url {
             plan.warnings.push(format!(
-                "{}: el autor no da URL de descarga; se usa la del CDN, que puede fallar",
+                "{}: the author gives no download URL; using the CDN one, which may fail",
                 file.filename
             ));
         }
@@ -810,7 +810,7 @@ impl Content {
             }
             if work.depth >= MAX_DEPTH {
                 plan.warnings.push(format!(
-                    "dependencia de «{}» omitida: supera {MAX_DEPTH} niveles",
+                    "dependency of '{}' skipped: exceeds {MAX_DEPTH} levels",
                     project.title
                 ));
                 continue;

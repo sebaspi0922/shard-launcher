@@ -76,7 +76,7 @@ pub async fn versions(core: &Core, flavor: Flavor, mc: &str) -> Result<Vec<Loade
     let url = format!("{}/versions/loader/{}", flavor.base(), urlencode(mc));
     let entries: Vec<Entry> = core.http().get_json_cached(&url, LIST_TTL).await?;
     if entries.is_empty() {
-        return Err(Error::VersionNotFound(format!("{mc} con {flavor:?}")));
+        return Err(Error::VersionNotFound(format!("{mc} with {flavor:?}")));
     }
     Ok(entries
         .into_iter()
@@ -98,7 +98,7 @@ pub async fn latest_stable(core: &Core, flavor: Flavor, mc: &str) -> Result<Stri
         .find(|v| v.stable)
         .or(list.first())
         .map(|v| v.version.clone())
-        .ok_or_else(|| Error::VersionNotFound(format!("{mc} con {flavor:?}")))
+        .ok_or_else(|| Error::VersionNotFound(format!("{mc} with {flavor:?}")))
 }
 
 /// Descarga el perfil si no está y devuelve su id.
@@ -126,17 +126,17 @@ pub async fn install_profile(
         || resp.status() == reqwest::StatusCode::BAD_REQUEST
     {
         return Err(Error::VersionNotFound(format!(
-            "{flavor:?} {loader} para {mc}"
+            "{flavor:?} {loader} for {mc}"
         )));
     }
     let bytes = crate::net::leer_cuerpo(check_status(resp)?).await?;
     // El perfil se guarda bajo el id que trae su JSON: si no es el pedido, pisaría
     // otra versión instalada (vanilla, Forge…), así que se rechaza antes de escribir.
     let info: crate::meta::VersionInfo =
-        serde_json::from_slice(&bytes).map_err(|e| Error::json("JSON de versión", e))?;
+        serde_json::from_slice(&bytes).map_err(|e| Error::json("version JSON", e))?;
     if info.id != id {
         return Err(Error::InvalidInput(format!(
-            "el perfil de {flavor:?} trae el id {:?} y se esperaba {id:?}",
+            "the {flavor:?} profile has id {:?} but {id:?} was expected",
             info.id
         )));
     }
@@ -152,7 +152,7 @@ fn urlencode(s: &str) -> String {
 /// versión sin guion (sin `-beta.N`) siempre es estable.
 #[cfg(any(test, fuzzing))]
 pub(crate) fn para_fuzz(bytes: &[u8]) {
-    let Some(entries) = crate::json_red::leer::<Vec<Entry>>(bytes, "versiones de Fabric") else {
+    let Some(entries) = crate::json_red::leer::<Vec<Entry>>(bytes, "Fabric versions") else {
         return;
     };
     for e in entries {

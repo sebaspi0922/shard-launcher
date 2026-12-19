@@ -1540,7 +1540,7 @@ async fn limpia_los_bloqueos_de_mundo() {
         core.apply_fix(&inst.id, &FixAction::ClearWorldLocks)
             .await
             .unwrap()
-            .contains("No hay mundos")
+            .contains("There are no worlds")
     );
     write(&game.join("saves/uno/session.lock"), "x");
     write(&game.join("saves/uno/level.dat"), "x");
@@ -1591,7 +1591,7 @@ async fn instalar_java_y_reinstalar_loader() {
         .apply_fix(&inst.id, &FixAction::ReinstallLoader)
         .await
         .unwrap();
-    assert!(msg.contains("Se borró"));
+    assert!(msg.contains("Deleted"));
     assert!(!vdir.exists());
 
     assert_eq!(

@@ -27,31 +27,33 @@ ficha del juego (la misma que `--detach`: `game_id`, `instance_id`, `pid`,
 
 `launch [<inst>] --edition java|bedrock|horizon`: sin instancia abre la de esa
 edición jugada más recientemente (`last_played`; si ninguna se jugó, la creada
-más recientemente). Sin ninguna, `instance_not_found` (3) con «No hay instancias
-de <edición>. Crea una con `shard instance create <nombre> --edition <edición>`.».
+más recientemente). Sin ninguna, `instance_not_found` (3) con «No <edition> instances.
+Create one with `shard instance create <name> --edition <edition>`.».
 Con instancia y una edición que no es la suya, `invalid_input`.
 
 ## Errores
 
 ```json
 {"error": "ambiguous_instance", "exit_code": 4,
- "message": "«mi pack» es ambiguo: puede ser mi-pack-2, mi-pack; usa el id",
- "detail": "«mi pack» es ambiguo: puede ser mi-pack-2, mi-pack; usa el id",
+ "message": "'mi pack' is ambiguous: it could be mi-pack-2, mi-pack; use the id",
+ "detail": "'mi pack' is ambiguous: it could be mi-pack-2, mi-pack; use the id",
  "candidates": ["mi-pack-2", "mi-pack"]}
 ```
 
 ```json
 {"error": "network", "cause": "no_ca_certs", "exit_code": 5,
- "message": "no se pudieron cargar los certificados del sistema, así que no se puede usar HTTPS: instala el paquete ca-certificates (o indica un archivo con SSL_CERT_FILE)",
+ "message": "could not load the system certificates, so HTTPS is unavailable: install the ca-certificates package (or point SSL_CERT_FILE at a certificate file)",
  "detail": "builder error: unexpected error: No CA certificates were loaded from the system"}
 ```
 
 - `error` es estable (`lcore::Error::kind`); decide con él, no con `message`.
+- `message` y `detail` van en inglés (los lee una máquina; la UI traduce por
+  `error` y `cause`). Cambian de redacción sin aviso.
 - `cause` afina `error` cuando se reconoce el motivo (tabla de abajo); si no
   se reconoce, no aparece. También es estable.
 - `detail` es la cadena técnica completa (con lo que dijo la biblioteca de
   red, en inglés). Sirve para informes, no para decidir. En texto sale con
-  `-v` como una línea `detalle: …` tras `error: …`.
+  `-v` como una línea `detail: …` tras `error: …`.
 - `candidates` solo aparece en `ambiguous_instance`.
 - `existing` solo aparece en `instance_id_case_conflict`: el nombre que ya
   está en `instances/` (casi siempre una carpeta, con instancia o sin ella) y
@@ -206,7 +208,7 @@ Una descarga que no se pudo verificar (hoy, una librería cuyo Maven responde
 pero la CLI lo dice siempre, con `--json` o sin él, en **stderr**, según
 ocurre:
 
-- Sin `--json`, una línea de texto: `aviso: <url>: Maven no publica su SHA-1; no se pudo verificar`.
+- Sin `--json`, una línea de texto: `warning: <url>: Maven does not publish its SHA-1; could not verify`.
 - Con `--json`, el evento del núcleo en una línea (stdout sigue llevando solo
   el resultado):
 
@@ -254,7 +256,7 @@ un proyecto.
   ],
   "skipped": [
     {"project_id": "P7dR8mSH", "project_name": "Fabric API",
-     "reason": "ya instalado; para cambiar de versión usa las actualizaciones"}
+     "reason": "already installed; to change version use the updates"}
   ],
   "warnings": []
 }
@@ -586,7 +588,7 @@ toca. Sin ninguna cuenta en el motor, salen los packs y no los mundos.
 {"installed": [{"kind": "behavior_pack", "uuid": "11111111-1111-4111-8111-111111111111",
                 "name": "Lógica", "version": "1.0.0", "folder": "Lógica_11111111",
                 "file": "behavior_packs/Lógica_11111111"}],
- "skipped": [{"name": "Texturas", "reason": "Ya está instalado (versión 1.2.3)."}],
+ "skipped": [{"name": "Texturas", "reason": "Already installed (version 1.2.3)."}],
  "activated": ["behavior_packs/Lógica_11111111"],
  "world": "minecraftWorlds/Ab12Cd34Ef56"}
 ```

@@ -235,7 +235,7 @@ fn previa_del(informe: &lcore::backup::RestoreReport) -> String {
     informe
         .notes
         .iter()
-        .find_map(|n| n.strip_prefix("el estado anterior quedó guardado en el backup "))
+        .find_map(|n| n.strip_prefix("the previous state was saved in backup "))
         .unwrap_or_else(|| panic!("sin nota de copia previa: {:?}", informe.notes))
         .to_owned()
 }

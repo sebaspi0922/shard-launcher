@@ -238,7 +238,7 @@ impl Content {
                         result.offline = true;
                         result
                             .warnings
-                            .push(format!("no se pudo consultar Modrinth: {e}"));
+                            .push(format!("could not query Modrinth: {e}"));
                     }
                 }
                 if use_cf && !result.offline {
@@ -253,7 +253,7 @@ impl Content {
                     if let Err(e) = self.ask_curseforge(&missing, &mut cache, now).await {
                         result
                             .warnings
-                            .push(format!("no se pudo consultar CurseForge: {e}"));
+                            .push(format!("could not query CurseForge: {e}"));
                     }
                 }
             }
@@ -309,7 +309,7 @@ impl Content {
         let names: HashMap<String, String> = match self.modrinth.projects(&ids).await {
             Ok(p) => p.into_iter().map(|p| (p.id, p.title)).collect(),
             Err(e) => {
-                tracing::debug!(error = %e, "sin nombres de proyecto de Modrinth");
+                tracing::debug!(error = %e, "no Modrinth project names");
                 HashMap::new()
             }
         };

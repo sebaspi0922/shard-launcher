@@ -84,7 +84,7 @@ impl EngineId {
         Self::parse(s).ok_or_else(|| {
             let ids: Vec<_> = ENGINES.iter().map(|e| e.as_str()).collect();
             Error::InvalidInput(format!(
-                "motor de Bedrock desconocido: «{s}» (son {})",
+                "unknown Bedrock engine: '{s}' (valid: {})",
                 ids.join(", ")
             ))
         })
@@ -171,8 +171,8 @@ impl std::fmt::Display for EngineId {
 pub const STORE_PRODUCT_ID: &str = "9NBLGGH2JHXJ";
 
 /// Aviso fijo de la vía Android.
-pub const ANDROID_WARNING: &str = "Va atrasada respecto a la versión actual: puede que no entres a \
-                                   Realms ni a servidores actualizados.";
+pub const ANDROID_WARNING: &str = "This build lags behind the current version: you may not be able to join \
+                                   Realms or up-to-date servers.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -282,7 +282,7 @@ pub enum Handoff {
 impl std::fmt::Display for Handoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Handoff::Uri(u) => f.write_str(&u.join(" o ")),
+            Handoff::Uri(u) => f.write_str(&u.join(" or ")),
             Handoff::Bundle(b) => write!(f, "open -b {b}"),
             Handoff::App(p) => write!(f, "{}", p.display()),
             Handoff::Program(p, args) => {
@@ -298,11 +298,11 @@ pub fn engine_of(game: &GameVersion) -> Result<EngineId> {
     match (game.loader, game.loader_version.as_deref()) {
         (LoaderKind::Bedrock, Some(e)) => EngineId::parse_or_err(e),
         (LoaderKind::Bedrock, None) => Err(Error::InvalidInput(
-            "una instancia Bedrock necesita el motor: usa `shard instance create <nombre> --bedrock <motor>`"
+            "a Bedrock instance needs an engine: use `shard instance create <name> --bedrock <engine>`"
                 .into(),
         )),
         (other, _) => Err(Error::InvalidInput(format!(
-            "no es una instancia Bedrock (es {})",
+            "not a Bedrock instance (it is {})",
             other.as_str()
         ))),
     }
@@ -315,12 +315,12 @@ pub fn check_game(game: &GameVersion) -> Result<()> {
     let mc = game.mc.as_str();
     if mc.trim().is_empty() {
         return Err(Error::InvalidInput(
-            "falta la versión de Bedrock (`latest` = la que tenga el motor)".into(),
+            "the Bedrock version is missing (`latest` = whatever the engine has)".into(),
         ));
     }
     if mc != LATEST && mc != PREVIEW && !engine.chooses_version() {
         return Err(Error::InvalidInput(format!(
-            "{engine} no deja elegir la versión desde Shard: usa `{LATEST}` o `{PREVIEW}`"
+            "{engine} does not let Shard pick the version: use `{LATEST}` or `{PREVIEW}`"
         )));
     }
     Ok(())
@@ -346,7 +346,7 @@ pub fn version_warning(engine: EngineId, detected: Option<&str>) -> Option<Strin
     let found = detected?;
     let (a, b) = (series(tested)?, series(found)?);
     (a != b).then(|| {
-        format!("Shard se probó con {engine} {tested} y tienes la {found}: si algo no abre, avisa.")
+        format!("Shard was tested with {engine} {tested} and you have {found}: if something does not open, report it.")
     })
 }
 
@@ -421,7 +421,7 @@ impl Core {
         let host = self.bedrock_host();
         if !engine.available_on(host.os) {
             return Err(Error::InvalidInput(format!(
-                "{engine} no funciona en este sistema"
+                "{engine} does not work on this system"
             )));
         }
         match engine {
@@ -435,7 +435,7 @@ impl Core {
             }
             other => {
                 return Err(Error::InvalidInput(format!(
-                    "Shard no instala {other}: {}",
+                    "Shard does not install {other}: {}",
                     match other.install_hint() {
                         InstallHint::Store { uri } => uri,
                         InstallHint::Page { url } | InstallHint::Verified { url } => url,
@@ -444,7 +444,9 @@ impl Core {
             }
         }
         host::detect(engine, &host).await.ok_or_else(|| {
-            Error::InvalidInput(format!("{engine} se instaló pero no contesta a --version"))
+            Error::InvalidInput(format!(
+                "{engine} was installed but does not answer --version"
+            ))
         })
     }
 
@@ -458,7 +460,7 @@ impl Core {
             crate::net::leer_texto(crate::net::check_status(resp)?).await?
         };
         let item = blockintosh::newest(&appcast).ok_or_else(|| {
-            Error::VersionNotFound("Blockintosh: el appcast no tiene ninguna versión".into())
+            Error::VersionNotFound("Blockintosh: the appcast has no versions".into())
         })?;
         let task_id = crate::install::next_task_id();
         let tarea = TaskGuard::new(&self.inner.events, task_id);
@@ -506,7 +508,7 @@ impl Core {
         let release: bol::Release = self.http().get_json(release_url).await?;
         let (appimage, sums) = bol::pick(&release).ok_or_else(|| {
             Error::VersionNotFound(format!(
-                "BedrockOnLinux {} sin AppImage o sin SHA256SUMS",
+                "BedrockOnLinux {} has no AppImage or no SHA256SUMS",
                 release.tag_name
             ))
         })?;
@@ -519,7 +521,7 @@ impl Core {
         };
         let sha256 =
             bol::sum_of(&sums_text, &appimage.name).ok_or_else(|| Error::SignatureInvalid {
-                what: format!("{} (no está en {})", appimage.name, sums.name),
+                what: format!("{} (not listed in {})", appimage.name, sums.name),
             })?;
         let dest = host.data.join(bol::APPIMAGE);
         let task_id = crate::install::next_task_id();
@@ -603,17 +605,19 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
 async fn installed(engine: EngineId, host: &Host) -> Result<Detected> {
     if !engine.available_on(host.os) {
         return Err(Error::InvalidInput(format!(
-            "{engine} no funciona en este sistema"
+            "{engine} does not work on this system"
         )));
     }
     host::detect(engine, host).await.ok_or_else(|| {
         Error::InvalidInput(format!(
-            "{engine} no está instalado ({})",
+            "{engine} is not installed ({})",
             match host::install_hint(engine, host) {
-                InstallHint::Verified { .. } =>
-                    format!("instálalo con `shard bedrock install {}`", engine.as_str()),
-                InstallHint::Store { uri } => format!("instálalo desde la Microsoft Store: {uri}"),
-                InstallHint::Page { url } => format!("cómo instalarlo: {url}"),
+                InstallHint::Verified { .. } => format!(
+                    "install it with `shard bedrock install {}`",
+                    engine.as_str()
+                ),
+                InstallHint::Store { uri } => format!("install it from the Microsoft Store: {uri}"),
+                InstallHint::Page { url } => format!("how to install it: {url}"),
             }
         ))
     })

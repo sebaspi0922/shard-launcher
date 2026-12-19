@@ -31,7 +31,7 @@ impl Core {
     pub async fn set_curseforge_key(&self, key: &str) -> Result<()> {
         let key = key.trim();
         if key.is_empty() {
-            return Err(Error::InvalidInput("la clave no puede estar vacía".into()));
+            return Err(Error::InvalidInput("the key cannot be empty".into()));
         }
         self.secret_set(key_service(), KEY_USER.into(), key.into())
             .await
@@ -172,7 +172,7 @@ impl CurseForge {
             .into_iter()
             .next()
             .map(RawMod::into_hit)
-            .ok_or_else(|| Error::InvalidInput(format!("no existe el proyecto {project:?}")))
+            .ok_or_else(|| Error::InvalidInput(format!("project {project:?} does not exist")))
     }
 
     /// `POST /mods` (información de varios proyectos).
@@ -290,7 +290,7 @@ struct RawFingerprintFile {
 /// sin los bytes de espacio en blanco (tab, salto de línea, retorno y espacio).
 pub fn fingerprint(data: &[u8]) -> u32 {
     let mut r = std::io::Cursor::new(data);
-    fingerprint_reader(&mut r).expect("leer de memoria no falla")
+    fingerprint_reader(&mut r).expect("reading from memory cannot fail")
 }
 
 /// [`fingerprint`] leyendo en trozos: dos pasadas (el largo sin espacios va
@@ -574,33 +574,33 @@ pub(crate) fn para_fuzz(bytes: &[u8]) {
         let dependencias = f.dependencies.len();
         let v = f.into_version();
         comprobar_version(&v, 1, dependencias);
-        let archivo = v.primary_file().expect("un archivo");
+        let archivo = v.primary_file().expect("one file");
         assert_eq!(archivo.fallback_url, sin_url);
-        acotado(&archivo.url, bytes, "URL de CurseForge");
+        acotado(&archivo.url, bytes, "CurseForge URL");
         if sin_url && let Ok(u) = url::Url::parse(&archivo.url) {
             assert_eq!(u.host_str(), Some("edge.forgecdn.net"), "{:?}", archivo.url);
         }
     }
 
-    if let Some(r) = leer::<RawList<RawMod>>(bytes, "mods de CurseForge") {
+    if let Some(r) = leer::<RawList<RawMod>>(bytes, "CurseForge mods") {
         assert!(
             r.data
                 .into_iter()
                 .all(|m| m.into_hit().icon_url.as_deref() != Some(""))
         );
     }
-    if let Some(r) = leer::<RawOne<RawMod>>(bytes, "mod de CurseForge") {
+    if let Some(r) = leer::<RawOne<RawMod>>(bytes, "CurseForge mod") {
         assert!(r.data.into_hit().icon_url.as_deref() != Some(""));
     }
-    if let Some(r) = leer::<RawList<RawFile>>(bytes, "archivos de CurseForge") {
+    if let Some(r) = leer::<RawList<RawFile>>(bytes, "CurseForge files") {
         for f in r.data {
             version(f, bytes);
         }
     }
-    if let Some(r) = leer::<RawOne<RawFile>>(bytes, "archivo de CurseForge") {
+    if let Some(r) = leer::<RawOne<RawFile>>(bytes, "CurseForge file") {
         version(r.data, bytes);
     }
-    if let Some(r) = leer::<RawOne<RawFingerprints>>(bytes, "huellas de CurseForge") {
+    if let Some(r) = leer::<RawOne<RawFingerprints>>(bytes, "CurseForge fingerprints") {
         for m in r.data.exact_matches {
             version(m.file.file, bytes);
         }

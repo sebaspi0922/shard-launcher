@@ -130,7 +130,7 @@ pub async fn versions(host: &Host, d: &Detected) -> Result<Vec<GameBuild>> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = host.output(&program, &args).await.ok_or_else(|| {
         Error::InvalidInput(
-            "BedrockOnLinux no pudo listar las versiones (¿sin red? prueba `bedrock-on-linux versions`)"
+            "BedrockOnLinux could not list the versions (no network? try `bedrock-on-linux versions`)"
                 .into(),
         )
     })?;

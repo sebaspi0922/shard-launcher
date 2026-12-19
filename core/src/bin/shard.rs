@@ -32,18 +32,18 @@ use serde::Serialize;
 mod mcp;
 
 #[derive(Parser)]
-#[command(name = "shard", version, about = "Shard: launcher de Minecraft (CLI)")]
+#[command(name = "shard", version, about = "Shard: Minecraft launcher (CLI)")]
 struct Cli {
-    /// Directorio de datos (por defecto, el del SO o SHARD_DATA_DIR).
+    /// Data directory (defaults to the OS one or SHARD_DATA_DIR).
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
-    /// No usar la red: solo lo que haya en caché.
+    /// Do not use the network: only what is in the cache.
     #[arg(long, global = true)]
     offline: bool,
-    /// Salida en JSON.
+    /// JSON output.
     #[arg(long, global = true)]
     json: bool,
-    /// Más detalle en el log (-v, -vv).
+    /// More log detail (-v, -vv).
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     verbose: u8,
     #[command(subcommand)]
@@ -52,120 +52,119 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Muestra los directorios en uso.
+    /// Show the directories in use.
     Paths,
-    /// Ajustes globales.
+    /// Global settings.
     #[command(subcommand)]
     Settings(SettingsCmd),
-    /// Cuentas de Microsoft y offline.
+    /// Microsoft and offline accounts.
     #[command(subcommand)]
     Account(AccountCmd),
-    /// Skin de la cuenta (activa o --account).
+    /// Skin of the account (active one or --account).
     #[command(subcommand)]
     Skin(SkinCmd),
-    /// Capa de la cuenta (activa o --account).
+    /// Cape of the account (active one or --account).
     #[command(subcommand)]
     Cape(CapeCmd),
-    /// Versiones de Minecraft.
+    /// Minecraft versions.
     #[command(subcommand)]
     Version(VersionCmd),
-    /// Versiones de los loaders.
+    /// Loader versions.
     #[command(subcommand)]
     Loader(LoaderCmd),
-    /// Instancias.
+    /// Instances.
     #[command(subcommand)]
     Instance(InstanceCmd),
-    /// Lanza una instancia y muestra su log hasta que se cierre.
+    /// Launch an instance and show its log until it closes.
     Launch(LaunchArgs),
-    /// Java instalada y gestionada.
+    /// Installed and managed Java.
     #[command(subcommand)]
     Java(JavaCmd),
-    /// Importa desde otros launchers.
+    /// Import from other launchers.
     #[command(subcommand)]
     Import(ImportCmd),
-    /// Copias de seguridad de una instancia.
+    /// Backups of an instance.
     #[command(subcommand)]
     Backup(BackupCmd),
-    /// Mundos de una instancia.
+    /// Worlds of an instance.
     #[command(subcommand)]
     World(WorldCmd),
-    /// Datapacks de un mundo.
+    /// Datapacks of a world.
     #[command(subcommand)]
     Datapack(DatapackCmd),
-    /// Capturas de pantalla de una instancia.
+    /// Screenshots of an instance.
     #[command(subcommand)]
     Screenshot(ScreenshotCmd),
-    /// Mods, resource packs, shaders y datapacks (Modrinth y CurseForge).
+    /// Mods, resource packs, shaders and datapacks (Modrinth and CurseForge).
     #[command(subcommand)]
     Content(ContentCmd),
-    /// Modpacks de Modrinth (.mrpack) y CurseForge (zip).
+    /// Modpacks from Modrinth (.mrpack) and CurseForge (zip).
     #[command(subcommand)]
     Modpack(ModpackCmd),
-    /// Servidores de acceso rápido.
+    /// Quick-access servers.
     #[command(subcommand)]
     Servers(ServersCmd),
-    /// Muestra el final del log de la última partida o el último crash report.
+    /// Show the end of the log of the last game or the latest crash report.
     Logs {
-        /// Id, nombre o prefijo de id de la instancia.
+        /// Id, name or id prefix of the instance.
         instance: String,
-        /// Líneas del final que se muestran (0 = todo el archivo, hasta 4 MiB).
+        /// Lines from the end to show (0 = the whole file, up to 4 MiB).
         #[arg(long, default_value_t = 200)]
         tail: usize,
-        /// El crash report más reciente en vez de `latest.log`.
+        /// The most recent crash report instead of `latest.log`.
         #[arg(long)]
         crash: bool,
     },
-    /// Diagnostica una instancia (crash reports, logs, mods, memoria).
+    /// Diagnose an instance (crash reports, logs, mods, memory).
     Doctor {
-        /// Id, nombre o prefijo de id de la instancia.
+        /// Id, name or id prefix of the instance.
         instance: String,
-        /// Aplica el arreglo del diagnóstico con ese id.
+        /// Apply the fix of the diagnosis with that id.
         #[arg(long, value_name = "ID")]
         fix: Option<String>,
-        /// Identifica por hash mods, resource packs y shaders (Modrinth y, con
-        /// clave, CurseForge). Sin red usa la caché.
+        /// Identify mods, resource packs and shaders by hash (Modrinth and, with a key,
+        /// CurseForge). Offline it uses the cache.
         #[arg(long, conflicts_with = "fix")]
         identify: bool,
-        /// Busca el mod culpable lanzando el juego con la mitad de los mods
-        /// hasta aislarlo. Restaura mods y ajustes al terminar.
+        /// Find the culprit mod by launching the game with half of the mods until it is isolated.
+        /// Restores mods and settings when done.
         #[arg(long, conflicts_with_all = ["fix", "identify"])]
         bisect: bool,
-        /// «Identificar y arreglar»: identifica, diagnostica y aplica todos los
-        /// arreglos con un backup previo (deshacer con --undo).
+        /// "Identify and fix": identify, diagnose and apply all the fixes after a backup (undo with
+        /// --undo).
         #[arg(long, conflicts_with_all = ["fix", "identify", "bisect", "undo"])]
         auto: bool,
-        /// Con --auto, solo muestra lo que haría.
+        /// With --auto, only show what it would do.
         #[arg(long, requires = "auto")]
         dry_run: bool,
-        /// Deshace el último --auto (restaura su backup).
+        /// Undo the last --auto (restores its backup).
         #[arg(long, conflicts_with_all = ["fix", "identify", "bisect"])]
         undo: bool,
-        /// Segundos máximos por prueba de la bisección.
+        /// Maximum seconds per bisection test.
         #[arg(long, default_value_t = 240, requires = "bisect")]
         timeout: u64,
     },
-    /// Servidor MCP por stdio para agentes (herramientas sobre el núcleo y la
-    /// skill como recurso).
+    /// MCP server over stdio for agents (tools over the core and the skill as a resource).
     Mcp,
-    /// Skill `shard` para agentes (Claude Code, Codex…).
+    /// The `shard` skill for agents (Claude Code, Codex...).
     #[command(subcommand)]
     Skill(SkillCmd),
-    /// Horizon, el cliente de Minecraft en Rust: builds e instancias (docs/horizon.md).
+    /// Horizon, the Minecraft client in Rust: builds and instances (docs/horizon.md).
     #[command(subcommand)]
     Horizon(HorizonCmd),
-    /// Minecraft Bedrock: motores externos que lo abren (docs/bedrock.md).
+    /// Minecraft Bedrock: external engines that open it (docs/bedrock.md).
     #[command(subcommand)]
     Bedrock(BedrockCmd),
-    /// Motores de Bedrock y Horizon en una sola lista: estado e instalación.
+    /// Bedrock and Horizon engines in a single list: status and installation.
     #[command(subcommand)]
     Engines(EnginesCmd),
-    /// Busca una versión nueva de la app en el manifiesto de releases.
+    /// Check the release manifest for a new version of the app.
     Update {
-        /// Versión con la que comparar (por defecto, la del núcleo). Una menor
-        /// que la del núcleo no cuenta: nunca se ofrece ni instala una bajada.
+        /// Version to compare against (defaults to the core's). One lower than the core's does not
+        /// count: a downgrade is never offered or installed.
         #[arg(long)]
         current: Option<String>,
-        /// Con un AppImage (variable `APPIMAGE`), la descarga, verifica e instala.
+        /// With an AppImage (variable `APPIMAGE`), download, verify and install it.
         #[arg(long)]
         install: bool,
     },
@@ -173,33 +172,33 @@ enum Command {
 
 #[derive(Subcommand)]
 enum SkillCmd {
-    /// Copia la skill a `<destino>/shard/SKILL.md` (si cambió, la anterior queda en `SKILL.md.bak`).
+    /// Copy the skill to `<target>/shard/SKILL.md` (if it changed, the previous one is kept as
+    /// `SKILL.md.bak`).
     Install {
-        /// `claude` (~/.claude/skills), `codex` (~/.codex/skills) o la carpeta
-        /// de skills que se quiera.
+        /// `claude` (~/.claude/skills), `codex` (~/.codex/skills) or any skills folder.
         #[arg(default_value = "claude")]
         dest: String,
     },
-    /// Imprime la skill.
+    /// Print the skill.
     Show,
 }
 
-/// La skill que se instala (skills/shard/SKILL.md del repo).
+/// The skill that gets installed (skills/shard/SKILL.md in the repo).
 const SKILL_MD: &str = include_str!("../../../skills/shard/SKILL.md");
 
 #[derive(Subcommand)]
 enum ContentCmd {
-    /// Busca proyectos.
+    /// Search for projects.
     Search {
         text: String,
-        /// Tipo de contenido.
+        /// Content type.
         #[arg(long = "type", value_enum, default_value = "mod")]
         kind: TypeArg,
         #[arg(long)]
         mc: Option<String>,
         #[arg(long)]
         loader: Option<String>,
-        /// Toma la versión de Minecraft y el loader de esta instancia.
+        /// Take the Minecraft version and the loader from this instance.
         #[arg(long)]
         instance: Option<String>,
         #[arg(long, value_enum, default_value = "modrinth")]
@@ -211,7 +210,7 @@ enum ContentCmd {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
-    /// Versiones compatibles de un proyecto.
+    /// Compatible versions of a project.
     Versions {
         project: String,
         #[arg(long)]
@@ -223,77 +222,77 @@ enum ContentCmd {
         #[arg(long, value_enum, default_value = "modrinth")]
         source: SourceArg,
     },
-    /// Instala uno o varios proyectos y sus dependencias obligatorias. Lo que
-    /// ya está instalado se omite, así que repetir la orden no cambia nada.
+    /// Install one or more projects and their required dependencies. Anything already installed is
+    /// skipped, so repeating the command changes nothing.
     Install {
         instance: String,
         #[arg(required = true, num_args = 1..)]
         projects: Vec<String>,
-        /// Id de versión concreta (por defecto, la más nueva compatible; solo con un proyecto).
+        /// A specific version id (defaults to the newest compatible; only with one project).
         #[arg(long)]
         version: Option<String>,
-        /// Muestra qué se instalaría sin descargar ni escribir nada.
+        /// Show what would be installed without downloading or writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Mundo destino (obligatorio para datapacks).
+        /// Target world (required for datapacks).
         #[arg(long)]
         world: Option<String>,
         #[arg(long, value_enum, default_value = "modrinth")]
         source: SourceArg,
     },
-    /// Instala un archivo local. En Java y Horizon, un `.zip` o `.hshader`; en Bedrock, un
-    /// `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` o `.zip` (cierra el juego antes).
+    /// Install a local file. On Java and Horizon, a `.zip` or `.hshader`; on Bedrock, a `.mcpack`,
+    /// `.mcaddon`, `.mcworld`, `.mctemplate` or `.zip` (close the game first).
     Import {
         instance: String,
         file: PathBuf,
-        /// Bedrock: mundo (carpeta o nombre) donde dejar activos los packs.
+        /// Bedrock: world (folder or name) in which to leave the packs enabled.
         #[arg(long)]
         world: Option<String>,
     },
-    /// Contenido de la instancia (disco + procedencia). En Bedrock, packs, mundos y plantillas.
+    /// Content of the instance (disk + provenance). On Bedrock, packs, worlds and templates.
     List { instance: String },
-    /// Activa un archivo. En Bedrock, un pack en un mundo (`--world`; cierra el juego antes).
+    /// Enable a file. On Bedrock, a pack in a world (`--world`; close the game first).
     Enable {
         instance: String,
         file: String,
-        /// Bedrock: mundo (carpeta o nombre).
+        /// Bedrock: world (folder or name).
         #[arg(long)]
         world: Option<String>,
     },
-    /// Desactiva un archivo (`.disabled`). En Bedrock, un pack en un mundo (`--world`; cierra el
-    /// juego antes).
+    /// Disable a file (`.disabled`). On Bedrock, a pack in a world (`--world`; close the game
+    /// first).
     Disable {
         instance: String,
         file: String,
-        /// Bedrock: mundo (carpeta o nombre).
+        /// Bedrock: world (folder or name).
         #[arg(long)]
         world: Option<String>,
     },
-    /// Borra un archivo. En Bedrock, un pack o una plantilla (los mundos se borran desde el
-    /// juego; cierra el juego antes).
+    /// Delete a file. On Bedrock, a pack or a template (worlds are deleted from the game; close the
+    /// game first).
     Remove { instance: String, file: String },
-    /// Busca actualizaciones en Modrinth. Con --apply hace antes un backup de
-    /// la instancia y luego las instala.
+    /// Look for updates on Modrinth. With --apply it first makes a backup of the instance and then
+    /// installs them.
     Updates {
         instance: String,
         #[arg(long)]
         apply: bool,
-        /// Con --apply: muestra qué se actualizaría sin backup ni cambios.
+        /// With --apply: show what would be updated without a backup or changes.
         #[arg(long, requires = "apply")]
         dry_run: bool,
     },
-    /// Reconoce por SHA-1 los archivos de origen desconocido.
+    /// Recognise by SHA-1 the files of unknown origin.
     Identify { instance: String },
 }
 
 #[derive(Subcommand)]
 enum ModpackCmd {
-    /// Instala un .mrpack o un zip de CurseForge (ruta o URL) en una instancia nueva.
+    /// Install a .mrpack or a CurseForge zip (path or URL) into a new instance.
     Install {
         source: String,
         #[arg(long)]
         name: Option<String>,
-        /// Lee el modpack y muestra qué instalaría, sin crear la instancia.
+        /// Read the modpack and show what it would install, without creating the instance.
         #[arg(long)]
         dry_run: bool,
     },
@@ -358,95 +357,95 @@ impl From<SortArg> for SortOrder {
 
 #[derive(Subcommand)]
 enum JavaCmd {
-    /// Java gestionada, elegida a mano y del sistema.
+    /// Managed, hand-picked and system Java.
     List,
-    /// Busca una Java para esa versión mayor.
+    /// Find a Java for that major version.
     Find { major: u32 },
-    /// Instala un JRE de Adoptium en el directorio de datos.
+    /// Install an Adoptium JRE in the data directory.
     Install { major: u32 },
 }
 
 #[derive(Subcommand)]
 enum ServersCmd {
-    /// Lista los servidores guardados.
+    /// List the saved servers.
     List,
-    /// Añade un servidor (host o host:puerto).
+    /// Add a server (host or host:port).
     Add {
         address: String,
-        /// Nombre; por defecto, la dirección.
+        /// Name; defaults to the address.
         #[arg(long)]
         name: Option<String>,
-        /// Instancia con la que se entra (id, nombre o prefijo de id).
+        /// Instance to join with (id, name or id prefix).
         #[arg(long)]
         instance: Option<String>,
     },
-    /// Quita un servidor (id, prefijo de id o nombre).
+    /// Remove a server (id, id prefix or name).
     Remove { server: String },
-    /// Mueve un servidor a una posición (empieza en 0).
+    /// Move a server to a position (starts at 0).
     Move { server: String, index: usize },
-    /// Consulta el estado de una dirección o, sin dirección, de toda la lista.
+    /// Query the status of an address or, with no address, of the whole list.
     Ping { address: Option<String> },
-    /// Añade los servidores de servers.dat de una instancia.
+    /// Add the servers from the servers.dat of an instance.
     Import { instance: String },
 }
 
 #[derive(Subcommand)]
 enum ImportCmd {
-    /// Importa un directorio .minecraft del launcher oficial como instancia (copia).
+    /// Import a .minecraft directory of the official launcher as an instance (copy).
     DotMinecraft {
-        /// Carpeta .minecraft (por defecto, la del sistema).
+        /// .minecraft folder (defaults to the system one).
         path: Option<PathBuf>,
-        /// Nombre de la instancia (por defecto, «Minecraft <versión>»).
+        /// Name of the instance (defaults to "Minecraft <version>").
         #[arg(long)]
         name: Option<String>,
-        /// Versión instalada, perfil o versión de Minecraft (por defecto, la del último perfil usado).
+        /// Installed version, profile or Minecraft version (defaults to the last used profile).
         #[arg(long, value_name = "ID")]
         version: Option<String>,
-        /// Fuerza el loader (vanilla, fabric, quilt, forge, neoforge).
+        /// Force the loader (vanilla, fabric, quilt, forge, neoforge).
         #[arg(long)]
         loader: Option<String>,
-        /// Qué copiar, separado por comas: saves, mods, config, resourcepacks,
-        /// shaderpacks, screenshots, options, servers (por defecto, todo).
-        #[arg(long, value_delimiter = ',', value_name = "LISTA")]
+        /// What to copy, comma-separated: saves, mods, config, resourcepacks, shaderpacks,
+        /// screenshots, options, servers (defaults to everything).
+        #[arg(long, value_delimiter = ',', value_name = "LIST")]
         sections: Vec<String>,
-        /// Muestra qué se importaría sin escribir nada.
+        /// Show what would be imported without writing anything.
         #[arg(long)]
         dry_run: bool,
     },
-    /// Importa instancias de Prism Launcher o MultiMC (una carpeta de instancia o la raíz).
+    /// Import instances from Prism Launcher or MultiMC (an instance folder or the root).
     Prism {
         path: PathBuf,
-        /// Solo esta instancia (nombre o carpeta); se puede repetir.
-        #[arg(long, value_name = "NOMBRE")]
+        /// Only this instance (name or folder); can be repeated.
+        #[arg(long, value_name = "NAME")]
         instance: Vec<String>,
-        /// Muestra qué se importaría sin escribir nada.
+        /// Show what would be imported without writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Reimporta instancias ya importadas (con id nuevo).
+        /// Re-import instances that were already imported (with a new id).
         #[arg(long)]
         force: bool,
     },
-    /// Importa instancias y contenido desde Roxy Launcher (solo lectura sobre el origen).
+    /// Import instances and content from Roxy Launcher (read-only on the source).
     Roxy {
-        /// Raíz de datos de Roxy (por defecto ~/.local/share/.roxy).
+        /// Roxy data root (defaults to ~/.local/share/.roxy).
         #[arg(long)]
         source: Option<PathBuf>,
-        /// Muestra qué se importaría sin escribir nada.
+        /// Show what would be imported without writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Incluye las instancias de la papelera de Roxy.
+        /// Include the instances in the Roxy trash.
         #[arg(long)]
         include_trash: bool,
-        /// No importa los backups.
+        /// Do not import the backups.
         #[arg(long)]
         skip_backups: bool,
-        /// No copia logs/ ni crash-reports/.
+        /// Do not copy logs/ or crash-reports/.
         #[arg(long)]
         skip_logs: bool,
-        /// Reimporta instancias ya importadas (con id nuevo).
+        /// Re-import instances that were already imported (with a new id).
         #[arg(long)]
         force: bool,
-        /// No importa librerías, assets, jars ni Java (se descargarán de nuevo).
+        /// Do not import libraries, assets, jars or Java (they will be downloaded again).
         #[arg(long)]
         no_link: bool,
     },
@@ -454,19 +453,19 @@ enum ImportCmd {
 
 #[derive(Subcommand)]
 enum BackupCmd {
-    /// Crea un backup ahora (el juego debe estar cerrado).
+    /// Create a backup now (the game must be closed).
     Create {
         instance: String,
         #[arg(long)]
         label: Option<String>,
-        /// Lo fija: nunca se borra solo.
+        /// Pin it: it is never deleted automatically.
         #[arg(long)]
         pin: bool,
     },
     List {
         instance: String,
     },
-    /// Restaura un backup (sustituye game/, o solo saves/ con --worlds-only).
+    /// Restore a backup (replaces game/, or only saves/ with --worlds-only).
     Restore {
         instance: String,
         backup_id: String,
@@ -477,7 +476,7 @@ enum BackupCmd {
         instance: String,
         backup_id: String,
     },
-    /// Fija un backup para que la poda automática no lo borre.
+    /// Pin a backup so the automatic pruning does not delete it.
     Pin {
         instance: String,
         backup_id: String,
@@ -486,21 +485,21 @@ enum BackupCmd {
         instance: String,
         backup_id: String,
     },
-    /// Configura los backups automáticos de la instancia.
+    /// Configure the automatic backups of the instance.
     Auto {
         instance: String,
         #[arg(long, conflicts_with = "disable")]
         enable: bool,
         #[arg(long)]
         disable: bool,
-        /// Horas entre copias (24 si no se fija).
+        /// Hours between backups (24 if unset).
         #[arg(long)]
         interval_hours: Option<u32>,
-        /// Copias automáticas que se conservan (5 si no se fija).
+        /// Automatic backups to keep (5 if unset).
         #[arg(long)]
         max: Option<u32>,
     },
-    /// Una pasada del planificador: crea los backups automáticos que toquen.
+    /// One pass of the scheduler: create the automatic backups that are due.
     RunScheduler,
 }
 
@@ -509,13 +508,13 @@ enum WorldCmd {
     List {
         instance: String,
     },
-    /// Cambia el nombre que se ve en el juego (la carpeta no se renombra).
+    /// Change the name shown in the game (the folder is not renamed).
     Rename {
         instance: String,
         folder: String,
         name: String,
     },
-    /// Cambia ajustes del mundo (con el juego cerrado).
+    /// Change world settings (with the game closed).
     Set {
         instance: String,
         folder: String,
@@ -526,15 +525,15 @@ enum WorldCmd {
         /// true | false
         #[arg(long)]
         hardcore: Option<String>,
-        /// true | false (permitir comandos)
+        /// true | false (allow commands)
         #[arg(long)]
         cheats: Option<String>,
     },
-    /// Borra el mundo para siempre.
+    /// Delete the world permanently.
     Delete {
         instance: String,
         folder: String,
-        /// Confirma el borrado definitivo.
+        /// Confirm the permanent deletion.
         #[arg(long)]
         yes: bool,
     },
@@ -581,23 +580,23 @@ enum DatapackCmd {
 
 #[derive(Subcommand)]
 enum ScreenshotCmd {
-    /// Capturas de la instancia, las más nuevas primero.
+    /// Screenshots of the instance, newest first.
     List { instance: String },
 }
 
 #[derive(Subcommand)]
 enum VersionCmd {
-    /// Lista las versiones (solo releases salvo --snapshots o --all).
+    /// List the versions (only releases unless --snapshots or --all).
     List {
         #[arg(long)]
         snapshots: bool,
         #[arg(long)]
         all: bool,
     },
-    /// Descarga una versión (con su loader si es un perfil instalado).
+    /// Download a version (with its loader if it is an installed profile).
     Install {
         id: String,
-        /// Comprueba el hash de todos los archivos.
+        /// Check the hash of every file.
         #[arg(long)]
         verify: bool,
     },
@@ -605,34 +604,34 @@ enum VersionCmd {
 
 #[derive(Subcommand)]
 enum HorizonCmd {
-    /// Builds instaladas.
+    /// Installed builds.
     Builds,
-    /// Descarga una build (`latest` o un tag) y comprueba su firma.
+    /// Download a build (`latest` or a tag) and verify its signature.
     Install {
         #[arg(default_value = "latest")]
         build: String,
         #[arg(long)]
         dry_run: bool,
     },
-    /// Importa una build local (carpeta, .tar.gz o .zip). Sin firma comprobada.
+    /// Import a local build (folder, .tar.gz or .zip). Signature not verified.
     Import {
         path: PathBuf,
-        /// Etiqueta de la build (por defecto, el nombre de la carpeta).
+        /// Tag of the build (defaults to the folder name).
         #[arg(long)]
         tag: Option<String>,
         #[arg(long)]
         dry_run: bool,
     },
-    /// Crea una instancia Horizon; descarga la build si no está.
+    /// Create a Horizon instance; download the build if it is missing.
     Create {
         name: String,
-        /// `latest` o el tag de una build.
+        /// `latest` or the tag of a build.
         #[arg(long, default_value = "latest")]
         build: String,
         #[arg(long)]
         dry_run: bool,
     },
-    /// Prepara los recursos de la build de una instancia (cuenta Microsoft).
+    /// Prepare the resources of the build of an instance (Microsoft account).
     Prepare {
         instance: String,
         #[arg(long)]
@@ -640,7 +639,7 @@ enum HorizonCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Pasa la instancia a la build más reciente; la anterior se conserva.
+    /// Move the instance to the newest build; the previous one is kept.
     Update {
         instance: String,
         #[arg(long)]
@@ -650,16 +649,16 @@ enum HorizonCmd {
 
 #[derive(Subcommand)]
 enum EnginesCmd {
-    /// Motores y builds de cada edición y si están instalados.
+    /// Engines and builds of each edition and whether they are installed.
     Status {
-        /// Solo `bedrock` u `horizon`.
+        /// Only `bedrock` or `horizon`.
         #[arg(long)]
         edition: Option<String>,
     },
-    /// Descarga y comprueba un motor: `bedrock_on_linux`, `blockintosh` o `horizon`.
+    /// Download and verify an engine: `bedrock_on_linux`, `blockintosh` or `horizon`.
     Install {
         engine: String,
-        /// Solo Horizon: `latest` (por defecto) o el tag de una build.
+        /// Horizon only: `latest` (default) or the tag of a build.
         #[arg(long)]
         build: Option<String>,
         #[arg(long)]
@@ -669,83 +668,84 @@ enum EnginesCmd {
 
 #[derive(Subcommand)]
 enum BedrockCmd {
-    /// Motores de Bedrock: cuáles sirven en este sistema y cuáles están instalados.
+    /// Bedrock engines: which ones work on this system and which are installed.
     Engines,
-    /// Versiones del juego que un motor deja elegir (vacío si no deja).
+    /// Game versions an engine lets you pick (empty if it does not).
     Versions {
-        /// `windows_store`, `bedrock_on_linux`, `blockintosh` o `mcpelauncher`.
+        /// `windows_store`, `bedrock_on_linux`, `blockintosh` or `mcpelauncher`.
         engine: String,
     },
-    /// Instala un motor que Shard descarga y comprueba (BedrockOnLinux, Blockintosh).
+    /// Install an engine that Shard downloads and verifies (BedrockOnLinux, Blockintosh).
     Install { engine: String },
 }
 
 #[derive(Subcommand)]
 enum LoaderCmd {
-    /// Versiones de un loader para una versión de Minecraft.
+    /// Versions of a loader for a Minecraft version.
     Versions { loader: String, mc: String },
 }
 
 #[derive(Subcommand)]
 enum InstanceCmd {
     List {
-        /// Solo las instancias de esta edición: java, bedrock o horizon.
+        /// Only the instances of this edition: java, bedrock or horizon.
         #[arg(long)]
         edition: Option<String>,
     },
     Create {
         name: String,
-        /// java (por defecto), bedrock o horizon.
+        /// java (default), bedrock or horizon.
         #[arg(long)]
         edition: Option<String>,
-        /// Versión de Minecraft (Java).
+        /// Minecraft version (Java).
         #[arg(long)]
         mc: Option<String>,
-        /// Loader de Java (por defecto vanilla).
+        /// Java loader (defaults to vanilla).
         #[arg(long)]
         loader: Option<String>,
         #[arg(long)]
         loader_version: Option<String>,
-        /// Motor de Bedrock (`shard engines status`); por defecto, el del sistema.
+        /// Bedrock engine (`shard engines status`); defaults to the system one.
         #[arg(long)]
         engine: Option<String>,
-        /// Alias de `--edition bedrock --engine <motor>`.
+        /// Alias of `--edition bedrock --engine <engine>`.
         #[arg(long, conflicts_with_all = ["mc", "loader", "loader_version", "engine"])]
         bedrock: Option<String>,
-        /// Bedrock: la build del juego (por defecto, la que tenga el motor). Horizon: `latest` o un tag.
+        /// Bedrock: the game build (defaults to whatever the engine has). Horizon: `latest` or a
+        /// tag.
         #[arg(long)]
         build: Option<String>,
-        /// Horizon: muestra qué se descargaría, sin crear nada.
+        /// Horizon: show what would be downloaded, without creating anything.
         #[arg(long)]
         dry_run: bool,
     },
     Show {
         instance: String,
     },
-    /// Cambia un ajuste de la instancia (`default` vuelve al valor global).
+    /// Change an instance setting (`default` goes back to the global value).
     Set {
         instance: String,
         key: InstanceKey,
         value: String,
     },
-    /// Pasa el loader a la última estable (con backup antes). La versión del loader queda
-    /// fija desde el primer lanzamiento: una estable nueva solo llega así.
+    /// Move the loader to the latest stable (with a backup first). The loader version is pinned
+    /// from the first launch: a new stable only arrives this way.
     UpdateLoader {
         instance: String,
-        /// Muestra a qué versión pasaría, sin backup ni cambios.
+        /// Show which version it would move to, without a backup or changes.
         #[arg(long)]
         dry_run: bool,
     },
-    /// Manda la instancia a la papelera (30 días).
+    /// Send the instance to the trash (30 days).
     Delete {
         instance: String,
     },
-    /// Instancias en la papelera.
+    /// Instances in the trash.
     Trash,
     Restore {
         trash_id: String,
     },
-    /// Borra definitivamente una instancia de la papelera.
+    /// Permanently delete an instance from the trash.
     Purge {
         trash_id: String,
     },
@@ -768,24 +768,24 @@ enum InstanceKey {
 
 #[derive(clap::Args)]
 struct LaunchArgs {
-    /// Sin instancia, `--edition` abre la de esa edición jugada más recientemente.
+    /// Without an instance, `--edition` opens the most recently played one of that edition.
     #[arg(required_unless_present = "edition")]
     instance: Option<String>,
-    /// java, bedrock o horizon.
+    /// java, bedrock or horizon.
     #[arg(long)]
     edition: Option<String>,
     #[arg(long)]
     account: Option<String>,
-    /// Entra directamente a un servidor (host[:puerto]).
+    /// Join a server directly (host[:port]).
     #[arg(long)]
     server: Option<String>,
-    /// Comprueba el hash de todos los archivos antes de lanzar.
+    /// Check the hash of every file before launching.
     #[arg(long)]
     verify: bool,
-    /// Solo instala y muestra el comando (con el token oculto).
+    /// Only install and show the command (with the token hidden).
     #[arg(long)]
     print: bool,
-    /// Vuelve en cuanto arranca el juego.
+    /// Return as soon as the game starts.
     #[arg(long)]
     detach: bool,
 }
@@ -793,20 +793,20 @@ struct LaunchArgs {
 #[derive(Subcommand)]
 enum SettingsCmd {
     Show,
-    /// Cambia un ajuste.
+    /// Change a setting.
     Set {
         key: SettingKey,
         value: String,
     },
-    /// Guarda la clave de API de CurseForge en el keyring (se lee de stdin).
+    /// Save the CurseForge API key in the keyring (read from stdin).
     SetCurseforgeKey,
-    /// Borra la clave de API de CurseForge del keyring.
+    /// Delete the CurseForge API key from the keyring.
     ClearCurseforgeKey,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum SettingKey {
-    /// Obsoleto: se acepta para no romper scripts; el login SISU no lo usa.
+    /// Obsolete: accepted so scripts do not break; the SISU sign-in does not use it.
     MsaClientId,
     Language,
     CloseBehavior,
@@ -820,28 +820,28 @@ enum SettingKey {
 #[derive(Subcommand)]
 enum AccountCmd {
     List,
-    /// Inicia sesión con Microsoft (device code).
+    /// Sign in with Microsoft (device code).
     Login,
-    /// Añade una cuenta offline.
+    /// Add an offline account.
     AddOffline {
         name: String,
     },
-    /// Añade una cuenta Shard (Yggdrasil de la comunidad); la contraseña va en SHARD_TEST_PASSWORD.
+    /// Add a Shard account (community Yggdrasil); the password goes in SHARD_TEST_PASSWORD.
     AddShard {
         username: String,
     },
-    /// Cambia la cuenta activa.
+    /// Change the active account.
     Use {
         account: String,
     },
     Remove {
         account: String,
     },
-    /// Renueva la sesión de una cuenta de Microsoft.
+    /// Renew the session of a Microsoft account.
     Refresh {
         account: Option<String>,
     },
-    /// Perfil, skins y capas.
+    /// Profile, skins and capes.
     Profile {
         account: Option<String>,
     },
@@ -849,7 +849,7 @@ enum AccountCmd {
 
 #[derive(Subcommand)]
 enum SkinCmd {
-    /// Usa una skin desde una URL pública.
+    /// Use a skin from a public URL.
     SetUrl {
         url: String,
         #[arg(long)]
@@ -857,7 +857,7 @@ enum SkinCmd {
         #[arg(long)]
         account: Option<String>,
     },
-    /// Sube una skin PNG.
+    /// Upload a PNG skin.
     Upload {
         file: PathBuf,
         #[arg(long)]
@@ -865,7 +865,7 @@ enum SkinCmd {
         #[arg(long)]
         account: Option<String>,
     },
-    /// Vuelve a la skin por defecto.
+    /// Reset to the default skin.
     Reset {
         #[arg(long)]
         account: Option<String>,
@@ -925,7 +925,7 @@ async fn main() -> ExitCode {
             } else {
                 eprintln!("error: {e}");
                 if verbose {
-                    eprintln!("detalle: {}", e.detail());
+                    eprintln!("detail: {}", e.detail());
                 }
             }
             ExitCode::from(code)
@@ -1043,26 +1043,26 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         Command::Settings(SettingsCmd::Set { key, value }) => {
             let parsed = parse_setting(key, &value)?;
             let s = core.update_settings(|s| parsed(s)).await?;
-            out.value(&s, || println!("Guardado."));
+            out.value(&s, || println!("Saved."));
         }
         Command::Settings(SettingsCmd::SetCurseforgeKey) => {
             // La clave solo se lee de stdin: nunca de argv ni se muestra.
             let mut key = String::new();
             std::io::stdin()
                 .read_line(&mut key)
-                .map_err(|e| Error::InvalidInput(format!("no se pudo leer stdin: {e}")))?;
+                .map_err(|e| Error::InvalidInput(format!("could not read stdin: {e}")))?;
             core.set_curseforge_key(&key).await?;
             out.value(&serde_json::json!({ "saved": true }), || {
-                println!("Clave de CurseForge guardada.")
+                println!("CurseForge key saved.")
             });
         }
         Command::Settings(SettingsCmd::ClearCurseforgeKey) => {
             core.clear_curseforge_key().await?;
             out.value(&serde_json::json!({ "cleared": true }), || {
-                println!("Clave de CurseForge borrada.")
+                println!("CurseForge key deleted.")
             });
         }
-        Command::Skill(_) => unreachable!("se atiende antes de abrir el núcleo"),
+        Command::Skill(_) => unreachable!("handled before opening the core"),
         Command::Mcp => return mcp::serve(core).await,
         Command::Account(cmd) => account(&core, out, cmd).await?,
         Command::Skin(cmd) => {
@@ -1098,7 +1098,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             let list = core.loader_versions(kind, &mc).await?;
             out.value(&list, || {
                 for v in list.iter().take(30) {
-                    let mark = if v.stable { "" } else { " (inestable)" };
+                    let mark = if v.stable { "" } else { " (unstable)" };
                     println!("{}{mark}", v.version);
                 }
             });
@@ -1121,22 +1121,22 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                     &serde_json::json!({ "installed": i.version, "path": path }),
                     || {
                         eprintln!();
-                        println!("Instalada la {} en {}.", i.version, path.display());
+                        println!("Installed {} at {}.", i.version, path.display());
                     },
                 );
                 return Ok(());
             }
             out.value(&info, || match &info {
-                None => println!("Shard {current} es la última versión."),
+                None => println!("Shard {current} is the latest version."),
                 Some(i) => {
                     println!(
-                        "Hay una versión nueva: {} (tienes {current}).",
+                        "A new version is available: {} (you have {current}).",
                         texto_seguro(&i.version)
                     );
                     if let Some(notes) = &i.notes {
                         println!("{}", texto_seguro(notes));
                     }
-                    println!("Descarga: {}", texto_seguro(i.download_url()));
+                    println!("Download: {}", texto_seguro(i.download_url()));
                 }
             });
         }
@@ -1149,7 +1149,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             let p = core.content().preview_modpack(&source, name).await?;
             out.value(&p, || {
                 println!(
-                    "Se crearía «{}» ({} {} {}) con {} archivos:",
+                    "Would create '{}' ({} {} {}) with {} files:",
                     p.name,
                     p.game.mc,
                     p.game.loader.as_str(),
@@ -1160,7 +1160,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                     println!("  {f}");
                 }
                 for w in &p.warnings {
-                    eprintln!("aviso: {w}");
+                    eprintln!("warning: {w}");
                 }
             });
         }
@@ -1177,7 +1177,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 eprintln!();
                 let i = &result.instance;
                 println!(
-                    "Instancia {} creada ({} {} {}): {} archivos descargados, {} de overrides.",
+                    "Instance {} created ({} {} {}): {} files downloaded, {} from overrides.",
                     i.id,
                     i.game.mc,
                     i.game.loader.as_str(),
@@ -1186,10 +1186,10 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                     result.overrides_extracted
                 );
                 for w in &result.warnings {
-                    eprintln!("aviso: {w}");
+                    eprintln!("warning: {w}");
                 }
                 println!(
-                    "Instala el juego y el loader con `shard launch {} --print`.",
+                    "Install the game and the loader with `shard launch {} --print`.",
                     i.id
                 );
             });
@@ -1203,7 +1203,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             let list = core.list_screenshots(&id).await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("No hay capturas.");
+                    println!("No screenshots.");
                 }
                 for s in &list {
                     println!(
@@ -1229,9 +1229,9 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             let log = core.read_log(&id, source, tail).await?;
             if log.path.is_none() {
                 out.warn(if crash {
-                    "la instancia no tiene crash reports".to_owned()
+                    "the instance has no crash reports".to_owned()
                 } else {
-                    "la instancia no tiene log todavía (¿se ha lanzado alguna vez?)".to_owned()
+                    "the instance has no log yet (has it ever been launched?)".to_owned()
                 });
             }
             out.value(&log, || {
@@ -1255,7 +1255,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             let report = core.undo_doctor_fix(&inst.id).await?;
             out.value(&report, || {
                 println!(
-                    "Se restauró el backup {} de «{}»: la instancia está como antes del arreglo.",
+                    "Restored backup {} of '{}': the instance is back to how it was before the fix.",
                     report.backup_id, inst.name
                 )
             });
@@ -1287,7 +1287,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 .iter()
                 .map(|s| {
                     Section::parse(s)
-                        .ok_or_else(|| Error::InvalidInput(format!("sección desconocida: {s}")))
+                        .ok_or_else(|| Error::InvalidInput(format!("unknown section: {s}")))
                 })
                 .collect::<Result<Vec<_>>>()?;
             let opts = DotMinecraftImport {
@@ -1412,11 +1412,11 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 .await?;
             out.value(&page, || {
                 if page.items.is_empty() {
-                    println!("Sin resultados.");
+                    println!("No results.");
                 }
                 for h in &page.items {
                     println!(
-                        "{:<10} {:<28} {:>10} desc.  {} — {}",
+                        "{:<10} {:<28} {:>10} downloads  {} — {}",
                         texto_seguro(&h.id),
                         texto_seguro(&h.slug),
                         h.downloads,
@@ -1425,7 +1425,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                     );
                 }
                 println!(
-                    "{} de {} (desde {})",
+                    "{} of {} (from {})",
                     page.items.len(),
                     page.total,
                     page.offset
@@ -1455,7 +1455,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 .await?;
             out.value(&versions, || {
                 if versions.is_empty() {
-                    println!("No hay versiones compatibles.");
+                    println!("No compatible versions.");
                 }
                 for v in &versions {
                     print_version(v);
@@ -1500,11 +1500,11 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             } else {
                 if world.is_some() {
                     return Err(Error::InvalidInput(
-                        "--world solo vale con una instancia de Bedrock".into(),
+                        "--world only works with a Bedrock instance".into(),
                     ));
                 }
                 let item = core.content().add_file(&instance, &file, None).await?;
-                out.value(&item, || println!("Importado: {}", item.file));
+                out.value(&item, || println!("Imported: {}", item.file));
             }
         }
         ContentCmd::List { instance } => {
@@ -1512,7 +1512,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 let list = core.bedrock_list_content(&inst).await?;
                 out.value(&list, || {
                     if list.is_empty() {
-                        println!("La instancia no tiene contenido.");
+                        println!("The instance has no content.");
                     }
                     for c in &list {
                         print_bedrock_content(c, &list);
@@ -1523,7 +1523,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let list = core.list_content(&instance).await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("La instancia no tiene contenido.");
+                    println!("The instance has no content.");
                 }
                 for c in &list {
                     print_installed(c);
@@ -1538,10 +1538,10 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             if let Some(item) =
                 bedrock_set_enabled(core, &instance, &file, world.as_deref(), true).await?
             {
-                out.value(&item, || println!("Activado: {}", item.file));
+                out.value(&item, || println!("Enabled: {}", item.file));
             } else {
                 let item = core.set_content_enabled(&instance, &file, true).await?;
-                out.value(&item, || println!("Activado: {}", item.file));
+                out.value(&item, || println!("Enabled: {}", item.file));
             }
         }
         ContentCmd::Disable {
@@ -1552,20 +1552,20 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             if let Some(item) =
                 bedrock_set_enabled(core, &instance, &file, world.as_deref(), false).await?
             {
-                out.value(&item, || println!("Desactivado: {}", item.file));
+                out.value(&item, || println!("Disabled: {}", item.file));
             } else {
                 let item = core.set_content_enabled(&instance, &file, false).await?;
-                out.value(&item, || println!("Desactivado: {}", item.file));
+                out.value(&item, || println!("Disabled: {}", item.file));
             }
         }
         ContentCmd::Remove { instance, file } => {
             if let Some(inst) = bedrock_instance(core, &instance).await? {
                 let item = core.bedrock_remove_content(&inst, &file).await?;
-                out.value(&item, || println!("Borrado: {}", item.file));
+                out.value(&item, || println!("Deleted: {}", item.file));
                 return Ok(());
             }
             let item = core.remove_content(&instance, &file).await?;
-            out.value(&item, || println!("Borrado: {}", item.file));
+            out.value(&item, || println!("Deleted: {}", item.file));
         }
         ContentCmd::Updates {
             instance,
@@ -1576,7 +1576,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 let updates = core.check_content_updates(&instance).await?;
                 out.value(&updates, || {
                     if updates.is_empty() {
-                        println!("Todo está al día.");
+                        println!("Everything is up to date.");
                     }
                     for u in &updates {
                         print_update(u);
@@ -1599,20 +1599,20 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             let r = &report;
             out.value(r, || {
                 if r.updates.is_empty() {
-                    println!("Todo está al día.");
+                    println!("Everything is up to date.");
                 }
                 if r.dry_run && !r.updates.is_empty() {
-                    println!("Se actualizaría (con un backup antes):");
+                    println!("Would update (with a backup first):");
                     for u in &r.updates {
                         print_update(u);
                     }
                 }
                 if let Some(b) = &r.backup {
-                    println!("Backup previo: {}", b.id);
+                    println!("Previous backup: {}", b.id);
                 }
                 for d in &r.applied {
                     println!(
-                        "Actualizado: {} ({} -> {})",
+                        "Updated: {} ({} -> {})",
                         d.file,
                         d.from_version.as_deref().unwrap_or("?"),
                         d.to_version
@@ -1627,7 +1627,7 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                     println!("{:<40} {} {}", i.file, i.project_name, i.version_number);
                 }
                 println!(
-                    "{} reconocidos, {} sin reconocer.",
+                    "{} identified, {} unidentified.",
                     report.identified.len(),
                     report.unmatched.len()
                 );
@@ -1654,14 +1654,14 @@ async fn bedrock_set_enabled(
     let Some(inst) = bedrock_instance(core, instance).await? else {
         if world.is_some() {
             return Err(Error::InvalidInput(
-                "--world solo vale con una instancia de Bedrock".into(),
+                "--world only works with a Bedrock instance".into(),
             ));
         }
         return Ok(None);
     };
     let Some(world) = world else {
         return Err(Error::InvalidInput(
-            "En Bedrock los packs se activan por mundo: indica uno con --world.".into(),
+            "On Bedrock packs are enabled per world: pass one with --world.".into(),
         ));
     };
     core.bedrock_set_content_enabled(&inst, file, world, enabled)
@@ -1677,21 +1677,21 @@ fn print_bedrock_import(r: &lcore::bedrock::content::ImportReport) {
             .map(|v| format!(" {}", texto_seguro(v)))
             .unwrap_or_default();
         println!(
-            "Instalado: {}{version} -> {}",
+            "Installed: {}{version} -> {}",
             texto_seguro(&i.name),
             texto_seguro(&i.file)
         );
     }
     for s in &r.skipped {
         println!(
-            "Omitido: {} ({})",
+            "Skipped: {} ({})",
             texto_seguro(&s.name),
             texto_seguro(&s.reason)
         );
     }
     if let Some(w) = &r.world {
         for a in &r.activated {
-            println!("Activado en {}: {}", texto_seguro(w), texto_seguro(a));
+            println!("Enabled in {}: {}", texto_seguro(w), texto_seguro(a));
         }
     }
 }
@@ -1717,7 +1717,10 @@ fn print_bedrock_content(
                     .map_or(id.as_str(), |w| w.name.as_str())
             })
             .collect();
-        extra.push_str(&format!("  activo en: {}", texto_seguro(&names.join(", "))));
+        extra.push_str(&format!(
+            "  enabled in: {}",
+            texto_seguro(&names.join(", "))
+        ));
     }
     let version = c
         .version
@@ -1762,14 +1765,14 @@ fn print_version(v: &ContentVersion) {
 fn print_outcome(o: &InstallOutcome) {
     eprintln!();
     let verb = if o.dry_run {
-        "Se instalaría"
+        "Would install"
     } else {
-        "Instalado"
+        "Installed"
     };
     for i in &o.installed {
-        let how = if i.dependency { " (dependencia)" } else { "" };
+        let how = if i.dependency { " (dependency)" } else { "" };
         let present = if i.already_present {
-            " (ya estaba)"
+            " (already there)"
         } else {
             ""
         };
@@ -1780,13 +1783,13 @@ fn print_outcome(o: &InstallOutcome) {
     }
     for s in &o.skipped {
         println!(
-            "Omitido: {} ({})",
+            "Skipped: {} ({})",
             s.project_name.as_deref().unwrap_or(&s.project_id),
             s.reason
         );
     }
     for w in &o.warnings {
-        eprintln!("aviso: {w}");
+        eprintln!("warning: {w}");
     }
 }
 
@@ -1823,7 +1826,7 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
                 .collect();
             out.value(&list, || {
                 println!(
-                    "Última: {} (snapshot {})",
+                    "Latest: {} (snapshot {})",
                     m.latest.release, m.latest.snapshot
                 );
                 for v in list.iter().take(40) {
@@ -1845,7 +1848,7 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
             out.value(&summary, || {
                 eprintln!();
                 println!(
-                    "{} instalada ({} librerías, Java {}).",
+                    "{} installed ({} libraries, Java {}).",
                     installed.version.id,
                     installed.classpath.len(),
                     installed.version.java_major()
@@ -1860,7 +1863,7 @@ async fn version(core: &Core, out: &Out, cmd: VersionCmd) -> Result<()> {
 fn parse_edition(s: &str) -> Result<Edition> {
     Edition::parse(s).ok_or_else(|| {
         Error::InvalidInput(format!(
-            "edición desconocida: «{s}» (son java, bedrock y horizon)"
+            "unknown edition: '{s}' (valid: java, bedrock, horizon)"
         ))
     })
 }
@@ -1869,7 +1872,7 @@ fn parse_edition(s: &str) -> Result<Edition> {
 /// loader y no se guarda en `instance.json`.
 fn instance_json(i: &Instance) -> Result<serde_json::Value> {
     let mut v = serde_json::to_value(i).map_err(|e| Error::Json {
-        context: "instancia".into(),
+        context: "instance".into(),
         source: e,
     })?;
     v["edition"] = i.game.loader.edition().as_str().into();
@@ -1882,7 +1885,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             let edition = edition.as_deref().map(parse_edition).transpose()?;
             // Suma el tiempo de partidas que terminaron con el launcher cerrado.
             if let Err(e) = core.reconcile_sessions().await {
-                out.warn(format!("no se pudieron revisar las partidas: {e}"));
+                out.warn(format!("could not check the running games: {e}"));
             }
             let mut list = core.list_instances().await?;
             for ids in lcore::instance::case_conflicts(&list) {
@@ -1894,7 +1897,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             let json = list.iter().map(instance_json).collect::<Result<Vec<_>>>()?;
             out.value(&json, || {
                 if list.is_empty() {
-                    println!("No hay instancias. Crea una con `shard instance create`.");
+                    println!("No instances. Create one with `shard instance create`.");
                 }
                 for i in &list {
                     println!(
@@ -1934,18 +1937,21 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             };
             if bedrock.is_some() && edition != Edition::Bedrock {
                 return Err(Error::InvalidInput(
-                    "--bedrock solo va con --edition bedrock".into(),
+                    "--bedrock only goes with --edition bedrock".into(),
                 ));
             }
             let engine = bedrock.or(engine);
             let other = |what: &str| {
-                Error::InvalidInput(format!("{what} no va con --edition {}", edition.as_str()))
+                Error::InvalidInput(format!(
+                    "{what} does not go with --edition {}",
+                    edition.as_str()
+                ))
             };
             match edition {
                 Edition::Java => {
                     if explicit.is_some() && loader_edition.is_some_and(|e| e != Edition::Java) {
                         return Err(Error::InvalidInput(format!(
-                            "--loader {} no es un loader de Java: usa --edition {}",
+                            "--loader {} is not a Java loader: use --edition {}",
                             loader.as_deref().unwrap_or_default(),
                             loader_edition.map_or("java", Edition::as_str)
                         )));
@@ -1959,7 +1965,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                     if dry_run {
                         return Err(other("--dry-run"));
                     }
-                    let mc = mc.ok_or_else(|| Error::InvalidInput("falta --mc".into()))?;
+                    let mc = mc.ok_or_else(|| Error::InvalidInput("--mc is missing".into()))?;
                     let loader = LoaderKind::parse_or_err(loader.as_deref().unwrap_or("vanilla"))?;
                     check_mc_version(core, out, &mc).await?;
                     let game = GameVersion {
@@ -1969,7 +1975,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                     };
                     let i = core.create_instance(NewInstance { name, game }).await?;
                     out.value(&instance_json(&i)?, || {
-                        println!("Instancia {} creada.", i.id)
+                        println!("Instance {} created.", i.id)
                     });
                 }
                 Edition::Bedrock => {
@@ -1987,7 +1993,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                         None => lcore::bedrock::default_engine(lcore::bedrock::Os::current())
                             .ok_or_else(|| {
                                 Error::InvalidInput(
-                                    "Bedrock no tiene un motor para este sistema: elige uno con --engine (`shard engines status`)".into(),
+                                    "Bedrock has no engine for this system: pick one with --engine (`shard engines status`)".into(),
                                 )
                             })?,
                     };
@@ -1995,7 +2001,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                         .create_bedrock_instance(&name, engine, build.as_deref())
                         .await?;
                     out.value(&instance_json(&i)?, || {
-                        println!("Instancia {} creada (Bedrock con {engine}).", i.id)
+                        println!("Instance {} created (Bedrock with {engine}).", i.id)
                     });
                 }
                 Edition::Horizon => {
@@ -2018,13 +2024,13 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             out.value(&instance_json(&i)?, || {
                 println!("{} ({})", i.name, i.id);
                 println!(
-                    "  versión:   {} {} {}",
+                    "  version:   {} {} {}",
                     i.game.mc,
                     i.game.loader.as_str(),
                     i.game.loader_version.as_deref().unwrap_or("")
                 );
                 println!(
-                    "  memoria:   {}",
+                    "  memory:    {}",
                     i.java
                         .memory_mb
                         .map_or("global".into(), |m| format!("{m} MB"))
@@ -2034,11 +2040,11 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
                     i.java
                         .jvm_args
                         .as_ref()
-                        .map_or("globales".into(), |a| a.join(" "))
+                        .map_or("global".into(), |a| a.join(" "))
                 );
-                println!("  jugado:    {} min", i.playtime_seconds / 60);
+                println!("  played:    {} min", i.playtime_seconds / 60);
                 if let Ok(dir) = core.instance_game_dir(&i.id) {
-                    println!("  carpeta:   {}", dir.display());
+                    println!("  folder:    {}", dir.display());
                 }
             });
         }
@@ -2050,21 +2056,23 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             let i = core.find_instance(&instance).await?;
             let apply = parse_instance_setting(key, &value)?;
             let i = core.update_instance(&i.id, apply).await?;
-            out.value(&i, || println!("Guardado."));
+            out.value(&i, || println!("Saved."));
         }
         InstanceCmd::UpdateLoader { instance, dry_run } => {
             let i = core.find_instance(&instance).await?;
             let r = core.update_loader(&i.id, dry_run, None).await?;
             out.value(&r, || {
-                let from = r.from.as_deref().unwrap_or("la más reciente");
+                let from = r.from.as_deref().unwrap_or("the latest");
                 match (r.updated, r.dry_run) {
                     (false, _) => println!(
-                        "{} ya está al día ({from}; la última estable es {}).",
+                        "{} is already up to date ({from}; the latest stable is {}).",
                         r.instance_id, r.to
                     ),
-                    (true, true) => println!("{} pasaría de {from} a {}.", r.instance_id, r.to),
+                    (true, true) => {
+                        println!("{} would move from {from} to {}.", r.instance_id, r.to)
+                    }
                     (true, false) => {
-                        println!("{} usa ahora {} (antes {from}).", r.instance_id, r.to)
+                        println!("{} now uses {} (was {from}).", r.instance_id, r.to)
                     }
                 }
             });
@@ -2073,7 +2081,7 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             let i = core.find_instance(&instance).await?;
             let t = core.delete_instance(&i.id).await?;
             out.value(&t, || {
-                println!("{} enviada a la papelera ({}).", i.name, t.trash_id)
+                println!("{} sent to the trash ({}).", i.name, t.trash_id)
             });
         }
         InstanceCmd::Trash => {
@@ -2086,12 +2094,12 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
         }
         InstanceCmd::Restore { trash_id } => {
             let i = core.restore_instance(&trash_id).await?;
-            out.value(&i, || println!("Instancia {} recuperada.", i.id));
+            out.value(&i, || println!("Instance {} restored.", i.id));
         }
         InstanceCmd::Purge { trash_id } => {
             core.purge_instance(&trash_id).await?;
             out.value(&serde_json::json!({ "purged": trash_id }), || {
-                println!("Borrada.")
+                println!("Deleted.")
             });
         }
     }
@@ -2116,8 +2124,8 @@ async fn horizon_create(
         || {
             eprintln!();
             match &instance {
-                Some(i) => println!("Instancia {} creada con Horizon {}.", i.id, install.tag),
-                None => println!("Se crearía «{name}» con Horizon {}.", install.tag),
+                Some(i) => println!("Instance {} created with Horizon {}.", i.id, install.tag),
+                None => println!("Would create '{name}' with Horizon {}.", install.tag),
             }
         },
     );
@@ -2130,7 +2138,7 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
             let builds = core.horizon_builds().await?;
             out.value(&builds, || {
                 if builds.is_empty() {
-                    println!("No hay builds de Horizon. Instala una con `shard horizon install`.");
+                    println!("No Horizon builds. Install one with `shard horizon install`.");
                 }
                 for b in &builds {
                     println!(
@@ -2139,8 +2147,8 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
                         b.info.minecraft,
                         b.info.launch_api,
                         match b.source {
-                            lcore::horizon::BuildSource::Release => "release firmada",
-                            lcore::horizon::BuildSource::Import => "importada, sin firma",
+                            lcore::horizon::BuildSource::Release => "signed release",
+                            lcore::horizon::BuildSource::Import => "imported, unsigned",
                         }
                     );
                 }
@@ -2154,33 +2162,33 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
             out.value(&r, || {
                 eprintln!();
                 if r.already_installed {
-                    println!("Horizon {} ya estaba instalada.", r.tag);
+                    println!("Horizon {} was already installed.", r.tag);
                 } else if r.dry_run {
                     println!(
-                        "Se descargaría Horizon {} ({} bytes, sha256 {}).",
+                        "Would download Horizon {} ({} bytes, sha256 {}).",
                         r.tag,
                         r.size.unwrap_or(0),
                         r.sha256.as_deref().unwrap_or("?")
                     );
                 } else {
-                    println!("Horizon {} instalada (firma comprobada).", r.tag);
+                    println!("Horizon {} installed (signature verified).", r.tag);
                 }
             });
         }
         HorizonCmd::Import { path, tag, dry_run } => {
             let b = core.import_horizon_build(&path, tag, dry_run).await?;
             out.warn(format!(
-                "la build {} es local: Shard no pudo comprobar la firma de Horizon",
+                "build {} is local: Shard could not verify the Horizon signature",
                 b.tag
             ));
             out.value(
                 &serde_json::json!({ "dry_run": dry_run, "build": b }),
                 || {
                     if dry_run {
-                        println!("Se importaría {} como Horizon {}.", path.display(), b.tag);
+                        println!("Would import {} as Horizon {}.", path.display(), b.tag);
                     } else {
                         println!(
-                            "Horizon {} importada (Minecraft {}).",
+                            "Horizon {} imported (Minecraft {}).",
                             b.tag, b.info.minecraft
                         );
                     }
@@ -2211,16 +2219,16 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
                     println!("  {m}");
                 }
                 if r.up_to_date {
-                    println!("Los recursos de Horizon {} ya están al día.", r.tag);
+                    println!("The Horizon {} resources are already up to date.", r.tag);
                 } else if r.dry_run {
                     println!(
-                        "Se prepararían los recursos de Horizon {} en {}.",
+                        "Would prepare the Horizon {} resources in {}.",
                         r.tag,
                         r.output.display()
                     );
                 } else {
                     println!(
-                        "Recursos de Horizon {} preparados en {}.",
+                        "Horizon {} resources prepared in {}.",
                         r.tag,
                         r.output.display()
                     );
@@ -2237,16 +2245,19 @@ async fn horizon(core: &Core, out: &Out, cmd: HorizonCmd) -> Result<()> {
                 eprintln!();
                 match (r.updated, r.dry_run) {
                     (false, _) => {
-                        println!("{} ya usa la build más reciente ({}).", r.instance_id, r.to)
+                        println!(
+                            "{} already uses the latest build ({}).",
+                            r.instance_id, r.to
+                        )
                     }
                     (true, true) => println!(
-                        "{} pasaría de {} a {}.",
+                        "{} would move from {} to {}.",
                         r.instance_id,
                         r.from.as_deref().unwrap_or("?"),
                         r.to
                     ),
                     (true, false) => println!(
-                        "{} usa ahora {} (la build {} sigue en disco).",
+                        "{} now uses {} (build {} stays on disk).",
                         r.instance_id,
                         r.to,
                         r.from.as_deref().unwrap_or("?")
@@ -2266,9 +2277,9 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
             out.value(&list, || {
                 for e in &list {
                     let estado = match (&e.detected, e.available) {
-                        (_, false) => "no disponible en este sistema".to_owned(),
+                        (_, false) => "not available on this system".to_owned(),
                         (Some(d), _) => format!(
-                            "instalado{} ({})",
+                            "installed{} ({})",
                             d.version
                                 .as_deref()
                                 .map(|v| format!(" {v}"))
@@ -2277,10 +2288,10 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                         ),
                         (None, _) => match &e.install {
                             InstallHint::Verified { .. } => {
-                                format!("no instalado: `shard bedrock install {}`", e.id.as_str())
+                                format!("not installed: `shard bedrock install {}`", e.id.as_str())
                             }
-                            InstallHint::Store { uri } => format!("no instalado: {uri}"),
-                            InstallHint::Page { url } => format!("no instalado: {url}"),
+                            InstallHint::Store { uri } => format!("not installed: {uri}"),
+                            InstallHint::Page { url } => format!("not installed: {url}"),
                         },
                     };
                     println!("{:<18} {:<16} {estado}", e.id.as_str(), e.name);
@@ -2290,7 +2301,7 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                         .copied()
                         .chain(e.version_warning.as_deref())
                     {
-                        println!("{:<18} aviso: {aviso}", "");
+                        println!("{:<18} warning: {aviso}", "");
                     }
                 }
             });
@@ -2304,7 +2315,7 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
             out.value(&d, || {
                 eprintln!();
                 println!(
-                    "{engine} {} instalado y comprobado en {}.",
+                    "{engine} {} installed and verified in {}.",
                     d.version.as_deref().unwrap_or(""),
                     d.path.display()
                 )
@@ -2315,14 +2326,16 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
             let list = core.bedrock_versions(engine).await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("{engine} no deja elegir la versión: abre la que tenga.");
+                    println!(
+                        "{engine} does not let you pick the version: it opens whatever it has."
+                    );
                 }
                 for b in &list {
                     let canal = match b.channel {
                         lcore::bedrock::Channel::Release => "",
                         lcore::bedrock::Channel::Preview => " (preview)",
                     };
-                    let mark = if b.installed { " · instalada" } else { "" };
+                    let mark = if b.installed { " · installed" } else { "" };
                     println!("{}{canal}{mark}", b.id);
                 }
             });
@@ -2340,9 +2353,9 @@ async fn engines(core: &Core, out: &Out, cmd: EnginesCmd) -> Result<()> {
             out.value(&list, || {
                 for e in &list {
                     let estado = match (&e.detected, e.available) {
-                        (_, false) => "no disponible en este sistema".to_owned(),
+                        (_, false) => "not available on this system".to_owned(),
                         (Some(d), _) => format!(
-                            "instalado{} ({})",
+                            "installed{} ({})",
                             d.version
                                 .as_deref()
                                 .map(|v| format!(" {v}"))
@@ -2351,10 +2364,10 @@ async fn engines(core: &Core, out: &Out, cmd: EnginesCmd) -> Result<()> {
                         ),
                         (None, _) => match &e.install {
                             InstallHint::Verified { .. } => {
-                                format!("no instalado: `shard engines install {}`", e.id)
+                                format!("not installed: `shard engines install {}`", e.id)
                             }
-                            InstallHint::Store { uri } => format!("no instalado: {uri}"),
-                            InstallHint::Page { url } => format!("no instalado: {url}"),
+                            InstallHint::Store { uri } => format!("not installed: {uri}"),
+                            InstallHint::Page { url } => format!("not installed: {url}"),
                         },
                     };
                     println!(
@@ -2369,7 +2382,7 @@ async fn engines(core: &Core, out: &Out, cmd: EnginesCmd) -> Result<()> {
                         .copied()
                         .chain(e.version_warning.as_deref())
                     {
-                        println!("{:<8} {:<18} aviso: {aviso}", "", "");
+                        println!("{:<8} {:<18} warning: {aviso}", "", "");
                     }
                 }
             });
@@ -2389,21 +2402,21 @@ async fn engines(core: &Core, out: &Out, cmd: EnginesCmd) -> Result<()> {
                 eprintln!();
                 match &r {
                     lcore::engines::EngineInstall::Bedrock(d) => println!(
-                        "{engine} {} instalado y comprobado en {}.",
+                        "{engine} {} installed and verified in {}.",
                         d.version.as_deref().unwrap_or(""),
                         d.path.display()
                     ),
                     lcore::engines::EngineInstall::Horizon(h) if h.already_installed => {
-                        println!("Horizon {} ya estaba instalada.", h.tag)
+                        println!("Horizon {} was already installed.", h.tag)
                     }
                     lcore::engines::EngineInstall::Horizon(h) if h.dry_run => println!(
-                        "Se descargaría Horizon {} ({} bytes, sha256 {}).",
+                        "Would download Horizon {} ({} bytes, sha256 {}).",
                         h.tag,
                         h.size.unwrap_or(0),
                         h.sha256.as_deref().unwrap_or("?")
                     ),
                     lcore::engines::EngineInstall::Horizon(h) => {
-                        println!("Horizon {} instalada (firma comprobada).", h.tag)
+                        println!("Horizon {} installed (signature verified).", h.tag)
                     }
                 }
             });
@@ -2416,7 +2429,7 @@ fn horizon_tag(i: &Instance) -> Result<String> {
     match (i.game.loader, &i.game.loader_version) {
         (LoaderKind::Horizon, Some(tag)) => Ok(tag.clone()),
         _ => Err(Error::InvalidInput(format!(
-            "{} no es una instancia Horizon",
+            "{} is not a Horizon instance",
             i.id
         ))),
     }
@@ -2431,7 +2444,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
                 && i.game.loader.edition() != e
             {
                 return Err(Error::InvalidInput(format!(
-                    "{} es una instancia de {}, no de {}",
+                    "{} is an instance of {}, not {}",
                     i.id,
                     i.game.loader.edition().as_str(),
                     e.as_str()
@@ -2441,7 +2454,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
         }
         (None, Some(e)) => core.latest_instance_of(e).await?,
         // clap exige una de las dos.
-        (None, None) => return Err(Error::InvalidInput("falta la instancia".into())),
+        (None, None) => return Err(Error::InvalidInput("the instance is missing".into())),
     };
     let opts = LaunchOptions {
         account: args.account,
@@ -2470,7 +2483,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
                 }
                 println!("{} {}", cmd.program.display(), cmd.masked_args().join(" "));
                 if cmd.session_on_stdin() {
-                    println!("(la sesión va por la entrada estándar)");
+                    println!("(the session goes through standard input)");
                 }
             },
         );
@@ -2483,7 +2496,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
     if !out.json {
         eprintln!();
         eprintln!(
-            "Juego iniciado (pid {}).",
+            "Game started (pid {}).",
             info.pid.map_or("?".into(), |p| p.to_string())
         );
     }
@@ -2500,20 +2513,20 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
                 Ok(Event::GameExited { game_id, code, seconds_played, .. }) if game_id == info.game_id => {
                     let summary = serde_json::json!({ "code": code, "seconds_played": seconds_played });
                     out.value(&summary, || {
-                        eprintln!("Juego cerrado (código {}, {} min).", code.map_or("?".into(), |c| c.to_string()), seconds_played / 60)
+                        eprintln!("Game closed (code {}, {} min).", code.map_or("?".into(), |c| c.to_string()), seconds_played / 60)
                     });
                     return Ok(());
                 }
                 Ok(_) => {}
                 // Incluye el progreso de la instalación acumulado antes del arranque.
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::debug!(n, "eventos omitidos");
+                    tracing::debug!(n, "events skipped");
                 }
                 // Inalcanzable: el Core guarda el emisor mientras dura la orden.
                 Err(_) => return Ok(()),
             },
             _ = tokio::signal::ctrl_c() => {
-                eprintln!("La CLI se cierra; el juego sigue abierto.");
+                eprintln!("The CLI is closing; the game stays open.");
                 out.value(&info, || {});
                 return Ok(());
             }
@@ -2522,7 +2535,7 @@ async fn launch(core: &Core, out: &Out, args: LaunchArgs) -> Result<()> {
 }
 
 /// La línea de stderr de un `Event::Notice` (lo demás no la tiene): con
-/// `--json` el evento tal cual, en una línea; si no, `aviso: …`.
+/// `--json` el evento tal cual, en una línea; si no, `warning: …`.
 fn linea_aviso(json: bool, event: &Event) -> Option<String> {
     let Event::Notice { kind, target, .. } = event else {
         return None;
@@ -2530,7 +2543,7 @@ fn linea_aviso(json: bool, event: &Event) -> Option<String> {
     if json {
         return serde_json::to_string(event).ok();
     }
-    Some(format!("aviso: {}", texto_seguro(&kind.message(target))))
+    Some(format!("warning: {}", texto_seguro(&kind.message(target))))
 }
 
 /// Imprime el progreso de descargas en stderr.
@@ -2566,7 +2579,7 @@ fn skill(out: &Out, cmd: &SkillCmd) -> Result<()> {
             };
             let mut backup = None;
             if changed {
-                let parent = file.parent().expect("tiene carpeta");
+                let parent = file.parent().expect("has a folder");
                 std::fs::create_dir_all(parent).map_err(io(parent))?;
                 // La que había (editada a mano o un enlace) se aparta entera: el
                 // rename mueve el enlace, no escribe a través de él.
@@ -2582,12 +2595,12 @@ fn skill(out: &Out, cmd: &SkillCmd) -> Result<()> {
                 &serde_json::json!({ "path": file, "changed": changed, "backup": backup }),
                 || {
                     if let Some(b) = &backup {
-                        println!("La skill anterior quedó en {}.", b.display());
+                        println!("The previous skill was kept at {}.", b.display());
                     }
                     if changed {
-                        println!("Skill instalada en {}.", file.display());
+                        println!("Skill installed at {}.", file.display());
                     } else {
-                        println!("La skill ya estaba al día en {}.", file.display());
+                        println!("The skill was already up to date at {}.", file.display());
                     }
                 },
             );
@@ -2615,7 +2628,7 @@ fn skill_dir(
     let base = match env(var).filter(|v| !v.is_empty()) {
         Some(v) => PathBuf::from(v),
         None => home
-            .ok_or_else(|| Error::InvalidInput("no se encuentra la carpeta personal".into()))?
+            .ok_or_else(|| Error::InvalidInput("home directory not found".into()))?
             .join(default),
     };
     Ok(base.join("skills"))
@@ -2625,13 +2638,13 @@ fn skill_dir(
 /// el manifiesto no se puede leer (sin red ni caché), sigue con un aviso.
 async fn check_mc_version(core: &Core, out: &Out, mc: &str) -> Result<()> {
     if let Some(w) = mc_version_unchecked(core, mc).await? {
-        out.warn(w.es(mc));
+        out.warn(w.en(mc));
     }
     Ok(())
 }
 
-/// Por qué no se pudo comprobar que exista una versión de Minecraft. El aviso sale
-/// en español en la CLI (`es`) y en inglés en el MCP (`en`).
+/// Por qué no se pudo comprobar que exista una versión de Minecraft. La CLI y el MCP
+/// lo avisan en inglés (`en`).
 enum McUnchecked {
     /// Sin red, y la versión es posterior a la última del manifiesto guardado.
     NewerThanCache { latest: String },
@@ -2640,18 +2653,6 @@ enum McUnchecked {
 }
 
 impl McUnchecked {
-    fn es(&self, mc: &str) -> String {
-        match self {
-            McUnchecked::NewerThanCache { latest } => format!(
-                "Minecraft {mc} no está en el manifiesto guardado (llega hasta {latest}) y sin \
-                 red no se puede comprobar que exista"
-            ),
-            McUnchecked::NoManifest(e) => {
-                format!("no se pudo comprobar que exista Minecraft {mc}: {e}")
-            }
-        }
-    }
-
     fn en(&self, mc: &str) -> String {
         match self {
             McUnchecked::NewerThanCache { latest } => format!(
@@ -2693,7 +2694,7 @@ fn newer_than(mc: &str, latest: &str) -> bool {
 fn parse_instance_setting(key: InstanceKey, value: &str) -> Result<InstanceApply> {
     let v = value.trim().to_owned();
     let default = v == "default" || v.is_empty();
-    let bad = |what: &str| Error::InvalidInput(format!("valor no válido para {what}: {v:?}"));
+    let bad = |what: &str| Error::InvalidInput(format!("invalid value for {what}: {v:?}"));
     let num = |what: &str| -> Result<Option<u32>> {
         if default {
             Ok(None)
@@ -2774,7 +2775,7 @@ async fn java(core: &Core, out: &Out, cmd: JavaCmd) -> Result<()> {
             let list = core.list_java().await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("No se encontró ninguna Java. Usa `shard java install <versión>`.");
+                    println!("No Java found. Use `shard java install <version>`.");
                 }
                 for j in &list {
                     print_java(j);
@@ -2785,7 +2786,7 @@ async fn java(core: &Core, out: &Out, cmd: JavaCmd) -> Result<()> {
             let found = core.find_java(major).await?;
             out.value(&found, || match &found {
                 Some(j) => print_java(j),
-                None => println!("No hay una Java adecuada para la versión {major}."),
+                None => println!("No suitable Java for version {major}."),
             });
         }
         JavaCmd::Install { major } => {
@@ -2801,7 +2802,7 @@ async fn java(core: &Core, out: &Out, cmd: JavaCmd) -> Result<()> {
                             let pct = done * 100 / total;
                             if pct != last {
                                 last = pct;
-                                eprint!("\rDescargando Java {major}… {pct}%");
+                                eprint!("\rDownloading Java {major}... {pct}%");
                             }
                         }
                     }
@@ -2814,7 +2815,7 @@ async fn java(core: &Core, out: &Out, cmd: JavaCmd) -> Result<()> {
             }
             let install = result?;
             out.value(&install, || {
-                println!("Java {major} instalada en {}.", install.path.display())
+                println!("Java {major} installed at {}.", install.path.display())
             });
         }
     }
@@ -2844,14 +2845,11 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
         .diagnoses
         .iter()
         .find(|d| d.id == fix_id)
-        .ok_or_else(|| {
-            Error::InvalidInput(format!("no hay ningún diagnóstico con id {fix_id:?}"))
-        })?;
-    let action = diagnosis.fix.as_ref().ok_or_else(|| {
-        Error::InvalidInput(format!(
-            "el diagnóstico {fix_id:?} no tiene arreglo automático"
-        ))
-    })?;
+        .ok_or_else(|| Error::InvalidInput(format!("no diagnosis with id {fix_id:?}")))?;
+    let action = diagnosis
+        .fix
+        .as_ref()
+        .ok_or_else(|| Error::InvalidInput(format!("diagnosis {fix_id:?} has no automatic fix")))?;
     let mut backup = None;
     let message = match core
         .apply_fix_with_backup(&instance.id, action, &mut backup)
@@ -2861,7 +2859,7 @@ async fn doctor(core: &Core, out: &Out, query: &str, fix: Option<&str>) -> Resul
         Err(e) => {
             if let Some(b) = backup {
                 out.warn(format!(
-                    "arreglo a medias; para volver atrás: \
+                    "half-applied fix; to roll back: \
                      `shard backup restore {query} {}`",
                     b.id
                 ));
@@ -2882,22 +2880,19 @@ async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Resu
     let plan = core.identify_and_fix(&instance.id, dry_run).await?;
     out.value(&plan, || {
         if plan.offline {
-            println!("Sin conexión: se identificó solo lo que ya estaba en la caché.");
+            println!("Offline: only what was already in the cache was identified.");
         }
         if plan.actions.is_empty() {
-            println!(
-                "{}: no hay nada que arreglar automáticamente.",
-                instance.name
-            );
+            println!("{}: nothing to fix automatically.", instance.name);
             return;
         }
         println!(
             "{}: {}",
             instance.name,
             if dry_run {
-                "esto es lo que se haría"
+                "this is what would be done"
             } else {
-                "arreglos"
+                "fixes"
             }
         );
         for a in &plan.actions {
@@ -2906,10 +2901,10 @@ async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Resu
                 .iter()
                 .find(|r| r.diagnosis_id == a.diagnosis_id);
             let mark = match (result, &a.error) {
-                (_, Some(_)) => "[NO SE PUEDE]",
-                (Some(r), _) if r.ok => "[HECHO]",
-                (Some(_), _) => "[FALLÓ]",
-                (None, _) => "[PROPUESTO]",
+                (_, Some(_)) => "[CANNOT]",
+                (Some(r), _) if r.ok => "[DONE]",
+                (Some(_), _) => "[FAILED]",
+                (None, _) => "[PROPOSED]",
             };
             println!("\n{mark} {}\n    {}", a.title, a.description);
             if let Some(e) = &a.error {
@@ -2921,11 +2916,11 @@ async fn doctor_auto(core: &Core, out: &Out, query: &str, dry_run: bool) -> Resu
         }
         if let Some(b) = &plan.backup {
             println!(
-                "\nBackup previo: {}. Para volver atrás: shard doctor {} --undo",
+                "\nPrevious backup: {}. To roll back: shard doctor {} --undo",
                 b.id, instance.id
             );
         } else if dry_run {
-            println!("\nPara aplicarlo: shard doctor {} --auto", instance.id);
+            println!("\nTo apply it: shard doctor {} --auto", instance.id);
         }
     });
     Ok(())
@@ -2936,7 +2931,7 @@ async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Res
     let instance = core.find_instance(query).await?;
     if !out.json {
         eprintln!(
-            "Bisección de «{}»: se lanzará el juego varias veces (hasta {timeout} s cada una). Mods y ajustes se restauran al terminar.",
+            "Bisection of '{}': the game will be launched several times (up to {timeout} s each). Mods and settings are restored when done.",
             instance.name
         );
     }
@@ -2946,37 +2941,39 @@ async fn doctor_bisect(core: &Core, out: &Out, query: &str, timeout: u64) -> Res
             // Sin esto quedaban la mitad de los mods desactivados y el juego abierto.
             core.abort_bisect(&instance.id).await?;
             return Err(Error::InvalidInput(
-                "bisección cancelada; mods y ajustes restaurados".into(),
+                "bisection cancelled; mods and settings restored".into(),
             ));
         }
     };
     out.value(&report, || {
         for (i, s) in report.steps.iter().enumerate() {
             println!(
-                "Prueba {}: {} mods activos -> {}",
+                "Test {}: {} enabled mods -> {}",
                 i + 1,
                 s.enabled,
                 if s.started {
-                    "llegó al menú"
+                    "reached the menu"
                 } else {
-                    "falló"
+                    "failed"
                 }
             );
         }
         match &report.outcome {
-            BisectOutcome::Culprits { files } => println!("Culpable: {}", files.join(" + ")),
+            BisectOutcome::Culprits { files } => println!("Culprit: {}", files.join(" + ")),
             BisectOutcome::NotReproduced => {
-                println!("Con todos los mods el juego llega al menú: no se reproduce el fallo.")
+                println!("With all mods the game reaches the menu: the failure does not reproduce.")
             }
             BisectOutcome::FailsWithoutMods => {
-                println!("Falla también sin mods: no es cosa de mods (Java, driver o entorno).")
+                println!(
+                    "It also fails without mods: not a mod problem (Java, driver or environment)."
+                )
             }
             BisectOutcome::Inconclusive { suspects } => {
-                println!("No se pudo acotar más: {}", suspects.join(", "))
+                println!("Could not narrow it down further: {}", suspects.join(", "))
             }
         }
         if let Some(f) = report.diagnosis.as_ref().and_then(|d| d.fix.as_ref()) {
-            println!("Arreglo propuesto: {}", f.describe());
+            println!("Proposed fix: {}", f.describe());
         }
     });
     Ok(())
@@ -2987,13 +2984,13 @@ async fn doctor_identify(core: &Core, out: &Out, query: &str) -> Result<()> {
     let ident = core.content().identify_files(&instance.id, true).await?;
     out.value(&ident, || {
         if ident.offline {
-            println!("Sin conexión: solo se muestra lo que ya estaba en la caché.");
+            println!("Offline: only what was already in the cache is shown.");
         }
         for w in &ident.warnings {
-            println!("Aviso: {w}");
+            println!("Warning: {w}");
         }
         for f in &ident.files {
-            let state = if f.enabled { "" } else { " (desactivado)" };
+            let state = if f.enabled { "" } else { " (disabled)" };
             match &f.origin {
                 Some(o) => println!(
                     "{:<12} {}{state}\n             {} {} · {} · {}",
@@ -3009,7 +3006,7 @@ async fn doctor_identify(core: &Core, out: &Out, query: &str) -> Result<()> {
                     }
                 ),
                 None => println!(
-                    "{:<12} {}{state}\n             sin identificar",
+                    "{:<12} {}{state}\n             unidentified",
                     f.kind.as_str(),
                     f.file
                 ),
@@ -3022,37 +3019,37 @@ async fn doctor_identify(core: &Core, out: &Out, query: &str) -> Result<()> {
 fn print_report(name: &str, id: &str, report: &lcore::doctor::DoctorReport) {
     use lcore::doctor::Severity;
     if let Some(path) = &report.crash_report_path {
-        println!("Último crash report: {}", path.display());
+        println!("Latest crash report: {}", path.display());
     }
     if let Some(excerpt) = &report.crash_excerpt {
-        println!("Extracto: {excerpt}");
+        println!("Excerpt: {excerpt}");
     }
     if report.diagnoses.is_empty() {
-        println!("{name}: sin problemas. Java, memoria, mods y ajustes parecen correctos.");
+        println!("{name}: no problems. Java, memory, mods and settings look right.");
         return;
     }
     println!(
         "{name}: {}",
         if report.healthy {
-            "sin problemas graves"
+            "no serious problems"
         } else {
-            "se encontraron problemas"
+            "problems found"
         }
     );
     for d in &report.diagnoses {
         let mark = match d.severity {
-            Severity::Critical => "[CRÍTICO]",
-            Severity::Warning => "[AVISO]  ",
-            Severity::Info => "[INFO]   ",
+            Severity::Critical => "[CRITICAL]",
+            Severity::Warning => "[WARNING] ",
+            Severity::Info => "[INFO]    ",
         };
         println!("\n{mark} {} ({}%)  id: {}", d.title, d.confidence, d.id);
         println!("    {}", d.explanation);
         if let Some(c) = &d.culprit {
-            println!("    Culpable: {c}");
+            println!("    Culprit: {c}");
         }
         if let Some(f) = &d.fix {
             println!(
-                "    Arreglo: {}  ->  shard doctor {id} --fix {}",
+                "    Fix: {}  ->  shard doctor {id} --fix {}",
                 f.describe(),
                 d.id
             );
@@ -3077,9 +3074,9 @@ fn announce_device_code(
     } else {
         let _ = writeln!(
             stdout,
-            "Abre {verification_uri} e introduce el código {user_code}"
+            "Open {verification_uri} and enter the code {user_code}"
         );
-        let _ = writeln!(stdout, "Esperando (Ctrl+C para cancelar)…");
+        let _ = writeln!(stdout, "Waiting (Ctrl+C to cancel)...");
     }
 }
 
@@ -3089,7 +3086,7 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
             let file = core.accounts().await?;
             out.value(&file, || {
                 if file.accounts.is_empty() {
-                    println!("No hay cuentas. Usa `shard account login` o `shard account add-offline <nombre>`.");
+                    println!("No accounts. Use `shard account login` or `shard account add-offline <name>`.");
                 }
                 for a in &file.accounts {
                     let mark = if file.active.as_deref() == Some(&a.id) { "*" } else { " " };
@@ -3109,37 +3106,35 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
             let account = tokio::select! {
                 r = core.complete_msa_login(&code) => r?,
                 _ = tokio::signal::ctrl_c() => {
-                    return Err(Error::InvalidInput("inicio de sesión cancelado".into()));
+                    return Err(Error::InvalidInput("sign-in cancelled".into()));
                 }
             };
-            out.value(&account, || {
-                println!("Sesión iniciada como {}.", account.name)
-            });
+            out.value(&account, || println!("Signed in as {}.", account.name));
         }
         AccountCmd::AddOffline { name } => {
             let a = core.add_offline_account(&name).await?;
             out.value(&a, || {
-                println!("Cuenta offline {} añadida ({}).", a.name, a.id)
+                println!("Offline account {} added ({}).", a.name, a.id)
             });
         }
         AccountCmd::AddShard { username } => {
             let password = std::env::var("SHARD_TEST_PASSWORD").map_err(|_| {
-                Error::InvalidInput("define SHARD_TEST_PASSWORD en el entorno".into())
+                Error::InvalidInput("set SHARD_TEST_PASSWORD in the environment".into())
             })?;
             let a = core.add_shard_account(&username, &password).await?;
             out.value(&a, || {
-                println!("Cuenta Shard {} añadida ({}).", a.name, a.id)
+                println!("Shard account {} added ({}).", a.name, a.id)
             });
         }
         AccountCmd::Use { account } => {
             let a = core.find_account(&account).await?;
             core.set_active_account(&a.id).await?;
-            out.value(&a, || println!("Cuenta activa: {}.", a.name));
+            out.value(&a, || println!("Active account: {}.", a.name));
         }
         AccountCmd::Remove { account } => {
             let a = core.find_account(&account).await?;
             let a = core.remove_account(&a.id).await?;
-            out.value(&a, || println!("Cuenta {} eliminada.", a.name));
+            out.value(&a, || println!("Account {} removed.", a.name));
         }
         AccountCmd::Refresh { account } => {
             let id = match account {
@@ -3151,7 +3146,7 @@ async fn account(core: &Core, out: &Out, cmd: AccountCmd) -> Result<()> {
                     .ok_or_else(|| Error::AccountNotFound("(activa)".into()))?,
             };
             let a = core.refresh_account(&id).await?;
-            out.value(&a, || println!("Sesión de {} renovada.", a.name));
+            out.value(&a, || println!("Session of {} renewed.", a.name));
         }
         AccountCmd::Profile { account } => {
             let p = core.profile(account.as_deref()).await?;
@@ -3171,7 +3166,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
             let list = core.list_servers().await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("No hay servidores. Usa `shard servers add <dirección>`.");
+                    println!("No servers. Use `shard servers add <address>`.");
                 }
                 for (i, s) in list.iter().enumerate() {
                     let via = s.instance_id.as_deref().unwrap_or("-");
@@ -3200,14 +3195,14 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
                 })
                 .await?;
             out.value(&server, || {
-                println!("Servidor {} añadido ({:.8}).", server.name, server.id)
+                println!("Server {} added ({:.8}).", server.name, server.id)
             });
         }
         ServersCmd::Remove { server } => {
             let all = core.list_servers().await?;
             let found = find_server(&all, &server)?;
             let removed = core.remove_server(&found.id).await?;
-            out.value(&removed, || println!("Servidor {} quitado.", removed.name));
+            out.value(&removed, || println!("Server {} removed.", removed.name));
         }
         ServersCmd::Move { server, index } => {
             let all = core.list_servers().await?;
@@ -3222,7 +3217,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
         ServersCmd::Ping { address } => {
             if offline {
                 return Err(Error::InvalidInput(
-                    "con --offline no se pueden consultar servidores".into(),
+                    "servers cannot be queried with --offline".into(),
                 ));
             }
             let (labels, addresses): (Vec<String>, Vec<String>) = match address {
@@ -3237,7 +3232,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
             let statuses = core.ping_servers(&addresses).await?;
             out.value(&statuses, || {
                 if statuses.is_empty() {
-                    println!("No hay servidores. Usa `shard servers add <dirección>`.");
+                    println!("No servers. Use `shard servers add <address>`.");
                 }
                 for (label, st) in labels.iter().zip(&statuses) {
                     print_status(label, st);
@@ -3248,7 +3243,7 @@ async fn servers(core: &Core, out: &Out, cmd: ServersCmd, offline: bool) -> Resu
             let inst = core.find_instance(&instance).await?;
             let added = core.import_servers_dat(&inst.id).await?;
             out.value(&serde_json::json!({ "added": added }), || {
-                println!("Servidores añadidos desde servers.dat: {added}.")
+                println!("Servers added from servers.dat: {added}.")
             });
         }
     }
@@ -3260,7 +3255,7 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     // Con una consulta vacía todo id es «prefijo»: el único servidor saldría solo.
     if query.trim().is_empty() {
         return Err(Error::InvalidInput(format!(
-            "no existe el servidor {query}"
+            "server {query} does not exist"
         )));
     }
     if let Some(s) = list.iter().find(|s| s.id == query) {
@@ -3277,10 +3272,10 @@ fn find_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server> {
     match by_name.as_slice() {
         [one] => Ok(one),
         [] if by_prefix.is_empty() => Err(Error::InvalidInput(format!(
-            "no existe el servidor {query}"
+            "server {query} does not exist"
         ))),
         _ => Err(Error::InvalidInput(format!(
-            "{query:?} es ambiguo: usa el id completo"
+            "{query:?} is ambiguous: use the full id"
         ))),
     }
 }
@@ -3289,14 +3284,14 @@ fn print_status(label: &str, st: &ServerStatus) {
     let label = &*texto_seguro(label);
     if !st.online {
         println!(
-            "{label}: sin respuesta ({})",
-            texto_seguro(st.error.as_deref().unwrap_or("error desconocido"))
+            "{label}: no response ({})",
+            texto_seguro(st.error.as_deref().unwrap_or("unknown error"))
         );
         return;
     }
     let motd = texto_seguro(&st.motd_plain).replace('\n', " | ");
     println!(
-        "{label}: en línea, {} ms, {}/{} jugadores, {} ({})",
+        "{label}: online, {} ms, {}/{} players, {} ({})",
         st.latency_ms,
         st.players_online,
         st.players_max,
@@ -3307,15 +3302,15 @@ fn print_status(label: &str, st: &ServerStatus) {
         println!("  {motd}");
     }
     if !st.sample.is_empty() {
-        println!("  jugadores: {}", texto_seguro(&st.sample.join(", ")));
+        println!("  players: {}", texto_seguro(&st.sample.join(", ")));
     }
 }
 
 fn print_dot_minecraft(report: &DotMinecraftReport, dry_run: bool) {
     let plan = &report.plan;
-    println!("Origen: {}", plan.source.display());
+    println!("Source: {}", plan.source.display());
     println!(
-        "Instancia: {} ({}) — Minecraft {}, {}{}",
+        "Instance: {} ({}) — Minecraft {}, {}{}",
         plan.name,
         plan.new_id,
         plan.game.mc,
@@ -3326,7 +3321,7 @@ fn print_dot_minecraft(report: &DotMinecraftReport, dry_run: bool) {
             .map(|v| format!(" {v}"))
             .unwrap_or_default()
     );
-    println!("{:<14} {:>9} {:>10}", "sección", "archivos", "MB");
+    println!("{:<14} {:>9} {:>10}", "section", "files", "MB");
     for s in &plan.sections {
         if s.present {
             println!(
@@ -3336,37 +3331,34 @@ fn print_dot_minecraft(report: &DotMinecraftReport, dry_run: bool) {
                 mb(s.bytes)
             );
         } else {
-            println!("{:<14} {:>9}", s.section.as_str(), "no existe");
+            println!("{:<14} {:>9}", s.section.as_str(), "missing");
         }
     }
-    println!("Total: {} archivos, {:.1} MB", plan.files, mb(plan.bytes));
+    println!("Total: {} files, {:.1} MB", plan.files, mb(plan.bytes));
     if plan.copies_version_dir {
         println!(
-            "Se copiará también la versión instalada {:?}.",
+            "The installed version {:?} will also be copied.",
             plan.game.loader_version
         );
     }
     for w in &plan.warnings {
-        eprintln!("aviso: {w}");
+        eprintln!("warning: {w}");
     }
     if dry_run {
-        println!("Simulación: no se ha escrito nada.");
+        println!("Dry run: nothing was written.");
     } else if let Some(id) = &report.imported {
-        println!(
-            "Importada como {id} ({} archivos copiados).",
-            report.copied_files
-        );
+        println!("Imported as {id} ({} files copied).", report.copied_files);
     }
 }
 
 fn print_prism(report: &PrismReport, dry_run: bool) {
     println!(
         "{:<22} {:<24} {:<8} {:<16} {:>8} {:>10}",
-        "id nuevo", "nombre", "MC", "loader", "archivos", "MB"
+        "new id", "name", "MC", "loader", "files", "MB"
     );
     for i in &report.instances {
         match &i.skipped_reason {
-            Some(reason) => println!("{:<22} {:<24} omitida: {reason}", i.new_id, i.name),
+            Some(reason) => println!("{:<22} {:<24} skipped: {reason}", i.new_id, i.name),
             None => {
                 let (mc, loader) = i.game.as_ref().map_or((String::new(), String::new()), |g| {
                     (
@@ -3391,13 +3383,13 @@ fn print_prism(report: &PrismReport, dry_run: bool) {
         }
     }
     for w in &report.warnings {
-        eprintln!("aviso: {w}");
+        eprintln!("warning: {w}");
     }
     if dry_run {
-        println!("Simulación: no se ha escrito nada.");
+        println!("Dry run: nothing was written.");
     } else {
         println!(
-            "Importadas {}: {}. Archivos copiados: {}.",
+            "Imported {}: {}. Files copied: {}.",
             report.imported.len(),
             report.imported.join(", "),
             report.copied_files
@@ -3409,12 +3401,12 @@ fn print_import(report: &ImportReport, dry_run: bool) {
     let plan = &report.plan;
     println!(
         "{:<22} {:<24} {:<8} {:<16} {:>8} {:>10} {:>8}",
-        "id nuevo", "nombre", "MC", "loader", "archivos", "MB", "backups"
+        "new id", "name", "MC", "loader", "files", "MB", "backups"
     );
     let (mut files, mut bytes, mut count) = (0, 0, 0);
     for i in &plan.instances {
         match &i.skipped_reason {
-            Some(reason) => println!("{:<22} {:<24} omitida: {reason}", i.new_id, i.name),
+            Some(reason) => println!("{:<22} {:<24} skipped: {reason}", i.new_id, i.name),
             None => {
                 println!(
                     "{:<22} {:<24} {:<8} {:<16} {:>8} {:>10.1} {:>8}",
@@ -3432,13 +3424,10 @@ fn print_import(report: &ImportReport, dry_run: bool) {
             }
         }
     }
-    println!(
-        "\nInstancias: {count} ({files} archivos, {:.1} MB)",
-        mb(bytes)
-    );
+    println!("\nInstances: {count} ({files} files, {:.1} MB)", mb(bytes));
     let s = &plan.shared;
     println!(
-        "Compartido: librerías {} ({:.1} MB), assets {} ({:.1} MB), jars de versión {}, Java {:?}",
+        "Shared: libraries {} ({:.1} MB), assets {} ({:.1} MB), version jars {}, Java {:?}",
         s.libraries_files,
         mb(s.libraries_bytes),
         s.assets_files,
@@ -3447,13 +3436,13 @@ fn print_import(report: &ImportReport, dry_run: bool) {
         s.java_majors
     );
     for w in &plan.warnings {
-        eprintln!("aviso: {w}");
+        eprintln!("warning: {w}");
     }
     if dry_run {
-        println!("Simulación: no se ha escrito nada.");
+        println!("Dry run: nothing was written.");
     } else {
         println!(
-            "Importadas {}: {}. Enlaces duros: {}, copias: {}.",
+            "Imported {}: {}. Hard links: {}, copies: {}.",
             report.imported.len(),
             report.imported.join(", "),
             report.linked_files,
@@ -3467,7 +3456,7 @@ fn print_import(report: &ImportReport, dry_run: bool) {
 fn anotar_actualizacion_a_medias(out: &Out, instance: &str, backup: Option<BackupEntry>) {
     if let Some(b) = backup {
         out.warn(format!(
-            "actualización a medias; para volver atrás: \
+            "half-applied update; to roll back: \
              `shard backup restore {instance} {}`",
             b.id
         ));
@@ -3558,7 +3547,7 @@ impl Out {
                 .unwrap_or_else(|e| e.into_inner())
                 .push(msg);
         } else {
-            eprintln!("aviso: {msg}");
+            eprintln!("warning: {msg}");
         }
     }
 
@@ -3588,7 +3577,7 @@ impl Out {
             Ok(s) => println!("{s}"),
             Err(source) => {
                 *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(Error::Json {
-                    context: "el resultado de la orden".into(),
+                    context: "the command result".into(),
                     source,
                 });
             }
@@ -3642,7 +3631,7 @@ fn print_profile(p: &Profile) {
     for c in &p.capes {
         let mark = if c.state == "ACTIVE" { "*" } else { " " };
         println!(
-            "  {mark} capa {} {}",
+            "  {mark} cape {} {}",
             c.id,
             c.alias.as_deref().unwrap_or("")
         );
@@ -3650,10 +3639,10 @@ fn print_profile(p: &Profile) {
 }
 
 fn print_settings(s: &Settings) {
-    println!("msa-client-id:            (obsoleto; SISU usa la app oficial)");
+    println!("msa-client-id:            (obsolete; SISU uses the official app)");
     println!(
         "language:                 {}",
-        s.language.as_deref().unwrap_or("(sistema)")
+        s.language.as_deref().unwrap_or("(system)")
     );
     println!("close-behavior:           {:?}", s.close_behavior);
     println!("allow-multiple-games:     {}", s.allow_multiple_games);
@@ -3667,14 +3656,14 @@ type Apply = Box<dyn FnOnce(&mut Settings) + Send>;
 type InstanceApply = Box<dyn FnOnce(&mut Instance) + Send>;
 
 fn parse_setting(key: SettingKey, value: &str) -> Result<Apply> {
-    let bad = |what: &str| Error::InvalidInput(format!("valor no válido para {what}: {value:?}"));
+    let bad = |what: &str| Error::InvalidInput(format!("invalid value for {what}: {value:?}"));
     let opt = |v: &str| (!v.is_empty() && v != "none").then(|| v.to_owned());
     let v = value.trim().to_owned();
     Ok(match key {
         SettingKey::MsaClientId => {
             let id = opt(&v);
             if let Some(id) = &id {
-                uuid::Uuid::parse_str(id).map_err(|_| bad("msa-client-id (debe ser un UUID)"))?;
+                uuid::Uuid::parse_str(id).map_err(|_| bad("msa-client-id (must be a UUID)"))?;
             }
             Box::new(move |s| s.msa_client_id = id)
         }
@@ -3756,7 +3745,7 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             let entry = entry?;
             out.value(&entry, || {
                 println!(
-                    "Backup {} creado ({}).",
+                    "Backup {} created ({}).",
                     entry.id,
                     fmt_bytes(entry.size_bytes)
                 )
@@ -3767,7 +3756,7 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             let list = core.list_backups(&id).await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("No hay backups. Crea uno con `shard backup create`.");
+                    println!("No backups. Create one with `shard backup create`.");
                 }
                 for b in &list {
                     print_backup(b);
@@ -3794,7 +3783,7 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             let report = report?;
             out.value(&report, || {
                 println!(
-                    "Backup {} restaurado ({} archivos).",
+                    "Backup {} restored ({} files).",
                     report.backup_id, report.files
                 );
                 for note in &report.notes {
@@ -3809,7 +3798,7 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             let id = core.find_instance(&instance).await?.id;
             core.delete_backup(&id, &backup_id).await?;
             out.value(&serde_json::json!({ "deleted": backup_id }), || {
-                println!("Backup {backup_id} borrado.")
+                println!("Backup {backup_id} deleted.")
             });
         }
         BackupCmd::Pin {
@@ -3844,12 +3833,8 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
             let settings = core.update_backup_settings(&inst.id, settings).await?;
             out.value(&settings, || {
                 println!(
-                    "Backups automáticos: {} (cada {} h, conserva {}).",
-                    if settings.auto {
-                        "activados"
-                    } else {
-                        "desactivados"
-                    },
+                    "Automatic backups: {} (every {} h, keeps {}).",
+                    if settings.auto { "enabled" } else { "disabled" },
                     settings
                         .interval_hours
                         .unwrap_or(lcore::backup::DEFAULT_INTERVAL_HOURS),
@@ -3872,7 +3857,7 @@ async fn backup(core: &Core, out: &Out, cmd: BackupCmd) -> Result<()> {
                 .collect();
             out.value(&view, || {
                 if results.is_empty() {
-                    println!("Nada que hacer: ninguna instancia necesita backup ahora.");
+                    println!("Nothing to do: no instance needs a backup now.");
                 }
                 for (id, r) in &results {
                     match r {
@@ -3898,7 +3883,7 @@ async fn set_pinned(
     out.value(&entry, || {
         println!(
             "Backup {backup_id} {}.",
-            if pinned { "fijado" } else { "sin fijar" }
+            if pinned { "pinned" } else { "unpinned" }
         )
     });
     Ok(())
@@ -3919,7 +3904,7 @@ async fn set_datapack(
         || {
             println!(
                 "Datapack {name} {}.",
-                if enabled { "activado" } else { "desactivado" }
+                if enabled { "enabled" } else { "disabled" }
             )
         },
     );
@@ -3929,7 +3914,7 @@ async fn set_datapack(
 fn print_backup(b: &BackupEntry) {
     let mut flags = Vec::new();
     if b.pinned {
-        flags.push("fijado");
+        flags.push("pinned");
     }
     if b.automatic {
         flags.push("auto");
@@ -3951,7 +3936,7 @@ async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
             let list = core.list_worlds(&id).await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("No hay mundos.");
+                    println!("No worlds.");
                 }
                 for w in &list {
                     print_world(w);
@@ -3966,7 +3951,7 @@ async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
             let id = core.find_instance(&instance).await?.id;
             let info = core.rename_world(&id, &folder, &name).await?;
             out.value(&info, || {
-                println!("«{folder}» ahora se llama «{}».", info.name)
+                println!("'{folder}' is now named '{}'.", info.name)
             });
         }
         WorldCmd::Set {
@@ -3980,9 +3965,7 @@ async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
             let flag = |what: &str, v: Option<String>| -> Result<Option<bool>> {
                 v.map(|v| {
                     parse_bool(v.trim()).ok_or_else(|| {
-                        Error::InvalidInput(format!(
-                            "valor no válido para {what}: {v:?} (true|false)"
-                        ))
+                        Error::InvalidInput(format!("invalid value for {what}: {v:?} (true|false)"))
                     })
                 })
                 .transpose()
@@ -4009,13 +3992,13 @@ async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
                 && patch.allow_commands.is_none()
             {
                 return Err(Error::InvalidInput(
-                    "indica algo que cambiar: --mode, --difficulty, --hardcore o --cheats".into(),
+                    "say what to change: --mode, --difficulty, --hardcore or --cheats".into(),
                 ));
             }
             let id = core.find_instance(&instance).await?.id;
             let info = core.update_world(&id, &folder, patch).await?;
             out.value(&info, || {
-                println!("Guardado.");
+                println!("Saved.");
                 print_world(&info);
             });
         }
@@ -4026,13 +4009,13 @@ async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
         } => {
             if !yes {
                 return Err(Error::InvalidInput(format!(
-                    "borrar el mundo «{folder}» es definitivo: repite el comando con --yes"
+                    "deleting the world '{folder}' is permanent: repeat the command with --yes"
                 )));
             }
             let id = core.find_instance(&instance).await?.id;
             core.delete_world(&id, &folder).await?;
             out.value(&serde_json::json!({ "deleted": folder }), || {
-                println!("Mundo «{folder}» borrado.")
+                println!("World '{folder}' deleted.")
             });
         }
     }
@@ -4041,12 +4024,12 @@ async fn world(core: &Core, out: &Out, cmd: WorldCmd) -> Result<()> {
 
 fn print_world(w: &WorldInfo) {
     let yes_no = |b: Option<bool>| match b {
-        Some(true) => "sí",
+        Some(true) => "yes",
         Some(false) => "no",
         None => "?",
     };
     println!(
-        "{:<24} {:<24} {:<10} {:<9} hardcore:{:<2} trucos:{:<2} {:>9}  {}",
+        "{:<24} {:<24} {:<10} {:<9} hardcore:{:<2} cheats:{:<2} {:>9}  {}",
         w.folder,
         w.name,
         w.game_mode.map_or("?", |m| m.as_str()),
@@ -4055,10 +4038,10 @@ fn print_world(w: &WorldInfo) {
         yes_no(w.cheats),
         fmt_bytes(w.size_bytes),
         w.last_played_ms
-            .map_or_else(|| "nunca".into(), |ms| fmt_utc(ms / 1000)),
+            .map_or_else(|| "never".into(), |ms| fmt_utc(ms / 1000)),
     );
     if let Some(e) = &w.error {
-        println!("  aviso: {e}");
+        println!("  warning: {e}");
     }
 }
 
@@ -4069,13 +4052,13 @@ async fn datapack(core: &Core, out: &Out, cmd: DatapackCmd) -> Result<()> {
             let list = core.list_datapacks(&id, &world).await?;
             out.value(&list, || {
                 if list.is_empty() {
-                    println!("El mundo no tiene datapacks.");
+                    println!("The world has no datapacks.");
                 }
                 for p in &list {
                     println!(
                         "{:<9} {:<8} {:>9}  {}",
-                        if p.enabled { "activo" } else { "inactivo" },
-                        if p.is_dir { "carpeta" } else { "zip" },
+                        if p.enabled { "enabled" } else { "disabled" },
+                        if p.is_dir { "folder" } else { "zip" },
                         fmt_bytes(p.size_bytes),
                         p.name
                     );
@@ -4100,7 +4083,7 @@ async fn datapack(core: &Core, out: &Out, cmd: DatapackCmd) -> Result<()> {
             let id = core.find_instance(&instance).await?.id;
             core.remove_datapack(&id, &world, &name).await?;
             out.value(&serde_json::json!({ "removed": name }), || {
-                println!("Datapack {name} borrado.")
+                println!("Datapack {name} deleted.")
             });
         }
     }
@@ -4158,10 +4141,10 @@ mod tests {
         };
         let texto = linea_aviso(false, &e).unwrap();
         assert!(
-            texto.starts_with("aviso: https://maven.ejemplo/a/b.jar"),
+            texto.starts_with("warning: https://maven.ejemplo/a/b.jar"),
             "{texto}"
         );
-        assert!(texto.contains("no se pudo verificar"), "{texto}");
+        assert!(texto.contains("could not verify"), "{texto}");
         let json = linea_aviso(true, &e).unwrap();
         assert!(!json.contains('\n'), "una línea: {json}");
         assert_eq!(
@@ -4361,7 +4344,7 @@ mod tests {
         assert_eq!(body["exit_code"], 5);
         assert_eq!(body["cause"], "server_error");
         assert_eq!(body["message"], e.to_string());
-        assert_eq!(body["detail"], "HTTP 503 en https://api.modrinth.com/v2/x");
+        assert_eq!(body["detail"], "HTTP 503 at https://api.modrinth.com/v2/x");
         // Sin causa conocida no hay campo `cause`, pero sí detalle.
         let body = error_json(&Error::Offline { url: "x".into() }, &out);
         assert!(body.get("cause").is_none(), "{body}");

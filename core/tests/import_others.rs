@@ -750,7 +750,7 @@ async fn importa_prism_completo_e_idempotente() {
     assert!(again.instances.iter().any(|i| {
         i.skipped_reason
             .as_deref()
-            .is_some_and(|r| r.contains("ya importada como mi-fabric"))
+            .is_some_and(|r| r.contains("already imported as mi-fabric"))
     }));
     assert_eq!(e.core.list_instances().await.unwrap().len(), 4);
 
@@ -842,7 +842,10 @@ async fn prism_rechaza_origen_dentro_de_los_datos() {
         })
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("no pueden contenerse"), "{err}");
+    assert!(
+        err.to_string().contains("cannot contain each other"),
+        "{err}"
+    );
 }
 
 #[tokio::test]

@@ -45,61 +45,59 @@ pub(crate) fn join(base: &str, path: &str) -> String {
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
     #[error(
-        "no hay client ID de Azure configurado: usa `shard settings set msa-client-id <id>` (docs/guia-azure.md)"
+        "no Azure client ID configured: run `shard settings set msa-client-id <id>` (docs/guia-azure.md)"
     )]
     MissingClientId,
 
-    #[error("el código de inicio de sesión caducó; vuelve a empezar")]
+    #[error("the sign-in code expired; start again")]
     DeviceCodeExpired,
 
-    #[error("se rechazó el inicio de sesión")]
+    #[error("the sign-in was declined")]
     DeviceCodeDeclined,
 
-    #[error("Microsoft respondió {code}: {description}")]
+    #[error("Microsoft replied {code}: {description}")]
     Msa { code: String, description: String },
 
-    #[error("la sesión caducó o se revocó; inicia sesión de nuevo")]
+    #[error("the session expired or was revoked; sign in again")]
     SessionExpired,
 
-    #[error(
-        "esta sesión de Microsoft usa el antiguo client ID de Azure; vuelve a iniciar sesión con Microsoft"
-    )]
+    #[error("this Microsoft session uses the old Azure client ID; sign in with Microsoft again")]
     LegacyMsaSession,
 
-    #[error("las credenciales de la cuenta Shard no son válidas")]
+    #[error("the Shard account credentials are not valid")]
     InvalidCredentials,
 
     #[error("Xbox Live: {message} (XErr {xerr})")]
     Xbox { xerr: u64, message: String },
 
     #[error(
-        "Minecraft rechazó la app de Azure (403): falta la aprobación de Mojang para este client ID (docs/guia-azure.md §2)"
+        "Minecraft rejected the Azure app (403): Mojang has not approved this client ID (docs/guia-azure.md section 2)"
     )]
     AppNotApproved,
 
-    #[error("esta cuenta de Microsoft no tiene Minecraft: Java Edition")]
+    #[error("this Microsoft account does not own Minecraft: Java Edition")]
     NotEntitled,
 
     #[error(
-        "la cuenta tiene el juego pero aún no ha creado su perfil; entra una vez en minecraft.net o en el launcher oficial"
+        "the account owns the game but has no profile yet; sign in once at minecraft.net or in the official launcher"
     )]
     NoProfile,
 
-    #[error("no hay sesión guardada para esta cuenta; inicia sesión de nuevo")]
+    #[error("no saved session for this account; sign in again")]
     RefreshTokenMissing,
 
-    #[error("nombre offline no válido: {0:?} (3-16 caracteres: letras, números y _)")]
+    #[error("invalid offline name: {0:?} (3-16 characters: letters, digits and _)")]
     InvalidOfflineName(String),
 
-    #[error("operación no disponible para cuentas offline")]
+    #[error("operation not available for offline accounts")]
     OfflineAccount,
 
     #[error(
-        "Horizon solo se prepara y se lanza con una cuenta de Microsoft que tenga Minecraft: Java Edition"
+        "Horizon can only be prepared and launched with a Microsoft account that owns Minecraft: Java Edition"
     )]
     MicrosoftRequired,
 
-    #[error("respuesta inesperada de {service}: {detail}")]
+    #[error("unexpected response from {service}: {detail}")]
     Unexpected {
         service: &'static str,
         detail: String,

@@ -54,10 +54,7 @@ async fn una_redireccion_a_un_host_fuera_de_la_lista_no_se_sigue() {
         .get_json::<Value>(&format!("{}/x", a.uri()))
         .await
         .unwrap_err();
-    assert!(
-        err.to_string().contains("no se siguió la redirección"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("redirect not followed"), "{err}");
     assert!(b.received_requests().await.unwrap().is_empty());
 }
 
@@ -83,10 +80,7 @@ async fn x_api_key_llega_al_primer_servidor_y_no_al_segundo() {
     let err = get_json_keyed::<Value>(&http(dir.path()), &format!("{}/x", a.uri()), "secreta")
         .await
         .unwrap_err();
-    assert!(
-        err.to_string().contains("no se siguió la redirección"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("redirect not followed"), "{err}");
     let del_primero = a.received_requests().await.unwrap();
     assert_eq!(del_primero.len(), 1);
     assert!(con_clave(&del_primero[0]));
@@ -177,10 +171,7 @@ async fn una_descarga_redirigida_fuera_de_la_lista_falla_y_no_deja_archivo() {
         size: None,
     };
     let err = download_one(&http(dir.path()), &task).await.unwrap_err();
-    assert!(
-        err.to_string().contains("no se siguió la redirección"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("redirect not followed"), "{err}");
     assert!(!dest.exists());
     assert!(b.received_requests().await.unwrap().is_empty());
 }
@@ -198,8 +189,5 @@ async fn una_cadena_con_un_salto_fuera_de_la_lista_se_corta_ahi() {
         .get_json::<Value>(&format!("{}/x", a.uri()))
         .await
         .unwrap_err();
-    assert!(
-        err.to_string().contains("no se siguió la redirección"),
-        "{err}"
-    );
+    assert!(err.to_string().contains("redirect not followed"), "{err}");
 }

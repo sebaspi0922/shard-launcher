@@ -79,7 +79,7 @@ impl NoticeKind {
     pub fn message(self, target: &str) -> String {
         match self {
             NoticeKind::UnverifiedDownload => {
-                format!("{target}: Maven no publica su SHA-1; no se pudo verificar")
+                format!("{target}: Maven does not publish its SHA-1; could not verify")
             }
         }
     }

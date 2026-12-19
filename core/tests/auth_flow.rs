@@ -158,7 +158,7 @@ async fn sesion_del_antiguo_client_id_pide_relogin_sin_borrar_la_cuenta() {
             "{error:?}"
         );
         assert_eq!(error.kind(), "auth_session_expired");
-        assert!(error.to_string().contains("vuelve a iniciar sesión"));
+        assert!(error.to_string().contains("sign in with Microsoft again"));
     }
     assert_eq!(env.core.accounts().await.unwrap().accounts.len(), 1);
     assert_eq!(

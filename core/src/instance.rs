@@ -71,7 +71,7 @@ impl LoaderKind {
     /// Como `parse`, pero con el error de entrada inválida que muestran la
     /// CLI, el MCP y la UI.
     pub fn parse_or_err(s: &str) -> Result<Self> {
-        Self::parse(s).ok_or_else(|| Error::InvalidInput(format!("loader desconocido: {s}")))
+        Self::parse(s).ok_or_else(|| Error::InvalidInput(format!("unknown loader: {s}")))
     }
 }
 
@@ -304,8 +304,8 @@ pub fn case_conflicts(instances: &[Instance]) -> Vec<Vec<String>> {
 /// Aviso de un grupo de `case_conflicts`, para la CLI y el MCP.
 pub fn case_conflict_warning(ids: &[String]) -> String {
     format!(
-        "las instancias {} solo se diferencian en las mayúsculas: en Windows y macOS serían la \
-         misma carpeta; cambia el nombre de una de sus carpetas en instances",
+        "instances {} differ only in letter case: on Windows and macOS they would be the same \
+         folder; rename one of their folders in instances",
         ids.join(", ")
     )
 }
@@ -628,7 +628,7 @@ impl Core {
     pub async fn create_instance(&self, new: NewInstance) -> Result<Instance> {
         let name = new.name.trim();
         if name.is_empty() {
-            return Err(Error::InvalidInput("el nombre no puede estar vacío".into()));
+            return Err(Error::InvalidInput("the name cannot be empty".into()));
         }
         self.validate_game(&new.game).await?;
         let instances = self.paths().instances_dir();
@@ -896,7 +896,7 @@ impl Core {
                             }
                             Err(e) => tracing::warn!(
                                 error = %e,
-                                "no se pudo devolver la instancia a la papelera"
+                                "could not put the instance back in the trash"
                             ),
                         }
                         Err(e)
@@ -970,11 +970,11 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
                     // El id es el nombre de la carpeta, diga lo que diga el JSON
                     // (una carpeta copiada a mano trae el id de la original).
                     let Ok(carpeta) = entry.file_name().into_string() else {
-                        tracing::warn!(path = %path.display(), "carpeta con nombre no UTF-8; se omite");
+                        tracing::warn!(path = %path.display(), "folder with a non-UTF-8 name; skipped");
                         continue;
                     };
                     if single_segment(&carpeta).is_err() {
-                        tracing::warn!(path = %path.display(), "carpeta con nombre que no es un id válido; se omite");
+                        tracing::warn!(path = %path.display(), "folder whose name is not a valid id; skipped");
                         continue;
                     }
                     i.id = carpeta;
@@ -982,11 +982,11 @@ fn leer_instancias(dir: &Path) -> Result<Vec<Instance>> {
                 }
                 Err(e) => {
                     let e = Error::json(path.display().to_string(), e);
-                    tracing::warn!(error = %e, "instancia ilegible");
+                    tracing::warn!(error = %e, "unreadable instance");
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!(error = %Error::io(&path, e), "instancia ilegible"),
+            Err(e) => tracing::warn!(error = %Error::io(&path, e), "unreadable instance"),
         }
     }
     Ok(out)
@@ -1163,10 +1163,7 @@ mod tests {
             assert_eq!(serde_json::from_str::<LoaderKind>(&escrito).unwrap(), l);
         }
         let err = serde_json::from_str::<LoaderKind>("\"rift\"").unwrap_err();
-        assert!(
-            err.to_string().contains("loader desconocido: rift"),
-            "{err}"
-        );
+        assert!(err.to_string().contains("unknown loader: rift"), "{err}");
     }
 
     #[test]
@@ -1177,7 +1174,7 @@ mod tests {
         );
         let err = LoaderKind::parse_or_err("rift").unwrap_err();
         assert_eq!(err.kind(), "invalid_input");
-        assert_eq!(err.to_string(), "loader desconocido: rift");
+        assert_eq!(err.to_string(), "unknown loader: rift");
     }
 
     #[test]
@@ -1231,7 +1228,7 @@ mod tests {
         let core = core(dir.path()).await;
         let err = core.latest_instance_of(Edition::Java).await.unwrap_err();
         assert_eq!(err.kind(), "instance_not_found");
-        assert!(err.to_string().starts_with("No hay instancias de java."));
+        assert!(err.to_string().starts_with("No java instances."));
 
         let vieja = instancia(&core, "Vieja", Some(100)).await;
         let _ = instancia(&core, "Sin jugar", None).await;

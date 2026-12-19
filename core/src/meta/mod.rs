@@ -81,7 +81,7 @@ impl Core {
     /// Guarda un JSON de versión (perfil de loader, instalador…).
     pub async fn save_version_json(&self, raw: &[u8]) -> Result<VersionInfo> {
         let info: VersionInfo =
-            serde_json::from_slice(raw).map_err(|e| Error::json("JSON de versión", e))?;
+            serde_json::from_slice(raw).map_err(|e| Error::json("version JSON", e))?;
         write_atomic(&self.version_json_path(&info.id)?, raw).await?;
         Ok(info)
     }
@@ -95,7 +95,7 @@ impl Core {
         let manifest = match self.version_manifest().await {
             Ok(m) => Some(m),
             Err(e) if local_exists => {
-                tracing::warn!(error = %e, "sin manifiesto; uso el JSON local de {id}");
+                tracing::warn!(error = %e, "no manifest; using the local JSON of {id}");
                 None
             }
             Err(e) => return Err(e),
@@ -123,7 +123,7 @@ impl Core {
             }
         }
 
-        let entry = entry.expect("sin manifiesto solo se llega con JSON local");
+        let entry = entry.expect("without a manifest this is reached only with a local JSON");
         if offline {
             return Err(Error::Offline { url: entry.url });
         }
@@ -133,7 +133,7 @@ impl Core {
             Err(e @ Error::Network(_)) if local_exists => {
                 match self.installed_version_json(id).await? {
                     Some(info) => {
-                        tracing::warn!(error = %e, "sin red; uso el JSON local de {id} aunque no esté al día");
+                        tracing::warn!(error = %e, "no network; using the local JSON of {id} even if it is out of date");
                         return Ok(info);
                     }
                     None => return Err(e),
@@ -162,7 +162,7 @@ impl Core {
         loop {
             if chain.len() > 8 {
                 return Err(Error::InvalidInput(format!(
-                    "cadena inheritsFrom demasiado larga en {id}"
+                    "inheritsFrom chain too long in {id}"
                 )));
             }
             // Las de Mojang se validan contra el manifiesto; los perfiles de
@@ -183,7 +183,7 @@ impl Core {
                 None => break,
             }
         }
-        let mut merged = chain.pop().expect("al menos una versión");
+        let mut merged = chain.pop().expect("at least one version");
         while let Some(child) = chain.pop() {
             merged = child.merge_onto(merged);
         }
@@ -205,14 +205,12 @@ impl Core {
 pub(crate) fn manifiesto_para_fuzz(bytes: &[u8]) {
     use crate::json_red::{ida_y_vuelta_bytes, leer};
 
-    let Some(m) = leer::<Manifest>(bytes, "manifiesto de versiones") else {
+    let Some(m) = leer::<Manifest>(bytes, "version manifest") else {
         return;
     };
     ida_y_vuelta_bytes(&m);
     for (i, e) in m.versions.iter().enumerate() {
-        let hallada = m
-            .find(&e.id)
-            .expect("una entrada del manifiesto no se encuentra");
+        let hallada = m.find(&e.id).expect("a manifest entry was not found");
         assert_eq!(hallada.id, e.id);
         let primera = m.versions.iter().position(|v| v.id == e.id).unwrap();
         assert!(primera <= i);
