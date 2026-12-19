@@ -144,17 +144,15 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 (inst, stage, plan_tag, report_tag, failed) =
                     (Some(k as usize), 0, None, None, false);
             }
-            // Se ofrece con el informe a la vista y sin plan en marcha: con
-            // «Identificar y arreglar» buscando o aplicando, volver a analizar
-            // descarta el plan que viene en camino y la pantalla se queda en
-            // «buscando» (fallo aparte, anotado en #148).
-            Op::Rerun
-                if inst.is_some()
-                    && st.get_state() != LoadState::Loading
-                    && !matches!(stage, 1 | 3) =>
-            {
+            // También con «Identificar y arreglar» buscando o aplicando: volver a
+            // analizar descarta esa respuesta y deja «Identificar y arreglar»
+            // en reposo (#148).
+            Op::Rerun if inst.is_some() && st.get_state() != LoadState::Loading => {
                 st.invoke_rerun();
                 (report_tag, failed) = (None, false);
+                if matches!(stage, 1 | 3) {
+                    (stage, plan_tag) = (0, None);
+                }
             }
             Op::Auto(false)
                 if inst.is_some()

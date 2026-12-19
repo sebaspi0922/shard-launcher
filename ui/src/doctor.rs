@@ -131,6 +131,24 @@ enum Auto {
     Ready = 2,
     Applying = 3,
     Done = 4,
+    /// «Deshacer» en vuelo: se ve como «aplicando» (3) pero su petición no
+    /// lleva `seq`, así que `analyze` no la reinicia.
+    Undoing = 5,
+}
+
+impl Auto {
+    /// Valor de `DoctorState.auto-stage`.
+    fn stage(self) -> i32 {
+        match self {
+            Auto::Undoing => Auto::Applying as i32,
+            a => a as i32,
+        }
+    }
+
+    /// Hay una petición de «Identificar y arreglar» o de «Deshacer» en camino.
+    fn busy(self) -> bool {
+        matches!(self, Auto::Planning | Auto::Applying | Auto::Undoing)
+    }
 }
 
 fn category(c: lcore::doctor::Category) -> &'static str {
@@ -341,6 +359,11 @@ impl Doctor {
         };
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
+        // `seq` descarta la respuesta de «Identificar y arreglar» que venía en
+        // camino: sin esto, la pantalla se quedaría esperándola (#148).
+        if matches!(self.auto.get(), Auto::Planning | Auto::Applying) {
+            self.reset_auto();
+        }
         *self.report.borrow_mut() = None;
         self.refresh(None);
         self.actions.diagnose(&id, seq);
@@ -368,9 +391,7 @@ impl Doctor {
     /// Pide el plan (o aplicarlo). Comparte `seq` con el análisis: si se vuelve
     /// a analizar o se cambia de instancia, el resultado viejo no pisa.
     fn start_auto(&self, apply: bool) {
-        if self.applying.borrow().is_some()
-            || matches!(self.auto.get(), Auto::Planning | Auto::Applying)
-        {
+        if self.applying.borrow().is_some() || self.auto.get().busy() {
             return;
         }
         let Some(id) = self.instance.borrow().clone() else {
@@ -419,15 +440,13 @@ impl Doctor {
     }
 
     fn start_undo(&self) {
-        if self.applying.borrow().is_some()
-            || matches!(self.auto.get(), Auto::Planning | Auto::Applying)
-        {
+        if self.applying.borrow().is_some() || self.auto.get().busy() {
             return;
         }
         let Some(id) = self.instance.borrow().clone() else {
             return;
         };
-        self.auto.set(Auto::Applying);
+        self.auto.set(Auto::Undoing);
         self.refresh(None);
         self.actions.undo(&id);
     }
@@ -516,11 +535,9 @@ impl Doctor {
         st.set_notes(count("info"));
         st.set_crash_excerpt(r.crash_excerpt.clone().unwrap_or_default().into());
         st.set_has_report(r.crash_report_path.is_some());
-        st.set_applying(
-            applying.is_some() || matches!(self.auto.get(), Auto::Planning | Auto::Applying),
-        );
+        st.set_applying(applying.is_some() || self.auto.get().busy());
         st.set_can_undo(r.can_undo);
-        st.set_auto_stage(self.auto.get() as i32);
+        st.set_auto_stage(self.auto.get().stage());
         let plan = self.plan.borrow();
         let empty_plan = Plan::default();
         let p = plan.as_ref().unwrap_or(&empty_plan);
