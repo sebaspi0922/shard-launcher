@@ -1393,9 +1393,13 @@ async fn instala_un_mrpack_desde_url() {
     assert_eq!(out.files_downloaded, 2);
     // El servidor no permitido y el pack bajado de una URL (sin hash que comprobar).
     assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
-    assert!(out.warnings[0].contains("ajeno.jar"), "{:?}", out.warnings);
     assert!(
-        out.warnings[1].starts_with("pack.mrpack: "),
+        out.warnings[0].message.contains("ajeno.jar"),
+        "{:?}",
+        out.warnings
+    );
+    assert!(
+        out.warnings[1].message.starts_with("pack.mrpack: "),
         "{:?}",
         out.warnings
     );
@@ -1482,14 +1486,13 @@ async fn modpack_por_url_avisa_de_que_no_se_pudo_verificar() {
         .mount(&env.server)
         .await;
     let url = format!("{}/packs/pack.mrpack", env.server.uri());
-    let esperado = |w: &[String]| {
-        let sin: Vec<_> = w
-            .iter()
-            .filter(|w| w.contains("could not verify"))
-            .collect();
+    let esperado = |w: &crate::notice::Warnings| {
+        let sin: Vec<_> = w.iter().filter(|w| w.kind == "pack_no_hash").collect();
         assert_eq!(sin.len(), 1, "{w:?}");
+        assert!(sin[0].message.contains("could not verify"), "{w:?}");
         // El nombre del archivo de la URL, no el interno de la caché.
-        assert!(sin[0].starts_with("pack.mrpack: "), "{w:?}");
+        assert!(sin[0].message.starts_with("pack.mrpack: "), "{w:?}");
+        assert_eq!(sin[0].params["name"], "pack.mrpack", "{w:?}");
     };
 
     esperado(
@@ -1546,7 +1549,7 @@ async fn modpack_por_url_con_sha1_se_verifica() {
         .await
         .unwrap();
     assert!(
-        out.warnings.iter().all(|w| !w.contains("has no hash")),
+        out.warnings.iter().all(|w| w.kind != "pack_no_hash"),
         "{:?}",
         out.warnings
     );
@@ -1574,7 +1577,7 @@ async fn la_copia_de_cache_se_comprueba_con_el_sha1() {
         .await
         .unwrap();
     assert!(
-        out.warnings.iter().all(|w| !w.contains("has no hash")),
+        out.warnings.iter().all(|w| w.kind != "pack_no_hash"),
         "{:?}",
         out.warnings
     );
@@ -1975,7 +1978,9 @@ async fn instala_un_modpack_de_curseforge() {
     assert_eq!(out.files_downloaded, 2);
     // El archivo 300 es opcional y ya no existe: solo aviso.
     assert!(
-        out.warnings.iter().any(|w| w.contains("300")),
+        out.warnings
+            .iter()
+            .any(|w| w.kind == "pack_file_gone" && w.message.contains("300")),
         "{:?}",
         out.warnings
     );
@@ -2064,10 +2069,11 @@ async fn curseforge_sin_hash_avisa_de_que_no_se_pudo_verificar() {
     let sin: Vec<_> = out
         .warnings
         .iter()
-        .filter(|w| w.contains("could not verify"))
+        .filter(|w| w.message.contains("could not verify"))
         .collect();
     assert_eq!(sin.len(), 1, "{:?}", out.warnings);
-    assert!(sin[0].contains("sin.jar"), "{:?}", out.warnings);
+    assert!(sin[0].message.contains("sin.jar"), "{:?}", out.warnings);
+    assert_eq!(sin[0].kind, "pack_file_no_hash");
 }
 
 #[tokio::test]

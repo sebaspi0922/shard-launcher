@@ -295,11 +295,21 @@ async fn dry_run_no_escribe_nada() {
             .unwrap()
             .contains("mystery")
     );
+    let motivo = plan.instances[2].skipped_notice.as_ref().unwrap();
+    assert_eq!(motivo.kind, "unknown_loader");
+    assert_eq!(
+        Some(&motivo.message),
+        plan.instances[2].skipped_reason.as_ref()
+    );
     assert_eq!(plan.shared.libraries_files, 2);
     assert_eq!(plan.shared.assets_files, 2);
     assert_eq!(plan.shared.version_jars, 1);
     assert_eq!(plan.shared.java_majors, [25]);
-    assert!(plan.warnings.iter().any(|w| w.contains("enlace-fuga.json")));
+    assert!(
+        plan.warnings
+            .messages()
+            .any(|w| w.contains("enlace-fuga.json"))
+    );
 }
 
 #[tokio::test]
@@ -597,7 +607,7 @@ async fn enlaces_relativos_quedan_dentro_tras_colocar_la_instancia() {
             .plan
             .warnings
             .iter()
-            .any(|w| w.contains("broken") && w.contains("zip"))
+            .any(|w| w.kind == "broken_symlink_skipped" && w.params["path"] == "zip")
     );
     // La verificación de la copia no avisa de diferencias.
     assert!(
@@ -605,7 +615,7 @@ async fn enlaces_relativos_quedan_dentro_tras_colocar_la_instancia() {
             .plan
             .warnings
             .iter()
-            .any(|w| w.contains("does not match")),
+            .any(|w| w.kind == "copy_mismatch"),
         "{:?}",
         report.plan.warnings
     );
@@ -693,6 +703,7 @@ async fn papelera_solo_con_include_trash() {
         .find(|i| i.original_id == "vieja-1600000000")
         .unwrap();
     assert!(vieja.skipped_reason.as_deref().unwrap().contains("trash"));
+    assert_eq!(vieja.skipped_notice.as_ref().unwrap().kind, "in_roxy_trash");
 
     let mut o = opts(&env);
     o.include_trash = true;

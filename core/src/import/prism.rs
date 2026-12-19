@@ -22,6 +22,7 @@ use crate::instance::{
     WindowSettings, slugify,
 };
 use crate::launcher::Core;
+use crate::notice::{self, Warnings};
 use crate::{Error, Result};
 
 /// Valor de `imported_from.kind` de las instancias que vienen de Prism/MultiMC.
@@ -61,7 +62,8 @@ pub struct PrismInfo {
     /// `false` si es una sola instancia.
     pub is_root: bool,
     pub instances: Vec<PrismInstanceInfo>,
-    pub warnings: Vec<String>,
+    #[serde(flatten)]
+    pub warnings: Warnings,
 }
 
 /// Examina una instancia suelta (con `instance.cfg` y `mmc-pack.json`) o una
@@ -79,7 +81,7 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
             path.display()
         )));
     }
-    let mut warnings = Vec::new();
+    let mut warnings = Warnings::default();
     if path.join("instance.cfg").is_file() {
         let folder = folder_name(path);
         return Ok(PrismInfo {
@@ -110,7 +112,7 @@ fn inspect(path: &Path) -> Result<PrismInfo> {
         if dir.join("instance.cfg").is_file() {
             instances.push(read_instance(&dir, &name));
         } else {
-            warnings.push(format!("{name}: no instance.cfg; skipped"));
+            warnings.push(notice::prism_no_instance_cfg(&name));
         }
     }
     if instances.is_empty() {
@@ -324,7 +326,8 @@ pub struct PrismReport {
     /// Ids nuevos de las instancias importadas.
     pub imported: Vec<String>,
     pub copied_files: u64,
-    pub warnings: Vec<String>,
+    #[serde(flatten)]
+    pub warnings: Warnings,
 }
 
 struct InstWork {
@@ -533,10 +536,9 @@ fn plan(
             Some(dir) => tree
                 .add_dir(dir, Path::new(""), &mut report.warnings)
                 .map_err(|e| Error::io(dir, e))?,
-            None => report.warnings.push(format!(
-                "{}: has no .minecraft folder; created empty",
-                inst.folder
-            )),
+            None => report
+                .warnings
+                .push(notice::prism_no_game_dir(&inst.folder)),
         }
         planned.new_id = alloc_id(paths, &inst.name, &mut reserved)?;
         planned.files = tree.files;

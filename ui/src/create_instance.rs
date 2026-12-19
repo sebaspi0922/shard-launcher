@@ -16,6 +16,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::controller::Controller;
+use crate::core_notice;
 use crate::errors::Failure;
 use crate::instances::{edition_label, loader_label};
 use crate::{
@@ -23,6 +24,7 @@ use crate::{
     i18n,
 };
 use lcore::instance::{Edition, LoaderKind};
+use lcore::notice::Notice;
 
 /// Loaders que se pueden elegir al crear o cambiar de versión
 /// (`kCreatableLoaders`).
@@ -54,8 +56,11 @@ pub struct Engine {
     pub version: Option<String>,
     pub install: EngineInstall,
     pub chooses_version: bool,
-    /// Aviso fijo (vía Android) o de versión no probada.
+    /// Aviso fijo del motor (vía Android).
     pub warning: Option<String>,
+    /// La versión detectada no es de la serie probada; el texto sale en el
+    /// idioma de la UI.
+    pub version_warning: Option<Notice>,
 }
 
 /// Qué hace el botón de un motor que no está.
@@ -93,11 +98,6 @@ pub fn default_engine(list: &[Engine]) -> Option<&Engine> {
 impl From<lcore::bedrock::EngineStatus> for Engine {
     fn from(e: lcore::bedrock::EngineStatus) -> Self {
         use lcore::bedrock::InstallHint;
-        let warning = [e.warning.map(str::to_owned), e.version_warning]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
         Self {
             id: e.id.as_str().into(),
             name: e.name.into(),
@@ -110,7 +110,8 @@ impl From<lcore::bedrock::EngineStatus> for Engine {
                 InstallHint::Page { url } => EngineInstall::Page(url),
             },
             chooses_version: e.chooses_version,
-            warning: (!warning.is_empty()).then_some(warning),
+            warning: e.warning.map(str::to_owned),
+            version_warning: e.version_warning_notice,
         }
     }
 }
@@ -614,7 +615,10 @@ impl Picker {
                 let warning = if e.is_android() {
                     t("bedrockAndroidWarning")
                 } else {
-                    e.warning.clone().unwrap_or_default()
+                    e.version_warning
+                        .as_ref()
+                        .map(|n| core_notice::text(lang, n))
+                        .unwrap_or_default()
                 };
                 EngineRow {
                     id: e.id.as_str().into(),
@@ -1333,6 +1337,7 @@ mod tests {
             install: EngineInstall::Page("https://example.invalid".into()),
             chooses_version: chooses,
             warning: None,
+            version_warning: None,
         }
     }
 
@@ -1415,6 +1420,7 @@ mod tests {
             install,
             chooses_version: false,
             warning: None,
+            version_warning: None,
         }
     }
 

@@ -883,5 +883,215 @@
   },
   "createBack": "Back",
   "createChangeEngine": "Change engine",
-  "bedrockAndroidOnWindows": "An Android license doesn't work on Windows; here you play with the Microsoft Store one."
+  "bedrockAndroidOnWindows": "An Android license doesn't work on Windows; here you play with the Microsoft Store one.",
+  "noticeSymlinkSkipped": "Symbolic link skipped: {path}",
+  "@noticeSymlinkSkipped": {
+    "placeholders": {
+      "path": {}
+    }
+  },
+  "noticeBrokenSymlinkSkipped": "Broken symbolic link skipped: {path} → {target}",
+  "@noticeBrokenSymlinkSkipped": {
+    "placeholders": {
+      "path": {},
+      "target": {}
+    }
+  },
+  "noticeSymlinkOutsideSkipped": "Symbolic link pointing outside the instance, skipped: {path} → {target}",
+  "@noticeSymlinkOutsideSkipped": {
+    "placeholders": {
+      "path": {},
+      "target": {}
+    }
+  },
+  "noticeInvalidNameSkipped": "Invalid name skipped: {path}",
+  "@noticeInvalidNameSkipped": {
+    "placeholders": {
+      "path": {}
+    }
+  },
+  "noticeLauncherProfilesUnreadable": "Could not read launcher_profiles.json: {error}",
+  "@noticeLauncherProfilesUnreadable": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "noticeLauncherProfilesInvalid": "launcher_profiles.json is not valid: {error}",
+  "@noticeLauncherProfilesInvalid": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "noticeVersionsDirUnreadable": "Could not read versions/: {error}",
+  "@noticeVersionsDirUnreadable": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "noticeVersionJsonInvalid": "versions/{id}/{id}.json is not valid: {error}",
+  "@noticeVersionJsonInvalid": {
+    "placeholders": {
+      "id": {},
+      "error": {}
+    }
+  },
+  "noticeSectionMissing": "{section} does not exist; skipped",
+  "@noticeSectionMissing": {
+    "placeholders": {
+      "section": {}
+    }
+  },
+  "noticePrismNoInstanceCfg": "{folder}: no instance.cfg; skipped",
+  "@noticePrismNoInstanceCfg": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticePrismNoGameDir": "{folder}: no .minecraft folder; created empty",
+  "@noticePrismNoGameDir": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeRoxyNoInstanceJson": "{folder}: no instance.json; skipped",
+  "@noticeRoxyNoInstanceJson": {
+    "placeholders": {
+      "folder": {}
+    }
+  },
+  "noticeModrinthSourcesInvalid": "{id}: .modrinth_sources.json is not valid ({error}); content.json is not generated",
+  "@noticeModrinthSourcesInvalid": {
+    "placeholders": {
+      "id": {},
+      "error": {}
+    }
+  },
+  "noticeBackupsIndexInvalid": "{path}: .backups.json is not valid ({error}); rebuilding from the zips",
+  "@noticeBackupsIndexInvalid": {
+    "placeholders": {
+      "path": {},
+      "error": {}
+    }
+  },
+  "noticeBackupsIndexUnreadable": "{path}: could not read .backups.json ({error})",
+  "@noticeBackupsIndexUnreadable": {
+    "placeholders": {
+      "path": {},
+      "error": {}
+    }
+  },
+  "noticeCopyMismatch": "{id}: the copy does not match the source ({copied_files} files and {copied_bytes} bytes vs {planned_files} and {planned_bytes})",
+  "@noticeCopyMismatch": {
+    "placeholders": {
+      "id": {},
+      "copied_files": {},
+      "copied_bytes": {},
+      "planned_files": {},
+      "planned_bytes": {}
+    }
+  },
+  "noticeIconCopyFailed": "{id}: could not copy the icon: {error}",
+  "@noticeIconCopyFailed": {
+    "placeholders": {
+      "id": {},
+      "error": {}
+    }
+  },
+  "noticeAlreadyImported": "Already imported as {id}",
+  "@noticeAlreadyImported": {
+    "placeholders": {
+      "id": {}
+    }
+  },
+  "noticeInRoxyTrash": "In the Roxy trash",
+  "noticeUnknownLoader": "Unknown loader: {loader}",
+  "@noticeUnknownLoader": {
+    "placeholders": {
+      "loader": {}
+    }
+  },
+  "noticeInstanceJsonUnreadable": "Could not read instance.json: {error}",
+  "@noticeInstanceJsonUnreadable": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "noticeInstanceJsonInvalid": "instance.json is not valid: {error}",
+  "@noticeInstanceJsonInvalid": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "noticePackNoHash": "{name}: the modpack has no hash; could not verify",
+  "@noticePackNoHash": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "noticePackFileNoAllowedUrl": "{file}: skipped, no download URL is from an allowed server",
+  "@noticePackFileNoAllowedUrl": {
+    "placeholders": {
+      "file": {}
+    }
+  },
+  "noticePackFileGone": "File {file_id} of project {project_id} no longer exists on CurseForge",
+  "@noticePackFileGone": {
+    "placeholders": {
+      "file_id": {},
+      "project_id": {}
+    }
+  },
+  "noticePackFileMissing": "{title}: no file",
+  "@noticePackFileMissing": {
+    "placeholders": {
+      "title": {}
+    }
+  },
+  "noticePackKindNoFolder": "{title}: content type without its own folder; skipped",
+  "@noticePackKindNoFolder": {
+    "placeholders": {
+      "title": {}
+    }
+  },
+  "noticePackFileOriginRejected": "{file}: skipped; the download is not over https from a {source} server ({host})",
+  "@noticePackFileOriginRejected": {
+    "placeholders": {
+      "file": {},
+      "source": {},
+      "host": {}
+    }
+  },
+  "noticePackFileFallbackUrl": "{file}: no official URL; using the CDN one, which may fail",
+  "@noticePackFileFallbackUrl": {
+    "placeholders": {
+      "file": {}
+    }
+  },
+  "noticePackFileNoHash": "{file}: the API gives no hash; could not verify",
+  "@noticePackFileNoHash": {
+    "placeholders": {
+      "file": {}
+    }
+  },
+  "noticeLevelDatUnreadable": "Could not read level.dat: {detail}",
+  "@noticeLevelDatUnreadable": {
+    "placeholders": {
+      "detail": {}
+    }
+  },
+  "noticeLevelDatInvalid": "level.dat is not valid: {detail}",
+  "@noticeLevelDatInvalid": {
+    "placeholders": {
+      "detail": {}
+    }
+  },
+  "noticeLevelDatNoData": "level.dat has no Data compound",
+  "noticeBedrockVersionUntested": "Shard was tested with {engine} {tested} and you have {found}: if something does not open, report it.",
+  "@noticeBedrockVersionUntested": {
+    "placeholders": {
+      "engine": {},
+      "tested": {},
+      "found": {}
+    }
+  }
 }

@@ -30,6 +30,7 @@ fn world(
         size_bytes: mb * MB,
         icon: None,
         error: None,
+        error_notice: None,
     }
 }
 

@@ -9,12 +9,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use lcore::events::Event;
+use lcore::notice::Notice;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::controller::Controller;
 use crate::errors::Failure;
 use crate::prefs::UiPrefs;
-use crate::{FirstRunState, LoadState, MainWindow, Route, RoxyRow, art, i18n};
+use crate::{FirstRunState, LoadState, MainWindow, Route, RoxyRow, art, core_notice, i18n};
 
 /// ¿Hay que mostrar el asistente? Explícitamente pendiente, o sin marcar y
 /// sin instancias ni cuentas (`needsFirstRun`).
@@ -41,14 +42,15 @@ pub struct Planned {
     pub loader: String,
     pub bytes: u64,
     pub backups: u32,
-    pub skipped: Option<String>,
+    /// Por qué no se importa; el texto sale en el idioma de la UI al dibujarla.
+    pub skipped: Option<Notice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct RoxyPlan {
     pub instances: Vec<Planned>,
     pub shared_bytes: u64,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Notice>,
 }
 
 /// Sección del plan de `.minecraft` (`SectionView`).
@@ -66,7 +68,7 @@ pub struct MinecraftPlan {
     pub loader: String,
     pub bytes: u64,
     pub sections: Vec<Section>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Notice>,
 }
 
 impl From<lcore::import::ImportPlan> for RoxyPlan {
@@ -82,11 +84,11 @@ impl From<lcore::import::ImportPlan> for RoxyPlan {
                     loader: i.loader,
                     bytes: i.bytes,
                     backups: i.backups as u32,
-                    skipped: i.skipped_reason,
+                    skipped: i.skipped_notice,
                 })
                 .collect(),
             shared_bytes: p.shared.libraries_bytes + p.shared.assets_bytes,
-            warnings: p.warnings,
+            warnings: p.warnings.into_iter().collect(),
         }
     }
 }
@@ -107,7 +109,7 @@ impl From<lcore::import::DotMinecraftPlan> for MinecraftPlan {
                     bytes: s.bytes,
                 })
                 .collect(),
-            warnings: p.warnings,
+            warnings: p.warnings.into_iter().collect(),
         }
     }
 }
@@ -443,12 +445,17 @@ impl FirstRun {
                             loader: i.loader.as_str().into(),
                             size: i18n::format_bytes(&lang, i.bytes).into(),
                             backups: i.backups as i32,
-                            skipped: i.skipped.clone().unwrap_or_default().into(),
+                            skipped: i
+                                .skipped
+                                .as_ref()
+                                .map(|n| core_notice::text(&lang, n))
+                                .unwrap_or_default()
+                                .into(),
                         }
                     })
                     .collect();
                 crate::controller::sync(&self.rows, rows);
-                st.set_roxy_warnings(strings(&p.warnings));
+                st.set_roxy_warnings(strings(&notices(&lang, &p.warnings)));
                 st.set_roxy_plan_state(LoadState::Ready);
             }
         }
@@ -475,11 +482,16 @@ impl FirstRun {
                     })
                     .collect();
                 st.set_minecraft_tags(strings(&tags));
-                st.set_minecraft_warnings(strings(&p.warnings));
+                st.set_minecraft_warnings(strings(&notices(&lang, &p.warnings)));
                 st.set_minecraft_plan_state(LoadState::Ready);
             }
         }
     }
+}
+
+/// Los avisos del núcleo en el idioma de la UI.
+fn notices(lang: &str, list: &[Notice]) -> Vec<String> {
+    list.iter().map(|n| core_notice::text(lang, n)).collect()
 }
 
 fn strings(list: &[String]) -> ModelRc<slint::SharedString> {

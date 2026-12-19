@@ -1,0 +1,192 @@
+//! Avisos del núcleo (`lcore::notice`) en el idioma de la UI: el `kind` de
+//! cada aviso decide la clave del ARB y sus `params` rellenan los
+//! marcadores. Un `kind` sin clave (uno nuevo del núcleo que la UI aún no
+//! conoce) enseña el texto en inglés del propio aviso.
+
+use lcore::notice::Notice;
+
+use crate::i18n;
+
+/// Clave del ARB de un `kind`, si la UI lo conoce.
+pub fn key(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "symlink_skipped" => "noticeSymlinkSkipped",
+        "broken_symlink_skipped" => "noticeBrokenSymlinkSkipped",
+        "symlink_outside_skipped" => "noticeSymlinkOutsideSkipped",
+        "invalid_name_skipped" => "noticeInvalidNameSkipped",
+        "launcher_profiles_unreadable" => "noticeLauncherProfilesUnreadable",
+        "launcher_profiles_invalid" => "noticeLauncherProfilesInvalid",
+        "versions_dir_unreadable" => "noticeVersionsDirUnreadable",
+        "version_json_invalid" => "noticeVersionJsonInvalid",
+        "section_missing" => "noticeSectionMissing",
+        "prism_no_instance_cfg" => "noticePrismNoInstanceCfg",
+        "prism_no_game_dir" => "noticePrismNoGameDir",
+        "roxy_no_instance_json" => "noticeRoxyNoInstanceJson",
+        "modrinth_sources_invalid" => "noticeModrinthSourcesInvalid",
+        "backups_index_invalid" => "noticeBackupsIndexInvalid",
+        "backups_index_unreadable" => "noticeBackupsIndexUnreadable",
+        "copy_mismatch" => "noticeCopyMismatch",
+        "icon_copy_failed" => "noticeIconCopyFailed",
+        "already_imported" => "noticeAlreadyImported",
+        "in_roxy_trash" => "noticeInRoxyTrash",
+        "unknown_loader" => "noticeUnknownLoader",
+        "instance_json_unreadable" => "noticeInstanceJsonUnreadable",
+        "instance_json_invalid" => "noticeInstanceJsonInvalid",
+        "pack_no_hash" => "noticePackNoHash",
+        "pack_file_no_allowed_url" => "noticePackFileNoAllowedUrl",
+        "pack_file_gone" => "noticePackFileGone",
+        "pack_file_missing" => "noticePackFileMissing",
+        "pack_kind_no_folder" => "noticePackKindNoFolder",
+        "pack_file_origin_rejected" => "noticePackFileOriginRejected",
+        "pack_file_fallback_url" => "noticePackFileFallbackUrl",
+        "pack_file_no_hash" => "noticePackFileNoHash",
+        "bedrock_version_untested" => "noticeBedrockVersionUntested",
+        "level_dat_unreadable" => "noticeLevelDatUnreadable",
+        "level_dat_invalid" => "noticeLevelDatInvalid",
+        "level_dat_no_data" => "noticeLevelDatNoData",
+        _ => return None,
+    })
+}
+
+/// Texto del aviso en `lang`.
+pub fn text(lang: &str, notice: &Notice) -> String {
+    match key(notice.kind) {
+        Some(key) => fill(i18n::text(lang, key), notice),
+        None => notice.message.clone(),
+    }
+}
+
+/// Rellena los marcadores en una sola pasada por la plantilla: un valor que
+/// lleve `{otro}` (una ruta, un nombre) se queda como está.
+fn fill(text: String, notice: &Notice) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        let value = tail
+            .find('}')
+            .and_then(|close| notice.params.get(&tail[1..close]).map(|v| (close, v)));
+        match value {
+            Some((close, v)) => {
+                out.push_str(v);
+                rest = &tail[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn aviso(kind: &'static str, params: &[(&'static str, &str)], message: &str) -> Notice {
+        Notice {
+            kind,
+            params: params
+                .iter()
+                .map(|(k, v)| (*k, (*v).to_owned()))
+                .collect::<BTreeMap<_, _>>(),
+            message: message.to_owned(),
+        }
+    }
+
+    #[test]
+    fn todo_kind_del_nucleo_tiene_texto_en_los_dos_arb() {
+        assert!(
+            lcore::notice::KINDS.len() > 20,
+            "{}",
+            lcore::notice::KINDS.len()
+        );
+        let mut errs = Vec::new();
+        for (kind, params) in lcore::notice::KINDS {
+            let Some(key) = key(kind) else {
+                errs.push(format!("«{kind}» no tiene clave en core_notice::key"));
+                continue;
+            };
+            let sample: Vec<(&'static str, String)> =
+                params.iter().map(|p| (*p, format!("<{p}>"))).collect();
+            for lang in i18n::LANGS {
+                let msg = i18n::text(lang, key);
+                if msg == key {
+                    errs.push(format!("«{kind}»: falta «{key}» en app_{lang}.arb"));
+                    continue;
+                }
+                // Todo marcador del texto es un parámetro del aviso, y se rellena.
+                let marcadores = crate::arb::firma(&msg).unwrap().args;
+                for m in marcadores.iter().filter(|m| !params.contains(&m.as_str())) {
+                    errs.push(format!(
+                        "«{key}» en app_{lang}.arb usa {{{m}}}, que «{kind}» no lleva"
+                    ));
+                }
+                let n = Notice {
+                    kind,
+                    params: sample.iter().cloned().collect(),
+                    message: String::new(),
+                };
+                let shown = text(lang, &n);
+                if shown.contains('{') {
+                    errs.push(format!(
+                        "«{kind}» en {lang} deja un marcador sin rellenar: {shown}"
+                    ));
+                }
+            }
+        }
+        assert!(errs.is_empty(), "{}", errs.join("\n"));
+    }
+
+    #[test]
+    fn un_aviso_sale_en_el_idioma_de_la_interfaz() {
+        let n = aviso(
+            "symlink_skipped",
+            &[("path", "mods/a")],
+            "symbolic link, skipped: mods/a",
+        );
+        assert_eq!(text("es", &n), "Enlace simbólico omitido: mods/a");
+        assert_eq!(text("en", &n), "Symbolic link skipped: mods/a");
+    }
+
+    /// Un valor que parece un marcador no se vuelve a sustituir (antes, `{target}`
+    /// dentro de `path` se cambiaba por el valor de `target`).
+    #[test]
+    fn un_valor_con_llaves_se_deja_tal_cual() {
+        let n = aviso(
+            "broken_symlink_skipped",
+            &[("path", "mods/{target}"), ("target", "../x")],
+            "",
+        );
+        assert_eq!(
+            text("es", &n),
+            "Enlace simbólico roto, omitido: mods/{target} → ../x"
+        );
+        let uno = aviso("k", &[("a", "1")], "");
+        assert_eq!(fill("{a}{b} {c {a}".into(), &uno), "1{b} {c 1");
+    }
+
+    #[test]
+    fn un_kind_desconocido_enseña_el_texto_en_ingles() {
+        let n = aviso("inventado", &[], "something odd happened");
+        assert_eq!(key("inventado"), None);
+        assert_eq!(text("es", &n), "something odd happened");
+        assert_eq!(text("en", &n), "something odd happened");
+    }
+
+    #[test]
+    fn un_aviso_sin_parametros() {
+        let n = aviso(
+            "in_roxy_trash",
+            &[],
+            "in the Roxy trash (use --include-trash)",
+        );
+        assert_eq!(text("es", &n), "Está en la papelera de Roxy");
+        assert_eq!(text("en", &n), "In the Roxy trash");
+    }
+}

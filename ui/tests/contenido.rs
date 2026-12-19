@@ -548,7 +548,7 @@ fn modpacks() {
             instance: inst,
             files_total: 10,
             files_downloaded: 10,
-            warnings: vec!["aviso".into()],
+            warnings: vec![lcore::notice::pack_file_no_hash("a.jar")],
         }),
     );
     settle();
@@ -765,6 +765,45 @@ fn servidores_menu_importar_y_orden() {
     assert_eq!(a.rec.take(), ["reload-servers"]);
 }
 
+/// Los avisos de instalar un modpack salen en el idioma de la interfaz (el
+/// núcleo los da en inglés con un `kind`); un `kind` desconocido se ve tal cual.
+fn modpack_avisos_en_el_idioma_de_la_interfaz() {
+    for (lang, esperado) in [
+        ("es", "• a.jar: la API no da el hash; no se pudo verificar"),
+        ("en", "• a.jar: the API gives no hash; could not verify"),
+    ] {
+        let a = app(lang);
+        open_content(&a);
+        a.rec.take();
+        click(&by_id(&a.ui, "import")[0]);
+        a.content.modpack_picked(Some("/tmp/pack.mrpack".into()));
+        settle();
+        click(&by_id(&a.ui, "filled").last().unwrap().clone());
+        let nuevo = lcore::notice::Notice {
+            kind: "de_una_version_futura",
+            params: Default::default(),
+            message: "something new".into(),
+        };
+        a.content.modpack_done(
+            1,
+            Ok(ModpackDone {
+                instance: fixtures::sample_instances()[0].clone(),
+                files_total: 10,
+                files_downloaded: 10,
+                warnings: vec![lcore::notice::pack_file_no_hash("a.jar"), nuevo],
+            }),
+        );
+        settle();
+        let shown: Vec<String> =
+            a.ui.global::<ContentState>()
+                .get_modpack_warnings()
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        assert_eq!(shown, [esperado, "• something new"], "{lang}");
+    }
+}
+
 #[test]
 fn contenido_y_servidores() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -782,6 +821,7 @@ fn contenido_y_servidores() {
     destino_desde_una_instancia();
     curseforge_solo_con_clave();
     modpacks();
+    modpack_avisos_en_el_idioma_de_la_interfaz();
     servidores_lista_y_entrar();
     servidores_dialogo();
     servidores_menu_importar_y_orden();
