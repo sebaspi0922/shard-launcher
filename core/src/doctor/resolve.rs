@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
-use super::metadata::{JarMeta, ModMeta, Target, check, read_jar};
+use super::metadata::{JarMeta, ModMeta, Target, check, is_present, read_jar};
 use super::{FixAction, ModFile, Severity, list_mods};
 use crate::backup::BackupEntry;
 use crate::content::{
@@ -573,8 +573,9 @@ impl Content {
     /// ninguna copia activa, se activa la desactivada de la versión pedida.
     /// Una desactivada de otra versión no se toca: nadie ha comprobado que
     /// arregle nada. Es un renombrado sin backup propio: ya lo cubre el del
-    /// arreglo. Si se omitió y no queda la dependencia (`mod_id`) entre los
-    /// mods activos, el arreglo no ha hecho nada y no puede decir «Hecho».
+    /// arreglo. Si no queda la dependencia (`mod_id`) entre los mods activos
+    /// (se omitió o se instaló, da igual), el arreglo no ha resuelto nada y no
+    /// puede decir «Hecho».
     async fn activate_installed(
         &self,
         instance: &str,
@@ -595,14 +596,23 @@ impl Content {
         if copies.iter().any(|f| f.enabled) {
             // Dos dependencias del mismo proyecto (p. ej. dos módulos de
             // Fabric API): la primera instala y la segunda se omite, pero ya
-            // está cubierta.
-            if !omitido || self.dependency_is_active(instance, mod_id).await? {
+            // está cubierta. Se comprueba siempre, también tras instalar un
+            // archivo nuevo: otra copia activa (p. ej. suelta y para otra
+            // versión de Minecraft) puede quitarle el sitio.
+            if self.dependency_is_active(instance, mod_id).await? {
                 return Ok(());
             }
-            return Err(Error::InvalidInput(format!(
-                "'{}' is already installed and enabled: installing it does not fix this",
-                change.file
-            )));
+            return Err(Error::InvalidInput(if omitido {
+                format!(
+                    "'{}' is enabled but does not provide '{mod_id}' (is it for another Minecraft version?): update it or disable it",
+                    change.file
+                )
+            } else {
+                format!(
+                    "'{}' was installed, but '{mod_id}' still does not load: another enabled copy is for another Minecraft version and takes priority, or this version does not provide it; disable or update that copy",
+                    change.file
+                )
+            }));
         }
         let Some(off) = copies
             .iter()
@@ -625,13 +635,13 @@ impl Content {
         Ok(())
     }
 
-    /// ¿Algún mod activo es `mod_id` o lo provee?
+    /// ¿Algún mod activo es `mod_id` o lo provee, contando los mods como lo
+    /// hace el diagnóstico (`metadata::is_present`)?
     async fn dependency_is_active(&self, instance: &str, mod_id: &str) -> Result<bool> {
+        let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(instance)?;
         let jars = read_mods_dir(&game_dir.join("mods")).await?;
-        Ok(jars.iter().flat_map(jar_mods).any(|m| {
-            m.enabled && (m.id == mod_id || m.provides.iter().any(|(id, _)| id == mod_id))
-        }))
+        Ok(is_present(&jars, &target(&inst), mod_id))
     }
 }
 

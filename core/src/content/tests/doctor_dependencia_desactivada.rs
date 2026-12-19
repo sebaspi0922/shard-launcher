@@ -200,6 +200,77 @@ async fn si_la_activa_es_de_otra_version_y_no_da_la_dependencia_falla() {
     assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
 }
 
+/// Sobrescribe `fabric-api.jar` con una copia hecha para otra versión de
+/// Minecraft: da la dependencia, pero el diagnóstico no la cuenta.
+fn poner_fabric_api_de_otro_minecraft(env: &Env, inst: &Instance) {
+    std::fs::write(
+        game_dir(env, inst).join("mods/fabric-api.jar"),
+        fabric_mod(
+            "fabric-api",
+            "0.90.0",
+            json!({
+                "provides": [DEPENDENCIA, OTRA_DEPENDENCIA],
+                "depends": {"minecraft": "1.20.1"},
+            }),
+        ),
+    )
+    .unwrap();
+}
+
+/// #328: una copia activa del proyecto para otra versión de Minecraft no
+/// carga, así que el diagnóstico sigue pidiendo la dependencia; el arreglo no
+/// puede decir «Hecho» sin haber cambiado nada.
+#[tokio::test]
+async fn si_la_activa_es_para_otro_minecraft_el_arreglo_no_dice_hecho() {
+    let env = env().await;
+    montar_modrinth(&env).await;
+    let inst = instancia_con_modmenu(&env).await;
+    instalar_dependencia(&env, &inst).await;
+    poner_fabric_api_de_otro_minecraft(&env, &inst);
+    assert!(pide_la_dependencia(
+        &env.core.diagnose(&inst.id).await.unwrap()
+    ));
+
+    let err = aplicar(&env, &inst).await.unwrap_err();
+
+    assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+}
+
+/// Un jar suelto (que `content.json` no conoce), activo, de la misma mod pero
+/// con versión mayor y para otro Minecraft: gana como duplicado y no carga.
+fn poner_fabric_api_suelta_para_otro_minecraft_mayor(env: &Env, inst: &Instance) {
+    std::fs::write(
+        game_dir(env, inst).join("mods/fabric-api-1.21.jar"),
+        fabric_mod(
+            "fabric-api",
+            "0.200.0",
+            json!({
+                "provides": [DEPENDENCIA, OTRA_DEPENDENCIA],
+                "depends": {"minecraft": "1.21"},
+            }),
+        ),
+    )
+    .unwrap();
+}
+
+/// #328, la otra rama: el arreglo instala un archivo nuevo, pero un jar suelto
+/// de versión mayor para otro Minecraft le quita el sitio. Tampoco es «Hecho».
+#[tokio::test]
+async fn si_una_suelta_para_otro_minecraft_gana_al_instalar_el_arreglo_falla() {
+    let env = env().await;
+    montar_modrinth(&env).await;
+    let inst = instancia_con_modmenu(&env).await;
+    poner_fabric_api_suelta_para_otro_minecraft_mayor(&env, &inst);
+    assert!(pide_la_dependencia(
+        &env.core.diagnose(&inst.id).await.unwrap()
+    ));
+
+    let err = aplicar(&env, &inst).await.unwrap_err();
+
+    assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+    assert!(err.to_string().contains("was installed"), "{err}");
+}
+
 /// Una desactivada de otra versión no se activa a ciegas: nadie ha
 /// comprobado que sirva, y el arreglo falla sin tocar nada.
 #[tokio::test]
@@ -228,6 +299,10 @@ enum Escenario {
     DesactivadaDeOtraVersion,
     /// Otra versión (que no da la dependencia), instalada y activa.
     ActivaDeOtraVersion,
+    /// La dependencia, activa pero para otra versión de Minecraft (#328).
+    ActivaParaOtroMinecraft,
+    /// Un jar suelto activo de versión mayor y para otro Minecraft (#328).
+    SueltaParaOtroMinecraftMayor,
 }
 
 /// Sea cual sea el estado de la dependencia: si el arreglo da Ok, el
@@ -250,6 +325,8 @@ fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
         Just(Escenario::SinProcedencia),
         Just(Escenario::DesactivadaDeOtraVersion),
         Just(Escenario::ActivaDeOtraVersion),
+        Just(Escenario::ActivaParaOtroMinecraft),
+        Just(Escenario::SueltaParaOtroMinecraftMayor),
     ];
     TestRunner::new(config(24))
         .run(&estrategia, |escenario| {
@@ -271,6 +348,13 @@ fn si_el_arreglo_de_dependencia_da_ok_el_diagnostico_ya_no_lo_pide() {
                     }
                     Escenario::ActivaDeOtraVersion => {
                         instalar_version_vieja(&env, &inst, false).await;
+                    }
+                    Escenario::ActivaParaOtroMinecraft => {
+                        instalar_dependencia(&env, &inst).await;
+                        poner_fabric_api_de_otro_minecraft(&env, &inst);
+                    }
+                    Escenario::SueltaParaOtroMinecraftMayor => {
+                        poner_fabric_api_suelta_para_otro_minecraft_mayor(&env, &inst);
                     }
                     Escenario::SinProcedencia => {
                         // Los mismos bytes que sirve Modrinth, no un jar nuevo.

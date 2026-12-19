@@ -763,53 +763,47 @@ fn mod_name(m: &ModMeta) -> String {
     m.name.clone().unwrap_or_else(|| m.id.clone())
 }
 
-/// Busca problemas en los mods activos. `identified` son los archivos que
-/// Modrinth o CurseForge conocen (se les puede buscar otra versión).
-pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnosis> {
-    let mut out = Vec::new();
-    let known = |file: &str| {
-        identified
-            .iter()
-            .any(|f| f == file.trim_end_matches(".disabled"))
-    };
-    let fix_for = |file: &str, id: &str| {
-        if known(file) {
-            FixAction::UpdateMod {
-                mod_id: id.to_owned(),
-                file_name: Some(file.to_owned()),
-            }
-        } else {
-            FixAction::DisableMod {
-                file_name: file.to_owned(),
-            }
-        }
-    };
+/// ¿Lo conocen Modrinth o CurseForge (`identified`)? Entonces se le puede buscar otra versión.
+fn is_known(identified: &[String], file: &str) -> bool {
+    identified
+        .iter()
+        .any(|f| f == file.trim_end_matches(".disabled"))
+}
 
-    // 1. Jars rotos.
-    for j in jars {
-        if let JarMeta::Corrupt {
-            file,
-            enabled: true,
-            error,
-        } = j
-        {
-            out.push(
-                Diagnosis::new(
-                    "corrupted_archive",
-                    Category::CorruptedFile,
-                    Severity::Critical,
-                    95,
-                    "Damaged mod file",
-                    format!("{file} is not a valid jar (cut-off download or damaged file). Download it again or disable it."),
-                )
-                .culprit(file.clone())
-                .param("mod_file", file)
-                .param("error", error)
-                .fix(FixAction::DisableMod { file_name: file.clone() }),
-            );
+fn fix_for_file(identified: &[String], file: &str, id: &str) -> FixAction {
+    if is_known(identified, file) {
+        FixAction::UpdateMod {
+            mod_id: id.to_owned(),
+            file_name: Some(file.to_owned()),
+        }
+    } else {
+        FixAction::DisableMod {
+            file_name: file.to_owned(),
         }
     }
+}
 
+/// Los mods activos que de verdad cuentan para el diagnóstico.
+struct Counted<'a> {
+    /// Lo que carga el loader, sin las copias duplicadas que pierden.
+    loaded: Vec<&'a ModMeta>,
+    /// Archivos de `loaded` hechos para otra versión del juego o del loader.
+    off_platform: Vec<&'a str>,
+    /// Ids presentes (con los que se proveen) y quién los da: lo que satisface
+    /// una dependencia. No incluye los `off_platform`.
+    present: BTreeMap<&'a str, Vec<(&'a str, &'a ModMeta)>>,
+}
+
+/// Qué mods cuentan y qué ids hay presentes, con el criterio de [`check`]:
+/// los de otro loader, las copias duplicadas que pierden y los hechos para otra
+/// versión del juego no cuentan. Los avisos de eso se añaden a `out`.
+fn count_mods<'a>(
+    jars: &'a [JarMeta],
+    t: &Target,
+    identified: &[String],
+    out: &mut Vec<Diagnosis>,
+) -> Counted<'a> {
+    let fix_for = |file: &str, id: &str| fix_for_file(identified, file, id);
     // 2. Qué mods carga de verdad el loader en cada jar.
     let all: Vec<&ModMeta> = jars
         .iter()
@@ -939,6 +933,59 @@ pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnos
                 .push((pv.as_str(), m));
         }
     }
+    Counted {
+        loaded,
+        off_platform,
+        present,
+    }
+}
+
+/// ¿`mod_id` está entre los mods que cuentan (activo, cargado por este loader,
+/// no duplicado que pierde ni hecho para otra versión del juego), como id propio
+/// o provisto? Es lo mismo que mira [`check`] para pedir una dependencia.
+pub(crate) fn is_present(jars: &[JarMeta], t: &Target, mod_id: &str) -> bool {
+    count_mods(jars, t, &[], &mut Vec::new())
+        .present
+        .contains_key(mod_id)
+}
+
+/// Busca problemas en los mods activos. `identified` son los archivos que
+/// Modrinth o CurseForge conocen (se les puede buscar otra versión).
+pub fn check(jars: &[JarMeta], t: &Target, identified: &[String]) -> Vec<Diagnosis> {
+    let mut out = Vec::new();
+    let known = |file: &str| is_known(identified, file);
+    let fix_for = |file: &str, id: &str| fix_for_file(identified, file, id);
+
+    // 1. Jars rotos.
+    for j in jars {
+        if let JarMeta::Corrupt {
+            file,
+            enabled: true,
+            error,
+        } = j
+        {
+            out.push(
+                Diagnosis::new(
+                    "corrupted_archive",
+                    Category::CorruptedFile,
+                    Severity::Critical,
+                    95,
+                    "Damaged mod file",
+                    format!("{file} is not a valid jar (cut-off download or damaged file). Download it again or disable it."),
+                )
+                .culprit(file.clone())
+                .param("mod_file", file)
+                .param("error", error)
+                .fix(FixAction::DisableMod { file_name: file.clone() }),
+            );
+        }
+    }
+
+    let Counted {
+        loaded,
+        off_platform,
+        present,
+    } = count_mods(jars, t, identified, &mut out);
 
     // 4. depends: plataforma, faltantes y versiones.
     for m in &loaded {
