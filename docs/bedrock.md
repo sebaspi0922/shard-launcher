@@ -205,11 +205,12 @@ Microsoft Store; Linux, BedrockOnLinux; macOS, Blockintosh. La vía Android
 Bedrock jugada más recientemente.
 
 `engines status` e `install` dan lo mismo que `bedrock engines|install`, con los
-motores de Horizon en la misma lista. El MCP tiene `bedrock_engines` (con `engine`, las versiones),
-`engines_status`, `install_engine`, `create_instance`
+motores de Horizon en la misma lista. El MCP tiene `engines_status` (con `engine`, las versiones
+que deja elegir ese motor), `install_engine`, `create_instance`
 (`edition: "bedrock"`, `engine`, `build`; `bedrock` sigue valiendo),
-`list_instances` con `edition` y `launch_instance`. Para el contenido, `list_content`, `import_content`,
-`remove_content` y `set_content_enabled` (con `world`) sirven también en Java y Horizon.
+`list_instances` con `edition` y `launch_instance`. Para el contenido, `instance_details` (su
+`content`), `import_content`, `remove_content` y `set_content_enabled` (con `world`) sirven también
+en Java y Horizon.
 Contrato JSON en [cli-json.md](cli-json.md#bedrock).
 
 ## Capturas

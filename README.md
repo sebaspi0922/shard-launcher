@@ -27,8 +27,9 @@ enlace al AppImage llamado `shard`), en Windows
 `%LOCALAPPDATA%\Programs\Shard\shard.exe` y en macOS
 `/Applications/Shard.app/Contents/MacOS/shard`. Detalles en `docs/releases.md`.
 
-La skill `skills/shard/SKILL.md` le enseña los flujos habituales (por qué
-crashea, actualizar sin romper, montar un modpack):
+La skill `skills/shard/SKILL.md` (en inglés, como todo lo que lee el agente) le
+enseña los flujos habituales (por qué crashea, actualizar sin romper, montar un
+modpack), por la CLI y por el MCP:
 
 ```sh
 shard skill install          # en ~/.claude/skills

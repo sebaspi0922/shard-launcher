@@ -2624,29 +2624,60 @@ fn skill_dir(
 /// Rechaza versiones de Minecraft que no están en el manifiesto de Mojang. Si
 /// el manifiesto no se puede leer (sin red ni caché), sigue con un aviso.
 async fn check_mc_version(core: &Core, out: &Out, mc: &str) -> Result<()> {
-    if let Some(w) = mc_version_warning(core, mc).await? {
-        out.warn(w);
+    if let Some(w) = mc_version_unchecked(core, mc).await? {
+        out.warn(w.es(mc));
     }
     Ok(())
 }
 
-/// `Err` si la versión no existe; `Ok(Some(aviso))` si no se pudo comprobar.
-async fn mc_version_warning(core: &Core, mc: &str) -> Result<Option<String>> {
+/// Por qué no se pudo comprobar que exista una versión de Minecraft. El aviso sale
+/// en español en la CLI (`es`) y en inglés en el MCP (`en`).
+enum McUnchecked {
+    /// Sin red, y la versión es posterior a la última del manifiesto guardado.
+    NewerThanCache { latest: String },
+    /// No se pudo leer el manifiesto.
+    NoManifest(Error),
+}
+
+impl McUnchecked {
+    fn es(&self, mc: &str) -> String {
+        match self {
+            McUnchecked::NewerThanCache { latest } => format!(
+                "Minecraft {mc} no está en el manifiesto guardado (llega hasta {latest}) y sin \
+                 red no se puede comprobar que exista"
+            ),
+            McUnchecked::NoManifest(e) => {
+                format!("no se pudo comprobar que exista Minecraft {mc}: {e}")
+            }
+        }
+    }
+
+    fn en(&self, mc: &str) -> String {
+        match self {
+            McUnchecked::NewerThanCache { latest } => format!(
+                "Minecraft {mc} is not in the saved version manifest (it ends at {latest}) and \
+                 it cannot be checked offline"
+            ),
+            McUnchecked::NoManifest(e) => {
+                format!("could not check that Minecraft {mc} exists: {e}")
+            }
+        }
+    }
+}
+
+/// `Err` si la versión no existe; `Ok(Some(motivo))` si no se pudo comprobar.
+async fn mc_version_unchecked(core: &Core, mc: &str) -> Result<Option<McUnchecked>> {
     match core.version_manifest().await {
         Ok(m) if m.find(mc).is_some() => Ok(None),
         // Sin red el manifiesto es el de la caché, quizá viejo: una versión
         // posterior a la última que conoce puede haber salido después.
         Ok(m) if core.http().is_offline() && newer_than(mc, &m.latest.release) => {
-            Ok(Some(format!(
-                "Minecraft {mc} no está en el manifiesto guardado (llega hasta {}) y sin red \
-                 no se puede comprobar que exista",
-                m.latest.release
-            )))
+            Ok(Some(McUnchecked::NewerThanCache {
+                latest: m.latest.release.clone(),
+            }))
         }
         Ok(_) => Err(Error::VersionNotFound(mc.to_owned())),
-        Err(e) => Ok(Some(format!(
-            "no se pudo comprobar que exista Minecraft {mc}: {e}"
-        ))),
+        Err(e) => Ok(Some(McUnchecked::NoManifest(e))),
     }
 }
 

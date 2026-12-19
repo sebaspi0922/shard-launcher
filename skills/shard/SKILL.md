@@ -1,165 +1,183 @@
 ---
 name: shard
-description: "Gestiona Minecraft con el CLI de Shard (`shard`): diagnosticar por qué una instancia crashea, actualizar mods sin romperla y montar una instancia o un modpack a partir de una descripción («quiero un pack técnico para la 1.21.1 con Fabric»). Úsala cuando el usuario hable de sus instancias de Minecraft, mods, modpacks, crashes o del launcher Shard."
+description: "Manage Minecraft with Shard's CLI (`shard`) or its MCP server (`shard mcp`): find out why an instance crashes, update mods without breaking it, and build an instance or a modpack from a description (\"I want a tech pack for 1.21.1 with Fabric\"). Use it when the user talks about their Minecraft instances, mods, modpacks, crashes or the Shard launcher."
 ---
 
-# Shard: Minecraft desde el CLI
+# Shard: Minecraft from the CLI
 
-Shard es un launcher de Minecraft. Su CLI `shard` hace todo lo que hace la app:
-instancias, mods (Modrinth y CurseForge), modpacks, backups, logs y el
-diagnóstico de crashes (`doctor`). Tú orquestas el CLI; no edites a mano los
-archivos de la instancia salvo que el usuario lo pida.
+Shard is a Minecraft launcher. Its CLI `shard` does everything the app does:
+instances, mods (Modrinth and CurseForge), modpacks, backups, logs and crash
+diagnosis (`doctor`). You drive the CLI; do not edit the instance's files by
+hand unless the user asks.
 
-## Cómo llamarlo
+## How to call it
 
-(Si tienes el servidor MCP `shard mcp` conectado, sus herramientas hacen lo
-mismo con backup incluido; las reglas de abajo valen igual. Si una falla
-después de hacer el backup, el error trae `backup.id` para volver atrás.)
-
-- Si `shard` no está en el PATH, búscalo en el paquete de Shard del usuario:
-  `Shard-<v>-linux-x86_64.AppImage --cli …` (el AppImage, con `--cli` delante),
+- If `shard` is not on the PATH, look for it in the user's Shard package:
+  `Shard-<v>-linux-x86_64.AppImage --cli ...` (the AppImage, with `--cli` first),
   `Shard-<v>-linux-x86_64/shard` (tar.gz),
-  `%LOCALAPPDATA%\Programs\Shard\shard.exe` (instalador de Windows),
-  `Shard-<v>-windows-x86_64\shard.exe` (ZIP) o
+  `%LOCALAPPDATA%\Programs\Shard\shard.exe` (Windows installer),
+  `Shard-<v>-windows-x86_64\shard.exe` (ZIP) or
   `/Applications/Shard.app/Contents/MacOS/shard` (macOS).
-- Siempre con `--json` y lee stdout como un único documento JSON.
-- Si el usuario te da un directorio de datos, pásalo en cada orden:
-  `shard --data-dir <dir> --json …`.
-- Mira el código de salida antes de leer el resultado:
+- Always pass `--json` and read stdout as a single JSON document.
+- If the user gives you a data directory, pass it in every command:
+  `shard --data-dir <dir> --json ...`.
+- Check the exit code before reading the result:
 
-| Código | Qué pasó | Qué hacer |
+| Code | What happened | What to do |
 |---|---|---|
-| 0 | bien | lee el resultado y su campo `warnings` si lo trae |
-| 2 | argumentos o entrada no válidos | corrige la orden (mira `shard <orden> --help`) |
-| 3 | no existe (instancia, cuenta, versión) | lista lo que hay y elige |
-| 4 | instancia ambigua | repite con uno de los `candidates` |
-| 5 | red o descarga | reintenta una vez; si sigue, díselo al usuario |
-| 6 | cuenta o credenciales (p. ej. falta la clave de CurseForge) | pide al usuario que lo resuelva él |
-| 7 | estado (juego abierto, falta Java) | explica y pide que cierre el juego, o `shard java install <major>` |
-| 1 | fallo interno o de disco | para y enséñale el `message` |
+| 0 | success | read the result and its `warnings` field if present |
+| 2 | invalid arguments or input | fix the command (see `shard <command> --help`) |
+| 3 | not found (instance, account, version) | list what exists and pick one |
+| 4 | ambiguous instance | repeat with one of the `candidates` |
+| 5 | network or download | retry once; if it still fails, tell the user |
+| 6 | account or credentials (e.g. no CurseForge key) | ask the user to sort it out |
+| 7 | state (game open, Java missing) | explain and ask them to close the game, or `shard java install <major>` |
+| 1 | internal or disk failure | stop and show them the `message` |
 
-- Los errores llegan como `{"error": "<tipo>", "message": "…", "exit_code": N}`.
-  Decide con `error`, no con el texto. Si hay `cause` (p. ej. `no_ca_certs`,
-  `tls_cert_time`, `dns`), afina el motivo: con certificados o TLS no
-  reintentes y pásale al usuario el `message`, que dice qué hacer.
-- Usa el **id** de la instancia (`shard --json instance list`), no el nombre:
-  dos instancias pueden llamarse igual.
-- Los avisos (`warnings`) son información útil: cuéntaselos al usuario.
+- Errors come as `{"error": "<kind>", "message": "...", "exit_code": N}`.
+  Decide on `error`, not on the text. If there is a `cause` (e.g. `no_ca_certs`,
+  `tls_cert_time`, `dns`), it narrows the reason: with certificates or TLS do
+  not retry, and pass the `message`, which says what to do, to the user.
+- Use the instance **id** (`shard --json instance list`), not its name: two
+  instances can share a name.
+- Warnings (`warnings`) are useful: tell the user about them.
 
-## Reglas
+## Over MCP
 
-1. **Mira antes de cambiar.** Toda orden que cambia contenido tiene
-   `--dry-run`: `content install`, `content updates --apply` y
-   `modpack install`. Córrela primero, enseña el plan y cambia después.
-2. **Backup antes de cambiar.** `content updates --apply` hace uno solo. Antes
-   de cualquier otro cambio en una instancia que ya existe (instalar o quitar
-   mods, `doctor --fix`, `instance set`) haz
-   `shard --json backup create <id> --label "<qué vas a hacer>"` y guarda el
-   `id` del backup para poder volver atrás.
-3. **Nunca borres para siempre.** No uses `instance purge`, `world delete`,
-   `backup delete` ni `content remove` sin que el usuario lo pida con esas
-   palabras. Para quitar un mod que estorba, mejor `content disable`.
-4. **No toques cuentas ni claves** (`account …`, `settings set-curseforge-key`).
-5. **No lances el juego** sin que te lo pidan; para comprobar que todo se
-   descarga e instala usa `shard --json launch <id> --print` (instala y
-   devuelve el comando sin abrir el juego). Necesita una cuenta activa; si no
-   la hay, sáltalo y díselo al usuario.
-6. Pide confirmación al usuario antes de aplicar algo que no pidió
-   explícitamente (un arreglo del doctor, una actualización a beta).
+With the `shard mcp` server connected, use its tools instead of the CLI; the
+rules below still apply. They return the same JSON as `--json`, and an error
+comes as a result with `isError` and the same `{"error", "message"}` body. Most
+tools that change a Java or Horizon instance back it up first and return that
+`backup`; if one fails after the backup, the error carries `backup.id`.
 
-## Flujo 1: «¿por qué crashea?»
+| CLI | MCP tool |
+|---|---|
+| `instance list`, `instance show` | `list_instances`, `instance_details` (also content and backups) |
+| `instance create` | `create_instance` |
+| `doctor`, `logs` | `diagnose` (both at once) |
+| `doctor --fix` | `apply_fix` |
+| `content search`, `content install` | `search_content`, `install_content` |
+| `content updates [--apply]` | `check_updates`, `update_content` |
+| `content enable/disable`, `content remove`, `content import` | `set_content_enabled`, `remove_content`, `import_content` |
+| `modpack install` | `install_modpack` |
+| `backup create`, `backup restore` | `create_backup`, `restore_backup` |
+| `engines status`, `engines install` | `engines_status`, `install_engine` |
+| `launch` | `launch_instance` |
 
-1. `shard --json instance list` → elige el id.
-2. `shard --json doctor <id>` → `diagnoses` ordenados por gravedad. Cada uno
-   trae `title`, `explanation`, `confidence` (0-100), `culprit` (a menudo el
-   mod culpable) y, si se puede arreglar solo, `fix`.
-3. Si hace falta más contexto: `shard --json logs <id> --crash` (el crash report
-   más reciente) y `shard --json logs <id> --tail 300` (final de `latest.log`).
-   Busca la primera excepción y los mods que aparecen en el stack trace.
-4. Explica la causa en una o dos frases y propone el arreglo.
-5. Con su sí: `backup create`, después `shard --json doctor <id> --fix <diagnosis.id>`
-   (o `content disable <id> <archivo>` si el culpable es un mod).
-6. `doctor` y `logs` leen el log de la **última partida**: hasta que el juego
-   vuelva a arrancar seguirán mostrando el error viejo. Para comprobar el
-   arreglo sin abrir el juego usa `shard --json launch <id> --print` (instala
-   lo que falte) y `content list <id>`; dile al usuario que lo pruebe y que
-   vuelvas a pasar `doctor` después.
+The MCP has no `content versions` and no `launch --print`: for a modpack found
+with `search_content`, ask the user for its `.mrpack` file or download URL.
 
-## Flujo 2: actualizar sin romper
+## Rules
 
-1. `shard --json content updates <id>` → lista de actualizaciones. Fíjate en
-   `latest.release`: si es `beta` o `alpha` y lo instalado era estable, avísalo;
-   puede romper.
-2. `shard --json content updates <id> --apply --dry-run` → el plan exacto.
-   Enséñaselo al usuario.
-3. `shard --json content updates <id> --apply` → hace el backup (`backup.id`) y
-   aplica (`applied`).
-4. `shard --json doctor <id>` para ver que no aparece nada nuevo.
-5. Si algo se rompe: `shard --json backup restore <id> <backup.id>` (con el juego
-   cerrado) y cuéntale qué actualización falló.
+1. **Look before you change.** Every command that changes content has
+   `--dry-run`: `content install`, `content updates --apply` and
+   `modpack install`. Run it first, show the plan, then change.
+2. **Back up before you change.** `content updates --apply` makes its own. Before
+   any other change to an existing instance (installing or removing mods,
+   `doctor --fix`, `instance set`) run
+   `shard --json backup create <id> --label "<what you are about to do>"` and keep
+   the backup `id` so you can go back.
+3. **Never delete for good.** Do not use `instance purge`, `world delete`,
+   `backup delete` or `content remove` unless the user asks in those words. To
+   get rid of a mod that gets in the way, prefer `content disable`.
+4. **Do not touch accounts or keys** (`account ...`, `settings set-curseforge-key`).
+5. **Do not launch the game** unless asked; to check that everything downloads
+   and installs, use `shard --json launch <id> --print` (installs and returns
+   the command without opening the game). It needs an active account; if there
+   is none, skip it and tell the user.
+6. Ask the user before applying anything they did not ask for explicitly (a
+   doctor fix, an update to a beta).
 
-## Flujo 3: montar un modpack desde una descripción
+## Workflow 1: "why does it crash?"
 
-Primero decide con el usuario la versión de Minecraft y el loader (Fabric por
-defecto para mods de cliente). Comprueba la versión con
-`shard --json version list`.
+1. `shard --json instance list` → pick the id.
+2. `shard --json doctor <id>` → `diagnoses` sorted by severity. Each has
+   `title`, `explanation`, `confidence` (0-100), `culprit` (often the guilty
+   mod) and, if it can be fixed automatically, `fix`.
+3. For more context: `shard --json logs <id> --crash` (the newest crash report)
+   and `shard --json logs <id> --tail 300` (end of `latest.log`). Look for the
+   first exception and the mods in the stack trace.
+4. Explain the cause in one or two sentences and propose the fix.
+5. With their yes: `backup create`, then `shard --json doctor <id> --fix <diagnosis.id>`
+   (or `content disable <id> <file>` if the culprit is a mod).
+6. `doctor` and `logs` read the log of the **last run**: until the game starts
+   again they keep showing the old error. To check the fix without opening the
+   game use `shard --json launch <id> --print` (installs what is missing) and
+   `content list <id>`; ask the user to try it and run `doctor` again afterwards.
 
-**Si existe un modpack que encaja**, es lo más estable:
+## Workflow 2: update without breaking
 
-1. `shard --json content search "<tema>" --type modpack --mc <v> --loader <l> --limit 5`.
-2. `shard --json content versions <slug> --mc <v>` → toma el archivo primario
-   (`files[].primary`) de la versión elegida.
-3. `shard --json modpack install <url> --dry-run` → nombre, versión, loader y
-   lista de archivos. Enséñalo.
-4. `shard --json modpack install <url> [--name "<nombre>"]`.
+1. `shard --json content updates <id>` → list of updates. Look at
+   `latest.release`: if it is `beta` or `alpha` and the installed one was
+   stable, warn them; it can break.
+2. `shard --json content updates <id> --apply --dry-run` → the exact plan.
+   Show it to the user.
+3. `shard --json content updates <id> --apply` → makes the backup (`backup.id`)
+   and applies (`applied`).
+4. `shard --json doctor <id>` to check that nothing new shows up.
+5. If something breaks: `shard --json backup restore <id> <backup.id>` (with the
+   game closed) and tell them which update failed.
 
-**Si no, móntalo mod a mod:**
+## Workflow 3: build a modpack from a description
 
-1. `shard --json instance create "<nombre>" --mc <v> --loader <l>` (sin
-   `--loader-version` usa el estable más nuevo).
-2. Para cada necesidad, `shard --json content search "<qué>" --instance <id> --limit 5`
-   (ya filtra por versión y loader). Prefiere proyectos con muchas descargas y
-   actualizados hace poco.
-3. `shard --json content install <id> <slug1> <slug2> … --dry-run` → revisa
-   `installed`, `skipped` y `warnings` (las dependencias se añaden solas).
-4. `shard --json content install <id> <slug1> <slug2> …`. Repetirla no duplica
-   nada: lo que ya está va a `skipped`.
-5. `shard --json launch <id> --print` para dejar el juego y el loader
-   descargados, y `shard --json doctor <id>` como última revisión.
+First agree with the user on the Minecraft version and the loader (Fabric by
+default for client mods). Check the version with `shard --json version list`.
 
-## Ediciones: Java, Bedrock y Horizon
+**If a modpack fits**, it is the most stable option:
 
-Cada instancia tiene una edición (`edition` en el JSON): `java` (la de siempre),
-`bedrock` (Minecraft Bedrock, con un motor externo) o `horizon` (cliente
-Horizon, Minecraft 26.3).
+1. `shard --json content search "<topic>" --type modpack --mc <v> --loader <l> --limit 5`.
+2. `shard --json content versions <slug> --mc <v>` → take the primary file
+   (`files[].primary`) of the chosen version.
+3. `shard --json modpack install <url> --dry-run` → name, version, loader and
+   file list. Show it.
+4. `shard --json modpack install <url> [--name "<name>"]`.
+
+**If not, build it mod by mod:**
+
+1. `shard --json instance create "<name>" --mc <v> --loader <l>` (without
+   `--loader-version` it uses the newest stable one).
+2. For each need, `shard --json content search "<what>" --instance <id> --limit 5`
+   (it already filters by version and loader). Prefer projects with many
+   downloads and recent updates.
+3. `shard --json content install <id> <slug1> <slug2> ... --dry-run` → review
+   `installed`, `skipped` and `warnings` (dependencies are added on their own).
+4. `shard --json content install <id> <slug1> <slug2> ...`. Repeating it does not
+   duplicate anything: what is already there goes to `skipped`.
+5. `shard --json launch <id> --print` to get the game and the loader
+   downloaded, and `shard --json doctor <id>` as a last check.
+
+## Editions: Java, Bedrock and Horizon
+
+Every instance has an edition (`edition` in the JSON): `java` (the usual one),
+`bedrock` (Minecraft Bedrock, run by an external engine) or `horizon` (the
+Horizon client, Minecraft 26.3).
 
 - `shard --json instance list [--edition java|bedrock|horizon]`.
-- Crear: `instance create <nombre> --mc <v> [--loader L]` (Java),
-  `instance create <nombre> --edition bedrock [--engine <motor>]` o
-  `instance create <nombre> --edition horizon [--build latest|<tag>]`. Los
-  flags de una edición no van con otra (`invalid_input`).
-- Abrir: `launch <id>` o `launch --edition <e>` (la jugada más recientemente).
-  Es lanzar el juego: solo si el usuario lo pide.
-- Motores: `engines status [--edition bedrock|horizon]` dice si el motor o la
-  build está instalada; `engines install <motor> [--build T]` lo descarga (solo
-  si el usuario lo pide).
-- En el MCP: `list_instances` y `create_instance` aceptan `edition`,
-  `engines_status` e `install_engine` llevan los motores, y `launch_instance`
-  abre el juego.
+- Create: `instance create <name> --mc <v> [--loader L]` (Java),
+  `instance create <name> --edition bedrock [--engine <engine>]` or
+  `instance create <name> --edition horizon [--build latest|<tag>]`. One
+  edition's flags do not go with another (`invalid_input`).
+- Open: `launch <id>` or `launch --edition <e>` (the most recently played one).
+  That launches the game: only if the user asks.
+- Engines: `engines status [--edition bedrock|horizon]` says whether the engine
+  or build is installed; `engines install <engine> [--build T]` downloads it
+  (only if the user asks).
+- Bedrock packs and worlds live in the engine's folder: no backup covers them,
+  so removing one cannot be undone.
 
-## Referencia rápida
+## Quick reference
 
-- `instance list [--edition E] | show <id> | create <nombre> --mc <v> [--loader L]`
-- `instance create <nombre> --edition bedrock [--engine M] | --edition horizon [--build B]`
+- `instance list [--edition E] | show <id> | create <name> --mc <v> [--loader L]`
+- `instance create <name> --edition bedrock [--engine M] | --edition horizon [--build B]`
 - `launch <id> | launch --edition <e>`
-- `engines status [--edition E] | engines install <motor> [--build T] [--dry-run]`
-- `content search <texto> [--type mod|resourcepack|shader|datapack|modpack] [--instance <id>]`
-- `content list <id> | enable <id> <archivo> | disable <id> <archivo>`
-- `content install <id> <proyecto>... [--version <id>] [--world W] [--dry-run]`
-  (`--version` es el campo `id` de `content versions`, no `version_number`; por
-  defecto se elige la release compatible más nueva, que suele ser lo que quieres)
+- `engines status [--edition E] | engines install <engine> [--build T] [--dry-run]`
+- `content search <text> [--type mod|resourcepack|shader|datapack|modpack] [--instance <id>]`
+- `content list <id> | enable <id> <file> | disable <id> <file>`
+- `content install <id> <project>... [--version <id>] [--world W] [--dry-run]`
+  (`--version` is the `id` field of `content versions`, not `version_number`; by
+  default the newest compatible release is picked, which is usually what you want)
 - `content updates <id> [--apply [--dry-run]]`
-- `modpack install <ruta|url> [--name N] [--dry-run]`
+- `modpack install <path|url> [--name N] [--dry-run]`
 - `backup create <id> [--label L] | list <id> | restore <id> <backup>`
-- `doctor <id> [--fix <diagnóstico>]`, `logs <id> [--tail N] [--crash]`
-- Contrato del JSON: `docs/cli-json.md` del repo de Shard.
+- `doctor <id> [--fix <diagnosis>]`, `logs <id> [--tail N] [--crash]`
+- JSON contract: `docs/cli-json.md` in the Shard repo.
