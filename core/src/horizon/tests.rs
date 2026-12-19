@@ -45,10 +45,31 @@ fn client_script(fixture: &str) -> String {
     format!("#!/bin/sh\n[ \"$1\" = --launch-api ] || exit 2\ncat <<'EOF'\n{fixture}\nEOF\n")
 }
 
+/// Script de shell ejecutable. Si otro test hace fork mientras el archivo está
+/// abierto para escribir, el hijo hereda ese descriptor hasta su exec y
+/// ejecutar el script da ETXTBSY: se espera a poder ejecutarlo, con una línea
+/// que lo hace salir sin hacer nada en esa prueba (como `fake` en Bedrock).
 fn write_exe(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, text).unwrap();
+    let (shebang, body) = text.split_once('\n').expect("un script con #!");
+    let script = format!("{shebang}\n[ -n \"$SHARD_FAKE_PROBE\" ] && exit 0\n{body}");
+    std::fs::write(path, script).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for _ in 0..100 {
+        match std::process::Command::new(path)
+            .env("SHARD_FAKE_PROBE", "1")
+            .status()
+        {
+            Err(e) if e.raw_os_error() == Some(26) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => {
+                r.unwrap();
+                return;
+            }
+        }
+    }
+    panic!("{} sigue ocupado", path.display());
 }
 
 /// Carpeta de build falsa como la de `horizon-launcher/versions/<tag>`.
