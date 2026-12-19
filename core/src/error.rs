@@ -115,6 +115,18 @@ pub enum Error {
 
     #[error("horizon-prepare failed: {0}")]
     HorizonPrepareFailed(String),
+
+    /// e4mc no publica build para ese loader y esa versión de Minecraft, o no la tiene una
+    /// dependencia que su build exige (`dependency`, id de Modrinth).
+    #[error("{}", match dependency {
+        None => format!("e4mc has no build for {loader} {mc}"),
+        Some(d) => format!("e4mc needs {d}, which has no build for {loader} {mc}"),
+    })]
+    LanUnsupported {
+        loader: String,
+        mc: String,
+        dependency: Option<String>,
+    },
 }
 
 impl Error {
@@ -144,6 +156,7 @@ impl Error {
             Error::SignatureInvalid { .. } => "signature_invalid",
             Error::HorizonIncompatible(_) => "horizon_incompatible",
             Error::HorizonPrepareFailed(_) => "horizon_prepare_failed",
+            Error::LanUnsupported { .. } => "lan_unsupported",
         }
     }
 

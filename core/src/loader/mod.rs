@@ -194,6 +194,46 @@ impl Core {
         })
     }
 
+    /// «Cambiar versión»: otra versión de Minecraft u otro loader para la instancia. En
+    /// Vanilla se suelta la versión del loader. Con `backup_label` se hace antes una copia
+    /// con esa etiqueta; se comprueba primero que el cambio valga (`validate_game`), así
+    /// un cambio que no se puede guardar no deja un zip. Lo usan el diálogo de la UI y
+    /// `lan_setup` (Vanilla → Fabric).
+    pub async fn change_instance_version(
+        &self,
+        instance_id: &str,
+        mut game: GameVersion,
+        backup_label: Option<String>,
+    ) -> Result<(Instance, Option<BackupEntry>)> {
+        if game.mc.trim().is_empty() {
+            return Err(Error::InvalidInput(
+                "the Minecraft version is missing".into(),
+            ));
+        }
+        if game.loader == LoaderKind::Vanilla {
+            game.loader_version = None;
+        }
+        let instance = self.get_instance(instance_id).await?;
+        if instance.game != game {
+            self.validate_game(&game).await?;
+        }
+        let backup = match backup_label {
+            Some(label) => {
+                let request = BackupRequest {
+                    label: Some(label),
+                    pinned: false,
+                    automatic: false,
+                };
+                Some(self.create_backup(&instance.id, request).await?)
+            }
+            None => None,
+        };
+        let instance = self
+            .update_instance(&instance.id, |i| i.game = game)
+            .await?;
+        Ok((instance, backup))
+    }
+
     /// Aviso si el perfil instalado `id` hereda de una Minecraft distinta a `game.mc`.
     pub(crate) async fn aviso_de_herencia(&self, game: &GameVersion, id: &str) -> Option<String> {
         if matches!(game.loader, LoaderKind::Vanilla | LoaderKind::Custom) {

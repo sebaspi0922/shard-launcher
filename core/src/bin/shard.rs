@@ -1044,7 +1044,8 @@ fn exit_code(e: &Error) -> u8 {
         | Error::InstanceRunning(_)
         | Error::JavaRequired { .. }
         | Error::HorizonIncompatible(_)
-        | Error::InstanceIdCaseConflict { .. } => 7,
+        | Error::InstanceIdCaseConflict { .. }
+        | Error::LanUnsupported { .. } => 7,
     }
 }
 
@@ -4434,6 +4435,11 @@ mod tests {
             Error::SignatureInvalid { what: "w".into() },
             Error::HorizonIncompatible("h".into()),
             Error::HorizonPrepareFailed("h".into()),
+            Error::LanUnsupported {
+                loader: "forge".into(),
+                mc: "1.21.1".into(),
+                dependency: None,
+            },
         ];
         let tabla = codigos_documentados();
         for e in &errores {
@@ -4900,13 +4906,18 @@ mod codigos_de_salida {
                 id: "a".into(),
                 existing: "A".into(),
             },
+            Error::LanUnsupported {
+                loader: "x".into(),
+                mc: "x".into(),
+                dependency: None,
+            },
         ]
     }
 
     /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
     /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
     /// `errores()` (o en el test de `auth`).
-    const VARIANTES: usize = 24;
+    const VARIANTES: usize = 25;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -4934,6 +4945,7 @@ mod codigos_de_salida {
             Error::HorizonPrepareFailed(_) => 21,
             Error::InstanceIdCaseConflict { .. } => 22,
             Error::NoInstanceOfEdition(_) => 23,
+            Error::LanUnsupported { .. } => 24,
         }
     }
 

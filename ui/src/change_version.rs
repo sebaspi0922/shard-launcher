@@ -359,39 +359,20 @@ impl ChangeVersionActions for CoreChangeVersion {
     }
 }
 
-/// Copia previa (`backupsProvider.create`) y `change_instance_version` del
-/// bridge.
+/// Copia previa (si se pide) y cambio: `Core::change_instance_version`.
 pub async fn change_in_core(
     core: &lcore::Core,
     c: Change,
 ) -> lcore::Result<lcore::instance::Instance> {
-    let kind = lcore::instance::LoaderKind::parse_or_err(&c.loader)?;
-    if c.mc.trim().is_empty() {
-        return Err(lcore::Error::InvalidInput(
-            "falta la versión de Minecraft".into(),
-        ));
-    }
-    if let Some(label) = c.backup_label {
-        let req = lcore::backup::BackupRequest {
-            label: Some(label),
-            pinned: false,
-            automatic: false,
-        };
-        core.create_backup(&c.id, req).await?;
-    }
-    let loader_version = if kind == lcore::instance::LoaderKind::Vanilla {
-        None
-    } else {
-        c.loader_version
+    let game = lcore::instance::GameVersion {
+        mc: c.mc,
+        loader: lcore::instance::LoaderKind::parse_or_err(&c.loader)?,
+        loader_version: c.loader_version,
     };
-    core.update_instance(&c.id, |i| {
-        i.game = lcore::instance::GameVersion {
-            mc: c.mc,
-            loader: kind,
-            loader_version,
-        }
-    })
-    .await
+    let (instance, _) = core
+        .change_instance_version(&c.id, game, c.backup_label)
+        .await?;
+    Ok(instance)
 }
 
 impl ChangeVersionActions for crate::fixtures::Recorder {

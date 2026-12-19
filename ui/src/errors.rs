@@ -60,6 +60,7 @@ fn kind_key(kind: &str) -> &'static str {
         "signature_invalid" => "errSignatureInvalid",
         "horizon_incompatible" => "errHorizonIncompatible",
         "horizon_prepare_failed" => "errHorizonPrepareFailed",
+        "lan_unsupported" => "errLanUnsupported",
         "microsoft_required" => "errMicrosoftRequired",
         _ => "errGeneric",
     }
@@ -174,6 +175,7 @@ mod tests {
             "signature_invalid",
             "horizon_incompatible",
             "horizon_prepare_failed",
+            "lan_unsupported",
             "microsoft_required",
             "otro",
         ];
@@ -262,6 +264,11 @@ mod tests {
             Error::SignatureInvalid { what: "w".into() },
             Error::HorizonIncompatible("h".into()),
             Error::HorizonPrepareFailed("h".into()),
+            Error::LanUnsupported {
+                loader: "forge".into(),
+                mc: "1.21.1".into(),
+                dependency: None,
+            },
         ]);
         v
     }
@@ -294,6 +301,7 @@ mod tests {
             | Error::InvalidInput(_)
             | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
+            Error::LanUnsupported { .. } => {}
         }
         match a {
             AuthError::MissingClientId

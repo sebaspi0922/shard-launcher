@@ -114,6 +114,16 @@ fn muestras() -> Vec<Error> {
         Error::SignatureInvalid { what: "w".into() },
         Error::HorizonIncompatible("h".into()),
         Error::HorizonPrepareFailed("h".into()),
+        Error::LanUnsupported {
+            loader: "forge".into(),
+            mc: "1.21.1".into(),
+            dependency: None,
+        },
+        Error::LanUnsupported {
+            loader: "fabric".into(),
+            mc: "1.21.4".into(),
+            dependency: Some("P7dR8mSH".into()),
+        },
     ]);
     // Disco: un texto por causa, y el neutro.
     use std::io::ErrorKind as K;
@@ -178,7 +188,8 @@ fn sin_variantes_olvidadas(e: &Error, a: &AuthError) {
         | Error::InvalidInput(_)
         | Error::SignatureInvalid { .. }
         | Error::HorizonIncompatible(_)
-        | Error::HorizonPrepareFailed(_) => {}
+        | Error::HorizonPrepareFailed(_)
+        | Error::LanUnsupported { .. } => {}
     }
     match a {
         AuthError::MissingClientId

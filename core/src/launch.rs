@@ -723,6 +723,7 @@ impl Core {
             let started = Instant::now();
             let mut log_file = log_file;
             let mut crash_report = None;
+            let mut lan = LanWatch::default();
             while let Some((stream, line)) = rx.recv().await {
                 let line = mask(&line, &secret);
                 if let Some(f) = log_file.as_mut() {
@@ -732,11 +733,15 @@ impl Core {
                 if let Some(path) = crate::logs::crash_report_path(&line) {
                     crash_report = Some(path);
                 }
+                let lan_event = lan.line(&line, game_id, &instance_id);
                 core.inner.events.emit(Event::GameLog {
                     game_id,
                     stream,
                     line,
                 });
+                if let Some(e) = lan_event {
+                    core.inner.events.emit(e);
+                }
             }
             if let Some(f) = log_file.as_mut() {
                 let _ = f.flush().await;
@@ -750,6 +755,9 @@ impl Core {
             core.end_watched_session(&instance_id, pid, started_at, seconds)
                 .await;
             core.inner.games.lock().await.remove(&game_id);
+            if let Some(e) = lan.end(game_id, &instance_id) {
+                core.inner.events.emit(e);
+            }
             if let Some(signal) = crash_of(crash_report.is_some(), code, signal, asked) {
                 core.inner.events.emit(Event::GameCrashed {
                     game_id,
@@ -773,6 +781,40 @@ impl Core {
             tracing::warn!(error = %e, "could not mark the account as used");
         }
         Ok(info)
+    }
+}
+
+/// El link de e4mc de una partida, según las líneas que van pasando
+/// (`crate::lan::parse_log_line`). Da el evento que toca cuando cambia.
+#[derive(Default)]
+struct LanWatch {
+    domain: Option<String>,
+}
+
+impl LanWatch {
+    fn line(&mut self, line: &str, game_id: u64, instance_id: &str) -> Option<Event> {
+        match crate::lan::parse_log_line(line)? {
+            crate::lan::LanLogLine::Link(domain) => {
+                if self.domain.as_deref() == Some(domain.as_str()) {
+                    return None;
+                }
+                self.domain = Some(domain.clone());
+                Some(Event::LanLink {
+                    game_id,
+                    instance_id: instance_id.to_owned(),
+                    domain,
+                })
+            }
+            crate::lan::LanLogLine::Ended => self.end(game_id, instance_id),
+        }
+    }
+
+    /// Fin de la publicación (o del juego): el evento solo si había link.
+    fn end(&mut self, game_id: u64, instance_id: &str) -> Option<Event> {
+        self.domain.take().map(|_| Event::LanLinkEnded {
+            game_id,
+            instance_id: instance_id.to_owned(),
+        })
     }
 }
 

@@ -64,6 +64,19 @@ pub enum Event {
         code: Option<i32>,
         seconds_played: u64,
     },
+    /// e4mc publicó el mundo abierto a LAN (`crate::lan`): el dominio que se comparte
+    /// con los amigos. Sale del log y es un dato: nunca una URL que se abra sola.
+    LanLink {
+        game_id: u64,
+        instance_id: String,
+        domain: String,
+    },
+    /// El link de e4mc dejó de valer: se paró la publicación, se cerró el mundo o el
+    /// juego (llega antes de `GameExited`).
+    LanLinkEnded {
+        game_id: u64,
+        instance_id: String,
+    },
 }
 
 /// Qué avisa un [`Event::Notice`].
