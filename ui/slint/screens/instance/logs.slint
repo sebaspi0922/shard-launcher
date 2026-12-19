@@ -10,6 +10,7 @@ import { Txt, Icon } from "../../components/base.slint";
 import { TextField } from "../../components/inputs.slint";
 import { EmptyState } from "../../components/feedback.slint";
 import { TipArea } from "../../components/common.slint";
+import { FocusRing } from "../../components/focus.slint";
 
 // Grupo de nivel de una línea (`_LevelGroup`), en el orden de los chips.
 export enum LogGroup { error, warn, info, debug }
@@ -151,7 +152,11 @@ component LevelChip inherits Rectangle {
             color: Palette.text-muted;
         }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fr := FocusRing {
+        ring-radius: root.height / 2;
+        activated => { root.clicked(); }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Botón de la barra (_ToolButton = IconButton): 40 visibles en 48, icono
@@ -179,11 +184,19 @@ component ToolButton inherits Rectangle {
             : ta.has-hover && root.enabled ? root.fg.with-alpha(0.08) : transparent;
         Icon { glyph: root.icon; size: 19px; color: root.fg; }
     }
+    fr := FocusRing {
+        enabled: root.enabled;
+        ring-x: 4px;
+        ring-y: 4px;
+        ring-width: 40px;
+        ring-height: 40px;
+        activated => { root.clicked(); }
+    }
     ta := TipArea {
         tip: root.tooltip;
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { root.clicked(); }
+        clicked => { fr.clicked(); root.clicked(); }
     }
 }
 

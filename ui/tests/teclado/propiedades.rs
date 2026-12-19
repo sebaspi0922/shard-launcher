@@ -391,8 +391,7 @@ enum Vista {
     Servidores,
     Skins,
     /// Skins con una cuenta de Microsoft y el perfil leído: sale el selector
-    /// Archivo | URL. Con él, Tab no llega a dos botones (issue #174), así que
-    /// solo se usa para los grupos y no está en `VISTAS`.
+    /// Archivo | URL, «Elegir un PNG…» y la cuenta de la cabecera.
     SkinsConCuenta,
     Ajustes,
     Papelera,
@@ -404,13 +403,14 @@ enum Vista {
     PestanaAjustes,
 }
 
-const VISTAS: [Vista; 14] = [
+const VISTAS: [Vista; 15] = [
     Vista::Inicio,
     Vista::Instancias,
     Vista::InstanciasFilas,
     Vista::Contenido,
     Vista::Servidores,
     Vista::Skins,
+    Vista::SkinsConCuenta,
     Vista::Ajustes,
     Vista::Papelera,
     Vista::PestanaContenido,
@@ -930,26 +930,18 @@ fn aviso(fase: u8, poner: impl Fn(bool)) {
 
 // ---- B115 B116 (y B117, B128): el foco nunca cae en algo que no se ve ni se apaga
 
-/// Componentes con botón accionable que aún no son parada de Tab: no se le
-/// piden a `comprobar_acciones`. Se quitan de aquí al arreglarse.
-const SIN_PARADA_DE_TAB: [&str; 1] = [
-    // Los botones «Java 8/17/21/25» de Ajustes: PR #181 (UI: se quita de aquí al fusionarlo).
-    "InstallButton",
-];
-
-/// Las pantallas donde se pide que todo lo accionable sea alcanzable con Tab,
-/// y solo con los avisos cerrados o sin mostrar. Con un aviso a la vista, su
-/// `CloseButton` no es parada de Tab (issue #171) y Ajustes deja ver las
-/// opciones de aspecto, que tampoco lo son (issue #177). Las pestañas del
-/// detalle quedan fuera: Registros tiene el mismo hueco (issue #176) y la de
-/// Skins con cuenta, el suyo (issue #174).
-const PANTALLAS: [Vista; 6] = [
+/// Las vistas donde se pide que todo lo accionable sea alcanzable con Tab,
+/// con los avisos a la vista o sin ellos. Las demás pestañas del detalle
+/// tienen su propia comprobación en `tarjetas_y_filas`.
+const PANTALLAS: [Vista; 8] = [
     Vista::Inicio,
     Vista::Instancias,
     Vista::Contenido,
     Vista::Servidores,
     Vista::Skins,
+    Vista::SkinsConCuenta,
     Vista::Ajustes,
+    Vista::PestanaRegistros,
 ];
 
 /// Para toda pantalla y pestaña del detalle, con datos o sin ellos, avisos
@@ -957,11 +949,11 @@ const PANTALLAS: [Vista; 6] = [
 /// la vuelta completa pasando solo por paradas válidas (dentro de la ventana y
 /// del área que dejan los antepasados que recortan, con opacidad, tamaño,
 /// nombre y habilitadas, también según el control que las contiene), y con una
-/// capa abierta sin salir de ella. En las pantallas (`PANTALLAS`) sin capa y
-/// sin avisos a la vista, además, todo lo accionable es alcanzable con Tab.
+/// capa abierta sin salir de ella. En las vistas de `PANTALLAS`, sin capa,
+/// además, todo lo accionable es alcanzable con Tab, también con avisos.
 ///
 /// El trabajo lo hacen las escenas fijas (cada vista, con datos y avisos
-/// visibles aquí; las 6 pantallas, además, vacías y con los avisos cerrados en
+/// visibles aquí; las de `PANTALLAS`, además, vacías y con los avisos cerrados en
 /// `foco_visible_vacio_y_con_avisos_cerrados`), que no dependen de que el azar
 /// las elija. La parte aleatoria es secundaria: mezcla teclas sobre vistas y
 /// capas (sus 4 casos son pocos a propósito: cada uno monta una ventana).
@@ -981,7 +973,7 @@ fn foco_visible_en_cualquier_escena() {
     );
 }
 
-/// Las 6 pantallas vacías y con los avisos que se mostraron y se cerraron
+/// Las de `PANTALLAS`, vacías y con los avisos que se mostraron y se cerraron
 /// (quedan con opacidad 0).
 fn foco_visible_vacio_y_con_avisos_cerrados() {
     let mut escenas: Vec<(Vista, bool, u8)> = Vec::new();
@@ -1058,9 +1050,9 @@ fn caso_foco(
             vistos.push(item.downgrade());
         }
     }
-    if capa.is_none() && update != 1 && crash != 1 && PANTALLAS.contains(&vista) {
+    if capa.is_none() && PANTALLAS.contains(&vista) {
         teclado::quitar_foco(&a.ui);
-        let faltan = teclado::faltan_acciones(&a.ui, false, &SIN_PARADA_DE_TAB);
+        let faltan = teclado::faltan_acciones(&a.ui, false);
         if !faltan.is_empty() {
             return Err(format!("Tab no llegó a {faltan:?}"));
         }
@@ -1849,13 +1841,17 @@ fn enfocar(ui: &MainWindow, anillo: &ItemRc) {
 }
 
 /// Los conjuntos de elementos visibles cuyo primer tipo es `tipo`
-/// (`InstanceCard`, `RailItem`), en orden de árbol. Un componente con nombre
-/// es un solo conjunto, esté donde esté: el raíl cuelga de dos contenedores y
-/// es un solo grupo. `ListCell` y `GroupItem` a secas (los del `for` de una
-/// pantalla, sin componente propio) se separan por quien los contiene.
+/// (`InstanceCard`, `RailItem`; varios, separados por `|`, si un grupo mezcla
+/// tipos), en orden de árbol. Un componente con nombre es un solo conjunto,
+/// esté donde esté: el raíl cuelga de dos contenedores y es un solo grupo.
+/// `ListCell` y `GroupItem` a secas (los del `for` de una pantalla, sin
+/// componente propio) se separan por quien los contiene.
 fn conjuntos(ui: &MainWindow, tipo: &str) -> Vec<Vec<ItemRc>> {
     let todos = buscar(ui, &|i| {
-        i.is_visible() && tipos(i).first().is_some_and(|t| t == tipo)
+        i.is_visible()
+            && tipos(i)
+                .first()
+                .is_some_and(|t| tipo.split('|').any(|n| n == t))
     });
     if todos.is_empty() {
         return vec![];
@@ -1904,12 +1900,17 @@ fn foco_en(ui: &MainWindow, esperado: &ItemRc) -> bool {
 /// Entre todas las vistas salen todos los `GroupItem` de la UI: el raíl, las
 /// pestañas del detalle, los tipos de contenido, el filtro de contenido de
 /// una instancia, las frecuencias de las copias, los selectores de «Contenido»
-/// y de «Skins». Si no sale un grupo esperado, la propiedad no prueba nada.
-const GRUPOS: [(Vista, &str, usize); 9] = [
+/// y de «Skins», y en Ajustes los estilos (`StyleOption`) y el acento
+/// (`ModeChip` y `Swatch` son un solo grupo; el fondo, con su botón «Elegir
+/// imagen…», se prueba en `aspecto_con_teclado`). Si no sale un grupo
+/// esperado, la propiedad no prueba nada.
+const GRUPOS: [(Vista, &str, usize); 11] = [
     (Vista::Inicio, "RailItem", 1),
     (Vista::Contenido, "Pill", 1),
     (Vista::Contenido, "GroupItem", 1),
     (Vista::SkinsConCuenta, "GroupItem", 1),
+    (Vista::Ajustes, "StyleOption", 1),
+    (Vista::Ajustes, "ModeChip|Swatch", 1),
     (Vista::PestanaContenido, "TabItem", 1),
     (Vista::PestanaContenido, "Pill", 1),
     (Vista::PestanaCopias, "Pill", 1),
@@ -1929,7 +1930,13 @@ fn grupos_de_opciones() {
     ];
     let mut fallos: Vec<String> = Vec::new();
     for (vista, tipo, esperados) in GRUPOS {
-        let e = montar(vista, true);
+        // Ajustes, más alto: con 800 el aspecto queda bajo el pliegue.
+        let alto = if vista == Vista::Ajustes {
+            1800.0
+        } else {
+            800.0
+        };
+        let e = montar_con_alto(vista, true, alto);
         let grupos: Vec<Vec<ItemRc>> = conjuntos(&e.a.ui, tipo)
             .into_iter()
             .filter(|g| g.len() >= 2)

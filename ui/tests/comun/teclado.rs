@@ -270,21 +270,20 @@ pub fn assert_tab_sin_paradas_invisibles<C: ComponentHandle>(ui: &C, donde: &str
 /// un botón «Jugar». En un diálogo solo cuenta el contenido de esa capa.
 #[track_caller]
 pub fn comprobar_acciones<C: ComponentHandle>(ui: &C, pantalla: &str, dialogo: bool) {
-    let nombres = faltan_acciones(ui, dialogo, &[]);
+    let nombres = faltan_acciones(ui, dialogo);
     assert!(nombres.is_empty(), "{pantalla}: Tab no llegó a {nombres:?}");
 }
 
 /// Lo que hace `comprobar_acciones`, devolviendo lo que Tab no alcanza (vacío
-/// si lo alcanza todo). `ignorar` son tipos de componente (`CloseButton`)
-/// cuyas acciones no se piden: los que aún no son parada de Tab.
-pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&str]) -> Vec<String> {
+/// si lo alcanza todo).
+pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool) -> Vec<String> {
     use i_slint_core::accessibility::{
         AccessibleStringProperty as Prop, SupportedAccessibilityAction,
     };
     use i_slint_core::item_tree::ItemRc;
     use i_slint_core::items::AccessibleRole;
 
-    fn acciones(item: &ItemRc, ignorar: &[&str], out: &mut Vec<ItemRc>) {
+    fn acciones(item: &ItemRc, out: &mut Vec<ItemRc>) {
         // Tab entra en la opción activa. rail_y_pestanas prueba las flechas.
         let id = item.accessible_string_property(Prop::Id);
         let checked = item.accessible_string_property(Prop::Checked);
@@ -299,8 +298,19 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&st
         {
             return;
         }
+        // Un grupo de opciones tiene una sola parada, la opción elegida.
+        if checked.as_deref() == Some("false")
+            && item
+                .element_type_names_and_ids(0)
+                .is_some_and(|t| t.iter().any(|(t, _)| t == "GroupItem"))
+        {
+            return;
+        }
         // Estos controles segmentados toman el foco como unidad.
-        if matches!(id.as_deref(), Some("view-toggle" | "mode" | "difficulty")) && item.is_visible()
+        if matches!(
+            id.as_deref(),
+            Some("view-toggle" | "mode" | "difficulty" | "seg")
+        ) && item.is_visible()
         {
             out.push(item.clone());
             return;
@@ -319,15 +329,12 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&st
                 .supported_accessibility_actions()
                 .contains(SupportedAccessibilityAction::Default)
             && item.accessible_string_property(Prop::Enabled).as_deref() != Some("false")
-            && !item
-                .element_type_names_and_ids(0)
-                .is_some_and(|t| t.iter().any(|(t, _)| ignorar.contains(&t.as_str())))
         {
             out.push(item.clone());
         }
         let mut child = item.first_child();
         while let Some(node) = child {
-            acciones(&node, ignorar, out);
+            acciones(&node, out);
             child = node.next_sibling();
         }
     }
@@ -346,7 +353,7 @@ pub fn faltan_acciones<C: ComponentHandle>(ui: &C, dialogo: bool, ignorar: &[&st
         ItemRc::new(window.component(), 0)
     };
     let mut pendientes = Vec::new();
-    acciones(&root, ignorar, &mut pendientes);
+    acciones(&root, &mut pendientes);
     assert!(
         !pendientes.is_empty(),
         "no hay acciones que alcanzar con Tab"

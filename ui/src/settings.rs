@@ -15,7 +15,7 @@ use std::time::Duration;
 use lcore::events::Event;
 use lcore::java::JavaSource;
 use lcore::settings::CloseBehavior;
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::appearance::color;
 use crate::controller::Controller;
@@ -746,7 +746,7 @@ impl Settings {
             })
             .collect();
         self.set_state(|st| {
-            st.set_styles(ModelRc::new(VecModel::from(styles)));
+            set_styles(st, styles);
             st.set_style(Style::ALL.iter().position(|s| *s == p.style).unwrap_or(0) as i32);
             st.set_has_image(has_image);
             st.set_uses_image(image);
@@ -1021,6 +1021,23 @@ fn decode_thumb(path: &Path) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
 
 /// Miniatura de un estilo (StylePreview): fondo del estilo quieto, a escala
 /// de la tarjeta (1280 × 800 → 192 × 120 lógicos).
+/// Pone las tarjetas de estilo reutilizando el modelo y sus filas: si se
+/// cambia el modelo entero, Slint rehace las tarjetas y el foco del teclado
+/// se pierde al elegir un estilo con las flechas.
+fn set_styles(st: &SettingsState, styles: Vec<StyleCard>) {
+    let model = st.get_styles();
+    match model.as_any().downcast_ref::<VecModel<StyleCard>>() {
+        Some(vec) if vec.row_count() == styles.len() => {
+            for (i, card) in styles.into_iter().enumerate() {
+                if vec.row_data(i).as_ref() != Some(&card) {
+                    vec.set_row_data(i, card);
+                }
+            }
+        }
+        _ => st.set_styles(ModelRc::new(VecModel::from(styles))),
+    }
+}
+
 pub fn style_card(style: Style, lang: &str, scale: f64) -> StyleCard {
     const K: f64 = 0.15;
     let c = Colors::for_style(style, None);
