@@ -8,7 +8,12 @@ export component GroupItem inherits Rectangle {
     in property <bool> vertical;
     in property <bool> selected;
     in property <bool> available: true;
+    // Una opción que no se elige, sino que hace algo (p. ej. abrir un selector
+    // de archivos): es parada de Tab aunque no esté elegida.
+    in property <bool> button: false;
     in property <length> inset: 0px;
+    // Espacio vacío a la izquierda que el anillo no rodea.
+    in property <length> lead: 0px;
     in-out property <int> target: -1;
     callback clicked;
 
@@ -25,10 +30,10 @@ export component GroupItem inherits Rectangle {
     }
     @children
     ring := FocusRing {
-        enabled: root.selected && root.available;
-        ring-x: root.inset;
+        enabled: (root.selected || root.button) && root.available;
+        ring-x: root.inset + root.lead;
         ring-y: root.inset;
-        ring-width: self.width - 2 * root.inset;
+        ring-width: self.width - 2 * root.inset - root.lead;
         ring-height: self.height - 2 * root.inset;
         ring-radius: root.border-radius;
         activated => { root.clicked(); }

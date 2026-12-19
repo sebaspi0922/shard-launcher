@@ -4,6 +4,7 @@ import { Palette, Theme, Type } from "../theme.slint";
 import { Txt, Para, Wrapped, Icon } from "base.slint";
 import { FilledButton, TextButton } from "buttons.slint";
 import { TipArea } from "common.slint";
+import { FocusRing } from "focus.slint";
 import { ModalScope } from "modal.slint";
 
 // EmptyState (common.dart): icono en caja de acento, título, texto y acción.
@@ -223,7 +224,14 @@ export component CloseButton inherits Rectangle {
         background: ta.has-hover ? Palette.surface2 : transparent;
         Icon { glyph: "\u{e5cd}"; size: 18px; }
     }
-    ta := TipArea { tip: @tr("close"); mouse-cursor: pointer; clicked => { root.clicked(); } }
+    fr := FocusRing {
+        ring-x: 4px;
+        ring-y: 4px;
+        ring-width: 32px;
+        ring-height: 32px;
+        activated => { root.clicked(); }
+    }
+    ta := TipArea { tip: @tr("close"); mouse-cursor: pointer; clicked => { fr.clicked(); root.clicked(); } }
 }
 
 // Último fallo de lanzamiento o de partida de una instancia

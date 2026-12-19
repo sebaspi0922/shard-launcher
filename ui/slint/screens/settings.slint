@@ -17,6 +17,7 @@ import { Switch, Slider, SegmentedButton, ValueBox, MemorySlider, SettingRow, Di
 import { UpdateDetails } from "../components/banners.slint";
 import { CurseforgeKey } from "../components/curseforge_key.slint";
 import { FocusRing } from "../components/focus.slint";
+import { GroupItem } from "../components/group.slint";
 import { LoadState } from "instances.slint";
 
 // Miniatura de un estilo (StylePreview): su fondo quieto pintado por Rust a
@@ -169,10 +170,11 @@ component SettingsGroup inherits VerticalLayout {
 }
 
 // Tarjeta de estilo o de fondo (_BackgroundOption): miniatura de 92 de alto
-// con borde (2 y acento si está elegida) y el nombre debajo.
-component BackgroundOption inherits Rectangle {
+// con borde (2 y acento si está elegida) y el nombre debajo. Cada fila de
+// tarjetas es un grupo de opciones: una sola parada de Tab (la elegida) y
+// flechas.
+component BackgroundOption inherits GroupItem {
     in property <string> label;
-    in property <bool> selected;
     // Contenido: miniatura de estilo, imagen propia o «añadir imagen».
     in property <StyleCard> card;
     in property <bool> is-style: true;
@@ -180,19 +182,19 @@ component BackgroundOption inherits Rectangle {
     in property <bool> has-photo;
     // Botón de lápiz para cambiar la imagen.
     in property <bool> editable;
-    callback picked;
     callback edit;
     // Todas del mismo ancho (Expanded).
     min-width: 0;
     preferred-width: 0;
     height: lay.preferred-height;
+    border-radius: Theme.radius-card;
     accessible-role: button;
     accessible-label: label;
-    accessible-checkable: true;
-    accessible-checked: selected;
-    accessible-action-default => { picked(); }
+    accessible-checkable: !root.button;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
     // El nombre también elige el fondo.
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
     lay := VerticalLayout {
         spacing: 8px;
         Rectangle {
@@ -276,24 +278,25 @@ component BackgroundOption inherits Rectangle {
     }
 }
 
-// Chip de modo del acento (_ModeChip).
-component ModeChip inherits Rectangle {
+// Tarjeta de estilo: las de la fila forman un grupo de opciones.
+component StyleOption inherits BackgroundOption { }
+
+// Chip de modo del acento (_ModeChip). Va en el mismo grupo que las muestras.
+component ModeChip inherits GroupItem {
     in property <string> icon;
     in property <string> label;
-    in property <bool> selected;
-    callback clicked;
     width: row.preferred-width;
     height: row.preferred-height;
     border-radius: self.height / 2;
-    background: selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
+    background: root.selected ? Palette.accent-container : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: 1px;
-    border-color: selected ? Palette.accent.with-alpha(0.6) : Palette.border;
+    border-color: root.selected ? Palette.accent.with-alpha(0.6) : Palette.border;
     animate background { duration: Theme.fast; }
     accessible-role: button;
     accessible-label: label;
     accessible-checkable: true;
-    accessible-checked: selected;
-    accessible-action-default => { clicked(); }
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
     row := HorizontalLayout {
         padding-left: 13px;
         padding-right: 13px;
@@ -303,21 +306,21 @@ component ModeChip inherits Rectangle {
         Icon { glyph: root.icon; size: 15px; color: root.selected ? Palette.accent : Palette.text-muted; y: (parent.height - self.height) / 2; }
         Txt { text: root.label; style: Type.label-large; color: root.selected ? Palette.on-accent-container : Palette.text-secondary; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
 }
 
 // Muestra de color del acento (_Swatch): 26 con 6 delante.
-component Swatch inherits Rectangle {
+component Swatch inherits GroupItem {
     in property <color> swatch;
-    in property <bool> selected;
-    callback clicked;
     width: 32px;
     height: 26px;
+    lead: 6px;
+    border-radius: 13px;
     accessible-role: button;
     accessible-checkable: true;
-    accessible-checked: selected;
+    accessible-checked: root.selected;
     accessible-label: @tr("appearanceAccent");
-    accessible-action-default => { clicked(); }
+    accessible-action-default => { root.clicked(); }
     Rectangle {
         x: 6px;
         width: 26px;
@@ -334,7 +337,7 @@ component Swatch inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        TouchArea { mouse-cursor: pointer; clicked => { root.press(); } }
     }
 }
 
@@ -441,6 +444,14 @@ component InstallButton inherits Rectangle {
 
 export component SettingsPage inherits Rectangle {
     property <bool> confirm-cf;
+    // Destino de las flechas en cada grupo de opciones de Aspecto.
+    property <int> style-target: -1;
+    property <int> background-target: -1;
+    property <int> accent-target: -1;
+    // Modo y muestras son un solo grupo: el modo de estilo, el automático (si
+    // hay imagen) y una muestra por color.
+    property <int> accent-swatches: SettingsState.uses-image ? 2 : 1;
+    property <int> accent-total: root.accent-swatches + SettingsState.presets.length;
     if SettingsState.state == LoadState.loading: Spinner { }
     if SettingsState.state == LoadState.failed: ErrorNote {
         width: min(560px, parent.width - 64px);
@@ -529,13 +540,16 @@ export component SettingsPage inherits Rectangle {
                             Rectangle { height: 12px; }
                             HorizontalLayout {
                                 spacing: 12px;
-                                for s[i] in SettingsState.styles: BackgroundOption {
+                                for s[i] in SettingsState.styles: StyleOption {
+                                    position: i;
+                                    total: SettingsState.styles.length;
+                                    target <=> root.style-target;
                                     horizontal-stretch: 1;
                                     label: s.name;
                                     card: s;
                                     selected: SettingsState.style == i;
                                     accessible-id: "option";
-                                    picked => { SettingsState.style-changed(i); }
+                                    clicked => { SettingsState.style-changed(i); }
                                 }
                             }
                         }
@@ -550,14 +564,22 @@ export component SettingsPage inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 12px;
                                 BackgroundOption {
+                                    position: 0;
+                                    total: SettingsState.has-image ? 2 : 1;
+                                    target <=> root.background-target;
                                     horizontal-stretch: 1;
                                     label: @tr("appearanceBackgroundStyle");
                                     card: SettingsState.styles[SettingsState.style];
                                     selected: !SettingsState.uses-image;
                                     accessible-id: "option";
-                                    picked => { SettingsState.background-style(); }
+                                    clicked => { SettingsState.background-style(); }
                                 }
                                 BackgroundOption {
+                                    position: 1;
+                                    total: SettingsState.has-image ? 2 : 1;
+                                    // Sin imagen es un botón que abre el selector.
+                                    button: !SettingsState.has-image;
+                                    target <=> root.background-target;
                                     horizontal-stretch: 1;
                                     label: SettingsState.has-image ? @tr("appearanceImage") : @tr("appearancePickImage");
                                     is-style: false;
@@ -566,7 +588,7 @@ export component SettingsPage inherits Rectangle {
                                     editable: SettingsState.has-image;
                                     selected: SettingsState.uses-image;
                                     accessible-id: "option";
-                                    picked => {
+                                    clicked => {
                                         if SettingsState.has-image {
                                             SettingsState.background-image();
                                         } else {
@@ -589,13 +611,20 @@ export component SettingsPage inherits Rectangle {
                                 spacing: 8px;
                                 alignment: end;
                                 ModeChip {
+                                    position: 0;
+                                    total: root.accent-total;
+                                    target <=> root.accent-target;
                                     y: (parent.height - self.height) / 2;
                                     icon: Icons.style;
                                     label: @tr("appearanceAccentStyle");
-                                    selected: SettingsState.accent-mode == 0;
+                                    // El modo automático sin imagen cae en el del estilo.
+                                    selected: SettingsState.accent-mode == 0 || (SettingsState.accent-mode == 1 && !SettingsState.uses-image);
                                     clicked => { SettingsState.accent-style(); }
                                 }
                                 if SettingsState.uses-image: ModeChip {
+                                    position: 1;
+                                    total: root.accent-total;
+                                    target <=> root.accent-target;
                                     y: (parent.height - self.height) / 2;
                                     icon: Icons.auto-awesome;
                                     label: @tr("appearanceAccentAuto");
@@ -606,6 +635,9 @@ export component SettingsPage inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     for c[i] in SettingsState.presets: Swatch {
+                                        position: root.accent-swatches + i;
+                                        total: root.accent-total;
+                                        target <=> root.accent-target;
                                         y: (parent.height - self.height) / 2;
                                         swatch: c;
                                         selected: SettingsState.accent-mode == 2 && SettingsState.preset == i;

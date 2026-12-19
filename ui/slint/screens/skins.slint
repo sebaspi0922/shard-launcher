@@ -4,6 +4,7 @@
 // rellena `SkinsState` y pinta el visor (`skin_mesh.rs`).
 
 import { GroupItem } from "../components/group.slint";
+import { FocusRing } from "../components/focus.slint";
 import { Palette, Theme, Type } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { Txt, Para, Icon, Spinner } from "../components/base.slint";
@@ -314,7 +315,12 @@ component ChangeSkinCard inherits Panel {
         accessible-label: SkinsState.file-name != "" ? SkinsState.file-name : @tr("skinsPickPng");
         accessible-id: "pick";
         accessible-action-default => { if !SkinsState.busy { SkinsState.pick-file(); } }
-        pick-ta := TouchArea { mouse-cursor: pointer; clicked => { if !SkinsState.busy { SkinsState.pick-file(); } } }
+        pick-fr := FocusRing {
+            enabled: !SkinsState.busy;
+            ring-radius: Theme.radius-control;
+            activated => { SkinsState.pick-file(); }
+        }
+        pick-ta := TouchArea { mouse-cursor: pointer; clicked => { pick-fr.clicked(); if !SkinsState.busy { SkinsState.pick-file(); } } }
         pick-row := HorizontalLayout {
             padding: 17px;
             spacing: 12px;
@@ -497,7 +503,11 @@ component AccountPill inherits Rectangle {
         Rectangle { width: 4px; }
         Icon { glyph: Icons.expand-more; size: 18px; color: Palette.text-muted; y: (parent.height - self.height) / 2; }
     }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { AccountsState.panel-open = true; } }
+    fr := FocusRing {
+        ring-radius: root.height / 2;
+        activated => { AccountsState.panel-open = true; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { fr.clicked(); AccountsState.panel-open = true; } }
 }
 
 export component SkinsPage inherits Rectangle {

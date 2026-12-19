@@ -33,7 +33,7 @@ use shard_ui::settings::Settings;
 use shard_ui::trash::Trash;
 use shard_ui::{
     AccountsState, ChangeVersionState, ContentState, CreateInstanceState, CurseforgeKey,
-    DoctorState, InstanceState, InstanceTab, MainWindow, Route, SelectMenu, ServersState,
+    DoctorState, InstanceState, InstanceTab, MainWindow, Notices, Route, SelectMenu, ServersState,
     SkinsState, TrashState,
 };
 use slint::platform::PointerEventButton;
@@ -263,6 +263,12 @@ fn ajustes_cargados() {
             "Al cerrar la ventana",
             "Permitir varias partidas",
             "Abrir al iniciar sesión",
+            // Aspecto: una parada por grupo (estilo, fondo y acento) y el
+            // botón de elegir imagen, que sin imagen no es una opción.
+            "Grafito",
+            "El del estilo",
+            "Elegir imagen…",
+            "Del estilo",
             "Modo rendimiento",
             "Memoria por defecto",
             "-XX:+UseG1GC",
@@ -336,6 +342,92 @@ fn registros_sin_paradas_invisibles() {
     a.detail.open("survival-amigos", Some(InstanceTab::Logs));
     settle();
     assert_tab_sin_paradas_invisibles(&a.ui, "Registros");
+}
+
+/// Los casos mínimos de #171, #174, #176 y #177: con un aviso a la vista, en
+/// Skins con cuenta, en Registros y en Ajustes, Tab alcanza todo lo accionable
+/// (el cierre del aviso, «Elegir un PNG…», la cuenta, los filtros y las
+/// herramientas de los registros y el aspecto).
+fn acciones_de_avisos_skins_registros_y_aspecto() {
+    // Cada escena dice lo que Tab no alcanza; fallan todas juntas.
+    let mut fallos: Vec<String> = Vec::new();
+    let mut revisar = |escena: &str, ui: &MainWindow| {
+        let faltan = teclado::faltan_acciones(ui, false);
+        if !faltan.is_empty() {
+            fallos.push(format!("{escena}: Tab no llegó a {faltan:?}"));
+        }
+    };
+
+    let a = app(Route::Home);
+    a.ui.global::<Notices>().set_update_shown(true);
+    a.ui.global::<Notices>().set_crash_shown(true);
+    settle();
+    revisar("Inicio con avisos", &a.ui);
+
+    let b = app(Route::Skins);
+    let st = b.ui.global::<SkinsState>();
+    st.set_has_account(true);
+    st.set_microsoft(true);
+    st.set_state(shard_ui::LoadState::Ready);
+    let elegido = Rc::new(std::cell::Cell::new(false));
+    let marca = elegido.clone();
+    st.on_pick_file(move || marca.set(true));
+    settle();
+    revisar("Skins con cuenta", &b.ui);
+
+    let c = app(Route::Instances);
+    c.detail.open("survival-amigos", Some(InstanceTab::Logs));
+    settle();
+    revisar("Registros", &c.ui);
+
+    let d = app(Route::Settings);
+    cargar_ajustes(&d);
+    d.ui.global::<Notices>().set_update_shown(true);
+    settle();
+    revisar("Ajustes con aviso", &d.ui);
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
+
+    tab_hasta(&b.ui, 60, |f| f.id == "pick").expect("Tab llega a «Elegir un PNG…»");
+    teclado::enter(&b.ui);
+    assert!(elegido.get(), "Intro en «Elegir un PNG…» abre el selector");
+    tab_hasta(&b.ui, 60, |f| f.id == "chip").expect("Tab llega a la cuenta");
+    teclado::enter(&b.ui);
+    assert!(b.ui.global::<AccountsState>().get_panel_open());
+}
+
+/// Aspecto de Ajustes sin imagen de fondo: el fondo «del estilo» es su única
+/// opción (las flechas no hacen nada) y «Elegir imagen…» es otra parada de
+/// Tab que abre el selector; las muestras de color se eligen con flechas e
+/// Intro, con una sola parada junto a los modos.
+fn aspecto_con_teclado() {
+    let a = app(Route::Settings);
+    cargar_ajustes(&a);
+    tab_hasta(&a.ui, 60, |f| f.etiqueta == "El del estilo").expect("Tab llega al fondo");
+    teclado::derecha(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "El del estilo");
+    assert!(a.rec.take().is_empty(), "las flechas no eligen nada");
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Elegir imagen…");
+    assert_eq!(anillos(&a.ui), 1);
+    teclado::enter(&a.ui);
+    assert_eq!(a.rec.take(), ["pick-background"]);
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Del estilo");
+    teclado::derecha(&a.ui, &[]);
+    assert_eq!(
+        nombre_foco(&a.ui),
+        "Color de acento",
+        "la flecha pasa del modo a la primera muestra"
+    );
+    teclado::enter(&a.ui);
+    assert!(
+        a.rec
+            .take()
+            .iter()
+            .any(|x| x.contains("\"accent\":\"preset\"")),
+        "Intro elige la muestra"
+    );
+    assert_eq!(anillos(&a.ui), 1);
 }
 
 /// Pulsa Tab hasta que el foco cumpla `pred` (o `max` veces).
@@ -483,9 +575,17 @@ fn ajustes_interruptor() {
             && !hecho.iter().any(|x| x.starts_with("save ")),
         "Espacio cambia el interruptor pulsado: {hecho:?}"
     );
-    teclado::tab(&a.ui);
-    assert_eq!(nombre_foco(&a.ui), "Modo rendimiento");
-    assert_eq!(anillos(&a.ui), 1, "anillo tras Tab");
+    for esperado in [
+        "Grafito",
+        "El del estilo",
+        "Elegir imagen…",
+        "Del estilo",
+        "Modo rendimiento",
+    ] {
+        teclado::tab(&a.ui);
+        assert_eq!(nombre_foco(&a.ui), esperado);
+        assert_eq!(anillos(&a.ui), 1, "anillo tras Tab en {esperado}");
+    }
     // A un campo de texto el clic no le quita el foco.
     tab_hasta(&a.ui, 10, |f| f.nombre() == "-XX:+UseG1GC").expect("Tab llega al campo");
     switches[1].mock_single_click(PointerEventButton::Left);
@@ -1211,6 +1311,8 @@ fn recorridos_con_tab() {
     instalar_java_con_teclado();
     instancias_orden();
     registros_sin_paradas_invisibles();
+    acciones_de_avisos_skins_registros_y_aspecto();
+    aspecto_con_teclado();
     cerrar_shard();
     ajustes_interruptor();
     deshabilitado_con_foco();
