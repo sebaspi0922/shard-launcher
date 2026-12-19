@@ -143,35 +143,113 @@ impl Package {
     }
 }
 
-/// Versión del paquete: `0.1.0` o `0.1.0.r23` (la revisión es el número de
-/// commits). Se ignora un sufijo `+…` y una `v` inicial.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version([u64; 4]);
+/// Versión del paquete: `0.1.0`, `0.1.0.r23` (la revisión es el número de
+/// commits) o `0.2.0-beta.1` (pre-release de semver). Se ignora un sufijo
+/// `+…` y una `v` inicial. Se ordena como semver: `0.2.0-beta.1 <
+/// 0.2.0-beta.2 < 0.2.0-rc.1 < 0.2.0 < 0.2.0.r1`. Una pre-release no lleva
+/// revisión, así que comparar los cuatro números antes que la pre-release
+/// da ese orden.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version([u64; 4], Pre);
+
+/// Identificadores de la pre-release (`beta.1` → `[beta, 1]`). Vacía en una
+/// versión estable, que va después de todas sus pre-releases.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Pre(Vec<Ident>);
+
+/// Los numéricos se comparan como números y van antes que los de texto
+/// (el orden de las variantes), como en semver.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Ident {
+    Num(u64),
+    Texto(String),
+}
+
+impl Ord for Pre {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self.0.is_empty(), other.0.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => self.0.cmp(&other.0),
+        }
+    }
+}
+
+impl PartialOrd for Pre {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Pre {
+    /// `beta.1`: identificadores no vacíos de `[0-9A-Za-z-]`; los numéricos
+    /// sin ceros a la izquierda (semver).
+    fn parse(s: &str) -> Option<Self> {
+        s.split('.')
+            .map(|id| {
+                if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    None
+                } else if !id.bytes().all(|b| b.is_ascii_digit()) {
+                    Some(Ident::Texto(id.to_owned()))
+                } else if id.len() > 1 && id.starts_with('0') {
+                    None
+                } else {
+                    id.parse().ok().map(Ident::Num)
+                }
+            })
+            .collect::<Option<_>>()
+            .map(Pre)
+    }
+}
 
 impl Version {
+    /// La estable con esos cuatro números (mayor, menor, parche, revisión).
+    #[cfg(test)]
+    fn estable(n: [u64; 4]) -> Self {
+        Version(n, Pre::default())
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim().trim_start_matches('v');
         let s = s.split('+').next().unwrap_or_default();
+        let (s, pre) = match s.split_once('-') {
+            Some((s, pre)) => (s, Pre::parse(pre)?),
+            None => (s, Pre::default()),
+        };
         let mut parts = s.split('.');
         let mut out = [0u64; 4];
         for slot in out.iter_mut().take(3) {
             *slot = parts.next()?.parse().ok()?;
         }
         if let Some(rev) = parts.next() {
+            // `0.2.0.r3-beta` no existe: la revisión es de las estables.
+            if !pre.0.is_empty() {
+                return None;
+            }
             out[3] = rev.strip_prefix('r')?.parse().ok()?;
         }
         if parts.next().is_some() {
             return None;
         }
-        Some(Version(out))
+        Some(Version(out, pre))
     }
 }
 
-/// `0.2.0`, o `0.2.0.r5` si hay revisión: como la escribe el manifiesto.
+/// `0.2.0`, `0.2.0.r5` si hay revisión o `0.2.0-beta.1`: como la escribe el
+/// manifiesto.
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let [a, b, c, r] = self.0;
         write!(f, "{a}.{b}.{c}")?;
+        for (i, id) in self.1.0.iter().enumerate() {
+            f.write_str(if i == 0 { "-" } else { "." })?;
+            match id {
+                Ident::Num(n) => write!(f, "{n}")?,
+                Ident::Texto(t) => f.write_str(t)?,
+            }
+        }
         if r != 0 {
             write!(f, ".r{r}")?;
         }
@@ -293,7 +371,7 @@ impl Core {
             .lock()
             .expect("candado de instaladas")
             .get(&clave_ruta(path))
-            .copied();
+            .cloned();
         let guardada = self.version_guardada(path).await;
         [en_memoria, guardada]
             .into_iter()
@@ -320,7 +398,7 @@ impl Core {
     /// no se puede escribir, la instalación ya está hecha y la memoria sigue
     /// protegiendo a este proceso. Sin `.await`: va pegado al `rename`, y
     /// cancelar no puede dejar el AppImage nuevo sin anotar.
-    fn anotar_instalada(&self, destino: &Path, version: Version) {
+    fn anotar_instalada(&self, destino: &Path, version: &Version) {
         let Ok(mtime_ns) = mtime_ns(destino) else {
             return;
         };
@@ -443,10 +521,14 @@ impl Core {
             make_executable(&tmp)?;
             std::fs::rename(&tmp, &destino).map_err(|e| Error::io(&destino, e))?;
             borrar_tmp.desarmar();
-            self.anotar_instalada(&destino, new);
+            self.anotar_instalada(&destino, &new);
             let mut instaladas = self.inner.instaladas.lock().expect("candado de instaladas");
-            let v = instaladas.entry(destino.clone()).or_insert(new);
-            *v = (*v).max(new);
+            let v = instaladas
+                .entry(destino.clone())
+                .or_insert_with(|| new.clone());
+            if *v < new {
+                *v = new;
+            }
             Ok::<(), Error>(())
         }
         .await;
@@ -718,6 +800,98 @@ mod tests {
         assert_eq!(v("v0.1.0+1"), v("0.1.0"));
         for bad in ["", "0.1", "0.1.0.23", "0.1.0.r", "0.1.0.r1.x", "a.b.c"] {
             assert!(Version::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    // Pre-releases con el orden de semver: los identificadores numéricos
+    // como números, antes que los de texto, y la estable después de todas.
+    #[test]
+    fn versiones_con_prerelease() {
+        let v = |s| Version::parse(s).unwrap();
+        let orden = [
+            "0.1.4",
+            "0.1.4.r23",
+            "0.2.0-alpha",
+            "0.2.0-alpha.1",
+            "0.2.0-beta",
+            "0.2.0-beta.1",
+            "0.2.0-beta.2",
+            "0.2.0-beta.10",
+            "0.2.0-beta.x",
+            "0.2.0-rc.1",
+            "0.2.0",
+            "0.2.0.r1",
+            "0.2.1-beta.1",
+        ];
+        for par in orden.windows(2) {
+            assert!(v(par[0]) < v(par[1]), "{} < {}", par[0], par[1]);
+        }
+        for s in orden {
+            assert_eq!(v(s).to_string(), s);
+        }
+        assert_eq!(v("v0.2.0-beta.1+abc"), v("0.2.0-beta.1"));
+        assert_eq!(v("0.2.0-beta.1+abc").to_string(), "0.2.0-beta.1");
+        for bad in [
+            "dev",
+            "0.1.4-",
+            "0.1.4-beta..1",
+            "0.1.4-beta.",
+            "0.1.4-.beta",
+            "0.1.4-beta.01",
+            "0.1.4-beta_1",
+            "0.1.4-beta.99999999999999999999",
+            "0.1.4.r3-beta",
+            "0.1.4-beta.r3.x y",
+            "-beta",
+        ] {
+            assert!(Version::parse(bad).is_none(), "{bad}");
+        }
+    }
+
+    // El aviso con pre-releases instaladas o en el manifiesto: nunca baja.
+    #[tokio::test]
+    async fn el_aviso_con_prereleases_no_baja() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core(tmp.path()).await;
+        let url = format!("{}/latest.json", server.uri());
+        for (instalada, manifiesto, avisa) in [
+            ("0.2.0-beta.1", "0.1.4", false),
+            ("0.2.0-beta.1", "0.2.0-beta.1", false),
+            ("0.2.0-beta.2", "0.2.0-beta.1", false),
+            ("0.2.0-beta.1", "0.2.0-beta.2", true),
+            ("0.2.0-beta.1", "0.2.0", true),
+            ("0.2.0", "0.2.0-beta.1", false),
+            ("0.2.0", "0.2.0-rc.1", false),
+            ("0.1.4", "0.2.0-beta.1", true),
+        ] {
+            server.reset().await;
+            Mock::given(method("GET"))
+                .and(url_path("/latest.json"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"schema": 1, "version": manifiesto, "files": {}}),
+                ))
+                .mount(&server)
+                .await;
+            let r = core
+                .check_update_from(&url, instalada, &Package::Unpackaged, propia())
+                .await
+                .unwrap();
+            assert_eq!(
+                r.is_some(),
+                avisa,
+                "{instalada} con el manifiesto {manifiesto}"
+            );
+            // La de este programa cuenta igual que la declarada.
+            let r = core
+                .check_update_from(&url, "0.0.0", &Package::Unpackaged, v(instalada))
+                .await
+                .unwrap();
+            assert_eq!(
+                r.is_some(),
+                avisa,
+                "programa {instalada}, manifiesto {manifiesto}"
+            );
         }
     }
 
@@ -1530,7 +1704,7 @@ mod tests {
         for programa in ["0.1.9", "0.2.0", "0.2.0.r3"] {
             let programa = Version::parse(programa).unwrap();
             match core
-                .install_update_with_key(&info, &test_key(), programa)
+                .install_update_with_key(&info, &test_key(), programa.clone())
                 .await
             {
                 // El mensaje nombra la versión con la que de verdad compara.
@@ -1540,7 +1714,7 @@ mod tests {
                 otro => panic!("{programa}: se esperaba rechazo: {otro:?}"),
             }
             let r = core
-                .check_update_from(&manifiesto, "0.1.0", &info.package, programa)
+                .check_update_from(&manifiesto, "0.1.0", &info.package, programa.clone())
                 .await
                 .unwrap();
             assert!(r.is_none(), "{programa}: la consulta la ofrece");
@@ -1661,46 +1835,52 @@ mod tests {
 
         // Sin archivo.
         assert_eq!(
-            core.version_minima(&paquete(&app), actual, propia()).await,
+            core.version_minima(&paquete(&app), actual.clone(), propia())
+                .await,
             actual
         );
         // El mismo archivo: cuenta.
         anota(&core, &app, "0.2.0", 0, &app);
         assert_eq!(
-            core.version_minima(&paquete(&app), actual, propia()).await,
+            core.version_minima(&paquete(&app), actual.clone(), propia())
+                .await,
             v("0.2.0")
         );
         // También por otro nombre del mismo archivo (`..`).
         std::fs::create_dir(tmp.path().join("sub")).unwrap();
         let rodeo = tmp.path().join("sub").join("..").join("Shard.AppImage");
         assert_eq!(
-            core.version_minima(&paquete(&rodeo), actual, propia())
+            core.version_minima(&paquete(&rodeo), actual.clone(), propia())
                 .await,
             v("0.2.0")
         );
         // Otra fecha: lo reinstalaron a mano.
         anota(&core, &app, "0.2.0", 1, &app);
         assert_eq!(
-            core.version_minima(&paquete(&app), actual, propia()).await,
+            core.version_minima(&paquete(&app), actual.clone(), propia())
+                .await,
             actual
         );
         // Otra ruta: lo anotado es de otro AppImage.
         anota(&core, &app, "0.2.0", 0, &app);
         assert_eq!(
-            core.version_minima(&paquete(&otro), actual, propia()).await,
+            core.version_minima(&paquete(&otro), actual.clone(), propia())
+                .await,
             actual
         );
         // Versión que no se lee.
         anota(&core, &app, "dos", 0, &app);
         assert_eq!(
-            core.version_minima(&paquete(&app), actual, propia()).await,
+            core.version_minima(&paquete(&app), actual.clone(), propia())
+                .await,
             actual
         );
         // Archivo roto o con otra forma.
         for basura in ["", "{", "[]", "{\"version\": 2}", "\u{0}\u{1}"] {
             std::fs::write(core.paths().update_installed_file(), basura).unwrap();
             assert_eq!(
-                core.version_minima(&paquete(&app), actual, propia()).await,
+                core.version_minima(&paquete(&app), actual.clone(), propia())
+                    .await,
                 actual,
                 "{basura:?}"
             );
@@ -1709,7 +1889,8 @@ mod tests {
         anota(&core, &app, "0.2.0", 0, &app);
         std::fs::remove_file(&app).unwrap();
         assert_eq!(
-            core.version_minima(&paquete(&app), actual, propia()).await,
+            core.version_minima(&paquete(&app), actual.clone(), propia())
+                .await,
             actual
         );
         // Lo declarado y lo propio siguen mandando si son mayores.
@@ -1720,7 +1901,7 @@ mod tests {
             v("0.3.0")
         );
         assert_eq!(
-            core.version_minima(&paquete(&otro), actual, v("0.4.0"))
+            core.version_minima(&paquete(&otro), actual.clone(), v("0.4.0"))
                 .await,
             v("0.4.0")
         );
@@ -1792,8 +1973,17 @@ mod tests {
         std::fs::write(&app, "viejo").unwrap();
         std::fs::write(&otro, "otro").unwrap();
 
-        let version =
-            || (0u64..4, 0u64..4, 0u64..4, 0u64..3).prop_map(|(a, b, c, r)| Version([a, b, c, r]));
+        // Estables, con revisión y pre-releases (que no llevan revisión).
+        let version = || {
+            let pre = prop::sample::select(&["", "", "beta.1", "beta.2", "rc.1"][..]);
+            (0u64..4, 0u64..4, 0u64..4, 0u64..3, pre).prop_map(|(a, b, c, r, pre)| {
+                if pre.is_empty() {
+                    Version::estable([a, b, c, r])
+                } else {
+                    Version::parse(&format!("{a}.{b}.{c}-{pre}")).unwrap()
+                }
+            })
+        };
         let caso = prop_oneof![
             Just(Caso::Mismo),
             Just(Caso::OtraFecha),
@@ -1813,11 +2003,15 @@ mod tests {
                     };
                     anota(&core, &app, &texto, mtime_extra, ruta);
                     let esperada = match caso {
-                        Caso::Mismo => actual.max(propia).max(anotada),
-                        _ => actual.max(propia),
+                        Caso::Mismo => actual.clone().max(propia.clone()).max(anotada),
+                        _ => actual.clone().max(propia.clone()),
                     };
-                    let minima = rt.block_on(core.version_minima(&paquete(&app), actual, propia));
-                    prop_assert_eq!(minima, esperada);
+                    let minima = rt.block_on(core.version_minima(
+                        &paquete(&app),
+                        actual.clone(),
+                        propia.clone(),
+                    ));
+                    prop_assert_eq!(&minima, &esperada);
 
                     // La instalación lo respeta: rechaza sin descargar si no sube.
                     let mut info = appimage_info(

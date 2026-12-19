@@ -40,6 +40,16 @@ Antes de abrir la ventana, `ui/src/libs_linux.rs` mira la sesión (la misma regl
 3. Prueba los paquetes del borrador. Para publicarla: `gh release edit v<versión> --draft=false --prerelease=false --latest`. Tiene que quedar como `Latest`: la app lee `latest.json` de `/releases/latest`, que no ve borradores ni prereleases (D8).
 4. Después de publicar, el redeploy de la web.
 
+### Pre-releases
+
+Para una versión de prueba (`0.2.0-beta.1`, `0.2.0-rc.1`), los mismos pasos con `version = "x.y.z-beta.N"` en `Cargo.toml` y el tag `vx.y.z-beta.N`: el workflow y los paquetes son los de siempre. El DMG lleva la versión completa en el nombre, pero en el `Info.plist` solo va `x.y.z` (macOS no admite otra cosa). Al publicarla, que siga como prerelease y no como `Latest`:
+
+```sh
+gh release edit v<versión> --draft=false --prerelease --latest=false
+```
+
+Así la web, AUR, Glama y el actualizador siguen en la última estable: `/releases/latest` no ve prereleases. `server.json`, el `Dockerfile`, `glama.json` y `deploy/mcpb/*` no cambian hasta la estable. Una app con una pre-release instalada recibe el aviso de la estable de esa versión (`0.2.0-beta.1` → `0.2.0`), porque el actualizador ordena las versiones como semver.
+
 ### Probar sin publicar
 
 `gh workflow run release.yml --ref <rama>` hace lo mismo pero no crea ninguna release: sube los paquetes (`shard-linux`, `shard-windows`, `shard-macos`) y las firmas con `latest.json` y `SHA256SUMS.txt` (`shard-release-prueba`) como artefactos del workflow. Las URL del manifiesto apuntan al tag de la versión de `Cargo.toml`, que en una prueba no existe.

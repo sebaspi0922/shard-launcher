@@ -1,7 +1,8 @@
 //! Propiedades del actualizador: solo se abren enlaces `https://` del
 //! manifiesto, cada paquete se reconoce por dónde está su ejecutable, cada
 //! paquete empaquetado tiene su clave de archivo en el manifiesto y las
-//! versiones se leen y se ordenan como (mayor, menor, parche, revisión).
+//! versiones se leen y se ordenan como (mayor, menor, parche, revisión), con
+//! las pre-releases justo antes de su estable.
 
 use proptest::prelude::*;
 
@@ -271,23 +272,62 @@ proptest! {
         let sa = escrita(a, rev_a, uves, espacios, meta.as_deref());
         let sb = escrita(b, rev_b, 0, "", None);
         let (va, vb) = (Version::parse(&sa), Version::parse(&sb));
-        prop_assert_eq!(va, Some(Version(a)), "{:?}", sa);
-        prop_assert_eq!(vb, Some(Version(b)), "{:?}", sb);
+        prop_assert_eq!(&va, &Some(Version::estable(a)), "{:?}", sa);
+        prop_assert_eq!(&vb, &Some(Version::estable(b)), "{:?}", sb);
         let (va, vb) = (va.unwrap(), vb.unwrap());
         prop_assert_eq!(va.cmp(&vb), a.cmp(&b), "{:?} contra {:?}", sa, sb);
         prop_assert_eq!(va > vb, a > b);
         prop_assert_eq!(va == vb, a == b);
     }
 
-    /// Una versión de las que no existen (prerelease, partes de más o de
-    /// menos, revisión sin `r`, números que no caben) no se lee: nunca se
-    /// toma por otra.
+    /// Una pre-release (`-beta.1`, `-rc.2`…) va justo antes de su estable:
+    /// por debajo de ella y por encima de cualquier versión menor. Se
+    /// escribe igual que se lee.
+    #[test]
+    fn la_prerelease_va_antes_de_su_estable(
+        n in numeros(),
+        menor in numeros(),
+        pre in "(alpha|beta|rc|[0-9A-Za-z-]{1,5})(\\.(0|[1-9][0-9]{0,3}|[A-Za-z-][0-9A-Za-z-]{0,4})){0,3}",
+        meta in prop::option::of("[a-z0-9.]{0,6}"),
+    ) {
+        // `[0-9A-Za-z-]{1,5}` también da números con ceros delante (`007`),
+        // que semver no admite.
+        let primero = pre.split('.').next().unwrap_or_default();
+        prop_assume!(
+            primero.len() == 1
+                || !primero.starts_with('0')
+                || !primero.bytes().all(|b| b.is_ascii_digit())
+        );
+        let [a, b, c, _] = n;
+        let mut s = format!("{a}.{b}.{c}-{pre}");
+        if let Some(m) = &meta {
+            s.push('+');
+            s.push_str(m);
+        }
+        let v = Version::parse(&s);
+        prop_assert!(v.is_some(), "{:?}", s);
+        let v = v.unwrap();
+        prop_assert_eq!(v.to_string(), format!("{a}.{b}.{c}-{pre}"));
+        prop_assert_eq!(Version::parse(&v.to_string()), Some(v.clone()));
+        prop_assert!(v < Version::estable([a, b, c, 0]), "{:?}", s);
+        if menor[..3] < n[..3] {
+            prop_assert!(v > Version::estable(menor), "{:?} contra {:?}", s, menor);
+        }
+    }
+
+    /// Una versión de las que no existen (pre-release vacía o mal formada,
+    /// partes de más o de menos, revisión sin `r`, números que no caben) no
+    /// se lee: nunca se toma por otra.
     #[test]
     fn las_formas_raras_no_se_leen(
         n in numeros(),
         mala in prop::sample::select(&[
-            "{a}.{b}.{c}-beta",
-            "{a}.{b}.{c}-rc.1",
+            "{a}.{b}.{c}-",
+            "{a}.{b}.{c}-beta..{r}",
+            "{a}.{b}.{c}-beta.",
+            "{a}.{b}.{c}-beta.0{r}",
+            "{a}.{b}.{c}.r{r}-beta",
+            "{a}.{b}.{c}-be ta",
             "{a}.{b}.{c}.{r}",
             "{a}.{b}.{c}.r",
             "{a}.{b}.{c}.rx",
@@ -326,10 +366,8 @@ proptest! {
             "[0-9a-zv.+\\- \n]{0,14}",
         ],
     ) {
-        if let Some(v @ Version([a, b, c, r])) = Version::parse(&s) {
-            let canonica = format!("{a}.{b}.{c}.r{r}");
-            prop_assert_eq!(Version::parse(&canonica), Some(v), "{:?}", s);
-            prop_assert!(!s.trim().contains('-') || s.contains('+'), "{:?}", s);
+        if let Some(v) = Version::parse(&s) {
+            prop_assert_eq!(Version::parse(&v.to_string()), Some(v), "{:?}", s);
         }
     }
 }
