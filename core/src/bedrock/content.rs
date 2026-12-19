@@ -1229,6 +1229,27 @@ impl Core {
         host::content_dirs(engine, host, detected.as_ref(), instance)
     }
 
+    /// ¿Falta la carpeta de datos del motor? En una instancia nueva no está hasta que se abre el
+    /// juego una vez, y mientras tanto listar, importar e instalar fallan con `invalid_input`.
+    /// `false` si el motor no funciona en este sistema o no deja instalar (su error es otro).
+    pub async fn bedrock_data_folder_missing(&self, instance: &Instance) -> Result<bool> {
+        self.bedrock_data_folder_missing_with(&self.bedrock_host(), instance)
+            .await
+    }
+
+    pub(crate) async fn bedrock_data_folder_missing_with(
+        &self,
+        host: &Host,
+        instance: &Instance,
+    ) -> Result<bool> {
+        let engine = engine_of(&instance.game)?;
+        if !engine.available_on(host.os) || !engine.installs_content(host.os) {
+            return Ok(false);
+        }
+        let detected = host::detect(engine, host).await;
+        Ok(host::data_folder(engine, host, detected.as_ref(), instance).is_none())
+    }
+
     /// Instala un `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` o `.zip` (también uno recién
     /// descargado). Con `world`, deja activos los packs en ese mundo (su carpeta o su nombre).
     /// Con el juego abierto falla (`instance_running`) si Shard puede saberlo.

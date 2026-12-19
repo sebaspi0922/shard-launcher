@@ -131,6 +131,13 @@ impl Appearance {
         p.clone()
     }
 
+    /// Como [`Self::set_library_edition`], con la edición que explora Contenido.
+    pub fn set_content_edition(&self, edition: &str) -> UiPrefs {
+        let mut p = self.prefs.borrow_mut();
+        p.content_edition = edition.to_owned();
+        p.clone()
+    }
+
     pub fn colors(&self) -> Colors {
         self.colors.get()
     }

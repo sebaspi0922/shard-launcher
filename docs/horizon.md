@@ -163,6 +163,11 @@ instancia Horizon instala del registro. Formato JSON en
   filtro «Shaders». «Añadir archivo» copia `.zip` y `.hshader` locales (los
   shaders de Horizon no están en Modrinth). El tipo sale del filtro o, en
   «Todo», de la extensión.
+- En Explorar, una instancia Horizon de destino (o el chip «Horizon») busca en el
+  registro de Horizon: mods, shaders, paquetes de recursos y datapacks, sin filtro de
+  versión ni de loader. «Añadir» en Contenido abre Explorar así. Los `.hmod` no cuentan
+  como «origen desconocido» (no están en Modrinth ni en CurseForge). En Ajustes no salen
+  la memoria ni los argumentos de la JVM.
 - En el núcleo: `content().add_file`, `horizon_shader` / `set_horizon_shader`.
   `shard content enable <inst> shader/<archivo>` hace lo mismo en la CLI.
 - Capturas: `cargo test -p shard-ui --test horizon` las deja en

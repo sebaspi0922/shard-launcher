@@ -780,6 +780,17 @@ impl Controller {
             .save_prefs(&self.appearance.set_library_edition(edition));
     }
 
+    /// Edición que explora Contenido sin destino (la última elegida, de `ui.json`).
+    pub fn content_edition(&self) -> String {
+        self.appearance.prefs().content_edition
+    }
+
+    /// Eligió un chip de edición en Contenido: lo recuerda en `ui.json`.
+    pub fn set_content_edition(&self, edition: &str) {
+        self.actions
+            .save_prefs(&self.appearance.set_content_edition(edition));
+    }
+
     /// `false` si el resultado se descarta (hay una instalación en marcha).
     pub fn update_checked(&self, info: Option<UpdateView>, manual: bool) -> bool {
         let accepted = self.update.borrow_mut().checked(info, manual);

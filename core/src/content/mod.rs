@@ -402,8 +402,9 @@ pub(crate) fn is_compatible(v: &ContentVersion, mc: Option<&str>, loaders: &[Str
     mc_ok && loader_ok
 }
 
-/// La mejor versión: una release antes que una beta, y la más nueva primero.
-pub(crate) fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion> {
+/// La mejor versión: una release antes que una beta, y la más nueva primero. Es la que se
+/// instala si no se pide una (la UI la usa para saber antes qué archivo bajaría).
+pub fn pick_best(versions: Vec<ContentVersion>) -> Option<ContentVersion> {
     versions.into_iter().max_by(|a, b| {
         a.release
             .rank()

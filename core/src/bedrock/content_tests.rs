@@ -887,13 +887,24 @@ async fn la_cuenta_es_la_del_options_txt_mas_reciente() {
     let inst = instance(&core, EngineId::WindowsStore, "latest").await;
     let root = h.appdata.clone().unwrap().join("Minecraft Bedrock");
 
-    // Sin la carpeta del juego: error claro.
+    // Sin la carpeta del juego: error claro, y la UI puede saber que es eso.
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert!(err.to_string().contains("Open the game once"), "{err}");
+    assert!(
+        core.bedrock_data_folder_missing_with(&h, &inst)
+            .await
+            .unwrap()
+    );
 
     // Con la raíz pero sin cuentas: los packs se instalan en Shared, los mundos no.
     std::fs::create_dir_all(root.join("Users/Shared")).unwrap();
+    assert!(
+        !core
+            .bedrock_data_folder_missing_with(&h, &inst)
+            .await
+            .unwrap()
+    );
     let pack = save(
         tmp.path(),
         "p.mcpack",
@@ -986,9 +997,20 @@ async fn mcpelauncher_usa_una_sola_com_mojang_y_en_mac_no_se_soporta() {
     let inst = instance(&core, EngineId::Mcpelauncher, "latest").await;
     let err = core.bedrock_list_content_with(&h, &inst).await.unwrap_err();
     assert!(err.to_string().contains("Open the game once"), "{err}");
+    assert!(
+        core.bedrock_data_folder_missing_with(&h, &inst)
+            .await
+            .unwrap()
+    );
 
     let data = tmp.path().join("home/.local/share/mcpelauncher");
     std::fs::create_dir_all(&data).unwrap();
+    assert!(
+        !core
+            .bedrock_data_folder_missing_with(&h, &inst)
+            .await
+            .unwrap()
+    );
     let pack = save(
         tmp.path(),
         "p.mcpack",
@@ -1017,6 +1039,13 @@ async fn mcpelauncher_usa_una_sola_com_mojang_y_en_mac_no_se_soporta() {
         .unwrap_err();
     assert_eq!(err.kind(), "invalid_input");
     assert!(err.to_string().contains("mcpelauncher app"), "{err}");
+    // Ese error no es el de la carpeta que falta.
+    assert!(
+        !core
+            .bedrock_data_folder_missing_with(&mac, &inst)
+            .await
+            .unwrap()
+    );
 }
 
 #[tokio::test]

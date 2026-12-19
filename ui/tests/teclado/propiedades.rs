@@ -910,6 +910,40 @@ fn capas() -> Vec<Capa> {
             },
             |a| a.ui.global::<ContentState>().get_modpack_open(),
         ),
+        c(
+            "menú de mundos de Bedrock",
+            |a| {
+                let st = a.ui.global::<shard_ui::BedrockContentState>();
+                let mundo = |id: &str, name: &str, active| shard_ui::BedrockWorld {
+                    id: id.into(),
+                    name: name.into(),
+                    active,
+                };
+                st.set_menu_worlds(slint::ModelRc::new(slint::VecModel::from(vec![
+                    mundo("minecraftWorlds/a", "Isla", true),
+                    mundo("minecraftWorlds/b", "Creativo", false),
+                ])));
+                st.set_menu_file("behavior_packs/x".into());
+            },
+            |a| {
+                a.ui.global::<shard_ui::BedrockContentState>()
+                    .get_menu_file()
+                    != ""
+            },
+        ),
+        borrar(
+            "quitar contenido de Bedrock",
+            |a| {
+                let st = a.ui.global::<shard_ui::BedrockContentState>();
+                st.set_remove_name("Better Furniture".into());
+                st.set_remove_file("behavior_packs/x".into());
+            },
+            |a| {
+                a.ui.global::<shard_ui::BedrockContentState>()
+                    .get_remove_file()
+                    != ""
+            },
+        ),
     ]);
     v
 }

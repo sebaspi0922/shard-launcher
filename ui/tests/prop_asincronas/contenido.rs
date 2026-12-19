@@ -190,10 +190,12 @@ fn caso(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 .iter()
                 .find(|(id, _, _)| *id == instance && ctl.model.borrow().by_id(id).is_some())
                 .map(|(_, mc, loader)| VersionsQuery {
+                    edition: lcore::instance::Edition::Java,
                     source: "modrinth".into(),
                     project: project.into(),
                     mc: Some((*mc).into()),
                     loader: Some((*loader).into()),
+                    instance: None,
                 });
         } else if !open {
             query = None;

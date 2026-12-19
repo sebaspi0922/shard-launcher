@@ -215,30 +215,39 @@ pub(crate) fn content_dirs(
             "Could not find the data folder of {engine}. Open the game once and try again."
         ))
     };
-    match engine {
-        EngineId::WindowsStore => windows_store::worlds_dir(host, instance)
-            .map(|root| ContentDirs::gdk(engine, root))
-            .ok_or_else(no_root),
-        EngineId::BedrockOnLinux => bol::worlds_dir(host, detected)
-            .map(|root| ContentDirs::gdk(engine, root))
-            .ok_or_else(no_root),
-        EngineId::Mcpelauncher => {
-            if host.os == Os::Mac {
-                return Err(Error::InvalidInput(
-                    "Import it from the mcpelauncher app.".into(),
-                ));
+    if !engine.installs_content(host.os) {
+        return Err(Error::InvalidInput(match engine {
+            // Blockintosh tiene varios perfiles, cada uno con su prefijo de Wine y su `Users/`;
+            // Shard no sabe cuál usa la instancia (scripts/launcher_profiles.py de
+            // multision/BedrockOnMacOS: `DATA/profiles/<id>/prefixes/<motor>`).
+            EngineId::Blockintosh => {
+                "Blockintosh keeps content per profile: import it from its app.".into()
             }
-            let data = mcpelauncher::data_dir(host, detected)
-                .filter(|d| d.is_dir())
-                .ok_or_else(no_root)?;
-            Ok(ContentDirs::flat(engine, data.join("games/com.mojang")))
+            _ => format!("Import it from the {engine} app."),
+        }));
+    }
+    data_folder(engine, host, detected, instance).ok_or_else(no_root)
+}
+
+/// Las carpetas del contenido si la carpeta de datos del motor ya existe (no está hasta que el
+/// juego se abre una vez). Blockintosh no tiene una que Shard conozca.
+pub(crate) fn data_folder(
+    engine: EngineId,
+    host: &Host,
+    detected: Option<&Detected>,
+    instance: &Instance,
+) -> Option<ContentDirs> {
+    match engine {
+        EngineId::WindowsStore => {
+            windows_store::worlds_dir(host, instance).map(|root| ContentDirs::gdk(engine, root))
         }
-        // Blockintosh tiene varios perfiles, cada uno con su prefijo de Wine y su `Users/`;
-        // Shard no sabe cuál usa la instancia (scripts/launcher_profiles.py de
-        // multision/BedrockOnMacOS: `DATA/profiles/<id>/prefixes/<motor>`).
-        EngineId::Blockintosh => Err(Error::InvalidInput(
-            "Blockintosh keeps content per profile: import it from its app.".into(),
-        )),
+        EngineId::BedrockOnLinux => {
+            bol::worlds_dir(host, detected).map(|root| ContentDirs::gdk(engine, root))
+        }
+        EngineId::Mcpelauncher => mcpelauncher::data_dir(host, detected)
+            .filter(|d| d.is_dir())
+            .map(|data| ContentDirs::flat(engine, data.join("games/com.mojang"))),
+        EngineId::Blockintosh => None,
     }
 }
 

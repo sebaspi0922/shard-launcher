@@ -2,7 +2,8 @@
 // buscador de Modrinth (y de CurseForge si hay clave guardada) con filtros
 // y scroll infinito, destino al entrar desde una instancia, ficha lateral
 // con versiones e instalación, e importación de modpacks con progreso. Rust (`content.rs`) es la fuente
-// de verdad: aquí solo hay vista.
+// de verdad: aquí solo hay vista. Se explora una edición: Java, Bedrock (CurseForge) u Horizon
+// (su registro); sin destino, los chips de edición la eligen.
 
 import { GroupItem } from "../components/group.slint";
 import { Palette, Theme, Type } from "../theme.slint";
@@ -53,11 +54,22 @@ export struct SheetVersion {
     meta: string,
     busy: bool,
     enabled: bool,
+    // El autor no deja bajarlo desde otras apps: el botón abre su página.
+    blocked: bool,
 }
 
 export enum ModpackPhase { form, installing, done }
 
 export global ContentState {
+    // Edición que se explora: java, bedrock u horizon.
+    in property <string> edition: "java";
+    // Chips de edición (sin destino y con otras ediciones disponibles).
+    in property <bool> show-editions;
+    in property <[PillItem]> edition-items;
+    // Bedrock sin clave de CurseForge: no se busca, se dice dónde ponerla.
+    in property <bool> needs-key;
+    // Filtro de versión de Minecraft (solo Java).
+    in property <bool> uses-mc: true;
     // Filtros (valores del núcleo; "" = cualquiera).
     in property <string> source: "modrinth";
     in property <string> kind: "mod";
@@ -95,13 +107,23 @@ export global ContentState {
     in property <string> sheet-kind;
     in property <string> sheet-kind-label;
     in property <string> sheet-source-label;
+    // Título de la lista: «Archivos» en Bedrock, «Versiones compatibles» en el resto (según la
+    // edición del proyecto de la ficha, no la de la página).
+    in property <string> sheet-versions-title;
     in property <[string]> sheet-categories;
     in property <bool> sheet-pack;
     in property <[SelectOption]> sheet-instance-options;
     in property <string> sheet-instance;
     in property <bool> sheet-has-worlds;
+    // Se elige mundo (datapacks; packs de Bedrock, donde es opcional: "" = ninguno).
+    in property <bool> sheet-wants-world;
+    in property <bool> sheet-world-optional;
+    in property <string> sheet-world-label;
     in property <[SelectOption]> sheet-world-options;
     in property <string> sheet-world;
+    // Bedrock: «El autor no deja bajar…» ("" = no hace falta) y si hay página que abrir.
+    in property <string> sheet-blocked;
+    in property <bool> sheet-has-page;
     // «Ya está instalado…» o "".
     in property <string> sheet-installed;
     in property <LoadState> sheet-state: LoadState.loading;
@@ -135,6 +157,8 @@ export global ContentState {
     in-out property <string> modpack-name;
 
     callback shown();
+    callback edition-changed(string);
+    callback open-page();
     callback source-changed(string);
     callback kind-changed(string);
     callback mc-changed(string);
@@ -487,7 +511,8 @@ export component ContentPage inherits Rectangle {
     property <length> avail: root.width - 2 * pad;
     // Cabecera: 31 + 4 + 20.
     property <length> header-h: 55px;
-    property <length> target-h: ContentState.has-target ? 66px + 16px : 0;
+    // El aviso de destino o, sin él, los chips de edición.
+    property <length> target-h: ContentState.has-target ? 66px + 16px : ContentState.show-editions ? 36px + 16px : 0;
     property <length> search-y: top + header-h + 16px + target-h;
     property <length> pills-y: search-y + 48px + 12px;
     property <length> body-y: pills-y + 36px + 16px;
@@ -507,7 +532,9 @@ export component ContentPage inherits Rectangle {
     Txt {
         x: root.pad;
         y: root.top + 35px;
-        text: @tr("contentSubtitle");
+        text: ContentState.edition == "bedrock" ? @tr("contentSubtitleBedrock")
+            : ContentState.edition == "horizon" ? @tr("contentSubtitleHorizon")
+            : @tr("contentSubtitle");
         color: Palette.text-secondary;
         accessible-id: "txt-subtitle";
     }
@@ -516,8 +543,9 @@ export component ContentPage inherits Rectangle {
         y: root.top + root.header-h - 48px;
         width: self.preferred-width;
         height: 48px;
-        // Sin clave de CurseForge solo se busca en Modrinth: no hay selector.
-        if CurseforgeKey.has-key: HorizontalLayout {
+        // Sin clave de CurseForge solo se busca en Modrinth: no hay selector. Bedrock y Horizon
+        // tienen una sola fuente y no tienen modpacks.
+        if CurseforgeKey.has-key && ContentState.edition == "java": HorizontalLayout {
             VerticalLayout {
                 alignment: end;
                 Segments {
@@ -529,7 +557,7 @@ export component ContentPage inherits Rectangle {
             }
             Rectangle { width: 12px; }
         }
-        OutlinedButton {
+        if ContentState.edition == "java": OutlinedButton {
             text: @tr("modpackImport");
             icon: Icons.upload-file;
             visible-height: 42px;
@@ -541,6 +569,15 @@ export component ContentPage inherits Rectangle {
         x: root.pad;
         y: root.top + root.header-h + 16px;
         width: root.avail;
+    }
+    if !ContentState.has-target && ContentState.show-editions: PillTabs {
+        x: root.pad;
+        y: root.top + root.header-h + 16px;
+        height: 36px;
+        pill-id: "edition-pill";
+        items: ContentState.edition-items;
+        selected: ContentState.edition;
+        changed(v) => { ContentState.edition-changed(v); }
     }
     HorizontalLayout {
         x: root.pad;
@@ -560,14 +597,17 @@ export component ContentPage inherits Rectangle {
             accessible-id: "search";
             edited(q) => { ContentState.text-edited(q); }
         }
-        Rectangle { width: 12px; }
-        SelectButton {
-            icon: Icons.deployed-code;
-            prefix: @tr("filterVersion");
-            options: ContentState.mc-options;
-            value: ContentState.mc;
-            accessible-id: "filter";
-            changed(v) => { ContentState.mc-changed(v); }
+        if ContentState.uses-mc: HorizontalLayout {
+            horizontal-stretch: 0;
+            Rectangle { width: 12px; }
+            SelectButton {
+                icon: Icons.deployed-code;
+                prefix: @tr("filterVersion");
+                options: ContentState.mc-options;
+                value: ContentState.mc;
+                accessible-id: "filter";
+                changed(v) => { ContentState.mc-changed(v); }
+            }
         }
         if ContentState.uses-loader: HorizontalLayout {
             horizontal-stretch: 0;
@@ -581,7 +621,7 @@ export component ContentPage inherits Rectangle {
                 changed(v) => { ContentState.loader-changed(v); }
             }
         }
-        Rectangle { width: 8px; }
+        Rectangle { width: ContentState.uses-mc ? 8px : 12px; }
         SelectButton {
             icon: Icons.sort;
             options: ContentState.sort-options;
@@ -594,7 +634,16 @@ export component ContentPage inherits Rectangle {
         x: root.pad;
         y: root.pills-y;
         height: 36px;
-        items: [
+        items: ContentState.edition == "bedrock" ? [
+            { value: "addon", label: @tr("kindAddons"), icon: Icons.extension, count: -1 },
+            { value: "texture", label: @tr("kindTextures"), icon: Icons.palette, count: -1 },
+            { value: "world", label: @tr("kindWorlds"), icon: Icons.public, count: -1 },
+        ] : ContentState.edition == "horizon" ? [
+            { value: "mod", label: @tr("kindMods"), icon: Icons.extension, count: -1 },
+            { value: "shader", label: @tr("kindShaders"), icon: Icons.wb-sunny, count: -1 },
+            { value: "resourcepack", label: @tr("kindResourcepacks"), icon: Icons.palette, count: -1 },
+            { value: "datapack", label: @tr("kindDatapacks"), icon: Icons.data-object, count: -1 },
+        ] : [
             { value: "mod", label: @tr("kindMods"), icon: Icons.extension, count: -1 },
             { value: "resourcepack", label: @tr("kindResourcepacks"), icon: Icons.palette, count: -1 },
             { value: "shader", label: @tr("kindShaders"), icon: Icons.wb-sunny, count: -1 },
@@ -604,7 +653,7 @@ export component ContentPage inherits Rectangle {
         selected: ContentState.kind;
         changed(v) => { ContentState.kind-changed(v); }
     }
-    if ContentState.started && !ContentState.has-error: Txt {
+    if ContentState.started && !ContentState.has-error && !ContentState.needs-key: Txt {
         x: root.width - root.pad - self.width;
         y: root.pills-y + (36px - self.height) / 2;
         width: self.preferred-width;
@@ -620,7 +669,17 @@ export component ContentPage inherits Rectangle {
         y: root.body-y;
         width: root.avail;
         height: root.height - root.body-y;
-        if ContentState.items.length == 0 && ContentState.has-error: HorizontalLayout {
+        // Bedrock se busca en CurseForge, que pide la clave del usuario.
+        if ContentState.needs-key: EmptyState {
+            icon: Icons.key;
+            title: @tr("contentKeyTitle");
+            body: @tr("errCurseforgeKey");
+            action: @tr("cfKeyAdd");
+            action-icon: Icons.key;
+            accessible-id: "needs-key";
+            act => { CurseforgeKey.open-dialog(); }
+        }
+        if !ContentState.needs-key && ContentState.items.length == 0 && ContentState.has-error: HorizontalLayout {
             alignment: center;
             VerticalLayout {
                 alignment: center;
@@ -638,16 +697,16 @@ export component ContentPage inherits Rectangle {
                 }
             }
         }
-        if ContentState.items.length == 0 && !ContentState.has-error && (ContentState.loading || !ContentState.started): Spinner {
+        if !ContentState.needs-key && ContentState.items.length == 0 && !ContentState.has-error && (ContentState.loading || !ContentState.started): Spinner {
             accessible-id: "loading";
         }
-        if ContentState.items.length == 0 && !ContentState.has-error && ContentState.started && !ContentState.loading: EmptyState {
+        if !ContentState.needs-key && ContentState.items.length == 0 && !ContentState.has-error && ContentState.started && !ContentState.loading: EmptyState {
             icon: Icons.search-off;
             title: @tr("contentNoResultsTitle");
             body: @tr("contentNoResultsBody");
             accessible-id: "empty";
         }
-        if ContentState.items.length > 0: list := Flickable {
+        if !ContentState.needs-key && ContentState.items.length > 0: list := Flickable {
             property <length> grid-h: root.rows * (148px + 12px) - 12px;
             property <int> serial: ContentState.scroll-serial;
             changed serial => { self.content-y = 0; }
@@ -728,7 +787,15 @@ component VersionRow inherits Rectangle {
         }
         Rectangle { width: 8px; }
         // OutlinedButton compacto (32 visibles, relleno 12).
-        btn := Rectangle {
+        if root.version.blocked: TextButton {
+            y: (parent.height - self.height) / 2;
+            text: @tr("contentOpenPage");
+            icon: Icons.open-in-new;
+            height: 48px;
+            accessible-id: "version-page";
+            clicked => { ContentState.open-page(); }
+        }
+        if !root.version.blocked: btn := Rectangle {
             width: blay.preferred-width;
             accessible-role: button;
             accessible-label: root.pack ? @tr("modpackInstall") : @tr("install");
@@ -769,6 +836,9 @@ global KindStyle {
         if kind == "shader" { return #FCD34D; }
         if kind == "datapack" { return #86EFAC; }
         if kind == "modpack" { return #FDA4AF; }
+        if kind == "addon" { return #7DD3FC; }
+        if kind == "texture" { return #F0ABFC; }
+        if kind == "world" { return #86EFAC; }
         return #A0A0A0;
     }
     public pure function icon(kind: string) -> string {
@@ -777,6 +847,9 @@ global KindStyle {
         if kind == "shader" { return Icons.wb-sunny; }
         if kind == "datapack" { return Icons.data-object; }
         if kind == "modpack" { return Icons.inventory-2; }
+        if kind == "addon" { return Icons.extension; }
+        if kind == "texture" { return Icons.palette; }
+        if kind == "world" { return Icons.public; }
         return Icons.description;
     }
 }
@@ -882,9 +955,9 @@ component ProjectSheet inherits Rectangle {
                         accessible-id: "sheet-select";
                         changed(v) => { if v != "" { ContentState.sheet-pick-instance(v); } }
                     }
-                    if ContentState.sheet-kind == "datapack": VerticalLayout {
+                    if ContentState.sheet-wants-world: VerticalLayout {
                         Rectangle { height: 12px; }
-                        Txt { text: @tr("installInWorld"); style: Type.label-large; }
+                        Txt { text: ContentState.sheet-world-label; style: Type.label-large; }
                         Rectangle { height: 8px; }
                         if !ContentState.sheet-has-worlds: Txt { text: @tr("worldsNone"); style: Type.body-small; color: Palette.text-secondary; }
                         if ContentState.sheet-has-worlds: SelectButton {
@@ -892,7 +965,7 @@ component ProjectSheet inherits Rectangle {
                             options: ContentState.sheet-world-options;
                             value: ContentState.sheet-world;
                             accessible-id: "world-select";
-                            changed(v) => { if v != "" { ContentState.sheet-pick-world(v); } }
+                            changed(v) => { if v != "" || ContentState.sheet-world-optional { ContentState.sheet-pick-world(v); } }
                         }
                     }
                 }
@@ -904,6 +977,24 @@ component ProjectSheet inherits Rectangle {
                     Icon { glyph: Icons.check-circle; size: 16px; color: Palette.success; y: (parent.height - self.height) / 2; }
                     Txt { text: ContentState.sheet-installed; style: Type.body-small; color: Palette.success; horizontal-stretch: 1; accessible-id: "txt-installed"; }
                 }
+                // Bedrock: el autor no deja bajarlo desde otras apps; se baja de su página.
+                if ContentState.sheet-blocked != "": HorizontalLayout {
+                    padding-left: 24px;
+                    padding-right: 16px;
+                    padding-top: 12px;
+                    spacing: 8px;
+                    Icon { glyph: Icons.block; size: 16px; color: Palette.warning; y: 2px; }
+                    Wrapped { text: ContentState.sheet-blocked; style: Type.body-small; horizontal-stretch: 1; accessible-id: "txt-blocked"; }
+                    if ContentState.sheet-has-page: TextButton {
+                        y: (parent.height - self.height) / 2;
+                        text: @tr("contentOpenPage");
+                        icon: Icons.open-in-new;
+                        tint: Palette.accent;
+                        height: 48px;
+                        accessible-id: "open-page";
+                        clicked => { ContentState.open-page(); }
+                    }
+                }
                 // «Versiones compatibles» y «Instalar la última».
                 HorizontalLayout {
                     padding-left: 24px;
@@ -911,7 +1002,7 @@ component ProjectSheet inherits Rectangle {
                     padding-top: 20px;
                     padding-bottom: 8px;
                     height: 48px + 28px;
-                    Txt { text: @tr("versionsCompatible"); style: Type.title-medium; y: 20px + (48px - self.height) / 2; horizontal-stretch: 0; accessible-id: "txt-versions"; }
+                    Txt { text: ContentState.sheet-versions-title; style: Type.title-medium; y: 20px + (48px - self.height) / 2; horizontal-stretch: 0; accessible-id: "txt-versions"; }
                     Rectangle { width: 8px; }
                     if ContentState.sheet-count >= 0: Tag { text: ContentState.sheet-count; y: 20px + (48px - self.height) / 2; }
                     Rectangle { horizontal-stretch: 1; }

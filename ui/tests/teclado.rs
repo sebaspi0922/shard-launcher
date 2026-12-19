@@ -1236,6 +1236,108 @@ fn intro_confirma() {
     assert_eq!(st.get_confirm_id(), "", "Esc cierra la confirmación");
 }
 
+/// La pestaña Contenido de una instancia Bedrock con el teclado: Tab llega a todo con su
+/// anillo, Espacio importa, Intro abre el menú de mundos (↓ e Intro activan el pack en un
+/// mundo) y la confirmación de «Quitar»; Esc cierra los dos.
+fn contenido_bedrock_con_teclado() {
+    use lcore::instance::{GameVersion, LoaderKind};
+    use shard_ui::BedrockContentState;
+    use shard_ui::bedrock_content::{BedrockContent, Listing};
+    use shard_ui::instances::{Record, meta_line};
+
+    const ID: &str = "isla-bedrock";
+    let a = app(Route::Instances);
+    let game = GameVersion {
+        mc: "latest".into(),
+        loader: LoaderKind::Bedrock,
+        loader_version: Some("bedrock_on_linux".into()),
+    };
+    let mut list = fixtures::sample_instances();
+    list.push(Record {
+        id: ID.into(),
+        name: "Isla Bedrock".into(),
+        mc: game.mc.clone(),
+        loader: "bedrock".into(),
+        edition: "bedrock".into(),
+        meta: meta_line(&game),
+        created_at: fixtures::NOW,
+        last_played: None,
+        playtime_seconds: 0,
+    });
+    a.ctl.set_instances(list);
+    let bedrock = BedrockContent::new(&a.ui, &a.detail, Box::new(a.rec.clone()));
+    a.detail.open(ID, Some(InstanceTab::Content));
+    settle();
+    bedrock.listed_now(ID, Ok(Listing::Items(fixtures::sample_bedrock_content())));
+    settle();
+    assert_tab_sin_paradas_invisibles(&a.ui, "Contenido de Bedrock");
+    teclado::comprobar_acciones(&a.ui, "Contenido de Bedrock", false);
+    let st = a.ui.global::<BedrockContentState>();
+    a.rec.take();
+
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 40, |f| f.nombre() == "Importar archivo").expect("Tab llega a Importar");
+    assert_eq!(anillos(&a.ui), 1, "anillo en Importar archivo");
+    teclado::espacio(&a.ui);
+    assert_eq!(a.rec.take(), [format!("bedrock-import {ID}")]);
+    bedrock.import_cancelled();
+
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 40, |f| f.nombre() == "Activar en mundos").expect("Tab llega al menú");
+    assert_eq!(anillos(&a.ui), 1, "anillo en el botón del menú");
+    teclado::enter(&a.ui);
+    settle();
+    assert_ne!(st.get_menu_file(), "", "Intro abre el menú de mundos");
+    teclado::tab(&a.ui);
+    assert_eq!(nombre_foco(&a.ui), "Isla con amigos");
+    teclado::abajo(&a.ui, &[]);
+    assert_eq!(nombre_foco(&a.ui), "Creativo");
+    assert_eq!(anillos(&a.ui), 1, "anillo con las flechas");
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(st.get_menu_file(), "", "Intro activa la entrada y cierra");
+    assert_eq!(
+        a.rec.take(),
+        [format!(
+            "bedrock-active {ID} behavior_packs/Better Furniture_5f1c2d3e minecraftWorlds/Lm9TtR4wqYs= true"
+        )]
+    );
+
+    // Intro en la fila de un pack abre su menú.
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 40, |f| f.nombre() == "Clarity 32x").expect("Tab llega a la fila");
+    teclado::enter(&a.ui);
+    settle();
+    assert_eq!(st.get_menu_file(), "resource_packs/Clarity 32x_9a8b7c6d");
+    teclado::esc(&a.ui);
+    settle();
+    assert_eq!(st.get_menu_file(), "", "Esc cierra el menú");
+
+    teclado::quitar_foco(&a.ui);
+    tab_hasta(&a.ui, 40, |f| f.nombre() == "Quitar").expect("Tab llega a Quitar");
+    teclado::enter(&a.ui);
+    settle();
+    assert_ne!(st.get_remove_file(), "", "Intro pide confirmación");
+    let r = esc_cierra(
+        &a,
+        "quitar de Bedrock",
+        |_| {},
+        |a| a.ui.global::<BedrockContentState>().get_remove_file() != "",
+    );
+    assert_eq!(r, None);
+    assert!(a.rec.take().is_empty(), "nada se borra sin confirmar");
+    let r = esc_cierra(
+        &a,
+        "menú de mundos",
+        |a| {
+            a.ui.global::<BedrockContentState>()
+                .invoke_open_menu("behavior_packs/Better Furniture_5f1c2d3e".into())
+        },
+        |a| a.ui.global::<BedrockContentState>().get_menu_file() != "",
+    );
+    assert_eq!(r, None);
+}
+
 fn tarjetas_y_filas() {
     use shard_ui::{BackupsState, WorldsState};
     use slint::platform::Key;
@@ -1392,5 +1494,6 @@ fn recorridos_con_tab() {
     crear_instancia_foco_dentro();
     intro_confirma();
     tarjetas_y_filas();
+    contenido_bedrock_con_teclado();
     propiedades::todas();
 }

@@ -25,9 +25,9 @@ Es un `LoaderKind` más (`loader: "bedrock"`):
 | `game.mc` | `latest` (la que tenga el motor), `preview` o una build si el motor deja elegir |
 
 No tiene Java, `game/` ni mods: los mundos viven donde los guarda el motor. En la
-UI no salen Contenido, Mundos, Capturas, Copias ni Doctor, ni la memoria, la JVM
-o la ventana en Ajustes; hay una línea con la carpeta de los mundos y un botón
-para abrirla.
+UI no salen Mundos, Capturas, Copias ni Doctor, ni la memoria, la JVM o la ventana
+en Ajustes; hay una línea con la carpeta de los mundos y un botón para abrirla. La
+pestaña Contenido es la de Bedrock (ver [Contenido](#contenido)).
 
 ## Dos formas de abrir
 
@@ -174,6 +174,25 @@ que **cierra el juego antes**.
   bájalo ahí e impórtalo con `shard content import`.
 - Nada de la API se guarda en disco (condiciones de uso de CurseForge, 3.1(e)).
 - MCPEDL no tiene API: baja el archivo de su web e impórtalo con `shard content import`.
+
+### En la UI
+
+- Explorar busca en la edición de la instancia de destino; sin destino, unos chips (Java,
+  Bedrock, Horizon) eligen la edición y Shard recuerda la última (`content_edition` en
+  `ui.json`). En Bedrock: CurseForge, add-ons, texturas y mundos, sin filtro de versión ni
+  de loader. Sin clave, un estado vacío dice dónde ponerla. La ficha deja activar el pack
+  en un mundo (opcional) y, si el autor no deja bajar un archivo, lo dice con un botón a
+  su página.
+- La pestaña Contenido de la instancia lista packs, mundos y plantillas
+  (`bedrock_list_content`), con su tipo y los mundos donde está activo cada pack. Un menú
+  por fila activa o desactiva el pack en cada mundo; «Quitar» pide confirmación y avisa de
+  que no queda copia (los mundos se borran desde el juego, y lo de Marketplace no se toca);
+  «Importar archivo» instala un archivo local y «Añadir» abre Explorar en Bedrock.
+- Con Blockintosh, y con mcpelauncher en macOS (`EngineId::installs_content`), la pestaña
+  explica que el contenido se importa desde la app del motor.
+- Si el motor aún no tiene carpeta de datos (una instancia que nunca se abrió;
+  `Core::bedrock_data_folder_missing`), la pestaña pide abrir el juego una vez, y
+  importar o instalar lo dicen en su aviso en vez del error genérico.
 
 Cada motor guarda el contenido en dos carpetas `com.mojang`:
 
