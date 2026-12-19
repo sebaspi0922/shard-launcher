@@ -37,12 +37,16 @@ struct App {
 }
 
 fn app() -> App {
+    app_in("es")
+}
+
+fn app_in(lang: &str) -> App {
     let ui = MainWindow::new().unwrap();
     // Alta: el panel del mundo entero a la vista (la búsqueda de
     // elementos no ve lo que el Flickable deja fuera).
     ui.window()
         .set_size(slint::LogicalSize::new(1280.0, 1400.0));
-    let ctl = Controller::new(&ui, "es", Box::new(|| fixtures::NOW), Box::new(NoActions));
+    let ctl = Controller::new(&ui, lang, Box::new(|| fixtures::NOW), Box::new(NoActions));
     ctl.set_instances(fixtures::sample_instances());
     ui.set_animate_background(false);
     let rec = Recorder::default();
@@ -524,6 +528,30 @@ fn capturas_rejilla_y_visor() {
     assert_eq!(by_id(&a.ui, "empty").len(), 1);
 }
 
+/// Un mundo cuyo `level.dat` no se lee enseña el motivo en el idioma de la
+/// interfaz (el núcleo lo da en inglés con un `kind`).
+fn mundo_ilegible_en_el_idioma_de_la_interfaz() {
+    for (lang, esperado) in [
+        ("es", "level.dat está incompleto: le falta la sección Data"),
+        ("en", "level.dat has no Data compound"),
+    ] {
+        let a = app_in(lang);
+        open(&a, InstanceTab::Worlds);
+        a.rec.take();
+        let mut w = fixtures::worlds::sample_worlds().remove(0);
+        let why = lcore::notice::level_dat_no_data();
+        w.error = Some(why.message.clone());
+        w.error_notice = Some(why);
+        a.worlds.listed(ID, Ok(vec![w]));
+        let item =
+            a.ui.global::<WorldsState>()
+                .get_items()
+                .row_data(0)
+                .unwrap();
+        assert_eq!(item.error, esperado, "{lang}");
+    }
+}
+
 #[test]
 fn mundos_y_capturas() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -538,6 +566,7 @@ fn mundos_y_capturas() {
     mundos_modo_dificultad_hardcore_y_trucos();
     mundos_renombrar_y_borrar();
     mundos_datapacks();
+    mundo_ilegible_en_el_idioma_de_la_interfaz();
     mundos_con_el_juego_abierto_y_estados();
     capturas_rejilla_y_visor();
 }

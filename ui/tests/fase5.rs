@@ -804,6 +804,68 @@ fn primer_arranque(a: &App) {
     assert!(!a.ui.get_first_run());
 }
 
+/// Los avisos de importar (Roxy y `.minecraft`) y el motivo de omitir una
+/// instancia salen en el idioma de la interfaz; el núcleo los da en inglés
+/// con un `kind`, y un `kind` que la UI no conoce se ve tal cual.
+fn avisos_de_importar_en_el_idioma_de_la_interfaz() {
+    use shard_ui::first_run::{Planned, RoxyPlan};
+    let texts = |model: slint::ModelRc<slint::SharedString>| -> Vec<String> {
+        model.iter().map(|s| s.to_string()).collect()
+    };
+    for (lang, roxy, mc, skipped) in [
+        (
+            "es",
+            ["Enlace simbólico omitido: mods/a", "something new"],
+            ["No existe shaderpacks; se omite"],
+            "Ya importada como viejo",
+        ),
+        (
+            "en",
+            ["Symbolic link skipped: mods/a", "something new"],
+            ["shaderpacks does not exist; skipped"],
+            "Already imported as viejo",
+        ),
+    ] {
+        let a = app(lang);
+        a.first_run.show(0);
+        settle();
+        click(&primary(&a.ui));
+        a.first_run.sources(Ok(fixtures::sample_sources()));
+        a.rec.take();
+        let nuevo = lcore::notice::Notice {
+            kind: "de_una_version_futura",
+            params: Default::default(),
+            message: "something new".into(),
+        };
+        let mut plan = RoxyPlan {
+            instances: vec![Planned {
+                original_id: "viejo".into(),
+                name: "Pruebas 2023".into(),
+                mc: "1.19.2".into(),
+                loader: "fabric".into(),
+                bytes: 0,
+                backups: 0,
+                skipped: Some(lcore::notice::already_imported("viejo")),
+            }],
+            ..Default::default()
+        };
+        plan.warnings = vec![lcore::notice::symlink_skipped("mods/a"), nuevo];
+        a.first_run.roxy_plan(Ok(plan));
+        let mut mc_plan = fixtures::sample_minecraft_plan();
+        mc_plan.warnings = vec![lcore::notice::section_missing("shaderpacks")];
+        a.first_run.minecraft_plan(Ok(mc_plan));
+        settle();
+        let st = a.ui.global::<FirstRunState>();
+        assert_eq!(texts(st.get_roxy_warnings()), roxy, "{lang}");
+        assert_eq!(texts(st.get_minecraft_warnings()), mc, "{lang}");
+        assert_eq!(
+            st.get_roxy_rows().row_data(0).unwrap().skipped,
+            skipped,
+            "{lang}"
+        );
+    }
+}
+
 #[test]
 fn fase5() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -819,4 +881,5 @@ fn fase5() {
     doctor(&a);
     identificar_y_arreglar(&a);
     primer_arranque(&a);
+    avisos_de_importar_en_el_idioma_de_la_interfaz();
 }

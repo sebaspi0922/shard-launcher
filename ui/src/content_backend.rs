@@ -189,7 +189,7 @@ impl ContentActions for CoreContent {
                     instance: Record::from(m.instance),
                     files_total: m.files_total as u32,
                     files_downloaded: m.files_downloaded as u32,
-                    warnings: m.warnings,
+                    warnings: m.warnings.into_iter().collect(),
                 })
                 .map_err(|e| Failure::new(&lang, &e));
             // La instancia nueva aparece en la lista.

@@ -29,6 +29,7 @@ pub mod logs;
 pub mod meta;
 mod nbt;
 pub mod net;
+pub mod notice;
 pub mod paths;
 #[cfg(test)]
 mod proptest_util;

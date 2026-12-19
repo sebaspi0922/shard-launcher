@@ -182,6 +182,27 @@ hash, un log que no existe) va en `warnings`, una lista de textos:
   cambia de forma y los avisos salen en stderr como una línea
   `{"warnings": [...]}`.
 
+Los avisos de importar (`import roxy|dot-minecraft|prism`) y de instalar un
+modpack (`modpack install`, con `--dry-run` también) llevan además un tipo
+estable, para que una interfaz los muestre en su idioma. Junto a `warnings`
+(que sigue siendo la lista de textos, en inglés) va `warning_details`, con un
+objeto por aviso y en el mismo orden:
+
+```json
+"warnings": ["shaderpacks does not exist; skipped"],
+"warning_details": [
+  {"kind": "section_missing", "params": {"section": "shaderpacks"},
+   "message": "shaderpacks does not exist; skipped"}
+]
+```
+
+`kind` y los nombres de `params` son estables; `message` es el texto de
+`warnings`. `warning_details` lista solo los avisos del núcleo: los que añade la
+CLI misma (`out.warn`) salen únicamente en `warnings`, así que esa lista puede
+ser más larga. En el plan de Roxy, cada instancia omitida lleva `skipped_notice`
+(`kind`, `params`, `message`) junto a `skipped_reason`; en `world list`, un
+mundo cuyo `level.dat` no se lee lleva `error_notice` junto a `error`.
+
 ## Eventos de progreso
 
 Los eventos del núcleo (los que la CLI pinta como progreso en stderr y los que
@@ -539,6 +560,8 @@ o `handoff` (Shard lo abre y deja de seguirlo).
 
 `via` es `path`, `flatpak`, `app_image`, `app` o `store`. `version_warning` sale si
 la versión detectada es de otra serie mayor que la probada; se puede lanzar igual.
+`version_warning_notice` (en `bedrock engines` y `engines status`) es ese mismo
+aviso como `{kind, params, message}`, para mostrarlo en otro idioma.
 
 ### `bedrock versions <motor>`
 

@@ -267,6 +267,49 @@ fn instance_set_mc_y_loader_sueltan_la_version_del_loader() {
     }
 }
 
+/// Los avisos de importar siguen siendo una lista de textos en `warnings` y,
+/// al lado, `warning_details` trae el `kind` y los parámetros de cada uno.
+#[test]
+fn importar_da_los_avisos_con_su_kind_sin_tocar_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("datos");
+    let mc = dir.path().join("mc");
+    std::fs::create_dir_all(mc.join("saves/mundo")).unwrap();
+    std::fs::write(mc.join("saves/mundo/level.dat"), b"x").unwrap();
+    std::fs::create_dir_all(mc.join("versions/1.21.1")).unwrap();
+    std::fs::write(mc.join("versions/1.21.1/1.21.1.json"), r#"{"id":"1.21.1"}"#).unwrap();
+
+    let r = shard(
+        &data,
+        &[
+            "import",
+            "dot-minecraft",
+            mc.to_str().unwrap(),
+            "--version",
+            "1.21.1",
+            "--sections",
+            "saves,shaderpacks",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let plan = &r.json["plan"];
+    assert_eq!(
+        plan["warnings"],
+        json!(["shaderpacks does not exist; skipped"]),
+        "{plan}"
+    );
+    assert_eq!(
+        plan["warning_details"],
+        json!([{
+            "kind": "section_missing",
+            "params": {"section": "shaderpacks"},
+            "message": "shaderpacks does not exist; skipped",
+        }]),
+        "{plan}"
+    );
+}
+
 #[test]
 fn logs_muestra_el_final_y_avisa_si_no_hay() {
     let dir = tempfile::tempdir().unwrap();

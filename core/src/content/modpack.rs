@@ -17,6 +17,7 @@ use crate::events::{Event, ProgressUnit, TaskGuard};
 use crate::fsutil::blocking;
 use crate::install::next_task_id;
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
+use crate::notice::{self, Notice, Warnings};
 use crate::paths::{safe_join, single_segment};
 use crate::{Error, Result};
 
@@ -43,7 +44,8 @@ pub struct ModpackInstall {
     pub files_total: usize,
     pub files_downloaded: usize,
     pub overrides_extracted: usize,
-    pub warnings: Vec<String>,
+    #[serde(flatten)]
+    pub warnings: Warnings,
 }
 
 /// Vista previa de `install_modpack` (`--dry-run`).
@@ -57,7 +59,8 @@ pub struct ModpackPreview {
     pub files_total: usize,
     /// Rutas dentro de la instancia de los archivos que se descargarían.
     pub files: Vec<String>,
-    pub warnings: Vec<String>,
+    #[serde(flatten)]
+    pub warnings: Warnings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -67,12 +70,31 @@ pub enum PackFormat {
     CurseForge,
 }
 
+/// Por qué un archivo no se baja: su servidor no es de la fuente o no es https.
+#[derive(Debug)]
+pub(crate) struct OriginRejected {
+    /// `Modrinth` o `CurseForge`.
+    pub source: &'static str,
+    /// `https://servidor`, o `invalid URL`.
+    pub host: String,
+}
+
+impl std::fmt::Display for OriginRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the download is not over https from a {} server ({})",
+            self.source, self.host
+        )
+    }
+}
+
 /// Un modpack leído y validado, antes de crear la instancia.
 struct PackPlan<T> {
     name: String,
     game: GameVersion,
     files: Vec<T>,
-    warnings: Vec<String>,
+    warnings: Warnings,
 }
 
 /// Mira qué índice trae el zip.
@@ -353,9 +375,8 @@ struct FetchedPack {
 
 impl FetchedPack {
     /// Una URL sin SHA-1 conocido se baja sin comprobarla y se avisa.
-    fn aviso_sin_hash(&self) -> Option<String> {
-        (self.cached && !self.verified)
-            .then(|| format!("{}: the modpack has no hash; could not verify", self.name))
+    fn aviso_sin_hash(&self) -> Option<Notice> {
+        (self.cached && !self.verified).then(|| notice::pack_no_hash(&self.name))
     }
 
     /// Tras instalarlo (bien o mal), la copia de la caché sobra.
@@ -414,7 +435,7 @@ impl Content {
         &self,
         source: Source,
         url: &str,
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), OriginRejected> {
         let (ok, fuente) = match source {
             Source::Modrinth => (self.host_allowed(url, MODRINTH_FILE_HOSTS, &[]), "Modrinth"),
             Source::CurseForge => (
@@ -432,9 +453,10 @@ impl Content {
             },
             Err(_) => "invalid URL".into(),
         };
-        Err(format!(
-            "the download is not over https from a {fuente} server ({donde})"
-        ))
+        Err(OriginRejected {
+            source: fuente,
+            host: donde,
+        })
     }
 
     /// Trae el modpack a disco: una ruta se usa tal cual; una URL se descarga a
@@ -561,7 +583,7 @@ impl Content {
         let aviso = fetched.aviso_sin_hash();
         let pack = fetched.path;
         let format = detect_format(&pack).await?;
-        let (name, game, mut warnings, files): (_, _, _, Vec<String>) = match format {
+        let (name, game, mut warnings, files): (_, _, Warnings, Vec<String>) = match format {
             PackFormat::Modrinth => {
                 let p = self.plan_mrpack(&pack, name).await?;
                 let files = p.files.iter().map(|(path, ..)| path.clone()).collect();
@@ -744,7 +766,7 @@ impl Content {
         let game = mrpack_game(&index.dependencies)?;
 
         // Todo se valida antes de crear nada.
-        let mut warnings = Vec::new();
+        let mut warnings = Warnings::default();
         let mut planned: Vec<(String, MrFile, String)> = Vec::new();
         let mut seen_paths = HashSet::new();
         for f in index.files {
@@ -782,10 +804,7 @@ impl Content {
                 .find(|u| self.host_allowed(u, MRPACK_HOSTS, &[]))
                 .cloned()
             else {
-                warnings.push(format!(
-                    "{}: skipped, no download URL is from an allowed server",
-                    f.path
-                ));
+                warnings.push(notice::pack_file_no_allowed_url(&f.path));
                 continue;
             };
             planned.push((f.path.clone(), f, url));
@@ -841,7 +860,7 @@ impl Content {
         })?;
 
         // Resolver archivos y proyectos antes de crear la instancia.
-        let mut warnings = Vec::new();
+        let mut warnings = Warnings::default();
         let mut planned: Vec<(String, super::ContentVersion, super::ProjectHit)> = Vec::new();
         if !manifest.files.is_empty() {
             if !self.core.has_curseforge_key().await? {
@@ -871,14 +890,11 @@ impl Content {
                 .collect();
             for f in &manifest.files {
                 let Some(version) = versions.get(&f.file_id.to_string()) else {
-                    let msg = format!(
-                        "file {} of project {} no longer exists on CurseForge",
-                        f.file_id, f.project_id
-                    );
+                    let gone = notice::pack_file_gone(f.file_id, f.project_id);
                     if f.required {
-                        return Err(Error::InvalidInput(msg));
+                        return Err(Error::InvalidInput(gone.message));
                     }
-                    warnings.push(msg);
+                    warnings.push(gone);
                     continue;
                 };
                 let project = projects
@@ -899,7 +915,7 @@ impl Content {
                         date_modified: None,
                     });
                 let Some(file) = version.primary_file() else {
-                    warnings.push(format!("{}: no file", project.title));
+                    warnings.push(notice::pack_file_missing(&project.title));
                     continue;
                 };
                 if single_segment(&file.filename).is_err() {
@@ -909,27 +925,22 @@ impl Content {
                     )));
                 }
                 let Some(folder) = project.kind.and_then(ContentKind::folder) else {
-                    warnings.push(format!(
-                        "{}: content type without its own folder; skipped",
-                        project.title
-                    ));
+                    warnings.push(notice::pack_kind_no_folder(&project.title));
                     continue;
                 };
-                if let Err(motivo) = self.check_origin(Source::CurseForge, &file.url) {
-                    warnings.push(format!("{}: skipped, {motivo}", file.filename));
+                if let Err(o) = self.check_origin(Source::CurseForge, &file.url) {
+                    warnings.push(notice::pack_file_origin_rejected(
+                        &file.filename,
+                        o.source,
+                        o.host,
+                    ));
                     continue;
                 }
                 if file.fallback_url {
-                    warnings.push(format!(
-                        "{}: no official URL; using the CDN one, which may fail",
-                        file.filename
-                    ));
+                    warnings.push(notice::pack_file_fallback_url(&file.filename));
                 }
                 if file.sha1.is_none() {
-                    warnings.push(format!(
-                        "{}: the API gives no hash; could not verify",
-                        file.filename
-                    ));
+                    warnings.push(notice::pack_file_no_hash(&file.filename));
                 }
                 planned.push((
                     format!("{folder}/{}", file.filename),

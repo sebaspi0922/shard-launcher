@@ -432,7 +432,7 @@ async fn secciones_version_y_loader_a_medida() {
             .plan
             .warnings
             .iter()
-            .any(|w| w.contains("shaderpacks"))
+            .any(|w| w.kind == "section_missing" && w.params["section"] == "shaderpacks")
     );
     assert_eq!(report.plan.files, 0);
 }
@@ -594,7 +594,11 @@ async fn inspecciona_prism_raiz_e_instancia() {
         folders,
         ["Mi Fabric", "Neo", "Quilt", "forge-vieja", "rota"]
     );
-    assert!(info.warnings.iter().any(|w| w.contains("sin-cfg")));
+    assert!(
+        info.warnings
+            .iter()
+            .any(|w| w.kind == "prism_no_instance_cfg" && w.params["folder"] == "sin-cfg")
+    );
 
     let by = |f: &str| info.instances.iter().find(|i| i.folder == f).unwrap();
     let fabric = by("Mi Fabric");

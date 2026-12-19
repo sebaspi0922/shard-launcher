@@ -947,6 +947,8 @@ pub fn sample_plan(applied: bool) -> crate::doctor::Plan {
 
 // --- Primer arranque (fase 5) --------------------------------------------------
 
+use lcore::notice::Notice;
+
 use crate::first_run::{FirstRunActions, MinecraftPlan, Planned, RoxyPlan, Section, Sources};
 
 /// `sources` de fake_bridge.dart.
@@ -974,7 +976,12 @@ pub fn sample_roxy_plan() -> RoxyPlan {
         loader: loader.into(),
         bytes,
         backups,
-        skipped: skipped.map(str::to_owned),
+        // Un `kind` que la UI no conoce enseña el texto tal cual (el de Flutter).
+        skipped: skipped.map(|m| Notice {
+            kind: "ejemplo",
+            params: Default::default(),
+            message: m.to_owned(),
+        }),
     };
     RoxyPlan {
         instances: vec![

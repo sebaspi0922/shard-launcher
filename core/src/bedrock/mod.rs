@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::instance::{GameVersion, Instance, LoaderKind, NewInstance};
 use crate::launcher::Core;
+use crate::notice::{self, Notice};
 use crate::{Error, Result};
 
 pub use host::{Host, Os};
@@ -234,6 +235,8 @@ pub struct EngineStatus {
     pub warning: Option<&'static str>,
     /// La versión detectada es de otra serie mayor que la probada.
     pub version_warning: Option<String>,
+    /// El mismo aviso con su tipo estable (para que la UI lo traduzca).
+    pub version_warning_notice: Option<Notice>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,13 +344,11 @@ fn series(v: &str) -> Option<String> {
 }
 
 /// Aviso si `detected` es de otra serie mayor que la probada.
-pub fn version_warning(engine: EngineId, detected: Option<&str>) -> Option<String> {
+pub fn version_warning(engine: EngineId, detected: Option<&str>) -> Option<Notice> {
     let tested = engine.tested_version()?;
     let found = detected?;
     let (a, b) = (series(tested)?, series(found)?);
-    (a != b).then(|| {
-        format!("Shard was tested with {engine} {tested} and you have {found}: if something does not open, report it.")
-    })
+    (a != b).then(|| notice::bedrock_version_untested(engine, tested, found))
 }
 
 impl Core {
@@ -584,7 +585,7 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
         None
     };
     // La app de Mac de mcpelauncher (mcpelauncher-swift) numera aparte: no se compara.
-    let version_warning = detected
+    let version_notice = detected
         .as_ref()
         .filter(|d| !(engine == EngineId::Mcpelauncher && d.via == Via::App))
         .and_then(|d| version_warning(engine, d.version.as_deref()));
@@ -597,7 +598,8 @@ async fn status(engine: EngineId, host: &Host) -> EngineStatus {
         chooses_version: engine.chooses_version(),
         launch: engine.launch_kind(),
         warning: engine.android().then_some(ANDROID_WARNING),
-        version_warning,
+        version_warning: version_notice.as_ref().map(|n| n.message.clone()),
+        version_warning_notice: version_notice,
     }
 }
 

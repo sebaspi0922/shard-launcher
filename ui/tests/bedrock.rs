@@ -89,6 +89,7 @@ fn engine(id: &str, name: &str, available: bool, version: Option<&str>) -> Engin
         },
         chooses_version: id == "bedrock_on_linux",
         warning: None,
+        version_warning: None,
     }
 }
 

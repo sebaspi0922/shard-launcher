@@ -77,7 +77,13 @@ fn aviso_de_otra_serie_mayor() {
     let bol = EngineId::BedrockOnLinux;
     assert_eq!(version_warning(bol, Some("3.1.0")), None);
     assert_eq!(version_warning(bol, Some("v3.0.9")), None);
-    assert!(version_warning(bol, Some("4.0.0")).is_some());
+    let aviso = version_warning(bol, Some("4.0.0")).unwrap();
+    assert_eq!(aviso.kind, "bedrock_version_untested");
+    assert_eq!(aviso.params["found"], "4.0.0");
+    assert!(
+        aviso.message.starts_with("Shard was tested with"),
+        "{aviso}"
+    );
     // En 0.x cada menor es una serie.
     let bk = EngineId::Blockintosh;
     assert_eq!(version_warning(bk, Some("0.7.1-beta.85")), None);

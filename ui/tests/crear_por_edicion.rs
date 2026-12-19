@@ -84,7 +84,19 @@ fn engine(id: &str, name: &str, available: bool, version: Option<&str>) -> Engin
         },
         chooses_version: id == "bedrock_on_linux",
         warning: None,
+        version_warning: None,
     }
+}
+
+/// Linux con BedrockOnLinux 4.0.0 cuando Shard se probó con la 3.0.2.
+fn con_aviso_de_version() -> Vec<Engine> {
+    let mut motores = linux(Some("4.0.0"));
+    motores[1].version_warning = Some(lcore::notice::bedrock_version_untested(
+        "BedrockOnLinux",
+        "3.0.2",
+        "4.0.0",
+    ));
+    motores
 }
 
 /// Lo que ve Linux; `bol` = versión instalada de BedrockOnLinux.
@@ -363,6 +375,20 @@ fn crear_por_edicion() {
     snap(&a.ui, &out.join("crear-1-bedrock-sin-motor.png"));
     a.create.close();
 
+    // Un motor con una versión que Shard no probó: el aviso sale en el idioma de la interfaz.
+    let aviso = |a: &App, esperado: &str| {
+        a.abrir(con_aviso_de_version());
+        click(&tarjeta(&a.ui, "Bedrock"));
+        let filas: Vec<_> = a.st().get_picker().engines.iter().collect();
+        let bol = filas.iter().find(|f| f.id == "bedrock_on_linux").unwrap();
+        assert_eq!(bol.warning, esperado);
+        a.create.close();
+    };
+    aviso(
+        &a,
+        "Shard se probó con BedrockOnLinux 3.0.2 y tienes la 4.0.0: si algo no abre, avisa.",
+    );
+
     // En inglés.
     a.ctl.set_language("en");
     a.abrir(linux(None));
@@ -373,6 +399,11 @@ fn crear_por_edicion() {
     snap(&a.ui, &out.join("crear-0-ediciones-en.png"));
     click(&tarjeta(&a.ui, "Bedrock"));
     snap(&a.ui, &out.join("crear-1-bedrock-en.png"));
+    a.create.close();
+    aviso(
+        &a,
+        "Shard was tested with BedrockOnLinux 3.0.2 and you have 4.0.0: if something does not open, report it.",
+    );
     a.ui.hide().unwrap();
 
     // Sin otras ediciones (escenas de paridad): abre directo en el formulario de Java.

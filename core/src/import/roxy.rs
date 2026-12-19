@@ -28,6 +28,7 @@ use crate::instance::{
     TRASH_BACKUPS, WindowSettings, slugify,
 };
 use crate::launcher::Core;
+use crate::notice::{self, Notice, Warnings};
 use crate::paths::{Paths, safe_join, single_segment};
 use crate::{Error, Result};
 
@@ -88,7 +89,8 @@ pub fn default_source_root() -> PathBuf {
 pub struct ImportPlan {
     pub instances: Vec<PlannedInstance>,
     pub shared: SharedPlan,
-    pub warnings: Vec<String>,
+    #[serde(flatten)]
+    pub warnings: Warnings,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,6 +109,8 @@ pub struct PlannedInstance {
     pub backups: usize,
     /// `Some` = no se importa, con el motivo.
     pub skipped_reason: Option<String>,
+    /// El mismo motivo con su tipo estable (para que la UI lo traduzca).
+    pub skipped_notice: Option<Notice>,
 }
 
 /// Contenido compartido que falta en el destino (lo que ya está, con el mismo
@@ -247,9 +251,7 @@ impl Core {
         match tokio::fs::read(&sources).await {
             Ok(bytes) => match convert_sources(&bytes) {
                 Ok(index) => write_json(&staged.join("content.json"), &index).await?,
-                Err(e) => done.warnings.push(format!(
-                    "{id}: invalid .modrinth_sources.json ({e}); content.json is not generated"
-                )),
+                Err(e) => done.warnings.push(notice::modrinth_sources_invalid(id, e)),
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(Error::io(&sources, e)),
@@ -498,7 +500,7 @@ fn walk_tree(
     root: &Path,
     include: &dyn Fn(&Path, bool) -> bool,
     links: Links,
-    warnings: &mut Vec<String>,
+    warnings: &mut Warnings,
 ) -> io::Result<Vec<Entry>> {
     let canon_root = fs::canonicalize(root)?;
     let mut out = Vec::new();
@@ -520,7 +522,7 @@ fn walk_dir(
     canon_root: &Path,
     include: &dyn Fn(&Path, bool) -> bool,
     links: Links,
-    warnings: &mut Vec<String>,
+    warnings: &mut Warnings,
     out: &mut Vec<Entry>,
 ) -> io::Result<()> {
     let dir = root.join(rel_dir);
@@ -530,10 +532,7 @@ fn walk_dir(
     names.sort();
     for name in names {
         let Some(name_str) = name.to_str().filter(|n| single_segment(n).is_ok()) else {
-            warnings.push(format!(
-                "invalid name, skipped: {}",
-                dir.join(&name).display()
-            ));
+            warnings.push(notice::invalid_name_skipped(dir.join(&name).display()));
             continue;
         };
         let rel = rel_dir.join(name_str);
@@ -574,7 +573,7 @@ fn symlink_entry(
     rel: &Path,
     canon_root: &Path,
     include: &dyn Fn(&Path, bool) -> bool,
-    warnings: &mut Vec<String>,
+    warnings: &mut Warnings,
     out: &mut Vec<Entry>,
 ) -> io::Result<()> {
     let target = fs::read_link(path)?;
@@ -585,11 +584,9 @@ fn symlink_entry(
     };
     match fs::canonicalize(&abs) {
         Ok(canon) => match canon.strip_prefix(canon_root) {
-            Ok(inside) if !se_copia(&canon, inside, include) => warnings.push(format!(
-                "broken symbolic link, skipped: {} -> {}",
-                rel.display(),
-                target.display()
-            )),
+            Ok(inside) if !se_copia(&canon, inside, include) => warnings.push(
+                notice::broken_symlink_skipped(rel.display(), target.display()),
+            ),
             Ok(inside) => {
                 let kept = !target.is_absolute()
                     && stays_in_root(rel, &target)
@@ -606,16 +603,14 @@ fn symlink_entry(
                     size: 0,
                 });
             }
-            Err(_) => warnings.push(format!(
-                "symbolic link outside the instance, skipped: {} -> {}",
+            Err(_) => warnings.push(notice::symlink_outside_skipped(
                 rel.display(),
-                target.display()
+                target.display(),
             )),
         },
-        Err(_) => warnings.push(format!(
-            "broken symbolic link, skipped: {} -> {}",
+        Err(_) => warnings.push(notice::broken_symlink_skipped(
             rel.display(),
-            target.display()
+            target.display(),
         )),
     }
     Ok(())
@@ -769,7 +764,7 @@ fn scan(
 
 /// Subdirectorios reales (no enlaces) con nombre válido, ordenados. Si `dir`
 /// no existe, lista vacía.
-fn list_dirs(dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<(String, PathBuf)>> {
+fn list_dirs(dir: &Path, warnings: &mut Warnings) -> Result<Vec<(String, PathBuf)>> {
     let rd = match fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -780,7 +775,7 @@ fn list_dirs(dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<(String, Path
         let entry = entry.map_err(|e| Error::io(dir, e))?;
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|n| single_segment(n).is_ok()) else {
-            warnings.push(format!("invalid name, skipped: {}", entry.path().display()));
+            warnings.push(notice::invalid_name_skipped(entry.path().display()));
             continue;
         };
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
@@ -804,7 +799,7 @@ fn scan_instance(
     work: &mut Work,
 ) -> Result<()> {
     let json_path = dir.join("instance.json");
-    let skipped = |name: &str, reason: String| PlannedInstance {
+    let skipped = |name: &str, reason: Notice| PlannedInstance {
         source_dir: dir.to_path_buf(),
         original_id: dir_name.to_owned(),
         name: name.to_owned(),
@@ -814,18 +809,18 @@ fn scan_instance(
         files: 0,
         bytes: 0,
         backups: 0,
-        skipped_reason: Some(reason),
+        skipped_reason: Some(reason.message.clone()),
+        skipped_notice: Some(reason),
     };
     let bytes = match fs::read(&json_path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            plan.warnings
-                .push(format!("{dir_name}: has no instance.json; skipped"));
+            plan.warnings.push(notice::roxy_no_instance_json(dir_name));
             return Ok(());
         }
         Err(e) => {
             plan.instances
-                .push(skipped(dir_name, format!("unreadable instance.json: {e}")));
+                .push(skipped(dir_name, notice::instance_json_unreadable(e)));
             return Ok(());
         }
     };
@@ -833,7 +828,7 @@ fn scan_instance(
         Ok(r) => r,
         Err(e) => {
             plan.instances
-                .push(skipped(dir_name, format!("invalid instance.json: {e}")));
+                .push(skipped(dir_name, notice::instance_json_invalid(e)));
             return Ok(());
         }
     };
@@ -856,17 +851,22 @@ fn scan_instance(
         bytes: 0,
         backups: 0,
         skipped_reason: None,
+        skipped_notice: None,
     };
 
-    if raw.deleted_at.is_some() && !opts.include_trash {
-        planned.skipped_reason = Some("in the Roxy trash (use --include-trash)".into());
+    let skip = if raw.deleted_at.is_some() && !opts.include_trash {
+        Some(notice::in_roxy_trash())
     } else if loader.is_none() {
-        planned.skipped_reason = Some(format!("unknown loader: {:?}", raw.loader_type));
+        Some(notice::unknown_loader(format!("{:?}", raw.loader_type)))
     } else if let Some(id) = existing.get(&original_id).filter(|_| !opts.force) {
         planned.new_id = id.clone();
-        planned.skipped_reason = Some(format!("already imported as {id} (use --force)"));
-    }
-    if planned.skipped_reason.is_some() {
+        Some(notice::already_imported(id))
+    } else {
+        None
+    };
+    if let Some(why) = skip {
+        planned.skipped_reason = Some(why.message.clone());
+        planned.skipped_notice = Some(why);
         plan.instances.push(planned);
         return Ok(());
     }
@@ -904,7 +904,7 @@ fn scan_instance(
 
 /// `backups/backup-*.zip` + `.backups.json`. Los zip sin entrada se
 /// describen a partir del archivo; las entradas sin zip se descartan.
-fn scan_backups(dir: &Path, warnings: &mut Vec<String>) -> Vec<BackupFile> {
+fn scan_backups(dir: &Path, warnings: &mut Warnings) -> Vec<BackupFile> {
     let bdir = dir.join("backups");
     let Ok(rd) = fs::read_dir(&bdir) else {
         return Vec::new();
@@ -913,13 +913,10 @@ fn scan_backups(dir: &Path, warnings: &mut Vec<String>) -> Vec<BackupFile> {
     match fs::read(bdir.join(".backups.json")) {
         Ok(bytes) => match serde_json::from_slice::<Vec<RoxyBackup>>(&bytes) {
             Ok(list) => index.extend(list.into_iter().map(|b| (b.id.clone(), b))),
-            Err(e) => warnings.push(format!(
-                "{}: invalid .backups.json ({e}); rebuilding from the zips",
-                dir.display()
-            )),
+            Err(e) => warnings.push(notice::backups_index_invalid(dir.display(), e)),
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => warnings.push(format!("{}: unreadable .backups.json ({e})", dir.display())),
+        Err(e) => warnings.push(notice::backups_index_unreadable(dir.display(), e)),
     }
 
     let mut out = Vec::new();
@@ -1004,7 +1001,7 @@ fn resolve_icon(dir: &Path, icon: Option<&str>) -> Option<PathBuf> {
 fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Work) -> Result<()> {
     let all = |_: &Path, _: bool| true;
     let mut add_tree =
-        |src: PathBuf, dst: PathBuf, warnings: &mut Vec<String>| -> Result<(u64, u64)> {
+        |src: PathBuf, dst: PathBuf, warnings: &mut Warnings| -> Result<(u64, u64)> {
             let mut files = 0;
             let mut bytes = 0;
             if !src.is_dir() {
@@ -1107,7 +1104,7 @@ fn scan_shared(game: &Path, paths: &Paths, plan: &mut ImportPlan, work: &mut Wor
 struct Done {
     copied: u64,
     linked: u64,
-    warnings: Vec<String>,
+    warnings: Warnings,
 }
 
 enum LinkOutcome {
@@ -1277,22 +1274,20 @@ fn copy_instance(
 
     // Verificación: lo copiado debe coincidir con lo planeado. Las diferencias
     // se avisan (Roxy puede estar escribiendo), no abortan.
-    let mut ignored = Vec::new();
+    let mut ignored = Warnings::default();
     let copied = walk_tree(&game_dir, &|_, _| true, Links::KeepInside, &mut ignored)
         .map_err(|e| Error::io(&game_dir, e))?;
     if stats(&copied) != stats(&iw.entries) {
         let (pf, pb) = stats(&iw.entries);
         let (cf, cb) = stats(&copied);
-        done.warnings.push(format!(
-            "{id}: the copy does not match the source ({cf} files/{cb} bytes vs {pf}/{pb})"
-        ));
+        done.warnings
+            .push(notice::copy_mismatch(id, cf, cb, pf, pb));
     }
 
     if let Some(icon) = &iw.icon_src {
         let dst = inst_dir.join("icon.png");
         if let Err(e) = fs::copy(icon, &dst) {
-            done.warnings
-                .push(format!("{id}: could not copy the icon: {e}"));
+            done.warnings.push(notice::icon_copy_failed(id, e));
         }
     }
 
@@ -1775,7 +1770,7 @@ mod enlaces {
         dst: &Path,
         filtra: bool,
     ) -> std::result::Result<usize, String> {
-        let mut warnings = Vec::new();
+        let mut warnings = Warnings::default();
         let (instancia, todo) = (instance_filter(true), |_: &Path, _: bool| true);
         let filtro: &dyn Fn(&Path, bool) -> bool = if filtra { &instancia } else { &todo };
         let entries = walk_tree(src, filtro, Links::KeepInside, &mut warnings).unwrap();
@@ -1811,7 +1806,13 @@ mod enlaces {
             }
         }
         // Lo que verifica `copy_instance`: la copia tiene lo planeado.
-        let copiado = walk_tree(dst, &|_, _| true, Links::KeepInside, &mut Vec::new()).unwrap();
+        let copiado = walk_tree(
+            dst,
+            &|_, _| true,
+            Links::KeepInside,
+            &mut Warnings::default(),
+        )
+        .unwrap();
         if stats(&copiado) != stats(&entries) {
             return Err(format!(
                 "la copia tiene {:?} y el plan {:?}",
@@ -1936,7 +1937,7 @@ mod enlaces {
         let src = origen(tmp.path());
         symlink("logs/latest.log", src.join("ultimo")).unwrap();
         symlink("../backups/w", src.join("a/copias")).unwrap();
-        let mut warnings = Vec::new();
+        let mut warnings = Warnings::default();
         let entries = walk_tree(
             &src,
             &instance_filter(true),
@@ -1950,7 +1951,7 @@ mod enlaces {
             assert!(
                 warnings
                     .iter()
-                    .any(|w| w.contains("broken") && w.contains(enlace)),
+                    .any(|w| w.kind == "broken_symlink_skipped" && w.message.contains(enlace)),
                 "{enlace}: {warnings:?}"
             );
         }
@@ -1972,7 +1973,7 @@ mod enlaces {
         fs::write(jdk.join("lib/libjli.so"), b"x").unwrap();
         symlink("../lib/libjli.so", jdk.join("bin/rel")).unwrap();
         symlink(jdk.join("lib/libjli.so"), jdk.join("bin/abs")).unwrap();
-        let mut warnings = Vec::new();
+        let mut warnings = Warnings::default();
         let entries = walk_tree(&jdk, &|_, _| true, Links::KeepInside, &mut warnings).unwrap();
         let shared = SharedWork {
             links: Vec::new(),
@@ -2229,7 +2230,13 @@ mod choques {
         fs::create_dir_all(src.join("x")).unwrap();
         fs::write(src.join("x/f.txt"), b"x").unwrap();
         fs::write(src.join("g.txt"), b"g").unwrap();
-        let entries = walk_tree(&src, &|_, _| true, Links::KeepInside, &mut Vec::new()).unwrap();
+        let entries = walk_tree(
+            &src,
+            &|_, _| true,
+            Links::KeepInside,
+            &mut Warnings::default(),
+        )
+        .unwrap();
         let fuera = tmp.path().join("fuera");
         fs::create_dir(&fuera).unwrap();
         let progress = Progress::new(EventBus::new(), 1);
@@ -2277,8 +2284,13 @@ mod choques {
         fs::create_dir_all(src.join("x")).unwrap();
         fs::write(src.join("x/f.txt"), b"x").unwrap();
         std::os::unix::fs::symlink("../m", src.join("x/l")).unwrap();
-        let mut entries =
-            walk_tree(&src, &|_, _| true, Links::KeepInside, &mut Vec::new()).unwrap();
+        let mut entries = walk_tree(
+            &src,
+            &|_, _| true,
+            Links::KeepInside,
+            &mut Warnings::default(),
+        )
+        .unwrap();
         assert!(entries.iter().any(|e| e.rel == Path::new("x/l")));
         entries.insert(
             0,

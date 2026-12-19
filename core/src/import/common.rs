@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::events::{Event, EventBus, ProgressUnit};
 use crate::instance::{otra_con_mayusculas, slugify};
 use crate::launcher::Core;
+use crate::notice::{self, Warnings};
 use crate::paths::Paths;
 use crate::{Error, Result};
 
@@ -53,7 +54,7 @@ impl Tree {
         &mut self,
         root: &Path,
         rel: &Path,
-        warnings: &mut Vec<String>,
+        warnings: &mut Warnings,
     ) -> io::Result<bool> {
         let path = root.join(rel);
         let meta = match fs::symlink_metadata(&path) {
@@ -63,7 +64,7 @@ impl Tree {
         };
         let ft = meta.file_type();
         if ft.is_symlink() {
-            warnings.push(format!("symbolic link, skipped: {}", rel.display()));
+            warnings.push(notice::symlink_skipped(rel.display()));
             return Ok(false);
         }
         if ft.is_file() {
@@ -82,7 +83,7 @@ impl Tree {
         &mut self,
         root: &Path,
         rel_dir: &Path,
-        warnings: &mut Vec<String>,
+        warnings: &mut Warnings,
     ) -> io::Result<()> {
         let mut names: Vec<OsString> = fs::read_dir(root.join(rel_dir))?
             .map(|e| e.map(|e| e.file_name()))
@@ -98,7 +99,7 @@ impl Tree {
             };
             let ft = meta.file_type();
             if ft.is_symlink() {
-                warnings.push(format!("symbolic link, skipped: {}", rel.display()));
+                warnings.push(notice::symlink_skipped(rel.display()));
             } else if ft.is_dir() {
                 self.push_dir(rel.clone());
                 self.add_dir(root, &rel, warnings)?;
@@ -321,7 +322,7 @@ mod tests {
         std::os::unix::fs::symlink(root.join("secreto.txt"), root.join("saves/enlace")).unwrap();
         std::os::unix::fs::symlink(root.join("saves"), root.join("mods")).unwrap();
 
-        let mut warnings = Vec::new();
+        let mut warnings = Warnings::default();
         let mut tree = Tree::default();
         assert!(
             tree.add_path(root, Path::new("saves"), &mut warnings)

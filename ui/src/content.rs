@@ -475,7 +475,7 @@ pub struct ModpackDone {
     pub instance: Record,
     pub files_total: u32,
     pub files_downloaded: u32,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<lcore::notice::Notice>,
 }
 
 /// Imagen decodificada (RGBA).
@@ -2015,7 +2015,7 @@ impl Content {
                 .warnings
                 .iter()
                 .take(4)
-                .map(|w| format!("• {w}").into())
+                .map(|w| format!("• {}", crate::core_notice::text(lang, w)).into())
                 .collect();
             st.set_modpack_warnings(ModelRc::from(Rc::new(VecModel::from(warnings))));
         }

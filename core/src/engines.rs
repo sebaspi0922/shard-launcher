@@ -10,6 +10,7 @@ use crate::bedrock::{self, EngineId, InstallHint, LaunchKind, Via};
 use crate::horizon::BuildInstall;
 use crate::instance::Edition;
 use crate::launcher::Core;
+use crate::notice::Notice;
 use crate::{Error, Result};
 
 /// Id con el que Horizon aparece en la lista de motores.
@@ -41,6 +42,8 @@ pub struct EngineEntry {
     pub launch: LaunchKind,
     pub warning: Option<&'static str>,
     pub version_warning: Option<String>,
+    /// El mismo aviso con su tipo estable (para que la UI lo traduzca).
+    pub version_warning_notice: Option<Notice>,
     /// Solo Horizon: los tags instalados, del más nuevo al más viejo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub builds: Option<Vec<String>>,
@@ -80,6 +83,7 @@ impl Core {
                     launch: s.launch,
                     warning: s.warning,
                     version_warning: s.version_warning,
+                    version_warning_notice: s.version_warning_notice,
                     builds: None,
                 });
             }
@@ -103,6 +107,7 @@ impl Core {
                 launch: LaunchKind::Process,
                 warning: None,
                 version_warning: None,
+                version_warning_notice: None,
                 builds: Some(builds.into_iter().map(|b| b.tag).collect()),
             });
         }

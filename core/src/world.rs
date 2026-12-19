@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use crate::fsutil::{blocking, mtime_secs};
 use crate::launcher::Core;
+use crate::notice::{self, Notice};
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -153,6 +154,8 @@ pub struct WorldInfo {
     pub icon: Option<PathBuf>,
     /// El `level.dat` no se pudo leer; el resto de campos queda vacío.
     pub error: Option<String>,
+    /// El mismo error con su tipo estable (para que la UI lo traduzca).
+    pub error_notice: Option<Notice>,
 }
 
 /// Cambios sobre `level.dat`; `None` = no tocar.
@@ -785,16 +788,24 @@ fn world_info(folder: &str, dir: &Path, with_size: bool) -> WorldInfo {
         size_bytes: if with_size { dir_size(dir) } else { 0 },
         icon: icon.is_file().then_some(icon),
         error: None,
+        error_notice: None,
     };
     let root = match read_level(&dir.join(LEVEL_DAT)) {
         Ok(root) => root,
         Err(e) => {
-            info.error = Some(e.to_string());
+            let detail = e.to_string();
+            info.error_notice = Some(match e {
+                Error::Io { .. } => notice::level_dat_unreadable(&detail),
+                _ => notice::level_dat_invalid(&detail),
+            });
+            info.error = Some(detail);
             return info;
         }
     };
     let Some(data) = data_ref(&root) else {
-        info.error = Some("level.dat has no Data compound".into());
+        let why = notice::level_dat_no_data();
+        info.error = Some(why.message.clone());
+        info.error_notice = Some(why);
         return info;
     };
     if let Some(Value::String(name)) = data.get("LevelName") {
@@ -1082,6 +1093,10 @@ mod tests {
         assert_eq!(moderno.version_name, None);
         let roto = &list[3];
         assert!(roto.error.is_some() && roto.name == "roto");
+        // El mismo error con su tipo estable, para que la UI lo traduzca.
+        let aviso = roto.error_notice.as_ref().unwrap();
+        assert_eq!(aviso.kind, "level_dat_invalid");
+        assert_eq!(Some(&aviso.message), roto.error.as_ref());
         let vacio = &list[4];
         assert_eq!(vacio.name, "vacio");
         assert!(vacio.game_mode.is_none() && vacio.difficulty.is_none() && vacio.error.is_none());

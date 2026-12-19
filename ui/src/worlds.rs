@@ -18,6 +18,7 @@ use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::backend::Backend;
 use crate::controller::sync;
+use crate::core_notice;
 use crate::errors::Failure;
 use crate::instance::{DetailEvent, InstanceDetail};
 use crate::instances::Phase;
@@ -341,7 +342,13 @@ impl Worlds {
             last_ago: last_ago(now, w.last_played_ms),
             size: i18n::format_bytes(lang, w.size_bytes).into(),
             version: w.version_name.clone().unwrap_or_default().into(),
-            error: w.error.clone().unwrap_or_default().into(),
+            error: w
+                .error_notice
+                .as_ref()
+                .map(|n| core_notice::text(lang, n))
+                .or_else(|| w.error.clone())
+                .unwrap_or_default()
+                .into(),
             icon,
             icon_large,
         }

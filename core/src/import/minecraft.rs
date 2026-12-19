@@ -22,6 +22,7 @@ use crate::instance::{
     WindowSettings, slugify,
 };
 use crate::launcher::Core;
+use crate::notice::{self, Warnings};
 use crate::paths::single_segment;
 use crate::{Error, Result};
 
@@ -136,7 +137,8 @@ pub struct DotMinecraftInfo {
     pub profiles: Vec<LauncherProfile>,
     pub versions: Vec<InstalledVersion>,
     pub sections: Vec<SectionInfo>,
-    pub warnings: Vec<String>,
+    #[serde(flatten)]
+    pub warnings: Warnings,
 }
 
 /// Directorio `.minecraft` por defecto del sistema.
@@ -204,7 +206,7 @@ fn inspect(root: &Path) -> Result<(DotMinecraftInfo, Scanned)> {
             root.display()
         )));
     }
-    let mut warnings = Vec::new();
+    let mut warnings = Warnings::default();
     let profiles = read_profiles(root, &mut warnings);
     let versions = read_versions(root, &mut warnings);
 
@@ -244,20 +246,20 @@ fn inspect(root: &Path) -> Result<(DotMinecraftInfo, Scanned)> {
     ))
 }
 
-fn read_profiles(root: &Path, warnings: &mut Vec<String>) -> Vec<LauncherProfile> {
+fn read_profiles(root: &Path, warnings: &mut Warnings) -> Vec<LauncherProfile> {
     let path = root.join("launcher_profiles.json");
     let bytes = match read_capped(&path, MAX_META_BYTES) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            warnings.push(format!("unreadable launcher_profiles.json: {e}"));
+            warnings.push(notice::launcher_profiles_unreadable(e));
             return Vec::new();
         }
     };
     let file: ProfilesFile = match serde_json::from_slice(&bytes) {
         Ok(f) => f,
         Err(e) => {
-            warnings.push(format!("invalid launcher_profiles.json: {e}"));
+            warnings.push(notice::launcher_profiles_invalid(e));
             return Vec::new();
         }
     };
@@ -278,13 +280,13 @@ fn read_profiles(root: &Path, warnings: &mut Vec<String>) -> Vec<LauncherProfile
         .collect()
 }
 
-fn read_versions(root: &Path, warnings: &mut Vec<String>) -> Vec<InstalledVersion> {
+fn read_versions(root: &Path, warnings: &mut Warnings) -> Vec<InstalledVersion> {
     let dir = root.join("versions");
     let rd = match fs::read_dir(&dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            warnings.push(format!("could not read versions/: {e}"));
+            warnings.push(notice::versions_dir_unreadable(e));
             return Vec::new();
         }
     };
@@ -311,7 +313,7 @@ fn read_versions(root: &Path, warnings: &mut Vec<String>) -> Vec<InstalledVersio
         {
             Ok(v) => v.inherits_from.filter(|s| !s.is_empty()),
             Err(e) => {
-                warnings.push(format!("invalid versions/{id}/{id}.json: {e}"));
+                warnings.push(notice::version_json_invalid(&id, e));
                 continue;
             }
         };
@@ -470,7 +472,8 @@ pub struct DotMinecraftPlan {
     pub bytes: u64,
     /// Se copia también `versions/<id>` (loader `Custom`).
     pub copies_version_dir: bool,
-    pub warnings: Vec<String>,
+    #[serde(flatten)]
+    pub warnings: Warnings,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -622,7 +625,7 @@ fn plan(
             }
             None => {
                 if !opts.sections.is_empty() {
-                    warnings.push(format!("{} does not exist; skipped", section.rel_path()));
+                    warnings.push(notice::section_missing(section.rel_path()));
                 }
                 sections.push(SectionInfo {
                     section,
@@ -938,7 +941,7 @@ mod tests {
             profiles: Vec::new(),
             versions: Vec::new(),
             sections: Vec::new(),
-            warnings: Vec::new(),
+            warnings: Warnings::default(),
         };
         let con = |loader| DotMinecraftImport {
             mc_version: Some("1.21.1".into()),
