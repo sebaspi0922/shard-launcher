@@ -132,11 +132,30 @@ atrasado respecto al juego (Realms y servidores nuevos pueden no entrar).
 
 ## Contenido
 
-Shard instala en la instancia lo que ya está en disco: `.mcpack`, `.mcaddon`,
-`.mcworld`, `.mctemplate`, o un `.zip` que traiga eso dentro. No lo descarga (eso
-llegará con CurseForge, que reutilizará la misma instalación). Con el juego abierto
-falla: Shard lo sabe en BedrockOnLinux (proceso propio); con los motores de entrega no
-puede saberlo, así que **cierra el juego antes**.
+Shard instala en la instancia lo que ya está en disco (`.mcpack`, `.mcaddon`,
+`.mcworld`, `.mctemplate`, o un `.zip` que traiga eso dentro) o lo que baja de
+CurseForge (ver abajo), con la misma instalación. Con el juego abierto falla: Shard lo
+sabe en BedrockOnLinux (proceso propio); con los motores de entrega no puede saberlo, así
+que **cierra el juego antes**.
+
+### Desde CurseForge
+
+- CurseForge necesita **tu clave** de la API (`shard settings set-curseforge-key`, la misma que
+  para Java). Sin ella, buscar e instalar dan `curseforge_key_missing`.
+- Bedrock es otro juego en la API (`gameId` 78022; Java es 432). Shard ofrece tres clases:
+  add-ons (4984), texturas (6929) y mapas o mundos (6913). Los scripts y las skins no, por
+  ahora. La búsqueda no filtra por versión ni por loader.
+- Las versiones de un proyecto son sus archivos disponibles (`isAvailable`) con extensión
+  `.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate` o `.zip`, el más nuevo primero. Un
+  proyecto que no es de Bedrock da `invalid_input`.
+- Instalar baja el archivo a una carpeta temporal en `<datos>/cache/` (comprobando el
+  SHA-1 que da la API), lo instala como un archivo local y borra la carpeta, también si
+  algo falla. Antes de bajar nada comprueba todos los proyectos pedidos.
+- Si la API no da `downloadUrl`, el autor no deja bajarlo desde otras apps: Shard no arma la
+  URL del CDN a mano (como hace en Java). Da `invalid_input` con la página del proyecto:
+  bájalo ahí e impórtalo con `shard content import`.
+- Nada de la API se guarda en disco (condiciones de uso de CurseForge, 3.1(e)).
+- MCPEDL no tiene API: baja el archivo de su web e impórtalo con `shard content import`.
 
 Cada motor guarda el contenido en dos carpetas `com.mojang`:
 
@@ -192,6 +211,9 @@ shard instance create <nombre> --edition bedrock [--engine <motor>] [--build <bu
 shard instance list --edition bedrock
 shard launch <instancia>
 shard launch --edition bedrock
+shard content search <texto> --edition bedrock [--type addon|texture|world] [--sort …] [--limit N] [--offset N]
+shard content versions <proyecto> --edition bedrock
+shard content install <instancia> <proyecto>… [--version <fileId>] [--world <mundo>] [--dry-run]
 shard content import <instancia> <archivo> [--world <mundo>]
 shard content list <instancia>
 shard content enable|disable <instancia> <id> --world <mundo>
@@ -211,6 +233,10 @@ que deja elegir ese motor), `install_engine`, `create_instance`
 `list_instances` con `edition` y `launch_instance`. Para el contenido, `instance_details` (su
 `content`), `import_content`, `remove_content` y `set_content_enabled` (con `world`) sirven también
 en Java y Horizon.
+`content search` y `versions` con `--instance` de una instancia Bedrock usan Bedrock sin
+`--edition`; `content install` con una instancia Bedrock usa CurseForge. En el MCP,
+`search_content` acepta `edition` (con una `instance` Bedrock la deduce) e
+`install_content` con una instancia Bedrock instala de CurseForge (con `world`).
 Contrato JSON en [cli-json.md](cli-json.md#bedrock).
 
 ## Capturas

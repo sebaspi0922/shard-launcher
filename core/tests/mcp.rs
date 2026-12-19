@@ -1305,10 +1305,36 @@ fn tipo(prop: &Value) -> &str {
     }
 }
 
-/// Valores plausibles para un argumento, según su nombre y su tipo.
-fn valor_de(nombre: &str, prop: &Value) -> BoxedStrategy<Value> {
+/// Los valores de un argumento con `enum` en el esquema (directo, con `oneOf` de `const` o
+/// con un `$ref` a `$defs`); vacío si no lo tiene.
+fn valores_enum(schema: &Value, prop: &Value) -> Vec<Value> {
+    let mut out: Vec<Value> = prop["enum"].as_array().cloned().unwrap_or_default();
+    for alt in ["oneOf", "anyOf"]
+        .iter()
+        .filter_map(|k| prop[*k].as_array())
+        .flatten()
+    {
+        if let Some(c) = alt.get("const") {
+            out.push(c.clone());
+        }
+        if let Some(r) = alt["$ref"]
+            .as_str()
+            .and_then(|r| r.strip_prefix("#/$defs/"))
+        {
+            out.extend(valores_enum(schema, &schema["$defs"][r]));
+        }
+    }
+    out
+}
+
+/// Valores plausibles para un argumento, según su nombre y su tipo (o los de su `enum`).
+fn valor_de(schema: &Value, nombre: &str, prop: &Value) -> BoxedStrategy<Value> {
     let textos =
         |xs: &'static [&'static str]| prop::sample::select(xs).prop_map(|s| json!(s)).boxed();
+    let valores = valores_enum(schema, prop);
+    if !valores.is_empty() {
+        return prop::sample::select(valores).boxed();
+    }
     match (nombre, tipo(prop)) {
         ("instance", _) => textos(&["humo", "humo", "humo", "nada"]),
         ("file", _) => textos(&ARCHIVOS),
@@ -1346,7 +1372,7 @@ fn args_de(schema: &Value) -> BoxedStrategy<Value> {
         .iter()
         .map(|(k, v)| {
             let nombre = k.clone();
-            let valor = valor_de(k, v);
+            let valor = valor_de(schema, k, v);
             if obligatorias.contains(&k.as_str()) {
                 valor.prop_map(move |x| Some((nombre.clone(), x))).boxed()
             } else {
@@ -1728,6 +1754,31 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
             .exists()
     );
 
+    // Bedrock en CurseForge: sin clave (o sin red) falla antes de la red con el cuerpo de
+    // error de siempre; `mc` no vale en Bedrock ni `world` en Java.
+    let sin_red = ["curseforge_key_missing", "secrets", "offline"];
+    let (err, b) = s.herramienta(
+        "search_content",
+        json!({"query": "armas", "edition": "bedrock", "kind": "world"}),
+    );
+    assert!(err, "{b}");
+    assert!(
+        sin_red.contains(&b["error"].as_str().unwrap_or_default()),
+        "{b}"
+    );
+    let (err, b) = s.herramienta(
+        "search_content",
+        json!({"query": "armas", "edition": "bedrock", "mc": "1.21.1"}),
+    );
+    assert!(err, "{b}");
+    assert_eq!(b["error"], "invalid_input");
+    let (err, b) = s.herramienta(
+        "install_content",
+        json!({"instance": "java", "projects": ["sodium"], "world": "x"}),
+    );
+    assert!(err, "{b}");
+    assert_eq!(b["error"], "invalid_input");
+
     // Bedrock sobre BedrockOnLinux con un prefijo falso (solo en Linux).
     if !cfg!(target_os = "linux") {
         return;
@@ -1782,6 +1833,16 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
         .unwrap()
         .clone();
     assert_eq!(pack_item["worlds"], json!(["minecraftWorlds/Mundo0000001"]));
+    // `install_content` con una instancia Bedrock va a CurseForge.
+    let (err, b) = s.herramienta(
+        "install_content",
+        json!({"instance": "bedrock", "projects": ["123456"], "dry_run": true}),
+    );
+    assert!(err, "{b}");
+    assert!(
+        sin_red.contains(&b["error"].as_str().unwrap_or_default()),
+        "{b}"
+    );
     // En Bedrock `world` es obligatorio y no hay backup.
     let (err, b) = s.herramienta(
         "set_content_enabled",

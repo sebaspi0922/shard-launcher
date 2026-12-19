@@ -162,6 +162,13 @@ Horizon client, Minecraft 26.3).
 - Engines: `engines status [--edition bedrock|horizon]` says whether the engine
   or build is installed; `engines install <engine> [--build T]` downloads it
   (only if the user asks).
+- Bedrock content: `content search <text> --edition bedrock [--type
+  addon|texture|world]` and `content install <id> <project>... [--world W]` use
+  CurseForge with the user's key (without one, `curseforge_key_missing`: ask them
+  to save it). Over MCP, `search_content` with `edition: "bedrock"` and
+  `install_content` with a Bedrock instance do the same. If the author does not
+  allow downloads from other apps, the error carries the project page: the user
+  downloads the file and you install it with `content import <id> <file>`.
 - Bedrock packs and worlds live in the engine's folder: no backup covers them,
   so removing one cannot be undone.
 

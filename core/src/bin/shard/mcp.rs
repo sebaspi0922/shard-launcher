@@ -7,6 +7,7 @@
 //! archivo) va en inglés; `core/tests/mcp.rs` lo comprueba.
 
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
+use lcore::bedrock::curseforge::{BedrockClass, BedrockQuery};
 use lcore::content::{ContentKind, ContentQuery, SortOrder, Source};
 use lcore::instance::{Edition, GameVersion, LoaderKind, NewInstance};
 use lcore::launch::LaunchOptions;
@@ -153,19 +154,44 @@ pub struct DiagnoseArgs {
     pub log_lines: Option<usize>,
 }
 
+/// Which game the content is for.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentEdition {
+    /// Minecraft Java (also for Horizon instances): Modrinth.
+    Java,
+    /// Minecraft Bedrock: CurseForge, with the user's CurseForge key.
+    Bedrock,
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
     /// Search text, e.g. "minimap" or "sodium".
     pub query: String,
-    /// Type of project to search for.
+    /// Content type. Java: `mod` (default), `resourcepack`, `shader`, `datapack` or `modpack`.
+    /// Bedrock: `addon` (default), `texture` or `world`. Example: "texture".
     #[serde(default)]
     #[schemars(extend(
-        "enum" = ["mod", "resourcepack", "shader", "datapack", "modpack", null],
-        "default" = "mod"
+        "enum" = [
+            "mod",
+            "resourcepack",
+            "shader",
+            "datapack",
+            "modpack",
+            "addon",
+            "texture",
+            "world",
+            null
+        ]
     ))]
     pub kind: Option<String>,
+    /// Which game's content to search: `java` (Modrinth) or `bedrock` (CurseForge add-ons,
+    /// textures and worlds; needs the user's CurseForge key). Default: the edition of
+    /// `instance`, or `java` without one. Example: "bedrock".
+    #[serde(default)]
+    pub edition: Option<ContentEdition>,
     /// Take the Minecraft version and loader from this instance (id from list_instances).
-    /// `mc` and `loader` override them.
+    /// `mc` and `loader` override them. A Bedrock instance searches Bedrock content.
     #[serde(default)]
     pub instance: Option<String>,
     /// Minecraft version to filter by, e.g. "1.21.1". Overrides the instance's.
@@ -275,13 +301,18 @@ pub struct InstallEngineArgs {
 pub struct InstallArgs {
     #[doc = instance_doc!()]
     pub instance: String,
-    /// Modrinth project slugs or ids, e.g. ["sodium", "fabric-api"]. Dependencies are added
-    /// on their own; projects already installed are skipped.
+    /// Java and Horizon: Modrinth project slugs or ids, e.g. ["sodium", "fabric-api"];
+    /// dependencies are added on their own and projects already installed are skipped.
+    /// Bedrock: CurseForge project ids or slugs from search_content, e.g. ["123456"].
     pub projects: Vec<String>,
     /// Only return the plan (`installed`, `skipped`, `warnings`): no backup, no changes.
     #[serde(default)]
     #[schemars(extend("default" = false))]
     pub dry_run: bool,
+    /// Bedrock only: world (folder id or exact name) where the installed packs are turned on.
+    /// Default: none, the packs are installed but not turned on. Example: "Survival".
+    #[serde(default)]
+    pub world: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -561,16 +592,20 @@ impl Shard {
     }
 
     #[tool(
-        title = "Search Modrinth",
-        description = "Searches Modrinth for mods, resource packs, shaders, datapacks or \
-                       modpacks, filtered by Minecraft version and loader, given directly or \
-                       taken from an instance. Use it to choose projects for install_content; \
-                       for a file already on disk use import_content. Returns {items: [{id, \
-                       slug, title, description, downloads, date_modified}], offset, limit, \
-                       total}; pass `slug` or `id` to install_content. A modpack result \
-                       cannot be installed by slug: install_modpack needs the .mrpack file or \
-                       its download URL, which the user has to provide. Read-only; needs \
-                       network.",
+        title = "Search content",
+        description = "Searches for content to install. Java (the default): mods, resource \
+                       packs, shaders, datapacks or modpacks on Modrinth, filtered by \
+                       Minecraft version and loader, given directly or taken from an \
+                       instance. Bedrock (`edition: \"bedrock\"` or a Bedrock `instance`): \
+                       add-ons, textures or worlds on CurseForge with the user's key; without \
+                       a key it fails with curseforge_key_missing. Use it to choose projects \
+                       for install_content; for a file already on disk use import_content. \
+                       Returns {items: [{id, slug, title, description, downloads, \
+                       date_modified}], offset, limit, total}, and Bedrock items also carry \
+                       `type` and `website_url`; pass `slug` or `id` to install_content. A \
+                       modpack result cannot be installed by slug: install_modpack needs the \
+                       .mrpack file or its download URL, which the user has to provide. \
+                       Read-only; needs network.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -580,6 +615,47 @@ impl Shard {
     )]
     async fn search_content(&self, Parameters(a): Parameters<SearchArgs>) -> ToolResult {
         let r = async {
+            let inst = match &a.instance {
+                Some(q) => Some(self.core.find_instance(q).await?),
+                None => None,
+            };
+            let of_instance = inst.as_ref().map(|i| i.game.loader == LoaderKind::Bedrock);
+            let bedrock = match (a.edition, of_instance) {
+                (Some(e), Some(i)) if (e == ContentEdition::Bedrock) != i => {
+                    return Err(Error::InvalidInput(
+                        "`edition` does not match the edition of `instance`.".into(),
+                    ));
+                }
+                (Some(e), _) => e == ContentEdition::Bedrock,
+                (None, i) => i.unwrap_or(false),
+            };
+            let limit = a.limit.unwrap_or(10).clamp(1, 50);
+            if bedrock {
+                if a.mc.is_some() || a.loader.is_some() {
+                    return Err(Error::InvalidInput(
+                        "`mc` and `loader` do not apply to Bedrock content.".into(),
+                    ));
+                }
+                let class = match a.kind.as_deref() {
+                    None => BedrockClass::Addon,
+                    Some(k) => BedrockClass::parse(k).ok_or_else(|| {
+                        Error::InvalidInput(format!(
+                            "Unknown Bedrock kind {k:?}: use addon, texture or world."
+                        ))
+                    })?,
+                };
+                return Ok(serde_json::json!(
+                    self.core
+                        .bedrock_search_content(&BedrockQuery {
+                            class,
+                            text: a.query,
+                            sort: SortOrder::Relevance,
+                            offset: 0,
+                            limit,
+                        })
+                        .await?
+                ));
+            }
             let kind = match a.kind.as_deref().unwrap_or("mod") {
                 "mod" => ContentKind::Mod,
                 "resourcepack" => ContentKind::ResourcePack,
@@ -599,26 +675,27 @@ impl Shard {
                 .as_deref()
                 .map(LoaderKind::parse_or_err)
                 .transpose()?;
-            if let Some(q) = &a.instance {
-                let inst = self.core.find_instance(q).await?;
+            if let Some(inst) = inst {
                 mc = mc.or(Some(inst.game.mc));
                 loader = loader.or(Some(inst.game.loader));
             }
-            self.core
-                .search_content(&ContentQuery {
-                    source: Source::Modrinth,
-                    kind,
-                    text: a.query,
-                    mc,
-                    loader: loader.filter(|_| kind.uses_loader()),
-                    offset: 0,
-                    limit: a.limit.unwrap_or(10).clamp(1, 50),
-                    sort: SortOrder::Relevance,
-                })
-                .await
+            Ok(serde_json::json!(
+                self.core
+                    .search_content(&ContentQuery {
+                        source: Source::Modrinth,
+                        kind,
+                        text: a.query,
+                        mc,
+                        loader: loader.filter(|_| kind.uses_loader()),
+                        offset: 0,
+                        limit,
+                        sort: SortOrder::Relevance,
+                    })
+                    .await?
+            ))
         }
         .await;
-        done(r)
+        done::<serde_json::Value>(r)
     }
 
     #[tool(
@@ -841,10 +918,11 @@ impl Shard {
                        Shard (account_not_found if there is none) and may first download \
                        missing files; Bedrock needs its engine installed (see \
                        engines_status). Fails with instance_running if that instance is \
-                       already open.",
+                       already open. A mod bisection left half-done on that instance is undone \
+                       first, re-enabling the mods and restoring the settings it changed.",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = false,
             open_world_hint = true
         )
@@ -891,16 +969,20 @@ impl Shard {
 
     #[tool(
         title = "Install catalog content",
-        description = "Installs Modrinth projects (mods, resource packs, shaders, datapacks) \
-                       with their dependencies into an existing Java or Horizon instance, all \
-                       or nothing. Use it for projects found with search_content; use \
-                       import_content for a local file and install_modpack for a whole \
-                       modpack. It does not install CurseForge projects or Bedrock content. \
-                       Call it with `dry_run: true` first and review the returned \
-                       `installed`, `skipped` and `warnings`. Without dry_run it backs up the \
-                       instance first (returned as `backup`; undo with restore_backup), \
-                       unless everything is already on disk. Needs network. The game must be \
-                       closed.",
+        description = "Installs catalog content into an existing instance. Java and Horizon: \
+                       Modrinth projects (mods, resource packs, shaders, datapacks) with their \
+                       dependencies, all or nothing. Bedrock: CurseForge projects (ids from \
+                       search_content with edition bedrock) with the user's key, into the \
+                       engine's folders; `world` turns the packs on in that world. If a \
+                       Bedrock author does not allow downloads from other apps, it fails \
+                       with the project page: download the file there and use \
+                       import_content. Use import_content for a local file and \
+                       install_modpack for a whole modpack. Call it with `dry_run: true` \
+                       first and review the returned plan (Java and Horizon: `installed`, \
+                       `skipped`, `warnings`; Bedrock: `projects`, `warnings`). On Java and \
+                       Horizon it backs up the instance first (returned as `backup`; undo \
+                       with restore_backup), unless everything is already on disk; Bedrock \
+                       makes no backup. Needs network. The game must be closed.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -909,7 +991,25 @@ impl Shard {
         )
     )]
     async fn install_content(&self, Parameters(a): Parameters<InstallArgs>) -> ToolResult {
+        if let Ok(instance) = self.core.find_instance(&a.instance).await
+            && instance.game.loader == LoaderKind::Bedrock
+        {
+            let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
+            let r = self
+                .core
+                .bedrock_install_content(&instance, &projects, None, a.world.as_deref(), a.dry_run)
+                .await;
+            return done(r.map(|result| WithBackup {
+                backup: None,
+                result,
+            }));
+        }
         let r = async {
+            if a.world.is_some() {
+                return Err(Failed::from(Error::InvalidInput(
+                    "`world` only works with a Bedrock instance.".into(),
+                )));
+            }
             let id = self.id(&a.instance).await?;
             let projects: Vec<&str> = a.projects.iter().map(String::as_str).collect();
             let content = self.core.content();
@@ -1355,8 +1455,8 @@ impl ServerHandler for Shard {
              list_instances. Preview changes with dry_run where a tool has it (install_content, \
              update_content, install_modpack). Most tools that change a Java or Horizon \
              instance back it up first and return that `backup`, which restore_backup undoes; \
-             import_content and the Bedrock side of remove_content and set_content_enabled make \
-             none, and no backup covers Bedrock packs and worlds. Before a risky change no tool \
+             import_content and the Bedrock side of install_content, remove_content and \
+             set_content_enabled make none, and no backup covers Bedrock packs and worlds. Before a risky change no tool \
              backs up, call create_backup. Open the game (launch_instance) or install an engine \
              (install_engine) only when the user asks.",
         )
