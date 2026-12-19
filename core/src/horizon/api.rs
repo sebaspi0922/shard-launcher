@@ -23,6 +23,19 @@ struct RawReply {
     java_major: Option<u32>,
     #[serde(default)]
     options: Vec<RawOption>,
+    /// Solo sirve para filtrar el registro de mods: si una build lo manda con
+    /// otra forma, se ignora (y valen las líneas de reserva) en vez de dejar
+    /// sin instalar la build.
+    #[serde(default, deserialize_with = "lenient_content")]
+    content: Option<BuildContent>,
+}
+
+fn lenient_content<'de, D>(d: D) -> std::result::Result<Option<BuildContent>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(raw).ok())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -42,6 +55,52 @@ pub struct BuildInfo {
     pub java_major: u32,
     pub client_options: Vec<String>,
     pub prepare_options: Vec<String>,
+    /// Qué contenido carga la build (`content` de `horizon-client --launch-api`).
+    /// `None` en las builds que no lo declaran y en las que se instalaron antes
+    /// de que Shard lo guardara: ver [`BuildContent::mod_api`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<BuildContent>,
+}
+
+/// Líneas de la API de contenido que se dan por buenas cuando la build no dice
+/// las suyas. Es la única que publica el registro hoy (todas sus versiones de
+/// mods y shaders son de la 0.2): lo prudente es no ofrecer otra a ciegas.
+pub const FALLBACK_CONTENT_API: &str = "0.2";
+
+/// La parte de `content` de `--launch-api` que usa Shard: qué líneas de la API
+/// de mods y de shaders carga la build. El resto (formatos de packs, modpacks,
+/// mods nativos) se ignora.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BuildContent {
+    #[serde(default, rename = "mod", skip_serializing_if = "Option::is_none")]
+    pub mods: Option<ApiLines>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader: Option<ApiLines>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ApiLines {
+    #[serde(default)]
+    pub api: Vec<String>,
+}
+
+impl BuildContent {
+    /// Líneas de mods que carga la build; sin declararlas, solo la de reserva.
+    pub fn mod_api(content: Option<&Self>) -> Vec<String> {
+        lines(content.and_then(|c| c.mods.as_ref()))
+    }
+
+    /// Líneas de shaders (`.hshader`) que carga la build; ídem.
+    pub fn shader_api(content: Option<&Self>) -> Vec<String> {
+        lines(content.and_then(|c| c.shader.as_ref()))
+    }
+}
+
+fn lines(declared: Option<&ApiLines>) -> Vec<String> {
+    match declared {
+        Some(l) => l.api.clone(),
+        None => vec![FALLBACK_CONTENT_API.to_owned()],
+    }
 }
 
 impl BuildInfo {
@@ -77,6 +136,7 @@ impl BuildInfo {
             java_major,
             client_options: client.options.into_iter().map(|o| o.name).collect(),
             prepare_options: prepare.options.into_iter().map(|o| o.name).collect(),
+            content: client.content,
         };
         for needed in ["--resources", "--game-dir", "--home", "--session-stdin"] {
             if !info.client_takes(needed) {
@@ -228,6 +288,37 @@ mod tests {
         assert_eq!(info.java_major, 25);
         assert!(info.client_takes("--quickPlayMultiplayer"));
         assert!(info.prepare_takes("--java-home"));
+        let content = info.content.as_ref();
+        assert_eq!(BuildContent::mod_api(content), ["0.2"]);
+        assert_eq!(BuildContent::shader_api(content), ["0.2"]);
+    }
+
+    #[test]
+    fn content_se_guarda_y_sin_el_se_usa_la_linea_de_reserva() {
+        let info = BuildInfo::from_replies(CLIENT, PREPARE).unwrap();
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["content"]["mod"]["api"], serde_json::json!(["0.2"]));
+        let back: BuildInfo = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back, info);
+        // Un `builds/<tag>.json` de antes no trae `content`.
+        let mut viejo = json;
+        viejo.as_object_mut().unwrap().remove("content");
+        let viejo: BuildInfo = serde_json::from_value(viejo).unwrap();
+        assert_eq!(viejo.content, None);
+        assert_eq!(BuildContent::mod_api(None), [FALLBACK_CONTENT_API]);
+        // Una build que declara otras líneas manda sobre la de reserva.
+        let otra = CLIENT.replace(r#""0.2""#, r#""0.3""#);
+        let info = BuildInfo::from_replies(&otra, PREPARE).unwrap();
+        assert_eq!(BuildContent::mod_api(info.content.as_ref()), ["0.3"]);
+        // Un `content` con otra forma no tumba la build: se ignora.
+        let mut rara: serde_json::Value = serde_json::from_str(CLIENT).unwrap();
+        rara["content"]["mod"]["api"] = serde_json::json!("0.2");
+        let info = BuildInfo::from_replies(&rara.to_string(), PREPARE).unwrap();
+        assert_eq!(info.content, None);
+        assert_eq!(
+            BuildContent::mod_api(info.content.as_ref()),
+            [FALLBACK_CONTENT_API]
+        );
     }
 
     #[test]

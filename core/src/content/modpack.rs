@@ -442,6 +442,11 @@ impl Content {
                 self.host_allowed(url, &[], CURSEFORGE_HOST_SUFFIXES),
                 "CurseForge",
             ),
+            // Solo assets de releases de GitHub (o los servidores de prueba).
+            Source::Horizon => (
+                self.host_allowed(url, &[], &[]) || super::horizon::github_release_asset(url),
+                "Horizon",
+            ),
         };
         if ok {
             return Ok(());

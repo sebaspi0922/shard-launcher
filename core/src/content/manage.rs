@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::types::ContentKind;
-use super::{Content, SOURCE_UNKNOWN, load_index, update_index};
+use super::{Content, SOURCE_UNKNOWN, horizon, load_index, update_index};
 use crate::fsutil::blocking;
 use crate::instance::LoaderKind;
 use crate::paths::{safe_join, single_segment};
@@ -25,7 +25,7 @@ pub struct InstalledContent {
     pub file: String,
     /// Estado real en disco (manda sobre `content.json`).
     pub enabled: bool,
-    /// `modrinth`, `curseforge` o `unknown`.
+    /// `modrinth`, `curseforge`, `horizon` o `unknown`.
     pub source: String,
     pub project_id: Option<String>,
     pub project_name: Option<String>,
@@ -40,9 +40,11 @@ pub struct InstalledContent {
     pub world: Option<String>,
 }
 
-/// Ruta del archivo activo (sin `.disabled`) de una entrada.
+/// Ruta del archivo activo (sin `.disabled`) de una entrada. Un mod `.hmod`
+/// es de Horizon y vive en `horizon-mods/`, no en `mods/`.
 pub(crate) fn content_path(game_dir: &Path, kind: ContentKind, file: &str) -> Result<PathBuf> {
     match kind {
+        ContentKind::Mod if is_hmod(file) => safe_join(&game_dir.join(horizon::MODS_DIR), file),
         ContentKind::Datapack => {
             let (world, name) = file
                 .split_once('/')
@@ -61,6 +63,13 @@ pub(crate) fn content_path(game_dir: &Path, kind: ContentKind, file: &str) -> Re
             safe_join(&game_dir.join(folder), file)
         }
     }
+}
+
+/// ¿Es un mod de Horizon (`.hmod`)? Se activa en `horizon-mods.txt`, no
+/// renombrándolo. Como Horizon, la extensión distingue mayúsculas: un
+/// `X.HMOD` no lo carga y no es un `.hmod`.
+pub(crate) fn is_hmod(file: &str) -> bool {
+    file.ends_with(".hmod")
 }
 
 pub(crate) fn disabled_path(path: &Path) -> PathBuf {
@@ -225,13 +234,53 @@ fn scan_dir(
 }
 
 /// Un solo salto al pool de bloqueo para todo el escaneo (antes, uno por archivo).
-async fn scan_disk(game_dir: &Path) -> Result<Vec<DiskEntry>> {
+/// `horizon`: la instancia es de Horizon y se miran también sus `.hmod`.
+async fn scan_disk(game_dir: &Path, horizon: bool) -> Result<Vec<DiskEntry>> {
     let game_dir = game_dir.to_path_buf();
-    blocking(move || scan_disk_sync(&game_dir)).await
+    blocking(move || scan_disk_sync(&game_dir, horizon)).await
 }
 
-fn scan_disk_sync(game_dir: &Path) -> Result<Vec<DiskEntry>> {
+/// Los `<id>.hmod` de `horizon-mods/`, como mods. En disco siempre están
+/// «activos»: lo que los enciende es `horizon-mods.txt` (ver `Content::list`).
+/// Las carpetas (mods Java portados por el launcher de Horizon) y los ocultos
+/// (`.horizon-mod-data/`, descargas a medias) no cuentan.
+fn scan_hmods(dir: &Path, scan: &mut Scan) -> Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Error::io(dir, e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(dir, e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !is_hmod(&name) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(entry.path()) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        scan.pos
+            .insert((ContentKind::Mod.as_str(), name.clone()), scan.out.len());
+        scan.out.push(DiskEntry {
+            kind: ContentKind::Mod,
+            file: name,
+            enabled: true,
+            size: meta.len(),
+            is_dir: false,
+            world: None,
+        });
+    }
+    Ok(())
+}
+
+fn scan_disk_sync(game_dir: &Path, horizon: bool) -> Result<Vec<DiskEntry>> {
     let mut scan = Scan::default();
+    if horizon {
+        scan_hmods(&game_dir.join(horizon::MODS_DIR), &mut scan)?;
+    }
     for kind in [
         ContentKind::Mod,
         ContentKind::ResourcePack,
@@ -290,16 +339,29 @@ impl Content {
     /// Archivos de `mods/`, `resourcepacks/`, `shaderpacks/` y los datapacks de
     /// cada mundo, con la procedencia de `content.json` cuando la hay.
     ///
-    /// En Horizon «activo» es solo el shader elegido: es para mostrar. Quien
-    /// busca el archivo en disco usa [`Content::list_disk`].
+    /// En Horizon también los `.hmod` de `horizon-mods/`. Allí «activo» es,
+    /// en los shaders, solo el elegido y, en los mods, lo que encienda
+    /// `horizon-mods.txt`: es para mostrar. Quien busca el archivo en disco
+    /// usa [`Content::list_disk`].
     pub async fn list(&self, instance: &str) -> Result<Vec<InstalledContent>> {
         let inst = self.core.find_instance(instance).await?;
         let mut out = self.list_disk(&inst.id).await?;
-        // Horizon carga un solo shader: «activo» es el elegido en horizon-graphics.txt.
         if inst.game.loader == LoaderKind::Horizon {
+            // Horizon carga un solo shader: el elegido en horizon-graphics.txt.
             let picked = self.core.horizon_shader(&inst).await?;
             for c in out.iter_mut().filter(|c| c.kind == ContentKind::Shader) {
                 c.enabled = c.enabled && picked.as_deref() == Some(c.file.as_str());
+            }
+            let game_dir = self.core.instance_game_dir(&inst.id)?;
+            let mods = horizon::read_mod_list(&game_dir).await?;
+            for c in out
+                .iter_mut()
+                .filter(|c| c.kind == ContentKind::Mod && is_hmod(&c.file))
+            {
+                // Sin un id válido, Horizon no sabe encenderlo.
+                c.enabled = horizon::hmod_mod_id(&game_dir, &c.file)
+                    .await
+                    .is_some_and(|id| horizon::mod_on(&mods, &id));
             }
         }
         Ok(out)
@@ -312,7 +374,7 @@ impl Content {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let index = load_index(&self.index_path(&inst.id)?).await?;
-        let disk = scan_disk(&game_dir).await?;
+        let disk = scan_disk(&game_dir, inst.game.loader == LoaderKind::Horizon).await?;
         // Primera entrada por (tipo, archivo), como `ContentIndex::find`, sin recorrer la lista por cada archivo.
         let mut by_file: HashMap<(&str, &str), &super::ContentFile> =
             HashMap::with_capacity(index.files.len());
@@ -405,7 +467,9 @@ impl Content {
         Ok(resolve_one(&list, &format!("{}/{name}", kind.as_str()))?.clone())
     }
 
-    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`).
+    /// Activa o desactiva un archivo (`<f>` ↔ `<f>.disabled`). En Horizon, un
+    /// shader se elige en `horizon-graphics.txt` y un `.hmod` se enciende en
+    /// `horizon-mods.txt`, sin mover el archivo.
     ///
     /// Excepción a propósito de la invariante «backup antes de tocar `mods/`»:
     /// no hace backup ni exige el juego cerrado. Es un renombrado reversible y
@@ -429,6 +493,33 @@ impl Content {
             return self
                 .set_horizon_shader_enabled(&inst, &game_dir, item, enabled)
                 .await;
+        }
+        // Un `.hmod` no se renombra: se enciende en `horizon-mods.txt`, con el
+        // id de su `horizon-mod.toml`.
+        if item.kind == ContentKind::Mod && is_hmod(&item.file) {
+            let id = horizon::hmod_mod_id(&game_dir, &item.file)
+                .await
+                .ok_or_else(|| {
+                    Error::InvalidInput(format!(
+                        "{}: can't tell its mod id (its horizon-mod.toml can't be read and its name is not a valid id), so Horizon can't turn it on or off",
+                        item.file
+                    ))
+                })?;
+            horizon::set_mod(&game_dir, &id, enabled).await?;
+            item.enabled = enabled;
+            let name = item.file.clone();
+            update_index(&self.index_path(&inst.id)?, |idx| {
+                if let Some(e) = idx
+                    .files
+                    .iter_mut()
+                    .find(|f| f.kind == "mod" && f.file == name)
+                {
+                    e.enabled = enabled;
+                }
+                Ok(())
+            })
+            .await?;
+            return Ok(item);
         }
         let active = content_path(&game_dir, item.kind, &item.file)?;
         let (from, to, taken) = if enabled {
@@ -498,13 +589,20 @@ impl Content {
         Ok(item)
     }
 
-    /// Borra el archivo y su entrada de `content.json`.
+    /// Borra el archivo y su entrada de `content.json` (y, de un `.hmod`, su
+    /// línea de `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
         let inst = self.core.find_instance(instance).await?;
         let game_dir = self.core.instance_game_dir(&inst.id)?;
         let list = self.list_disk(&inst.id).await?;
         let item = resolve_one(&list, file)?.clone();
         let path = disk_path(&game_dir, item.kind, &item.file, item.enabled)?;
+        // El id de un `.hmod` se lee de su manifiesto: antes de borrarlo.
+        let mod_id = if item.kind == ContentKind::Mod && is_hmod(&item.file) {
+            horizon::hmod_mod_id(&game_dir, &item.file).await
+        } else {
+            None
+        };
         let result = if item.is_dir {
             tokio::fs::remove_dir_all(&path).await
         } else {
@@ -517,6 +615,11 @@ impl Content {
             Ok(())
         })
         .await?;
+        // Lo último: si falla, solo queda una línea de un mod que ya no está,
+        // que Horizon ignora.
+        if let Some(id) = mod_id {
+            horizon::set_mod(&game_dir, &id, false).await?;
+        }
         Ok(item)
     }
 }

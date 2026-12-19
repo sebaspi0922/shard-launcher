@@ -81,6 +81,7 @@ fn de_la_fuente(source: Source, host: &str) -> bool {
         Source::CurseForge => ["forgecdn.net", "curseforge.com"]
             .iter()
             .any(|d| host == *d || host.ends_with(&format!(".{d}"))),
+        Source::Horizon => unreachable!("estas pruebas son de Modrinth y CurseForge"),
     }
 }
 
@@ -88,6 +89,7 @@ fn nombre(source: Source) -> &'static str {
     match source {
         Source::Modrinth => "Modrinth",
         Source::CurseForge => "CurseForge",
+        Source::Horizon => unreachable!("estas pruebas son de Modrinth y CurseForge"),
     }
 }
 
@@ -155,6 +157,7 @@ async fn montar(
                 .await;
             id.to_string()
         }
+        Source::Horizon => unreachable!("estas pruebas son de Modrinth y CurseForge"),
     }
 }
 
@@ -187,6 +190,7 @@ fn instalar_solo_baja_por_https_de_un_servidor_de_la_fuente() {
                 let buena = match source {
                     Source::Modrinth => "https://cdn.modrinth.com/data/x/buena.jar",
                     Source::CurseForge => "https://edge.forgecdn.net/files/1/2/buena.jar",
+                    Source::Horizon => unreachable!("solo Modrinth y CurseForge"),
                 };
                 let (url_raiz, url_dep) = if en_la_raiz {
                     (url.texto.as_str(), buena)

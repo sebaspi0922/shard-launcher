@@ -1,10 +1,12 @@
 //! Contenido de las instancias: mods, resource packs, shaders y datapacks de
-//! Modrinth y CurseForge, registro de procedencia (`content.json`) y modpacks.
+//! Modrinth, CurseForge y el registro de Horizon, registro de procedencia
+//! (`content.json`) y modpacks.
 //! Diseño en `docs/arquitectura.md`.
 
 pub mod curseforge;
 mod dependencia_puesta;
 mod hashes;
+pub(crate) mod horizon;
 mod icons;
 mod install;
 mod manage;
@@ -60,7 +62,7 @@ pub struct ContentFile {
     /// Nombre del archivo sin el sufijo `.disabled`.
     pub file: String,
     pub enabled: bool,
-    /// `modrinth`, `curseforge` o `unknown`.
+    /// `modrinth`, `curseforge`, `horizon` o `unknown`.
     pub source: String,
     pub project_id: Option<String>,
     pub project_name: Option<String>,
@@ -296,11 +298,13 @@ impl Content {
         Ok(self.core.instance_dir(instance_id)?.join("content.json"))
     }
 
-    /// Busca proyectos.
+    /// Busca proyectos. En el registro de Horizon, sin instancia: ver
+    /// [`Content::search_horizon`].
     pub async fn search(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
         match q.source {
             Source::Modrinth => self.modrinth.search(q).await,
             Source::CurseForge => self.curseforge.search(q).await,
+            Source::Horizon => self.search_horizon(q, None).await,
         }
     }
 
@@ -309,6 +313,7 @@ impl Content {
         match source {
             Source::Modrinth => self.modrinth.project(project).await,
             Source::CurseForge => self.curseforge.project(project).await,
+            Source::Horizon => self.horizon_project(project).await,
         }
     }
 
@@ -317,12 +322,20 @@ impl Content {
         match source {
             Source::Modrinth => self.modrinth.projects(ids).await,
             Source::CurseForge => self.curseforge.projects(ids).await,
+            Source::Horizon => {
+                let mut out = Vec::with_capacity(ids.len());
+                for id in ids {
+                    out.push(self.horizon_project(id).await?);
+                }
+                Ok(out)
+            }
         }
     }
 
     /// Versiones compatibles con `mc` y `loader` (la más nueva primero).
     /// El loader solo se aplica si se pasa: quien llama decide si el tipo de
-    /// contenido depende de él (los resource packs y shaders, no).
+    /// contenido depende de él (los resource packs y shaders, no). En el
+    /// registro de Horizon, sin instancia: ver [`Content::versions_horizon`].
     pub async fn versions(
         &self,
         source: Source,
@@ -330,6 +343,9 @@ impl Content {
         mc: Option<&str>,
         loader: Option<LoaderKind>,
     ) -> Result<Vec<ContentVersion>> {
+        if source == Source::Horizon {
+            return self.versions_horizon(project, None, mc).await;
+        }
         let loaders: Vec<String> = loader
             .map(|l| {
                 types::loader_names(l)
@@ -349,6 +365,7 @@ impl Content {
                     .project_versions(project, mc, &loaders)
                     .await?
             }
+            Source::Horizon => unreachable!("handled above"),
         };
         versions.retain(|v| is_compatible(v, mc, &loaders));
         versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
@@ -365,6 +382,7 @@ impl Content {
         match source {
             Source::Modrinth => self.modrinth.version(version).await,
             Source::CurseForge => self.curseforge.version(project, version).await,
+            Source::Horizon => self.horizon_version(project, version).await,
         }
     }
 }

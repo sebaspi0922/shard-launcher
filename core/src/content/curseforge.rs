@@ -680,6 +680,7 @@ impl RawFile {
                 filename: self.file_name,
                 url,
                 sha1,
+                sha256: None,
                 size: self.file_length,
                 primary: true,
                 fallback_url: fallback,
