@@ -28,11 +28,19 @@ fn instance(
     ago: Option<i64>,
     minutes: u64,
 ) -> Record {
+    let game = lcore::instance::GameVersion {
+        mc: mc.into(),
+        loader: lcore::instance::LoaderKind::parse(loader)
+            .unwrap_or(lcore::instance::LoaderKind::Vanilla),
+        loader_version: None,
+    };
     Record {
         id: id.into(),
         name: name.into(),
         mc: mc.into(),
         loader: loader.into(),
+        edition: game.loader.edition().as_str().into(),
+        meta: crate::instances::meta_line(&game),
         created_at: NOW - 200 * D,
         last_played: ago.map(|a| NOW - a),
         playtime_seconds: minutes * 60,

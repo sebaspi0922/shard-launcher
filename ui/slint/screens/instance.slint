@@ -161,9 +161,10 @@ component Header inherits Rectangle {
                 HorizontalLayout {
                     alignment: start;
                     spacing: 8px;
+                    Tag { text: Fmt.edition(root.item.edition); strong: true; accessible-id: "tag-edition"; }
                     Tag {
-                        text: InstanceState.loader-version == "" ? Fmt.version-line(root.item.mc, root.item.loader)
-                            : Fmt.version-line(root.item.mc, root.item.loader) + " " + InstanceState.loader-version;
+                        text: InstanceState.loader-version == "" ? root.item.meta
+                            : root.item.meta + " " + InstanceState.loader-version;
                         dot: Fmt.loader-color(root.item.loader);
                         strong: true;
                         accessible-id: "tag";

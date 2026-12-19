@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use lcore::events::Event;
+use lcore::instance::Edition;
 use slint::{ComponentHandle, Image, Model as _, ModelRc, SharedPixelBuffer, VecModel};
 
 use crate::appearance::Appearance;
@@ -21,8 +22,8 @@ use crate::notices::{CrashNotice, Crashes, Update, UpdateStatus, UpdateView};
 use crate::prefs::UiPrefs;
 use crate::{
     AccountChip, Activity, Fmt, HomeState, InstanceItem, InstanceTab, InstancesState,
-    LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, Route, ServerItem,
-    SettingsState, UpdatePhase, art, errors, face, i18n,
+    LaunchFailure, LaunchPhase, LaunchState, LoadState, MainWindow, Notices, PillItem, Route,
+    ServerItem, SettingsState, UpdatePhase, art, errors, face, i18n,
 };
 
 /// Lo que la UI pide hacer fuera de ella (núcleo, diálogos).
@@ -56,6 +57,8 @@ pub trait Actions {
     fn open_url(&self, _url: &str) {}
     /// Volver a consultar el estado de los servidores (al entrar en Inicio).
     fn refresh_servers(&self) {}
+    /// Guardar `ui.json` (el filtro de edición de la Biblioteca).
+    fn save_prefs(&self, _prefs: &UiPrefs) {}
 }
 
 /// Quien quiere enterarse de cada cambio del modelo (bandeja, etc.).
@@ -225,6 +228,7 @@ impl Controller {
         });
         on!(ctl, st, on_grid_changed, |c, g| c.model.borrow_mut().grid =
             g);
+        on!(ctl, st, on_edition_changed, |c, e| c.set_edition(&e));
         on!(ctl, st, on_open, |c, id| c.open_instance(&id, None));
         on!(ctl, st, on_play, |c, id| c.play(&id));
         on!(ctl, st, on_new_instance, |c| c.new_instance());
@@ -759,7 +763,19 @@ impl Controller {
 
     /// Preferencias de apariencia (`ui.json`).
     pub fn set_prefs(&self, p: UiPrefs) {
+        let edition = p.library_edition.clone();
         self.appearance.set_prefs(p);
+        if std::mem::replace(&mut self.model.borrow_mut().edition, edition.clone()) != edition {
+            self.refresh();
+        }
+    }
+
+    /// Eligió un chip de edición en la Biblioteca: filtra y lo recuerda en `ui.json`.
+    fn set_edition(&self, edition: &str) {
+        self.model.borrow_mut().edition = edition.to_owned();
+        self.refresh();
+        self.actions
+            .save_prefs(&self.appearance.set_library_edition(edition));
     }
 
     /// `false` si el resultado se descarta (hay una instalación en marcha).
@@ -869,6 +885,8 @@ impl Controller {
             name: r.name.as_str().into(),
             mc: r.mc.as_str().into(),
             loader: r.loader.as_str().into(),
+            edition: r.edition.as_str().into(),
+            meta: instances::display_meta(&self.lang(), r).into(),
             playtime: r.playtime_seconds.min(i32::MAX as u64) as i32,
             last_ago: r
                 .last_played
@@ -1092,6 +1110,19 @@ impl Controller {
         sync(&self.items, items);
         st.set_total(m.all.len() as i32);
         st.set_grid(m.grid);
+        let pills: Vec<PillItem> = m
+            .edition_chips(&lang)
+            .into_iter()
+            .map(|(value, label, count)| PillItem {
+                value: value.into(),
+                label: label.into(),
+                icon: "".into(),
+                count: count as i32,
+            })
+            .collect();
+        st.set_show_editions(m.shows_editions());
+        st.set_edition(m.edition_filter().map_or("all", Edition::as_str).into());
+        st.set_edition_items(ModelRc::new(VecModel::from(pills)));
         let state = match &m.load {
             Load::Loading => LoadState::Loading,
             Load::Ready => LoadState::Ready,

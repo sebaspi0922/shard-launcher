@@ -156,6 +156,8 @@ mod tests {
             name: id.into(),
             mc: "1.21".into(),
             loader: "vanilla".into(),
+            edition: "java".into(),
+            meta: "1.21 · Vanilla".into(),
             created_at: 0,
             last_played: None,
             playtime_seconds: 0,

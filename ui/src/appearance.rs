@@ -112,6 +112,14 @@ impl Appearance {
         self.prefs.borrow().clone()
     }
 
+    /// Apunta el filtro de edición de la Biblioteca sin repintar nada y devuelve las
+    /// preferencias para guardarlas.
+    pub fn set_library_edition(&self, edition: &str) -> UiPrefs {
+        let mut p = self.prefs.borrow_mut();
+        p.library_edition = edition.to_owned();
+        p.clone()
+    }
+
     pub fn colors(&self) -> Colors {
         self.colors.get()
     }

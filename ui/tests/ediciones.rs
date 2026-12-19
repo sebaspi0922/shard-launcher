@@ -1,0 +1,325 @@
+//! La Biblioteca con ediciones: insignia en tarjeta, fila y ficha, y chips para filtrar por
+//! edición. Deja capturas en `target/ediciones-capturas/` (o `EDICIONES_CAPTURAS`) para
+//! revisarlas.
+
+mod comun;
+use comun::{by_id, click_y_settle};
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use lcore::instance::{GameVersion, LoaderKind};
+use shard_ui::controller::{Actions, Controller};
+use shard_ui::fixtures::{self, Recorder};
+use shard_ui::inst_settings::InstSettings;
+use shard_ui::instance::InstanceDetail;
+use shard_ui::instances::Record;
+use shard_ui::prefs::UiPrefs;
+use shard_ui::{InstanceState, InstancesState, MainWindow, Route};
+use slint::{ComponentHandle, Model};
+
+/// Guarda lo que la Biblioteca pide guardar en `ui.json`.
+struct Guarda(Rc<RefCell<Vec<UiPrefs>>>);
+
+impl Actions for Guarda {
+    fn play(&self, _: &str) {}
+    fn save_prefs(&self, prefs: &UiPrefs) {
+        self.0.borrow_mut().push(prefs.clone());
+    }
+}
+
+fn out_dir() -> PathBuf {
+    let dir = std::env::var_os("EDICIONES_CAPTURAS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/ediciones-capturas")
+        });
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn snap(ui: &MainWindow, path: &Path) {
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(1000);
+    i_slint_backend_testing::testing_backend::mock_elapsed_time(0);
+    let buf = ui.window().take_snapshot().expect("captura");
+    let file = std::fs::File::create(path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), buf.width(), buf.height());
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .unwrap()
+        .write_image_data(buf.as_bytes())
+        .unwrap();
+}
+
+fn game(loader: LoaderKind, mc: &str, loader_version: Option<&str>) -> GameVersion {
+    GameVersion {
+        mc: mc.into(),
+        loader,
+        loader_version: loader_version.map(Into::into),
+    }
+}
+
+/// El juego que se les pone a las dos instancias que no son Java.
+fn juego_de(id: &str) -> Option<GameVersion> {
+    match id {
+        "survival-amigos" => Some(game(
+            LoaderKind::Bedrock,
+            "latest",
+            Some("bedrock_on_linux"),
+        )),
+        "skyblock-tecnico" => Some(game(
+            LoaderKind::Horizon,
+            "26.3",
+            Some("nightly-2026-12-13-7ec3f5b"),
+        )),
+        _ => None,
+    }
+}
+
+/// Tres Java (Create, Vanilla puro, Pruebas de shaders), un Bedrock con BedrockOnLinux
+/// (Survival con amigos) y un Horizon con una nightly (Skyblock técnico).
+fn mixta() -> Vec<Record> {
+    fixtures::sample_instances()
+        .into_iter()
+        .map(|r| match juego_de(&r.id) {
+            Some(g) => {
+                let mut d = fixtures::detail::sample_detail(&r.id).unwrap();
+                d.instance.game = g;
+                Record::from(d.instance)
+            }
+            None => r,
+        })
+        .collect()
+}
+
+fn solo_java() -> Vec<Record> {
+    fixtures::sample_instances()
+}
+
+fn ui_items(ui: &MainWindow) -> Vec<(String, String, String)> {
+    let st = ui.global::<InstancesState>();
+    st.get_items()
+        .iter()
+        .map(|i| {
+            (
+                i.name.to_string(),
+                i.edition.to_string(),
+                i.meta.to_string(),
+            )
+        })
+        .collect()
+}
+
+fn pills(ui: &MainWindow) -> Vec<String> {
+    by_id(ui, "edition-pill")
+        .iter()
+        .map(|e| e.accessible_label().unwrap().to_string())
+        .collect()
+}
+
+fn pill(ui: &MainWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
+    by_id(ui, "edition-pill")
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no hay la píldora «{label}»"))
+}
+
+fn first_card_y(ui: &MainWindow) -> f32 {
+    by_id(ui, "card")[0].absolute_position().y
+}
+
+#[test]
+fn biblioteca_con_ediciones() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .expect("plataforma");
+    let out = out_dir();
+    let ui = MainWindow::new().unwrap();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.set_animate_background(false);
+    let guardado = Rc::new(RefCell::new(Vec::new()));
+    let ctl = Controller::new(
+        &ui,
+        "es",
+        Box::new(|| fixtures::NOW),
+        Box::new(Guarda(guardado.clone())),
+    );
+    let rec = Recorder::default();
+    let detail = InstanceDetail::new(&ui, ctl.clone(), Box::new(rec.clone()));
+    let _settings = InstSettings::new(&ui, &detail, Box::new(rec.clone()));
+    ui.set_route(Route::Instances);
+    ui.show().unwrap();
+    ctl.set_instances(mixta());
+    let st = ui.global::<InstancesState>();
+
+    // 1. Todas: cada tarjeta con su insignia y su versión sin la edición.
+    assert_eq!(pills(&ui), ["Todas", "Java", "Bedrock", "Horizon"]);
+    let items = ui_items(&ui);
+    assert_eq!(items.len(), 5);
+    let meta = |nombre: &str| {
+        items
+            .iter()
+            .find(|i| i.0 == nombre)
+            .map(|i| (i.1.clone(), i.2.clone()))
+            .unwrap()
+    };
+    assert_eq!(
+        meta("Survival con amigos"),
+        ("bedrock".into(), "BedrockOnLinux".into())
+    );
+    assert_eq!(
+        meta("Skyblock técnico"),
+        ("horizon".into(), "26.3 · nightly 2026-12-13".into())
+    );
+    assert_eq!(
+        meta("Create: Aeronáutica"),
+        ("java".into(), "1.20.1 · Forge".into())
+    );
+    let con_chips = first_card_y(&ui);
+    snap(&ui, &out.join("biblioteca-todas.png"));
+
+    // 2. La píldora filtra, y se recuerda.
+    click_y_settle(&pill(&ui, "Bedrock"));
+    assert_eq!(
+        ui_items(&ui)
+            .iter()
+            .map(|i| i.0.as_str())
+            .collect::<Vec<_>>(),
+        ["Survival con amigos"]
+    );
+    assert_eq!(st.get_edition(), "bedrock");
+    assert_eq!(st.get_total(), 5, "el contador sigue siendo el total");
+    assert_eq!(
+        guardado
+            .borrow()
+            .iter()
+            .map(|p| p.library_edition.as_str())
+            .collect::<Vec<_>>(),
+        ["bedrock"]
+    );
+    snap(&ui, &out.join("biblioteca-filtro-bedrock.png"));
+
+    // 3. El filtro se combina con la búsqueda; sin coincidencias sale el aviso de siempre.
+    st.invoke_search("create".into());
+    assert!(ui_items(&ui).is_empty());
+    assert_eq!(by_id(&ui, "no-results").len(), 1);
+    click_y_settle(&pill(&ui, "Java"));
+    assert_eq!(ui_items(&ui).len(), 1, "Create es Java");
+    st.invoke_search("".into());
+    click_y_settle(&pill(&ui, "Todas"));
+    assert_eq!(ui_items(&ui).len(), 5);
+    assert_eq!(guardado.borrow().last().unwrap().library_edition, "all");
+
+    // 4. En lista: «Java · 1.21.4 · Fabric», una sola línea.
+    st.set_grid(false);
+    st.invoke_grid_changed(false);
+    assert_eq!(by_id(&ui, "row").len(), 5);
+    snap(&ui, &out.join("biblioteca-lista.png"));
+    st.set_grid(true);
+    st.invoke_grid_changed(true);
+
+    // 5. Al arrancar se toma el último filtro de las prefs; si esa edición ya no está, se ve todo
+    //    y la preferencia se conserva.
+    ctl.set_prefs(UiPrefs {
+        library_edition: "horizon".into(),
+        ..Default::default()
+    });
+    assert_eq!(ui_items(&ui).len(), 1);
+    assert_eq!(st.get_edition(), "horizon");
+    ctl.set_instances(
+        mixta()
+            .into_iter()
+            .filter(|r| r.edition != "horizon")
+            .collect(),
+    );
+    assert_eq!(ui_items(&ui).len(), 4, "sin Horizon se ve todo");
+    assert_eq!(st.get_edition(), "all");
+    assert_eq!(
+        ctl.model.borrow().edition,
+        "horizon",
+        "la preferencia sigue"
+    );
+    ctl.set_prefs(UiPrefs::default());
+
+    // 6. Con una sola edición no hay fila de chips y el cuerpo sube sus 48 px.
+    ctl.set_instances(solo_java());
+    assert!(pills(&ui).is_empty());
+    assert!(!st.get_show_editions());
+    let sin_chips = first_card_y(&ui);
+    assert_eq!(con_chips - sin_chips, 48.0, "la fila ocupa 36 + 12 px");
+    snap(&ui, &out.join("biblioteca-solo-java.png"));
+
+    // 7. Ficha: insignia de edición antes de la versión.
+    ctl.set_instances(mixta());
+    let ficha = |id: &str, file: &str| {
+        let mut d = fixtures::detail::sample_detail(id).unwrap();
+        if let Some(g) = juego_de(id) {
+            d.instance.game = g;
+        }
+        detail.open(id, None);
+        detail.loaded(id, Ok(d));
+        snap(&ui, &out.join(file));
+        let state = ui.global::<InstanceState>();
+        let tag = by_id(&ui, "tag-edition");
+        assert_eq!(tag.len(), 1, "una insignia de edición en la cabecera");
+        (
+            tag[0].accessible_label().unwrap().to_string(),
+            state.get_item().meta.to_string(),
+            state.get_loader_version().to_string(),
+        )
+    };
+    // En Bedrock y en Horizon el motor o la build ya salen en la versión: no se repiten.
+    assert_eq!(
+        ficha("survival-amigos", "ficha-bedrock.png"),
+        ("Bedrock".into(), "BedrockOnLinux".into(), "".into())
+    );
+    assert_eq!(
+        ficha("skyblock-tecnico", "ficha-horizon.png"),
+        (
+            "Horizon".into(),
+            "26.3 · nightly 2026-12-13".into(),
+            "".into()
+        )
+    );
+    let (edicion, meta, loader_version) = ficha("create-aeronautica", "ficha-java.png");
+    assert_eq!(
+        (edicion.as_str(), meta.as_str()),
+        ("Java", "1.20.1 · Forge")
+    );
+    assert_eq!(
+        loader_version, "47.3.0",
+        "en Java, la versión del loader sigue"
+    );
+
+    // 8. En inglés.
+    ctl.set_language("en");
+    detail.close();
+    ui.set_route(Route::Instances);
+    assert_eq!(pills(&ui), ["All", "Java", "Bedrock", "Horizon"]);
+    snap(&ui, &out.join("biblioteca-todas-en.png"));
+
+    // 9. Un loader personalizado (lo que crea el importador) conserva su nombre en la línea.
+    let mut importada = solo_java().remove(0);
+    importada.loader = "custom".into();
+    importada.meta = "1.19.2".into();
+    let meta_de_la_primera = |ui: &MainWindow| {
+        ui.global::<InstancesState>()
+            .get_items()
+            .row_data(0)
+            .unwrap()
+            .meta
+            .to_string()
+    };
+    ctl.set_instances(vec![importada]);
+    assert_eq!(meta_de_la_primera(&ui), "1.19.2 · Custom");
+    ctl.set_language("es");
+    assert_eq!(meta_de_la_primera(&ui), "1.19.2 · Personalizado");
+    ui.hide().unwrap();
+}

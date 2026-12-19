@@ -3,10 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
+use lcore::instance::Edition;
+
 use crate::theme::Style;
 
 /// Tamaño máximo que se lee (como el bridge).
 const MAX_BYTES: u64 = 256 * 1024;
+
+/// Valor de `library_edition` que no filtra.
+pub const ALL_EDITIONS: &str = "all";
 
 /// De dónde sale el color de acento.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,6 +43,8 @@ pub struct UiPrefs {
     pub performance: bool,
     /// `None` = nunca se marcó.
     pub first_run_done: Option<bool>,
+    /// Filtro de la Biblioteca: `all` o una edición (`lcore::instance::Edition::as_str`).
+    pub library_edition: String,
 }
 
 impl Default for UiPrefs {
@@ -52,6 +59,7 @@ impl Default for UiPrefs {
             dim: 0.45,
             performance: false,
             first_run_done: None,
+            library_edition: ALL_EDITIONS.into(),
         }
     }
 }
@@ -104,6 +112,12 @@ pub fn parse(json: &str) -> UiPrefs {
         dim: number("dim", d.dim, 0.0, 0.85),
         performance: j.get("performance").and_then(|b| b.as_bool()) == Some(true),
         first_run_done: j.get("first_run_done").and_then(|b| b.as_bool()),
+        library_edition: j
+            .get("library_edition")
+            .and_then(|v| v.as_str())
+            .filter(|e| *e == ALL_EDITIONS || Edition::parse(e).is_some())
+            .unwrap_or(&d.library_edition)
+            .to_owned(),
     }
 }
 
@@ -143,6 +157,10 @@ impl UiPrefs {
         if let Some(done) = self.first_run_done {
             j.insert("first_run_done".into(), done.into());
         }
+        j.insert(
+            "library_edition".into(),
+            self.library_edition.as_str().into(),
+        );
         serde_json::Value::Object(j)
     }
 }
@@ -185,6 +203,7 @@ mod tests {
             dim: 0.3,
             performance: true,
             first_run_done: Some(true),
+            library_edition: "bedrock".into(),
         };
         save(&dir, &p).unwrap();
         assert_eq!(load(&dir), p);
@@ -193,6 +212,30 @@ mod tests {
         assert!(j.get("background_path").is_none() && j.get("first_run_done").is_none());
         assert_eq!(j["style"], "graphite");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn filtro_de_la_biblioteca_sin_la_clave_o_con_basura_es_todas() {
+        assert_eq!(parse(r#"{"style":"aurora"}"#).library_edition, "all");
+        assert_eq!(parse("no es json").library_edition, "all");
+        assert_eq!(
+            parse(r#"{"library_edition":"horizon"}"#).library_edition,
+            "horizon"
+        );
+        assert_eq!(
+            parse(r#"{"library_edition":"java"}"#).library_edition,
+            "java"
+        );
+        assert_eq!(
+            parse(r#"{"library_edition":"Java"}"#).library_edition,
+            "all"
+        );
+        assert_eq!(
+            parse(r#"{"library_edition":"consola"}"#).library_edition,
+            "all"
+        );
+        assert_eq!(parse(r#"{"library_edition":3}"#).library_edition, "all");
+        assert_eq!(UiPrefs::default().to_json()["library_edition"], "all");
     }
 
     #[test]
