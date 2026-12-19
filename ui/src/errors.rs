@@ -61,6 +61,10 @@ fn kind_key(kind: &str) -> &'static str {
         "horizon_incompatible" => "errHorizonIncompatible",
         "horizon_prepare_failed" => "errHorizonPrepareFailed",
         "lan_unsupported" => "errLanUnsupported",
+        "server_not_found" => "errServerNotFound",
+        "consent_required" => "errConsentRequired",
+        "server_running" => "errServerRunning",
+        "server_not_running" => "errServerNotRunning",
         "microsoft_required" => "errMicrosoftRequired",
         _ => "errGeneric",
     }
@@ -176,6 +180,10 @@ mod tests {
             "horizon_incompatible",
             "horizon_prepare_failed",
             "lan_unsupported",
+            "server_not_found",
+            "consent_required",
+            "server_running",
+            "server_not_running",
             "microsoft_required",
             "otro",
         ];
@@ -269,6 +277,10 @@ mod tests {
                 mc: "1.21.1".into(),
                 dependency: None,
             },
+            Error::ServerNotFound("s".into()),
+            Error::ConsentRequired("s".into()),
+            Error::ServerRunning("s".into()),
+            Error::ServerNotRunning("s".into()),
         ]);
         v
     }
@@ -302,6 +314,10 @@ mod tests {
             | Error::SignatureInvalid { .. } => {}
             Error::HorizonIncompatible(_) | Error::HorizonPrepareFailed(_) => {}
             Error::LanUnsupported { .. } => {}
+            Error::ServerNotFound(_)
+            | Error::ConsentRequired(_)
+            | Error::ServerRunning(_)
+            | Error::ServerNotRunning(_) => {}
         }
         match a {
             AuthError::MissingClientId

@@ -127,6 +127,20 @@ pub enum Error {
         mc: String,
         dependency: Option<String>,
     },
+    /// Servidor propio (`hosting`) que no existe.
+    #[error("hosted server {0} does not exist")]
+    ServerNotFound(String),
+
+    /// Prender un servidor propio sin el EULA aceptado por la persona en Shard.
+    /// Ni la CLI sin terminal ni el MCP pueden aceptarlo: se pide a la persona.
+    #[error("The user must accept the Minecraft EULA in Shard before server {0} can start")]
+    ConsentRequired(String),
+
+    #[error("server {0} is already running")]
+    ServerRunning(String),
+
+    #[error("server {0} is not running")]
+    ServerNotRunning(String),
 }
 
 impl Error {
@@ -157,6 +171,10 @@ impl Error {
             Error::HorizonIncompatible(_) => "horizon_incompatible",
             Error::HorizonPrepareFailed(_) => "horizon_prepare_failed",
             Error::LanUnsupported { .. } => "lan_unsupported",
+            Error::ServerNotFound(_) => "server_not_found",
+            Error::ConsentRequired(_) => "consent_required",
+            Error::ServerRunning(_) => "server_running",
+            Error::ServerNotRunning(_) => "server_not_running",
         }
     }
 

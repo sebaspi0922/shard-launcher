@@ -97,11 +97,11 @@ Los errores de TLS y de certificados no se reintentan: repetir no los arregla.
 | 0 | bien | — |
 | 1 | fallo interno o de disco | `io`, `json`, `update_rejected`, `horizon_prepare_failed` |
 | 2 | uso o entrada no válida | `invalid_input`, `invalid_path`, errores de `clap` |
-| 3 | no existe | `instance_not_found`, `account_not_found`, `version_not_found` |
+| 3 | no existe | `instance_not_found`, `account_not_found`, `version_not_found`, `server_not_found` |
 | 4 | ambigua | `ambiguous_instance` |
 | 5 | red o descarga | `network`, `http_status`, `offline`, `hash_mismatch`, `signature_invalid` |
 | 6 | cuenta o credenciales | errores de `auth` (también `microsoft_required`), `curseforge_key_missing`, `secrets` |
-| 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `lan_unsupported` |
+| 7 | requisito o estado | `java_required`, `game_already_running`, `instance_running`, `horizon_incompatible`, `instance_id_case_conflict`, `lan_unsupported`, `consent_required`, `server_running`, `server_not_running` |
 
 ### `--offline`
 

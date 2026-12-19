@@ -85,6 +85,12 @@ wiremock = "0.6.5"
 name = "lanzamiento_desacoplado"
 harness = false
 
+# `start_hosted_server` relanza el ejecutable actual como supervisor: la prueba
+# hace de supervisor y de servidor falso en su propio `main`.
+[[test]]
+name = "servidor_propio"
+harness = false
+
 # Mediciones del paso 0 del plan de rendimiento (no las corre CI).
 [[bench]]
 name = "instancias"

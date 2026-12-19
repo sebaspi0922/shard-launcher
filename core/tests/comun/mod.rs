@@ -77,3 +77,57 @@ pub fn escribir_version_falsa(
         serde_json::to_vec(&version).unwrap(),
     );
 }
+
+/// Para los tests con `harness = false`, que no tienen el arnés de libtest: de
+/// `pruebas`, las que piden los argumentos (filtros, `--exact`, `--skip`, `--ignored`).
+/// Con `--list` las nombra y no devuelve ninguna.
+pub fn pruebas_pedidas<'a>(args: &[String], pruebas: &[&'a str]) -> Vec<&'a str> {
+    // Opciones de libtest que llevan su valor en el argumento siguiente.
+    const CON_VALOR: [&str; 6] = [
+        "--test-threads",
+        "--format",
+        "--color",
+        "--logfile",
+        "--shuffle-seed",
+        "-Z",
+    ];
+    let (mut listar, mut exacto, mut ignoradas) = (false, false, false);
+    let (mut filtros, mut saltar) = (Vec::new(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--list" => listar = true,
+            "--exact" => exacto = true,
+            "--ignored" => ignoradas = true,
+            "--skip" => saltar.extend(it.next()),
+            a if CON_VALOR.contains(&a) => {
+                it.next();
+            }
+            a if a.starts_with('-') => {}
+            filtro => filtros.push(filtro),
+        }
+    }
+    let elegidas: Vec<&str> = pruebas
+        .iter()
+        .copied()
+        .filter(|prueba| {
+            let coincide = |f: &&str| {
+                if exacto {
+                    f == prueba
+                } else {
+                    prueba.contains(f)
+                }
+            };
+            !ignoradas
+                && (filtros.is_empty() || filtros.iter().any(coincide))
+                && !saltar.iter().any(|f| prueba.contains(f.as_str()))
+        })
+        .collect();
+    if listar {
+        for prueba in elegidas {
+            println!("{prueba}: test");
+        }
+        return Vec::new();
+    }
+    elegidas
+}

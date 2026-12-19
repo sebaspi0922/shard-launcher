@@ -1001,19 +1001,24 @@ async fn main() -> ExitCode {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    // Relé del log de `launch --detach` (lo arranca el propio núcleo).
+    // Modos ocultos que arranca el propio núcleo: el relé del log de `launch --detach`
+    // y el supervisor de un servidor propio.
     let mut argv = std::env::args_os().skip(1);
-    if argv
-        .next()
-        .is_some_and(|a| a == lcore::launch::LOG_RELAY_ARG)
-    {
-        let Some(log) = argv.next() else {
-            return ExitCode::FAILURE;
-        };
-        return match lcore::launch::run_log_relay(std::path::Path::new(&log)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => ExitCode::FAILURE,
-        };
+    match argv.next() {
+        Some(a) if a == lcore::launch::LOG_RELAY_ARG => {
+            let Some(log) = argv.next() else {
+                return ExitCode::FAILURE;
+            };
+            return match lcore::launch::run_log_relay(std::path::Path::new(&log)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        Some(a) if a == lcore::hosting::HOST_RUN_ARG => {
+            let code = lcore::hosting::run_host_supervisor(argv).await;
+            return ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
+        _ => {}
     }
     let cli = Cli::parse();
     init_tracing(cli.verbose);
@@ -1083,7 +1088,8 @@ fn exit_code(e: &Error) -> u8 {
         Error::InstanceNotFound(_)
         | Error::NoInstanceOfEdition(_)
         | Error::AccountNotFound(_)
-        | Error::VersionNotFound(_) => 3,
+        | Error::VersionNotFound(_)
+        | Error::ServerNotFound(_) => 3,
         Error::AmbiguousInstance { .. } => 4,
         Error::HorizonPrepareFailed(_) => 1,
         Error::Network(_)
@@ -1097,7 +1103,10 @@ fn exit_code(e: &Error) -> u8 {
         | Error::JavaRequired { .. }
         | Error::HorizonIncompatible(_)
         | Error::InstanceIdCaseConflict { .. }
-        | Error::LanUnsupported { .. } => 7,
+        | Error::LanUnsupported { .. }
+        | Error::ConsentRequired(_)
+        | Error::ServerRunning(_)
+        | Error::ServerNotRunning(_) => 7,
     }
 }
 
@@ -4542,6 +4551,10 @@ mod tests {
                 mc: "1.21.1".into(),
                 dependency: None,
             },
+            Error::ServerNotFound("s".into()),
+            Error::ConsentRequired("s".into()),
+            Error::ServerRunning("s".into()),
+            Error::ServerNotRunning("s".into()),
         ];
         let tabla = codigos_documentados();
         for e in &errores {
@@ -5013,13 +5026,17 @@ mod codigos_de_salida {
                 mc: "x".into(),
                 dependency: None,
             },
+            Error::ServerNotFound("x".into()),
+            Error::ConsentRequired("x".into()),
+            Error::ServerRunning("x".into()),
+            Error::ServerNotRunning("x".into()),
         ]
     }
 
     /// Número de variantes de `Error`. Sin comodín: una variante nueva no compila
     /// hasta que se añade aquí, y entonces hay que subir `VARIANTES` y ponerla en
     /// `errores()` (o en el test de `auth`).
-    const VARIANTES: usize = 25;
+    const VARIANTES: usize = 29;
 
     fn numero(e: &Error) -> usize {
         match e {
@@ -5048,6 +5065,10 @@ mod codigos_de_salida {
             Error::InstanceIdCaseConflict { .. } => 22,
             Error::NoInstanceOfEdition(_) => 23,
             Error::LanUnsupported { .. } => 24,
+            Error::ServerNotFound(_) => 25,
+            Error::ConsentRequired(_) => 26,
+            Error::ServerRunning(_) => 27,
+            Error::ServerNotRunning(_) => 28,
         }
     }
 

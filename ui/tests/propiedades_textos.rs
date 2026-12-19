@@ -167,7 +167,7 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// `network`/`http_status`,
 /// `io`/`invalid_path`, `invalid_input`/`json`/`ambiguous_instance` y
 /// `auth_session_expired`/`auth_refresh_token_missing`.
-const CLAVE_DE_KIND: [(&str, &str); 38] = [
+const CLAVE_DE_KIND: [(&str, &str); 42] = [
     ("auth_missing_client_id", "errAuthMissingClientId"),
     ("auth_app_not_approved", "errAuthAppNotApproved"),
     ("auth_not_entitled", "errAuthNotEntitled"),
@@ -205,6 +205,10 @@ const CLAVE_DE_KIND: [(&str, &str); 38] = [
     ("horizon_incompatible", "errHorizonIncompatible"),
     ("horizon_prepare_failed", "errHorizonPrepareFailed"),
     ("lan_unsupported", "errLanUnsupported"),
+    ("server_not_found", "errServerNotFound"),
+    ("consent_required", "errConsentRequired"),
+    ("server_running", "errServerRunning"),
+    ("server_not_running", "errServerNotRunning"),
     ("microsoft_required", "errMicrosoftRequired"),
 ];
 
