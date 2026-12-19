@@ -273,3 +273,92 @@ fn en_java_no_cambia_nada_y_world_no_vale() {
     assert_eq!(off.code, 0, "{}", off.stderr);
     assert_eq!(off.json["enabled"], false);
 }
+
+/// `content search|versions|install` de Bedrock van a CurseForge: sin clave fallan antes de la
+/// red, y lo que es de Java (`--mc`, `--source modrinth`, `--type mod`) da `invalid_input`.
+#[test]
+fn curseforge_de_bedrock_sin_clave_y_con_opciones_de_java() {
+    let env = Env {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let create = env.shard(&[
+        "instance",
+        "create",
+        "Bedrock",
+        "--bedrock",
+        "bedrock_on_linux",
+    ]);
+    assert_eq!(create.code, 0, "{}", create.stderr);
+    let java = env.shard(&["instance", "create", "Java", "--mc", "1.21.1"]);
+    assert_eq!(java.code, 0, "{}", java.stderr);
+
+    // Sin clave (o sin llavero en esta máquina), nunca llega a la red.
+    for args in [
+        &["content", "search", "armas", "--edition", "bedrock"][..],
+        &[
+            "content",
+            "search",
+            "armas",
+            "--instance",
+            "bedrock",
+            "--type",
+            "world",
+        ],
+        &["content", "versions", "42", "--edition", "bedrock"],
+    ] {
+        let r = env.shard(args);
+        let error = r.json["error"].as_str().unwrap_or_default().to_owned();
+        assert!(
+            ["curseforge_key_missing", "secrets"].contains(&error.as_str()),
+            "{args:?}: {}",
+            r.json
+        );
+    }
+
+    for args in [
+        &[
+            "content",
+            "search",
+            "armas",
+            "--edition",
+            "bedrock",
+            "--mc",
+            "1.21.1",
+        ][..],
+        &[
+            "content",
+            "search",
+            "armas",
+            "--edition",
+            "bedrock",
+            "--source",
+            "modrinth",
+        ],
+        &[
+            "content",
+            "search",
+            "armas",
+            "--edition",
+            "bedrock",
+            "--type",
+            "mod",
+        ],
+        &["content", "search", "armas", "--type", "addon"],
+        &[
+            "content",
+            "search",
+            "armas",
+            "--edition",
+            "bedrock",
+            "--instance",
+            "java",
+        ],
+        &[
+            "content", "install", "bedrock", "42", "--source", "modrinth",
+        ],
+    ] {
+        let r = env.shard(args);
+        assert_eq!(r.code, 2, "{args:?}: {}", r.stderr);
+        assert_eq!(r.json["error"], "invalid_input", "{args:?}");
+    }
+}

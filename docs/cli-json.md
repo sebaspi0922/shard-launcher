@@ -151,7 +151,7 @@ está en disco, una instancia sin mods, un `.mrpack` local sin archivos, una
 build ya instalada con su tag) salen bien. `version list`, `loader versions` y
 `content search|versions` leen una caché en disco y sin red usan la copia
 aunque esté vieja: dan `offline` solo si no hay copia. `content search --source
-curseforge` sin clave guardada no llega a la red: falla antes con
+curseforge` (o `--edition bedrock`) sin clave guardada no llega a la red: falla antes con
 `curseforge_key_missing` o `secrets` (6). `servers ping` con `--offline` es
 `invalid_input` (2).
 
@@ -733,6 +733,57 @@ más nuevo al más viejo. `--edition java` da `invalid_input`: Java no usa motor
 instala (Store, mcpelauncher), da `invalid_input` con dónde conseguirlo.
 `bedrock engines|install` y `horizon builds|install` siguen igual.
 
+### `content search|versions|install` en Bedrock (CurseForge)
+
+Con `--edition bedrock`, o con `--instance` de una instancia Bedrock (`content install`
+con una instancia Bedrock), el contenido viene de CurseForge con la clave del usuario
+([bedrock.md](bedrock.md#desde-curseforge)). Sin clave: `curseforge_key_missing` antes de
+la red. `--mc`, `--loader` y `--source modrinth` dan `invalid_input`, igual que un `--type`
+de Java (`mod`…) en Bedrock o uno de Bedrock (`addon`, `texture`, `world`) en Java, y
+`--edition` que no coincide con la de `--instance`.
+
+`content search <texto> --edition bedrock [--type addon|texture|world]` (por defecto
+`addon`): la misma página que en Java, con `kind: null` y dos campos más por proyecto.
+
+```json
+{"items": [{"source": "curseforge", "id": "123456", "slug": "armas", "kind": null,
+            "title": "Armas", "description": "…", "author": "Ana", "icon_url": null,
+            "downloads": 1200, "follows": 0, "categories": [], "date_modified": null,
+            "type": "addon",
+            "website_url": "https://www.curseforge.com/minecraft-bedrock/addons/armas"}],
+ "offset": 0, "limit": 20, "total": 1}
+```
+
+`type` es `addon`, `texture`, `world` o `null` (una clase que Shard no ofrece).
+
+`content versions <proyecto> --edition bedrock`: la lista de versiones de siempre, solo
+con archivos disponibles y de Bedrock (`.mcpack`, `.mcaddon`, `.mcworld`, `.mctemplate`,
+`.zip`). Si el autor no deja bajarlo desde otras apps, el archivo sale con `url: ""` y
+`fallback_url: true`. Un proyecto que no es de Bedrock da `invalid_input`.
+
+`content install <inst> <proyecto>… [--version <fileId>] [--world <mundo>] [--dry-run]`:
+
+```json
+{"instance_id": "bedrock", "dry_run": false,
+ "projects": [{"project_id": "123456", "project_name": "Armas", "version_id": "5550001",
+               "version_number": "Armas 1.2", "filename": "armas.mcpack",
+               "sha1": "…",
+               "installed": [{"kind": "behavior_pack", "uuid": "11111111-…", "name": "Armas",
+                              "version": "1.2.0", "folder": "Armas_11111111",
+                              "file": "behavior_packs/Armas_11111111"}],
+               "skipped": [], "activated": ["behavior_packs/Armas_11111111"],
+               "world": "minecraftWorlds/Ab12Cd34Ef56"}],
+ "warnings": []}
+```
+
+Cada proyecto lleva lo de `content import` (`installed`, `skipped`, `activated`,
+`world`). Antes de bajar nada se comprueban todos: si uno falla, no se baja ninguno. Con
+`--dry-run` esas listas van vacías y no se baja nada. `warnings` avisa de los archivos sin
+SHA-1 en la API. Si el autor no deja bajarlo desde otras apps, `invalid_input` con la
+página del proyecto (bájalo e impórtalo con `content import`); un SHA-1 que no coincide da
+`hash_mismatch` y no instala nada. Con el juego abierto, `instance_running` si Shard puede
+saberlo.
+
 ## `shard mcp`
 
 Servidor [MCP](https://modelcontextprotocol.io) por stdio con herramientas
@@ -749,14 +800,14 @@ resto del CLI. Configuración típica de un cliente:
 | `list_instances` | instancias, cada una con su `edition`; con `edition`, solo las de esa edición | solo lectura |
 | `instance_details` | ajustes, contenido y backups de una instancia. En Bedrock, `content` son los packs, mundos y plantillas del motor (lo que da `content list`); si no se pueden leer, `content` vacío y el error en `content_error` | solo lectura |
 | `diagnose` | doctor + último crash report + final de `latest.log`; si una bisección quedó a medias, primero la deshace | destructiva |
-| `search_content` | busca en Modrinth por versión y loader (o los de una instancia) | solo lectura, red |
+| `search_content` | busca en Modrinth por versión y loader (o los de una instancia); con `edition: "bedrock"` o una instancia Bedrock, add-ons, texturas o mundos en CurseForge | solo lectura, red |
 | `check_updates` | actualizaciones disponibles | solo lectura, red |
 | `create_instance` | crea una instancia vacía (valida la versión). `edition` (`java`, `bedrock`, `horizon`), `engine` (Bedrock) y `build` (Bedrock, Horizon); `bedrock` sigue valiendo como alias de `edition: "bedrock"` con ese motor, pero ya no sale en el esquema. Con `horizon` descarga la build si falta y añade `build` al resultado | escribe, no destructiva |
-| `launch_instance` | abre el juego (`instance` o `edition`: la jugada más recientemente); no espera a que se cierre y devuelve la ficha de `launch --detach` | escribe, no destructiva |
+| `launch_instance` | abre el juego (`instance` o `edition`: la jugada más recientemente); no espera a que se cierre y devuelve la ficha de `launch --detach`; si una bisección quedó a medias, primero la deshace | destructiva |
 | `engines_status` | motores de Bedrock y builds de Horizon, con su `edition`; con `edition`, solo los de esa edición; con `engine` (un motor de Bedrock), las versiones que deja elegir (lo que daba `bedrock_engines`) | solo lectura, red con `engine` |
 | `install_engine` | descarga y comprueba un motor (`engine`, `build`, `dry_run`) | escribe, no destructiva, red |
 | `install_modpack` | instala un modpack en una instancia **nueva** (`dry_run`) | escribe, no destructiva |
-| `install_content` | instala proyectos y dependencias (`dry_run`) | backup antes, destructiva |
+| `install_content` | instala proyectos y dependencias (`dry_run`); con una instancia Bedrock, proyectos de CurseForge (`world` los activa en ese mundo) | backup antes (no en Bedrock), destructiva |
 | `update_content` | aplica todas las actualizaciones (`dry_run`) | backup antes, destructiva |
 | `import_content` | instala un archivo local (`world` activa los packs en un mundo de Bedrock) | escribe; destructiva porque en Bedrock reemplaza un pack con el mismo uuid |
 | `set_content_enabled` | activa o desactiva un archivo (Bedrock: un pack en el mundo `world`) | backup antes si cambia algo (no en Bedrock), destructiva |

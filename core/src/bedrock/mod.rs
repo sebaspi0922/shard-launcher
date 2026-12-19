@@ -13,6 +13,7 @@
 pub mod blockintosh;
 pub mod bol;
 pub mod content;
+pub mod curseforge;
 pub mod host;
 pub mod mcpelauncher;
 #[cfg(test)]

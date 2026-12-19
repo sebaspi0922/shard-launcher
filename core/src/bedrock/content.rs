@@ -693,10 +693,10 @@ fn activate(packs: &Path, world: &Path, uuids: &[String]) -> Result<Vec<String>>
 // ---------------------------------------------------------------------------------------------
 
 /// Carpeta temporal junto al destino; se borra sola.
-struct Staging(PathBuf);
+pub(super) struct Staging(pub(super) PathBuf);
 
 impl Staging {
-    fn new(root: &Path) -> Result<Self> {
+    pub(super) fn new(root: &Path) -> Result<Self> {
         let path = root.join(format!(".shard-import-{:08x}", fastrand::u32(..)));
         std::fs::create_dir_all(&path).map_err(|e| Error::io(&path, e))?;
         Ok(Self(path))
@@ -738,7 +738,7 @@ impl Ctx<'_> {
     }
 }
 
-fn is_archive(name: &str) -> bool {
+pub(super) fn is_archive(name: &str) -> bool {
     Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -1214,7 +1214,11 @@ fn set_active_sync(
 
 impl Core {
     /// Las carpetas del motor de la instancia, o por qué no se puede.
-    async fn bedrock_content_dirs(&self, host: &Host, instance: &Instance) -> Result<ContentDirs> {
+    pub(super) async fn bedrock_content_dirs(
+        &self,
+        host: &Host,
+        instance: &Instance,
+    ) -> Result<ContentDirs> {
         let engine = engine_of(&instance.game)?;
         if !engine.available_on(host.os) {
             return Err(Error::InvalidInput(format!(

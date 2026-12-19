@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::types::{
     ContentKind, ContentQuery, ContentVersion, Dependency, DependencyKind, Page, ProjectHit,
-    ReleaseType, Source, VersionFile, loader_names,
+    ReleaseType, SortOrder, Source, VersionFile, loader_names,
 };
 use super::{build_url, get_json_keyed, post_json};
 use crate::launcher::Core;
@@ -15,8 +15,10 @@ use crate::paths::APP_ID;
 use crate::{Error, Result};
 
 pub const DEFAULT_BASE: &str = "https://api.curseforge.com/v1";
-/// `gameId` de Minecraft.
+/// `gameId` de Minecraft (Java).
 pub const GAME_ID: u32 = 432;
+/// `gameId` de Minecraft Bedrock.
+pub const BEDROCK_GAME_ID: u32 = 78022;
 const KEY_USER: &str = "api-key";
 const PAGE_SIZE: u32 = 50;
 /// Máximo de ids por petición masiva.
@@ -53,6 +55,18 @@ impl Core {
 pub struct CurseForge {
     core: Core,
     base: String,
+    /// Juego de las búsquedas y las huellas: [`GAME_ID`] o [`BEDROCK_GAME_ID`].
+    game_id: u32,
+}
+
+/// Un proyecto con lo que la ficha común no guarda: de qué juego y clase es y su página.
+#[derive(Debug, Clone)]
+pub(crate) struct CfProject {
+    pub hit: ProjectHit,
+    pub game_id: Option<u32>,
+    pub class_id: Option<u32>,
+    /// `links.websiteUrl`: donde se baja a mano lo que el autor no deja bajar por la API.
+    pub website_url: Option<String>,
 }
 
 /// `modLoaderType` de CurseForge para un nombre de loader.
@@ -81,11 +95,22 @@ impl CurseForge {
         Self {
             core,
             base: base.into().trim_end_matches('/').to_owned(),
+            game_id: GAME_ID,
         }
+    }
+
+    /// El mismo cliente (base y clave) para otro juego de CurseForge.
+    pub fn for_game(mut self, game_id: u32) -> Self {
+        self.game_id = game_id;
+        self
     }
 
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    pub fn game_id(&self) -> u32 {
+        self.game_id
     }
 
     async fn api_key(&self) -> Result<String> {
@@ -117,35 +142,33 @@ impl CurseForge {
         post_json(self.core.http(), &url, body, Some(&key)).await
     }
 
-    /// `GET /mods/search`.
-    pub async fn search(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
-        let limit = if q.limit == 0 {
-            20
-        } else {
-            q.limit.min(PAGE_SIZE)
-        };
-        let mut params = vec![
-            ("gameId", GAME_ID.to_string()),
-            ("classId", q.kind.curseforge_class().to_string()),
-            ("searchFilter", q.text.clone()),
-            ("sortField", q.sort.curseforge_field().to_string()),
+    /// Parámetros comunes de `GET /mods/search` y el tamaño de página que se pide.
+    fn search_params(
+        &self,
+        class_id: u32,
+        text: &str,
+        sort: SortOrder,
+        offset: u32,
+        limit: u32,
+    ) -> (Vec<(&'static str, String)>, u32) {
+        let limit = if limit == 0 { 20 } else { limit.min(PAGE_SIZE) };
+        let params = vec![
+            ("gameId", self.game_id.to_string()),
+            ("classId", class_id.to_string()),
+            ("searchFilter", text.to_owned()),
+            ("sortField", sort.curseforge_field().to_string()),
             ("sortOrder", "desc".to_owned()),
-            ("index", q.offset.to_string()),
+            ("index", offset.to_string()),
             ("pageSize", limit.to_string()),
         ];
-        if let Some(mc) = &q.mc {
-            params.push(("gameVersion", mc.clone()));
-        }
-        if q.kind.uses_loader()
-            && let Some(loader) = q.loader
-            && let Some(t) = loader_names(loader).first().and_then(|n| loader_type(n))
-        {
-            params.push(("modLoaderType", t.to_string()));
-        }
-        let raw: RawList<RawMod> = self.get(&["mods", "search"], &params).await?;
+        (params, limit)
+    }
+
+    async fn search_raw(&self, params: &[(&str, String)], limit: u32) -> Result<Page<RawMod>> {
+        let raw: RawList<RawMod> = self.get(&["mods", "search"], params).await?;
         let pagination = raw.pagination.unwrap_or_default();
         Ok(Page {
-            items: raw.data.into_iter().map(RawMod::into_hit).collect(),
+            items: raw.data,
             offset: pagination.index,
             limit: if pagination.page_size == 0 {
                 limit
@@ -156,14 +179,65 @@ impl CurseForge {
         })
     }
 
+    /// `GET /mods/search`.
+    pub async fn search(&self, q: &ContentQuery) -> Result<Page<ProjectHit>> {
+        let (mut params, limit) = self.search_params(
+            q.kind.curseforge_class(),
+            &q.text,
+            q.sort,
+            q.offset,
+            q.limit,
+        );
+        if let Some(mc) = &q.mc {
+            params.push(("gameVersion", mc.clone()));
+        }
+        if q.kind.uses_loader()
+            && let Some(loader) = q.loader
+            && let Some(t) = loader_names(loader).first().and_then(|n| loader_type(n))
+        {
+            params.push(("modLoaderType", t.to_string()));
+        }
+        let page = self.search_raw(&params, limit).await?;
+        Ok(Page {
+            items: page.items.into_iter().map(RawMod::into_hit).collect(),
+            offset: page.offset,
+            limit: page.limit,
+            total: page.total,
+        })
+    }
+
+    /// `GET /mods/search` en una clase, sin filtro de versión ni de loader.
+    pub(crate) async fn search_class(
+        &self,
+        class_id: u32,
+        text: &str,
+        sort: SortOrder,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Page<CfProject>> {
+        let (params, limit) = self.search_params(class_id, text, sort, offset, limit);
+        let page = self.search_raw(&params, limit).await?;
+        Ok(Page {
+            items: page.items.into_iter().map(RawMod::into_project).collect(),
+            offset: page.offset,
+            limit: page.limit,
+            total: page.total,
+        })
+    }
+
     /// `GET /mods/{id}`; si `project` no es numérico se busca por slug.
     pub async fn project(&self, project: &str) -> Result<ProjectHit> {
+        Ok(self.project_info(project).await?.hit)
+    }
+
+    /// Como [`CurseForge::project`], con el juego, la clase y la página del proyecto.
+    pub(crate) async fn project_info(&self, project: &str) -> Result<CfProject> {
         if project.bytes().all(|b| b.is_ascii_digit()) && !project.is_empty() {
             let raw: RawOne<RawMod> = self.get(&["mods", project], &[]).await?;
-            return Ok(raw.data.into_hit());
+            return Ok(raw.data.into_project());
         }
         let params = [
-            ("gameId", GAME_ID.to_string()),
+            ("gameId", self.game_id.to_string()),
             ("slug", project.to_owned()),
             ("pageSize", "1".to_owned()),
         ];
@@ -171,7 +245,7 @@ impl CurseForge {
         raw.data
             .into_iter()
             .next()
-            .map(RawMod::into_hit)
+            .map(RawMod::into_project)
             .ok_or_else(|| Error::InvalidInput(format!("project {project:?} does not exist")))
     }
 
@@ -231,6 +305,32 @@ impl CurseForge {
         Ok(raw.data.into_version())
     }
 
+    /// `GET /mods/{id}/files` sin filtros: los archivos que se pueden bajar (`isAvailable`), el
+    /// más nuevo primero. Sin `downloadUrl` no se inventa la del CDN: `url` queda vacía.
+    pub(crate) async fn available_files(&self, mod_id: &str) -> Result<Vec<ContentVersion>> {
+        let params = [("pageSize", PAGE_SIZE.to_string())];
+        let raw: RawList<RawFile> = self.get(&["mods", mod_id, "files"], &params).await?;
+        let mut out: Vec<ContentVersion> = raw
+            .data
+            .into_iter()
+            .filter(|f| f.is_available)
+            .map(RawFile::into_api_version)
+            .collect();
+        out.sort_by(|a, b| b.date_published.cmp(&a.date_published));
+        Ok(out)
+    }
+
+    /// `GET /mods/{modId}/files/{fileId}` como [`CurseForge::available_files`]: `None` si el
+    /// archivo no está disponible.
+    pub(crate) async fn available_file(
+        &self,
+        mod_id: &str,
+        file_id: &str,
+    ) -> Result<Option<ContentVersion>> {
+        let raw: RawOne<RawFile> = self.get(&["mods", mod_id, "files", file_id], &[]).await?;
+        Ok(raw.data.is_available.then(|| raw.data.into_api_version()))
+    }
+
     /// `POST /fingerprints/432`: el archivo de cada huella que CurseForge
     /// conoce exactamente (ver [`fingerprint`]).
     pub async fn files_by_fingerprints(
@@ -241,7 +341,7 @@ impl CurseForge {
         for chunk in fingerprints.chunks(BULK_CHUNK) {
             let raw: RawOne<RawFingerprints> = self
                 .post(
-                    &["fingerprints", &GAME_ID.to_string()],
+                    &["fingerprints", &self.game_id.to_string()],
                     &json!({ "fingerprints": chunk }),
                 )
                 .await?;
@@ -420,6 +520,17 @@ struct RawMod {
     categories: Vec<RawNamed>,
     #[serde(default)]
     date_modified: Option<String>,
+    #[serde(default)]
+    game_id: Option<u32>,
+    #[serde(default)]
+    links: Option<RawLinks>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawLinks {
+    #[serde(default)]
+    website_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -435,6 +546,19 @@ struct RawLogo {
 }
 
 impl RawMod {
+    fn into_project(self) -> CfProject {
+        CfProject {
+            game_id: self.game_id,
+            class_id: self.class_id,
+            website_url: self
+                .links
+                .as_ref()
+                .and_then(|l| l.website_url.clone())
+                .filter(|u| !u.is_empty()),
+            hit: self.into_hit(),
+        }
+    }
+
     fn into_hit(self) -> ProjectHit {
         ProjectHit {
             source: Source::CurseForge,
@@ -476,10 +600,16 @@ struct RawFile {
     hashes: Vec<RawHash>,
     #[serde(default)]
     dependencies: Vec<RawDependency>,
+    #[serde(default = "default_available")]
+    is_available: bool,
 }
 
 fn default_release() -> u32 {
     1
+}
+
+fn default_available() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -500,9 +630,20 @@ struct RawDependency {
 
 impl RawFile {
     fn into_version(self) -> ContentVersion {
+        let fallback = fallback_url(self.id, &self.file_name);
+        self.into_version_or(fallback)
+    }
+
+    /// Como [`RawFile::into_version`], sin URL del CDN cuando la API no da `downloadUrl`: el
+    /// autor no deja bajarlo desde otras apps (`url` vacía, `fallback_url: true`).
+    fn into_api_version(self) -> ContentVersion {
+        self.into_version_or(String::new())
+    }
+
+    fn into_version_or(self, fallback: String) -> ContentVersion {
         let (url, fallback) = match self.download_url.filter(|u| !u.is_empty()) {
             Some(u) => (u, false),
-            None => (fallback_url(self.id, &self.file_name), true),
+            None => (fallback, true),
         };
         let sha1 = self
             .hashes

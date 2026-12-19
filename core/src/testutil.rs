@@ -71,9 +71,12 @@ pub(crate) fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut zip = zip::ZipWriter::new(&mut buf);
+        // Fecha fija: con la de ahora, dos llamadas en segundos distintos dan
+        // bytes (y hashes) distintos.
+        let options =
+            zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
         for (name, data) in entries {
-            zip.start_file(*name, zip::write::SimpleFileOptions::default())
-                .unwrap();
+            zip.start_file(*name, options).unwrap();
             zip.write_all(data).unwrap();
         }
         zip.finish().unwrap();
@@ -151,4 +154,14 @@ pub(crate) async fn hasta_k_consultas<F: std::future::Future>(
         fut.as_mut().poll(cx).map(Some)
     })
     .await
+}
+
+#[test]
+fn los_zips_de_prueba_no_dependen_de_la_hora() {
+    let bytes = zip_bytes(&[("a.txt", b"hola")]);
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(
+        zip.by_index(0).unwrap().last_modified(),
+        Some(zip::DateTime::default())
+    );
 }

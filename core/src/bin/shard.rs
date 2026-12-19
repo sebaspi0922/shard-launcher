@@ -7,9 +7,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use lcore::auth::mc::{Profile, SkinVariant};
 use lcore::auth::{Account, AccountKind};
 use lcore::backup::{BackupEntry, BackupRequest, RestoreMode};
+use lcore::bedrock::curseforge::{BedrockClass, BedrockInstall, BedrockQuery};
 use lcore::content::{
-    ContentKind, ContentQuery, ContentVersion, InstallOutcome, InstalledContent, SortOrder, Source,
-    UpdateAvailable,
+    ContentKind, ContentQuery, ContentVersion, InstallOutcome, InstalledContent, ProjectHit,
+    SortOrder, Source, UpdateAvailable,
 };
 use lcore::download::Verify;
 use lcore::events::Event;
@@ -191,9 +192,10 @@ enum ContentCmd {
     /// Search for projects.
     Search {
         text: String,
-        /// Content type.
-        #[arg(long = "type", value_enum, default_value = "mod")]
-        kind: TypeArg,
+        /// Content type. Java: mod (default), resourcepack, shader, datapack or modpack.
+        /// Bedrock: addon (default), texture or world.
+        #[arg(long = "type", value_enum)]
+        kind: Option<TypeArg>,
         #[arg(long)]
         mc: Option<String>,
         #[arg(long)]
@@ -201,8 +203,13 @@ enum ContentCmd {
         /// Take the Minecraft version and the loader from this instance.
         #[arg(long)]
         instance: Option<String>,
-        #[arg(long, value_enum, default_value = "modrinth")]
-        source: SourceArg,
+        /// java (default) or bedrock. Bedrock searches CurseForge with your key. With a
+        /// Bedrock --instance, bedrock is the default.
+        #[arg(long)]
+        edition: Option<String>,
+        /// Java: modrinth (default) or curseforge. Bedrock: curseforge only.
+        #[arg(long, value_enum)]
+        source: Option<SourceArg>,
         #[arg(long, value_enum, default_value = "relevance")]
         sort: SortArg,
         #[arg(long, default_value_t = 20)]
@@ -219,11 +226,17 @@ enum ContentCmd {
         mc: Option<String>,
         #[arg(long)]
         loader: Option<String>,
-        #[arg(long, value_enum, default_value = "modrinth")]
-        source: SourceArg,
+        /// java (default) or bedrock: the installable CurseForge files of a Bedrock project.
+        /// With a Bedrock --instance, bedrock is the default.
+        #[arg(long)]
+        edition: Option<String>,
+        /// Java: modrinth (default) or curseforge. Bedrock: curseforge only.
+        #[arg(long, value_enum)]
+        source: Option<SourceArg>,
     },
     /// Install one or more projects and their required dependencies. Anything already installed is
-    /// skipped, so repeating the command changes nothing.
+    /// skipped, so repeating the command changes nothing. With a Bedrock instance, installs
+    /// CurseForge projects (close the game first).
     Install {
         instance: String,
         #[arg(required = true, num_args = 1..)]
@@ -234,11 +247,13 @@ enum ContentCmd {
         /// Show what would be installed without downloading or writing anything.
         #[arg(long)]
         dry_run: bool,
-        /// Target world (required for datapacks).
+        /// Target world (required for datapacks). Bedrock: world (folder or name) where the
+        /// installed packs are turned on.
         #[arg(long)]
         world: Option<String>,
-        #[arg(long, value_enum, default_value = "modrinth")]
-        source: SourceArg,
+        /// Java: modrinth (default) or curseforge. Bedrock: curseforge only.
+        #[arg(long, value_enum)]
+        source: Option<SourceArg>,
     },
     /// Install a local file. On Java and Horizon, a `.zip` or `.hshader`; on Bedrock, a `.mcpack`,
     /// `.mcaddon`, `.mcworld`, `.mctemplate` or `.zip` (close the game first).
@@ -320,17 +335,52 @@ enum TypeArg {
     Shader,
     Datapack,
     Modpack,
+    /// Bedrock.
+    Addon,
+    /// Bedrock.
+    Texture,
+    /// Bedrock.
+    World,
 }
 
-impl From<TypeArg> for ContentKind {
-    fn from(t: TypeArg) -> Self {
-        match t {
+impl TypeArg {
+    fn name(self) -> String {
+        self.to_possible_value()
+            .map(|v| v.get_name().to_owned())
+            .unwrap_or_default()
+    }
+
+    /// El tipo de Java; mod si no se dio.
+    fn java(t: Option<Self>) -> Result<ContentKind> {
+        Ok(match t.unwrap_or(TypeArg::Mod) {
             TypeArg::Mod => ContentKind::Mod,
             TypeArg::Resourcepack => ContentKind::ResourcePack,
             TypeArg::Shader => ContentKind::Shader,
             TypeArg::Datapack => ContentKind::Datapack,
             TypeArg::Modpack => ContentKind::Modpack,
-        }
+            t @ (TypeArg::Addon | TypeArg::Texture | TypeArg::World) => {
+                return Err(Error::InvalidInput(format!(
+                    "--type {} is Bedrock content: add --edition bedrock or use a Bedrock \
+                     --instance.",
+                    t.name()
+                )));
+            }
+        })
+    }
+
+    /// La clase de Bedrock; addon si no se dio.
+    fn bedrock(t: Option<Self>) -> Result<BedrockClass> {
+        Ok(match t.unwrap_or(TypeArg::Addon) {
+            TypeArg::Addon => BedrockClass::Addon,
+            TypeArg::Texture => BedrockClass::Texture,
+            TypeArg::World => BedrockClass::World,
+            t => {
+                return Err(Error::InvalidInput(format!(
+                    "--type {} is Java content. For Bedrock use addon, texture or world.",
+                    t.name()
+                )));
+            }
+        })
     }
 }
 
@@ -1390,17 +1440,37 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             mc,
             loader,
             instance,
+            edition,
             source,
             sort,
             limit,
             offset,
         } => {
-            let kind: ContentKind = kind.into();
+            if content_edition(core, edition.as_deref(), instance.as_deref()).await?
+                == Edition::Bedrock
+            {
+                bedrock_only_curseforge(mc.is_some() || loader.is_some(), source)?;
+                let page = core
+                    .bedrock_search_content(&BedrockQuery {
+                        class: TypeArg::bedrock(kind)?,
+                        text,
+                        sort: sort.into(),
+                        offset,
+                        limit,
+                    })
+                    .await?;
+                out.value(&page, || {
+                    let hits: Vec<&ProjectHit> = page.items.iter().map(|p| &p.project).collect();
+                    print_hits(&hits, page.total, page.offset);
+                });
+                return Ok(());
+            }
+            let kind = TypeArg::java(kind)?;
             let (mc, loader) =
                 mc_and_loader(core, instance.as_deref(), mc, loader.as_deref()).await?;
             let page = core
                 .search_content(&ContentQuery {
-                    source: source.into(),
+                    source: source.unwrap_or(SourceArg::Modrinth).into(),
                     kind,
                     text,
                     mc,
@@ -1411,25 +1481,8 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
                 })
                 .await?;
             out.value(&page, || {
-                if page.items.is_empty() {
-                    println!("No results.");
-                }
-                for h in &page.items {
-                    println!(
-                        "{:<10} {:<28} {:>10} downloads  {} — {}",
-                        texto_seguro(&h.id),
-                        texto_seguro(&h.slug),
-                        h.downloads,
-                        texto_seguro(&h.title),
-                        truncate(&texto_seguro(&h.description), 70)
-                    );
-                }
-                println!(
-                    "{} of {} (from {})",
-                    page.items.len(),
-                    page.total,
-                    page.offset
-                );
+                let hits: Vec<&ProjectHit> = page.items.iter().collect();
+                print_hits(&hits, page.total, page.offset);
             });
         }
         ContentCmd::Versions {
@@ -1437,22 +1490,29 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             instance,
             mc,
             loader,
+            edition,
             source,
         } => {
-            let source: Source = source.into();
-            let (mc, loader) =
-                mc_and_loader(core, instance.as_deref(), mc, loader.as_deref()).await?;
-            // El loader solo filtra mods y modpacks.
-            let loader = match loader {
-                Some(l) => {
-                    let p = core.content().project(source, &project).await?;
-                    p.kind.is_none_or(|k| k.uses_loader()).then_some(l)
-                }
-                None => None,
+            let versions = if content_edition(core, edition.as_deref(), instance.as_deref()).await?
+                == Edition::Bedrock
+            {
+                bedrock_only_curseforge(mc.is_some() || loader.is_some(), source)?;
+                core.bedrock_content_versions(&project).await?
+            } else {
+                let source: Source = source.unwrap_or(SourceArg::Modrinth).into();
+                let (mc, loader) =
+                    mc_and_loader(core, instance.as_deref(), mc, loader.as_deref()).await?;
+                // El loader solo filtra mods y modpacks.
+                let loader = match loader {
+                    Some(l) => {
+                        let p = core.content().project(source, &project).await?;
+                        p.kind.is_none_or(|k| k.uses_loader()).then_some(l)
+                    }
+                    None => None,
+                };
+                core.content_versions(source, &project, mc.as_deref(), loader)
+                    .await?
             };
-            let versions = core
-                .content_versions(source, &project, mc.as_deref(), loader)
-                .await?;
             out.value(&versions, || {
                 if versions.is_empty() {
                     println!("No compatible versions.");
@@ -1470,13 +1530,27 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
             world,
             source,
         } => {
-            let progress = spawn_progress(core, out.json || dry_run);
             let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
+            if let Some(inst) = bedrock_instance(core, &instance).await? {
+                bedrock_only_curseforge(false, source)?;
+                let r = core
+                    .bedrock_install_content(
+                        &inst,
+                        &projects,
+                        version.as_deref(),
+                        world.as_deref(),
+                        dry_run,
+                    )
+                    .await?;
+                out.value(&r, || print_bedrock_install(&r));
+                return Ok(());
+            }
+            let progress = spawn_progress(core, out.json || dry_run);
             let result = core
                 .content()
                 .install_many(
                     &instance,
-                    source.into(),
+                    source.unwrap_or(SourceArg::Modrinth).into(),
                     &projects,
                     version.as_deref(),
                     world.as_deref(),
@@ -1635,6 +1709,83 @@ async fn content(core: &Core, out: &Out, cmd: ContentCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Edición de `content search|versions`: `--edition`, o la de `--instance`; Java si no hay
+/// ninguna. Si las dos no coinciden en ser o no Bedrock, `invalid_input`.
+async fn content_edition(
+    core: &Core,
+    edition: Option<&str>,
+    instance: Option<&str>,
+) -> Result<Edition> {
+    let explicit = edition.map(parse_edition).transpose()?;
+    let of_instance = match instance {
+        Some(q) => Some(core.find_instance(q).await?.game.loader.edition()),
+        None => None,
+    };
+    match (explicit, of_instance) {
+        (Some(e), Some(i)) if (e == Edition::Bedrock) != (i == Edition::Bedrock) => {
+            Err(Error::InvalidInput(format!(
+                "--edition {} does not match the instance, which is {}.",
+                e.as_str(),
+                i.as_str()
+            )))
+        }
+        (Some(e), _) | (None, Some(e)) => Ok(e),
+        (None, None) => Ok(Edition::Java),
+    }
+}
+
+/// El contenido de Bedrock viene solo de CurseForge, sin versión de Minecraft ni loader.
+fn bedrock_only_curseforge(mc_or_loader: bool, source: Option<SourceArg>) -> Result<()> {
+    if mc_or_loader {
+        return Err(Error::InvalidInput(
+            "--mc and --loader do not apply to Bedrock content.".into(),
+        ));
+    }
+    if matches!(source, Some(SourceArg::Modrinth)) {
+        return Err(Error::InvalidInput(
+            "Bedrock content comes only from CurseForge: drop --source modrinth.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn print_hits(hits: &[&ProjectHit], total: u32, offset: u32) {
+    if hits.is_empty() {
+        println!("No results.");
+    }
+    for h in hits {
+        println!(
+            "{:<10} {:<28} {:>10} downloads  {} — {}",
+            texto_seguro(&h.id),
+            texto_seguro(&h.slug),
+            h.downloads,
+            texto_seguro(&h.title),
+            truncate(&texto_seguro(&h.description), 70)
+        );
+    }
+    println!("{} of {} (from {})", hits.len(), total, offset);
+}
+
+fn print_bedrock_install(r: &BedrockInstall) {
+    for p in &r.projects {
+        let verb = if r.dry_run {
+            "Would install"
+        } else {
+            "Downloaded"
+        };
+        println!(
+            "{verb}: {} {} ({})",
+            texto_seguro(&p.project_name),
+            texto_seguro(&p.version_number),
+            texto_seguro(&p.filename)
+        );
+        print_bedrock_import(&p.report);
+    }
+    for w in &r.warnings {
+        eprintln!("Warning: {}", texto_seguro(w));
+    }
 }
 
 /// La instancia, si es de Bedrock: su contenido va por otro camino que el de Java.
