@@ -140,14 +140,19 @@ Horizon, Minecraft 26.3).
   flags de una edición no van con otra (`invalid_input`).
 - Abrir: `launch <id>` o `launch --edition <e>` (la jugada más recientemente).
   Es lanzar el juego: solo si el usuario lo pide.
-- En el MCP: `list_instances` y `create_instance` aceptan `edition`, y
-  `launch_instance` abre el juego.
+- Motores: `engines status [--edition bedrock|horizon]` dice si el motor o la
+  build está instalada; `engines install <motor> [--build T]` lo descarga (solo
+  si el usuario lo pide).
+- En el MCP: `list_instances` y `create_instance` aceptan `edition`,
+  `engines_status` e `install_engine` llevan los motores, y `launch_instance`
+  abre el juego.
 
 ## Referencia rápida
 
 - `instance list [--edition E] | show <id> | create <nombre> --mc <v> [--loader L]`
 - `instance create <nombre> --edition bedrock [--engine M] | --edition horizon [--build B]`
 - `launch <id> | launch --edition <e>`
+- `engines status [--edition E] | engines install <motor> [--build T] [--dry-run]`
 - `content search <texto> [--type mod|resourcepack|shader|datapack|modpack] [--instance <id>]`
 - `content list <id> | enable <id> <archivo> | disable <id> <archivo>`
 - `content install <id> <proyecto>... [--version <id>] [--world W] [--dry-run]`

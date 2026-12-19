@@ -156,6 +156,9 @@ enum Command {
     /// Minecraft Bedrock: motores externos que lo abren (docs/bedrock.md).
     #[command(subcommand)]
     Bedrock(BedrockCmd),
+    /// Motores de Bedrock y Horizon en una sola lista: estado e instalación.
+    #[command(subcommand)]
+    Engines(EnginesCmd),
     /// Busca una versión nueva de la app en el manifiesto de releases.
     Update {
         /// Versión con la que comparar (por defecto, la del núcleo). Una menor
@@ -623,6 +626,25 @@ enum HorizonCmd {
 }
 
 #[derive(Subcommand)]
+enum EnginesCmd {
+    /// Motores y builds de cada edición y si están instalados.
+    Status {
+        /// Solo `bedrock` u `horizon`.
+        #[arg(long)]
+        edition: Option<String>,
+    },
+    /// Descarga y comprueba un motor: `bedrock_on_linux`, `blockintosh` o `horizon`.
+    Install {
+        engine: String,
+        /// Solo Horizon: `latest` (por defecto) o el tag de una build.
+        #[arg(long)]
+        build: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum BedrockCmd {
     /// Motores de Bedrock: cuáles sirven en este sistema y cuáles están instalados.
     Engines,
@@ -1062,6 +1084,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
         Command::Launch(args) => launch(&core, out, args).await?,
         Command::Horizon(cmd) => horizon(&core, out, cmd).await?,
         Command::Bedrock(cmd) => bedrock(&core, out, cmd).await?,
+        Command::Engines(cmd) => engines(&core, out, cmd).await?,
         Command::Update { current, install } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
@@ -2127,6 +2150,87 @@ async fn bedrock(core: &Core, out: &Out, cmd: BedrockCmd) -> Result<()> {
                     };
                     let mark = if b.installed { " · instalada" } else { "" };
                     println!("{}{canal}{mark}", b.id);
+                }
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn engines(core: &Core, out: &Out, cmd: EnginesCmd) -> Result<()> {
+    use lcore::bedrock::InstallHint;
+    match cmd {
+        EnginesCmd::Status { edition } => {
+            let edition = edition.as_deref().map(parse_edition).transpose()?;
+            let list = core.engines_status(edition).await?;
+            out.value(&list, || {
+                for e in &list {
+                    let estado = match (&e.detected, e.available) {
+                        (_, false) => "no disponible en este sistema".to_owned(),
+                        (Some(d), _) => format!(
+                            "instalado{} ({})",
+                            d.version
+                                .as_deref()
+                                .map(|v| format!(" {v}"))
+                                .unwrap_or_default(),
+                            d.path.display()
+                        ),
+                        (None, _) => match &e.install {
+                            InstallHint::Verified { .. } => {
+                                format!("no instalado: `shard engines install {}`", e.id)
+                            }
+                            InstallHint::Store { uri } => format!("no instalado: {uri}"),
+                            InstallHint::Page { url } => format!("no instalado: {url}"),
+                        },
+                    };
+                    println!(
+                        "{:<8} {:<18} {:<16} {estado}",
+                        e.edition.as_str(),
+                        e.id,
+                        e.name
+                    );
+                    for aviso in e
+                        .warning
+                        .iter()
+                        .copied()
+                        .chain(e.version_warning.as_deref())
+                    {
+                        println!("{:<8} {:<18} aviso: {aviso}", "", "");
+                    }
+                }
+            });
+        }
+        EnginesCmd::Install {
+            engine,
+            build,
+            dry_run,
+        } => {
+            let progress = spawn_progress(core, out.json);
+            let r = core
+                .install_engine(&engine, build.as_deref(), dry_run)
+                .await;
+            progress.abort();
+            let r = r?;
+            out.value(&r, || {
+                eprintln!();
+                match &r {
+                    lcore::engines::EngineInstall::Bedrock(d) => println!(
+                        "{engine} {} instalado y comprobado en {}.",
+                        d.version.as_deref().unwrap_or(""),
+                        d.path.display()
+                    ),
+                    lcore::engines::EngineInstall::Horizon(h) if h.already_installed => {
+                        println!("Horizon {} ya estaba instalada.", h.tag)
+                    }
+                    lcore::engines::EngineInstall::Horizon(h) if h.dry_run => println!(
+                        "Se descargaría Horizon {} ({} bytes, sha256 {}).",
+                        h.tag,
+                        h.size.unwrap_or(0),
+                        h.sha256.as_deref().unwrap_or("?")
+                    ),
+                    lcore::engines::EngineInstall::Horizon(h) => {
+                        println!("Horizon {} instalada (firma comprobada).", h.tag)
+                    }
                 }
             });
         }

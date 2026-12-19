@@ -1,6 +1,6 @@
 # Instancias Horizon
 
-[Horizon](https://github.com/rdbtCVS/horizon) es un cliente de Minecraft Java
+[Horizon](https://github.com/horizon-rust/horizon) es un cliente de Minecraft Java
 26.3 escrito en Rust (LGPL-3.0-or-later). Shard lo lanza como un programa
 aparte con su *Launch API* (experimental, línea 0.1): no lo incluye ni lo
 redistribuye, y no usa `horizon-launcher`.
@@ -48,6 +48,8 @@ crea la instancia y `prepare`/`launch` piden la cuenta Microsoft.
 
 ```
 shard horizon install [latest|<tag>] [--dry-run]
+shard engines status --edition horizon
+shard engines install horizon [--build latest|<tag>] [--dry-run]
 shard instance create <nombre> --edition horizon [--build latest|<tag>] [--dry-run]
 shard instance list --edition horizon
 shard launch --edition horizon
@@ -57,7 +59,9 @@ shard launch --edition horizon
 sigue existiendo) y da la misma salida. `launch --edition horizon` abre la
 instancia Horizon jugada más recientemente. En el MCP, `create_instance` con
 `edition: "horizon"` (y `build`) descarga la build si falta y crea la instancia;
-`launch_instance` la abre. El resto de órdenes, en [cli-json.md](cli-json.md#horizon).
+`launch_instance` la abre. `engines status` y `engines install horizon` repiten
+`horizon builds` e `install` junto a los motores de Bedrock (MCP: `engines_status`,
+`install_engine`). El resto de órdenes, en [cli-json.md](cli-json.md#horizon).
 
 ## UI (Slint)
 

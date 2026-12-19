@@ -18,6 +18,8 @@ Documentación en `docs/` (arquitectura, plan, guía de Azure, hosting).
 
 ## Con agentes de IA
 
+Shard maneja las tres ediciones (Java, Bedrock y Horizon) con las mismas órdenes. Resumen para agentes, en inglés: [llms.txt](llms.txt).
+
 El CLI `shard` está pensado para que un agente lo use con `--json` (contrato en
 `docs/cli-json.md`). Viene en todos los paquetes junto a la app, pero ninguno lo
 pone en el PATH: en el AppImage es `Shard-<v>-linux-x86_64.AppImage --cli` (o un

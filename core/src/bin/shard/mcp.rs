@@ -208,6 +208,25 @@ pub struct BedrockArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct EnginesArgs {
+    /// `bedrock` u `horizon`; sin ella, las dos.
+    #[serde(default)]
+    pub edition: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct InstallEngineArgs {
+    /// `bedrock_on_linux`, `blockintosh` o `horizon`.
+    pub engine: String,
+    /// Solo Horizon: `latest` (por defecto) o el tag de una build.
+    #[serde(default)]
+    pub build: Option<String>,
+    /// Comprueba sin descargar ni instalar.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct InstallArgs {
     pub instance: String,
     /// Slugs o ids de Modrinth. Lo ya instalado se omite.
@@ -459,6 +478,37 @@ impl Shard {
                 .await,
             ),
         }
+    }
+
+    #[tool(
+        description = "Motores de Bedrock y builds de Horizon, con la edición de cada uno, si sirven \
+                       en este sistema y si están instalados. Con `edition` (bedrock u horizon), \
+                       solo los de esa edición.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn engines_status(&self, Parameters(a): Parameters<EnginesArgs>) -> ToolResult {
+        let r = async {
+            let edition = a.edition.as_deref().map(crate::parse_edition).transpose()?;
+            self.core.engines_status(edition).await
+        }
+        .await;
+        done(r)
+    }
+
+    #[tool(
+        description = "Descarga y comprueba un motor. Úsala solo cuando el usuario lo pida.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn install_engine(&self, Parameters(a): Parameters<InstallEngineArgs>) -> ToolResult {
+        done(
+            self.core
+                .install_engine(&a.engine, a.build.as_deref(), a.dry_run.unwrap_or(false))
+                .await,
+        )
     }
 
     #[tool(

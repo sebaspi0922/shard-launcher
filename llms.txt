@@ -1,0 +1,32 @@
+# Shard
+
+> Minecraft launcher for Java, Bedrock and Horizon. It ships a CLI with JSON output and an MCP server so agents can manage instances, engines and content.
+
+Shard keeps every game as an "instance" with an edition: `java`, `bedrock` or `horizon`. The JSON of each instance has an `edition` field.
+
+## How an agent uses it
+
+- Run `shard <command> --json`. Output is one JSON document on stdout; warnings and progress go to stderr.
+- `shard mcp` starts an MCP server over stdio (`{"mcpServers": {"shard": {"command": "shard", "args": ["mcp"]}}}`).
+- Exit codes: 0 ok, 1 internal, 2 invalid input, 3 not found, 4 ambiguous, 5 network or offline, 6 account, 7 requirement or state; errors are JSON with a stable `error` kind.
+- Use `--dry-run` before anything that downloads or changes files, and `--offline` to avoid the network.
+- Only launch the game or install engines when the user asks.
+- `shard skill install` copies the agent skill into `~/.claude/skills`.
+
+## Commands by edition
+
+- List: `shard instance list [--edition java|bedrock|horizon] --json`
+- Create Java: `shard instance create <name> --mc <version> [--loader fabric|quilt|forge|neoforge]`
+- Create Bedrock: `shard instance create <name> --edition bedrock [--engine <engine>] [--build <build>]`
+- Create Horizon: `shard instance create <name> --edition horizon [--build latest|<tag>] [--dry-run]`
+- Launch: `shard launch <instance>` or `shard launch --edition <edition>` (most recently played)
+- Engines: `shard engines status [--edition bedrock|horizon]`, `shard engines install <engine> [--build <tag>] [--dry-run]`
+- Content (Java): `shard content search|list|install|updates`, `shard modpack install <file|url>`
+- Diagnose and fix: `shard doctor <instance>`, `shard logs <instance> --crash`, `shard backup create|list|restore`
+
+## Docs
+
+- [CLI JSON contract](docs/cli-json.md): fields, errors, exit codes and the MCP tool table
+- [Bedrock](docs/bedrock.md): engines per system and how Shard opens each one
+- [Horizon](docs/horizon.md): the Rust client for Minecraft 26.3, builds and Launch API
+- [Agent skill](skills/shard/SKILL.md): workflows for crashes, updates and modpacks
