@@ -555,7 +555,8 @@ impl Launches {
                 }
                 vec![Timer::Cancel(instance_id.clone())]
             }
-            Event::AccountsChanged => vec![],
+            // El link de e4mc no cambia el estado del lanzamiento.
+            Event::AccountsChanged | Event::LanLink { .. } | Event::LanLinkEnded { .. } => vec![],
         }
     }
 
