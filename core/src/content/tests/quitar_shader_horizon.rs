@@ -246,11 +246,9 @@ fn todo_lo_listado_en_horizon_se_puede_quitar() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn actualizar_un_shader_de_horizon_no_elegido_sustituye_su_archivo() {
-    let env = env().await;
-    let inst = instancia_horizon(&env).await;
-    let game = game_dir(&env, &inst);
+/// Dos shaders de Modrinth instalados (`a-1.zip` y `b-1.zip`), cada uno con
+/// una versión nueva de otro nombre (`a-2.zip`, `b-2.zip`).
+async fn montar_shaders_con_actualizacion(env: &Env, inst: &Instance) {
     let mut respuesta = serde_json::Map::new();
     for (p, viejo, nuevo) in [("A", "a-1.zip", "a-2.zip"), ("B", "b-1.zip", "b-2.zip")] {
         mount_project(&env.server, p, "shader").await;
@@ -274,6 +272,14 @@ async fn actualizar_un_shader_de_horizon_no_elegido_sustituye_su_archivo() {
         .respond_with(ResponseTemplate::new(200).set_body_json(Value::Object(respuesta)))
         .mount(&env.server)
         .await;
+}
+
+#[tokio::test]
+async fn actualizar_un_shader_de_horizon_no_elegido_sustituye_su_archivo() {
+    let env = env().await;
+    let inst = instancia_horizon(&env).await;
+    let game = game_dir(&env, &inst);
+    montar_shaders_con_actualizacion(&env, &inst).await;
     elegir(&game, Some("a-1.zip"));
     let shaders = game.join("shaderpacks");
     assert!(shaders.join("b-1.zip").is_file());
@@ -295,4 +301,82 @@ async fn actualizar_un_shader_de_horizon_no_elegido_sustituye_su_archivo() {
     let index = index_of(&env, &inst).await;
     assert!(index.find("shader", "b-1.zip").is_none());
     assert!(index.find("shader", "b-2.zip").unwrap().enabled);
+}
+
+fn elegido(game: &Path) -> Option<String> {
+    let texto = std::fs::read_to_string(game.join("horizon-graphics.txt")).unwrap();
+    crate::horizon::graphics::picked_shader(&texto)
+}
+
+/// #327: quitar el shader elegido deja la instancia sin shader, no apuntando a
+/// un archivo que ya no está (que volvería a quedar elegido si se instala otro
+/// con ese nombre).
+#[tokio::test]
+async fn quitar_el_shader_elegido_de_horizon_deja_la_instancia_sin_shader() {
+    let env = env().await;
+    let inst = instancia_horizon(&env).await;
+    let game = game_dir(&env, &inst);
+    escribe(&game.join("shaderpacks/a.hshader"), "a");
+    escribe(&game.join("shaderpacks/b.hshader"), "b");
+    elegir(&game, Some("a.hshader"));
+
+    // Quitar uno que no es el elegido no cambia la elección.
+    env.content.remove(&inst.id, "b.hshader").await.unwrap();
+    assert_eq!(elegido(&game).as_deref(), Some("a.hshader"));
+
+    env.content.remove(&inst.id, "a.hshader").await.unwrap();
+    assert_eq!(elegido(&game), None);
+    escribe(&game.join("shaderpacks/a.hshader"), "otro");
+    let lista = env.content.list(&inst.id).await.unwrap();
+    assert!(!lista[0].enabled, "{lista:?}");
+}
+
+/// #327: al actualizar el shader elegido a un archivo con otro nombre, la
+/// elección pasa al nuevo (y no cambia si el que se actualiza es otro).
+#[tokio::test]
+async fn actualizar_el_shader_elegido_de_horizon_pasa_la_eleccion_al_nuevo() {
+    let env = env().await;
+    let inst = instancia_horizon(&env).await;
+    let game = game_dir(&env, &inst);
+    montar_shaders_con_actualizacion(&env, &inst).await;
+    elegir(&game, Some("a-1.zip"));
+
+    env.content
+        .update(&inst.id, "b-1.zip")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(elegido(&game).as_deref(), Some("a-1.zip"));
+
+    let hecho = env
+        .content
+        .update(&inst.id, "a-1.zip")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hecho.file, "a-2.zip");
+    assert_eq!(elegido(&game).as_deref(), Some("a-2.zip"));
+    let lista = env.content.list(&inst.id).await.unwrap();
+    let a = lista.iter().find(|c| c.file == "a-2.zip").unwrap();
+    assert!(a.enabled, "{lista:?}");
+}
+
+/// Lo mismo con «actualizar todo».
+#[tokio::test]
+async fn actualizar_todo_en_horizon_deja_elegido_el_shader_nuevo() {
+    let env = env().await;
+    let inst = instancia_horizon(&env).await;
+    let game = game_dir(&env, &inst);
+    montar_shaders_con_actualizacion(&env, &inst).await;
+    elegir(&game, Some("a-1.zip"));
+
+    let informe = env
+        .content
+        .apply_updates(&inst.id, false, &mut None)
+        .await
+        .unwrap();
+
+    assert_eq!(informe.applied.len(), 2);
+    assert_eq!(elegido(&game).as_deref(), Some("a-2.zip"));
+    assert!(game.join("shaderpacks/b-2.zip").is_file());
 }

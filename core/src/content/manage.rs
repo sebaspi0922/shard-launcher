@@ -589,6 +589,27 @@ impl Content {
         Ok(item)
     }
 
+    /// Horizon: si el shader elegido en `horizon-graphics.txt` es `viejo` y ese
+    /// archivo deja de existir con ese nombre, la elección pasa a `nuevo`
+    /// (`None`: ninguno). Es lo único que mantiene coherente la elección al
+    /// quitar o actualizar un shader; no hace nada con otros tipos, otros
+    /// loaders ni si `viejo` no es el elegido.
+    pub(crate) async fn follow_horizon_shader(
+        &self,
+        inst: &crate::instance::Instance,
+        kind: ContentKind,
+        viejo: &str,
+        nuevo: Option<&str>,
+    ) -> Result<()> {
+        if inst.game.loader != LoaderKind::Horizon || kind != ContentKind::Shader {
+            return Ok(());
+        }
+        if self.core.horizon_shader(inst).await?.as_deref() == Some(viejo) {
+            self.core.set_horizon_shader(inst, nuevo).await?;
+        }
+        Ok(())
+    }
+
     /// Borra el archivo y su entrada de `content.json` (y, de un `.hmod`, su
     /// línea de `horizon-mods.txt`).
     pub async fn remove(&self, instance: &str, file: &str) -> Result<InstalledContent> {
@@ -615,6 +636,8 @@ impl Content {
             Ok(())
         })
         .await?;
+        self.follow_horizon_shader(&inst, item.kind, &item.file, None)
+            .await?;
         // Lo último: si falla, solo queda una línea de un mod que ya no está,
         // que Horizon ignora.
         if let Some(id) = mod_id {
