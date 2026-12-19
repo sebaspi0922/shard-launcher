@@ -841,5 +841,47 @@
   "bedrockAndroidWarning": "It lags behind the current version: you may not get into Realms or updated servers.",
   "bedrockWorldsAt": "Worlds are in {path}",
   "bedrockWorldsEngine": "The engine keeps the worlds ({engine}).",
-  "bedrockInstalling": "Installing and checking…"
+  "bedrockInstalling": "Installing and checking…",
+  "createPickEdition": "Which Minecraft do you want to play?",
+  "editionJavaLine": "Mods and any version of the game.",
+  "editionBedrockLine": "Play with friends on consoles and phones.",
+  "editionHorizonLine": "Minecraft 26.3 written in Rust, with its own mods.",
+  "editionBedrockReady": "Opens with {engine} {version}",
+  "@editionBedrockReady": {
+    "placeholders": {
+      "engine": {},
+      "version": {}
+    }
+  },
+  "editionBedrockReadyNoVersion": "Opens with {engine}",
+  "@editionBedrockReadyNoVersion": {
+    "placeholders": {
+      "engine": {}
+    }
+  },
+  "editionBedrockInstall": "Shard installs {engine} in the next step",
+  "@editionBedrockInstall": {
+    "placeholders": {
+      "engine": {}
+    }
+  },
+  "editionBedrockStore": "You need Minecraft from the Microsoft Store",
+  "editionBedrockHowTo": "{engine} isn't installed yet",
+  "@editionBedrockHowTo": {
+    "placeholders": {
+      "engine": {}
+    }
+  },
+  "editionBedrockNone": "There's no way to run it on this system",
+  "editionLoading": "Checking…",
+  "editionHorizonNeeds": "Needs a Microsoft account that owns Minecraft Java",
+  "createTitleEdition": "New {edition} instance",
+  "@createTitleEdition": {
+    "placeholders": {
+      "edition": {}
+    }
+  },
+  "createBack": "Back",
+  "createChangeEngine": "Change engine",
+  "bedrockAndroidOnWindows": "An Android license doesn't work on Windows; here you play with the Microsoft Store one."
 }

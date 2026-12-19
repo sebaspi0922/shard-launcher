@@ -136,6 +136,18 @@ pub fn matches(r: &Record, query: &str, loader_label: &str) -> bool {
     q.split_whitespace().all(|w| hay.contains(w))
 }
 
+/// Nombre de una edición en el idioma de la UI (insignias, chips y «Nueva instancia»).
+pub fn edition_label(lang: &str, e: Edition) -> String {
+    crate::i18n::text(
+        lang,
+        match e {
+            Edition::Java => "editionJava",
+            Edition::Bedrock => "editionBedrock",
+            Edition::Horizon => "editionHorizon",
+        },
+    )
+}
+
 /// Nombre visible del loader (`loaderName`); `vanilla` y desconocidos van
 /// traducidos.
 pub fn loader_label(lang: &str, loader: &str) -> String {
@@ -264,11 +276,6 @@ impl Model {
         if !self.shows_editions() {
             return Vec::new();
         }
-        let key = |e: Edition| match e {
-            Edition::Java => "editionJava",
-            Edition::Bedrock => "editionBedrock",
-            Edition::Horizon => "editionHorizon",
-        };
         let all = (
             "all",
             crate::i18n::text(lang, "libraryEditionAll"),
@@ -278,7 +285,7 @@ impl Model {
             .chain(
                 self.editions()
                     .into_iter()
-                    .map(|(e, n)| (e.as_str(), crate::i18n::text(lang, key(e)), n)),
+                    .map(|(e, n)| (e.as_str(), edition_label(lang, e), n)),
             )
             .collect()
     }

@@ -314,11 +314,11 @@ mod tests {
         "appearanceAurora",
         "loaderVanilla",
         "settingsJava",
-        "doctorTitle",
-        "firstRunFeatureDoctor",
         "editionJava",
         "editionBedrock",
         "editionHorizon",
+        "doctorTitle",
+        "firstRunFeatureDoctor",
         // Términos de Minecraft que en español se usan tal cual.
         "navSkins",
         "skinsTitle",

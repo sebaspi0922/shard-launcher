@@ -115,6 +115,8 @@ fn dialogos_con_el_nucleo_real() {
             Version::new("1.21.4", "release"),
         ]),
     );
+    // «Nueva instancia» empieza por la edición.
+    click_label(&ui, "Java");
     let w = ui.as_weak();
     wait("versión elegida", move || {
         w.unwrap().global::<CreateInstanceState>().get_can_create()

@@ -126,13 +126,21 @@ fn instances() -> Vec<Record> {
 }
 
 fn abrir_bedrock(ui: &MainWindow, ctl: &Controller, rec: &Recorder) {
+    rec.take();
     ctl.new_instance();
     create_instance::with(|d| {
         d.versions_loaded(false, Ok(fixtures::versions::sample_versions(false)))
     });
-    rec.take();
+    assert_eq!(
+        rec.take(),
+        ["versions false", "bedrock-engines"],
+        "pide los motores al abrir, para la tarjeta"
+    );
     by_label(ui, "Bedrock").invoke_accessible_default_action();
-    assert_eq!(rec.take(), ["bedrock-engines"], "pide los motores una vez");
+    assert!(
+        rec.take().is_empty(),
+        "al elegir Bedrock no los pide otra vez"
+    );
 }
 
 #[test]

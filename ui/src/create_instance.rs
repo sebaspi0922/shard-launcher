@@ -17,10 +17,12 @@ use crate::accounts::fill;
 use crate::backend::Backend;
 use crate::controller::Controller;
 use crate::errors::Failure;
-use crate::instances::loader_label;
+use crate::instances::{edition_label, loader_label};
 use crate::{
-    CreateInstanceState, EngineRow, MainWindow, PickerData, SelectOption, VersionRow, i18n,
+    CreateInstanceState, EditionInfo, EngineRow, MainWindow, PickerData, SelectOption, VersionRow,
+    i18n,
 };
+use lcore::instance::{Edition, LoaderKind};
 
 /// Loaders que se pueden elegir al crear o cambiar de versión
 /// (`kCreatableLoaders`).
@@ -33,6 +35,13 @@ pub const HORIZON: &str = "horizon";
 /// Minecraft Bedrock: en lugar de la lista de versiones de Java hay un selector de motor,
 /// y la «versión del loader» es la build (`None` = la que tenga el motor).
 pub const BEDROCK: &str = "bedrock";
+
+/// A qué edición pertenece un loader: Bedrock y Horizon son la suya y todo lo demás es Java.
+pub fn edition_of(loader: &str) -> &'static str {
+    LoaderKind::parse(loader)
+        .map_or(Edition::Java, |k| k.edition())
+        .as_str()
+}
 
 /// Un motor de Bedrock tal como lo muestra el selector.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +69,27 @@ pub enum EngineInstall {
     Page(String),
 }
 
+impl Engine {
+    /// La vía de Android (mcpelauncher): el último recurso, no el motor por defecto.
+    pub fn is_android(&self) -> bool {
+        lcore::bedrock::EngineId::parse(&self.id).is_some_and(|id| id.android())
+    }
+}
+
+/// El motor con el que se abre Bedrock si nadie elige otro: el primero que sirve en este
+/// sistema y no es la vía Android. Si ese no está instalado y la vía Android sí, la Android.
+pub fn default_engine(list: &[Engine]) -> Option<&Engine> {
+    let main = list.iter().find(|e| e.available && !e.is_android());
+    match main {
+        Some(m) if m.installed => Some(m),
+        _ => list
+            .iter()
+            .find(|e| e.available && e.installed && e.is_android())
+            .or(main)
+            .or_else(|| list.iter().find(|e| e.available)),
+    }
+}
+
 impl From<lcore::bedrock::EngineStatus> for Engine {
     fn from(e: lcore::bedrock::EngineStatus) -> Self {
         use lcore::bedrock::InstallHint;
@@ -83,6 +113,11 @@ impl From<lcore::bedrock::EngineStatus> for Engine {
             warning: (!warning.is_empty()).then_some(warning),
         }
     }
+}
+
+/// Nombre de una edición para mostrar («Java», «Bedrock», «Horizon»).
+pub fn edition_name(lang: &str, edition: &str) -> String {
+    edition_label(lang, Edition::parse(edition).unwrap_or(Edition::Java))
 }
 
 /// Una versión de Minecraft (`VersionView`): id y tipo (`release`, `snapshot`…).
@@ -190,6 +225,9 @@ pub struct Picker {
     engines: Option<Load<Vec<Engine>>>,
     /// Motor que se está instalando (no se puede pulsar otra vez).
     pub installing: Option<String>,
+    /// Pide los motores aunque el loader no sea Bedrock (la tarjeta de Bedrock
+    /// necesita saber cómo se abriría antes de elegirlo).
+    pub want_engines: bool,
 }
 
 impl Picker {
@@ -205,6 +243,7 @@ impl Picker {
             engine: None,
             engines: None,
             installing: None,
+            want_engines: false,
         }
     }
 
@@ -224,13 +263,60 @@ impl Picker {
 
     pub fn set_engines(&mut self, r: Result<Vec<Engine>, Failure>) {
         self.engines = Some(r.map_or_else(Load::Failed, Load::Ready));
-        // Si el elegido ya no sirve, se suelta; si no hay ninguno, el primero instalado.
-        if self.chosen_engine().is_none_or(|e| !e.installed) {
-            self.engine = self
+        // Si el elegido ya no sirve (o no hay ninguno), se vuelve al de por defecto.
+        if self
+            .chosen_engine()
+            .is_none_or(|e| !e.available || !e.installed)
+        {
+            let next = self
                 .engines()
-                .and_then(|l| l.iter().find(|e| e.available && e.installed))
+                .and_then(default_engine)
                 .map(|e| e.id.clone());
-            self.loader_version = None;
+            if next != self.engine {
+                self.engine = next;
+                self.loader_version = None;
+            }
+        }
+    }
+
+    /// Elige la edición del primer paso: fija el loader (Java = vanilla, salvo que ya
+    /// haya uno de Java). `false` si no es una edición.
+    pub fn select_edition(&mut self, edition: &str) -> bool {
+        let loader = match edition {
+            "java" if edition_of(&self.loader) == "java" => return true,
+            "java" => "vanilla",
+            "bedrock" => BEDROCK,
+            "horizon" => HORIZON,
+            _ => return false,
+        };
+        self.select_loader(loader);
+        true
+    }
+
+    /// La línea de estado de la tarjeta de Bedrock: cómo se abriría con el motor que
+    /// se elegiría solo ("" si no hay nada que decir).
+    pub fn bedrock_status(&self, lang: &str) -> String {
+        let t = |k: &str| i18n::text(lang, k);
+        let list = match &self.engines {
+            None | Some(Load::Loading) => return t("editionLoading"),
+            Some(Load::Failed(_)) => return String::new(),
+            Some(Load::Ready(list)) => list,
+        };
+        let Some(e) = self.chosen_engine().or_else(|| default_engine(list)) else {
+            return t("editionBedrockNone");
+        };
+        match (&e.install, e.installed, &e.version) {
+            (_, true, Some(v)) => t("editionBedrockReady")
+                .replace("{engine}", &e.name)
+                .replace("{version}", v),
+            (_, true, None) => t("editionBedrockReadyNoVersion").replace("{engine}", &e.name),
+            (EngineInstall::Verified, false, _) => {
+                t("editionBedrockInstall").replace("{engine}", &e.name)
+            }
+            (EngineInstall::Store(_), false, _) => t("editionBedrockStore"),
+            (EngineInstall::Page(_), false, _) => {
+                t("editionBedrockHowTo").replace("{engine}", &e.name)
+            }
         }
     }
 
@@ -248,7 +334,7 @@ impl Picker {
     /// La instancia que se crearía con `name`.
     pub fn new_instance(&self, name: &str) -> Option<NewInstance> {
         if self.loader == BEDROCK {
-            let engine = self.chosen_engine()?.id.clone();
+            let engine = self.chosen_engine().filter(|e| e.installed)?.id.clone();
             return Some(NewInstance {
                 name: name.to_owned(),
                 mc: self
@@ -290,9 +376,9 @@ impl Picker {
     /// depende de ella (`""`).
     fn loader_mc(&self) -> Option<String> {
         if self.loader == BEDROCK {
-            // Las builds son del motor: solo de uno que deja elegir.
+            // Las builds son del motor: solo de uno instalado que deja elegir.
             self.chosen_engine()
-                .filter(|e| e.chooses_version)
+                .filter(|e| e.installed && e.chooses_version)
                 .map(|e| e.id.clone())
         } else if self.loader == HORIZON {
             Some(String::new())
@@ -367,7 +453,7 @@ impl Picker {
                 snapshots: self.snapshots,
             });
         }
-        if self.loader == BEDROCK && self.engines.is_none() {
+        if (self.loader == BEDROCK || self.want_engines) && self.engines.is_none() {
             self.engines = Some(Load::Loading);
             out.push(Request::Engines);
         }
@@ -444,8 +530,10 @@ impl Picker {
         if self.loader == BEDROCK {
             self.bedrock_view(lang, &mut data);
         }
-        let only_latest =
-            self.loader == BEDROCK && self.chosen_engine().is_some_and(|e| !e.chooses_version);
+        let only_latest = self.loader == BEDROCK
+            && self
+                .chosen_engine()
+                .is_some_and(|e| e.installed && !e.chooses_version);
         // 0 = sin campo, 1 = cargando, 2 = lista, 3 = vacía, 4 = error.
         data.lv_state = match self.loader_versions() {
             // Un motor que no deja elegir: solo «La que tenga el motor».
@@ -523,7 +611,7 @@ impl Picker {
                     (EngineInstall::Page(_), true) => t("bedrockHowTo"),
                     (_, true) => t("bedrockInstall"),
                 };
-                let warning = if e.id == "mcpelauncher" {
+                let warning = if e.is_android() {
                     t("bedrockAndroidWarning")
                 } else {
                     e.warning.clone().unwrap_or_default()
@@ -544,6 +632,18 @@ impl Picker {
             })
             .collect();
         data.engines = ModelRc::new(VecModel::from(rows));
+        data.more_engines = self.engine.is_some()
+            && self
+                .engines()
+                .unwrap_or_default()
+                .iter()
+                .any(|e| e.available && Some(&e.id) != self.engine.as_ref());
+        // Windows es el único sistema donde la vía Android no está disponible.
+        data.android_blocked = self
+            .engines()
+            .unwrap_or_default()
+            .iter()
+            .any(|e| e.is_android() && !e.available);
     }
 }
 
@@ -597,6 +697,8 @@ pub fn with(f: impl FnOnce(&CreateInstance)) {
 /// Estado del diálogo abierto.
 struct Session {
     picker: Picker,
+    /// Primer paso (las tarjetas de edición); `false` = el formulario de la edición.
+    picking: bool,
     name: String,
     /// El usuario tocó el nombre: ya no se propone.
     name_edited: bool,
@@ -649,6 +751,12 @@ impl CreateInstance {
             .update(|s| s.picker.select_mc(&id)));
         on!(me, st, on_select_loader, |c, l| c
             .update(|s| s.picker.select_loader(&l)));
+        on!(me, st, on_select_edition, |c, e| c.update(|s| {
+            if s.picker.select_edition(&e) {
+                s.picking = false;
+            }
+        }));
+        on!(me, st, on_back, |c| c.update(|s| s.picking = true));
         on!(me, st, on_select_engine, |c, id| c
             .update(|s| s.picker.select_engine(&id)));
         on!(me, st, on_engine_action, |c, id| c.engine_action(&id));
@@ -674,11 +782,20 @@ impl CreateInstance {
         s.picker.new_instance(s.name.trim())
     }
 
-    /// Abre el diálogo limpio (vanilla, sin nombre) y pide las versiones.
+    /// Hay otras ediciones además de Java: el diálogo empieza por elegirla.
+    fn has_editions(&self) -> bool {
+        self.actions.horizon() || self.actions.bedrock()
+    }
+
+    /// Abre el diálogo limpio (vanilla, sin nombre) y pide las versiones. Con otras
+    /// ediciones, empieza por elegir una; los motores de Bedrock se piden ya, para la tarjeta.
     pub fn open(&self) {
         self.attempt.set(self.attempt.get() + 1);
+        let mut picker = Picker::new(None, "vanilla", None);
+        picker.want_engines = self.actions.bedrock();
         *self.session.borrow_mut() = Some(Session {
-            picker: Picker::new(None, "vanilla", None),
+            picker,
+            picking: self.has_editions(),
             name: String::new(),
             name_edited: false,
             touched: false,
@@ -755,9 +872,14 @@ impl CreateInstance {
         };
         st.set_name_error(name_error);
         st.set_busy(s.busy);
-        st.set_can_create(!s.busy && s.picker.ready());
+        st.set_can_create(!s.busy && !s.picking && s.picker.ready());
         st.set_horizon(self.actions.horizon());
         st.set_bedrock(self.actions.bedrock());
+        st.set_picking(s.picking);
+        let edition = edition_of(&s.picker.loader);
+        st.set_edition(edition.into());
+        st.set_edition_name(edition_name(&lang, edition).into());
+        st.set_editions(ModelRc::new(VecModel::from(self.edition_infos(&lang, s))));
         st.set_error(
             s.error
                 .as_ref()
@@ -774,6 +896,43 @@ impl CreateInstance {
         );
     }
 
+    /// Las tarjetas del primer paso: Java siempre, y las otras si la app las ofrece.
+    fn edition_infos(&self, lang: &str, s: &Session) -> Vec<EditionInfo> {
+        let t = |k: &str| i18n::text(lang, k);
+        let card = |id: &str, art: &str, line: &str, status: String| EditionInfo {
+            id: id.into(),
+            name: edition_name(lang, id).into(),
+            line: t(line).into(),
+            status: status.into(),
+            art: art.into(),
+        };
+        let mut list = vec![card(
+            "java",
+            "edicion-java",
+            "editionJavaLine",
+            String::new(),
+        )];
+        if self.actions.bedrock() {
+            let status = s.picker.bedrock_status(lang);
+            list.push(card(
+                "bedrock",
+                "edicion-bedrock",
+                "editionBedrockLine",
+                status,
+            ));
+        }
+        if self.actions.horizon() {
+            let status = t("editionHorizonNeeds");
+            list.push(card(
+                "horizon",
+                "edicion-horizon1",
+                "editionHorizonLine",
+                status,
+            ));
+        }
+        list
+    }
+
     /// «Crear»: valida y pide crear.
     fn create(&self) {
         let new = {
@@ -781,7 +940,7 @@ impl CreateInstance {
             let Some(s) = guard.as_mut() else { return };
             s.touched = true;
             match s.picker.new_instance(s.name.trim()) {
-                Some(new) if !new.name.is_empty() && !s.busy && s.picker.ready() => {
+                Some(new) if !new.name.is_empty() && !s.busy && !s.picking && s.picker.ready() => {
                     s.busy = true;
                     s.error = None;
                     Some(new)
@@ -1238,6 +1397,174 @@ mod tests {
         p.loader_version = Some("1.21.130.4".into());
         assert_eq!(p.new_instance("Bedrock").unwrap().mc, "1.21.130.4");
         assert_eq!(suggested_name("es", BEDROCK, "1.21.5"), "Bedrock");
+    }
+
+    /// Un motor con su forma de instalarse.
+    fn motor_con(
+        id: &str,
+        available: bool,
+        version: Option<&str>,
+        install: EngineInstall,
+    ) -> Engine {
+        Engine {
+            id: id.into(),
+            name: id.into(),
+            available,
+            installed: version.is_some(),
+            version: version.map(str::to_owned),
+            install,
+            chooses_version: false,
+            warning: None,
+        }
+    }
+
+    fn pagina() -> EngineInstall {
+        EngineInstall::Page("https://example.invalid".into())
+    }
+
+    /// Lo que ve Linux: la Store y Blockintosh no sirven, BedrockOnLinux y la vía Android sí.
+    fn linux(bol: Option<&str>, android: Option<&str>) -> Vec<Engine> {
+        vec![
+            motor_con("windows_store", false, None, pagina()),
+            motor_con("bedrock_on_linux", true, bol, EngineInstall::Verified),
+            motor_con("blockintosh", false, None, pagina()),
+            motor_con("mcpelauncher", true, android, pagina()),
+        ]
+    }
+
+    #[test]
+    fn elegir_edicion_fija_el_loader() {
+        let mut p = Picker::new(None, "vanilla", None);
+        assert!(!p.select_edition("otra"));
+        assert!(p.select_edition("bedrock"));
+        assert_eq!(p.loader, BEDROCK);
+        assert!(p.select_edition("horizon"));
+        assert_eq!(p.loader, HORIZON);
+        assert!(p.select_edition("java"));
+        assert_eq!(p.loader, "vanilla");
+        // Ya hay un loader de Java: elegir Java no lo pisa.
+        p.select_loader("fabric");
+        assert!(p.select_edition("java"));
+        assert_eq!(p.loader, "fabric");
+        assert_eq!(edition_of("neoforge"), "java");
+        assert_eq!(edition_of(BEDROCK), "bedrock");
+        assert_eq!(edition_of(HORIZON), "horizon");
+    }
+
+    #[test]
+    fn motor_por_defecto_segun_lo_que_sirve_en_el_sistema() {
+        let id = |l: &[Engine]| default_engine(l).map(|e| e.id.clone());
+        // Linux con BedrockOnLinux instalado: ese, aunque la vía Android también esté.
+        assert_eq!(
+            id(&linux(Some("3.0.2"), Some("1.0"))).as_deref(),
+            Some("bedrock_on_linux")
+        );
+        // Sin BedrockOnLinux instalado ni la vía Android: se queda con BedrockOnLinux (se instala).
+        assert_eq!(id(&linux(None, None)).as_deref(), Some("bedrock_on_linux"));
+        // Sin BedrockOnLinux pero con la vía Android instalada: la Android.
+        assert_eq!(
+            id(&linux(None, Some("1.0"))).as_deref(),
+            Some("mcpelauncher")
+        );
+        // Windows: la Store; la Android no está disponible.
+        let windows = vec![
+            motor_con(
+                "windows_store",
+                true,
+                Some("1.21"),
+                EngineInstall::Store("x".into()),
+            ),
+            motor_con("bedrock_on_linux", false, None, pagina()),
+            motor_con("blockintosh", false, None, pagina()),
+            motor_con("mcpelauncher", false, None, pagina()),
+        ];
+        assert_eq!(id(&windows).as_deref(), Some("windows_store"));
+        // Ninguno sirve.
+        let nada: Vec<_> = linux(None, None)
+            .into_iter()
+            .map(|mut e| {
+                e.available = false;
+                e
+            })
+            .collect();
+        assert_eq!(id(&nada), None);
+        // Solo la vía Android disponible, sin instalar: es la única que hay.
+        let solo_android = vec![motor_con("mcpelauncher", true, None, pagina())];
+        assert_eq!(id(&solo_android).as_deref(), Some("mcpelauncher"));
+    }
+
+    #[test]
+    fn al_cargar_los_motores_se_elige_el_de_por_defecto() {
+        let mut p = Picker::new(None, "vanilla", None);
+        p.want_engines = true;
+        assert_eq!(
+            p.requests(),
+            [Request::Versions { snapshots: false }, Request::Engines],
+            "los motores se piden aunque no sea Bedrock"
+        );
+        p.set_engines(Ok(linux(None, Some("1.0"))));
+        assert_eq!(p.engine.as_deref(), Some("mcpelauncher"));
+        // Una vez elegido uno que sigue sirviendo, recargar la lista no lo cambia.
+        p.set_engines(Ok(linux(Some("3.0.2"), Some("1.0"))));
+        assert_eq!(p.engine.as_deref(), Some("mcpelauncher"));
+        // Si el elegido deja de estar, vuelve el de por defecto.
+        p.set_engines(Ok(linux(Some("3.0.2"), None)));
+        assert_eq!(p.engine.as_deref(), Some("bedrock_on_linux"));
+    }
+
+    #[test]
+    fn estado_de_la_tarjeta_de_bedrock() {
+        let estado = |engines: Option<Result<Vec<Engine>, Failure>>| {
+            let mut p = Picker::new(None, "vanilla", None);
+            p.want_engines = true;
+            p.requests();
+            if let Some(e) = engines {
+                p.set_engines(e);
+            }
+            p.bedrock_status("es")
+        };
+        assert_eq!(estado(None), "Buscando…");
+        assert_eq!(estado(Some(Err(failure()))), "");
+        assert_eq!(
+            estado(Some(Ok(linux(Some("3.0.2"), None)))),
+            "Se abre con bedrock_on_linux 3.0.2"
+        );
+        let mut sin_version = linux(Some("3.0.2"), None);
+        sin_version[1].version = None;
+        assert_eq!(
+            estado(Some(Ok(sin_version))),
+            "Se abre con bedrock_on_linux"
+        );
+        assert_eq!(
+            estado(Some(Ok(linux(None, None)))),
+            "Shard instala bedrock_on_linux en el siguiente paso"
+        );
+        let store = vec![motor_con(
+            "windows_store",
+            true,
+            None,
+            EngineInstall::Store("x".into()),
+        )];
+        assert_eq!(
+            estado(Some(Ok(store))),
+            "Necesitas Minecraft de la Microsoft Store"
+        );
+        let a_mano = vec![motor_con("blockintosh", true, None, pagina())];
+        assert_eq!(estado(Some(Ok(a_mano))), "Falta instalar blockintosh");
+        let ninguno = vec![motor_con("windows_store", false, None, pagina())];
+        assert_eq!(
+            estado(Some(Ok(ninguno))),
+            "No hay forma de abrirlo en este sistema"
+        );
+        // En inglés.
+        let mut p = Picker::new(None, "vanilla", None);
+        p.want_engines = true;
+        p.requests();
+        p.set_engines(Ok(linux(None, None)));
+        assert_eq!(
+            p.bedrock_status("en"),
+            "Shard installs bedrock_on_linux in the next step"
+        );
     }
 
     #[test]
