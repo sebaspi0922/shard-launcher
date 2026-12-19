@@ -51,7 +51,9 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ln -s /Applications "$work/dmg/Applications"
 # Tamaño explícito: calculado por hdiutil a veces se queda corto en los runners
-# («No space left on device»).
-size_mb=$(( $(du -sm "$work/dmg" | cut -f1) + 20 ))
+# («No space left on device»), y 20 MB fijos sobre `du` tampoco alcanzaron
+# (#458): el sistema de archivos del volumen ocupa más cuanto más grande es la
+# app. UDZO comprime el espacio libre, así que el margen no agranda el DMG.
+size_mb=$(( $(du -sm "$work/dmg" | cut -f1) * 5 / 4 + 64 ))
 hdiutil create -volname Shard -srcfolder "$work/dmg" -size "${size_mb}m" -format UDZO "dist/Shard-$version-macos-universal.dmg"
 hdiutil verify "dist/Shard-$version-macos-universal.dmg"
