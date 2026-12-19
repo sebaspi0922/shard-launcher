@@ -163,8 +163,8 @@ fn todo_kind_del_nucleo_tiene_texto_en_los_dos_idiomas() {
 /// (kind, clave sin causa) escrita a mano para cada `Error::kind()`, y no
 /// sacada de `errors::key`: así cambiar la clave de un kind (o juntar dos que
 /// deben decir cosas distintas) hace fallar el test. Los agrupados a
-/// propósito comparten clave: `auth_msa`/`auth_unexpected`/
-/// `auth_offline_account`, `network`/`http_status`,
+/// propósito comparten clave: `auth_msa`/`auth_unexpected`,
+/// `network`/`http_status`,
 /// `io`/`invalid_path`, `invalid_input`/`json`/`ambiguous_instance` y
 /// `auth_session_expired`/`auth_refresh_token_missing`.
 const CLAVE_DE_KIND: [(&str, &str); 37] = [
@@ -180,7 +180,7 @@ const CLAVE_DE_KIND: [(&str, &str); 37] = [
     ("auth_invalid_offline_name", "offlineNameInvalid"),
     ("auth_msa", "errAuthGeneric"),
     ("auth_unexpected", "errAuthGeneric"),
-    ("auth_offline_account", "errAuthGeneric"),
+    ("auth_offline_account", "errAuthOfflineAccount"),
     ("auth_invalid_credentials", "errAuthShard"),
     ("network", "errNetwork"),
     ("http_status", "errNetwork"),
@@ -246,6 +246,34 @@ fn el_error_de_la_cuenta_shard_no_menciona_microsoft() {
             }),
         );
         assert!(msa.contains("Microsoft"), "{lang}: «{msa}»");
+    }
+}
+
+/// Un fallo inesperado de la cuenta Shard o una acción que una cuenta sin
+/// conexión no admite tampoco hablan de Microsoft (#403); uno de Microsoft sí.
+#[test]
+fn los_errores_de_cuenta_nombran_el_servicio_que_fallo() {
+    use lcore::auth::AuthError;
+    let inesperado = |service| {
+        Error::Auth(AuthError::Unexpected {
+            service,
+            detail: "x".into(),
+        })
+    };
+    for lang in i18n::LANGS {
+        let (shard, detalle) = errors::describe(lang, &inesperado(lcore::auth::SERVICIO_SHARD));
+        assert!(!shard.contains("Microsoft"), "{lang}: «{shard}»");
+        assert!(shard.contains("Shard"), "{lang}: «{shard}»");
+        assert!(detalle.starts_with("auth_unexpected: "), "{detalle}");
+        let (sin_conexion, _) = errors::describe(lang, &Error::Auth(AuthError::OfflineAccount));
+        assert!(
+            !sin_conexion.contains("iniciar sesión") && !sin_conexion.contains("sign in"),
+            "{lang}: «{sin_conexion}»"
+        );
+        for service in ["Microsoft", "Minecraft"] {
+            let (msa, _) = errors::describe(lang, &inesperado(service));
+            assert!(msa.contains("Microsoft"), "{lang}/{service}: «{msa}»");
+        }
     }
 }
 

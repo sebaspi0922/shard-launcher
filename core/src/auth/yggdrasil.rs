@@ -42,7 +42,7 @@ struct ErrorResponse {
 
 fn unexpected(detail: &str) -> Error {
     AuthError::Unexpected {
-        service: "Yggdrasil",
+        service: super::SERVICIO_SHARD,
         detail: detail.into(),
     }
     .into()

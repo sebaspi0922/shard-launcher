@@ -42,6 +42,10 @@ pub(crate) fn join(base: &str, path: &str) -> String {
     )
 }
 
+/// `service` de `AuthError::Unexpected` cuando falla la cuenta Shard: la UI lo
+/// usa para no decir «Microsoft» en ese error.
+pub const SERVICIO_SHARD: &str = "Yggdrasil";
+
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
     #[error(
@@ -89,7 +93,7 @@ pub enum AuthError {
     #[error("invalid offline name: {0:?} (3-16 characters: letters, digits and _)")]
     InvalidOfflineName(String),
 
-    #[error("operation not available for offline accounts")]
+    #[error("operation only available for Microsoft accounts")]
     OfflineAccount,
 
     #[error(

@@ -69,6 +69,8 @@
   "errAuthSessionExpired": "This account’s session expired. Sign in again.",
   "errAuthGeneric": "Couldn’t sign in with Microsoft.",
   "errAuthShard": "Couldn’t sign in to the Shard account. Check your username and password.",
+  "errAuthShardUnexpected": "The Shard account server sent an unexpected response. Try again later.",
+  "errAuthOfflineAccount": "This action needs a Microsoft account. Switch accounts and try again.",
   "errNetwork": "No connection, or the server is not responding.",
   "errOffline": "Offline, and what’s needed isn’t cached.",
   "errJavaRequired": "The Java version this instance needs is missing.",

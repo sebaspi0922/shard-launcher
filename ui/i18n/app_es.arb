@@ -104,6 +104,8 @@
   "errAuthSessionExpired": "La sesión de esta cuenta caducó. Vuelve a iniciar sesión.",
   "errAuthGeneric": "No se pudo iniciar sesión con Microsoft.",
   "errAuthShard": "No se pudo iniciar sesión en la cuenta Shard. Revisa tu usuario y tu contraseña.",
+  "errAuthShardUnexpected": "El servidor de la cuenta Shard dio una respuesta inesperada. Inténtalo de nuevo más tarde.",
+  "errAuthOfflineAccount": "Esta acción necesita una cuenta de Microsoft. Cambia de cuenta e inténtalo de nuevo.",
   "errNetwork": "No hay conexión o el servidor no responde.",
   "errOffline": "Sin conexión y sin copia guardada de lo que hace falta.",
   "errJavaRequired": "Falta la versión de Java que necesita esta instancia.",
