@@ -12,7 +12,7 @@ use crate::fsutil::{blocking, mtime_secs, now_secs, read_json, write_json};
 use crate::launcher::Core;
 use crate::{Error, Result};
 
-const RECORD_FILE: &str = ".last_launch.json";
+pub(crate) const RECORD_FILE: &str = ".last_launch.json";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LaunchRecord {
@@ -22,6 +22,19 @@ pub struct LaunchRecord {
     pub running: bool,
     #[serde(default)]
     pub ended_at: Option<i64>,
+    /// La cerró Shard (`stop_instance` desde otro proceso): el vigilante que la lanzó no
+    /// avisa de la señal como un fallo.
+    #[serde(default)]
+    pub stop_requested: bool,
+}
+
+/// Lo que hizo `stop_instance`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StoppedGame {
+    pub instance_id: String,
+    /// `false`: no había partida en marcha que Shard pudiera ver (no se hizo nada).
+    pub stopped: bool,
+    pub pid: Option<u32>,
 }
 
 impl Core {
@@ -103,6 +116,123 @@ impl Core {
         // Cerrada por otro proceso, que ya sumó hasta `ended_at`.
         let sumado = ended_at.saturating_sub(started_at).max(0) as u64;
         Ok(Some(seconds.saturating_sub(sumado)).filter(|s| *s > 0))
+    }
+
+    /// Cierra la partida en marcha de la instancia, la haya lanzado este proceso o
+    /// otro (`launch --detach`, otra CLI, la app), como `stop_game`: el grupo de
+    /// procesos entero y marcada como pedida por Shard, para que su vigilante no la
+    /// avise como un fallo. Solo cierra un proceso que es el juego de esa instancia
+    /// (lleva su `game_dir`; el pid pudo reutilizarse). Sin partida que ver (o
+    /// Bedrock abierto por la Store, que no deja pid) devuelve `stopped: false`. Si a
+    /// los 5 s sigue viva (la señal no llegó), quita la marca y falla con
+    /// `instance_running`.
+    pub async fn stop_instance(&self, instance_id: &str) -> Result<StoppedGame> {
+        let id = self.get_instance(instance_id).await?.id;
+        let propia = self
+            .inner
+            .games
+            .lock()
+            .await
+            .values()
+            .find(|g| g.instance_id == id)
+            .map(|g| (g.game_id, g.pid));
+        if let Some((game_id, pid)) = propia
+            && self.stop_game(game_id).await
+        {
+            return Ok(StoppedGame {
+                instance_id: id,
+                stopped: true,
+                pid,
+            });
+        }
+        let game_dir = self.instance_game_dir(&id)?;
+        let viva = match self.last_launch(&id).await? {
+            Some(r) if r.running => r
+                .pid
+                .filter(|pid| process_alive(*pid, &game_dir, r.started_at))
+                .map(|pid| (r, pid)),
+            _ => None,
+        };
+        let nada = || StoppedGame {
+            instance_id: id.clone(),
+            stopped: false,
+            pid: None,
+        };
+        let Some((record, pid)) = viva else {
+            return Ok(nada());
+        };
+        // Antes de la señal, como `stop_game`: el vigilante mira la marca al saber
+        // cómo murió. Si entretanto terminó (su registro ya está cerrado), no hay nada
+        // que cerrar.
+        if !self
+            .mark_stop_requested(&id, pid, record.started_at, true)
+            .await?
+        {
+            return Ok(nada());
+        }
+        crate::launch::kill_group(pid);
+        // SIGKILL no se puede ignorar: muere casi al instante. Después se cierra su
+        // registro y se suma su tiempo, como haría el vigilante.
+        let mut sigue = true;
+        for _ in 0..50 {
+            sigue = process_alive(pid, &game_dir, record.started_at);
+            if !sigue {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if sigue {
+            // La señal no llegó (sin permiso, o taskkill denegado): sin la marca, un
+            // cierre real de esa partida se avisará como un fallo.
+            self.mark_stop_requested(&id, pid, record.started_at, false)
+                .await?;
+            return Err(Error::InstanceRunning(id));
+        }
+        if let Err(e) = self.reconcile_instances(std::slice::from_ref(&id)).await {
+            tracing::warn!(error = %e, "could not close the record of the stopped game");
+        }
+        Ok(StoppedGame {
+            instance_id: id,
+            stopped: true,
+            pid: Some(pid),
+        })
+    }
+
+    /// Pone o quita la marca de parada pedida en el registro de la partida abierta en
+    /// `started_at` con `pid`. Relee el registro justo antes de escribirlo y no lo toca si
+    /// ya no es esa partida abierta: así no reabre uno que el vigilante acaba de cerrar
+    /// (en otro proceso queda una ventana de una lectura y una escritura). `false` si no
+    /// lo tocó.
+    async fn mark_stop_requested(
+        &self,
+        instance_id: &str,
+        pid: u32,
+        started_at: i64,
+        value: bool,
+    ) -> Result<bool> {
+        let _cierre = self.inner.sessions_lock.lock().await;
+        match self.last_launch(instance_id).await? {
+            Some(mut r) if r.running && r.pid == Some(pid) && r.started_at == started_at => {
+                r.stop_requested = value;
+                self.write_launch_record(instance_id, &r).await?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// `true` si `stop_instance` cerró desde otro proceso esta partida (la de `pid`
+    /// abierta en `started_at`).
+    pub(crate) async fn stop_requested(
+        &self,
+        instance_id: &str,
+        pid: Option<u32>,
+        started_at: i64,
+    ) -> bool {
+        matches!(
+            self.last_launch(instance_id).await,
+            Ok(Some(r)) if r.stop_requested && r.pid == pid && r.started_at == started_at
+        )
     }
 
     /// `true` si hay una partida de la instancia abierta: lanzada por este proceso
@@ -443,6 +573,7 @@ mod tests {
             pid,
             running: true,
             ended_at: None,
+            stop_requested: false,
         }
     }
 
@@ -467,9 +598,12 @@ mod tests {
         // En macOS, mientras un proceso arranca o hace fork, el kernel puede negar
         // sus argumentos (EIO) y `process_alive` lo da por muerto; un `sleep` en
         // primer plano lo provocaba a ratos, incluso tras haberlo visto vivo.
+        use std::os::unix::process::CommandExt;
+        // En su propio grupo, como el juego de verdad (`stop_instance` cierra el grupo).
         let mut child = std::process::Command::new("sh")
             .args(["-c", "echo listo; read _"])
             .arg(game_dir)
+            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -500,6 +634,59 @@ mod tests {
         let file = std::fs::File::create(logs.join("latest.log")).unwrap();
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64);
         file.set_modified(t).unwrap();
+    }
+
+    /// `stop_instance` cierra la partida de otro proceso (aquí, un proceso que hace de
+    /// juego y que este núcleo no vigila): la marca como pedida por Shard y cierra su
+    /// registro. Sin partida en marcha no hace nada.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_instance_cierra_la_partida_de_otro_proceso() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        let game_dir = core.instance_game_dir(&id).unwrap();
+        let mut hijo = juego_vivo(&game_dir);
+        let pid = hijo.0.id();
+        core.write_launch_record(&id, &abierta(now_secs(), Some(pid)))
+            .await
+            .unwrap();
+        assert!(core.is_instance_running(&id).await);
+
+        let r = core.stop_instance("x").await.unwrap();
+        assert_eq!(
+            r,
+            StoppedGame {
+                instance_id: id.clone(),
+                stopped: true,
+                pid: Some(pid),
+            }
+        );
+        let estado = hijo.0.wait().unwrap();
+        assert!(!estado.success(), "murió por la señal: {estado}");
+        assert!(!core.is_instance_running(&id).await);
+        let registro = core.last_launch(&id).await.unwrap().unwrap();
+        assert!(!registro.running, "{registro:?}");
+        assert!(registro.stop_requested, "{registro:?}");
+
+        let otra = core.stop_instance(&id).await.unwrap();
+        assert!(!otra.stopped);
+        assert_eq!(otra.pid, None);
+    }
+
+    /// Un registro abierto cuyo pid es otro proceso (no el juego) no se cierra: el pid
+    /// pudo reutilizarse.
+    #[tokio::test]
+    async fn stop_instance_no_cierra_un_proceso_ajeno() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path()).await;
+        let id = nueva_instancia(&core, "X").await;
+        core.write_launch_record(&id, &abierta(now_secs(), Some(std::process::id())))
+            .await
+            .unwrap();
+        let r = core.stop_instance(&id).await.unwrap();
+        assert!(!r.stopped, "{r:?}");
+        assert!(!core.last_launch(&id).await.unwrap().unwrap().stop_requested);
     }
 
     #[tokio::test]
@@ -704,6 +891,7 @@ mod tests {
             pid: None,
             running: false,
             ended_at: Some(started + 50),
+            stop_requested: false,
         };
         core.write_launch_record(&cerrada, &terminada)
             .await
@@ -1258,7 +1446,7 @@ mod tests {
                 let core = core(dir.path()).await;
                 let id = nueva_instancia(&core, "X").await;
                 core.update_instance(&id, |i| i.playtime_seconds = antes).await.unwrap();
-                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended };
+                let registro = LaunchRecord { started_at: started, pid: None, running, ended_at: ended, stop_requested: false };
                 core.write_launch_record(&id, &registro).await.unwrap();
                 if log >= 0 {
                     log_con_mtime(&core, &id, log);

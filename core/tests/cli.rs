@@ -1239,3 +1239,36 @@ fn instalar_motor_desconocido_o_que_no_se_instala() {
     assert_eq!(r.code, 5, "{}", r.stderr);
     assert_eq!(r.json["error"], "offline");
 }
+
+/// `instance duplicate` crea otra instancia con su propio id (sin pisar la original) e
+/// `instance stop` sin partida en marcha no hace nada y lo avisa.
+#[test]
+fn instance_duplicate_y_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert_eq!(
+        shard(data, &["instance", "create", "Base", "--mc", "1.21.1"]).code,
+        0
+    );
+    std::fs::write(data.join("instances/base/game/options.txt"), "fov:90\n").unwrap();
+
+    let copia = shard(data, &["instance", "duplicate", "base"]);
+    assert_eq!(copia.code, 0, "{}", copia.stderr);
+    assert_eq!(copia.json["id"], "base-copia");
+    assert_eq!(copia.json["name"], "Base (copia)");
+    assert_eq!(
+        std::fs::read_to_string(data.join("instances/base-copia/game/options.txt")).unwrap(),
+        "fov:90\n"
+    );
+    let otra = shard(data, &["instance", "duplicate", "base", "--name", "Base"]);
+    assert_eq!(otra.code, 0, "{}", otra.stderr);
+    assert_eq!(otra.json["id"], "base-2");
+
+    let stop = shard(data, &["instance", "stop", "base"]);
+    assert_eq!(stop.code, 0, "{}", stop.stderr);
+    assert_eq!(
+        stop.json,
+        json!({"instance_id": "base", "stopped": false, "pid": null,
+               "warnings": ["base is not running: nothing to stop"]})
+    );
+}

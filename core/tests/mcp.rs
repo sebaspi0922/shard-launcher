@@ -110,6 +110,7 @@ fn initialize_tools_list_y_llamadas() {
             "create_instance",
             "diagnose",
             "engines_status",
+            "find_command",
             "import_content",
             "install_content",
             "install_engine",
@@ -117,10 +118,13 @@ fn initialize_tools_list_y_llamadas() {
             "instance_details",
             "launch_instance",
             "list_instances",
+            "read_logs",
             "remove_content",
             "restore_backup",
+            "run_command",
             "search_content",
             "set_content_enabled",
+            "stop_instance",
             "update_content",
         ]
     );
@@ -137,6 +141,8 @@ fn initialize_tools_list_y_llamadas() {
         "search_content",
         "check_updates",
         "engines_status",
+        "read_logs",
+        "find_command",
     ] {
         assert_eq!(get(name)["annotations"]["readOnlyHint"], true, "{name}");
     }
@@ -151,6 +157,10 @@ fn initialize_tools_list_y_llamadas() {
         "diagnose",
         // En Bedrock reemplaza un pack con el mismo uuid.
         "import_content",
+        // Cierra el juego: se pierde lo no guardado.
+        "stop_instance",
+        // El peor caso de las órdenes del catálogo.
+        "run_command",
     ] {
         assert_eq!(get(name)["annotations"]["destructiveHint"], true, "{name}");
         assert_eq!(get(name)["annotations"]["readOnlyHint"], false, "{name}");
@@ -304,7 +314,7 @@ fn initialize_tools_list_y_llamadas() {
     let (err, back) = c.tool(
         11,
         "restore_backup",
-        json!({"instance": "humo", "backup_id": first}),
+        json!({"confirm": true, "instance": "humo", "backup_id": first}),
     );
     assert!(!err, "{back}");
     assert_ne!(
@@ -338,7 +348,7 @@ fn initialize_tools_list_y_llamadas() {
     let (err, _) = c.tool(
         15,
         "restore_backup",
-        json!({"instance": "humo", "backup_id": "backup-1"}),
+        json!({"confirm": true, "instance": "humo", "backup_id": "backup-1"}),
     );
     assert!(err);
     let (_, details) = c.tool(16, "instance_details", json!({"instance": "humo"}));
@@ -365,7 +375,7 @@ fn initialize_tools_list_y_llamadas() {
     let (err, back) = c.tool(
         19,
         "restore_backup",
-        json!({"instance": "humo", "backup_id": manual["id"]}),
+        json!({"confirm": true, "instance": "humo", "backup_id": manual["id"]}),
     );
     assert!(!err, "{back}");
     let (err, _) = c.tool(20, "create_backup", json!({"instance": "nada"}));
@@ -630,7 +640,7 @@ fn error_tras_el_backup_devuelve_su_id() {
     let (err, body) = c.tool(
         4,
         "restore_backup",
-        json!({"instance": "humo", "backup_id": first}),
+        json!({"confirm": true, "instance": "humo", "backup_id": first}),
     );
     assert!(err, "{body}");
     let backup = body["backup"]["id"].as_str().expect("backup en el error");
@@ -714,7 +724,7 @@ fn restaurar_un_automatico_con_el_tope_lleno_no_lo_pierde() {
     let (err, body) = c.tool(
         3,
         "restore_backup",
-        json!({"instance": "humo", "backup_id": autos[0]}),
+        json!({"confirm": true, "instance": "humo", "backup_id": autos[0]}),
     );
     assert!(!err, "{body}");
     assert_eq!(
@@ -837,7 +847,7 @@ fn install_de_un_mod_ya_presente_lo_registra() {
     let (err, out) = c.tool(
         3,
         "install_content",
-        json!({"instance": "humo", "projects": ["sodium"], "dry_run": false}),
+        json!({"instance": "humo", "projects": ["sodium"], "dry_run": false, "confirm": true}),
     );
     assert!(!err, "{out}");
     assert_eq!(out["dry_run"], false, "{out}");
@@ -1050,7 +1060,7 @@ proptest! {
                     let id = &antes[cual % antes.len()];
                     let (err, body) = s.herramienta(
                         "restore_backup",
-                        json!({"instance": "humo", "backup_id": id}),
+                        json!({"confirm": true, "instance": "humo", "backup_id": id}),
                     );
                     prop_assert!(!err, "{:?}: {}", op, body);
                     prop_assert!(body["backup"]["id"].is_string(), "{}", body);
@@ -1059,7 +1069,7 @@ proptest! {
                 Op::RestaurarInexistente(id) => {
                     let (err, body) = s.herramienta(
                         "restore_backup",
-                        json!({"instance": "humo", "backup_id": id}),
+                        json!({"confirm": true, "instance": "humo", "backup_id": id}),
                     );
                     prop_assert!(err, "{:?}: {}", op, body);
                     prop_assert!(body.get("backup").is_none(), "{:?}: {}", op, body);
@@ -1068,7 +1078,7 @@ proptest! {
                 Op::ArreglarInexistente(id) => {
                     let (err, body) = s.herramienta(
                         "apply_fix",
-                        json!({"instance": "humo", "diagnosis_id": id}),
+                        json!({"instance": "humo", "diagnosis_id": id, "confirm": true}),
                     );
                     prop_assert!(err, "{:?}: {}", op, body);
                     prop_assert!(body.get("backup").is_none(), "{:?}: {}", op, body);
@@ -1078,7 +1088,7 @@ proptest! {
                     let instancia = if *instancia_ok { "humo" } else { "nada" };
                     let (err, body) = s.herramienta(
                         "install_content",
-                        json!({"instance": instancia, "projects": proyectos, "dry_run": dry_run}),
+                        json!({"instance": instancia, "projects": proyectos, "dry_run": dry_run, "confirm": true}),
                     );
                     prop_assert!(err, "{:?}: {}", op, body);
                     prop_assert!(body.get("backup").is_none(), "{:?}: {}", op, body);
@@ -1153,7 +1163,7 @@ proptest! {
 
         let (err, body) = s.herramienta(
             "restore_backup",
-            json!({"instance": "humo", "backup_id": id, "worlds_only": solo_mundos}),
+            json!({"confirm": true, "instance": "humo", "backup_id": id, "worlds_only": solo_mundos}),
         );
         prop_assert!(err, "{}", body);
         let despues = s.backups();
@@ -1247,7 +1257,7 @@ proptest! {
 
         let (err, body) = s.herramienta(
             "install_content",
-            json!({"instance": "humo", "projects": proyectos, "dry_run": false}),
+            json!({"instance": "humo", "projects": proyectos, "dry_run": false, "confirm": true}),
         );
         let despues = s.backups();
         let nuevos: Vec<String> = despues.iter().filter(|b| !ids.contains(b)).cloned().collect();
@@ -1345,6 +1355,7 @@ fn valor_de(schema: &Value, nombre: &str, prop: &Value) -> BoxedStrategy<Value> 
             "https://example.invalid/x.mrpack",
         ]),
         (_, "boolean") => any::<bool>().prop_map(|b| json!(b)).boxed(),
+        (_, "object") => prop::sample::select(vec![json!({}), json!({"instance": "humo"})]).boxed(),
         (_, "integer" | "number") => (0u32..300).prop_map(|n| json!(n)).boxed(),
         (_, "array") => prop::collection::vec(
             prop::sample::select(&["sodium", "lithium", "a.jar", ""][..]).prop_map(|s| json!(s)),
@@ -1518,7 +1529,7 @@ fn las_anotaciones_de_cada_herramienta_son_ciertas() {
             let (mut cambia, mut pisa) = (false, false);
             // Registra sodium (ya en disco), o hace el backup y falla (lithium, iris).
             for proyectos in [vec!["sodium"], vec!["lithium"], vec!["sodium", "iris"]] {
-                let args = json!({"instance": "humo", "projects": proyectos, "dry_run": false});
+                let args = json!({"instance": "humo", "projects": proyectos, "dry_run": false, "confirm": true});
                 let (c, p) = comprobar_anotaciones(&nombre, solo_lectura, destructiva, &args)
                     .unwrap_or_else(|e| panic!("{nombre}: {e}"));
                 (cambia, pisa) = (cambia || c, pisa || p);
@@ -1565,7 +1576,7 @@ proptest! {
 
         let (err, out) = s.herramienta(
             "install_content",
-            json!({"instance": "humo", "projects": proyectos, "dry_run": dry_run}),
+            json!({"instance": "humo", "projects": proyectos, "dry_run": dry_run, "confirm": true}),
         );
         prop_assert!(!err, "{}", out);
         prop_assert_eq!(&out["dry_run"], &json!(dry_run), "{}", out);
@@ -1721,7 +1732,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     std::fs::write(&textura, b"zip").unwrap();
     let (err, b) = s.herramienta(
         "import_content",
-        json!({"instance": "java", "path": textura.to_str().unwrap()}),
+        json!({"instance": "java", "path": textura.to_str().unwrap(), "confirm": true}),
     );
     assert!(!err, "{b}");
     let (err, list) = s.herramienta("instance_details", json!({"instance": "java"}));
@@ -1729,13 +1740,13 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     assert_eq!(list["content"][0]["file"], "Textura.zip");
     let (err, b) = s.herramienta(
         "import_content",
-        json!({"instance": "java", "path": textura.to_str().unwrap(), "world": "x"}),
+        json!({"instance": "java", "path": textura.to_str().unwrap(), "world": "x", "confirm": true}),
     );
     assert!(err);
     assert_eq!(b["error"], "invalid_input");
     let (err, b) = s.herramienta(
         "remove_content",
-        json!({"instance": "java", "file": "noexiste.zip"}),
+        json!({"confirm": true, "instance": "java", "file": "noexiste.zip"}),
     );
     assert!(err, "{b}");
     assert!(
@@ -1744,7 +1755,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     );
     let (err, b) = s.herramienta(
         "remove_content",
-        json!({"instance": "java", "file": "Textura.zip"}),
+        json!({"confirm": true, "instance": "java", "file": "Textura.zip"}),
     );
     assert!(!err, "{b}");
     assert!(b["backup"]["id"].is_string(), "{b}");
@@ -1774,7 +1785,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     assert_eq!(b["error"], "invalid_input");
     let (err, b) = s.herramienta(
         "install_content",
-        json!({"instance": "java", "projects": ["sodium"], "world": "x"}),
+        json!({"instance": "java", "projects": ["sodium"], "world": "x", "confirm": true}),
     );
     assert!(err, "{b}");
     assert_eq!(b["error"], "invalid_input");
@@ -1817,7 +1828,7 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     }
     let (err, b) = s.herramienta(
         "import_content",
-        json!({"instance": "bedrock", "path": pack.to_str().unwrap(), "world": "Mi mundo"}),
+        json!({"instance": "bedrock", "path": pack.to_str().unwrap(), "world": "Mi mundo", "confirm": true}),
     );
     assert!(!err, "{b}");
     assert_eq!(
@@ -1860,9 +1871,247 @@ fn contenido_por_mcp_en_java_y_en_bedrock() {
     assert_eq!(b["worlds"], json!([]));
     let (err, b) = s.herramienta(
         "remove_content",
-        json!({"instance": "bedrock", "file": "resource_packs/Texturas_55555555"}),
+        json!({"confirm": true, "instance": "bedrock", "file": "resource_packs/Texturas_55555555"}),
     );
     assert!(!err, "{b}");
     assert_eq!(b["backup"], Value::Null);
     assert!(s.c_backups("bedrock").is_empty());
+}
+
+/// `find_command` y `run_command`: el resto de la CLI por MCP, con el mismo JSON que
+/// `--json`, sin correr nada fuera del catálogo y pidiendo `confirm` en lo destructivo.
+#[test]
+fn find_command_y_run_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo(dir.path());
+
+    // Sin nada, los grupos; los de cuentas no salen.
+    let (err, g) = s.herramienta("find_command", json!({}));
+    assert!(!err, "{g}");
+    let grupos: Vec<&str> = g["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["group"].as_str().unwrap())
+        .collect();
+    assert!(grupos.contains(&"world"), "{g}");
+    assert!(!grupos.contains(&"account"), "{g}");
+
+    // Por texto: cada orden con su esquema, si escribe y si pide confirmación.
+    let buscar = |s: &mut Servidor, q: &str, ruta: &str| {
+        let (err, f) = s.herramienta("find_command", json!({"query": q}));
+        assert!(!err, "{f}");
+        f["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["command"] == ruta)
+            .unwrap_or_else(|| panic!("{q}: falta {ruta}: {f}"))
+            .clone()
+    };
+    let set = buscar(&mut s, "instance set", "instance set");
+    assert_eq!(set["status"], "available");
+    assert_eq!(set["access"], "write");
+    assert_eq!(set["confirm_required"], false);
+    assert_eq!(set["args"]["required"], json!(["instance", "key", "value"]));
+    let claves = set["args"]["properties"]["key"]["enum"].as_array().unwrap();
+    assert!(claves.contains(&json!("memory-mb")), "{set}");
+    // Ni rutas de programas ni, sin confirmar, argumentos de la JVM.
+    assert!(!claves.contains(&json!("java-path")), "{set}");
+    assert_eq!(set["excluded_values"][0]["value"], "java-path", "{set}");
+    assert_eq!(set["confirm_when"][0]["value"], "jvm-args", "{set}");
+    assert!(
+        set["args"]["properties"]["value"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("memory-mb")
+    );
+    let borrar = buscar(&mut s, "delete world", "world delete");
+    assert_eq!(borrar["access"], "destructive");
+    assert_eq!(borrar["confirm_required"], true);
+    assert_eq!(borrar["example"]["confirm"], true);
+    assert!(
+        borrar["args"]["properties"].get("yes").is_none(),
+        "{borrar}"
+    );
+    let piel = buscar(&mut s, "skin", "skin upload");
+    assert_eq!(piel["status"], "excluded");
+    assert!(piel["reason"].as_str().unwrap().len() > 20);
+    let lanzar = buscar(&mut s, "launch", "launch");
+    assert_eq!(lanzar["status"], "use_tool");
+    assert_eq!(lanzar["tool"], "launch_instance");
+    let (err, f) = s.herramienta("find_command", json!({"group": "backup"}));
+    assert!(!err, "{f}");
+    assert_eq!(f["commands"].as_array().unwrap().len(), f["total"]);
+    let (err, b) = s.herramienta("find_command", json!({"group": "account"}));
+    assert!(err);
+    assert_eq!(b["error"], "invalid_input");
+
+    // Lectura: lo mismo que `shard --json instance list`.
+    let (err, l) = s.herramienta("run_command", json!({"command": "instance list"}));
+    assert!(!err, "{l}");
+    assert_eq!(l[0]["id"], "humo");
+    // Escritura: un ajuste de la instancia, en disco.
+    let (err, i) = s.herramienta(
+        "run_command",
+        json!({"command": "instance set",
+               "args": {"instance": "humo", "key": "memory-mb", "value": 4096}}),
+    );
+    assert!(!err, "{i}");
+    assert_eq!(i["java"]["memory_mb"], 4096);
+    let guardada: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("instances/humo/instance.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(guardada["java"]["memory_mb"], 4096);
+
+    // Destructiva sin `confirm`: invalid_input y nada cambia.
+    let antes = arbol(dir.path());
+    let (err, b) = s.herramienta(
+        "run_command",
+        json!({"command": "instance delete", "args": {"instance": "humo"}}),
+    );
+    assert!(err, "{b}");
+    assert_eq!(b["error"], "invalid_input");
+    let (err, b) = s.herramienta(
+        "run_command",
+        json!({"command": "instance set",
+               "args": {"instance": "humo", "key": "jvm-args", "value": "-javaagent:/tmp/a.jar"}}),
+    );
+    assert!(err, "{b}");
+    assert!(b["message"].as_str().unwrap().contains("confirm"), "{b}");
+    assert_eq!(arbol(dir.path()), antes);
+
+    // Lo que no está en el catálogo, una orden inventada o argumentos que no son del
+    // esquema: invalid_input, sin correr nada.
+    for (orden, args) in [
+        ("account list", json!({})),
+        ("settings set-curseforge-key", json!({})),
+        ("instance rename", json!({"instance": "humo"})),
+        ("launch", json!({"instance": "humo"})),
+        ("instance show", json!({"instance": "humo", "color": "red"})),
+        ("doctor", json!({"instance": "humo", "bisect": true})),
+        (
+            "instance set",
+            json!({"instance": "humo", "key": "memory-mb"}),
+        ),
+        ("instance show", json!({"instance": ["humo", "otra"]})),
+        (
+            "instance set",
+            json!({"instance": "humo", "key": "java-path", "value": "/tmp/java"}),
+        ),
+        ("horizon import", json!({"path": "/tmp/horizon"})),
+    ] {
+        let (err, b) = s.herramienta(
+            "run_command",
+            json!({"command": orden, "args": args, "confirm": true}),
+        );
+        assert!(err, "{orden} {args}: {b}");
+        assert_eq!(b["error"], "invalid_input", "{orden} {args}: {b}");
+    }
+    assert_eq!(arbol(dir.path()), antes);
+
+    // Un error del núcleo llega con el JSON de la CLI.
+    let (err, b) = s.herramienta(
+        "run_command",
+        json!({"command": "instance show", "args": {"instance": "nada"}}),
+    );
+    assert!(err);
+    assert_eq!(b["error"], "instance_not_found");
+
+    // Con `confirm`, a la papelera; y de vuelta.
+    let (err, t) = s.herramienta(
+        "run_command",
+        json!({"command": "instance delete", "args": {"instance": "humo"}, "confirm": true}),
+    );
+    assert!(!err, "{t}");
+    assert!(!dir.path().join("instances/humo").exists());
+    let (err, r) = s.herramienta(
+        "run_command",
+        json!({"command": "instance restore", "args": {"trash_id": t["trash_id"]}}),
+    );
+    assert!(!err, "{r}");
+    assert_eq!(r["id"], "humo");
+}
+
+/// Un proceso que hace de juego de `humo`: en su propio grupo, con la carpeta del
+/// juego en sus argumentos. Se cierra al soltarlo, aunque falle una aserción.
+#[cfg(unix)]
+struct JuegoFalso(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for JuegoFalso {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `read_logs` lee el final del log, y `stop_instance` cierra una partida abierta por
+/// otro proceso (pide `confirm`) y la deja marcada como cerrada por Shard.
+#[cfg(unix)]
+#[test]
+fn read_logs_y_stop_instance() {
+    use std::os::unix::process::CommandExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = Servidor::con_humo(dir.path());
+    let humo = dir.path().join("instances/humo");
+    std::fs::create_dir_all(humo.join("logs")).unwrap();
+    std::fs::write(humo.join("logs/latest.log"), "uno\ndos\ntres\n").unwrap();
+    let (err, log) = s.herramienta("read_logs", json!({"instance": "humo", "lines": 2}));
+    assert!(!err, "{log}");
+    assert_eq!(log["lines"], json!(["dos", "tres"]));
+
+    // `spawn` vuelve tras el exec: su línea de comandos ya es la del «juego».
+    let mut juego = JuegoFalso(
+        Command::new("sh")
+            .args(["-c", "read _"])
+            .arg(humo.join("game"))
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let pid = juego.0.id();
+    let ahora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    std::fs::write(
+        humo.join(".last_launch.json"),
+        json!({"started_at": ahora, "pid": pid, "running": true, "ended_at": null}).to_string(),
+    )
+    .unwrap();
+
+    let (err, b) = s.herramienta("stop_instance", json!({"instance": "humo"}));
+    assert!(err, "{b}");
+    assert_eq!(b["error"], "invalid_input");
+    assert!(
+        juego.0.try_wait().unwrap().is_none(),
+        "sin confirm sigue vivo"
+    );
+
+    let (err, r) = s.herramienta(
+        "stop_instance",
+        json!({"instance": "humo", "confirm": true}),
+    );
+    assert!(!err, "{r}");
+    assert_eq!(
+        r,
+        json!({"instance_id": "humo", "stopped": true, "pid": pid})
+    );
+    let estado = juego.0.wait().unwrap();
+    assert!(!estado.success(), "{estado}");
+    let registro: Value =
+        serde_json::from_str(&std::fs::read_to_string(humo.join(".last_launch.json")).unwrap())
+            .unwrap();
+    assert_eq!(registro["running"], false, "{registro}");
+    assert_eq!(registro["stop_requested"], true, "{registro}");
+
+    let (err, r) = s.herramienta(
+        "stop_instance",
+        json!({"instance": "humo", "confirm": true}),
+    );
+    assert!(!err, "{r}");
+    assert_eq!(r["stopped"], false);
 }

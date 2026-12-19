@@ -54,7 +54,7 @@ tools that change a Java or Horizon instance back it up first and return that
 |---|---|
 | `instance list`, `instance show` | `list_instances`, `instance_details` (also content and backups) |
 | `instance create` | `create_instance` |
-| `doctor`, `logs` | `diagnose` (both at once) |
+| `doctor`, `logs` | `diagnose` (both at once), `read_logs` (only the log) |
 | `doctor --fix` | `apply_fix` |
 | `content search`, `content install` | `search_content`, `install_content` |
 | `content updates [--apply]` | `check_updates`, `update_content` |
@@ -62,10 +62,28 @@ tools that change a Java or Horizon instance back it up first and return that
 | `modpack install` | `install_modpack` |
 | `backup create`, `backup restore` | `create_backup`, `restore_backup` |
 | `engines status`, `engines install` | `engines_status`, `install_engine` |
-| `launch` | `launch_instance` |
+| `launch`, `instance stop` | `launch_instance`, `stop_instance` |
+| everything else | `find_command`, then `run_command` |
 
-The MCP has no `content versions` and no `launch --print`: for a modpack found
-with `search_content`, ask the user for its `.mrpack` file or download URL.
+For the rest of the CLI (instance settings such as memory, Java or JVM args,
+`instance duplicate`, the trash, worlds, datapacks, backups, servers, imports,
+Java, versions, settings), call `find_command` with a `query` (e.g. "world
+delete") or a `group` (e.g. "backup"): it returns each command's path, `access`
+(read, write or destructive), its `args` schema and an example. Then call
+`run_command` with `command` (the path), `args` (an object by argument name) and,
+when the command says `confirm_required` or its arguments match `confirm_when`,
+`confirm: true`. It returns the same JSON as `--json`. Accounts, skins, the
+CurseForge key, the Java path of an instance, `horizon import`, `doctor --bisect`
+and `update --install` are not available over MCP. There is no `launch --print`: for a modpack found with
+`search_content`, ask the user for its `.mrpack` file or download URL.
+
+Tools and commands that delete, replace or install something
+(`remove_content`, `restore_backup`, `stop_instance`, `import_content`,
+`install_content`, `update_content`, `apply_fix`, and in `run_command` deleting an
+instance, world, backup or datapack, purging the trash, JVM args, importing from
+Prism or Roxy...) need
+`confirm: true`; a dry run never does. Set it only after the user agreed to that
+exact action; without it nothing changes.
 
 ## Rules
 

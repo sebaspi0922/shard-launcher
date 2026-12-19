@@ -268,8 +268,9 @@ motores de Horizon en la misma lista. El MCP tiene `engines_status` (con `engine
 que deja elegir ese motor), `install_engine`, `create_instance`
 (`edition: "bedrock"`, `engine`, `build`; `bedrock` sigue valiendo),
 `list_instances` con `edition` y `launch_instance`. Para el contenido, `instance_details` (su
-`content`), `import_content`, `remove_content` y `set_content_enabled` (con `world`) sirven también
-en Java y Horizon.
+`content`), `import_content`, `remove_content` (con `confirm: true`) y `set_content_enabled`
+(con `world`) sirven también en Java y Horizon. Lo demás de la CLI de Bedrock (`bedrock
+versions`, `content list`…) va por `find_command` y `run_command`.
 `content search` y `versions` con `--instance` de una instancia Bedrock usan Bedrock sin
 `--edition`; `content install` con una instancia Bedrock usa CurseForge. En el MCP,
 `search_content` acepta `edition` (con una `instance` Bedrock la deduce) e

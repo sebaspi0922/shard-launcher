@@ -29,6 +29,8 @@ use lcore::world::{Difficulty, GameMode, WorldInfo, WorldPatch};
 use lcore::{Core, Error, Options, Result};
 use serde::Serialize;
 
+#[path = "shard/catalog.rs"]
+mod catalog;
 #[path = "shard/mcp.rs"]
 mod mcp;
 
@@ -191,6 +193,7 @@ const SKILL_MD: &str = include_str!("../../../skills/shard/SKILL.md");
 enum ContentCmd {
     /// Search for projects.
     Search {
+        /// Words to search for, e.g. "minimap"; "" lists everything.
         text: String,
         /// Content type. Java: mod (default), resourcepack, shader, datapack or modpack.
         /// Bedrock: addon (default), texture or world.
@@ -211,10 +214,13 @@ enum ContentCmd {
         /// Default: horizon with a Horizon --instance, else modrinth. Bedrock: curseforge only.
         #[arg(long, value_enum)]
         source: Option<SourceArg>,
+        /// Result order.
         #[arg(long, value_enum, default_value = "relevance")]
         sort: SortArg,
+        /// Maximum number of results.
         #[arg(long, default_value_t = 20)]
         limit: u32,
+        /// Results to skip, for the next page.
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
@@ -241,6 +247,7 @@ enum ContentCmd {
     /// CurseForge projects (close the game first).
     Install {
         instance: String,
+        /// Project slugs or ids from `content search`, e.g. "sodium" "fabric-api".
         #[arg(required = true, num_args = 1..)]
         projects: Vec<String>,
         /// A specific version id (defaults to the newest compatible; only with one project).
@@ -263,6 +270,7 @@ enum ContentCmd {
     /// `.mcaddon`, `.mcworld`, `.mctemplate` or `.zip` (close the game first).
     Import {
         instance: String,
+        /// Path of the local file.
         file: PathBuf,
         /// Bedrock: world (folder or name) in which to leave the packs enabled.
         #[arg(long)]
@@ -294,6 +302,7 @@ enum ContentCmd {
     /// installs them.
     Updates {
         instance: String,
+        /// Install the updates (after a backup); without it, only list them.
         #[arg(long)]
         apply: bool,
         /// With --apply: show what would be updated without a backup or changes.
@@ -308,7 +317,9 @@ enum ContentCmd {
 enum ModpackCmd {
     /// Install a .mrpack or a CurseForge zip (path or URL) into a new instance.
     Install {
+        /// Local path or https URL of the .mrpack or zip.
         source: String,
+        /// Name of the new instance (defaults to the pack's).
         #[arg(long)]
         name: Option<String>,
         /// Read the modpack and show what it would install, without creating the instance.
@@ -416,9 +427,15 @@ enum JavaCmd {
     /// Managed, hand-picked and system Java.
     List,
     /// Find a Java for that major version.
-    Find { major: u32 },
+    Find {
+        /// Java major version, e.g. 21.
+        major: u32,
+    },
     /// Install an Adoptium JRE in the data directory.
-    Install { major: u32 },
+    Install {
+        /// Java major version, e.g. 21.
+        major: u32,
+    },
 }
 
 #[derive(Subcommand)]
@@ -438,9 +455,16 @@ enum ServersCmd {
     /// Remove a server (id, id prefix or name).
     Remove { server: String },
     /// Move a server to a position (starts at 0).
-    Move { server: String, index: usize },
+    Move {
+        server: String,
+        /// New position in the list, starting at 0.
+        index: usize,
+    },
     /// Query the status of an address or, with no address, of the whole list.
-    Ping { address: Option<String> },
+    Ping {
+        /// host or host:port, e.g. "play.example.org".
+        address: Option<String>,
+    },
     /// Add the servers from the servers.dat of an instance.
     Import { instance: String },
 }
@@ -470,6 +494,7 @@ enum ImportCmd {
     },
     /// Import instances from Prism Launcher or MultiMC (an instance folder or the root).
     Prism {
+        /// Prism or MultiMC data folder, or one instance folder inside it.
         path: PathBuf,
         /// Only this instance (name or folder); can be repeated.
         #[arg(long, value_name = "NAME")]
@@ -518,34 +543,29 @@ enum BackupCmd {
         #[arg(long)]
         pin: bool,
     },
-    List {
-        instance: String,
-    },
+    /// Backups of the instance, newest first.
+    List { instance: String },
     /// Restore a backup (replaces game/, or only saves/ with --worlds-only).
     Restore {
         instance: String,
         backup_id: String,
+        /// Restore only the worlds (saves/) and keep the rest.
         #[arg(long)]
         worlds_only: bool,
     },
-    Delete {
-        instance: String,
-        backup_id: String,
-    },
+    /// Delete a backup permanently.
+    Delete { instance: String, backup_id: String },
     /// Pin a backup so the automatic pruning does not delete it.
-    Pin {
-        instance: String,
-        backup_id: String,
-    },
-    Unpin {
-        instance: String,
-        backup_id: String,
-    },
+    Pin { instance: String, backup_id: String },
+    /// Unpin a backup: the automatic pruning may delete it again.
+    Unpin { instance: String, backup_id: String },
     /// Configure the automatic backups of the instance.
     Auto {
         instance: String,
+        /// Turn the automatic backups on.
         #[arg(long, conflicts_with = "disable")]
         enable: bool,
+        /// Turn the automatic backups off.
         #[arg(long)]
         disable: bool,
         /// Hours between backups (24 if unset).
@@ -561,21 +581,23 @@ enum BackupCmd {
 
 #[derive(Subcommand)]
 enum WorldCmd {
-    List {
-        instance: String,
-    },
+    /// Worlds of the instance (folder, name, mode, size, last played).
+    List { instance: String },
     /// Change the name shown in the game (the folder is not renamed).
     Rename {
         instance: String,
         folder: String,
+        /// New name shown in the game.
         name: String,
     },
     /// Change world settings (with the game closed).
     Set {
         instance: String,
         folder: String,
+        /// New game mode of the world.
         #[arg(long)]
         mode: Option<ModeArg>,
+        /// New difficulty of the world.
         #[arg(long)]
         difficulty: Option<DifficultyArg>,
         /// true | false
@@ -613,23 +635,27 @@ enum DifficultyArg {
 
 #[derive(Subcommand)]
 enum DatapackCmd {
-    List {
-        instance: String,
-        world: String,
-    },
+    /// Datapacks of a world, enabled and disabled.
+    List { instance: String, world: String },
+    /// Enable a datapack of the world.
     Enable {
         instance: String,
         world: String,
+        /// Datapack as `datapack list` shows it, e.g. "terralith.zip".
         name: String,
     },
+    /// Disable a datapack of the world (it stays on disk).
     Disable {
         instance: String,
         world: String,
+        /// Datapack as `datapack list` shows it, e.g. "terralith.zip".
         name: String,
     },
+    /// Delete a datapack from the world permanently.
     Remove {
         instance: String,
         world: String,
+        /// Datapack as `datapack list` shows it, e.g. "terralith.zip".
         name: String,
     },
 }
@@ -644,13 +670,16 @@ enum ScreenshotCmd {
 enum VersionCmd {
     /// List the versions (only releases unless --snapshots or --all).
     List {
+        /// Include snapshots.
         #[arg(long)]
         snapshots: bool,
+        /// Include every type (snapshots, betas and alphas).
         #[arg(long)]
         all: bool,
     },
     /// Download a version (with its loader if it is an installed profile).
     Install {
+        /// Minecraft version or installed profile, e.g. "1.21.1".
         id: String,
         /// Check the hash of every file.
         #[arg(long)]
@@ -664,6 +693,7 @@ enum HorizonCmd {
     Builds,
     /// Download a build (`latest` or a tag) and verify its signature.
     Install {
+        /// `latest` or the tag of a build.
         #[arg(default_value = "latest")]
         build: String,
         #[arg(long)]
@@ -671,6 +701,7 @@ enum HorizonCmd {
     },
     /// Import a local build (folder, .tar.gz or .zip). Signature not verified.
     Import {
+        /// Build folder, .tar.gz or .zip.
         path: PathBuf,
         /// Tag of the build (defaults to the folder name).
         #[arg(long)]
@@ -680,6 +711,7 @@ enum HorizonCmd {
     },
     /// Create a Horizon instance; download the build if it is missing.
     Create {
+        /// Name of the new instance.
         name: String,
         /// `latest` or the tag of a build.
         #[arg(long, default_value = "latest")]
@@ -743,12 +775,15 @@ enum LoaderCmd {
 
 #[derive(Subcommand)]
 enum InstanceCmd {
+    /// Instances, most recently played first.
     List {
         /// Only the instances of this edition: java, bedrock or horizon.
         #[arg(long)]
         edition: Option<String>,
     },
+    /// Create an instance (Java, Bedrock or Horizon).
     Create {
+        /// Name of the new instance; its id comes from it.
         name: String,
         /// java (default), bedrock or horizon.
         #[arg(long)]
@@ -759,6 +794,7 @@ enum InstanceCmd {
         /// Java loader (defaults to vanilla).
         #[arg(long)]
         loader: Option<String>,
+        /// Java loader version, e.g. "0.16.9" (defaults to the newest stable).
         #[arg(long)]
         loader_version: Option<String>,
         /// Bedrock engine (`shard engines status`); defaults to the system one.
@@ -775,13 +811,17 @@ enum InstanceCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    Show {
-        instance: String,
-    },
+    /// One instance with its settings.
+    Show { instance: String },
     /// Change an instance setting (`default` goes back to the global value).
     Set {
         instance: String,
+        /// Setting to change.
         key: InstanceKey,
+        /// New value, or `default`. memory-mb: MB, at least 512, e.g. 4096. jvm-args:
+        /// space-separated, e.g. "-XX:+UseG1GC". width, height: pixels. fullscreen,
+        /// dev-console: true or false. java-path: path of the java binary. mc: Minecraft
+        /// version. loader: vanilla, fabric, quilt, forge or neoforge (resets loader-version).
         value: String,
     },
     /// Move the loader to the latest stable (with a backup first). The loader version is pinned
@@ -793,17 +833,25 @@ enum InstanceCmd {
         dry_run: bool,
     },
     /// Send the instance to the trash (30 days).
-    Delete {
-        instance: String,
-    },
+    Delete { instance: String },
     /// Instances in the trash.
     Trash,
-    Restore {
-        trash_id: String,
-    },
+    /// Bring an instance back from the trash (with a new id if its old one is taken).
+    Restore { trash_id: String },
     /// Permanently delete an instance from the trash.
-    Purge {
-        trash_id: String,
+    Purge { trash_id: String },
+    /// Close the running game of an instance, also one opened by another Shard process (the
+    /// app, `launch --detach`). Kills its whole process group: progress since the last
+    /// autosave is lost. Bedrock opened through the Microsoft Store cannot be stopped.
+    Stop { instance: String },
+    /// Copy an instance into a new one with its own id: game folder (worlds, mods, config),
+    /// content and settings, without its backups or play time. The game must be closed.
+    Duplicate {
+        instance: String,
+        /// Name of the copy (defaults to "<name> (copia)"); its id comes from it, with -2, -3...
+        /// if taken.
+        #[arg(long)]
+        name: Option<String>,
     },
 }
 
@@ -848,10 +896,15 @@ struct LaunchArgs {
 
 #[derive(Subcommand)]
 enum SettingsCmd {
+    /// Global settings of the launcher.
     Show,
     /// Change a setting.
     Set {
+        /// Setting to change.
         key: SettingKey,
+        /// New value. language: e.g. "es" or "none" for the system one. close-behavior: ask,
+        /// tray or quit. allow-multiple-games, discord-rpc, check-updates: true or false.
+        /// default-memory-mb: at least 512. max-concurrent-downloads: 1 to 64.
         value: String,
     },
     /// Save the CurseForge API key in the keyring (read from stdin).
@@ -1067,7 +1120,6 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
     if let Command::Skill(cmd) = &cli.command {
         return skill(out, cmd);
     }
-    let offline = cli.offline;
     let core = Core::open(Options {
         data_dir: cli.data_dir,
         offline: cli.offline,
@@ -1075,11 +1127,17 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
     })
     .await?;
     // El MCP lleva stdout y no tiene dónde pintar avisos de tarea.
-    if !matches!(cli.command, Command::Mcp) {
-        out.vigilar_avisos(&core);
+    if let Command::Mcp = cli.command {
+        return mcp::serve(core).await;
     }
+    out.vigilar_avisos(&core);
+    execute(&core, out, cli.command).await
+}
 
-    match cli.command {
+/// Corre una orden con el núcleo ya abierto. La CLI la llama desde `run` y el MCP desde
+/// `run_command` (con `Out::capturing`), así las dos hacen exactamente lo mismo.
+async fn execute(core: &Core, out: &Out, command: Command) -> Result<()> {
+    match command {
         Command::Paths => {
             let p = core.paths();
             out.value(
@@ -1118,9 +1176,13 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 println!("CurseForge key deleted.")
             });
         }
-        Command::Skill(_) => unreachable!("handled before opening the core"),
-        Command::Mcp => return mcp::serve(core).await,
-        Command::Account(cmd) => account(&core, out, cmd).await?,
+        Command::Skill(cmd) => skill(out, &cmd)?,
+        Command::Mcp => {
+            return Err(Error::InvalidInput(
+                "the MCP server cannot be started from a command".into(),
+            ));
+        }
+        Command::Account(cmd) => account(core, out, cmd).await?,
         Command::Skin(cmd) => {
             let profile = match cmd {
                 SkinCmd::SetUrl { url, slim, account } => {
@@ -1148,7 +1210,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             };
             out.value(&profile, || print_profile(&profile));
         }
-        Command::Version(cmd) => version(&core, out, cmd).await?,
+        Command::Version(cmd) => version(core, out, cmd).await?,
         Command::Loader(LoaderCmd::Versions { loader, mc }) => {
             let kind = LoaderKind::parse_or_err(&loader)?;
             let list = core.loader_versions(kind, &mc).await?;
@@ -1159,17 +1221,17 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 }
             });
         }
-        Command::Instance(cmd) => instance(&core, out, cmd).await?,
-        Command::Launch(args) => launch(&core, out, args).await?,
-        Command::Horizon(cmd) => horizon(&core, out, cmd).await?,
-        Command::Bedrock(cmd) => bedrock(&core, out, cmd).await?,
-        Command::Engines(cmd) => engines(&core, out, cmd).await?,
+        Command::Instance(cmd) => instance(core, out, cmd).await?,
+        Command::Launch(args) => launch(core, out, args).await?,
+        Command::Horizon(cmd) => horizon(core, out, cmd).await?,
+        Command::Bedrock(cmd) => bedrock(core, out, cmd).await?,
+        Command::Engines(cmd) => engines(core, out, cmd).await?,
         Command::Update { current, install } => {
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
             let package = lcore::update::Package::detect();
             let info = core.check_update(&current, &package).await?;
             if install && let Some(i) = &info {
-                let progress = spawn_progress(&core, out.json);
+                let progress = spawn_progress(core, out.json);
                 let result = core.install_update(i).await;
                 progress.abort();
                 let path = result?;
@@ -1196,7 +1258,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 }
             });
         }
-        Command::Content(cmd) => content(&core, out, cmd).await?,
+        Command::Content(cmd) => content(core, out, cmd).await?,
         Command::Modpack(ModpackCmd::Install {
             source,
             name,
@@ -1225,7 +1287,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             name,
             dry_run: false,
         }) => {
-            let progress = spawn_progress(&core, out.json);
+            let progress = spawn_progress(core, out.json);
             let result = core.install_modpack(&source, name).await;
             progress.abort();
             let result = result?;
@@ -1250,10 +1312,10 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 );
             });
         }
-        Command::Java(cmd) => java(&core, out, cmd).await?,
-        Command::Backup(cmd) => backup(&core, out, cmd).await?,
-        Command::World(cmd) => world(&core, out, cmd).await?,
-        Command::Datapack(cmd) => datapack(&core, out, cmd).await?,
+        Command::Java(cmd) => java(core, out, cmd).await?,
+        Command::Backup(cmd) => backup(core, out, cmd).await?,
+        Command::World(cmd) => world(core, out, cmd).await?,
+        Command::Datapack(cmd) => datapack(core, out, cmd).await?,
         Command::Screenshot(ScreenshotCmd::List { instance }) => {
             let id = core.find_instance(&instance).await?.id;
             let list = core.list_screenshots(&id).await?;
@@ -1301,7 +1363,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             auto: true,
             dry_run,
             ..
-        } => doctor_auto(&core, out, &instance, dry_run).await?,
+        } => doctor_auto(core, out, &instance, dry_run).await?,
         Command::Doctor {
             instance,
             undo: true,
@@ -1321,16 +1383,16 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             bisect: true,
             timeout,
             ..
-        } => doctor_bisect(&core, out, &instance, timeout).await?,
+        } => doctor_bisect(core, out, &instance, timeout).await?,
         Command::Doctor {
             instance,
             identify: true,
             ..
-        } => doctor_identify(&core, out, &instance).await?,
+        } => doctor_identify(core, out, &instance).await?,
         Command::Doctor { instance, fix, .. } => {
-            doctor(&core, out, &instance, fix.as_deref()).await?
+            doctor(core, out, &instance, fix.as_deref()).await?
         }
-        Command::Servers(cmd) => servers(&core, out, cmd, offline).await?,
+        Command::Servers(cmd) => servers(core, out, cmd, core.http().is_offline()).await?,
         Command::Import(ImportCmd::DotMinecraft {
             path,
             name,
@@ -1357,7 +1419,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 sections,
                 dry_run,
             };
-            let progress = (!out.json && !dry_run).then(|| spawn_progress(&core, false));
+            let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
             let report = core.import_dot_minecraft(&opts).await;
             if let Some(task) = progress {
                 task.abort();
@@ -1378,7 +1440,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
                 dry_run,
                 force,
             };
-            let progress = (!out.json && !dry_run).then(|| spawn_progress(&core, false));
+            let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
             let report = core.import_prism(&opts).await;
             if let Some(task) = progress {
                 task.abort();
@@ -1408,7 +1470,7 @@ async fn run(cli: Cli, out: &Out) -> Result<()> {
             if let Some(source) = source {
                 opts.source_root = source;
             }
-            let progress = (!out.json && !dry_run).then(|| spawn_progress(&core, false));
+            let progress = (!out.json && !dry_run).then(|| spawn_progress(core, false));
             let report = core.import_roxy(&opts).await;
             if let Some(task) = progress {
                 task.abort();
@@ -2286,6 +2348,25 @@ async fn instance(core: &Core, out: &Out, cmd: InstanceCmd) -> Result<()> {
             core.purge_instance(&trash_id).await?;
             out.value(&serde_json::json!({ "purged": trash_id }), || {
                 println!("Deleted.")
+            });
+        }
+        InstanceCmd::Stop { instance } => {
+            let i = core.find_instance(&instance).await?;
+            let r = core.stop_instance(&i.id).await?;
+            if !r.stopped {
+                out.warn(format!("{} is not running: nothing to stop", i.id));
+            }
+            out.value(&r, || {
+                if r.stopped {
+                    println!("Game of {} closed.", i.name)
+                }
+            });
+        }
+        InstanceCmd::Duplicate { instance, name } => {
+            let i = core.find_instance(&instance).await?;
+            let copy = core.duplicate_instance(&i.id, name.as_deref()).await?;
+            out.value(&instance_json(&copy)?, || {
+                println!("Instance {} created (copy of {}).", copy.id, i.id)
             });
         }
     }
@@ -3661,6 +3742,9 @@ struct Out {
     failure: std::sync::Mutex<Option<Error>>,
     /// Imprime los `Event::Notice` de la orden en stderr, con o sin `--json`.
     avisos: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// `Some`: el documento JSON se guarda aquí en vez de ir a stdout (el MCP, cuyo
+    /// stdout es el transporte).
+    captured: Option<std::sync::Mutex<Option<String>>>,
 }
 
 impl Out {
@@ -3671,7 +3755,23 @@ impl Out {
             backup: std::sync::Mutex::new(None),
             failure: std::sync::Mutex::new(None),
             avisos: std::sync::Mutex::new(None),
+            captured: None,
         }
+    }
+
+    /// Salida `--json` que no se imprime: `take_captured` da el documento y
+    /// `take_warnings` los avisos que no cupieron en él (los de una lista).
+    fn capturing() -> Self {
+        Self {
+            captured: Some(std::sync::Mutex::new(None)),
+            ..Self::new(true)
+        }
+    }
+
+    fn take_captured(&self) -> Option<String> {
+        self.captured
+            .as_ref()
+            .and_then(|c| c.lock().unwrap_or_else(|e| e.into_inner()).take())
     }
 
     /// Imprime en stderr los avisos de las tareas de la orden (`Event::Notice`)
@@ -3753,14 +3853,22 @@ impl Out {
         } else {
             serde_json::to_value(value).and_then(|v| {
                 let (v, rest) = with_warnings(v, warnings);
-                if !rest.is_empty() {
+                if self.captured.is_some() {
+                    self.warnings
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .extend(rest);
+                } else if !rest.is_empty() {
                     eprintln!("{}", serde_json::json!({ "warnings": rest }));
                 }
                 serde_json::to_string_pretty(&v)
             })
         };
         match text {
-            Ok(s) => println!("{s}"),
+            Ok(s) => match &self.captured {
+                Some(c) => *c.lock().unwrap_or_else(|e| e.into_inner()) = Some(s),
+                None => println!("{s}"),
+            },
             Err(source) => {
                 *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(Error::Json {
                     context: "the command result".into(),

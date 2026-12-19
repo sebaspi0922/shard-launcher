@@ -30,6 +30,48 @@ re!(
     r"(?i)crash report (?:has been )?saved to:?\s+(?:#@!@#\s*)?(?P<path>.+?)\s*$"
 );
 
+// Credenciales que el propio juego escribe en su log: Minecraft 1.7.x pone
+// «(Session ID is token:<accessToken>:<uuid>)» en `latest.log`, y una línea de
+// comandos copiada al log lleva `--accessToken <token>` (o, en la lista que escriben
+// launchers y loaders, `[--accessToken, <token>, ...]`). Los tokens de Microsoft son
+// JWT (`eyJ….….…`).
+re!(SESSION_ID, r"(?i)(session id is )[^)\s]+");
+re!(
+    TOKEN_ARG,
+    r"(--(?:accessToken|session)(?:[ =]|,\s*))[^\s,\]]+"
+);
+re!(
+    TOKEN_KEY,
+    r#"(?i)(access_?token["']?\s*[:=]\s*["']?)[^"'\s,;)}]+"#
+);
+re!(
+    JWT,
+    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"
+);
+
+/// La línea de un log con los tokens de sesión cambiados por `***`. El juego los
+/// escribe en sus propios archivos (que Shard no enmascara al lanzar, como sí su
+/// salida): quien lee un log con `Core::read_log` (la CLI, un agente por MCP) no los
+/// ve. Sin nada que tapar devuelve la misma línea, sin copiarla.
+pub fn redact_secrets(line: &str) -> Cow<'_, str> {
+    let mut out = Cow::Borrowed(line);
+    for (re, por) in [
+        (&*SESSION_ID, "${1}***"),
+        (&*TOKEN_ARG, "${1}***"),
+        (&*TOKEN_KEY, "${1}***"),
+        (&*JWT, "***"),
+    ] {
+        let nueva = match re.replace_all(&out, por) {
+            Cow::Owned(nueva) => Some(nueva),
+            Cow::Borrowed(_) => None,
+        };
+        if let Some(nueva) = nueva {
+            out = Cow::Owned(nueva);
+        }
+    }
+    out
+}
+
 /// Quita secuencias de escape ANSI (colores, cursor, selección de juego de
 /// caracteres como `ESC ( B`) y, al final, cualquier ESC o carácter de control
 /// C1 suelto: el resultado nunca contiene secuencias de terminal.
@@ -84,7 +126,8 @@ pub struct LogTail {
 
 impl Core {
     /// Las últimas `tail` líneas (todas con 0, hasta 4 MiB) del log de la
-    /// instancia o de su crash report más reciente, sin secuencias ANSI.
+    /// instancia o de su crash report más reciente, sin secuencias ANSI ni tokens
+    /// de sesión (`redact_secrets`).
     pub async fn read_log(
         &self,
         instance_id: &str,
@@ -129,7 +172,16 @@ impl Core {
             .map_err(|e| Error::io(&path, e))?
             .len();
         let text = read_tail(&path, READ_LOG_MAX_BYTES).await?;
-        let mut lines: Vec<String> = text.lines().map(strip_ansi).collect();
+        let mut lines: Vec<String> = text
+            .lines()
+            .map(|l| {
+                let l = strip_ansi(l);
+                match redact_secrets(&l) {
+                    Cow::Borrowed(_) => l,
+                    Cow::Owned(tapada) => tapada,
+                }
+            })
+            .collect();
         out.truncated = len > READ_LOG_MAX_BYTES;
         if tail > 0 && lines.len() > tail {
             lines.drain(..lines.len() - tail);
@@ -311,6 +363,44 @@ mod tests {
     }
 
     #[test]
+    fn tapa_los_tokens_de_sesion() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJ4dWlkIjoiMTIzNDUifQ.c2lnbmF0dXJlX2Zha2U";
+        for (entrada, esperado) in [
+            (
+                "[12:00:00] [Client thread/INFO]: (Session ID is token:abc123def456:0123456789abcdef0123456789abcdef)".to_owned(),
+                "[12:00:00] [Client thread/INFO]: (Session ID is ***)".to_owned(),
+            ),
+            (
+                "args: --username Steve --accessToken abc123 --version 1.7.10".to_owned(),
+                "args: --username Steve --accessToken *** --version 1.7.10".to_owned(),
+            ),
+            (
+                "--session=tok123 --uuid x".to_owned(),
+                "--session=*** --uuid x".to_owned(),
+            ),
+            (
+                "[main/INFO]: [--username, Steve, --accessToken, tok123, --version, 1.20.1]"
+                    .to_owned(),
+                "[main/INFO]: [--username, Steve, --accessToken, ***, --version, 1.20.1]"
+                    .to_owned(),
+            ),
+            (
+                "args [--accessToken,tok123]".to_owned(),
+                "args [--accessToken,***]".to_owned(),
+            ),
+            (
+                r#"{"accessToken": "tok123", "name": "Steve"}"#.to_owned(),
+                r#"{"accessToken": "***", "name": "Steve"}"#.to_owned(),
+            ),
+            (format!("Authorization: Bearer {jwt}"), "Authorization: Bearer ***".to_owned()),
+        ] {
+            assert_eq!(redact_secrets(&entrada), esperado);
+        }
+        let normal = "[12:00:00] [main/INFO]: Setting user: Steve; accessToken refresh skipped";
+        assert!(matches!(redact_secrets(normal), Cow::Borrowed(_)));
+    }
+
+    #[test]
     fn ruta_de_crash_report() {
         let esperado = Some(PathBuf::from(
             "/home/u/instances/a/game/crash-reports/crash-2026-10-11_12.34.56-client.txt",
@@ -389,6 +479,24 @@ mod tests {
         let all = core.read_log(&inst.id, LogSource::Latest, 0).await.unwrap();
         assert_eq!(all.lines.len(), 3);
         assert!(!all.truncated);
+
+        // El log de un 1.7.10 lleva el token de la sesión: no sale.
+        std::fs::write(
+            game.join("logs/latest.log"),
+            "[12:00:00] [Client thread/INFO]: Setting user: Steve\n\
+             [12:00:00] [Client thread/INFO]: (Session ID is token:SECRETO123:0123456789abcdef)\n",
+        )
+        .unwrap();
+        let viejo = core.read_log(&inst.id, LogSource::Latest, 0).await.unwrap();
+        assert!(
+            !viejo.lines.concat().contains("SECRETO123"),
+            "{:?}",
+            viejo.lines
+        );
+        assert_eq!(
+            viejo.lines[1],
+            "[12:00:00] [Client thread/INFO]: (Session ID is ***)"
+        );
 
         let crashes = game.join("crash-reports");
         std::fs::create_dir_all(&crashes).unwrap();

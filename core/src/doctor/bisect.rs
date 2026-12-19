@@ -26,7 +26,7 @@ use crate::launch::LaunchOptions;
 use crate::launcher::Core;
 use crate::{Error, Result};
 
-const SNAPSHOT_DIR: &str = ".doctor-bisect";
+pub(crate) const SNAPSHOT_DIR: &str = ".doctor-bisect";
 const SNAPSHOT_FILES: [&str; 3] = ["options.txt", "optionsof.txt", "optionsshaders.txt"];
 /// Líneas del log que solo salen cuando el juego ya está en el menú (minúsculas).
 const MENU_MARKERS: [&str; 2] = ["sound engine started", "openal initialized"];

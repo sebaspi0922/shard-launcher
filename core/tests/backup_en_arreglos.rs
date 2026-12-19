@@ -180,7 +180,8 @@ fn mcp(data: &Path) -> Value {
         2,
         "tools/call",
         json!({"name": "apply_fix",
-               "arguments": {"instance": "humo", "diagnosis_id": "missing_dependency"}}),
+               "arguments": {"instance": "humo", "diagnosis_id": "missing_dependency",
+                             "confirm": true}}),
     );
     drop(stdin);
     let _ = child.wait();

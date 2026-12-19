@@ -695,6 +695,7 @@ impl Core {
                 pid: info.pid,
                 running: true,
                 ended_at: None,
+                stop_requested: false,
             },
         )
         .await
@@ -749,7 +750,9 @@ impl Core {
             let status = child.wait().await.ok();
             let code = status.as_ref().and_then(|s| s.code());
             let signal = status.as_ref().and_then(exit_signal);
-            let asked = core.inner.stopped.lock().unwrap().remove(&game_id);
+            let asked_here = core.inner.stopped.lock().unwrap().remove(&game_id);
+            // También la cierra Shard desde otro proceso (`stop_instance`).
+            let asked = asked_here || core.stop_requested(&instance_id, pid, started_at).await;
             let seconds = started.elapsed().as_secs();
             // Primero se cierra el registro: así otro proceso no la cuenta también.
             core.end_watched_session(&instance_id, pid, started_at, seconds)
@@ -897,11 +900,18 @@ impl Core {
     }
 }
 
-fn kill_group(pid: u32) {
+pub(crate) fn kill_group(pid: u32) {
+    // 0 y 1 no son un juego: `kill(0)` cerraría el grupo de este proceso.
+    if pid <= 1 {
+        return;
+    }
     #[cfg(unix)]
     unsafe {
-        // El juego se lanza en su propio grupo: se cierra entero.
-        libc::kill(-(pid as i32), libc::SIGKILL);
+        // El juego se lanza en su propio grupo: se cierra entero. Si no es jefe de
+        // un grupo (lo abrió otro programa), al menos el proceso.
+        if libc::kill(-(pid as i32), libc::SIGKILL) != 0 {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
     }
     #[cfg(windows)]
     {

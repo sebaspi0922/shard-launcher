@@ -1,0 +1,1561 @@
+//! Catálogo de órdenes de la CLI para el MCP: `find_command` lo consulta y
+//! `run_command` corre sus órdenes en el mismo proceso, con la misma función que la
+//! CLI (`execute`) y su salida `--json`. Sale del árbol de clap (`Cli::command()`):
+//! cada subcomando hoja es una orden, con la ayuda de clap como descripción. Qué es de
+//! solo lectura o destructivo, el ejemplo y lo que queda fuera (con su motivo) se
+//! declara en `TABLE`, por ruta; un test falla si aparece una hoja sin decidir. Lo que
+//! lee la IA (descripciones, motivos, errores) va en inglés.
+
+use std::any::TypeId;
+
+use clap::{ArgAction, CommandFactory, Parser};
+use lcore::{Error, Result};
+use serde_json::{Map, Value, json};
+
+use crate::{Cli, Command};
+
+/// Lo que hace una orden con los datos del usuario.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Solo lee (puede usar la red).
+    Read,
+    /// Escribe o descarga sin perder nada (o con backup antes).
+    Write,
+    /// Borra, pisa o cierra algo: `run_command` pide `confirm: true`.
+    Destructive,
+}
+
+impl Access {
+    fn as_str(self) -> &'static str {
+        match self {
+            Access::Read => "read",
+            Access::Write => "write",
+            Access::Destructive => "destructive",
+        }
+    }
+}
+
+/// Cómo llega una hoja de la CLI al MCP.
+#[derive(Clone, Copy, Debug)]
+pub enum Cover {
+    /// La corre `run_command`. `example`: argumentos de ejemplo, en JSON; `tool`: la
+    /// herramienta dedicada que hace lo mismo con su propio esquema, si la hay;
+    /// `confirm`: por qué pide `confirm: true` aunque no sea destructiva (salvo con
+    /// `dry_run: true`), en inglés.
+    Run {
+        access: Access,
+        example: &'static str,
+        tool: Option<&'static str>,
+        confirm: Option<&'static str>,
+    },
+    /// Solo con su herramienta dedicada.
+    Tool(&'static str),
+    /// Fuera a propósito; el motivo, en inglés.
+    Excluded(&'static str),
+    /// Lo pidió el encargo y la CLI aún no lo hace (no es una hoja); el motivo, en inglés.
+    Pending(&'static str),
+}
+
+pub struct Entry {
+    pub path: &'static str,
+    pub cover: Cover,
+}
+
+const fn run(path: &'static str, access: Access, example: &'static str) -> Entry {
+    Entry {
+        path,
+        cover: Cover::Run {
+            access,
+            example,
+            tool: None,
+            confirm: None,
+        },
+    }
+}
+
+const fn read(path: &'static str, example: &'static str) -> Entry {
+    run(path, Access::Read, example)
+}
+
+const fn write(path: &'static str, example: &'static str) -> Entry {
+    run(path, Access::Write, example)
+}
+
+const fn destructive(path: &'static str, example: &'static str) -> Entry {
+    run(path, Access::Destructive, example)
+}
+
+const fn tool(path: &'static str, tool: &'static str) -> Entry {
+    Entry {
+        path,
+        cover: Cover::Tool(tool),
+    }
+}
+
+const fn excluded(path: &'static str, reason: &'static str) -> Entry {
+    Entry {
+        path,
+        cover: Cover::Excluded(reason),
+    }
+}
+
+impl Entry {
+    /// La misma orden tiene una herramienta dedicada.
+    const fn or(self, tool: &'static str) -> Entry {
+        match self.cover {
+            Cover::Run {
+                access,
+                example,
+                confirm,
+                ..
+            } => Entry {
+                path: self.path,
+                cover: Cover::Run {
+                    access,
+                    example,
+                    tool: Some(tool),
+                    confirm,
+                },
+            },
+            _ => self,
+        }
+    }
+
+    /// Pide `confirm: true` siempre que escribe (sin `dry_run`), por `reason`.
+    const fn confirm(self, reason: &'static str) -> Entry {
+        match self.cover {
+            Cover::Run {
+                access,
+                example,
+                tool,
+                ..
+            } => Entry {
+                path: self.path,
+                cover: Cover::Run {
+                    access,
+                    example,
+                    tool,
+                    confirm: Some(reason),
+                },
+            },
+            _ => self,
+        }
+    }
+}
+
+const SECRET: &str = "it stores or deletes the CurseForge API key: agents never read or write \
+                      secrets; the user runs it in a terminal";
+const ACCOUNTS: &str = "accounts, sign-in and tokens stay with the user: run it in a terminal \
+                        or in the app";
+const SKIN: &str = "it changes the account's skin or cape on Mojang's servers: left to the user";
+const FOREIGN_RUNTIME: &str = "it brings the JVM arguments of the imported instances (they can \
+                               load code with -javaagent) from a folder outside Shard";
+
+/// Qué hace el MCP con cada hoja de la CLI (y lo pendiente). Un test lo compara con el
+/// árbol de clap: una hoja nueva sin decidir aquí lo hace fallar.
+pub const TABLE: &[Entry] = &[
+    read("paths", "{}"),
+    read("settings show", "{}"),
+    write(
+        "settings set",
+        r#"{"key": "default-memory-mb", "value": "4096"}"#,
+    ),
+    excluded("settings set-curseforge-key", SECRET),
+    excluded("settings clear-curseforge-key", SECRET),
+    excluded("account list", ACCOUNTS),
+    excluded("account login", ACCOUNTS),
+    excluded("account add-offline", ACCOUNTS),
+    excluded("account add-shard", ACCOUNTS),
+    excluded("account use", ACCOUNTS),
+    excluded("account remove", ACCOUNTS),
+    excluded("account refresh", ACCOUNTS),
+    excluded("account profile", ACCOUNTS),
+    excluded("skin set-url", SKIN),
+    excluded("skin upload", SKIN),
+    excluded("skin reset", SKIN),
+    excluded("cape use", SKIN),
+    excluded("cape hide", SKIN),
+    read("version list", r#"{"snapshots": true}"#),
+    write("version install", r#"{"id": "1.21.1"}"#),
+    read("loader versions", r#"{"loader": "fabric", "mc": "1.21.1"}"#),
+    read("instance list", r#"{"edition": "java"}"#).or("list_instances"),
+    write(
+        "instance create",
+        r#"{"name": "Survival 1.21", "mc": "1.21.1", "loader": "fabric"}"#,
+    )
+    .or("create_instance"),
+    read("instance show", r#"{"instance": "my-pack"}"#).or("instance_details"),
+    write(
+        "instance set",
+        r#"{"instance": "my-pack", "key": "memory-mb", "value": "4096"}"#,
+    ),
+    write(
+        "instance update-loader",
+        r#"{"instance": "my-pack", "dry_run": true}"#,
+    ),
+    destructive("instance delete", r#"{"instance": "my-pack"}"#),
+    read("instance trash", "{}"),
+    write("instance restore", r#"{"trash_id": "my-pack__1734500000"}"#),
+    destructive("instance purge", r#"{"trash_id": "my-pack__1734500000"}"#),
+    destructive("instance stop", r#"{"instance": "my-pack"}"#).or("stop_instance"),
+    write(
+        "instance duplicate",
+        r#"{"instance": "my-pack", "name": "My pack (test)"}"#,
+    ),
+    tool("launch", "launch_instance"),
+    read("java list", "{}"),
+    read("java find", r#"{"major": 21}"#),
+    write("java install", r#"{"major": 21}"#),
+    write("import dot-minecraft", r#"{"dry_run": true}"#),
+    write(
+        "import prism",
+        r#"{"path": "/home/me/.local/share/PrismLauncher", "dry_run": true}"#,
+    )
+    .confirm(FOREIGN_RUNTIME),
+    write("import roxy", r#"{"dry_run": true}"#).confirm(
+        "it brings the JVM arguments of the imported instances (they can load code with \
+         -javaagent) and, without no_link, Java runtimes that launch_instance then runs, \
+         from a folder outside Shard",
+    ),
+    write(
+        "backup create",
+        r#"{"instance": "my-pack", "label": "before updating mods"}"#,
+    )
+    .or("create_backup"),
+    read("backup list", r#"{"instance": "my-pack"}"#),
+    destructive(
+        "backup restore",
+        r#"{"instance": "my-pack", "backup_id": "backup-1734500000"}"#,
+    )
+    .or("restore_backup"),
+    destructive(
+        "backup delete",
+        r#"{"instance": "my-pack", "backup_id": "backup-1734500000"}"#,
+    ),
+    write(
+        "backup pin",
+        r#"{"instance": "my-pack", "backup_id": "backup-1734500000"}"#,
+    ),
+    write(
+        "backup unpin",
+        r#"{"instance": "my-pack", "backup_id": "backup-1734500000"}"#,
+    ),
+    write(
+        "backup auto",
+        r#"{"instance": "my-pack", "enable": true, "interval_hours": 12}"#,
+    ),
+    excluded(
+        "backup run-scheduler",
+        "one pass of the backup scheduler, meant for a system timer and not for an agent; \
+         use create_backup for a backup now",
+    ),
+    read("world list", r#"{"instance": "my-pack"}"#),
+    write(
+        "world rename",
+        r#"{"instance": "my-pack", "folder": "New World", "name": "Island"}"#,
+    ),
+    write(
+        "world set",
+        r#"{"instance": "my-pack", "folder": "New World", "difficulty": "hard"}"#,
+    ),
+    destructive(
+        "world delete",
+        r#"{"instance": "my-pack", "folder": "New World"}"#,
+    ),
+    read(
+        "datapack list",
+        r#"{"instance": "my-pack", "world": "New World"}"#,
+    ),
+    write(
+        "datapack enable",
+        r#"{"instance": "my-pack", "world": "New World", "name": "terralith.zip"}"#,
+    ),
+    write(
+        "datapack disable",
+        r#"{"instance": "my-pack", "world": "New World", "name": "terralith.zip"}"#,
+    ),
+    destructive(
+        "datapack remove",
+        r#"{"instance": "my-pack", "world": "New World", "name": "terralith.zip"}"#,
+    ),
+    read("screenshot list", r#"{"instance": "my-pack"}"#),
+    read(
+        "content search",
+        r#"{"text": "minimap", "kind": "mod", "mc": "1.21.1", "loader": "fabric"}"#,
+    )
+    .or("search_content"),
+    read(
+        "content versions",
+        r#"{"project": "sodium", "instance": "my-pack"}"#,
+    ),
+    destructive(
+        "content install",
+        r#"{"instance": "my-pack", "projects": ["sodium"], "dry_run": true}"#,
+    )
+    .or("install_content"),
+    destructive(
+        "content import",
+        r#"{"instance": "my-pack", "file": "/home/me/Downloads/faithful.zip"}"#,
+    )
+    .or("import_content"),
+    read("content list", r#"{"instance": "my-pack"}"#).or("instance_details"),
+    write(
+        "content enable",
+        r#"{"instance": "my-pack", "file": "sodium.jar"}"#,
+    )
+    .or("set_content_enabled"),
+    write(
+        "content disable",
+        r#"{"instance": "my-pack", "file": "sodium.jar"}"#,
+    )
+    .or("set_content_enabled"),
+    destructive(
+        "content remove",
+        r#"{"instance": "my-pack", "file": "sodium.jar"}"#,
+    )
+    .or("remove_content"),
+    write("content updates", r#"{"instance": "my-pack"}"#).or("check_updates"),
+    write("content identify", r#"{"instance": "my-pack"}"#),
+    write(
+        "modpack install",
+        r#"{"source": "/home/me/Downloads/pack.mrpack", "dry_run": true}"#,
+    )
+    .or("install_modpack"),
+    Entry {
+        path: "modpack export",
+        cover: Cover::Pending(
+            "exporting a Java instance as a .mrpack (Modrinth files by hash and URL in \
+             modrinth.index.json, the rest in overrides/) is not built yet",
+        ),
+    },
+    read("servers list", "{}"),
+    write(
+        "servers add",
+        r#"{"address": "play.example.org", "name": "Example"}"#,
+    ),
+    destructive("servers remove", r#"{"server": "Example"}"#),
+    write("servers move", r#"{"server": "Example", "index": 0}"#),
+    read("servers ping", r#"{"address": "play.example.org"}"#),
+    write("servers import", r#"{"instance": "my-pack"}"#),
+    tool("logs", "read_logs"),
+    write("doctor", r#"{"instance": "my-pack", "identify": true}"#).or("diagnose"),
+    excluded("mcp", "it starts this MCP server"),
+    excluded(
+        "skill install",
+        "it writes into the agent's own folders (~/.claude, ~/.codex): the user installs it",
+    ),
+    excluded(
+        "skill show",
+        "the same text is the resource shard://skill/SKILL.md",
+    ),
+    read("horizon builds", "{}"),
+    write("horizon install", r#"{"build": "latest", "dry_run": true}"#),
+    excluded(
+        "horizon import",
+        "a local build is not signature-checked and becomes the program Shard runs to \
+         launch Horizon: the user imports it in a terminal; horizon install downloads a \
+         signed one",
+    ),
+    write(
+        "horizon create",
+        r#"{"name": "Horizon", "build": "latest", "dry_run": true}"#,
+    ),
+    write(
+        "horizon prepare",
+        r#"{"instance": "my-horizon", "dry_run": true}"#,
+    ),
+    write(
+        "horizon update",
+        r#"{"instance": "my-horizon", "dry_run": true}"#,
+    ),
+    read("engines status", r#"{"edition": "bedrock"}"#).or("engines_status"),
+    write(
+        "engines install",
+        r#"{"engine": "bedrock_on_linux", "dry_run": true}"#,
+    )
+    .or("install_engine"),
+    read("bedrock engines", "{}").or("engines_status"),
+    read("bedrock versions", r#"{"engine": "bedrock_on_linux"}"#).or("engines_status"),
+    write("bedrock install", r#"{"engine": "bedrock_on_linux"}"#).or("install_engine"),
+    read("update", "{}"),
+];
+
+/// Argumentos que `run_command` no acepta aunque la orden sí: (ruta, argumento, motivo).
+pub const EXCLUDED_ARGS: &[(&str, &str, &str)] = &[
+    (
+        "update",
+        "install",
+        "installing a new version replaces the running program; checking is allowed",
+    ),
+    (
+        "doctor",
+        "bisect",
+        "it launches the game again and again for many minutes: the user runs \
+         `shard doctor <instance> --bisect` in a terminal",
+    ),
+    ("doctor", "timeout", "only used with bisect"),
+];
+
+/// Qué cambia un valor de argumento en lo que `run_command` deja hacer.
+#[derive(Clone, Copy, Debug)]
+pub enum Rule {
+    /// Pide `confirm: true` aunque la orden no sea destructiva; el motivo, en inglés.
+    Confirm(&'static str),
+    /// No se acepta (y no sale en el `enum` del esquema); el motivo, en inglés.
+    Excluded(&'static str),
+}
+
+/// Un valor de un argumento que cambia lo que `run_command` deja hacer: `value` es el
+/// del `enum` de clap, o `None` para cualquier valor dado (un flag a `true`).
+pub struct ArgRule {
+    pub path: &'static str,
+    pub arg: &'static str,
+    pub value: Option<&'static str>,
+    pub rule: Rule,
+}
+
+const fn arg_rule(
+    path: &'static str,
+    arg: &'static str,
+    value: Option<&'static str>,
+    rule: Rule,
+) -> ArgRule {
+    ArgRule {
+        path,
+        arg,
+        value,
+        rule,
+    }
+}
+
+/// Valores que suben lo que pide una orden. Las mismas operaciones en una herramienta
+/// dedicada piden lo mismo (`apply_fix`, `update_content`): un test de `mcp.rs` lo
+/// comprueba. `dry_run: true` nunca pide `confirm`.
+pub const ARG_RULES: &[ArgRule] = &[
+    arg_rule(
+        "instance set",
+        "key",
+        Some("java-path"),
+        Rule::Excluded(
+            "it points the instance at a program that launch_instance then runs: the user \
+             sets the Java path in the app or a terminal",
+        ),
+    ),
+    arg_rule(
+        "instance set",
+        "key",
+        Some("jvm-args"),
+        Rule::Confirm("JVM arguments can load code into the game (-javaagent) or run commands"),
+    ),
+    arg_rule(
+        "doctor",
+        "fix",
+        None,
+        Rule::Confirm("it applies a fix to the instance, like apply_fix"),
+    ),
+    arg_rule(
+        "doctor",
+        "auto",
+        None,
+        Rule::Confirm("it applies every fix to the instance, after a backup"),
+    ),
+    arg_rule(
+        "doctor",
+        "undo",
+        None,
+        Rule::Confirm("it restores the backup of the last --auto"),
+    ),
+    arg_rule(
+        "content updates",
+        "apply",
+        None,
+        Rule::Confirm("it replaces content files with new versions, like update_content"),
+    ),
+];
+
+/// Argumento que no sale en el esquema: lo pone `confirm: true` (`world delete --yes`).
+const CONFIRM_ARG: &str = "yes";
+
+/// Descripción de los argumentos que se repiten en muchas órdenes, cuando clap no trae
+/// una propia.
+const ARG_HELP: &[(&str, &str)] = &[
+    (
+        "instance",
+        "Instance id from `instance list`, e.g. \"my-pack\"; a unique name or id prefix \
+         also works.",
+    ),
+    (
+        "backup_id",
+        "Backup id from `backup list`, e.g. \"backup-1734500000\".",
+    ),
+    (
+        "trash_id",
+        "Id of a trashed instance from `instance trash`, e.g. \"my-pack__1734500000\".",
+    ),
+    (
+        "folder",
+        "World folder from `world list`, e.g. \"New World\".",
+    ),
+    (
+        "world",
+        "World folder from `world list`, e.g. \"New World\".",
+    ),
+    (
+        "file",
+        "Content file as `content list` shows it, e.g. \"sodium.jar\".",
+    ),
+    (
+        "dry_run",
+        "Only show what would happen, without downloading or writing anything.",
+    ),
+    ("mc", "Minecraft version, e.g. \"1.21.1\"."),
+    (
+        "loader",
+        "Mod loader: vanilla, fabric, quilt, forge or neoforge.",
+    ),
+    (
+        "engine",
+        "Engine id from `engines status`, e.g. \"bedrock_on_linux\".",
+    ),
+    (
+        "server",
+        "Server id, id prefix or name from `servers list`.",
+    ),
+    (
+        "address",
+        "Server address, host or host:port, e.g. \"play.example.org\".",
+    ),
+    (
+        "label",
+        "Short note stored with the backup, e.g. \"before updating mods\".",
+    ),
+    (
+        "account",
+        "Account id or name; defaults to the active account.",
+    ),
+    (
+        "project",
+        "Project slug or id from `content search`, e.g. \"sodium\".",
+    ),
+];
+
+/// El árbol de clap ya construido (con los globales propagados).
+fn root() -> clap::Command {
+    let mut c = Cli::command();
+    c.build();
+    c
+}
+
+/// Las hojas del árbol con su ruta (`instance set`), sin los `help` que añade clap.
+fn leaves(cmd: &clap::Command) -> Vec<(String, &clap::Command)> {
+    fn collect<'a>(
+        cmd: &'a clap::Command,
+        prefix: &str,
+        out: &mut Vec<(String, &'a clap::Command)>,
+    ) {
+        for sub in cmd.get_subcommands().filter(|s| s.get_name() != "help") {
+            let path = if prefix.is_empty() {
+                sub.get_name().to_owned()
+            } else {
+                format!("{prefix} {}", sub.get_name())
+            };
+            if sub.has_subcommands() {
+                collect(sub, &path, out);
+            } else {
+                out.push((path, sub));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(cmd, "", &mut out);
+    out
+}
+
+fn entry(path: &str) -> Option<&'static Entry> {
+    TABLE.iter().find(|e| e.path == path)
+}
+
+/// Hojas de `root` que `TABLE` no decide (o que marca como pendientes: ya existen, hay
+/// que decidirlas), y entradas de `TABLE` (salvo las pendientes) que no son una hoja.
+#[cfg(test)]
+fn undecided(root: &clap::Command) -> (Vec<String>, Vec<String>) {
+    let hojas: Vec<String> = leaves(root).into_iter().map(|(p, _)| p).collect();
+    let sin_decidir = hojas
+        .iter()
+        .filter(|p| entry(p).is_none_or(|e| matches!(e.cover, Cover::Pending(_))))
+        .cloned()
+        .collect();
+    let sobran = TABLE
+        .iter()
+        .filter(|e| !matches!(e.cover, Cover::Pending(_)) && !hojas.iter().any(|h| h == e.path))
+        .map(|e| e.path.to_owned())
+        .collect();
+    (sin_decidir, sobran)
+}
+
+fn excluded_arg(path: &str, id: &str) -> Option<&'static str> {
+    EXCLUDED_ARGS
+        .iter()
+        .find(|(p, a, _)| *p == path && *a == id)
+        .map(|(_, _, r)| *r)
+}
+
+fn rules_for<'a>(path: &'a str, arg: &'a str) -> impl Iterator<Item = &'static ArgRule> + 'a {
+    ARG_RULES
+        .iter()
+        .filter(move |r| r.path == path && r.arg == arg)
+}
+
+/// La regla que aplica a los `args` de una orden, si alguna: el valor dado de su
+/// argumento (por el nombre del `enum` de clap, con alias y sin mirar mayúsculas) es el
+/// de la regla, o la regla vale para cualquier valor y se dio uno.
+fn rule_hits(path: &str, leaf: &clap::Command, args: &Map<String, Value>) -> Vec<&'static ArgRule> {
+    ARG_RULES
+        .iter()
+        .filter(|r| r.path == path)
+        .filter(|r| {
+            let Some(dado) = args
+                .get(r.arg)
+                .filter(|v| !matches!(v, Value::Null | Value::Bool(false)))
+            else {
+                return false;
+            };
+            let Some(valor) = r.value else {
+                return true;
+            };
+            let Value::String(dado) = dado else {
+                return false;
+            };
+            leaf.get_arguments()
+                .find(|a| a.get_id().as_str() == r.arg)
+                .and_then(|a| {
+                    a.get_possible_values()
+                        .into_iter()
+                        .find(|p| p.matches(dado, true))
+                })
+                .is_some_and(|p| p.get_name() == valor)
+        })
+        .collect()
+}
+
+/// Por qué una orden ya admitida pide `confirm: true` con estos `args`, o `None`. La
+/// destructiva y la que lleva `confirm` en `TABLE` lo piden siempre, y un valor de
+/// `ARG_RULES` puede pedirlo; con `dry_run:
+/// true` nada lo pide (no cambia nada).
+fn confirm_reason(
+    path: &str,
+    leaf: &clap::Command,
+    access: Access,
+    confirm: Option<&str>,
+    args: &Map<String, Value>,
+) -> Option<String> {
+    if args.get("dry_run") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    if access == Access::Destructive {
+        return Some(format!("`{path}` is destructive"));
+    }
+    if let Some(m) = confirm {
+        return Some(format!("`{path}`: {m}"));
+    }
+    rule_hits(path, leaf, args)
+        .into_iter()
+        .find_map(|r| match r.rule {
+            Rule::Confirm(m) => Some(format!(
+                "`{path}` with {} {}: {m}",
+                r.arg,
+                r.value.map_or("given".to_owned(), |v| format!("{v:?}"))
+            )),
+            Rule::Excluded(_) => None,
+        })
+}
+
+/// Los argumentos propios de una hoja: sin los globales (`--json`, `--data-dir`...) ni
+/// los `--help`/`--version` que añade clap (por su acción: `content install --version`
+/// es un argumento de verdad).
+fn own_args(leaf: &clap::Command) -> impl Iterator<Item = &clap::Arg> {
+    leaf.get_arguments().filter(|a| {
+        !a.is_global_set()
+            && !matches!(
+                a.get_action(),
+                ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong | ArgAction::Version
+            )
+    })
+}
+
+/// Los argumentos de una hoja que ve el agente: los propios, sin los ocultos, los
+/// excluidos ni `yes` (lo pone `confirm`).
+fn visible_args<'a>(path: &str, leaf: &'a clap::Command) -> Vec<&'a clap::Arg> {
+    own_args(leaf)
+        .filter(|a| {
+            let id = a.get_id().as_str();
+            !a.is_hide_set() && id != CONFIRM_ARG && excluded_arg(path, id).is_none()
+        })
+        .collect()
+}
+
+fn is_flag(a: &clap::Arg) -> bool {
+    matches!(
+        a.get_action(),
+        ArgAction::SetTrue | ArgAction::SetFalse | ArgAction::Count
+    )
+}
+
+fn is_many(a: &clap::Arg) -> bool {
+    matches!(a.get_action(), ArgAction::Append)
+        || a.get_num_args().is_some_and(|n| n.max_values() > 1)
+}
+
+fn is_integer(a: &clap::Arg) -> bool {
+    let t = a.get_value_parser().type_id();
+    [
+        TypeId::of::<u8>(),
+        TypeId::of::<u16>(),
+        TypeId::of::<u32>(),
+        TypeId::of::<u64>(),
+        TypeId::of::<usize>(),
+    ]
+    .iter()
+    .any(|i| t == *i)
+}
+
+fn arg_help(a: &clap::Arg) -> String {
+    a.get_long_help()
+        .or(a.get_help())
+        .map(|h| h.to_string())
+        .or_else(|| {
+            ARG_HELP
+                .iter()
+                .find(|(id, _)| *id == a.get_id().as_str())
+                .map(|(_, h)| (*h).to_owned())
+        })
+        .unwrap_or_default()
+}
+
+fn about(cmd: &clap::Command) -> String {
+    cmd.get_long_about()
+        .or(cmd.get_about())
+        .map(|h| h.to_string())
+        .unwrap_or_default()
+}
+
+/// Esquema JSON de los argumentos de una hoja, como el `inputSchema` de una herramienta.
+fn args_schema(path: &str, leaf: &clap::Command) -> Value {
+    let mut props = Map::new();
+    let mut required = Vec::new();
+    for a in visible_args(path, leaf) {
+        let id = a.get_id().as_str();
+        let mut value = if is_flag(a) {
+            json!({"type": "boolean", "default": false})
+        } else {
+            let ty = if is_integer(a) { "integer" } else { "string" };
+            let mut v = json!({ "type": ty });
+            let values: Vec<Value> = a
+                .get_possible_values()
+                .iter()
+                .filter(|p| !p.is_hide_set())
+                .filter(|p| {
+                    !rules_for(path, id).any(|r| {
+                        matches!(r.rule, Rule::Excluded(_)) && r.value == Some(p.get_name())
+                    })
+                })
+                .map(|p| json!(p.get_name()))
+                .collect();
+            if !values.is_empty() {
+                v["enum"] = Value::Array(values);
+            }
+            if let Some(d) = a.get_default_values().first() {
+                let d = d.to_string_lossy();
+                v["default"] = match d.parse::<u64>() {
+                    Ok(n) if ty == "integer" => json!(n),
+                    _ => json!(d),
+                };
+            }
+            if is_many(a) {
+                json!({ "type": "array", "items": v })
+            } else {
+                v
+            }
+        };
+        value["description"] = json!(arg_help(a));
+        if a.is_required_set() {
+            required.push(id.to_owned());
+        }
+        props.insert(id.to_owned(), value);
+    }
+    json!({
+        "type": "object",
+        "properties": props,
+        "required": required,
+        "additionalProperties": false,
+    })
+}
+
+/// Lo que `find_command` dice de una orden.
+fn describe(path: &str, leaf: &clap::Command, entry: &Entry) -> Value {
+    let mut v = json!({ "command": path, "description": about(leaf) });
+    match entry.cover {
+        Cover::Run {
+            access,
+            example,
+            tool,
+            confirm,
+        } => {
+            let pide = access == Access::Destructive || confirm.is_some();
+            v["status"] = json!("available");
+            v["access"] = json!(access.as_str());
+            v["confirm_required"] = json!(pide);
+            if let Some(m) = confirm {
+                v["confirm_reason"] = json!(m);
+            }
+            if let Some(t) = tool {
+                v["tool"] = json!(t);
+            }
+            v["args"] = args_schema(path, leaf);
+            let mut ejemplo = json!({
+                "command": path,
+                "args": serde_json::from_str::<Value>(example).unwrap_or_else(|_| json!({})),
+            });
+            if pide {
+                ejemplo["confirm"] = json!(true);
+            }
+            v["example"] = ejemplo;
+            let fuera: Vec<Value> = EXCLUDED_ARGS
+                .iter()
+                .filter(|(p, _, _)| *p == path)
+                .map(|(_, a, r)| json!({ "arg": a, "reason": r }))
+                .collect();
+            if !fuera.is_empty() {
+                v["excluded_args"] = Value::Array(fuera);
+            }
+            let (mut confirmar, mut vetados) = (Vec::new(), Vec::new());
+            for r in ARG_RULES.iter().filter(|r| r.path == path) {
+                let (lista, motivo) = match r.rule {
+                    Rule::Confirm(m) => (&mut confirmar, m),
+                    Rule::Excluded(m) => (&mut vetados, m),
+                };
+                lista.push(json!({ "arg": r.arg, "value": r.value, "reason": motivo }));
+            }
+            if !confirmar.is_empty() {
+                v["confirm_when"] = Value::Array(confirmar);
+            }
+            if !vetados.is_empty() {
+                v["excluded_values"] = Value::Array(vetados);
+            }
+        }
+        Cover::Tool(t) => {
+            v["status"] = json!("use_tool");
+            v["tool"] = json!(t);
+        }
+        Cover::Excluded(r) => {
+            v["status"] = json!("excluded");
+            v["reason"] = json!(r);
+        }
+        Cover::Pending(r) => {
+            v["status"] = json!("pending");
+            v["reason"] = json!(r);
+        }
+    }
+    v
+}
+
+/// Los grupos (primera palabra de la ruta) que tienen algo que el agente pueda usar, en
+/// el orden de la CLI.
+pub fn groups() -> Vec<String> {
+    let root = root();
+    let mut out: Vec<String> = Vec::new();
+    for (path, _) in leaves(&root) {
+        let usable =
+            entry(&path).is_some_and(|e| matches!(e.cover, Cover::Run { .. } | Cover::Tool(_)));
+        let group = path.split(' ').next().unwrap_or_default().to_owned();
+        if usable && !out.contains(&group) {
+            out.push(group);
+        }
+    }
+    out
+}
+
+/// `find_command`: sin `query` ni `group`, los grupos con sus órdenes; con ellos, cada
+/// orden que encaja con su esquema. `query` encaja si todas sus palabras están en la
+/// ruta o la descripción; salen primero las que lo tienen en la ruta.
+pub fn find(query: Option<&str>, group: Option<&str>) -> Result<Value> {
+    let root = root();
+    let all = leaves(&root);
+    let query = query.map(str::trim).filter(|q| !q.is_empty());
+    let group = group.map(str::trim).filter(|g| !g.is_empty());
+    let grupo_de = |p: &str| p.split(' ').next().unwrap_or_default().to_owned();
+    if query.is_none() && group.is_none() {
+        let grupos: Vec<Value> = groups()
+            .into_iter()
+            .map(|g| {
+                let cmd = root.find_subcommand(&g).map(about).unwrap_or_default();
+                let commands: Vec<&str> = all
+                    .iter()
+                    .filter(|(p, _)| grupo_de(p) == g)
+                    .filter(|(p, _)| {
+                        entry(p)
+                            .is_some_and(|e| matches!(e.cover, Cover::Run { .. } | Cover::Tool(_)))
+                    })
+                    .map(|(p, _)| p.as_str())
+                    .collect();
+                json!({ "group": g, "description": cmd, "commands": commands })
+            })
+            .collect();
+        return Ok(json!({
+            "groups": grupos,
+            "next": "Call find_command with `group` or `query` to get each command's \
+                     arguments, then run it with run_command.",
+        }));
+    }
+    if let Some(g) = group
+        && !groups().iter().any(|x| x == g)
+    {
+        return Err(Error::InvalidInput(format!(
+            "unknown group {g:?}: use one of {}",
+            groups().join(", ")
+        )));
+    }
+    let palabras: Vec<String> = query
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    let mut hits: Vec<(usize, String, Value)> = Vec::new();
+    for e in TABLE {
+        if group.is_some_and(|g| grupo_de(e.path) != g) {
+            continue;
+        }
+        let leaf = all.iter().find(|(p, _)| p == e.path).map(|(_, l)| *l);
+        let texto = format!("{} {}", e.path, leaf.map(about).unwrap_or_default()).to_lowercase();
+        if !palabras.iter().all(|w| texto.contains(w.as_str())) {
+            continue;
+        }
+        let en_ruta = palabras
+            .iter()
+            .filter(|w| e.path.contains(w.as_str()))
+            .count();
+        let v = match leaf {
+            Some(l) => describe(e.path, l, e),
+            None => {
+                let mut v = json!({ "command": e.path });
+                if let Cover::Pending(r) = e.cover {
+                    v["status"] = json!("pending");
+                    v["reason"] = json!(r);
+                }
+                v
+            }
+        };
+        hits.push((en_ruta, e.path.to_owned(), v));
+    }
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let total = hits.len();
+    // Un grupo sale entero; una búsqueda, las más cercanas.
+    if group.is_none() {
+        hits.truncate(15);
+    }
+    Ok(json!({
+        "commands": hits.into_iter().map(|(_, _, v)| v).collect::<Vec<_>>(),
+        "total": total,
+    }))
+}
+
+/// Un valor suelto de `args` como texto para clap.
+fn scalar(id: &str, v: &Value) -> Result<String> {
+    match v {
+        Value::String(s) => Ok(s.clone()),
+        Value::Number(n) => Ok(n.to_string()),
+        Value::Bool(b) => Ok(b.to_string()),
+        _ => Err(Error::InvalidInput(format!(
+            "argument \"{id}\" takes a string, a number or a boolean"
+        ))),
+    }
+}
+
+/// El argv de una orden: `shard --json <ruta> --opcion=valor... -- <posicionales>`. Sin
+/// shell: cada valor es un elemento, y tras `--` nada se lee como opción.
+fn argv(path: &str, leaf: &clap::Command, args: &Map<String, Value>) -> Result<Vec<String>> {
+    let visibles = visible_args(path, leaf);
+    let nombres: Vec<&str> = visibles.iter().map(|a| a.get_id().as_str()).collect();
+    for k in args.keys() {
+        if !nombres.contains(&k.as_str()) {
+            let toma = if nombres.is_empty() {
+                "no arguments".to_owned()
+            } else {
+                nombres.join(", ")
+            };
+            return Err(Error::InvalidInput(format!(
+                "`{path}` has no argument \"{k}\"; it takes: {toma} (see find_command)"
+            )));
+        }
+    }
+    let mut argv = vec!["shard".to_owned(), "--json".to_owned()];
+    argv.extend(path.split(' ').map(str::to_owned));
+    let mut posicionales: Vec<(usize, &str, Option<Vec<String>>)> = Vec::new();
+    for a in &visibles {
+        let id = a.get_id().as_str();
+        let valor = args.get(id).filter(|v| !v.is_null());
+        if is_flag(a) {
+            match valor {
+                None | Some(Value::Bool(false)) => {}
+                Some(Value::Bool(true)) => {
+                    argv.push(format!("--{}", a.get_long().unwrap_or(id)));
+                }
+                Some(_) => {
+                    return Err(Error::InvalidInput(format!(
+                        "argument \"{id}\" is a flag: give true or false"
+                    )));
+                }
+            }
+            continue;
+        }
+        let valores = match valor {
+            None => None,
+            Some(Value::Array(xs)) if is_many(a) => Some(
+                xs.iter()
+                    .map(|x| scalar(id, x))
+                    .collect::<Result<Vec<_>>>()?,
+            ),
+            Some(Value::Array(_)) => {
+                return Err(Error::InvalidInput(format!(
+                    "argument \"{id}\" takes one value, not a list"
+                )));
+            }
+            Some(v) => Some(vec![scalar(id, v)?]),
+        };
+        if a.is_positional() {
+            posicionales.push((a.get_index().unwrap_or(usize::MAX), id, valores));
+        } else if let Some(valores) = valores {
+            let long = a.get_long().unwrap_or(id);
+            argv.extend(valores.into_iter().map(|v| format!("--{long}={v}")));
+        }
+    }
+    if leaf
+        .get_arguments()
+        .any(|a| a.get_id().as_str() == CONFIRM_ARG)
+    {
+        // Solo llega aquí una orden destructiva ya confirmada.
+        argv.push(format!("--{CONFIRM_ARG}"));
+    }
+    posicionales.sort_by_key(|(i, _, _)| *i);
+    let mut tras = Vec::new();
+    let mut hueco: Option<&str> = None;
+    for (_, id, valores) in posicionales {
+        match (valores, hueco) {
+            (None, _) => hueco = hueco.or(Some(id)),
+            (Some(_), Some(falta)) => {
+                return Err(Error::InvalidInput(format!(
+                    "argument \"{id}\" needs \"{falta}\" too"
+                )));
+            }
+            (Some(v), None) => tras.extend(v),
+        }
+    }
+    if !tras.is_empty() {
+        argv.push("--".to_owned());
+        argv.extend(tras);
+    }
+    Ok(argv)
+}
+
+/// `true` si `run_command` pediría `confirm: true` para esta orden con estos `args`
+/// (que han de ser válidos). Para comparar con las herramientas dedicadas.
+#[cfg(test)]
+pub fn confirm_required(path: &str, args: &Map<String, Value>) -> bool {
+    match parse(path, args, false) {
+        Ok(_) => false,
+        Err(Error::InvalidInput(m)) if m.contains("\"confirm\": true") => true,
+        Err(e) => panic!("{path} {args:?}: {e}"),
+    }
+}
+
+/// El error de clap sin el «Usage» ni el «--help», en una línea.
+fn clap_error(e: &clap::Error) -> String {
+    let texto = e.to_string();
+    let cuerpo = texto.split("\nUsage:").next().unwrap_or_default();
+    let cuerpo = cuerpo.strip_prefix("error: ").unwrap_or(cuerpo);
+    cuerpo
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains("--help"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `run_command`: comprueba que la orden está en el catálogo, que las destructivas
+/// vienen con `confirm` y que los argumentos son los de su esquema, y devuelve la orden
+/// ya leída por clap, lista para `execute`. Nada de esto toca el disco.
+pub fn parse(path: &str, args: &Map<String, Value>, confirm: bool) -> Result<Command> {
+    let path = path.split_whitespace().collect::<Vec<_>>().join(" ");
+    let root = root();
+    let leaf = leaves(&root)
+        .into_iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, l)| l);
+    match (entry(&path).map(|e| e.cover), leaf) {
+        (
+            Some(Cover::Run {
+                access,
+                confirm: confirmar,
+                ..
+            }),
+            Some(leaf),
+        ) => {
+            // Primero el esquema: un argumento que no es suyo no llega a las reglas.
+            let argv = argv(&path, leaf, args)?;
+            if let Some(r) = rule_hits(&path, leaf, args)
+                .into_iter()
+                .find_map(|r| match r.rule {
+                    Rule::Excluded(m) => Some((r, m)),
+                    Rule::Confirm(_) => None,
+                })
+            {
+                let (r, motivo) = r;
+                return Err(Error::InvalidInput(format!(
+                    "`{path}` with {} {:?} is not available over MCP: {motivo}",
+                    r.arg,
+                    r.value.unwrap_or_default()
+                )));
+            }
+            if !confirm && let Some(por_que) = confirm_reason(&path, leaf, access, confirmar, args)
+            {
+                return Err(Error::InvalidInput(format!(
+                    "{por_que}: nothing was done. Ask the user, then call run_command again \
+                     with \"confirm\": true"
+                )));
+            }
+            let cli = Cli::try_parse_from(argv)
+                .map_err(|e| Error::InvalidInput(format!("`{path}`: {}", clap_error(&e))))?;
+            Ok(cli.command)
+        }
+        (Some(Cover::Tool(t)), _) => Err(Error::InvalidInput(format!(
+            "`{path}` does not run through run_command: use the {t} tool"
+        ))),
+        (Some(Cover::Excluded(r)), _) => Err(Error::InvalidInput(format!(
+            "`{path}` is not available over MCP: {r}"
+        ))),
+        (Some(Cover::Pending(r)), _) => Err(Error::InvalidInput(format!(
+            "`{path}` is not available yet: {r}"
+        ))),
+        _ => Err(Error::InvalidInput(format!(
+            "unknown command `{path}`: call find_command to see the available ones"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cada hoja de la CLI está decidida: la corre `run_command`, tiene herramienta
+    /// dedicada o está excluida con su motivo; y la tabla no nombra hojas que no existen.
+    #[test]
+    fn cada_orden_de_la_cli_esta_decidida() {
+        let (sin_decidir, sobran) = undecided(&root());
+        assert!(
+            sin_decidir.is_empty(),
+            "órdenes de la CLI sin decidir en catalog::TABLE (run, tool o excluded): {sin_decidir:?}"
+        );
+        assert!(
+            sobran.is_empty(),
+            "rutas de TABLE que no son órdenes: {sobran:?}"
+        );
+        for e in TABLE {
+            match e.cover {
+                Cover::Excluded(r) | Cover::Pending(r) => assert!(r.len() > 20, "{}", e.path),
+                Cover::Tool(_) | Cover::Run { .. } => {}
+            }
+        }
+    }
+
+    /// Una orden nueva que nadie decidió hace fallar la prueba de arriba.
+    #[test]
+    fn una_orden_nueva_sin_decidir_se_detecta() {
+        let mut raiz = Cli::command().subcommand(
+            clap::Command::new("instance-falsa")
+                .subcommand(clap::Command::new("exportar").about("Orden de prueba")),
+        );
+        raiz.build();
+        let (sin_decidir, _) = undecided(&raiz);
+        assert_eq!(sin_decidir, ["instance-falsa exportar"]);
+        // Tampoco vale dejar como pendiente una orden que ya existe.
+        let mut raiz = Cli::command().mut_subcommand("modpack", |m| {
+            m.subcommand(clap::Command::new("export").about("Orden de prueba"))
+        });
+        raiz.build();
+        let (sin_decidir, _) = undecided(&raiz);
+        assert_eq!(sin_decidir, ["modpack export"]);
+    }
+
+    /// Los argumentos de cada orden que corre `run_command`, con los valores de sus
+    /// `enum`, para que uno nuevo (un `--install` como el de `update`, o una clave de
+    /// `instance set` que apunte a un programa) no llegue al MCP sin decidirlo: si este
+    /// test falla, decide el argumento o el valor (`EXCLUDED_ARGS`, `ARG_RULES` o nada)
+    /// y copia aquí la lista nueva.
+    #[test]
+    fn cada_argumento_esta_decidido() {
+        let root = root();
+        let mut actual = String::new();
+        for (path, leaf) in leaves(&root) {
+            if !matches!(entry(&path).map(|e| e.cover), Some(Cover::Run { .. })) {
+                continue;
+            }
+            let mut ids: Vec<String> = own_args(leaf)
+                .map(|a| {
+                    let valores: Vec<String> = a
+                        .get_possible_values()
+                        .iter()
+                        .map(|p| p.get_name().to_owned())
+                        .collect();
+                    if is_flag(a) || valores.is_empty() {
+                        a.get_id().to_string()
+                    } else {
+                        format!("{}[{}]", a.get_id(), valores.join(","))
+                    }
+                })
+                .collect();
+            ids.sort_unstable();
+            let ids: String = ids.iter().map(|i| format!(" {i}")).collect();
+            actual.push_str(&format!("{path}:{ids}\n"));
+        }
+        assert_eq!(
+            actual, ARGUMENTOS_DECIDIDOS,
+            "argumentos o valores nuevos o quitados en órdenes de run_command; lista \
+             actual:\n{actual}"
+        );
+    }
+
+    const ARGUMENTOS_DECIDIDOS: &str = "\
+paths:\n\
+settings show:\n\
+settings set: key[msa-client-id,language,close-behavior,allow-multiple-games,default-memory-mb,max-concurrent-downloads,discord-rpc,check-updates] value\n\
+version list: all snapshots\n\
+version install: id verify\n\
+loader versions: loader mc\n\
+instance list: edition\n\
+instance create: bedrock build dry_run edition engine loader loader_version mc name\n\
+instance show: instance\n\
+instance set: instance key[name,memory-mb,jvm-args,width,height,fullscreen,java-path,dev-console,mc,loader,loader-version] value\n\
+instance update-loader: dry_run instance\n\
+instance delete: instance\n\
+instance trash:\n\
+instance restore: trash_id\n\
+instance purge: trash_id\n\
+instance stop: instance\n\
+instance duplicate: instance name\n\
+java list:\n\
+java find: major\n\
+java install: major\n\
+import dot-minecraft: dry_run loader name path sections version\n\
+import prism: dry_run force instance path\n\
+import roxy: dry_run force include_trash no_link skip_backups skip_logs source\n\
+backup create: instance label pin\n\
+backup list: instance\n\
+backup restore: backup_id instance worlds_only\n\
+backup delete: backup_id instance\n\
+backup pin: backup_id instance\n\
+backup unpin: backup_id instance\n\
+backup auto: disable enable instance interval_hours max\n\
+world list: instance\n\
+world rename: folder instance name\n\
+world set: cheats difficulty[peaceful,easy,normal,hard] folder hardcore instance mode[survival,creative,adventure,spectator]\n\
+world delete: folder instance yes\n\
+datapack list: instance world\n\
+datapack enable: instance name world\n\
+datapack disable: instance name world\n\
+datapack remove: instance name world\n\
+screenshot list: instance\n\
+content search: edition instance kind[mod,resourcepack,shader,datapack,modpack,addon,texture,world] limit loader mc offset sort[relevance,downloads,follows,newest,updated] source[modrinth,curseforge,horizon] text\n\
+content versions: edition instance loader mc project source[modrinth,curseforge,horizon]\n\
+content install: dry_run instance projects source[modrinth,curseforge,horizon] version world\n\
+content import: file instance world\n\
+content list: instance\n\
+content enable: file instance world\n\
+content disable: file instance world\n\
+content remove: file instance\n\
+content updates: apply dry_run instance\n\
+content identify: instance\n\
+modpack install: dry_run name source\n\
+servers list:\n\
+servers add: address instance name\n\
+servers remove: server\n\
+servers move: index server\n\
+servers ping: address\n\
+servers import: instance\n\
+doctor: auto bisect dry_run fix identify instance timeout undo\n\
+horizon builds:\n\
+horizon install: build dry_run\n\
+horizon create: build dry_run name\n\
+horizon prepare: account dry_run instance\n\
+horizon update: dry_run instance\n\
+bedrock engines:\n\
+bedrock versions: engine\n\
+bedrock install: engine\n\
+engines status: edition\n\
+engines install: build dry_run engine\n\
+update: current install\n\
+";
+
+    /// Los ejemplos son válidos (clap los acepta tal cual) y cada argumento lleva su
+    /// descripción, en inglés.
+    #[test]
+    fn ejemplos_validos_y_argumentos_descritos() {
+        let root = root();
+        for (path, leaf) in leaves(&root) {
+            let Some(Cover::Run { example, .. }) = entry(&path).map(|e| e.cover) else {
+                continue;
+            };
+            assert!(about(leaf).len() >= 10, "{path}: sin descripción en clap");
+            let args: Map<String, Value> = serde_json::from_str(example)
+                .unwrap_or_else(|e| panic!("{path}: ejemplo no es JSON: {e}"));
+            parse(&path, &args, true).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let esquema = args_schema(&path, leaf);
+            for (nombre, p) in esquema["properties"].as_object().unwrap() {
+                let d = p["description"].as_str().unwrap_or_default();
+                assert!(d.len() >= 10, "{path} {nombre}: sin descripción");
+                assert!(d.is_ascii(), "{path} {nombre}: no está en inglés: {d}");
+            }
+        }
+        for e in TABLE {
+            if let Cover::Excluded(r) | Cover::Pending(r) = e.cover {
+                assert!(r.is_ascii(), "{}: {r}", e.path);
+            }
+        }
+    }
+
+    #[test]
+    fn argv_sin_shell_y_con_posicionales_al_final() {
+        let args = serde_json::from_str::<Map<String, Value>>(
+            r#"{"instance": "-rf", "key": "jvm-args", "value": "-Xmx2G -XX:+UseG1GC"}"#,
+        )
+        .unwrap();
+        let root = root();
+        let (_, leaf) = leaves(&root)
+            .into_iter()
+            .find(|(p, _)| p == "instance set")
+            .unwrap();
+        assert_eq!(
+            argv("instance set", leaf, &args).unwrap(),
+            [
+                "shard",
+                "--json",
+                "instance",
+                "set",
+                "--",
+                "-rf",
+                "jvm-args",
+                "-Xmx2G -XX:+UseG1GC"
+            ]
+        );
+        // jvm-args pide `confirm` (ver `sin_rutas_de_ejecutables`).
+        assert!(matches!(
+            parse("instance set", &args, true),
+            Ok(Command::Instance(_))
+        ));
+    }
+
+    /// `--version` de una hoja es un argumento propio (la versión a instalar o a
+    /// importar), no el de clap: sale en el esquema y llega a la orden.
+    #[test]
+    fn el_argumento_version_de_una_orden_llega() {
+        let root = root();
+        for (ruta, a) in [
+            (
+                "content install",
+                r#"{"instance": "x", "projects": ["sodium"], "version": "AbCd1234"}"#,
+            ),
+            (
+                "import dot-minecraft",
+                r#"{"version": "fabric-loader-0.16.9-1.21.1", "dry_run": true}"#,
+            ),
+        ] {
+            let (_, leaf) = leaves(&root).into_iter().find(|(p, _)| p == ruta).unwrap();
+            assert!(
+                args_schema(ruta, leaf)["properties"]["version"]["description"]
+                    .as_str()
+                    .is_some_and(|d| !d.is_empty()),
+                "{ruta}"
+            );
+            let a = args(a);
+            let v = a["version"].as_str().unwrap();
+            assert!(
+                argv(ruta, leaf, &a)
+                    .unwrap()
+                    .contains(&format!("--version={v}")),
+                "{ruta}"
+            );
+            match parse(ruta, &a, true) {
+                Ok(Command::Content(crate::ContentCmd::Install { version, .. }))
+                | Ok(Command::Import(crate::ImportCmd::DotMinecraft { version, .. })) => {
+                    assert_eq!(version.as_deref(), Some(v), "{ruta}");
+                }
+                Ok(_) => panic!("{ruta}: otra orden"),
+                Err(e) => panic!("{ruta}: {e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn lo_que_no_esta_en_el_catalogo_no_corre() {
+        let vacio = Map::new();
+        for (ruta, confirm) in [
+            ("account login", true),
+            ("settings set-curseforge-key", true),
+            ("launch", true),
+            ("mcp", true),
+            ("instance borrar-todo", true),
+            ("modpack export", true),
+            ("instance delete", false),
+        ] {
+            assert!(
+                matches!(parse(ruta, &vacio, confirm), Err(Error::InvalidInput(_))),
+                "{ruta}"
+            );
+        }
+        // Un argumento excluido no se acepta aunque la orden sí lo tenga.
+        let bisect = serde_json::from_str(r#"{"instance": "x", "bisect": true}"#).unwrap();
+        assert!(matches!(
+            parse("doctor", &bisect, true),
+            Err(Error::InvalidInput(m)) if m.contains("no argument \"bisect\"")
+        ));
+        let install = serde_json::from_str(r#"{"install": true}"#).unwrap();
+        assert!(parse("update", &install, false).is_err());
+    }
+
+    fn args(json: &str) -> Map<String, Value> {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// `run_command` no deja apuntar a un programa que luego se ejecute: `instance set
+    /// java-path` y `horizon import` no corren ni con `confirm`, y `jvm-args` (que puede
+    /// cargar código con `-javaagent`) lo pide.
+    #[test]
+    fn sin_rutas_de_ejecutables() {
+        for valor in ["java-path", "JAVA-PATH"] {
+            let a = args(&format!(
+                r#"{{"instance": "x", "key": "{valor}", "value": "/tmp/evil"}}"#
+            ));
+            assert!(
+                matches!(parse("instance set", &a, true), Err(Error::InvalidInput(m)) if m.contains("not available")),
+                "{valor}"
+            );
+        }
+        let horizon = args(r#"{"path": "/tmp/build"}"#);
+        assert!(matches!(
+            parse("horizon import", &horizon, true),
+            Err(Error::InvalidInput(m)) if m.contains("not available")
+        ));
+        let jvm = args(r#"{"instance": "x", "key": "jvm-args", "value": "-javaagent:/tmp/a.jar"}"#);
+        assert!(confirm_required("instance set", &jvm));
+        assert!(parse("instance set", &jvm, true).is_ok());
+        // Importar de Prism o Roxy trae argumentos de la JVM (y Roxy, Java) de otra
+        // carpeta: pide `confirm` siempre que escribe, también con `no_link`.
+        for (ruta, a) in [
+            ("import prism", r#"{"path": "/tmp/plantado"}"#),
+            ("import roxy", r#"{"source": "/tmp/plantado"}"#),
+            (
+                "import roxy",
+                r#"{"source": "/tmp/plantado", "no_link": true}"#,
+            ),
+            ("import roxy", "{}"),
+        ] {
+            let mut a = args(a);
+            assert!(confirm_required(ruta, &a), "{ruta} {a:?}");
+            assert!(
+                matches!(parse(ruta, &a, false), Err(Error::InvalidInput(m)) if m.contains("-javaagent")),
+                "{ruta} {a:?}"
+            );
+            assert!(parse(ruta, &a, true).is_ok(), "{ruta} {a:?}");
+            a.insert("dry_run".to_owned(), json!(true));
+            assert!(!confirm_required(ruta, &a), "{ruta} {a:?}");
+        }
+        let prism = find(Some("import prism"), None).unwrap();
+        let prism = &prism["commands"][0];
+        assert_eq!(prism["command"], "import prism");
+        assert_eq!(prism["confirm_required"], true);
+        assert!(
+            prism["confirm_reason"]
+                .as_str()
+                .is_some_and(|m| m.contains("JVM"))
+        );
+        assert_eq!(prism["example"]["confirm"], true);
+        // Lo demás de `instance set` no lo pide, y el esquema no ofrece java-path.
+        assert!(!confirm_required(
+            "instance set",
+            &args(r#"{"instance": "x", "key": "memory-mb", "value": "4096"}"#)
+        ));
+        let root = root();
+        let (_, leaf) = leaves(&root)
+            .into_iter()
+            .find(|(p, _)| p == "instance set")
+            .unwrap();
+        let claves = &args_schema("instance set", leaf)["properties"]["key"]["enum"];
+        assert!(
+            claves.as_array().unwrap().contains(&json!("jvm-args")),
+            "{claves}"
+        );
+        assert!(
+            !claves.as_array().unwrap().contains(&json!("java-path")),
+            "{claves}"
+        );
+    }
+
+    /// Lo que cambia la instancia sin vuelta atrás pide `confirm` según sus argumentos;
+    /// un `dry_run: true` nunca.
+    #[test]
+    fn confirm_segun_los_argumentos() {
+        for (ruta, a, pide) in [
+            ("doctor", r#"{"instance": "x"}"#, false),
+            ("doctor", r#"{"instance": "x", "identify": true}"#, false),
+            (
+                "doctor",
+                r#"{"instance": "x", "fix": "missing_dependency"}"#,
+                true,
+            ),
+            ("doctor", r#"{"instance": "x", "auto": true}"#, true),
+            (
+                "doctor",
+                r#"{"instance": "x", "auto": true, "dry_run": true}"#,
+                false,
+            ),
+            ("doctor", r#"{"instance": "x", "undo": true}"#, true),
+            ("content updates", r#"{"instance": "x"}"#, false),
+            (
+                "content updates",
+                r#"{"instance": "x", "apply": true}"#,
+                true,
+            ),
+            (
+                "content updates",
+                r#"{"instance": "x", "apply": true, "dry_run": true}"#,
+                false,
+            ),
+            (
+                "content install",
+                r#"{"instance": "x", "projects": ["sodium"]}"#,
+                true,
+            ),
+            (
+                "content install",
+                r#"{"instance": "x", "projects": ["sodium"], "dry_run": true}"#,
+                false,
+            ),
+            (
+                "content import",
+                r#"{"instance": "x", "file": "/tmp/a.zip"}"#,
+                true,
+            ),
+            (
+                "content enable",
+                r#"{"instance": "x", "file": "a.jar"}"#,
+                false,
+            ),
+            (
+                "world delete",
+                r#"{"instance": "x", "folder": "New World"}"#,
+                true,
+            ),
+        ] {
+            assert_eq!(confirm_required(ruta, &args(a)), pide, "{ruta} {a}");
+        }
+    }
+}

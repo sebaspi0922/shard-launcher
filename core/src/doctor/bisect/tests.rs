@@ -306,6 +306,7 @@ async fn jugar_no_restaura_bajo_el_juego_de_prueba_vivo() {
         pid: Some(juego.0.id()),
         running: true,
         ended_at: None,
+        stop_requested: false,
     };
     core.write_launch_record(&id, &registro).await.unwrap();
     assert!(

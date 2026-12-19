@@ -3,7 +3,7 @@
 //! una función pura sobre texto (se prueba sin disco); `Core::diagnose` reúne
 //! los datos y `Core::apply_fix` (en `fixes`) aplica los arreglos.
 
-mod autofix;
+pub(crate) mod autofix;
 pub mod bisect;
 mod fixes;
 pub mod identify;
