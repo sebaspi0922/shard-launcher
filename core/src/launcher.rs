@@ -61,6 +61,9 @@ pub(crate) struct Inner {
     /// Una instalación de la app a la vez (comprobar y anotar la versión es
     /// atómico): se mantiene durante todo `install_update`.
     pub instalando: Mutex<()>,
+    /// Una instalación por versión y una copia por carpeta de assets virtuales
+    /// a la vez (ver `Core::install_version_de`).
+    pub candados_instalacion: crate::install::CandadosPorClave,
     /// SHA-1 de los archivos de contenido ya leídos (Contenido de la instancia).
     pub hashes: crate::content::HashCache,
     /// Turnos de las peticiones por lotes a Modrinth, uno por URL base: lo que
@@ -105,6 +108,7 @@ impl Core {
                 bisecting: std::sync::Mutex::new(HashSet::new()),
                 instaladas: std::sync::Mutex::new(BTreeMap::new()),
                 instalando: Mutex::new(()),
+                candados_instalacion: Default::default(),
                 hashes,
                 turnos_modrinth: std::sync::Mutex::new(HashMap::new()),
                 horizon_index: std::sync::Mutex::new(None),

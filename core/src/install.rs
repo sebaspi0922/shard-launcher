@@ -1,12 +1,12 @@
 //! Instalación de una versión: cliente, librerías, natives antiguos y assets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex, OwnedMutexGuard, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::download::{DownloadTask, Verify, download_all, is_valid, maven_sha1, sha1_file};
@@ -25,6 +25,26 @@ static TASK_IDS: AtomicU64 = AtomicU64::new(1);
 
 pub fn next_task_id() -> u64 {
     TASK_IDS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Un candado por clave: quien pide la misma clave espera a que el anterior
+/// suelte el suyo; claves distintas no se estorban. Se suelta al soltar el
+/// guarda (también si se cancela el future que lo tenía).
+#[derive(Default)]
+pub(crate) struct CandadosPorClave {
+    mapa: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl CandadosPorClave {
+    pub(crate) async fn tomar(&self, clave: &str) -> OwnedMutexGuard<()> {
+        let candado = {
+            let mut mapa = self.mapa.lock().expect("candados por clave");
+            // Los que nadie tiene ni espera no se acumulan.
+            mapa.retain(|_, c| Arc::strong_count(c) > 1);
+            mapa.entry(clave.to_owned()).or_default().clone()
+        };
+        candado.lock_owned().await
+    }
 }
 
 /// Resultado de instalar una versión: todo lo necesario para lanzar.
@@ -83,6 +103,17 @@ impl Core {
     ) -> Result<Installed> {
         let task_id = next_task_id();
         let tarea = TaskGuard::new(&self.inner.events, task_id);
+        // Una instalación por versión a la vez (#414): la segunda espera y
+        // encuentra todo en disco. Sin esto, dos tareas escriben a la vez el
+        // jar con el nombre de la versión y los natives, y en Windows una
+        // lee el archivo mientras la otra lo borra (`os error 32`). Es el
+        // primer candado que se toma: `install_assets` toma otro después,
+        // nunca al revés.
+        let _version = self
+            .inner
+            .candados_instalacion
+            .tomar(&format!("version:{version_id}"))
+            .await;
         let result = self
             .install_version_tarea(owner, version_id, verify, task_id)
             .await;
@@ -391,6 +422,13 @@ impl Core {
         let mut game_assets = root.clone();
         if index.is_virtual {
             let virtual_dir = root.join("virtual").join(&index_ref.id);
+            // La carpeta la comparten todas las versiones con este índice
+            // (vainilla y sus loaders): copias a la vez chocan en Windows.
+            let _carpeta = self
+                .inner
+                .candados_instalacion
+                .tomar(&format!("assets-virtual:{}", index_ref.id))
+                .await;
             for (name, obj) in &index.objects {
                 let dest = safe_join(&virtual_dir, name)?;
                 refresh_object(&objects, obj, &dest, verify).await?;
@@ -842,6 +880,71 @@ mod tests {
         duenos.sort_unstable();
         duenos.dedup();
         assert_eq!(duenos, ["skyblock", "survival"]);
+    }
+
+    /// #414: la misma versión dos veces a la vez. Sin candado las dos ven el
+    /// cliente sin bajar y lo piden al servidor; en Windows, además, una borra
+    /// y copia `versions/<id>/<id>.jar` mientras la otra lo lee (`os error 32`).
+    /// Con un candado por id la segunda espera y ve la versión ya instalada.
+    #[tokio::test]
+    async fn la_misma_version_a_la_vez_se_instala_una_sola_vez() {
+        use std::time::Duration;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/cliente.jar"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(CLIENTE)
+                    .set_delay(Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::testutil::core_un_intento(dir.path(), false).await;
+        preparar_versiones(&core);
+        // El cliente base no está en disco: se baja del servidor falso.
+        let paths = core.paths();
+        let json = paths.versions_dir().join("1.0-base/1.0-base.json");
+        let mut base: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+        base["downloads"]["client"]["url"] = json!(format!("{}/cliente.jar", server.uri()));
+        write(&json, &serde_json::to_vec(&base).unwrap());
+        std::fs::remove_file(paths.versions_dir().join("1.0-base/1.0-base.jar")).unwrap();
+
+        let (a, b) = tokio::join!(
+            core.install_version("1.0-loader", Verify::Size),
+            core.install_version("1.0-loader", Verify::Size),
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+
+        assert_eq!(a.client_jar, b.client_jar);
+        assert_eq!(std::fs::read(&a.client_jar).unwrap(), CLIENTE);
+        let pedidos = server.received_requests().await.unwrap().len();
+        assert_eq!(
+            pedidos, 1,
+            "la segunda instalación volvió a bajar el cliente"
+        );
+    }
+
+    #[tokio::test]
+    async fn candados_por_clave_esperan_solo_a_la_misma_clave() {
+        use std::time::Duration;
+
+        let candados = CandadosPorClave::default();
+        let a = candados.tomar("a").await;
+        // Otra clave no espera.
+        drop(candados.tomar("b").await);
+        // La misma clave espera hasta que se suelta.
+        let espera = tokio::time::timeout(Duration::from_millis(50), candados.tomar("a")).await;
+        assert!(espera.is_err(), "tomó la clave ocupada");
+        drop(a);
+        drop(candados.tomar("a").await);
+        // Sin nadie esperando ni teniendo la clave, el mapa no crece.
+        drop(candados.tomar("c").await);
+        assert_eq!(candados.mapa.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
