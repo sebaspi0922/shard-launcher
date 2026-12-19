@@ -1,7 +1,7 @@
 //! El aviso de versión nueva solo sale si la del manifiesto es estrictamente
 //! mayor que la instalada y que la de este programa, sea cual sea la forma en que ambas se escriban, y
-//! una versión que no se entiende (prerelease, partes de más) se rechaza en
-//! vez de tomarse por otra. El manifiesto no va firmado: este es el freno
+//! una versión que no se entiende (pre-release mal formada, partes de más) se
+//! rechaza en vez de tomarse por otra. El manifiesto no va firmado: este es el freno
 //! ante un `latest.json` viejo o ajeno.
 
 use std::sync::Arc;
@@ -24,20 +24,34 @@ fn config(cases: u32) -> Config {
     }
 }
 
-/// La versión de este programa como (mayor, menor, parche, revisión).
-fn propia() -> [u64; 4] {
+/// La versión de este programa como (mayor, menor, parche, revisión) y si
+/// es una pre-release (`0.2.0-beta.1`, que va justo antes de la `0.2.0`).
+fn propia() -> ([u64; 4], bool) {
+    let (numeros, pre) = match env!("CARGO_PKG_VERSION").split_once('-') {
+        Some((n, _)) => (n, true),
+        None => (env!("CARGO_PKG_VERSION"), false),
+    };
     let mut out = [0; 4];
-    for (slot, n) in out.iter_mut().zip(env!("CARGO_PKG_VERSION").split('.')) {
-        *slot = n.parse().unwrap();
+    for (slot, n) in out.iter_mut().zip(numeros.split('.')) {
+        *slot = n.trim_start_matches('r').parse().unwrap();
     }
-    out
+    (out, pre)
+}
+
+/// Una estable supera a la de este programa si es mayor o, siendo la
+/// propia una pre-release, si es su misma estable.
+fn supera_a_la_propia(v: [u64; 4]) -> bool {
+    match propia() {
+        (p, true) => v >= p,
+        (p, false) => v > p,
+    }
 }
 
 /// (mayor, menor, parche, revisión), pequeños para que choquen. El mayor
 /// parte del de este programa para que también salgan versiones por encima.
 fn numeros() -> impl Strategy<Value = [u64; 4]> {
     prop::array::uniform4(prop_oneof![0u64..3, 0u64..12]).prop_map(|mut v| {
-        v[0] += propia()[0];
+        v[0] += propia().0[0];
         v
     })
 }
@@ -134,7 +148,7 @@ proptest! {
                 .unwrap();
             prop_assert_eq!(
                 info.is_some(),
-                nueva > actual.max(propia()),
+                nueva > actual && supera_a_la_propia(nueva),
                 "manifiesto {:?}, instalada {:?}",
                 del_manifiesto,
                 instalada
@@ -157,9 +171,10 @@ async fn una_version_que_no_se_entiende_se_rechaza() {
     let tmp = tempfile::tempdir().unwrap();
     let core = core(tmp.path()).await;
     for rara in [
-        "0.2.0-beta",
-        "0.2.0-rc.1",
-        "1.0.0-alpha",
+        "0.2.0-",
+        "0.2.0-beta..1",
+        "0.2.0-beta.01",
+        "0.2.0.r1-beta",
         "0.2",
         "0.2.0.1",
         "0.2.0.r1.r2",
@@ -176,7 +191,8 @@ async fn una_version_que_no_se_entiende_se_rechaza() {
 }
 
 /// Con el manifiesto igual o más viejo que lo instalado, nada que avisar,
-/// aunque lo instalado sea una compilación con revisión.
+/// aunque lo instalado sea una compilación con revisión o el manifiesto traiga
+/// una pre-release de lo instalado.
 #[tokio::test]
 async fn un_manifiesto_viejo_no_avisa() {
     let _g = CERROJO.lock().await;
@@ -190,6 +206,11 @@ async fn un_manifiesto_viejo_no_avisa() {
         ("0.9.0", "0.10.0"),
         ("v0.1.4+x", "0.1.4"),
         ("0.0.1", "1.0.0"),
+        // Con mayor 9, por encima de la versión propia: solo los salva el orden de la pre-release.
+        ("9.1.4-beta", "9.1.4"),
+        ("9.1.4-beta.9", "9.1.4-beta.10"),
+        ("9.1.4-beta.2", "9.1.4-rc.1"),
+        ("9.1.4-rc.1", "9.1.4"),
     ] {
         manifiesto(&server, manifiesto_v).await;
         let info = core
@@ -203,7 +224,7 @@ async fn un_manifiesto_viejo_no_avisa() {
     }
     // Una versión instalada que no se entiende tampoco se toma por otra.
     manifiesto(&server, "9.9.9").await;
-    for rara in ["0.1.4-beta", "dev", ""] {
+    for rara in ["0.1.4-", "0.1.4-beta..1", "dev", ""] {
         match core.check_update(rara, &Package::Unpackaged).await {
             Err(Error::InvalidInput(_)) => {}
             otro => panic!("{rara:?}: se esperaba error: {otro:?}"),
