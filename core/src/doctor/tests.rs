@@ -1074,6 +1074,32 @@ fn set_age(path: &std::path::Path, secs_ago: u64) {
         .unwrap();
 }
 
+/// A `.last_launch.json` with an extreme start time (a hand edit, a broken clock) does not
+/// make the analysis panic: the record only narrows which crash reports count.
+#[tokio::test]
+async fn an_extreme_launch_time_does_not_break_the_analysis() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core(dir.path()).await;
+    let inst = core
+        .create_instance(NewInstance {
+            name: "Marcas".into(),
+            game: fabric(),
+        })
+        .await
+        .unwrap();
+    for started_at in [i64::MIN, -1, i64::MAX] {
+        let record = crate::sessions::LaunchRecord {
+            started_at,
+            pid: None,
+            running: false,
+            ended_at: None,
+            stop_requested: false,
+        };
+        core.write_launch_record(&inst.id, &record).await.unwrap();
+        core.diagnose(&inst.id).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn diagnostica_una_instancia_vacia() {
     let dir = tempfile::tempdir().unwrap();
