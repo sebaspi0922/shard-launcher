@@ -79,7 +79,7 @@ component AccountTile inherits Rectangle {
         y: 0;
         height: 56px;
         border-radius: Theme.radius-control + 2px;
-        background: root.account.active ? Palette.accent-container.with-alpha(0.55) : ta.has-hover && !root.account.unavailable ? Palette.surface1 : transparent;
+        background: root.account.active ? Palette.accent-fill(0.55) : ta.has-hover && !root.account.unavailable ? Palette.surface1 : transparent;
         ta := TouchArea {
             mouse-cursor: root.account.active || root.account.unavailable ? default : pointer;
             clicked => { if !root.account.active && !root.account.unavailable { AccountsState.select(root.account.id); } }

@@ -286,7 +286,7 @@ component LoaderOption inherits Rectangle {
         y: 0;
         height: 38px;
         border-radius: Theme.radius-control;
-        background: root.selected ? Palette.accent-container.with-alpha(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
+        background: root.selected ? Palette.accent-fill(0.7) : ta.has-hover ? Palette.surface2 : Palette.surface1;
         border-width: 1px;
         border-color: root.selected ? Palette.accent.with-alpha(0.6) : Palette.border;
         HorizontalLayout {
@@ -396,7 +396,7 @@ component EngineItem inherits Rectangle {
     callback action;
     min-height: 56px;
     border-radius: Theme.radius-control;
-    background: root.selected ? Palette.accent-container.with-alpha(0.7)
+    background: root.selected ? Palette.accent-fill(0.7)
         : ta.has-hover && root.engine.selectable ? Palette.surface2 : transparent;
     border-width: 1px;
     border-color: root.selected ? Palette.accent.with-alpha(0.6) : Palette.border;

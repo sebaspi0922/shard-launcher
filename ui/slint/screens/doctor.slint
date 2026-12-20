@@ -194,7 +194,7 @@ component DiagnosisCard inherits Rectangle {
                 padding-top: 12px;
                 Rectangle {
                     border-radius: Theme.radius-control;
-                    background: Palette.accent-container.with-alpha(0.35);
+                    background: Palette.accent-fill(0.35);
                     border-width: 1px;
                     border-color: Palette.accent.with-alpha(0.25);
                     height: fix.preferred-height;
@@ -233,7 +233,7 @@ component DiagnosisCard inherits Rectangle {
 component AutoFixPanel inherits Rectangle {
     property <int> stage: DoctorState.auto-stage;
     border-radius: Theme.radius-card;
-    background: Palette.accent-container.with-alpha(0.25);
+    background: Palette.accent-fill(0.25);
     border-width: 1px;
     border-color: Palette.accent.with-alpha(0.35);
     height: lay.preferred-height;

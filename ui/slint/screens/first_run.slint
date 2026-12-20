@@ -149,7 +149,7 @@ component ChoiceCard inherits Rectangle {
     preferred-height: lay.preferred-height;
     vertical-stretch: 0;
     border-radius: Theme.radius-card;
-    background: selected ? Palette.accent-container.with-alpha(0.55) : ta.has-hover ? Palette.surface2 : Palette.surface1;
+    background: selected ? Palette.accent-fill(0.55) : ta.has-hover ? Palette.surface2 : Palette.surface1;
     border-width: selected ? 2px : 1px;
     border-color: selected ? Palette.accent : Palette.border;
     accessible-role: button;
@@ -263,7 +263,7 @@ component SourceCard inherits Rectangle {
                     height: 36px;
                     y: (parent.height - self.height) / 2;
                     border-radius: Theme.radius-control;
-                    background: Palette.accent-container.with-alpha(0.6);
+                    background: Palette.accent-fill(0.6);
                     Icon { glyph: root.icon; size: 20px; color: Palette.accent; }
                 }
                 VerticalLayout {

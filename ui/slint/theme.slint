@@ -40,6 +40,13 @@ export global Palette {
     // Tonos de la marca (HCT del acento a 88/72/56/42).
     in-out property <[color]> brand: [#DEDEDE, #B1B1B1, #878787, #636363];
 
+    // `accent-container` at `share` of its own opacity, for selected rows and
+    // cards. `with-alpha` would replace the alpha instead: Grafito's 16 % white
+    // container became a 70 % white fill under light text.
+    public pure function accent-fill(share: float) -> color {
+        return accent-container.transparentize(1 - share);
+    }
+
     // `AppColors.card`: superficie sobre la base casi opaca.
     public pure function card(surface: color) -> color {
         return panel-base.alpha == 0 ? surface : Theme.blend(surface, panel-base);
